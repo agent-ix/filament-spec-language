@@ -281,6 +281,9 @@ fn read_package_records(document: &Value) -> Result<Vec<DomainPackageRecord>, Ve
         NormalizeOutcome::Incomplete(incomplete) => {
             panic!("boundary setup must complete: {incomplete:?}")
         }
+        NormalizeOutcome::Stopped(stop) => {
+            panic!("boundary setup must not stop: {stop:?}")
+        }
     }
 }
 

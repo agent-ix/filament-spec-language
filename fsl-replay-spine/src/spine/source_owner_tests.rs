@@ -33,9 +33,17 @@ fn compile<W: super::SourceWriter>() -> Result<CheckedUnit, FrontEndFailure> {
 }
 
 fn compile_named<W: super::SourceWriter>(name: &str) -> Result<CheckedUnit, FrontEndFailure> {
+    compile_under::<W>(name, &Cancel::new())
+}
+
+/// Compile under `cancel`, which every later emission of the unit's source-use
+/// owner must present (FSpec FR-322-AC-666).
+fn compile_under<W: super::SourceWriter>(
+    name: &str,
+    cancel: &Cancel,
+) -> Result<CheckedUnit, FrontEndFailure> {
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
-    let bounds = crate::route::test_bounds();
+    let bounds = crate::route::route_bounds(crate::route::test_limits(), cancel);
     let storage = filament_exact::StorageBudget::new(
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
@@ -50,7 +58,7 @@ function f using v(): Boolean pure { true }
 "#,
         },
         limits.source,
-        &cancel,
+        cancel,
     )?
     .into_value();
     let models = select(&parsed, &Default::default(), limits.model, &bounds, &storage)?.into_value();
@@ -189,7 +197,8 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool, const FOREI
             if SWAP { &own } else { output },
         )?;
         if SWAP {
-            let other = compile_named::<UseEmissionBudget>("second").expect("second real package");
+            let other = compile_under::<UseEmissionBudget>("second", cancel)
+                .expect("second real package");
             let replacement =
                 super::package::<UseEmissionBudget>(&other, SpineLimits::default().package, cancel)
                     .expect("second real emission")

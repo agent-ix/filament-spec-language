@@ -5,11 +5,11 @@
 //! of a member the plan value does not have.
 
 use crate::bounded::{link_dispatch, package_input_from_sources};
-use crate::kernel::{admit_unit, assemble};
+use crate::kernel::{admit_unit, assemble, bounds, built, integer_text, storage};
 use crate::{reward_evaluator, TEST_PACKAGE_NAME};
 use filament_exact::ValueType;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_semantics::check::CheckedSynthesis;
+use fsl_semantics::check::{CheckedSynthesis, SourceCheckedGraph};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -26,9 +26,29 @@ object Order identity (id) {
 population orders: Order;
 ";
 
+/// The checked graph of a unit, read as its one synthesis.
+struct Checked(SourceCheckedGraph);
+
+impl std::ops::Deref for Checked {
+    type Target = CheckedSynthesis;
+
+    fn deref(&self) -> &CheckedSynthesis {
+        self.0
+            .syntheses()
+            .first()
+            .expect("the unit declares one synthesis")
+    }
+}
+
+impl std::fmt::Debug for Checked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&**self, formatter)
+    }
+}
+
 /// Checks a unit declaring `Lengths` as `lengths` and one plan synthesis with
 /// `objective` and `goal`; the checked plan synthesis, or the refusals.
-fn check(lengths: &str, objective: &str, goal: &str) -> Result<CheckedSynthesis, String> {
+fn check(lengths: &str, objective: &str, goal: &str) -> Result<Checked, String> {
     check_model(SHOP, lengths, objective, goal)
 }
 
@@ -37,11 +57,11 @@ fn check_model(
     lengths: &str,
     objective: &str,
     goal: &str,
-) -> Result<CheckedSynthesis, String> {
+) -> Result<Checked, String> {
     check_model_with_types(model_text, lengths, objective, goal, "")
 }
 
-fn check_step_sum(lengths: &str, objective: &str, goal: &str) -> Result<CheckedSynthesis, String> {
+fn check_step_sum(lengths: &str, objective: &str, goal: &str) -> Result<Checked, String> {
     check_step_sum_with_types(lengths, objective, goal, "")
 }
 
@@ -50,7 +70,7 @@ fn check_step_sum_with_types(
     objective: &str,
     goal: &str,
     types: &str,
-) -> Result<CheckedSynthesis, String> {
+) -> Result<Checked, String> {
     let model = SHOP
         .replace(
             "object Order identity (id)",
@@ -67,7 +87,7 @@ fn check_model_with_types(
     objective: &str,
     goal: &str,
     types: &str,
-) -> Result<CheckedSynthesis, String> {
+) -> Result<Checked, String> {
     check_under(
         model_text,
         lengths,
@@ -85,7 +105,7 @@ fn check_under(
     goal: &str,
     types: &str,
     limits: CheckingLimits,
-) -> Result<CheckedSynthesis, String> {
+) -> Result<Checked, String> {
     let model = fsl_cst::diagnostic::read_source(
         fsl_foundation::SourceIdentity::new("agent-ix", "test:shop-model"),
         "shop.fsl",
@@ -137,11 +157,7 @@ fn check_under(
             &reward_evaluator::ZeroRewardEvaluator,
         )
         .map_err(|refusals| format!("{refusals:?}"))?;
-    Ok(graph
-        .syntheses()
-        .first()
-        .expect("the unit declares one synthesis")
-        .clone())
+    Ok(Checked(graph))
 }
 
 #[trace("FSpec-FR-800")]
@@ -178,13 +194,13 @@ fn a_deterministic_plan_declares_only_its_four_record_fields() {
         .plan_facts()
         .expect("a checked plan carries its facts");
     assert!(facts.probability().is_none());
-    let CompositeShape::Record(fields) = facts
-        .scope()
-        .types()
-        .composite(plan.shape().plan().clone())
-        .expect("the generated plan declaration")
-        .shape()
-    else {
+    let CompositeShape::Record(fields) = built(facts.scope().types().composite(
+        plan.shape().plan(),
+        &bounds(),
+        &storage(),
+    ))
+    .expect("the generated plan declaration")
+    .shape() else {
         panic!("the plan value has a record declaration");
     };
     assert_eq!(
@@ -410,13 +426,13 @@ fn mixed_operation_receivers_use_a_sealed_typed_union() {
     let handle = shape
         .receiver_union()
         .expect("distinct receiver types use a union");
-    let CompositeShape::Union(members) = facts
-        .scope()
-        .types()
-        .composite(handle.clone())
-        .unwrap()
-        .shape()
-    else {
+    let CompositeShape::Union(members) = built(facts.scope().types().composite(
+        handle,
+        &bounds(),
+        &storage(),
+    ))
+    .unwrap()
+    .shape() else {
         panic!("receiver union");
     };
     assert_eq!(members.len(), 2);
@@ -439,13 +455,13 @@ fn mixed_operation_receivers_use_a_sealed_typed_union() {
         members[0].member().unwrap().declaration(),
         members[1].member().unwrap().declaration()
     );
-    let CompositeShape::Record(fields) = facts
-        .scope()
-        .types()
-        .composite(shape.step().clone())
-        .unwrap()
-        .shape()
-    else {
+    let CompositeShape::Record(fields) = built(facts.scope().types().composite(
+        shape.step(),
+        &bounds(),
+        &storage(),
+    ))
+    .unwrap()
+    .shape() else {
         panic!("step record");
     };
     let receiver = fields
@@ -578,8 +594,8 @@ fn a_decimal_step_sum_retains_its_complete_declared_summand_type() {
                 objective.root().value_type()
             );
         };
-        assert_eq!(total.lower().to_string(), "0");
-        assert_eq!(total.upper().to_string(), "10000");
+        assert_eq!(integer_text(total.lower()), "0");
+        assert_eq!(integer_text(total.upper()), "10000");
         assert_eq!((total.min_scale(), total.max_scale()), (2, 2));
         assert_eq!(total.rounding(), filament_exact::RoundingMode::Exact);
     }

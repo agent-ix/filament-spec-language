@@ -629,7 +629,7 @@ pub struct NegotiatedItem {
 ///
 /// # Errors
 /// Returns the shared binding or missing-provision refusal before any item runs.
-#[implements("FR-255-AC-71")]
+#[implements("FR-255-AC-71", "FR-276-AC-1", "FR-276-AC-7")]
 pub fn analyze(
     package: &fsl_package::CheckedPackage,
     request: &super::AnalyzeRequest<'_>,
@@ -640,6 +640,11 @@ pub fn analyze(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    // The request is decoded, so its items are open: a cancellation settles
+    // each one, and no engine runs.
+    if let Some(cause) = cancel.cause() {
+        return Ok(interrupted(request, limits, cause));
+    }
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = request.invocation.clone();
     limits
@@ -657,7 +662,7 @@ pub fn analyze(
             |claim| super::EngineBounds::source_invariant(package, claim),
         )
         .map_err(fsl_foundation::diagnostic::StageFailure::Refused)?;
-    analyze_bound(
+    let settled = analyze_bound(
         analysis,
         &request.binding,
         &request.provision,
@@ -671,7 +676,54 @@ pub fn analyze(
             source_read: None,
             checkpoint: &|_| None,
         },
-    )
+    );
+    match settled {
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
+            Ok(interrupted(request, limits, cause))
+        }
+        settled => settled,
+    }
+}
+
+/// `request` stopped by `cause` before its items ran: one `incomplete` record
+/// per item. The outcome writes under a handle of its own, since the run's has
+/// tripped.
+#[implements("FR-276-AC-1", "FR-276-AC-7")]
+fn interrupted(
+    request: &super::AnalyzeRequest<'_>,
+    limits: &super::AnalyzeLimits,
+    cause: filament_exact::CancelCause,
+) -> fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome> {
+    fsl_foundation::diagnostic::Staged::new(super::AnalyzeOutcome {
+        route_root: limits.route_root(&filament_exact::Cancel::new()),
+        recording_settlements: Vec::new(),
+        shared_recording_outputs: BTreeMap::new(),
+        records: request
+            .items
+            .iter()
+            .map(|negotiated| {
+                fsl_replay::TerminalRecord::open_item_stopped(
+                    negotiated.item.request_index,
+                    super::interrupted_record(cause),
+                )
+            })
+            .collect(),
+        precomputed_outcomes: BTreeMap::new(),
+        diagnostic_items: Vec::new(),
+        counterexamples: Vec::new(),
+        diagnostics: Vec::new(),
+        aggregate: Ok(super::Aggregate::Attainable),
+        details: Vec::new(),
+        item_diagnostics: BTreeMap::new(),
+        protocol_conformance: BTreeMap::new(),
+        closed_form: Default::default(),
+        graphs: super::DocumentGraphs::default(),
+        output_admission: std::cell::RefCell::new(fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: limits.subject.emit.projected_nodes,
+            },
+        )),
+    })
 }
 
 /// [`analyze`] over `analysis`, where an item of `components` is analyzed

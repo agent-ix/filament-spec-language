@@ -79,9 +79,9 @@ mod task_preparation;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
-    unknown_claim, unknown_option, write_run, AnalyzeDocumentError, ItemReads, ItemSelection,
-    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun,
-    SettlementGraphs, SubjectSelection,
+    unknown_claim, unknown_option, write_run, AnalyzeDocumentError, Held, ItemReads, ItemSelection,
+    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledLedger, SettledParts, SettledRun,
+    SettlementGraphs, SubjectSelection, Unprocessed,
 };
 
 /// A package family that stops the request before execution (FR-940).
@@ -338,6 +338,14 @@ pub struct PackageRun<'a> {
     pub invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     /// The caller-selected source observation identity for function replay.
     pub source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+}
+
+impl Unprocessed for Named<'_> {
+    fn keep(self, ledger: &SettledLedger) {
+        if let Self::Settled(item) = self {
+            item.keep(ledger);
+        }
+    }
 }
 
 /// One item as the package's name tables resolve it.
@@ -601,6 +609,7 @@ fn settle_package_run_inner(
         operation,
         None,
         checkpoint,
+        &SettledLedger::default(),
         |admitted, _| admitted.execute().map(|(_, result)| result),
     )?
 }
@@ -626,6 +635,7 @@ pub fn with_admitted_package_analyze<R>(
         cancel,
         fsl_replay::Operation::Analyze,
         &|_| None,
+        &SettledLedger::default(),
         visit,
     )
 }
@@ -638,6 +648,7 @@ pub fn with_admitted_package_and_checkpoint<R>(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     checkpoint: super::super::ItemCheckpoint<'_>,
+    ledger: &SettledLedger,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
     with_package_settlement(
@@ -648,6 +659,7 @@ pub fn with_admitted_package_and_checkpoint<R>(
         operation,
         None,
         checkpoint,
+        ledger,
         |admitted, _| visit(admitted),
     )
 }
@@ -742,6 +754,7 @@ pub fn with_admitted_package_protocol_monitor<R>(
         fsl_replay::Operation::Analyze,
         Some(&recording),
         &|_| None,
+        &SettledLedger::default(),
         |admitted, input| {
             visit(AdmittedProtocolMonitor {
                 input,
@@ -769,6 +782,7 @@ pub fn with_admitted_package_prove<R>(
         cancel,
         fsl_replay::Operation::Prove,
         &|_| None,
+        &SettledLedger::default(),
         visit,
     )
 }
@@ -794,6 +808,7 @@ fn with_package_settlement<R>(
     operation: fsl_replay::Operation,
     streamed: Option<&std::cell::OnceCell<Vec<u8>>>,
     checkpoint: super::super::ItemCheckpoint<'_>,
+    ledger: &SettledLedger,
     visit: impl for<'v> FnOnce(
         super::AdmittedAnalyze<'v, PackageRunError>,
         Option<&'v fsl_eval::simulation::model::ModelCheckInput<'v>>,
@@ -814,6 +829,7 @@ fn with_package_settlement<R>(
     } = run;
     // The package run's own route: resolution, input preparation and the
     // shared subject admission run under the request's bounds and cancel.
+    ledger.clear();
     let root = limits.route_root(cancel);
     let mut exec = root.exec();
     let explicit_items = items.is_some();
@@ -823,11 +839,11 @@ fn with_package_settlement<R>(
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
     let hybrid_reader = package.hybrid_reader();
-    let named = if let Some((function, call_items)) = call {
+    let mut named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
         }
-        call_items
+        let values = call_items
             .iter()
             .zip(items)
             .map(|(item, selection)| Named::Value {
@@ -838,15 +854,16 @@ fn with_package_settlement<R>(
                 claim: Some(item.claim.clone()),
                 role: Some(filament_contract_model::CheckedOccurrenceRole::Expression),
             })
-            .collect()
+            .collect();
+        Held::new(ledger, values)
     } else {
-        resolve_names(package, items, &hybrid_reader, &exec)?
+        resolve_names(package, items, &hybrid_reader, &exec, ledger)?
     };
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so both reads share the route's bounds and storage.
     let mut facts: BTreeMap<RequestIndex, super::composition_item::CompositionFacts> =
         BTreeMap::new();
-    for item in &named {
+    for item in named.iter() {
         if let Named::Composition {
             index, declaration, ..
         } = item
@@ -864,7 +881,7 @@ fn with_package_settlement<R>(
         .iter()
         .any(|item| matches!(item, Named::Simulation(_)));
     let mut protocol_refinements = Vec::new();
-    for selected in &named {
+    for selected in named.iter() {
         let Named::Refinement {
             index,
             declaration,
@@ -898,7 +915,7 @@ fn with_package_settlement<R>(
                 form: "task-product-selection",
             },
         );
-        for item in &named {
+        for item in named.iter() {
             context.poll().map_err(|stop| {
                 input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
             })?;
@@ -1038,7 +1055,7 @@ fn with_package_settlement<R>(
         invocation: invocation.as_ref(),
         source_observation: source_observation.as_ref(),
     };
-    let mut resolved = Vec::with_capacity(named.len());
+    let mut resolved = Held::new(ledger, Vec::with_capacity(named.len()));
     let mut routes: BTreeMap<RequestIndex, Route<'_>> = BTreeMap::new();
     let mut owners: BTreeMap<OccurrenceKey, Option<String>> = BTreeMap::new();
     let mut clause_claims: Vec<OccurrenceKey> = Vec::new();
@@ -1053,7 +1070,9 @@ fn with_package_settlement<R>(
     let mut schedule_claims: Vec<OccurrenceKey> = Vec::new();
     let mut probability_claims: Vec<OccurrenceKey> = Vec::new();
     let mut hybrid_items = BTreeMap::new();
-    for item in named {
+    // Popped, so an early return leaves the rest held.
+    named.reverse();
+    while let Some(item) = named.pop() {
         match item {
             Named::Hybrid {
                 index,
@@ -1173,9 +1192,15 @@ fn with_package_settlement<R>(
     } = compositions;
     routes.extend(premise_routes);
     clause_claims.extend(premise_claims);
-    let resolved =
-        source_availability::settle(resolved, &routes, input.as_ref(), &premise_inputs, &exec)
-            .map_err(input_refusal)?;
+    source_availability::settle(
+        &mut resolved,
+        &routes,
+        input.as_ref(),
+        &premise_inputs,
+        &exec,
+    )
+    .map_err(input_refusal)?;
+    ledger.set_open(&resolved);
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)
@@ -1267,7 +1292,7 @@ fn with_package_settlement<R>(
         gates,
         negotiated,
         unrouted_items,
-        settled,
+        placeholders,
         echoes,
         simulations,
     } = negotiate_items(
@@ -1549,6 +1574,8 @@ fn with_package_settlement<R>(
             super::super::split_records_over_retaining_with_precomputed(records, None, &exec);
         super::gate_compositions(&mut records, &gates);
         let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
+        let mut settled = ledger.take_records();
+        settled.extend(placeholders);
         let mut simulated = Vec::new();
         if let Some(model) = model_input.as_ref() {
             for item in &simulations {
@@ -1574,7 +1601,10 @@ fn with_package_settlement<R>(
                         .into());
                     }
                     Err(super::super::simulation_item::SimulationFault::AdmissionStopped(error)) => {
-                        return Err((*error).into());
+                        let Some(cause) = error.interruption() else {
+                            return Err((*error).into());
+                        };
+                        settled.insert(item.index, super::interrupted_simulation(item.index, cause));
                     }
                     Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                         return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
@@ -1736,12 +1766,13 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 #[implements("FR-940-AC-6", "FR-850-AC-9")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
-fn resolve_names<'s>(
+fn resolve_names<'l, 's>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
     hybrid_reader: &fsl_package::PackageHybridReader<'_>,
     exec: &EvalContext<'_>,
-) -> Result<Vec<Named<'s>>, PackageRunError> {
+    ledger: &'l SettledLedger,
+) -> Result<Held<'l, Named<'s>>, PackageRunError> {
     let clauses = view.clause_names();
     let declared = view.declared_names();
     let unnamed = !view.unnamed_claims().is_empty();
@@ -1750,7 +1781,7 @@ fn resolve_names<'s>(
         .into_iter()
         .map(|selection| selection.identity)
         .collect();
-    let mut named = Vec::with_capacity(selections.len());
+    let mut named = Held::new(ledger, Vec::with_capacity(selections.len()));
     for selection in selections {
         let index = RequestIndex::new(named.len());
         let unknown_kind = selection

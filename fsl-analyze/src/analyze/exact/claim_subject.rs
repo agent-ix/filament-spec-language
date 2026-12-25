@@ -10,6 +10,7 @@ use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use ix_trace_rs::implements;
 
@@ -83,19 +84,23 @@ pub(super) fn claim_bindings(
     };
     let listed = system
         .claim_instances(over.1, exec.bounds(), exec.storage())
-        .map_err(|refusal| match refusal {
-            NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
-                ExactProbabilityGraphError::RequiresBound
-            }
-            NoClaimInstances::NotSimulated(NotSimulated::Extent(
-                fsl_semantics::family::ClassifyFailure::Limit(_),
-            )) => ExactProbabilityGraphError::ExtentLimit,
-            NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(_)) => {
-                ExactProbabilityGraphError::ConflictingIdentity
-            }
-            NoClaimInstances::NotSimulated(_) => ExactProbabilityGraphError::ExpansionRefused,
-            NoClaimInstances::NoInitialState => ExactProbabilityGraphError::NoInitialState,
-            NoClaimInstances::NoInstance => ExactProbabilityGraphError::NoInstance,
+        // A stop keeps its record: it is never a refused expansion.
+        .map_err(|refusal| match stop_of(refusal) {
+            Err(record) => ClaimSubjectError::Stopped(record),
+            Ok(refusal) => ClaimSubjectError::from(match refusal {
+                NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
+                    ExactProbabilityGraphError::RequiresBound
+                }
+                NoClaimInstances::NotSimulated(NotSimulated::Extent(
+                    fsl_semantics::family::ClassifyFailure::Limit(_),
+                )) => ExactProbabilityGraphError::ExtentLimit,
+                NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(_)) => {
+                    ExactProbabilityGraphError::ConflictingIdentity
+                }
+                NoClaimInstances::NotSimulated(_) => ExactProbabilityGraphError::ExpansionRefused,
+                NoClaimInstances::NoInitialState => ExactProbabilityGraphError::NoInitialState,
+                NoClaimInstances::NoInstance => ExactProbabilityGraphError::NoInstance,
+            }),
         })?;
     listed
         .as_slice()
@@ -111,6 +116,23 @@ pub(super) fn claim_bindings(
             })
         })
         .collect()
+}
+
+/// The stop `refusal` carries, or `refusal` itself when it is not a stop.
+fn stop_of(refusal: NoClaimInstances) -> Result<NoClaimInstances, Box<StopRecord>> {
+    let NoClaimInstances::NotSimulated(refusal) = refusal else {
+        return Ok(refusal);
+    };
+    let refusal = match refusal {
+        NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            NotSimulated::from(stop)
+        }
+        other => other,
+    };
+    match refusal {
+        NotSimulated::Stopped(record) => Err(Box::new(record)),
+        other => Ok(NoClaimInstances::NotSimulated(other)),
+    }
 }
 
 /// The workload a claim's scheduler names in `system`, or `None` for every

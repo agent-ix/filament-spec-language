@@ -261,17 +261,25 @@ pub(crate) fn assert_native_join_limits(
     storage.builder_bytes = 0;
     let mut ctx = fsl_replay_spine::route::route_ctx(fixture.bounds(), storage);
     let refusal = replay(wire.fixture_copy(), &mut ctx).expect_err("no native storage");
+    // The route keeps the denial either as the kernel stop or, where its
+    // admission already recorded it, as the FR-286 record of that stop.
+    let retained = match &refusal {
+        fsl_replay::ReplayRefusal::ValueMaterialization(Stop::Physical(
+            PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                ..
+            },
+        )) => true,
+        fsl_replay::ReplayRefusal::Stopped(record) => {
+            record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.setting == Some("storage.builder_bytes")
+                && record.bound == Some(0)
+        }
+        _ => false,
+    };
     assert!(
-        matches!(
-            refusal,
-            fsl_replay::ReplayRefusal::ValueMaterialization(Stop::Physical(
-                PhysicalStop::WorkspaceLimit {
-                    class: StorageClass::Builder,
-                    bound: 0,
-                    ..
-                }
-            ))
-        ),
+        retained,
         "the original live storage stop must be retained: {refusal:?}"
     );
 }

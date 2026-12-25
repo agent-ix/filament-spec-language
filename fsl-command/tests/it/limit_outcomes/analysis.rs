@@ -215,10 +215,6 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                     ),
                     "value-validity alone cannot use a spill ceiling: {value}"
                 );
-                assert!(
-                    !matches!(routed_limit, Some((Setting::EmitUseLocationStorage, _))),
-                    "expected E4 source capture to stop: {value}"
-                );
                 if routed_limit.is_some() {
                     assert!(
                         value["items"]
@@ -227,25 +223,39 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         "{phase:?}: {value}"
                     );
                 }
+                // FR-255-AC-50: the routed item's emission is what the E4
+                // storage allowance bounds, so its record carries the denial.
+                if let Some((name @ Setting::EmitUseLocationStorage, bound)) = routed_limit {
+                    let cause = &value["items"][0]["record"]["cause"];
+                    assert_eq!(cause["kind"], "limit-reached", "{value}");
+                    assert_eq!(cause["setting"], name.name(), "{value}");
+                    assert_eq!(cause["bound"], bound.to_string(), "{value}");
+                    let attempted = cause["counter"].as_str().unwrap().parse::<u128>().unwrap();
+                    assert!(attempted > u128::from(bound), "{value}");
+                }
                 if phase == Phase::Control {
                     assert_eq!(value["records"], 3, "{value}");
                     assert_eq!(events[1]["category"], "violation", "{events:?}");
                 }
-                if matches!(phase, Phase::Before | Phase::During) {
+                assert!(phase != Phase::Before, "{value}");
+                if phase == Phase::During {
                     assert_eq!(summary.exit_code, 22, "{value}");
                     assert_eq!(value["cancelled"], "requested", "{value}");
-                    assert_eq!(
-                        value["records"],
-                        u64::from(phase == Phase::During),
-                        "{value}"
-                    );
+                    assert_eq!(value["records"], 1, "{value}");
                 }
                 Outcome::new(summary.exit_code, json!({"events":events,"summary":value}))
             }
             Err(error) => {
-                assert!(!matches!(phase, Phase::Before | Phase::During), "{error:?}");
+                assert!(phase != Phase::During, "{error:?}");
                 assert!(events.is_empty(), "{events:?}");
                 let outcome = Outcome::error(&error);
+                // FR-853-AC-3: a handle tripped before the call opens no
+                // session and returns the cancelled open outcome.
+                if phase == Phase::Before {
+                    assert_eq!(outcome.exit, 22, "{}", outcome.value);
+                    assert_eq!(outcome.value["code"], "cancelled", "{}", outcome.value);
+                    return outcome;
+                }
                 if let Some((name, bound)) = routed_limit {
                     // The finite stream is observed, and Even is the only
                     // routed item. Neither runs a state-key search.
@@ -272,62 +282,13 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         "{}",
                         outcome.value
                     );
-                    // E4 can stop at source capture before item settlement.
-                    // Its command error carries a source locus in details.
                     let value = &outcome.value;
-                    if name == Setting::EmitUseLocationStorage {
-                        let command::RunCause::Spine(failure) = &error.cause else {
-                            panic!("expected E4 refusal: {error:?}");
-                        };
-                        let fsl_replay::spine::CompileRefusal::Link(
-                            fsl_package::LinkRefusal::SourceCapture(
-                                fsl_package::EmitRefusal::UseLocationLimit { limit, .. },
-                            ),
-                        ) = &failure.refusal
-                        else {
-                            panic!("expected source capture limit: {failure:?}");
-                        };
-                        assert_eq!(limit.setting(), name);
-                        assert_eq!(limit.configured_bound(), bound);
-                        let (cause, actual) = ("logical-storage-exceeded", 2);
-                        assert_eq!(bound, 0);
-                        assert_eq!(limit.actual(), actual);
-                        assert_eq!(value["stage"], "emit", "{value}");
-                        assert_eq!(value["cause"], cause, "{value}");
-                        let fields = json!({"kind": cause, "bound": "0", "actual": actual.to_string(), "setting": name.name()});
-                        let mut expected = fields.clone();
-                        expected["source"] =
-                            json!({"authority":"monitor-contracts","identity":"load"});
-                        expected["path"] = json!("load.fsl");
-                        expected["span"] = Value::Null;
-                        assert_eq!(value["details"], expected, "{value}");
-                        let bytes = fsl_foundation::canonical_json::encode(value).unwrap();
-                        assert!(
-                            matches!(
-                                fsl_replay::spine::read_native_run_result(&bytes),
-                                Ok(fsl_replay::spine::NativeRunResult::CommandError(_))
-                            ),
-                            "{value}"
-                        );
-                        let bytes = fsl_command::outcome_format::outcome_document_bytes(
-                            &error.outcome_document(),
-                        )
-                        .unwrap();
-                        let read = fsl_replay::read_outcome_document(&bytes)
-                            .expect("monitor E4 diagnostic");
-                        assert_eq!(read.operation(), fsl_replay::Operation::Monitor);
-                        let diagnostic = &read.diagnostics()[0];
-                        assert_eq!(diagnostic["code"], "stage_limit_exceeded");
-                        assert_eq!(diagnostic["cause"], cause);
-                        assert_eq!(diagnostic["details"], fields);
-                    } else {
-                        let details = &value["details"];
-                        assert_eq!(details["setting"], name.name(), "{value}");
-                        assert_eq!(details["bound"], bound.to_string(), "{value}");
-                        assert_eq!(details["kind"], name.kind().catalog_cause(), "{value}");
-                        let actual = details["actual"].as_str().unwrap().parse::<u128>().unwrap();
-                        assert!(actual > u128::from(bound), "{value}");
-                    }
+                    let details = &value["details"];
+                    assert_eq!(details["setting"], name.name(), "{value}");
+                    assert_eq!(details["bound"], bound.to_string(), "{value}");
+                    assert_eq!(details["kind"], name.kind().catalog_cause(), "{value}");
+                    let actual = details["actual"].as_str().unwrap().parse::<u128>().unwrap();
+                    assert!(actual > u128::from(bound), "{value}");
                 }
                 outcome
             }

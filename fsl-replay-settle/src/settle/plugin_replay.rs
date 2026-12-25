@@ -486,7 +486,7 @@ pub enum PluginReplayRefusal {
     /// The occurrence key is neither the `declaration` occurrence of a
     /// checked function declaration nor the occurrence of a requirement
     /// record of the package.
-    #[error("missing_declaration/missing-name: the package holds no function declaration or requirement record at {key:?}")]
+    #[error("missing_declaration/missing-name: the package holds no function declaration or requirement record at {key_text}", key_text = fsl_foundation::identity_text::occurrence_for_message(.key))]
     UnknownOccurrence {
         /// The occurrence key.
         key: OccurrenceKey,
@@ -494,7 +494,7 @@ pub enum PluginReplayRefusal {
     /// The item is not a function-contract item: its counterexample cannot
     /// be replayed as a predicate (FR-098 decides only that a Boolean
     /// function returns `true`).
-    #[error("unknown_required_feature/unsupported-feature: the item at {key:?} is not a function-contract item")]
+    #[error("unknown_required_feature/unsupported-feature: the item at {key_text} is not a function-contract item", key_text = fsl_foundation::identity_text::occurrence_for_message(.key))]
     NotReplayable {
         /// The occurrence key.
         key: OccurrenceKey,

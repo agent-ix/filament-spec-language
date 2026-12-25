@@ -1185,18 +1185,18 @@ impl ModelRefusalCause {
     }
 
     /// The setting, bound and needed count of a reached walk ceiling or intake
-    /// size limit, and whether it bounds an input.
-    fn budget(&self) -> Option<(fsl_foundation::Setting, u64, u128, bool)> {
+    /// size limit.
+    fn budget(&self) -> Option<(fsl_foundation::Setting, u64, u128)> {
         match self {
             Self::AncestorSteps { limit, setting, .. }
             | Self::FamilySteps { limit, setting, .. } => {
-                Some((*setting, *limit, u128::from(*limit) + 1, false))
+                Some((*setting, *limit, u128::from(*limit) + 1))
             }
             Self::IntakeLimitExceeded {
                 limit,
                 bound,
                 actual,
-            } => Some((limit.setting(), *bound, u128::from(*actual), true)),
+            } => Some((limit.setting(), *bound, u128::from(*actual))),
             _ => None,
         }
     }
@@ -1205,7 +1205,7 @@ impl ModelRefusalCause {
     /// or intake size limit.
     pub fn stop_record(&self) -> Option<fsl_foundation::stop_record::StopRecord> {
         self.budget()
-            .map(|(setting, bound, needed, input)| model_stop(setting, bound, needed, input))
+            .map(|(setting, bound, needed)| model_stop(setting, bound, needed))
     }
 
     /// FR-096: the catalog payload of this cause, for a cause with a row in
@@ -1232,16 +1232,14 @@ impl ModelRefusalCause {
             // caller-budget record.
             Self::AncestorSteps { .. }
             | Self::FamilySteps { .. }
-            | Self::IntakeLimitExceeded { .. } => {
-                self.budget().map(|(setting, bound, needed, _)| {
-                    std::collections::BTreeMap::from([
-                        ("setting", setting.name().to_owned()),
-                        ("kind", setting.kind().catalog_cause().to_owned()),
-                        ("bound", bound.to_string()),
-                        ("actual", needed.to_string()),
-                    ])
-                })
-            }
+            | Self::IntakeLimitExceeded { .. } => self.budget().map(|(setting, bound, needed)| {
+                std::collections::BTreeMap::from([
+                    ("setting", setting.name().to_owned()),
+                    ("kind", setting.kind().catalog_cause().to_owned()),
+                    ("bound", bound.to_string()),
+                    ("actual", needed.to_string()),
+                ])
+            }),
             Self::UnclosedMethodSet { .. }
             | Self::UnknownOriginal { .. }
             | Self::UnknownCandidate { .. }
@@ -1342,7 +1340,7 @@ impl ModelRefusalCause {
             Self::AncestorSteps { .. }
             | Self::FamilySteps { .. }
             | Self::IntakeLimitExceeded { .. } => {
-                let Some((setting, bound, needed, _)) = self.budget() else {
+                let Some((setting, bound, needed)) = self.budget() else {
                     return Ok(None);
                 };
                 output.text("setting", setting.name())?;

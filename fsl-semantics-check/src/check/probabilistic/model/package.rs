@@ -163,7 +163,7 @@ pub struct PackageProbabilistic {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PackageProbabilisticRefusal {
     /// A node names an object type no selected domain package declares.
-    #[error("no selected domain package declares the object type of {0:?}")]
+    #[error("no selected domain package declares the object type of {node_0}", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     UnknownModel(NodeKey),
     /// A node names an operation its object type does not declare.
     #[error("the object type declares no operation `{0}`")]

@@ -130,6 +130,26 @@ impl NativeAnalysis for Host {
     }
 }
 
+const PLANNER_SETTLEMENTS: [&str; 3] = [
+    "composition-settlement.json",
+    "composition-wrong-assumptions.json",
+    "composition-wrong-subject.json",
+];
+
+/// A published settlement input with the planner bound under FSL's wire name:
+/// the fixtures say `max_work` where FSL reads `max_steps`.
+fn with_step_bound(content: &[u8]) -> Vec<u8> {
+    let mut request: Value = serde_json::from_slice(content).expect("a published request");
+    let limits = request["limits"]
+        .as_object_mut()
+        .expect("the settlement states limits");
+    let bound = limits
+        .remove("max_work")
+        .expect("the published planner bound");
+    limits.insert("max_steps".to_owned(), bound);
+    serde_json::to_vec(&request).expect("request bytes")
+}
+
 fn fixture(request: &str) -> (Vec<InputFile>, Vec<Vec<u8>>) {
     let prefix = format!("{ROOT}inputs/");
     let family = request.split('-').next().unwrap();
@@ -159,7 +179,11 @@ fn fixture(request: &str) -> (Vec<InputFile>, Vec<Vec<u8>>) {
             kind,
             path: name.to_owned(),
         });
-        bytes.push(content.to_vec());
+        bytes.push(if PLANNER_SETTLEMENTS.contains(&name) {
+            with_step_bound(content)
+        } else {
+            content.to_vec()
+        });
     }
     assert!(files.iter().any(|file| file.path == request));
     (files, bytes)

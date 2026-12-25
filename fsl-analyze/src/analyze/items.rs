@@ -1636,8 +1636,7 @@ pub enum DerivedItemMismatch {
     /// node of its obligation identity (FSpec FR-368, ADR-013 O-09): the
     /// run answers another subject's item.
     #[error(
-        "stale_dependency/content-mismatch: no model_root of the run's package anchors request item {index:?} at {occurrence:?}"
-    )]
+        "stale_dependency/content-mismatch: no model_root of the run's package anchors request item {index:?} at {occurrence_text}", occurrence_text = fsl_foundation::identity_text::occurrence_for_message(.occurrence))]
     OtherAnchor {
         /// The request item's index.
         index: RequestIndex,
@@ -2781,6 +2780,11 @@ fn model_refusal_borrowed(
             bounds,
             storage,
         ),
+        // FR-255-AC-1: an emit limit reached by the clause-root emission
+        // settles the item as every other emit limit does.
+        ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::EmitLimit(refusal))) => {
+            Refusal::UnavailableEmission(refusal)
+        }
         // The clause-root read reached a caller limit (`i2.*`): the refusal
         // keeps the limit's own code and names its setting, bound and the
         // count reached (FR-255 Behavior 1), not the broken-invariant code.

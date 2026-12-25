@@ -620,6 +620,9 @@ impl SettledRun {
         documents: &DocumentProvision,
         exec: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), super::AnalyzeDocumentError> {
+        // These decisions annotate records the run has already settled.
+        let projection = crate::analyze::SettledProjection::of(exec);
+        let exec = &projection.exec();
         let selected = selections(items).map_err(|_| super::AnalyzeDocumentError::Fault)?;
         // Normalize each provision identity once, including identities selected
         // repeatedly. File-byte accounting has already happened in command intake.

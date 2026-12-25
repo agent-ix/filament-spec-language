@@ -744,13 +744,9 @@ mod tests {
                             assert_eq!(incoming.transition, 17);
                             assert_eq!(incoming.ordinal, 0);
                             assert_eq!(incoming.key.as_bytes(), b"1");
-                            let fsl_eval::simulation::ExpansionFailure::Stopped(record) = stop
-                            else {
-                                panic!("the sample reached a portable stop: {stop:?}");
-                            };
                             assert_eq!(
-                                record.cause,
-                                fsl_foundation::stop_record::StopCause::StorageLimit
+                                stop.catalog_code(),
+                                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
                             );
                             ObserverDecision::Stop
                         }

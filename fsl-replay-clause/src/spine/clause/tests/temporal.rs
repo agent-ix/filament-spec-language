@@ -61,7 +61,7 @@ fn assert_integer_bits_stop(stop: &fsl_foundation::stop_record::StopRecord) {
     assert_eq!(
         stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
         Some((
-            filament_exact::Needed::AtLeast(1),
+            filament_exact::Needed::Exact(1),
             fsl_foundation::stop_record::StopUnit::Bits
         ))
     );
@@ -1522,24 +1522,25 @@ fn timestamped_window_visits_and_first_result_survive_a_value_stop() {
     };
     assert!(full_siblings.usage.temporal_visits > 0);
 
-    let mut value_limited_siblings = timestamped_with(
-        Unit::TimestampedEach,
-        &[0, 10],
-        &[0, 0],
-        12,
-        Some(12),
-    );
-    value_limited_siblings.accounting.integer_bits = 0;
-    let value_limited_siblings = report(value_limited_siblings);
-    let TemporalVerdict::Incomplete(stop) = outcome(&value_limited_siblings) else {
+    // One bit admits the zero observations, and the clause's literal 2 needs
+    // two, so the bound stops the scan itself.
+    let mut value_limited = timestamped_with(Unit::OwnerWindow, &[0, 10], &[0, 0], 12, Some(12));
+    value_limited.accounting.integer_bits = 1;
+    let value_limited = report(value_limited);
+    let TemporalVerdict::Incomplete(stop) = outcome(&value_limited) else {
         panic!(
-            "the value bound stops the sibling scan before a verdict: {:?}",
-            value_limited_siblings.disposition
+            "the value bound stops the scan before a verdict: {:?}",
+            value_limited.disposition
         );
     };
-    assert_integer_bits_stop(stop);
-    assert_eq!(value_limited_siblings.disposition.truth(), None);
-    assert!(value_limited_siblings.usage.temporal_visits > 0);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(1));
+    assert_eq!(value_limited.disposition.truth(), None);
+    assert!(value_limited.usage.temporal_visits > 0);
 }
 
 /// FR-501-AC-7/18 (TC-1295): order-sensitive operators require comparable

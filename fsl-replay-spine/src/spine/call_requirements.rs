@@ -283,6 +283,31 @@ pub fn run_with_requirements<W: super::SourceWriter, T>(
     ))
 }
 
+/// [`run_with_requirements`] without the call: the unit is compiled and its
+/// requirement items handed to `read`, and nothing is evaluated. A run whose
+/// caller already holds an interruption settles its items this way (FR-961).
+///
+/// # Errors
+///
+/// The refusals `run` makes before the call.
+#[implements("FR-961-AC-5")]
+pub fn compile_with_requirements<W: super::SourceWriter, T>(
+    request: RunRequest<'_>,
+    exec: &Exec,
+    read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
+) -> Result<T, Box<RunRefusal>> {
+    let call = request.call;
+    crate::spine::compile_reading_with_policy::<W, _>(
+        request,
+        crate::spine::CallEmissionPolicy::Requirements,
+        |checked, _, _, selections| {
+            let requirements = call_requirements_for(checked, call, exec)?
+                .with_temporal_selections(Arc::from(selections));
+            Ok(read(checked, &requirements))
+        },
+    )
+}
+
 /// Read the selected call's requirement items from an already checked unit.
 /// This is the compile-reuse counterpart of `run_with_requirements` for a
 /// caller that has already executed the call against that checked package.

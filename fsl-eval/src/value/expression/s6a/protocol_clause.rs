@@ -273,7 +273,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);
         let (evaluation, trail) =
-            machine.run_traced(clause.body().root(), clause.slots(), bindings)?;
+            machine.run_traced_clause(clause.body().root(), clause.slots(), bindings)?;
         env.trail = Some(trail);
         env.location = evaluation.location;
         env.losses = evaluation.losses;

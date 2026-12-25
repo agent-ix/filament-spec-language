@@ -63,13 +63,14 @@ fn key(view: &EffectiveView, name: &str) -> DeclarationKey {
 fn entry(view: &EffectiveView, owner: &str, original: &str) -> ViewEntry {
     let owner = &view.type_identities()[&key(view, owner)];
     let original = key(view, original);
-    view.declarations()
+    let found = view
+        .declarations()
         .iter()
         .find(|entry| {
             entry.owner_effective_type().as_ref() == Some(owner) && *entry.original() == original
         })
-        .expect("the owner/original correspondence exists")
-        .to_entry()
+        .expect("the owner/original correspondence exists");
+    built(found.to_entry(&bounds(), &storage()))
 }
 
 #[test]
@@ -113,7 +114,7 @@ fn inherited_source_member_keeps_original_and_changes_effective_owner() {
     let referenced: BTreeSet<_> = view.declarations().iter().map(|e| e.original()).collect();
     assert_eq!(referenced, originals);
     for entry in view.declarations() {
-        for fact in &entry.derivation() {
+        for fact in &built(entry.derivation(&bounds(), &storage())) {
             assert!(fact.inputs.iter().all(|input| originals.contains(input)));
         }
     }
@@ -255,7 +256,7 @@ fn source_diamond_retains_two_direct_facts_and_both_expanded_paths() {
     assert_eq!(
         view.declarations()
             .iter()
-            .filter(|e| e.effective_id() == join.effective_id)
+            .filter(|e| built(e.effective_id(&bounds(), &storage())) == join.effective_id)
             .count(),
         1
     );

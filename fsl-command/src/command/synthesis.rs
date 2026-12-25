@@ -1025,7 +1025,9 @@ fn check_candidate(
             Ok(filament_exact::Value::Integer(value)) => integer_value(value, &ctx.borrow())
                 .map_err(CheckCandidateStop::Kernel),
             Ok(filament_exact::Value::Boolean(holds)) => Ok(serde_json::json!(holds)),
-            Ok(other) => Ok(serde_json::json!({"value": format!("{other:?}")})),
+            Ok(other) => Ok(serde_json::json!({
+                "value": fsl_eval::simulation::model::value_json(other)
+            })),
             Err(fault) => Ok(serde_json::json!({"undefined": fault.to_string()})),
         }
     };

@@ -102,17 +102,17 @@ fn next_ordinal(occurrence: &OccurrenceKey) -> OccurrenceKey {
     )
 }
 
-fn assert_evaluation_search_stop(stop: Option<&fsl_foundation::stop_record::StopRecord>) {
-    let stop = stop.expect("the bounded evaluation retains its stop");
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
-    assert_eq!(stop.setting, Some("temporal_evidence.evaluation_steps"));
-    assert_eq!(stop.bound, Some(0));
+fn assert_integer_bits_stop(stop: Option<&fsl_foundation::stop_record::StopRecord>, bound: u64) {
+    let stop = stop.expect("the bounded run retains its stop");
     assert_eq!(
-        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
-        Some((
-            filament_exact::Needed::AtLeast(1),
-            fsl_foundation::stop_record::StopUnit::Count
-        ))
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(bound));
+    assert_eq!(
+        stop.needed.as_ref().map(|needed| needed.unit),
+        Some(fsl_foundation::stop_record::StopUnit::Bits)
     );
 }
 
@@ -637,10 +637,7 @@ fn a_search_stopped_evaluation_is_inconclusive_with_no_value() {
         "ParentOrder",
         violating_parent(),
         witness_source(),
-        |wire, _| {
-            wire.stage_limits
-                .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
-        },
+        |wire, _| wire.value_limits.integer_bits = 0,
     ))
     .expect("the replay settles");
     let arm = witness_arm(&result);
@@ -655,6 +652,7 @@ fn a_search_stopped_evaluation_is_inconclusive_with_no_value() {
     ));
     assert_eq!(arm.value(), None);
     assert!(arm.record().is_none());
+    assert_integer_bits_stop(arm.stop(), 0);
 }
 
 /// The refusal a stale identity gives, over changed-version with `adjust`
@@ -1370,30 +1368,34 @@ fn an_in_range_post_state_reports_no_range_violation() {
 }
 
 /// TC-517 step 7 (FR-122-AC-7): the range violation is retained as the
-/// witness even when the clause's search bound stops evaluation before it
-/// produces a value.
+/// witness even when a value bound stops evaluation before it produces a
+/// value. Eleven bits admit every observed value and the declared range; the
+/// clause's first operand, 4096, needs thirteen.
 #[trace("TC-517", "FR-122-AC-7")]
 #[test]
-fn a_range_violation_settles_even_when_search_stops_evaluation() {
+fn a_range_violation_settles_even_when_a_value_bound_stops_evaluation() {
+    let (text, _) = config_version_unit_and_packages();
+    let text = text.replacen(
+        "self.versionNumber = pre(self.versionNumber)",
+        "self.versionNumber < 4096 and self.versionNumber = pre(self.versionNumber)",
+        1,
+    );
     for source in [witness_source(), ReplaySource::Input(Vec::new())] {
         let wrapping_debit = invocation(
             &[object("root", 1, None), object("child", 0, Some("root"))],
             &[object("root", 1, None), object("child", -1, Some("root"))],
         );
         let result = replay(case_with(
-            config_version_unit(),
+            unit_for(text.clone(), config_version_domain_document()),
             "VersionUnchanged",
             wrapping_debit,
             source,
-            |wire, _| {
-                wire.stage_limits
-                    .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
-            },
+            |wire, _| wire.value_limits.integer_bits = 11,
         ))
         .expect("the replay settles");
         let (category, value, reproduced) = match result.result() {
             ReplayResult::Witness(arm) => {
-                assert_evaluation_search_stop(arm.stop());
+                assert_integer_bits_stop(arm.stop(), 11);
                 (
                     arm.category(),
                     arm.value(),
@@ -1401,7 +1403,7 @@ fn a_range_violation_settles_even_when_search_stops_evaluation() {
                 )
             }
             ReplayResult::Input(arm) => {
-                assert_evaluation_search_stop(arm.stop());
+                assert_integer_bits_stop(arm.stop(), 11);
                 (
                     arm.category(),
                     arm.value(),

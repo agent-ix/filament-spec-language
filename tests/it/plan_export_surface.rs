@@ -3552,16 +3552,15 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         },
         &mut crate::negotiation::Fr290,
         &cancel,
-    );
+    )
+    .expect("FR-620-AC-21 settles each open item of a decoded request");
+    assert_eq!(cancelled.exit_code, 22);
+    assert_eq!(cancelled.records.len(), 1);
     assert!(
         matches!(
-            cancelled,
-            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
-                stop: Some(filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested,
-                }),
-                record,
-            }) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            cancelled.records[0].value(),
+            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "FR-620-AC-21 retains cancellation observed at boundary entry"
     );

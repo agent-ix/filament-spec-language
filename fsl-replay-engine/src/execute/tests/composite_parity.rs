@@ -408,9 +408,9 @@ fn declared(node: NodeKey, path: &[u32], finite: FiniteBound) -> DeclaredDomain 
 }
 
 /// FR-358-AC-1 (TC-907 step 1): at `E`, with operands that differ in one
-/// element, the exact outcome is `{ equal: false }` over every pair; a
-/// shadow that differs in the verdict or in the pair count settles
-/// `Diverged`, and the exact outcome settles `Agrees`.
+/// element, the exact verdict is `false`; a shadow that differs in the
+/// verdict settles `Diverged`, and a shadow with that verdict settles
+/// `Agrees` whatever pair count it reports.
 #[trace("TC-907", "FR-358-AC-1")]
 #[test]
 fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
@@ -421,7 +421,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
         None,
         Some(NativeParityObservation::Refused(Code::InvalidRuntimeInput)),
     ] {
-        for shadow in [outcome(true, 4), outcome(false, 3)] {
+        for shadow in [outcome(true, 4), outcome(true, 3)] {
             let (left, right) = operands();
             let mut evidence = falsified(left, right, shadow);
             if let Some(native) = native.clone() {
@@ -441,12 +441,20 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
             else {
                 panic!("expected Diverged, got {:?}", report.result());
             };
-            assert_eq!(*exact, outcome(false, 4));
+            assert_eq!(
+                *exact,
+                EqualityOutcome {
+                    equal: false,
+                    pair_count: None
+                }
+            );
             assert_eq!(*kept, shadow);
             assert_failed(&report.into_terminal_value());
         }
+        // The pair count is diagnostic: another count with the same verdict
+        // agrees.
         let (left, right) = operands();
-        let mut evidence = falsified(left, right, outcome(false, 4));
+        let mut evidence = falsified(left, right, outcome(false, 3));
         if let Some(native) = native.clone() {
             evidence.native = native;
         }

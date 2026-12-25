@@ -1023,6 +1023,13 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 ));
             }
         }
+        // FSpec FR-352: a bounded-execution stop before evaluation is the
+        // run's outcome, not a refusal.
+        (Stage::Admit, Category::Incomplete)
+            if value.refusal.is_none()
+                && value.internal_fault.is_none()
+                && value.truth.is_none()
+                && matches!(value.outcome, Some(Outcome::Incomplete { .. })) => {}
         (Stage::Compile | Stage::Select | Stage::Admit, _) => {
             let refusal = match value.refusal.as_ref() {
                 Some(refusal)
@@ -1070,7 +1077,15 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             if matches!(value.stage, Stage::Compile) {
                 validate_compile_limit(refusal)?;
             }
-            if catalog_category(&refusal.code) != Some(value.category.as_str()) {
+            // FR-285-AC-14: a member the snapshot's object does not carry is a
+            // fact the caller can supply, so its admission record is incomplete.
+            let absent_member = matches!(value.stage, Stage::Admit)
+                && matches!(value.category, Category::Incomplete)
+                && refusal.code == "invalid_runtime_input"
+                && refusal.cause.as_deref() == Some("missing-member");
+            if !absent_member
+                && catalog_category(&refusal.code) != Some(value.category.as_str())
+            {
                 return Err(invalid(
                     "disposition.category",
                     "category disagrees with refusal catalog code",

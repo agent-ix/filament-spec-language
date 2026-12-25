@@ -493,10 +493,14 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
             let stopped = expansion.expect_err("one missing candidate charge must stop");
             assert_eq!(stopped.limit(), Some(ExpansionLimit::MaxCandidates));
             assert_eq!(
+                stopped.stop_record().map(|record| record.cause),
+                Some(fsl_foundation::stop_record::StopCause::SearchLimit)
+            );
+            assert_eq!(
                 stopped.catalog_code(),
                 filament_semantic_value::catalog::CatalogCode::new(
                     "resource_exhausted",
-                    "search-limit"
+                    "insufficient-next-charge"
                 )
             );
         }

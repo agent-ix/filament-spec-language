@@ -15,7 +15,8 @@ use fsl_analyze::analyze::document::{
     resolve_items_with_protocol_ordinals, settle_run_with_checkpoint,
     with_admitted_analyze_and_checkpoint, with_admitted_package_and_checkpoint, AdmittedAnalyze,
     AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
-    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
+    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledLedger, SettledRun,
+    SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::protocol_analysis::SuppliedTrace;
@@ -635,6 +636,7 @@ fn run_package_with<R>(
     cancel: &Cancel,
     deadline: &deadline::RouteDeadline<'_>,
     operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
     let effective_options = request_provider_options(selection.engine_set, options);
@@ -745,7 +747,7 @@ fn run_package_with<R>(
                         )
                         .map_err(document_cause)
                     })
-                    .or_else(|cause| open.settle(cancel, cause))
+                    .or_else(|cause| open.settle(cancel, cause, ledger))
             }),
             sources: crate::Sources::default(),
             cancel,
@@ -776,6 +778,7 @@ fn run_package_with<R>(
         cancel,
         operation,
         &|index| deadline.item_checkpoint(index),
+        ledger,
         invoke,
     )
     .map_err(|failure| package_run_cause(failure, package.package().name(), &route_ctx))
@@ -1243,16 +1246,24 @@ impl OpenRequest {
 
     /// `cause` settled as one `incomplete` record per open item when it is the
     /// interruption `cancel` carries, and `cause` itself otherwise.
-    #[implements("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21")]
-    fn settle(self, cancel: &Cancel, cause: RunCause) -> Result<SettledRun> {
+    /// A record `ledger` already holds for an item is kept.
+    #[implements("FR-276-AC-1", "FR-276-AC-4", "FR-276-AC-7", "FR-620-AC-21")]
+    fn settle(
+        self,
+        cancel: &Cancel,
+        cause: RunCause,
+        ledger: &SettledLedger,
+    ) -> Result<SettledRun> {
+        let open = !self.items.is_empty() || ledger.holds_open_items();
         match cancel.cause() {
-            Some(source) if !self.items.is_empty() && is_interruption(&cause) => {
+            Some(source) if open && is_interruption(&cause) => {
                 fsl_analyze::analyze::document::settle_open_items(
                     self.items,
                     source,
                     &self.engines,
                     &self.limits,
                     self.operation,
+                    ledger,
                 )
                 .map_err(document_cause)
             }
@@ -1283,6 +1294,34 @@ fn request_cancel(cancel: &Cancel) -> Cancel {
     } else {
         cancel.clone()
     }
+}
+
+/// Read the request file of an `analyze` or `prove` and run `action` over it,
+/// under [`request_cancel`]. A file that was never read holds no open item, so
+/// an interruption already held is then the outcome (FR-620).
+#[implements("FR-276-AC-7", "FR-620-AC-21")]
+fn with_open_request<T>(
+    operation: fsl_replay::Operation,
+    path: &Path,
+    request_bytes: usize,
+    cancel: &Cancel,
+    action: impl FnOnce(&Path, &[u8]) -> Result<T>,
+) -> std::result::Result<T, Box<RunError>> {
+    let mut read = false;
+    let result = super::with_request_limits(
+        operation,
+        path,
+        request_bytes,
+        &request_cancel(cancel),
+        |directory, bytes| {
+            read = true;
+            action(directory, bytes)
+        },
+    );
+    if !read && cancel.cause().is_some() {
+        super::read_request(operation, path, request_bytes, cancel)?;
+    }
+    result
 }
 
 /// The request's inputs and the intake that read them, which still charges
@@ -1810,7 +1849,7 @@ pub fn analyze_with_providers_and_limits(
         options,
         cancel,
         |execution| execution.execute(),
-        |bytes, cause| {
+        |bytes, cause, ledger| {
             let operation = fsl_replay::Operation::Analyze;
             let family = super::request_shape::Family::Analyze;
             let Some(open) =
@@ -1818,7 +1857,7 @@ pub fn analyze_with_providers_and_limits(
             else {
                 return Err(cause);
             };
-            let settled = open.settle(cancel, cause)?;
+            let settled = open.settle(cancel, cause, ledger)?;
             Ok(Ok(RunResult {
                 exit_code: settled.exit_code,
                 value: super::NativeResult::analyze_document(settled.document),
@@ -1864,7 +1903,7 @@ pub fn with_analyze_execution<R>(
         options,
         cancel,
         visit,
-        |_, cause| Err(cause),
+        |_, cause, _| Err(cause),
     )
 }
 
@@ -1883,7 +1922,7 @@ fn with_analyze_execution_or<R>(
     options: &ProviderOptions,
     cancel: &Cancel,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
-    unadmitted: impl FnOnce(&[u8], RunCause) -> Result<R>,
+    unadmitted: impl FnOnce(&[u8], RunCause, &SettledLedger) -> Result<R>,
 ) -> std::result::Result<R, Box<RunError>> {
     caller
         .require(super::limits::LimitedOperation::Analyze)
@@ -1899,12 +1938,13 @@ fn with_analyze_execution_or<R>(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
-            super::with_request_limits(
+            with_open_request(
                 operation,
                 path,
                 limits.request_bytes,
-                &request_cancel(cancel),
+                cancel,
                 |directory, bytes| {
+                    let ledger = SettledLedger::default();
                     let run = || -> Result<R> {
                         deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
@@ -1927,6 +1967,7 @@ fn with_analyze_execution_or<R>(
                                 cancel,
                                 deadline,
                                 fsl_replay::Operation::Analyze,
+                                &ledger,
                                 visit,
                             ),
                             Readout::Package(selection) => run_package_with(
@@ -1937,11 +1978,12 @@ fn with_analyze_execution_or<R>(
                                 cancel,
                                 deadline,
                                 fsl_replay::Operation::Analyze,
+                                &ledger,
                                 visit,
                             ),
                         }
                     };
-                    run().or_else(|cause| unadmitted(bytes, cause))
+                    run().or_else(|cause| unadmitted(bytes, cause, &ledger))
                 },
             )
         },
@@ -2096,12 +2138,13 @@ pub(super) fn run_prove(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
-            super::with_request_limits(
+            with_open_request(
                 operation,
                 path,
                 limits.request_bytes,
-                &request_cancel(cancel),
+                cancel,
                 |directory, bytes| {
+                    let ledger = SettledLedger::default();
                     let run = || -> Result<(SettledRun, crate::Sources)> {
                         deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
@@ -2136,6 +2179,7 @@ pub(super) fn run_prove(
                                     cancel,
                                     deadline,
                                     operation,
+                                    &ledger,
                                     |execution| execution.settle_prove(),
                                 )?;
                             }
@@ -2150,6 +2194,7 @@ pub(super) fn run_prove(
                             cancel,
                             deadline,
                             operation,
+                            &ledger,
                             |execution| execution.settle_prove(),
                         )??;
                         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -2161,7 +2206,7 @@ pub(super) fn run_prove(
                             bytes, family, registered, options, caller, operation,
                         ) {
                             Some(open) => open
-                                .settle(cancel, cause)
+                                .settle(cancel, cause, &ledger)
                                 .map(|settled| (settled, crate::Sources::default())),
                             None => Err(cause),
                         }
@@ -2317,6 +2362,7 @@ fn run_input_with<R>(
     cancel: &Cancel,
     deadline: &deadline::RouteDeadline<'_>,
     operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> Result<R> {
     // The registry is fixed before the program is read, so a provider that
@@ -2384,12 +2430,14 @@ fn run_input_with<R>(
                     engines: &engines,
                     cancel,
                     deadline: Some(deadline),
+                    ledger,
+                    stopped: None,
                 },
                 operation,
                 |admitted| {
                     visit(AnalyzeExecution {
                         admitted: admitted.map_settlement(|settled| {
-                            settled.or_else(|cause| open.settle(cancel, cause))
+                            settled.or_else(|cause| open.settle(cancel, cause, ledger))
                         }),
                         cancel,
                         sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
@@ -2890,6 +2938,7 @@ fn settle_over_admitted_package<R>(
                 settle.cancel,
                 fsl_replay::Operation::Analyze,
                 &|index| settle.checkpoint(index),
+                settle.ledger,
                 |admitted| {
                     let visit = visit.take().expect("the visitor runs once");
                     visit(admitted.map_settlement(|result| {
@@ -3148,7 +3197,10 @@ fn with_settled_items<'u, R>(
             );
             match attempt {
                 AdmittedAttempt::Settled(outcome) => return outcome,
-                AdmittedAttempt::Fallback(ordinals) => protocol_ordinals = ordinals,
+                AdmittedAttempt::Fallback(ordinals) => {
+                    settle.ledger.clear();
+                    protocol_ordinals = ordinals;
+                }
             }
         }
     }
@@ -3303,6 +3355,7 @@ fn with_settled_items<'u, R>(
         &mut *settle.negotiator(),
         &mut owner,
         &|index| settle.checkpoint(index),
+        settle.ledger,
         |admitted| {
             visit(admitted.map_settlement(|result| {
                 let mut settled = result.map_err(document_cause)?;

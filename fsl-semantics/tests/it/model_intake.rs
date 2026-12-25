@@ -1514,7 +1514,7 @@ fn normalization_respects_the_intake_declaration_record_bound() {
     };
     match crate::kernel::normalize(&domain_package, one_less) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.cause, filament_exact::StopCause::InputLimit);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
             assert_eq!(incomplete.setting, Some("model.declaration_records"));
             assert_eq!(incomplete.bound, Some(1));
             assert_eq!(

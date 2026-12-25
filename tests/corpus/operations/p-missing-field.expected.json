@@ -1,7 +1,7 @@
 {
   "verb": "run",
-  "exit_code": 20,
-  "category": "refusal",
+  "exit_code": 22,
+  "category": "incomplete",
   "last_stage": "S6a",
   "code": "invalid_runtime_input",
   "cause": "missing-member"

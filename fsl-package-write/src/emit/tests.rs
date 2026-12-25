@@ -4080,7 +4080,7 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
         limited.cause.code(),
         fsl_foundation::Code::StageLimitExceeded
     );
-    assert_eq!(limited.cause.cause(), Some("search-limit"));
+    assert_eq!(limited.cause.cause(), Some("node-count-exceeded"));
     assert!(fixture[limited.span.start..limited.span.end].starts_with("model M = "));
 
     let mut cyclic: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT).unwrap();

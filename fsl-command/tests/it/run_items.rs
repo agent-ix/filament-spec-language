@@ -925,7 +925,7 @@ fn a_repeated_member_anywhere_in_an_items_request_is_refused() {
 }
 
 /// The links of the argument's record chain: far past a tree reader's depth.
-const DEEP_LINKS: usize = 500;
+const DEEP_LINKS: usize = 1000;
 
 /// FR-650: an argument is read at any nesting depth, by a `call`, a `function`
 /// selection and an items request, on a small stack.
@@ -942,8 +942,11 @@ fn a_deeply_nested_argument_is_read_on_every_route() {
          function keep using v(c: Option<Link>): Boolean pure { true }\n",
     );
     let path = directory.path().to_owned();
+    // The clause route's compile needs a fixed stack over 512 KiB in a debug
+    // build, whatever the argument's depth. A walk that recursed once per
+    // link would still overflow this.
     std::thread::Builder::new()
-        .stack_size(512 * 1024)
+        .stack_size(640 * 1024)
         .spawn(move || deep_argument_routes(&path))
         .expect("the thread starts")
         .join()

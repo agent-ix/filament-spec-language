@@ -15,20 +15,18 @@ use fsl_analyze::monitor_root::{
     PlanAuthorityValidationCaps, PlanRoot, ProgressSelectionRefusalCode,
 };
 
-use ix_trace_rs::trace;
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_origin, fixture_storage, FixtureContext, FixtureNumberExt,
 };
+use ix_trace_rs::trace;
 
 use crate::monitor_root::{authored, root_of, target, LIMITS};
 
 fn bounded_model_step_order(
     root: &PlanRoot,
     limits: filament_canonical::Limits,
-) -> Result<
-    fsl_analyze::monitor_root::ModelStepOrder,
-    fsl_analyze::monitor_root::ModelStepOrderError,
-> {
+) -> Result<fsl_analyze::monitor_root::ModelStepOrder, fsl_analyze::monitor_root::ModelStepOrderError>
+{
     let route = crate::route::TestRoot::new();
     let mut storage = StorageBudget::new(StorageClass::Builder, crate::route::STORAGE_BYTES);
     root.model_step_order(limits, route.bounds(), &mut storage)
@@ -36,10 +34,14 @@ fn bounded_model_step_order(
 
 fn assert_original_obligation_plan(root: &PlanRoot) {
     let plan = root.plan().id();
-    let [
-        fsl_replay::TimingObligation::MonitorAgreement { plan: agreement, .. },
-        fsl_replay::TimingObligation::TickArithmetic { plan: arithmetic, buffers, rate, .. },
-    ] = root.obligations()
+    let [fsl_replay::TimingObligation::MonitorAgreement {
+        plan: agreement, ..
+    }, fsl_replay::TimingObligation::TickArithmetic {
+        plan: arithmetic,
+        buffers,
+        rate,
+        ..
+    }] = root.obligations()
     else {
         panic!("both timing obligations are required");
     };
@@ -176,8 +178,14 @@ fn genuine_tick_authority_retains_complete_original_values_and_same_emission() {
         &[original_row]
     );
     assert_eq!(format!("{:?}", context.root().plan().id()), original_plan);
-    assert_eq!(context.root().plan().program().atoms().as_ptr(), original_atoms);
-    assert_eq!(format!("{:?}", context.root().obligations()), original_obligations);
+    assert_eq!(
+        context.root().plan().program().atoms().as_ptr(),
+        original_atoms
+    );
+    assert_eq!(
+        format!("{:?}", context.root().obligations()),
+        original_obligations
+    );
     assert_original_obligation_plan(context.root());
     assert_eq!(
         context.root().checked_unit().source().identity(),
@@ -240,8 +248,10 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
     let expected_atoms = root.plan().program().atoms().as_ptr();
     let expected_obligations = format!("{:?}", root.obligations());
     let bounds = fixture_bounds();
-    let (_, storage) =
-        fsl_package_base::V2ReadLimits::fixture().execution_resources(bounds.cancel());
+    // The handoffs and joins below share one owner past the fixture's 32 MiB.
+    let (_, storage) = fsl_package_base::V2ReadLimits::fixture()
+        .with_read_storage_bytes(1 << 26)
+        .execution_resources(bounds.cancel());
     let context = root
         .admit_authority(
             PlanAuthoritySelection {
@@ -258,8 +268,14 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         )
         .expect("the same-emission plan, order, and owner association admit");
     assert_eq!(format!("{:?}", context.root().plan().id()), expected_plan);
-    assert_eq!(context.root().plan().program().atoms().as_ptr(), expected_atoms);
-    assert_eq!(format!("{:?}", context.root().obligations()), expected_obligations);
+    assert_eq!(
+        context.root().plan().program().atoms().as_ptr(),
+        expected_atoms
+    );
+    assert_eq!(
+        format!("{:?}", context.root().obligations()),
+        expected_obligations
+    );
     assert_original_obligation_plan(context.root());
     let before_borrows = storage.live();
     assert!(!context.admitted_order().is_empty());
@@ -314,12 +330,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         ));
     }
 
-    let equality = fsl_package::equality_witness(
-        &emission,
-        package,
-        bounds,
-        &storage,
-    )
+    let equality = fsl_package::equality_witness(&emission, package, bounds, &storage)
         .expect("the same emission supplies its equality rows");
     let source_enums =
         fsl_package::test_support::selected_source_enum_rows(&emission, bounds, &storage)
@@ -417,7 +428,12 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
             "a reached source record is one of the emission's source record rows"
         );
         let projected = package
-            .project_exact_type_bounded(&row.structural_node, closure.identities(), bounds, &storage)
+            .project_exact_type_bounded(
+                &row.structural_node,
+                closure.identities(),
+                bounds,
+                &storage,
+            )
             .expect("the selected closure retains the projected Exact record type");
         assert_eq!(projected.source_record_view(), Some(row));
     }
@@ -537,13 +553,18 @@ fn complete_handoffs_share_one_live_storage_owner() {
         };
         let original = handoff().expect("the fixture fits the route storage");
         let available = storage.bound() - storage.live();
-        let occupied = storage.reserve(available).expect("hold the remaining live storage");
+        let occupied = storage
+            .reserve(available)
+            .expect("hold the remaining live storage");
         let error = handoff().expect_err("the next handoff cannot reserve its storage");
-        assert!(matches!(
-            error,
-            PlanAuthorityRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
-                if bound == storage.bound()
-        ), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                PlanAuthorityRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
+                    if bound == storage.bound()
+            ),
+            "{error:?}"
+        );
         assert_eq!(storage.live(), storage.bound());
         drop(occupied);
         let admitted = handoff().expect("released storage permits the next handoff");
@@ -615,10 +636,7 @@ fn independently_admitted_wrong_claims_and_time_facts_refuse_without_context() {
             7 => {
                 selected.claim = progress::ClaimOccurrence::new(
                     selected.claim.clause_node().clone(),
-                    &fixture_origin(
-                        selected.claim.role(),
-                        selected.claim.ordinal() + 1,
-                    ),
+                    &fixture_origin(selected.claim.role(), selected.claim.ordinal() + 1),
                 );
                 ProgressSelectionRefusalCode::Claim
             }
@@ -917,7 +935,9 @@ fn selection_prefix_refuses_the_wrong_source_before_reserving_storage() {
     let claim = root.plan().subject().clone();
     let fixture = FixtureContext::new();
     let storage = fixture.storage();
-    let occupied = storage.reserve(storage.bound()).expect("all storage is already live");
+    let occupied = storage
+        .reserve(storage.bound())
+        .expect("all storage is already live");
     let error = root
         .admit_authority(
             PlanAuthoritySelection {
@@ -949,9 +969,12 @@ fn selection_prefix_denies_zero_remaining_storage_before_owning_a_walk_stack() {
         let claim = root.plan().subject().clone();
         let fixture = FixtureContext::new();
         let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Workspace, prior_storage,
+            filament_exact::StorageClass::Workspace,
+            prior_storage,
         );
-        let held = storage.reserve(prior_storage).expect("the prior live bytes fit");
+        let held = storage
+            .reserve(prior_storage)
+            .expect("the prior live bytes fit");
         let error = root
             .admit_authority(
                 PlanAuthoritySelection {
@@ -967,12 +990,15 @@ fn selection_prefix_denies_zero_remaining_storage_before_owning_a_walk_stack() {
                 &storage,
             )
             .expect_err("the selection must reserve its walk storage");
-        assert!(matches!(
-            error,
-            PlanAuthorityRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }))
-                if bound == prior_storage
-                && matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound)
-        ), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                PlanAuthorityRefusal::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }))
+                    if bound == prior_storage
+                    && matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound)
+            ),
+            "{error:?}"
+        );
         assert_eq!(storage.live(), prior_storage);
         drop(held);
         assert_eq!(storage.live(), 0);

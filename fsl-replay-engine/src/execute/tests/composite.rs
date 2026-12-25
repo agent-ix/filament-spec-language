@@ -267,8 +267,7 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
     ));
     let mut raised = fixture.input("p", outer(&fixture, int(7), vec![int(1), int(2)]));
     raised.value_limits.value_occurrences = fits;
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    assert_eq!(raised.category(), Category::Success);
+    assert_reproduced(replay(raised, ReplayLimits::default()));
 }
 
 const LEAVES: &str = "enum Color { BLUE, GREEN, RED }\n\

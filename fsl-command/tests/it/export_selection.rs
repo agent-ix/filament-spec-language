@@ -210,8 +210,8 @@ fn deeply_nested_export_inputs_refuse_without_aborting() {
     }
 }
 
-/// The run and export entries read the whole request tree before they name a
-/// request's defects. A deep unknown member beside absent required members
+/// The run and export entries read the whole request tree, at any depth,
+/// before they name a request's defects. A deep unknown member beside absent required members
 /// refuses at each, on a 2 MiB stack, from the everyday bar of 1,000 levels up
 /// to 100,000. It runs in a child process, so an overflow fails this test
 /// alone.
@@ -277,7 +277,7 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
         assert!(
             observed["run"]["cause"]
                 .as_str()
-                .is_some_and(|cause| cause.contains("recursion limit exceeded")),
+                .is_some_and(|cause| cause.contains("unknown field `z`")),
             "depth {depth}: {observed}"
         );
     }

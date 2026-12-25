@@ -418,7 +418,7 @@ pub enum PackageProgramRefusal {
         failure: Box<fsl_package_read::BareSelectionFailure>,
     },
     /// The evaluator cannot expose the admitted binders of a selected slot.
-    #[error("the package has no admitted binder inventory for slot {node:?}.{member}")]
+    #[error("the package has no admitted binder inventory for slot {node}.{member}", node = fsl_foundation::identity_text::node_for_message(&.node))]
     MissingSlotBinders {
         /// The admitted identity of the node that owns the slot.
         node: NodeKey,

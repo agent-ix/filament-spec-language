@@ -30,7 +30,7 @@ use fsl_semantics::model::observation::DocumentRef;
 pub enum RequestRefusal {
     /// The subject's checked package has no requirement record for the
     /// clause's occurrence, so the clause is not one of its claim sites.
-    #[error("the subject's package has no requirement record for the clause {occurrence:?}")]
+    #[error("the subject's package has no requirement record for the clause {occurrence_text}", occurrence_text = fsl_foundation::identity_text::occurrence_for_message(.occurrence))]
     NoRequirementRecord {
         /// The clause's occurrence key.
         occurrence: OccurrenceKey,

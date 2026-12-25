@@ -148,10 +148,14 @@ fn analysis_output_converts_typed_slots_and_preserves_opaque_metadata() {
                 .unwrap(),
             actual
         );
-        assert!(matches!(
-            scope.encode_output(&input, ReferenceOutputKind::Temporal),
-            Err(ReferenceCodecError::Key { .. })
-        ));
+        // FR-277: independent top-level calls on a reused scope each apply
+        // the byte ceiling.
+        assert_eq!(
+            scope
+                .encode_output(&input, ReferenceOutputKind::Temporal)
+                .unwrap(),
+            actual
+        );
     });
 }
 

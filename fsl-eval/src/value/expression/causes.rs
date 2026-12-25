@@ -124,6 +124,40 @@ pub struct ClockOriginUnavailable {
     pub locus: Option<fsl_semantics::model::object_environment::ReferenceOriginLocus>,
 }
 
+/// `locus` as a diagnostic field, its nodes and identities spelled in full.
+fn origin_spelling(
+    locus: &fsl_semantics::model::object_environment::ReferenceOriginLocus,
+) -> String {
+    use fsl_foundation::identity_text::{effective_text, node_for_message};
+    use fsl_semantics::model::object_environment::ReferenceOriginLocus;
+    let field_text = |field: &filament_semantic_value::declaration::FieldRef| {
+        format!(
+            "{}.{}",
+            effective_text(&field.owner).unwrap_or_default(),
+            field.name
+        )
+    };
+    match locus {
+        ReferenceOriginLocus::ObjectField {
+            population,
+            owner,
+            field,
+        } => format!(
+            "ObjectField {{ population: {population}, owner: {owner:?}, field: {} }}",
+            field_text(field),
+            population = node_for_message(population),
+        ),
+        ReferenceOriginLocus::ContextField { owner, field } => format!(
+            "ContextField {{ owner: {} {} {}, field: {} }}",
+            node_for_message(owner.universe().root_type()),
+            effective_text(owner.object_type()).unwrap_or_default(),
+            owner.object(),
+            field_text(field)
+        ),
+        other => format!("{other:?}"),
+    }
+}
+
 impl CatalogCoded for ClockOriginUnavailable {
     fn catalog_code(&self) -> CatalogCode {
         CatalogCode::new("unknown_required_feature", "unsupported-feature")
@@ -133,7 +167,7 @@ impl CatalogCoded for ClockOriginUnavailable {
         let mut fields =
             BTreeMap::from([("reason", "clock-owner-population-authority".to_owned())]);
         if let Some(locus) = &self.locus {
-            fields.insert("origin", format!("{locus:?}"));
+            fields.insert("origin", origin_spelling(locus));
         }
         Some(fields)
     }

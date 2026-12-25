@@ -123,7 +123,7 @@ fn declaration_records_charge_only_top_level_declaration_records() {
             UnitIntakeCause::Limit(incomplete) => {
                 assert_eq!(
                     incomplete.cause,
-                    fsl_foundation::stop_record::StopCause::InputLimit
+                    fsl_foundation::stop_record::StopCause::SearchLimit
                 );
                 assert_eq!(
                     incomplete.setting,
@@ -447,7 +447,7 @@ fn a_thousand_declarations_admit_at_the_default_and_refuse_typed_one_short() {
         UnitIntakeCause::Limit(incomplete) => {
             assert_eq!(
                 incomplete.cause,
-                fsl_foundation::stop_record::StopCause::InputLimit
+                fsl_foundation::stop_record::StopCause::SearchLimit
             );
             assert_eq!(incomplete.bound, Some(1_005));
             assert_eq!(

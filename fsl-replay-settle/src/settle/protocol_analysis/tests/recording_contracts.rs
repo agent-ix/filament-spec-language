@@ -85,9 +85,10 @@ fn check_publication(mode: Publication) {
             RECORDING_PROTOCOL,
             Some(&original),
             |route, _package, mut subject, object| {
-                let cancel = Cancel::new();
+                // FR-895-AC-56: native recording runs only under the cancel
+                // handle of the operation's original budget.
                 let fixture = fsl_replay_base::test_support::FixtureContext::new()
-                    .with_cancel(cancel.clone());
+                    .with_cancel(preparation.bounds().cancel().clone());
                 let mut eval = fsl_eval::context::EvalContext::route_root(
                     fixture.bounds(),
                     filament_eval::StorageLimits::default(),

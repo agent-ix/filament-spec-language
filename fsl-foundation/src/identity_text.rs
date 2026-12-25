@@ -224,6 +224,17 @@ pub fn universe_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<Unive
     }
 }
 
+/// A checked occurrence for a message: its node, role and ordinal.
+#[must_use]
+pub fn occurrence_for_message(key: &filament_semantic_value::provenance::OccurrenceKey) -> String {
+    format!(
+        "{} {}/{}",
+        node_for_message(key.node()),
+        key.origin().role().as_str(),
+        key.origin().ordinal()
+    )
+}
+
 /// An effective declaration identity: its owner chain, root type first.
 #[must_use]
 pub fn effective_text(id: &EffectiveId) -> Option<String> {

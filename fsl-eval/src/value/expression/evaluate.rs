@@ -2308,12 +2308,34 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// evaluation and the trail recorded beside it. The machine must carry
     /// a trail ([`Self::with_trail`]).
     pub(crate) fn run_traced(
-        mut self,
+        self,
         root: N,
         slots: usize,
         arguments: Vec<Value>,
     ) -> Result<(Evaluation, Trail), InternalFault> {
-        let evaluation = match self.enter_frame(slots, arguments, false, false) {
+        self.run_traced_with(root, slots, arguments, false)
+    }
+
+    /// [`Self::run_traced`] over a clause's root frame, whose bound values are
+    /// live occurrences admitted against the bound (NFR-130).
+    #[implements("FR-049-AC-7")]
+    pub(crate) fn run_traced_clause(
+        self,
+        root: N,
+        slots: usize,
+        bindings: Vec<Value>,
+    ) -> Result<(Evaluation, Trail), InternalFault> {
+        self.run_traced_with(root, slots, bindings, true)
+    }
+
+    fn run_traced_with(
+        mut self,
+        root: N,
+        slots: usize,
+        arguments: Vec<Value>,
+        bounded: bool,
+    ) -> Result<(Evaluation, Trail), InternalFault> {
+        let evaluation = match self.enter_frame(slots, arguments, bounded, bounded) {
             Ok(()) => self.drive(root)?,
             Err(Halt::Stop(stop)) => self.stopped(stop, root.location())?,
             Err(Halt::Fault(fault)) => return Err(fault),

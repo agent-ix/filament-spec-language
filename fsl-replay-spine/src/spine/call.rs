@@ -834,7 +834,7 @@ impl RunRefusal {
                     filament_eval::UnsupportedCause::NotSupplied => {}
                     filament_eval::UnsupportedCause::Untranslatable { location, .. } => {
                         details["construct"] = json!(payload.construct);
-                        details["construct_name"] = json!(payload.construct_name);
+                        details["construct_name"] = json!(untranslatable_construct_name(entry));
                         details["location"] =
                             fsl_replay_base::result::expression_location_json(location);
                     }
@@ -1051,8 +1051,11 @@ fn run_on_caller_exec<W: super::SourceWriter>(
         request,
         Some(caller),
         CallEmissionPolicy::Complete,
+        true,
         |_, _, _, _| Ok(()),
-    ) {
+    )
+    .and_then(evaluated)
+    {
         Ok((outcome, ())) => Ok(outcome),
         Err(refusal) => match checked_call_value_stop(&refusal)
             .or_else(|| caller_storage_stop(&refusal, caller.exec))
@@ -1194,12 +1197,15 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         &[fsl_package_base::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallExecution, T), Box<RunRefusal>> {
-    run_reading_with_owner_and_policy::<W, T>(request, None, emission_policy, read)
+    run_reading_with_owner_and_policy::<W, T>(request, None, emission_policy, true, read)
+        .and_then(evaluated)
 }
 
-fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
+/// Compile `request`'s unit and hand it to `read` exactly as
+/// [`run_reading_with_policy`] does, without evaluating the call.
+#[implements("FR-961-AC-5")]
+pub(crate) fn compile_reading_with_policy<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
-    caller: Option<CallerRoute<'_, '_>>,
     emission_policy: CallEmissionPolicy,
     read: impl FnOnce(
         &CheckedUnit,
@@ -1207,7 +1213,36 @@ fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
         &AdmittedModels,
         &[fsl_package_base::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
+) -> Result<T, Box<RunRefusal>> {
+    run_reading_with_owner_and_policy::<W, T>(request, None, emission_policy, false, read)
+        .map(|(_, read)| read)
+}
+
+/// The call of a run that was asked to evaluate it.
+fn evaluated<T>(
+    (call, read): (Option<CallExecution>, T),
 ) -> Result<(CallExecution, T), Box<RunRefusal>> {
+    match call {
+        Some(call) => Ok((call, read)),
+        None => Err(Box::new(RunRefusal::Fault(InternalFault::new(
+            "call",
+            "evaluated-call-has-an-outcome",
+        )))),
+    }
+}
+
+fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
+    request: RunRequest<'_>,
+    caller: Option<CallerRoute<'_, '_>>,
+    emission_policy: CallEmissionPolicy,
+    evaluate: bool,
+    read: impl FnOnce(
+        &CheckedUnit,
+        Option<&EmittedUnit>,
+        &AdmittedModels,
+        &[fsl_package_base::TemporalClockSelection],
+    ) -> Result<T, Box<RunRefusal>>,
+) -> Result<(Option<CallExecution>, T), Box<RunRefusal>> {
     let RunRequest {
         unit:
             CompileUnit {
@@ -1352,17 +1387,21 @@ fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
             ))))
         }
     };
-    let outcome = run_compiled_with_emission(
-        &checked,
-        &models,
-        call,
-        artifact,
-        objects,
-        backends,
-        prepare,
-        &mut ctx,
-        caller.is_some(),
-    )?;
+    let outcome = if evaluate {
+        Some(run_compiled_with_emission(
+            &checked,
+            &models,
+            call,
+            artifact,
+            objects,
+            backends,
+            prepare,
+            &mut ctx,
+            caller.is_some(),
+        )?)
+    } else {
+        None
+    };
     let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
 }
@@ -3196,6 +3235,21 @@ fn convert_stop(
                 Err(Box::new(RunRefusal::KernelStop(stop)))
             }
         },
+    }
+}
+
+/// The `construct_name` FSL writes for `entry`: an operation is named by its
+/// whole node, whose kernel `Debug` text omits the package and path; every
+/// other construct keeps the name its payload gives.
+#[must_use]
+#[implements("FR-401-AC-11")]
+pub fn untranslatable_construct_name(entry: &filament_eval::UnsupportedEntry) -> Option<String> {
+    match &entry.cause {
+        filament_eval::UnsupportedCause::Untranslatable {
+            construct: filament_eval::UntranslatableConstruct::Operation(key),
+            ..
+        } => Some(fsl_foundation::identity_text::node_for_message(key)),
+        _ => entry.payload().construct_name,
     }
 }
 

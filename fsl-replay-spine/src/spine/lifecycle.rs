@@ -405,7 +405,7 @@ fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
                                     recorded,
                                     offered,
                                 } => vec![
-                                    ("node", format!("{node:?}")),
+                                    ("node", fsl_foundation::identity_text::node_for_message(node)),
                                     ("recorded", format!("{recorded:?}")),
                                     ("offered", format!("{offered:?}")),
                                 ],
@@ -415,8 +415,8 @@ fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
                                     offered,
                                 } => vec![
                                     ("declaration", format!("{declaration:?}")),
-                                    ("recorded", format!("{recorded:?}")),
-                                    ("offered", format!("{offered:?}")),
+                                    ("recorded", fsl_foundation::identity_text::node_for_message(recorded)),
+                                    ("offered", fsl_foundation::identity_text::node_for_message(offered)),
                                 ],
                             },
                             _ => Vec::new(),
@@ -2733,7 +2733,7 @@ fn lifecycle_emission_results(
                 nodes,
             } => super::ProtocolResult::Emitted {
                 declaration: declaration.clone(),
-                clause_key: format!("{clause_key:?}"),
+                clause_key: fsl_foundation::identity_text::node_for_message(clause_key),
                 nodes: nodes.clone(),
             },
             ProtocolEmissionResult::Refused {

@@ -28,8 +28,8 @@ mod callable;
 
 use crate::wire_id::WireGraph;
 use filament_checked::node::{
-    Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
-    NodeKind, OrderedKind, Visit,
+    Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IndexedKind,
+    IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
 };
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
@@ -5180,6 +5180,33 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-collection-containment-has-two-operands").into());
                 };
                 Ok((NodeKind::Contains(*collection, *item), children))
+            }
+            Op::Index => {
+                let children = self.project_arguments(id, Some(arguments), context, locals)?;
+                let [collection, index] = children.as_slice() else {
+                    return Err(fault("reader-collection-index-has-two-operands").into());
+                };
+                // The operation names no shape; the collection's type does.
+                let kind = match self.nodes.get(*collection).map(|node| &node.value_type) {
+                    Some(ValueType::Map(_)) => IndexedKind::Map,
+                    Some(ValueType::Collection(read)) => match read.kind() {
+                        filament_exact::CollectionKind::Sequence => IndexedKind::Sequence,
+                        filament_exact::CollectionKind::OrderedSet => IndexedKind::OrderedSet,
+                        filament_exact::CollectionKind::Set
+                        | filament_exact::CollectionKind::Bag => {
+                            return Err(fault("reader-collection-index-is-ordered-or-keyed").into());
+                        }
+                    },
+                    _ => return Err(fault("reader-collection-index-reads-a-collection").into()),
+                };
+                Ok((
+                    NodeKind::Index {
+                        collection: *collection,
+                        index: *index,
+                        kind,
+                    },
+                    children,
+                ))
             }
             Op::Seq => {
                 // FR-322 `seq`: two bounds outside the binder, the body inside.

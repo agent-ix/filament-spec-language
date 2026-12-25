@@ -921,6 +921,16 @@ fn run_service_with_checkpoint(
     limits: &AnalyzeLimits,
     stop_at_second: Option<CancelCause>,
 ) -> Vec<fsl_replay::TerminalRecord> {
+    settle_service_with_checkpoint(world, items, Vec::new(), limits, stop_at_second).records
+}
+
+fn settle_service_with_checkpoint(
+    world: &crate::prob_world::World,
+    items: Vec<NegotiatedItem>,
+    simulations: Vec<fsl_analyze::analyze::SimulationItem>,
+    limits: &AnalyzeLimits,
+    stop_at_second: Option<CancelCause>,
+) -> fsl_analyze::analyze::document::SettledRun {
     use fsl_analyze::analyze::document::{
         settle_run_with_checkpoint, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
@@ -949,6 +959,11 @@ fn run_service_with_checkpoint(
                 unrouted: false,
             }))
         })
+        .chain(
+            simulations
+                .into_iter()
+                .map(|item| ResolvedItem::Simulation(Box::new(item))),
+        )
         .collect();
     let fixture = FixtureContext::new();
     let cancel = fixture.bounds().cancel();
@@ -978,7 +993,182 @@ fn run_service_with_checkpoint(
         },
     )
     .expect("the service analysis settles")
-    .records
+}
+
+/// FR-276-AC-4: a handle cancelled while the second claim is due keeps the
+/// first claim's settled rejection and its witnesses, settles the open items
+/// `incomplete`, and writes a document holding all three, the simulation
+/// after them included.
+#[trace("TC-757", "FR-276-AC-4")]
+#[test]
+fn an_interrupt_before_a_simulation_keeps_the_settled_claim() {
+    use crate::prob_world::{self, World};
+    use fsl_analyze::analyze::{SimulationItem, SimulationMode, SimulationSelection};
+    use fsl_replay::statistical::Decision;
+
+    let claim = "probabilistic Two using ev on M over (s: M::Server) under Steady on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
+         until holds(s.phase = 2) within 10) <= 2 }\n";
+    let world = World::new(&prob_world::service(claim));
+    let simulation = SimulationItem {
+        index: index(2),
+        settings: SimulationSelection {
+            mode: SimulationMode::Sample,
+            seed: Some(7),
+            samples: None,
+            max_steps: std::num::NonZeroU64::new(4),
+            max_states: None,
+            max_state_key_bytes: None,
+        },
+        subject: None,
+    };
+
+    let run = settle_service_with_checkpoint(
+        &world,
+        routed_service_items(&world, 2),
+        vec![simulation],
+        &unmetered_limits(),
+        Some(CancelCause::Requested),
+    );
+
+    assert!(matches!(
+        run.records[0].value(),
+        TerminalValue::Measured(verdict) if verdict.decision == Decision::Rejected
+    ));
+    assert!(matches!(
+        run.records[1].value(),
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
+    assert_eq!(
+        run.items
+            .iter()
+            .map(|item| item["request_index"].as_u64())
+            .collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+}
+
+/// FR-276-AC-4: a handle cancelled while the third item is negotiating keeps
+/// the two records settled before it, one settled at resolution and one by
+/// negotiation, and settles the third `incomplete`.
+#[trace("TC-757", "FR-276-AC-4")]
+#[test]
+fn an_interrupt_during_negotiation_keeps_the_settled_records() {
+    use crate::prob_world::{self, World};
+    use fsl_analyze::analyze::document::{
+        AnalyzeRun, Negotiate, ResolvedClaim, ResolvedItem, SubjectSelection,
+    };
+    use fsl_analyze::analyze::DispositionDiagnostic;
+
+    /// Negotiates the first item and cancels the run at the next.
+    struct CancelAtSecond(usize);
+
+    impl Negotiate for CancelAtSecond {
+        fn negotiate(
+            &mut self,
+            item: &ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+            cancel: &Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
+            self.0 += 1;
+            if self.0 == 1 {
+                return crate::analyze_cli_support::Fr290
+                    .negotiate(item, candidates, bounds, storage, cancel);
+            }
+            cancel.cancel(CancelCause::Requested);
+            Err(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested,
+            })
+        }
+    }
+
+    let claim = "probabilistic Two using ev on M over (s: M::Server) under Steady on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
+         until holds(s.phase = 2) within 10) <= 2 }\n";
+    let world = World::new(&prob_world::service(claim));
+    let engines = Engines::fsl().expect("they register");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("a unique backend");
+    }
+    let binding = world.binding();
+    let subject = SubjectSelection::default_over(binding.snapshots);
+    let mut items = vec![ResolvedItem::Settled {
+        claim_name: Some("Missing".to_owned()),
+        scoped: false,
+        record: Box::new(fsl_replay::TerminalRecord::disposition_unsupported(
+            index(0),
+            filament_semantic_value::catalog::CatalogCode::new(
+                "unsupported_construct",
+                "not-yet-implemented",
+            ),
+            serde_json::Map::new(),
+        )),
+    }];
+    // The first claim has no in-process route, so negotiation settles it.
+    items.extend(
+        routed_service_items(&world, 3)
+            .into_iter()
+            .skip(1)
+            .enumerate()
+            .map(|(position, routed)| {
+                let candidates = registry.candidates_for_evidence(
+                    routed.item.kind,
+                    &fsl_route::ItemEvidence::Kind(EvidenceKind::Statistical),
+                    routed.item.backend.as_ref(),
+                );
+                ResolvedItem::Claim(Box::new(ResolvedClaim {
+                    item: routed.item,
+                    claim_name: "Two".to_owned(),
+                    candidates,
+                    subject: subject.clone(),
+                    unrouted: position == 0,
+                }))
+            }),
+    );
+    let fixture = FixtureContext::new();
+
+    let run = crate::analyze_cli_support::settle_run_with_checkpoint_for_test(
+        AnalyzeRun {
+            package: &world.package,
+            binding,
+            provision: world.extra.provision.clone(),
+            items,
+            engines: &engines,
+            limits: unmetered_limits(),
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &mut CancelAtSecond(0),
+        fixture.bounds().cancel(),
+        fsl_replay::Operation::Analyze,
+        &|_| None,
+    )
+    .expect("the interrupted negotiation settles");
+
+    assert!(matches!(
+        run.records[0].value(),
+        TerminalValue::Unsupported(_)
+    ));
+    assert!(matches!(
+        run.records[1].value(),
+        TerminalValue::Unsupported(_)
+    ));
+    assert!(matches!(
+        run.records[2].value(),
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
 }
 
 /// The `analyze` half of FR-280-AC-5 (TC-761 step 4); FR-280-AC-2 stays

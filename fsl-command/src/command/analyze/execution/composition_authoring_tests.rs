@@ -265,13 +265,27 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
     println!("QSL4273_ORIGINAL_CONTEXT={source}");
 }
 
-#[test]
-#[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19", "FR-1052-AC-17")]
-fn composition_source_and_package_settle_with_the_original_effective_policy() {
-    let bytes = filament_specification::published_file(
+/// The published settlement input with the planner bound under FSL's wire
+/// name: the fixture says `max_work` where FSL reads `max_steps`.
+fn settlement_input() -> Vec<u8> {
+    let published = filament_specification::published_file(
         "proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json",
     )
     .unwrap();
+    let mut request: Value = serde_json::from_slice(published).unwrap();
+    let limits = request["limits"].as_object_mut().unwrap();
+    let bound = limits
+        .remove("max_work")
+        .expect("the published planner bound");
+    limits.insert("max_steps".to_owned(), bound);
+    serde_json::to_vec(&request).unwrap()
+}
+
+#[test]
+#[trace("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19", "FR-1052-AC-17")]
+fn composition_source_and_package_settle_with_the_original_effective_policy() {
+    let bytes = settlement_input();
+    let bytes = bytes.as_slice();
     for certified in [false, true] {
         let (_directory, source, package) = composition_paths(certified);
         for path in [source, package] {
@@ -342,7 +356,8 @@ fn admitted_request(
 #[test]
 #[trace("FR-620-AC-21", "FSpec-FR-492-AC-19", "FR-350-AC-70")]
 fn composition_preserves_original_requested_and_deadline_stops() {
-    let bytes = filament_specification::published_file("proposals/conformance-corpus-v1/drafts/protocol-residuals/inputs/composition-settlement.json").unwrap();
+    let bytes = settlement_input();
+    let bytes = bytes.as_slice();
     let (_directory, source, package) = composition_paths(false);
     for path in [source, package] {
         for cause in [

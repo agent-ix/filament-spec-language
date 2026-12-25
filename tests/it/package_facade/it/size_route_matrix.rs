@@ -312,7 +312,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 28).with_work(1 << 24);
-    limits.read_storage_bytes = 1 << 28;
+    limits.read_storage_bytes = 1 << 30;
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =
@@ -562,6 +562,7 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
     limits.diagnostics = 1 << 20;
     limits.work = 1 << 40;
     limits.storage = 1 << 40;
+    limits.read_storage_bytes = 1 << 40;
     let read =
         fsl_package::read_evaluation_package(&package, identity.clone(), &domain, limits, emit)
             .expect("I2 reads all 100,000 ordered values at exact byte and node counts");

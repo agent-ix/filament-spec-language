@@ -4,8 +4,8 @@
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_call_items, settle_run_with_checkpoint, AnalyzeDocumentError, AnalyzeRun, CallItem,
-    ItemSelection, Negotiate, SettledRun, SubjectSelection,
+    resolve_call_items, settle_run_with_checkpoint, settle_stopped_call, AnalyzeDocumentError,
+    AnalyzeRun, CallItem, ItemSelection, Negotiate, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, Engines, SourceProvision};
 use fsl_package::AnalysisView;
@@ -28,11 +28,40 @@ pub(super) struct Settle<'n, 'a> {
     pub cancel: &'a Cancel,
     /// The original route clock, when the caller owns a finite deadline.
     pub deadline: Option<&'a super::analyze::deadline::RouteDeadline<'a>>,
+    /// What the settlement has settled so far, for the caller to report
+    /// when an interrupt stops it (FR-276).
+    pub ledger: &'a fsl_analyze::analyze::document::SettledLedger,
+    /// The interruption the caller already held when the run was called.
+    /// The call's items are then settled as stopped and none is negotiated;
+    /// [`Self::cancel`] is a handle that admits them.
+    pub stopped: Option<filament_exact::CancelCause>,
 }
 
 impl Settle<'_, '_> {
     pub(super) fn negotiator(&self) -> RefMut<'_, dyn Negotiate> {
         RefMut::map(self.negotiator.borrow_mut(), |negotiator| &mut **negotiator)
+    }
+
+    /// The stopped settlement of a call's `items`, when the run was called
+    /// with an interruption held.
+    #[implements("FR-961-AC-5")]
+    pub(super) fn stopped_call(
+        &self,
+        items: &[CallItem],
+        function: &str,
+        limits: &AnalyzeLimits,
+    ) -> Option<Result<SettledRun>> {
+        self.stopped.map(|cause| {
+            settle_stopped_call(
+                items,
+                function,
+                cause,
+                self.engines,
+                limits,
+                fsl_replay::Operation::Analyze,
+            )
+            .map_err(document_cause)
+        })
     }
 
     pub(super) fn checkpoint(
@@ -398,6 +427,9 @@ fn settle_admitted_call(
     let bare = supply
         .bare(read, route_ctx.bounds(), &join)
         .map_err(super::analyze::dependency_join_cause)?;
+    if let Some(stopped) = settle.stopped_call(&items, members.function(), &limits) {
+        return stopped;
+    }
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
@@ -527,6 +559,9 @@ fn settle_source_call(
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun> {
     let items = source_call_items(members, selection, original)?;
+    if let Some(stopped) = settle.stopped_call(&items, members.function(), &limits) {
+        return stopped;
+    }
     let package = checked.package();
     let mut registry = fsl_route::Registry::new();
     for descriptor in settle.engines.registrations() {

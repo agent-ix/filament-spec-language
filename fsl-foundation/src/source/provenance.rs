@@ -54,10 +54,10 @@ pub enum InvalidProvenance {
     },
     /// A source-map entry names no region (FR-322: every occurrence maps to
     /// one or more regions).
-    #[error("occurrence {0:?} names no source region")]
+    #[error("occurrence {key_text} names no source region", key_text = crate::identity_text::occurrence_for_message(.0))]
     NoRegion(OccurrenceKey),
     /// Two source-map entries name the same occurrence key.
-    #[error("occurrence {0:?} is mapped twice")]
+    #[error("occurrence {key_text} is mapped twice", key_text = crate::identity_text::occurrence_for_message(.0))]
     DuplicateOccurrence(OccurrenceKey),
 }
 
@@ -242,11 +242,11 @@ pub fn occurrence_key(location: &Location) -> OccurrenceKey {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnresolvedOccurrence {
     /// The package maps no occurrence of the tag's node.
-    #[error("the package names no node {0:?}")]
+    #[error("the package names no node {node_0}", node_0 = crate::identity_text::node_for_message(&.0))]
     UnknownNode(NodeKey),
     /// The package maps the tag's node, but not at the tag's role and
     /// ordinal.
-    #[error("the package maps no occurrence {0:?}")]
+    #[error("the package maps no occurrence {key_text}", key_text = crate::identity_text::occurrence_for_message(.0))]
     UnknownOccurrence(OccurrenceKey),
 }
 
@@ -747,10 +747,10 @@ mod tests {
             alloc::format!("{map:?}"),
             alloc::format!(
                 "PackageSourceMap {{ entries: {{\
-                 (NodeKey(pkg:[\"add\",node(pkg:[\"add\",node(pkg:[\"leaf\",]:0),]:0),]:1), Role(\"operand\"), 2): {}, \
-                 (NodeKey(pkg:[\"leaf\",]:0), Role(\"operand\"), 0): {}, \
-                 (NodeKey(pkg:[\"add\",node(pkg:[\"leaf\",]:0),]:0), Role(\"operand\"), 1): {}}} }}",
-                region(2), region(0), region(1)
+                 (NodeKey(pkg:[\"add\",NodeKey(pkg:[\"add\",NodeKey(pkg:[\"leaf\",]:0),]:0),]:1), Role(\"operand\"), 2): {}, \
+                 (NodeKey(pkg:[\"add\",NodeKey(pkg:[\"leaf\",]:0),]:0), Role(\"operand\"), 1): {}, \
+                 (NodeKey(pkg:[\"leaf\",]:0), Role(\"operand\"), 0): {}}} }}",
+                region(2), region(1), region(0)
             )
         );
     }
@@ -822,8 +822,11 @@ mod tests {
             let (map, _) = chain_debug(depth);
             let text = alloc::format!("{map:?}");
             let depth = usize::try_from(depth).unwrap();
-            assert_eq!(text.matches("NodeKey(pkg:").count(), depth);
-            assert_eq!(text.matches("node(pkg:[").count(), depth * (depth - 1) / 2);
+            // Each entry writes its node and every operand nested in it.
+            assert_eq!(
+                text.matches("NodeKey(pkg:").count(),
+                depth * (depth + 1) / 2
+            );
             assert_eq!(text.matches("\"leaf\"").count(), depth);
             assert_eq!(text.matches("Role(\"operand\")").count(), depth);
             assert_eq!(text.matches("SourceRegion {").count(), depth);

@@ -1184,7 +1184,7 @@ fn replay_with_limits_applies_the_callers_settings() {
         .expect_err("a one-byte reader bound refuses the request");
     assert_eq!(
         error.cause.to_string(),
-        "invalid replay request: input bytes limit exceeded: required 4207, bound 1 at \"/package\""
+        "invalid replay request: input bytes limit exceeded: required 4140, bound 1 at \"/package\""
     );
 
     let mut stage = CommandLimits::replay();

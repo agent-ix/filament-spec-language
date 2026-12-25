@@ -5125,7 +5125,7 @@ impl<'a> ModelSystem<'a> {
             };
             rank(left_path)
                 .cmp(&rank(right_path))
-                .then_with(|| format!("{left_node:?}").cmp(&format!("{right_node:?}")))
+                .then_with(|| left_node.cmp(right_node))
                 .then_with(|| left_path.cmp(right_path))
         });
         for (node, path, value_type) in roots {

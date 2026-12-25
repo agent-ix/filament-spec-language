@@ -2491,6 +2491,15 @@ fn claim_root_refusal(
             refusal: Box::new(crate::CompileRefusal::Limit(limit)),
             pointer: None,
         },
+        ClauseRootRefusal::EmitLimit(refusal) => match refusal.limit() {
+            Some(limit) => ReplayRefusal::Recompile {
+                refusal: Box::new(crate::CompileRefusal::Limit(limit.clone())),
+                pointer: None,
+            },
+            None => ReplayRefusal::ModelGraphMismatch {
+                member: "claim_identity",
+            },
+        },
         _ => ReplayRefusal::ModelGraphMismatch {
             member: "claim_identity",
         },

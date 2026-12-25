@@ -563,6 +563,7 @@ fn settle_shared_state_graph(
                     ClauseRootRefusal::Undeclared { .. }
                     | ClauseRootRefusal::Unresolved(_)
                     | ClauseRootRefusal::Package(_)
+                    | ClauseRootRefusal::EmitLimit(_)
                     | ClauseRootRefusal::Provision(_)
                     | ClauseRootRefusal::MissingProvision => row_failed(),
                 };

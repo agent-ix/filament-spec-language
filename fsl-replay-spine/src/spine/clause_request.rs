@@ -27,7 +27,8 @@ pub enum ClauseArgumentValue {
         key: String,
     },
     /// Any other FR-650 run value form, read against the parameter's type.
-    Form(serde_json::Value),
+    /// The owner copies and releases it without recursion, at any depth.
+    Form(fsl_foundation::unique_json::Deep),
 }
 
 /// One `{parameter, value}` argument of a `Function` selection.

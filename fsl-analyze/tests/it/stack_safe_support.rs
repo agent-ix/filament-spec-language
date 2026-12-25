@@ -3,6 +3,7 @@
 //! input is nested far past the default limits, and the small-stack thread
 //! every route test runs on.
 
+use filament_exact::{StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
@@ -38,17 +39,14 @@ pub(crate) fn deep_package(profiles: &str, body: String, levels: usize) -> Check
 /// The package of the whole `unit` text over the domain `document`, parsed
 /// and checked under limits raised to fit a `levels`-deep input.
 pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> CheckedPackage {
-    let packages = match fsl_model_intake::package_input(
-        [document],
-        fixture_bounds(),
-        fixture_storage(),
-    ) {
-        Ok(packages) => packages,
-        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
-            panic!("the domain admits: {refusal:?}")
-        }
-        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
-    };
+    let packages =
+        match fsl_model_intake::package_input([document], fixture_bounds(), fixture_storage()) {
+            Ok(packages) => packages,
+            Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                panic!("the domain admits: {refusal:?}")
+            }
+            Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        };
     let limits = fsl_cst::SyntaxLimits {
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),
@@ -86,6 +84,8 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
     let checking = CheckingLimits::new(u64::MAX)
         .with_nodes(u64::MAX >> 8)
         .with_input_bytes(u64::MAX);
+    // A deep unit holds more builder bytes than the fixtures' storage.
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 32);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "package".to_owned(),
@@ -93,7 +93,7 @@ pub(crate) fn deep_unit(document: &[u8], unit: String, levels: usize) -> Checked
         models,
         Vec::new(),
         fixture_bounds(),
-        fixture_storage(),
+        &storage,
     )
     .expect("the unit assembles")
     .with_unwritten_refinements()

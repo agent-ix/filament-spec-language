@@ -1057,6 +1057,7 @@ mod retained_plugin_cause_tests {
 
         let refused =
             read_plugin_inconclusive_cause(&serde_json::json!({"type":"proof-not-certified"}))
+                .expect("the wire read raises no kernel stop")
                 .expect_err("the wire reader rejects the same FSL-only cause");
         let refused: HybridProcessRequestRefusal = refused.into();
         let HybridProcessRequestRefusal::ResultCause(refused) = refused else {

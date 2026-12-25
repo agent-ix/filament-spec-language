@@ -3,21 +3,37 @@
 //! tests read as plain enumeration.
 
 use filament_exact::{
-    Cancel, ClockPlaceReference, EffectiveId, Integer, IntegerInterval, NodeKey, ObjectId,
-    ObjectReference, OriginalDeclarationKey, UnionMember, UniverseId, Value, ValueType,
+    Bounds, Cancel, ClockPlaceReference, EffectiveId, Integer, IntegerInterval, NodeKey, ObjectId,
+    ObjectReference, OriginalDeclarationKey, UnionMember, UniverseId, Value, ValueLimits,
+    ValueType,
 };
 use filament_semantic_value::declaration::{
     Admission, CompositeDeclaration, ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
 
-use super::values::tests::{context, roomy_bounds};
+use super::values::tests::{roomy_bounds, storage, SETTINGS};
 use super::{Domain, RecordOrders};
 use crate::context::EvalContext;
 use crate::simulation::model::ModelKeyExpansionError;
 
+/// The model tests' roomy limits with room for the deep walks, whose values
+/// hold more than 100,000 occurrences.
+fn deep_bounds() -> Bounds {
+    let limits = ValueLimits {
+        value_occurrences: 10_000_000,
+        ..*roomy_bounds(Cancel::new()).limits()
+    };
+    Bounds::new(limits, Cancel::new())
+}
+
+/// 100,000 levels need a little over 1 GiB of builder storage.
+fn context(bounds: &Bounds) -> EvalContext<'_> {
+    EvalContext::route_root(bounds, storage(4 << 30), SETTINGS)
+}
+
 /// Runs `run` under roomy bounds.
 pub(super) fn run<R>(run: impl FnOnce(&EvalContext<'_>) -> R) -> R {
-    let bounds = roomy_bounds(Cancel::new());
+    let bounds = deep_bounds();
     let ctx = context(&bounds);
     run(&ctx)
 }
@@ -112,7 +128,7 @@ pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
     orders: &RecordOrders,
     charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    let bounds = roomy_bounds(Cancel::new());
+    let bounds = deep_bounds();
     let mut ctx = context(&bounds);
     super::composite_values(value_type, objects, types, orders, &mut ctx, charge)
 }

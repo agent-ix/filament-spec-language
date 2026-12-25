@@ -84,15 +84,10 @@ fn package_request(ws: &Workspace, claim: &str) -> std::path::PathBuf {
     )
 }
 
+// The package route joins the package's witnesses under
+// `i2.native_join_storage`, so that bound keeps its default here.
 fn document_under(request: &Path, bound: u64) -> Value {
-    analyze_under(
-        request,
-        &[
-            (Setting::I2NativeJoinStorage, 0),
-            (Setting::I2ReadStorageBytes, bound),
-        ],
-    )
-    .document()
+    analyze_under(request, &[(Setting::I2ReadStorageBytes, bound)]).document()
 }
 
 /// FR-255-AC-66, FR-255-AC-58: through the public analyze entry on the
@@ -113,7 +108,9 @@ fn the_callers_i2_limits_bound_each_package_counterexample_route() {
         assert!(!replayed(&short, 0), "{route}: {short}");
         let record = &short["items"][0]["record"];
         assert!(
-            record.is_null() || record["result"] == "incomplete" || record["result"] == "inconclusive",
+            record.is_null()
+                || record["result"] == "incomplete"
+                || record["result"] == "inconclusive",
             "{route}: the stopped read establishes no verdict: {short}"
         );
         let wire = short.to_string();
@@ -203,8 +200,7 @@ fn the_callers_i2_read_storage_bytes_bound_the_model_trace_replay() {
     });
     assert!(need > 0);
     let refusal = replay_under(&world, &cx, setting, need - 1).expect_err("one short");
-    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
-        InconclusiveCause::from(&refusal)
+    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } = InconclusiveCause::from(&refusal)
     else {
         panic!("a limit refusal names its limit: {refusal:?}");
     };

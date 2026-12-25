@@ -301,9 +301,8 @@ pub enum ReplayRefusal {
     /// holding no record, a record of another kind or owner). Refused before
     /// any call, with no charge.
     #[error(
-        "missing_declaration/missing-name: the occurrence {key:?} selects no claim of the function {function}",
-        function = .function.render_dotted()
-    )]
+        "missing_declaration/missing-name: the occurrence {key_text} selects no claim of the function {function}",
+        function = .function.render_dotted(), key_text = fsl_foundation::identity_text::occurrence_for_message(.key))]
     ClaimOccurrence {
         /// The request's occurrence key.
         key: OccurrenceKey,
@@ -312,13 +311,13 @@ pub enum ReplayRefusal {
     },
     /// An argument names a node that is not a parameter of the selected
     /// function.
-    #[error("invalid_runtime_input: node {0:?} is not a parameter of the selected function")]
+    #[error("invalid_runtime_input: node {node_0} is not a parameter of the selected function", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     UnknownParameter(NodeKey),
     /// Two arguments name the same parameter.
-    #[error("invalid_runtime_input: parameter {0:?} is bound twice")]
+    #[error("invalid_runtime_input: parameter {node_0} is bound twice", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     DuplicateArgument(NodeKey),
     /// A parameter of the selected function has no argument.
-    #[error("invalid_runtime_input: parameter {0:?} has no argument")]
+    #[error("invalid_runtime_input: parameter {node_0} has no argument", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     UnboundParameter(NodeKey),
     /// The backend witness does not decode against the selected function's
     /// parameters. Carries the obligation the request replays (ADR-013
