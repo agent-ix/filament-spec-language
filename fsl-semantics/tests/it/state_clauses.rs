@@ -5056,11 +5056,20 @@ fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling(
         ancestor_steps: 60,
         ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
     };
-    let record = assert_tc465_refused(run(tight), "stage_limit_exceeded", "node-count-exceeded");
-    let field = |name: &str| record.fields.get(name).map(String::as_str);
-    assert_eq!(field("setting"), Some("model.ancestor_steps"));
-    assert_eq!(field("limit"), Some("60"));
-    assert_eq!(field("actual"), Some("61"));
+    let Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) = run(tight)
+    else {
+        panic!("60 ancestor steps stop the walk");
+    };
+    assert_eq!(record.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(record.setting, Some("model.ancestor_steps"));
+    assert_eq!(record.bound, Some(60));
+    assert_eq!(
+        record.needed.map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::Exact(61),
+            filament_exact::StopUnit::Edges
+        ))
+    );
 }
 
 /// Row 39 (check 11.1 over 11.2): `Sub` specializes `ConfigVersion` and is
