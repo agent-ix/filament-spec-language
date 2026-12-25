@@ -7985,6 +7985,7 @@ fn state_clauses(
         types,
         operations,
         selected,
+        record_clauses,
         exact,
     } = *resolve;
     let selects_model = model_gate::selects_model(profiles);
