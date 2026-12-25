@@ -3823,24 +3823,36 @@ fn run_with_deadline(
             action,
         );
     }
-    run_configured(
-        path,
-        limits,
-        overrides,
-        Settlement {
-            negotiate,
-            providers: providers.clone(),
-            options,
+    let mut configured = |deadline: &analyze::deadline::RouteDeadline<'_>| {
+        run_configured(
+            path,
+            limits,
+            overrides,
+            Settlement {
+                negotiate,
+                providers: providers.clone(),
+                options,
+                cancel,
+                execution,
+                deadline,
+                trusted_unbounded,
+                stop_at,
+                stopped,
+                #[cfg(feature = "test-support")]
+                plan_fault,
+            },
+        )
+    };
+    match stopped {
+        // The caller's deadline arms the caller's handle; the stopped call's
+        // own handle is armed with the same duration.
+        Some(_) => analyze::deadline::with_route_deadline(
             cancel,
-            execution,
-            deadline,
-            trusted_unbounded,
-            stop_at,
-            stopped,
-            #[cfg(feature = "test-support")]
-            plan_fault,
-        },
-    )
+            std::time::Duration::from_millis(limits.deadline_ms(overrides.deadline_ms())),
+            configured,
+        ),
+        None => configured(deadline),
+    }
 }
 
 /// How a run settles its call's requirement items (FR-961).
@@ -8474,7 +8486,8 @@ fn execute_prepared(
     };
     // FR-961 step 3 to 5: the call runs through FR-395's
     // `run_with_requirements`, and its items are settled on the same compile.
-    let (ran, settled) = fsl_replay::run_with_requirements(request(), &exec, |checked, members| {
+    let settle_items = |checked: &fsl_replay::spine::CheckedUnit,
+                        members: &fsl_replay::CallRequirements| {
         settle::settle_call(
             checked,
             members,
@@ -8491,8 +8504,16 @@ fn execute_prepared(
                     .assurance_profile_selected(),
             ),
         )
-    })
-    .map_err(compile_failure)?;
+    };
+    // FR-961-AC-5: a caller's held interruption stops the call before it is
+    // evaluated; only its items are settled, from the compile.
+    if let Some(cause) = settle.stopped {
+        let settled = fsl_replay::compile_with_requirements(request(), &exec, settle_items)
+            .map_err(compile_failure)??;
+        return Err(output::stopped_call_publication(settled, cause));
+    }
+    let (ran, settled) = fsl_replay::run_with_requirements(request(), &exec, settle_items)
+        .map_err(compile_failure)?;
     let backend = ran.backend();
     let (outcome, _) = ran.into_parts();
     let mut result = output::spine_run_result(

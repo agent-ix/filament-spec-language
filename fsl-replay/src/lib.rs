@@ -1129,7 +1129,7 @@ pub use fsl_replay_engine::application::{
     NestedCallSite, NestedCallSiteRefusal, NominalDeclaration, NominalDeclarationForm,
     NominalDeclarationMember, NominalDeclarationRefusal, SelectionRefusal,
 };
-pub use fsl_replay_engine::spine::{call_site, run_with_requirements};
+pub use fsl_replay_engine::spine::{call_site, compile_with_requirements, run_with_requirements};
 pub use fsl_replay_settle::settle::plugin_replay::ReplayRunToken;
 pub use fsl_replay_spine::spine::call_site::{
     locate_in_checked, CallSite, CallSiteContext, CallSiteInputs, CallSiteRefusal,

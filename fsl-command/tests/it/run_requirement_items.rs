@@ -681,6 +681,27 @@ fn package_scalar_requirement_records_equal_the_source_run() {
     );
     assert_eq!(seen.facts, source_facts);
     assert_eq!(seen.facts.len(), package_items.len());
+
+    // FR-961-AC-5: a checked package call whose handle is already cancelled
+    // settles the same items and is not evaluated.
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let stopped_seen = Arc::new(Mutex::new(Seen::default()));
+    let stopped = command::run(&mut fsl_command::command::RunRequest {
+        providers: vec![recording_provider(&stopped_seen, ProviderVerdict::Proved)],
+        options,
+        cancel: Some(&cancel),
+        ..fsl_command::command::RunRequest::new(&path, &mut Fr290)
+    })
+    .expect_err("a stopped call publishes no value");
+    assert_eq!(stopped.category().exit_code(), 22);
+    let retained = stopped.requirements().expect("the settled items");
+    assert_eq!(retained.records.len(), package_items.len());
+    assert!(retained
+        .records
+        .iter()
+        .all(|record| record.value().category().exit_code() == 22));
+    assert_eq!(stopped_seen.lock().unwrap().settle_calls, 0);
 }
 
 /// Held aliases retain per-item selection and diagnostics; invalid calls
@@ -1198,6 +1219,13 @@ fn run_with_providers(request: &Path, scenario: Scenario) -> Option<ProviderRun>
         ..fsl_command::command::RunRequest::new(request, &mut negotiate)
     }) {
         Ok(result) => documents(&result).0,
+        // A call stopped before its value keeps its items on its lifecycle
+        // document, not on the refusal envelope.
+        Err(error) if error.requirements().is_some() => serde_json::from_slice(
+            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                .expect("a lifecycle document"),
+        )
+        .expect("one JSON document"),
         Err(error) => error.value().expect("refusal envelope"),
     };
     let seen = seen.lock().expect("the record lock");
@@ -1639,7 +1667,16 @@ fn run_with_providers_refuses_and_settles_the_negative_cases() {
 
     let cancelled = run_with_providers(&request, Scenario::Cancelled).expect("the run-side entry");
     assert_eq!(cancelled.settle_calls, 0, "no request after cancellation");
-    for item in entries(&cancelled.document) {
+    let outcome = &cancelled.document;
+    assert_eq!(outcome["category"], "incomplete", "{outcome}");
+    assert_eq!(outcome["diagnostics"][0]["cause"], "requested", "{outcome}");
+    assert!(
+        outcome["result"].is_null(),
+        "a call stopped before the run is not evaluated and publishes no value: {outcome}"
+    );
+    let items = outcome["items"].as_array().expect("the settled items");
+    assert!(!items.is_empty(), "{outcome}");
+    for item in items {
         assert_eq!(item["record"]["result"], "incomplete", "{item}");
         assert!(item.to_string().contains("cancelled"), "{item}");
     }

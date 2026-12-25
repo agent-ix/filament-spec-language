@@ -189,6 +189,17 @@ pub fn run_with_requirements<T>(
     spine::call_requirements::run_with_requirements::<UseEmissionBudget, _>(request, exec, read)
 }
 
+/// Run [`spine::call_requirements::compile_with_requirements`] with the package
+/// writer.
+#[implements("FR-961-AC-5")]
+pub fn compile_with_requirements<T>(
+    request: RunRequest<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
+    read: impl FnOnce(&CheckedUnit, &CallRequirements) -> T,
+) -> Result<T, Box<RunRefusal>> {
+    spine::call_requirements::compile_with_requirements::<UseEmissionBudget, _>(request, exec, read)
+}
+
 /// Run [`spine::call_site::call_site`] with the package writer.
 pub fn call_site<S: CallSiteSelection>(
     parser: &fsl_cst::ParserContext,

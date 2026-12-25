@@ -1593,12 +1593,10 @@ pub(super) fn cancelled_run_publication(
     result: RunResult,
     cause: filament_exact::CancelCause,
 ) -> super::Result<RunResult> {
-    use filament_semantic_value::catalog::Category;
     use fsl_replay::spine::RunRefusal;
 
-    let refusal = RunRefusal::Cancelled(cause);
     let Some(requirements) = result.requirements else {
-        return Err(RunCause::SpineRun(Box::new(refusal)));
+        return Err(RunCause::SpineRun(Box::new(RunRefusal::Cancelled(cause))));
     };
     let document = result.value.as_value();
     let entries = document["requirements"]
@@ -1606,6 +1604,18 @@ pub(super) fn cancelled_run_publication(
         .cloned()
         .ok_or(RunCause::AnalyzeFault)?;
     let registry = document["registry"].clone();
+    Err(cancelled_call(requirements, entries, registry, cause))
+}
+
+/// The failure of a call that `cause` stopped: no value, and its settled
+/// requirement items beside the typed cancellation.
+fn cancelled_call(
+    requirements: super::RequirementResults,
+    entries: Vec<serde_json::Value>,
+    registry: serde_json::Value,
+    cause: filament_exact::CancelCause,
+) -> RunCause {
+    use filament_semantic_value::catalog::Category;
     let exit_code = Category::most_severe(
         std::iter::once(Category::Incomplete.exit_code()).chain(
             requirements
@@ -1621,15 +1631,39 @@ pub(super) fn cancelled_run_publication(
         .map(|record| record.value().category())
         .find(|category| category.exit_code() == exit_code)
         .unwrap_or(Category::Incomplete);
-    Err(RunCause::CancelledCallRequirements(Box::new(
-        super::CancelledCallRequirements {
-            refusal,
-            results: requirements,
-            entries,
-            registry,
-            category,
+    RunCause::CancelledCallRequirements(Box::new(super::CancelledCallRequirements {
+        refusal: fsl_replay::spine::RunRefusal::Cancelled(cause),
+        results: requirements,
+        entries,
+        registry,
+        category,
+    }))
+}
+
+/// The failure of a call that was never evaluated because `cause` was held
+/// when the run was called, over the `settled` requirement items.
+#[implements("FR-961-AC-5")]
+pub(super) fn stopped_call_publication(
+    settled: fsl_analyze::analyze::document::SettledRun,
+    cause: filament_exact::CancelCause,
+) -> RunCause {
+    let registry = serde_json::Value::Array(
+        settled
+            .registry
+            .iter()
+            .map(fsl_analyze::analyze::document::RegistryEntry::wire)
+            .collect(),
+    );
+    cancelled_call(
+        super::RequirementResults {
+            records: settled.records,
+            counterexamples: settled.counterexamples,
+            registry: settled.registry,
         },
-    )))
+        settled.items,
+        registry,
+        cause,
+    )
 }
 
 #[implements("FR-100-AC-27")]

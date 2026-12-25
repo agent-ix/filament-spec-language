@@ -2081,6 +2081,34 @@ fn execute_inner(
             return Ok(result);
         }
     };
+    // FR-961-AC-5: a caller's held interruption stops the call before it is
+    // evaluated; only its items are settled, from the admitted package.
+    if let (Some(requirements), Some(settle)) = (&requirements, settle) {
+        if let Some(cause) = settle.stopped {
+            let settled = settle_value_call(
+                ValueCall {
+                    bare: &bare,
+                    bytes: &package_bytes,
+                    dependencies: &dependencies,
+                    identities: &identities,
+                    packages: &packages,
+                    function: &call.function,
+                    requirements,
+                    settle,
+                    certification,
+                    limits: item_limits,
+                    budget,
+                    read_limits,
+                    definition_catalog: &definition_catalog,
+                    bounds: route_ctx.bounds(),
+                    storage: route_ctx.builder(),
+                    cancel: execution_cancel,
+                },
+                &route_ctx,
+            )?;
+            return Err(output::stopped_call_publication(settled, cause));
+        }
+    }
     let output_bounds = route_bounds(call.accounting, execution_cancel);
     let output_ctx = fsl_replay_spine::route::route_ctx(&output_bounds, call.storage);
     let output_exec = output_ctx.route();
