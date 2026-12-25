@@ -37,6 +37,7 @@ fn tester_plan() -> String {
 /// The call `sq(3)` needs 5 bits; settling `sq` over its domain needs 7.
 const SQ: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
+model M = "test/workflows";
 function sq using v(x: Int[0, 9]): Integer pure { (x + 1) * (x + 1) }
 "#;
 
@@ -248,6 +249,7 @@ fn every_route_settles_under_the_callers_value_bound() {
 /// Calls whose arguments, results or both hold each value shape.
 const SHAPES: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
+model M = "test/workflows";
 function int using v(x: Integer): Integer pure { x }
 function big using v(): Integer pure { 1000000 * 1000000 }
 function text using v(s: Text[0, 8; nfc]): Text[0, 8; nfc] pure { s }
@@ -317,4 +319,38 @@ fn a_call_applies_each_callers_value_bound() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn probe_real_term() {
+    let case = Case::new();
+    let terms = "- ".repeat(45_000);
+    case.write(
+        "unit.native",
+        format!(
+            r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+hybrid Tank using p {{
+  initial {{ mode Fill when {{ h = 0 }}; }}
+  mode Fill invariant {{ h <= 10 }} flow {{ h' = 1; }}
+    transition to Drain when {{ h >= 8 }} reset {{ h = h }};
+  mode Drain invariant {{ h >= 0 }} flow {{ h' = -2; }}
+}}
+type Lengths = Int[0, 1];
+synthesis Reach using p grammar Tank domain Lengths
+  satisfies {{ {terms}Reach.final.h >= 0 }};
+"#
+        )
+        .as_bytes(),
+    );
+    let path = case.json(
+        "run.json",
+        &json!({"format":"native-run/1","request":{
+            "models":[],"program":{"source":super::source("unit.native")},
+            "synthesis":{"declaration":"Reach","dwell_grid":{
+                "type":"rational","numerator":"1","denominator":"1"}}}}),
+    );
+    let engine = Engine::hybrid_reference().expect("the reference provider registers");
+    let (exit, value) = run_with_engines(&path, &BTreeMap::new(), vec![engine]);
+    eprintln!("probe exit={exit} {value}");
 }

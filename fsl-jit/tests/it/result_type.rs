@@ -178,3 +178,30 @@ fn suspending_conditional_result_feeds_an_enclosing_expression() {
         }
     }
 }
+
+/// A resumed frame hands its caller the representation the caller reads, not
+/// the value-table handle its own root produced.
+#[trace("FR-1056-AC-1")]
+#[test]
+fn a_resumed_integer_reaches_its_caller_as_a_number() {
+    for (name, source) in [
+        (
+            "coerced",
+            "function coerced using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { (if n = 0 then n else coerced(n - 1)) + 0 }",
+        ),
+        (
+            "modular",
+            "function modular using v(n: Int[0, 10]): Integer pure decreases(n) { ((if n = 0 then 3 else modular(n - 1)) mod 5) + 1 }",
+        ),
+    ] {
+        let package = package_of(source);
+        let prepared = prepare(&package, &[name]);
+        assert!(unsupported_names(&prepared).is_empty());
+        for depth in [0, 1, 3] {
+            let arguments = [int(depth)];
+            let expected = interpreted(&package, name, &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, name, &arguments, ROOMY);
+            assert_eq!(actual.result, expected.result, "{name}({depth})");
+        }
+    }
+}

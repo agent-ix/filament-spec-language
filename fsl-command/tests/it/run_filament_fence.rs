@@ -895,3 +895,16 @@ fn a_record_with_a_hyphenated_id_runs_its_clause() {
         }
     }
 }
+
+/// `check --fences --output` creates its file and replaces none.
+#[test]
+#[trace("FR-355-AC-14")]
+fn check_fences_output_replaces_no_existing_file() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    let output = directory.path().join("package.json");
+    std::fs::write(&output, b"kept").unwrap();
+    let check = std::panic::catch_unwind(|| check_document(directory.path(), &ARTIFACTS));
+    assert_eq!(std::fs::read(&output).unwrap(), b"kept");
+    assert!(!matches!(check, Ok((0, _))));
+}
