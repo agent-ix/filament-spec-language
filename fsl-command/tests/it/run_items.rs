@@ -759,6 +759,96 @@ fn reference_argument_without_a_snapshot_refuses() {
     );
 }
 
+/// FR-650: an `items` `call` selection reads a deeply nested argument, and
+/// refuses one without recursing over it.
+#[test]
+#[trace("TC-2374", "FR-650-AC-13")]
+fn a_deeply_nested_call_item_is_read_and_refused_without_recursion() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    extend_unit(
+        directory.path(),
+        "record Link { head: Int[0,9]; tail: Option<Link>; }\n\
+         function chain using v(n: Int[0,100000]): Option<Link> pure decreases(n) \
+         { if n = 0 then none else Some(Link { head: 7, tail: chain(n - 1) }) }\n\
+         function keep using v(c: Option<Link>): Boolean pure { true }\n",
+    );
+    let path = directory.path().to_owned();
+    std::thread::Builder::new()
+        // The default test-thread size: the items route's checker frames alone
+        // exceed 512 KiB, and recursion over 100000 levels still overflows it.
+        .stack_size(2 * 1024 * 1024)
+        .spawn(move || deep_call_items(&path))
+        .expect("the thread starts")
+        .join()
+        .expect("every request is read and released without recursion");
+}
+
+fn deep_call_items(directory: &Path) {
+    // The argument is written as text: a tree writer recurses once per level.
+    let run = |member: &str, body: Value, argument: &str| {
+        let mut inner = json!({
+            "models": [{"format":"semantic-ir/2.0.0", "source":
+                source("spine-model.semantic-ir.json", "SpineModel")}],
+            "program": {"source": source("spine-unit.native", "SpineUnit")},
+        });
+        inner[member] = body;
+        let request = json!({"format": "native-run/1", "request": inner}).to_string();
+        let path = directory.join("request.json");
+        std::fs::write(&path, request.replace("\"DEEP\"", argument)).unwrap();
+        let mut negotiation = crate::negotiation::Fr290;
+        fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+            &path,
+            &mut negotiation,
+        ))
+        .map(|result| {
+            let bytes = result.value.to_bytes().expect("the result encodes");
+            (result.exit_code, bytes)
+        })
+        .map_err(|error| error.to_string())
+    };
+    let count = json!({"type": "integer", "value": DEEP_LINKS.to_string()});
+    let (code, bytes) = run(
+        "call",
+        json!({"function": "chain", "arguments": [{"parameter": "n", "value": count}]}),
+        "",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 0);
+    let document = fsl_foundation::unique_json::read(&bytes).expect("canonical JSON");
+    let chain = fsl_foundation::unique_json::Deep::text_of(&document["outcome"]["value"])
+        .expect("the chain is written");
+    let chain = String::from_utf8(chain).expect("canonical JSON is UTF-8");
+
+    let arguments = json!([{"parameter": "c", "value": "DEEP"}]);
+    let call = json!({"function": "keep", "arguments": arguments});
+    let (code, bytes) = run(
+        "items",
+        json!({"observations": observations(), "selections": [{"call": call}]}),
+        &chain,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&bytes));
+
+    let depth = 100_000;
+    let nested = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let unnamed = json!({"function": "keep", "snapshot": "k", "arguments": arguments});
+    let error = run(
+        "items",
+        json!({"observations": {"k": 5}, "selections": [{"call": unnamed}]}),
+        &nested,
+    )
+    .expect_err("an observation key that names no file is refused");
+    assert!(error.contains("observation key is not present"), "{error}");
+    let error = run(
+        "items",
+        json!({"observations": observations(), "selections": [{"call": "DEEP"}]}),
+        &nested,
+    )
+    .expect_err("a call that is not an object is refused");
+    assert!(error.contains("request member selections"), "{error}");
+}
+
 /// FR-651: the items document echoes only the string members of the program
 /// source, so a deeply nested member of it is not copied by recursion.
 #[test]

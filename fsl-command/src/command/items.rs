@@ -414,7 +414,10 @@ pub(super) fn run_bytes(
             .and_then(Value::as_object_mut)
             .expect("request object was checked");
         if kind == "call" {
-            let Value::Object(mut call) = Deep::copy(&value).into_inner() else {
+            // The tree stays in its `Deep` owner until nothing can return
+            // early: a bare value is released by recursion.
+            let mut selected = Deep::copy(&value);
+            let Some(call) = selected.as_object_mut() else {
                 return Err(refused("call", "expected a call object"));
             };
             // FR-650-AC-15: a call selection's `snapshot` names an
@@ -428,7 +431,7 @@ pub(super) fn run_bytes(
                     .to_owned();
                 call.insert("snapshot".to_owned(), Value::String(file));
             }
-            single_body.insert("call".to_owned(), Value::Object(call));
+            single_body.insert("call".to_owned(), selected.into_inner());
         } else if kind != "value_invariants" {
             let mut clause = Map::new();
             let selection = Map::from_iter([(kind.clone(), Deep::copy(&value).into_inner())]);
