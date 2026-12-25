@@ -3614,6 +3614,19 @@ pub fn run_with_test_clock(
     deadline.run(|deadline| run_with_deadline(request, &cancel, deadline, false))
 }
 
+/// Whether a verification plan already settles a step as cancelled. Its
+/// category may be that of a more severe sibling (FR-285), so the exit code
+/// alone does not tell.
+fn plan_reports_cancel(result: &RunResult) -> bool {
+    result.value.as_value()["verification_plan"]["dispositions"]
+        .as_object()
+        .is_some_and(|steps| {
+            steps
+                .values()
+                .any(|step| step["result"]["code"] == "cancelled")
+        })
+}
+
 /// Resolve an in-memory result at its publication boundary. A result which
 /// already reports an observed cancellation keeps the original stop evidence.
 fn publish_run_result(
@@ -3623,7 +3636,9 @@ fn publish_run_result(
     let result = result?;
     let before = deadline.cancel().cause();
     match deadline.commit_at(analyze::deadline::DeadlineCheckpoint::RunPublication) {
-        Some(cause) if before.is_none() || result.exit_code != 22 => {
+        Some(cause)
+            if before.is_none() || (result.exit_code != 22 && !plan_reports_cancel(&result)) =>
+        {
             output::cancelled_run_publication(result, cause)
         }
         _ => Ok(result),
