@@ -1010,22 +1010,24 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
 }
 
 /// FR-100-AC-13 (TC-921 step 1): the call's `integer_bits` value bound
-/// reaches evaluation. The literal `7` completes at the three bits it needs
-/// and is incomplete one bit below, and arithmetic whose result needs another
-/// bit is incomplete at three. Each stop names `value.integer_bits`.
+/// reaches evaluation. Over a type whose bounds need three bits, `7` completes
+/// at three bits and is incomplete at two, and arithmetic that passes through
+/// `8` is incomplete at three. Each stop names `value.integer_bits`.
 #[test]
 #[trace("TC-921", "FR-100-AC-13")]
 fn native_run_integer_bits_limit_reaches_evaluation() {
-    let fixture = std::fs::read_to_string(RUN_FIXTURE).unwrap();
+    let recorded = std::fs::read_to_string(RUN_FIXTURE).unwrap();
+    let fixture = recorded.replace("type Digit = Int[0, 9];", "type Digit = Int[0, 7];");
+    assert_ne!(fixture, recorded, "the fixture's Digit bounds must be updated");
     let sum = fixture.replace(
         "function seven using v(): Digit pure { 7 }",
-        "function seven using v(): Digit pure { 7 + 1 }",
+        "function seven using v(): Digit pure { 4 + 4 - 1 }",
     );
     assert_ne!(sum, fixture, "the fixture's seven body must be updated");
     let completed = json!({"kind": "completed", "value": {"type": "integer", "value": "7"}});
     let stopped = |bound: &str| {
         json!({
-            "kind": "incomplete", "limit": "integer_bits", "value": bound,
+            "kind": "incomplete", "limit": "value-limit", "value": bound,
             "setting": "value.integer_bits"
         })
     };
