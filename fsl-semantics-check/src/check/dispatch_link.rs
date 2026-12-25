@@ -1173,10 +1173,7 @@ fn link_causes(
                 vec![DispatchLinkCause {
                     operation,
                     code: Code::StageLimitExceeded,
-                    catalog: filament_semantic_value::catalog::CatalogCode::new(
-                        Code::StageLimitExceeded.as_str(),
-                        "search-limit",
-                    ),
+                    catalog: fsl_foundation::stop_record::stage_limit_code(stop),
                     stop: Some(stop.clone()),
                     subtype: None,
                 }]

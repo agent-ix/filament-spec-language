@@ -768,7 +768,9 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => "missing-name",
                 SourceObjectFault::SupertypeCycle { .. } => "definition-cycle",
                 SourceObjectFault::Normalization(refusal) => refusal.cause.as_str(),
-                SourceObjectFault::Limit(_) => "search-limit",
+                SourceObjectFault::Limit(record) => {
+                    fsl_foundation::stop_record::stage_limit_code(record).cause()
+                }
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => "malformed-declaration",
             },

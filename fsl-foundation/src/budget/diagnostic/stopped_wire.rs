@@ -3,6 +3,7 @@
 //! every value, storage, search, live-frame, input, deadline and cancellation
 //! stop; a field with no applicable value is `null`, never omitted.
 
+use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 use filament_exact::Needed;

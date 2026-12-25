@@ -3992,6 +3992,20 @@ fn reached<T>(outcome: Result<Staged<T>, FrontEndFailure>) -> Reached {
                     .expect("a caller-budget refusal carries its stop record"),
             )
         }
+        // FR-272 / FR-869-AC-7: a model count limit is a stage limit that
+        // still carries its stop record, with the count's own cause.
+        Err(StageFailure::Refused(refusal))
+            if refusal.code() == Code::StageLimitExceeded && refusal.stop_record().is_some() =>
+        {
+            let stop = refusal.stop_record().expect("guarded stop record");
+            let cause = if stop.setting == Some(Setting::ModelAncestorSteps.name()) {
+                "edge-count-exceeded"
+            } else {
+                "node-count-exceeded"
+            };
+            assert_eq!(refusal.cause(), Some(cause), "{stop:?}");
+            Reached::Budget(stop)
+        }
         Err(other) => panic!("expected an output or a limit, got {other:?}"),
     }
 }

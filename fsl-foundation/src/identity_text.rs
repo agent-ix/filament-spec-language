@@ -11,11 +11,12 @@
 //! the answer "not an identity".
 
 use crate::node_wire::{discard_node_json, node_key_from_json, node_key_to_json};
-use alloc::{string::String, vec::Vec};
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use filament_exact::{
     Bounds, EffectiveId, Integer, NodeKey, OriginalDeclarationKey, Stop, StorageBudget, UnitId,
     UniverseId, VariantId,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 /// The bounds and storage owner a wire spelling is written or read under.
@@ -106,6 +107,22 @@ pub fn node_text(node: &NodeKey, w: &WireLimits<'_>) -> Result<String, Stop> {
             .as_str()
             .into(),
     )
+}
+
+/// A node's spelling for a message, which has no caller bounds to spell it
+/// under: the node was admitted within the published value limits, and one
+/// that is not spellable within them is named by its ordinal.
+#[implements("FR-259-AC-7")]
+#[must_use]
+pub fn node_for_message(node: &NodeKey) -> String {
+    let bounds = filament_exact::Bounds::new(
+        crate::setting::default_value_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+    node_text(node, &WireLimits::new(&bounds, &storage))
+        .unwrap_or_else(|_| format!("ordinal {}", node.ordinal()))
 }
 
 /// The node `text` spells.

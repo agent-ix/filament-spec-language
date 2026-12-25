@@ -1410,7 +1410,7 @@ mod purpose_tests {
             },
             crate::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let mut failed_request = None;

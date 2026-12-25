@@ -164,10 +164,12 @@ impl StateClauseReplayResult {
 ///
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
-/// The request's value limits and `cancel` bound the run; a value, storage
-/// or deadline stop, or a cancellation, is carried as
-/// [`ReplayRefusal::Stopped`], never as a verdict.
-#[implements("FR-122-AC-1")]
+/// The request's value limits and `cancel` bound the run. A stop the evaluator
+/// reaches settles with its record. A value or storage stop outside it is
+/// carried as [`ReplayRefusal::Stopped`] unless a range violation was already
+/// found. A deadline or a cancellation outside it is always
+/// [`ReplayRefusal::Stopped`], never a verdict.
+#[implements("FR-122-AC-1", "FR-122-AC-2", "FR-122-AC-7")]
 pub(crate) fn replay_state_clause(
     request: ReplayRequest,
     packages: &ModelPackageInput,
@@ -192,19 +194,6 @@ pub(crate) fn replay_state_clause(
         bounds,
         ctx,
     )?;
-    // A stop the check carried is the replay's refusal, never a verdict,
-    // whatever the post snapshot holds.
-    if let Some(stop) = check.report.disposition.take_stop(&ctx) {
-        return Err(match stop {
-            Ok(record) => ReplayRefusal::Stopped(record),
-            Err(refusal) => match *refusal {
-                fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
-                    ReplayRefusal::Fault(fault)
-                }
-                refusal => ReplayRefusal::PackageEvidence(Box::new(refusal)),
-            },
-        });
-    }
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
 
@@ -222,7 +211,35 @@ pub(crate) fn replay_state_clause(
         .and_then(|observed| observed.post.as_ref())
         .map(|post| post.out_of_range.clone())
         .unwrap_or_default();
+    // A stop the check carried is the replay's refusal, never a verdict,
+    // except a bound reached after admission found a range violation: that
+    // violation is still reported, with the stop's record (FR-122).
+    let carried = match check.report.disposition.take_stop(&ctx) {
+        None => None,
+        Some(Ok(record))
+            if !range_violations.is_empty()
+                && !fsl_foundation::stop_record::is_interruption(&record) =>
+        {
+            Some(*record)
+        }
+        Some(Ok(record)) => return Err(ReplayRefusal::Stopped(record)),
+        Some(Err(refusal)) => {
+            return Err(match *refusal {
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
+                refusal => ReplayRefusal::PackageEvidence(Box::new(refusal)),
+            });
+        }
+    };
+    // FR-122-AC-2: a stop the evaluator settled keeps its record.
+    let stop = carried.clone().or_else(|| match &check.report.disposition {
+        ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
+            Some(incomplete.stop.clone())
+        }
+        _ => None,
+    });
     let (replayed, value) = match &mut check.report.disposition {
+        // The stop was taken out of the disposition above.
+        _ if carried.is_some() => (Category::Incomplete, None),
         // The violation stands even when the clause's own evaluation broke
         // on the exact value: only the clause's outcome is lost.
         ClauseDisposition::EvaluateFault(_) if !range_violations.is_empty() => {
@@ -307,7 +324,7 @@ pub(crate) fn replay_state_clause(
             EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
         };
         return Ok(StateClauseReplayResult {
-            result,
+            result: with_stop(result, stop),
             source: source.clone(),
             package_name: package_name.clone(),
             clause: target.clone(),
@@ -354,7 +371,7 @@ pub(crate) fn replay_state_clause(
         EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };
     Ok(StateClauseReplayResult {
-        result,
+        result: with_stop(result, stop),
         source,
         package_name,
         clause: target.clone(),
@@ -364,6 +381,19 @@ pub(crate) fn replay_state_clause(
         documents: check.documents,
         range_violations: Vec::new(),
     })
+}
+
+/// `result` carrying the record of the stop its evaluation reached.
+fn with_stop(
+    result: ReplayResult,
+    stop: Option<fsl_foundation::stop_record::StopRecord>,
+) -> ReplayResult {
+    let Some(stop) = stop else { return result };
+    match result {
+        ReplayResult::Witness(arm) => ReplayResult::Witness(arm.with_stop(stop)),
+        ReplayResult::Input(arm) => ReplayResult::Input(arm.with_stop(stop)),
+        other => other,
+    }
 }
 
 /// FR-122's shared request path through admission and the one state-clause

@@ -419,7 +419,7 @@ where
 /// The `storage.*` settings a nested evaluation's storage stops name.
 const SESSION_SETTINGS: crate::context::StorageSettings = crate::context::StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// The refusal that names a callable no checked closure declares, spelled

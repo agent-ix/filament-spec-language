@@ -49,6 +49,34 @@ impl Negotiate for LinkedRecording {
     }
 }
 
+/// Refuse attachment bytes past the caller's `emit.output_bytes`, the one
+/// output cap of a product run.
+#[implements("FR-350-AC-43", "FR-286-AC-5")]
+fn output_cap(
+    bound: u64,
+    length: usize,
+    path: &str,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<(), Failure> {
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
+    let needed = filament_exact::length_amount(length);
+    if needed <= bound {
+        return Ok(());
+    }
+    let record = StopRecord::named_limit(
+        StopCause::StorageLimit,
+        fsl_foundation::Setting::EmitOutputBytes.name(),
+        bound,
+        u128::from(needed),
+        StopUnit::Bytes,
+    )
+    .map_err(|error| Failure::decode(path, format!("{error}")))?;
+    let mut failure = Failure::stopped(record, exec.bounds(), exec.builder())
+        .unwrap_or_else(Failure::unclassified_kernel_stop);
+    failure.pointer = path.to_owned();
+    Err(failure)
+}
+
 #[implements("FR-350-AC-43", "FR-350-AC-86")]
 pub(super) fn execute(
     inputs: &Inputs<'_>,
@@ -108,6 +136,12 @@ pub(super) fn execute(
             match checked {
                 Ok(value) => {
                     let (claims, bytes) = value.into_parts();
+                    output_cap(
+                        limits.spine.package.emit().output_bytes,
+                        bytes.len(),
+                        &file.path,
+                        &exec,
+                    )?;
                     let storage = exec
                         .builder()
                         .reserve(0)

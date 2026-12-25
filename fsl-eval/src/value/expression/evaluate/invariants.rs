@@ -28,7 +28,7 @@ fn fixture_context(bounds: &Bounds) -> EvalContext<'_> {
         },
         StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     )
 }

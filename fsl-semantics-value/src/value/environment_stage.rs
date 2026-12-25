@@ -75,7 +75,8 @@ pub fn stage_limit(limit: EnvironmentLimit) -> LimitExceeded {
 }
 
 /// `failure` as the admitting stage's failure: a refusal stays the
-/// declaration's refusal, a ceiling becomes its [`stage_limit`], cancellation
+/// declaration's refusal, a denied or unrepresentable reservation is a refusal
+/// too, a ceiling becomes its [`stage_limit`], cancellation
 /// stays cancellation, and any other kernel stop stays the kernel's stop.
 pub fn stage_failure(error: EnvironmentError) -> StageFailure<EnvironmentStageCause> {
     match error {
@@ -85,6 +86,11 @@ pub fn stage_failure(error: EnvironmentError) -> StageFailure<EnvironmentStageCa
         EnvironmentError::Failure(EnvironmentFailure::Limit(limit)) => {
             StageFailure::Limit(stage_limit(limit))
         }
+        // A denied or unrepresentable reservation is the admission's refusal
+        // (FR-082-AC-10, FR-082-AC-11).
+        EnvironmentError::Stopped(
+            stop @ Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }),
+        ) => StageFailure::Refused(EnvironmentStageCause::Stopped(stop)),
         EnvironmentError::Stopped(Stop::Cancelled { cause }) => StageFailure::Cancelled(cause),
         EnvironmentError::Stopped(stop) => StageFailure::Stopped(stop),
     }

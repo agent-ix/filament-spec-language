@@ -391,7 +391,7 @@ impl From<Stop> for SmtEncodingRefusal {
         let storage_setting = match &stop {
             Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => match class {
                 StorageClass::Builder => "storage.builder_bytes",
-                StorageClass::Pending => "storage.pending_bytes",
+                StorageClass::Pending => "storage.session_bytes",
                 StorageClass::Workspace => "storage.workspace_bytes",
                 StorageClass::Retained => "storage.retained_bytes",
                 StorageClass::Cache => "storage.cache_bytes",
@@ -436,7 +436,7 @@ impl From<Stop> for SmtEncodingRefusal {
                 match class {
                     StorageClass::Workspace => "storage.workspace_bytes",
                     StorageClass::Builder => "storage.builder_bytes",
-                    StorageClass::Pending => "storage.pending_bytes",
+                    StorageClass::Pending => "storage.session_bytes",
                     StorageClass::Retained => "storage.retained_bytes",
                     StorageClass::Cache => "storage.cache_bytes",
                 },

@@ -218,6 +218,7 @@ settings! {
     ExactProbMaxRationalBits => "exact_prob.max_rational_bits", "EN-5", RationalBits, Some(65_536);
     ExactProbMaxPolicyIterations => "exact_prob.max_policy_iterations", "EN-5", StepBudget, Some(10_000);
     ExactProbMaxWitnessPaths => "exact_prob.max_witness_paths", "EN-5", NodeCount, Some(1024);
+    ExactProbMaxStateEdgeVisits => "exact_prob.max_state_edge_visits", "EN-5", StepBudget, Some(1_000_000_000);
     ExactProbMaxClocks => "exact_prob.max_clocks", "EN-5 timed regions", NodeCount, Some(10);
     ExactProbMaxClockScale => "exact_prob.max_clock_scale", "EN-5 timed regions", NodeCount, Some(1_048_576);
     ExactProbMaxClockCap => "exact_prob.max_clock_cap", "EN-5 timed regions", NodeCount, Some(1_048_576);
@@ -312,7 +313,9 @@ impl Setting {
     #[implements("FR-255-AC-12")]
     pub const fn is_positive_count(self) -> bool {
         match self {
-            Self::ModelCheckWitnessSamples | Self::ExactProbMaxWitnessPaths => false,
+            Self::ModelCheckWitnessSamples
+            | Self::ExactProbMaxWitnessPaths
+            | Self::ExactProbMaxStateEdgeVisits => false,
             Self::ModelCheckMaxStates
             | Self::ModelCheckMaxTransitions
             | Self::ModelCheckMaxAutomatonStates
@@ -347,6 +350,7 @@ impl Setting {
                 | Self::ExactProbMaxRationalBits
                 | Self::ExactProbMaxPolicyIterations
                 | Self::ExactProbMaxWitnessPaths
+                | Self::ExactProbMaxStateEdgeVisits
                 | Self::ExactProbMaxClocks
                 | Self::ExactProbMaxClockScale
                 | Self::ExactProbMaxClockCap
@@ -739,6 +743,7 @@ mod tests {
             ("exact_prob.max_rational_bits", Some(65536)),
             ("exact_prob.max_policy_iterations", Some(10000)),
             ("exact_prob.max_witness_paths", Some(1024)),
+            ("exact_prob.max_state_edge_visits", Some(1000000000)),
             ("exact_prob.max_clocks", Some(10)),
             ("exact_prob.max_clock_scale", Some(1048576)),
             ("exact_prob.max_clock_cap", Some(1048576)),

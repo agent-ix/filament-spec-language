@@ -116,7 +116,7 @@ mod backend_agreement {
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         )
     }

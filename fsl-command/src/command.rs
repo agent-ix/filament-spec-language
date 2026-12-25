@@ -159,8 +159,14 @@ fn request_call_site(
         .then(|| fsl_semantics::library::LibraryName::new(library).ok())
         .flatten()
         .ok_or_else(|| refuse("library must be a library identity"))?;
-    let function =
-        crate::bounded::identifier(function.to_owned(), bounds, storage).map_err(stop_cause)?;
+    let function = match crate::bounded::identifier(function.to_owned(), bounds, storage) {
+        Ok(function) => function,
+        // Text that spells no identifier is the request's error, not a stop.
+        Err(filament_exact::Stop::Semantic(_)) => {
+            return Err(refuse("function must be a function identifier"))
+        }
+        Err(stop) => return Err(stop_cause(stop)),
+    };
     if program_sources > 1 {
         return Err(refuse("is not supported for an array of program units"));
     }
@@ -1132,10 +1138,16 @@ fn outcome_read_reason(error: &AnalyzeReadError) -> String {
 #[non_exhaustive]
 pub enum RunCause {
     /// The kernel stopped a bounded command operation; retain the original stop.
-    #[error("bounded command operation stopped: {0:?}")]
+    #[error(
+        "bounded command operation stopped: {}",
+        fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(.0).1
+    )]
     NativeStop(filament_exact::Stop),
     /// The independent strict package-read storage owner stopped admission.
-    #[error("the strict package read reached its storage bound: {stop:?}")]
+    #[error(
+        "the strict package read reached its storage bound: {}",
+        fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1
+    )]
     PackageReadStopped {
         /// The original bounded reader stop.
         stop: filament_exact::Stop,
@@ -1798,7 +1810,8 @@ fn package_read_stopped(
     })
 }
 
-/// FR-286's common record for a strict package-read storage stop, shared
+/// FR-286's common record for a byte-bounded stop (a package read or a
+/// kernel stop with no position), shared
 /// between the command error and its outcome diagnostic.
 #[implements("FR-286-AC-42")]
 fn package_read_stop_details(
@@ -2232,6 +2245,25 @@ fn stop_record_details(
     }
 }
 
+/// The outcome diagnostic's details for a kernel stop: the portable stop
+/// record when the stop has one, else the stop's own typed fields.
+#[implements("FR-286-AC-21")]
+fn kernel_stop_record_details(
+    stop: &filament_exact::Stop,
+) -> serde_json::Map<String, serde_json::Value> {
+    let setting = match stop {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class,
+            ..
+        }) => fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
+        _ => "storage.workspace_bytes",
+    };
+    fsl_foundation::stop_record::StopRecord::from_kernel(stop.clone(), setting).map_or_else(
+        |_| kernel_stop_details(stop),
+        |record| package_read_stop_details(&record, None),
+    )
+}
+
 fn kernel_stop_details(stop: &filament_exact::Stop) -> serde_json::Map<String, serde_json::Value> {
     use filament_exact::{Needed, PhysicalStop, Stop};
     use serde_json::{json, Map};
@@ -2428,12 +2460,9 @@ impl RunError {
                     Some(cause),
                     code.as_str(),
                     None,
-                    format!("bounded command operation stopped: {stop:?}"),
+                    format!("bounded command operation stopped: {cause}"),
                 )
-                .with_details(Some(serde_json::Map::from_iter([(
-                    "stop".to_owned(),
-                    serde_json::Value::String(format!("{stop:?}")),
-                )])))])
+                .with_details(Some(kernel_stop_record_details(stop)))])
             }
             RunCause::InputCancelled { cause, operand } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
@@ -8696,18 +8725,19 @@ mod tests {
     #[trace("FSpec-FR-805-AC-13")]
     #[test]
     fn a_reader_limit_refuses_only_for_a_plan_request() {
-        let cause = |plan_request| RunCause::PackageReadLimit {
+        let cause = |setting, plan_request| RunCause::PackageReadLimit {
             limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2ReadStorageBytes,
-                0,
-                64,
+                setting, 0, 64,
             )),
             pointer: None,
             message: String::new(),
             plan_request,
         };
-        assert_eq!(cause(true).category().exit_code(), 20);
-        assert_eq!(cause(false).category().exit_code(), 22);
+        let work = fsl_foundation::Setting::I2Steps;
+        let storage = fsl_foundation::Setting::I2ReadStorageBytes;
+        assert_eq!(cause(work, true).category().exit_code(), 20);
+        assert_eq!(cause(work, false).category().exit_code(), 22);
+        assert_eq!(cause(storage, true).category().exit_code(), 22);
     }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]

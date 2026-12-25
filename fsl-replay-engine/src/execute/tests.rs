@@ -2189,7 +2189,7 @@ fn a_call_fault_settles_as_a_replay_fault_not_a_refusal() {
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let refusal = call_failure_to_replay_refusal(CallFailure::Fault(fault), &context);
@@ -2212,7 +2212,7 @@ fn every_received_kernel_cause_survives_both_replay_fault_adapters() {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         for refusal in [
@@ -2404,7 +2404,7 @@ fn an_out_of_type_stored_value_refuses_where_the_equality_fault_once_reached_rep
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let refusal = call_failure_to_replay_refusal(failure, &context);
@@ -2594,7 +2594,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let refusal = call_failure_to_replay_refusal(failure, &context);
@@ -2747,7 +2747,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let refusal = call_failure_to_replay_refusal(failure, &context);
@@ -4252,7 +4252,7 @@ mod operator_arm {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let mut huge = claim(add(2, 1), completed(3))

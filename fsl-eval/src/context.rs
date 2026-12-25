@@ -68,7 +68,7 @@ pub struct StorageSettings {
 /// The storage-setting labels used by an owner-aware route root.
 pub const ROUTE_STORAGE_SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Located nodes carry their own checked location, so the evaluator's stops
@@ -251,7 +251,7 @@ impl<'b> EvalContext<'b> {
     /// route's storage setting and position.
     #[must_use]
     pub fn adopt_record(&self, record: StopRecord) -> Box<StopRecord> {
-        let pending = record.setting == Some("storage.pending_bytes");
+        let pending = record.setting == Some("storage.session_bytes");
         let mut record = self.route.adopt_record(record);
         if pending {
             record.setting = Some(self.settings.pending);
@@ -351,7 +351,7 @@ mod tests {
 
     const SETTINGS: StorageSettings = StorageSettings {
         builder: "storage.builder_bytes",
-        pending: "storage.pending_bytes",
+        pending: "storage.session_bytes",
     };
 
     fn bounds(cancel: Cancel) -> Bounds {

@@ -13,7 +13,7 @@ use crate::context::{EvalContext, StorageSettings};
 /// The `storage.*` settings the test route's owners name.
 pub(crate) const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Generous value limits for fixtures that are not about a limit.

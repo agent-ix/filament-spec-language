@@ -10,7 +10,7 @@ use fsl_eval::context::{EvalContext, StorageSettings};
 /// The `storage.*` settings a storage stop of a test route names.
 pub(crate) const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Value limits wide enough for every fixture that is not about a limit.

@@ -727,6 +727,55 @@ struct SourceFailure {
     at: Option<fsl_replay::CertificateLocus>,
 }
 
+/// The stop record of a failure that stopped at a kernel or route bound.
+#[implements("FR-201-AC-86", "FR-286-AC-5")]
+fn source_stop(error: &ProbabilitySourceError) -> Option<fsl_foundation::stop_record::StopRecord> {
+    use fsl_foundation::stop_record::{storage_setting, StopRecord};
+    let kernel = |stop: &filament_exact::Stop| {
+        let filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class,
+            ..
+        }) = stop
+        else {
+            return None;
+        };
+        StopRecord::from_kernel(stop.clone(), storage_setting(*class)).ok()
+    };
+    match error {
+        ProbabilitySourceError::Document(ProbabilityDocumentError::Stopped(record)) => {
+            Some((**record).clone())
+        }
+        ProbabilitySourceError::Document(ProbabilityDocumentError::Kernel(stop)) => kernel(stop),
+        ProbabilitySourceError::Document(ProbabilityDocumentError::Subject(failure)) => {
+            failure.stop_record()
+        }
+        ProbabilitySourceError::Subject(failure) => failure.stop_record(),
+        ProbabilitySourceError::Compile(compile) => match compile.as_ref() {
+            fsl_foundation::diagnostic::StageFailure::Stopped(stop) => kernel(stop),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The `limit` member of a stop. This tool's caller bounds every storage
+/// budget with `storage_bytes`, the certificate check's working bytes.
+#[implements("FR-201-AC-86")]
+fn stop_limit(record: &fsl_foundation::stop_record::StopRecord) -> Value {
+    let setting = record.setting.map(|setting| {
+        if setting.starts_with("storage.") {
+            fsl_replay::ModelCheckLimit::CertificateMaxWorkingBytes.setting()
+        } else {
+            setting
+        }
+    });
+    let actual = record.needed.and_then(|needed| match needed.amount {
+        filament_exact::Needed::Exact(amount) => Some(amount),
+        _ => None,
+    });
+    json!({"setting":setting, "bound":record.bound, "actual":actual})
+}
+
 #[implements("FR-201-AC-86")]
 #[implements("FR-201-AC-90")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
@@ -861,17 +910,13 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             byte_length,
             ..
         } => Some(json!({"setting":"s1.input_bytes", "bound":byte_bound, "actual":byte_length})),
-        ProbabilitySourceError::Document(Document::Stopped(record)) => Some(json!({
-            "setting":record.setting, "bound":record.bound,
-            "needed":record.needed.map(|needed| format!("{:?}", needed.amount)),
-        })),
         ProbabilitySourceError::Document(Document::IntegerText {
             bit_bound,
             decimal_digits,
         }) => Some(
             json!({"setting":"exact_prob.max_rational_bits", "bound":bit_bound, "decimal_digits":decimal_digits}),
         ),
-        _ => None,
+        _ => source_stop(&error).as_ref().map(stop_limit),
     };
     let at = match &error {
         ProbabilitySourceError::Document(Document::ZeroWeightComponent { state }) => Some(
