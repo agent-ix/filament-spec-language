@@ -2112,6 +2112,9 @@ struct LassoSystem<'r, S: LiveSubject> {
     /// state that would sit there or deeper ranks after it, so none is
     /// created (FR-126 ends the first phase at its finding).
     found: Cell<Option<usize>>,
+    /// Model states with an undefined successor letter. No ample set reduces
+    /// one, or it could drop that successor after `found` cut the graph.
+    undefined_sources: RefCell<BTreeSet<StateKey>>,
     halt: RefCell<Option<Halt>>,
 }
 
@@ -2858,6 +2861,9 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 .any(|property| matches!(property, Property::Undefined { .. }))
             {
                 self.found_at(state.depth.saturating_add(1));
+                self.undefined_sources
+                    .borrow_mut()
+                    .insert(state.model_key.clone());
             }
             for property in properties {
                 successors.push((
@@ -3032,7 +3038,14 @@ impl<'r, 'a> Ample<LassoSystem<'r, ModelSystem<'a>>> for LassoAmple<'_, 'r, 'a> 
                 _ => None,
             })
             .unwrap_or_default();
-        if enabled.len() <= 1 || successors.is_empty() {
+        if enabled.len() <= 1
+            || successors.is_empty()
+            || self
+                .product
+                .undefined_sources
+                .borrow()
+                .contains(&state.model_key)
+        {
             return Ok(Choice::All);
         }
         // C3 on product states: every product successor through the
@@ -3092,7 +3105,15 @@ where
                 _ => None,
             })
             .unwrap_or_default();
-        if enabled.len() <= 1 || successors.is_empty() || self.has_fairness {
+        if enabled.len() <= 1
+            || successors.is_empty()
+            || self.has_fairness
+            || self
+                .product
+                .undefined_sources
+                .borrow()
+                .contains(&state.model_key)
+        {
             return Ok(Choice::All);
         }
         let all = self
@@ -4184,6 +4205,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             enforce: self.request.partial_order,
             stutter_closure: self.request.stutter_closure,
             found: Cell::new(None),
+            undefined_sources: RefCell::new(BTreeSet::new()),
             halt: RefCell::new(None),
         };
         // The budgets are the run's, shared by every binding.

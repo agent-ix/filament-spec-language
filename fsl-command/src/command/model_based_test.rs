@@ -306,12 +306,16 @@ pub(super) fn model_input_error(
     };
     let route_stop = |stop| super::stop_cause(stop, |stop| exec.route().stop_record(stop));
     let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&original);
-    eprintln!("MBTDIAG {original:?}");
     match original {
         E::Fault(original) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
         }
         E::RequestRefused(original) => model_test_error(*original),
+        // A caller bound a state-model run reaches outside a sampled case.
+        E::Stopped(stop) => super::ctx_stop(exec, *stop),
+        E::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            super::ctx_stop_record(record)
+        }
         E::UnsupportedValueBound { node, path } => RunCause::ModelBasedTestRequest {
             code: Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
             path: "/model_based_test/subject".to_owned(),

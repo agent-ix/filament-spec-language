@@ -4591,7 +4591,7 @@ fn fence_check(
     };
     let exit_code = outcome.category().exit_code();
     if let (0, Some(output)) = (exit_code, output) {
-        write_fence_package(directory, output, &admitted)?;
+        write_fence_package(directory, output, &admitted, ctx.bounds().cancel())?;
     }
     let document =
         crate::outcome_format::outcome_document_value(&outcome).map_err(RunCause::Output)?;
@@ -4615,6 +4615,7 @@ fn write_fence_package(
     directory: &Path,
     output: &str,
     admitted: &fsl_model_intake::InventoryPackage,
+    cancel: &Cancel,
 ) -> Result<()> {
     let documents: Vec<&serde_json::Value> = admitted
         .input
@@ -4632,12 +4633,14 @@ fn write_fence_package(
         "artifacts": artifacts,
         "documents": documents,
     });
-    std::fs::write(directory.join(output), serde_json::to_vec(&body)?).map_err(|error| {
-        RunCause::ClauseRequest {
-            member: "--output".to_owned(),
-            reason: format!("the package file {output:?} could not be written: {error}"),
-        }
-    })
+    // Staged and published without replacing: the name may be a source file.
+    output_file::write_new_file_cancellable(
+        &directory.join(output),
+        &serde_json::to_vec(&body)?,
+        cancel,
+        &|| {},
+        &|| {},
+    )
 }
 
 /// The package file `check --fences --output` wrote.
