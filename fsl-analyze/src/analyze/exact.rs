@@ -4626,6 +4626,14 @@ fn solve_unbounded(
         Err(UnboundedError::MaxRationalBits) if shape.bounded_formula.is_none() => {
             solve_cyclic_interval(cx, shape, prep, &mut interval, accounting)?
         }
+        // The item's integer ceiling is that same budget, so exact arithmetic
+        // past it stops inside the solve before any value is compared.
+        Err(UnboundedError::Stopped(record))
+            if shape.bounded_formula.is_none()
+                && record.0.setting == Some("exact_prob.max_rational_bits") =>
+        {
+            solve_cyclic_interval(cx, shape, prep, &mut interval, accounting)?
+        }
         Err(error) => return stop(unbounded_failure(error, &limits, subject, cx.exec)),
     };
     Ok(Solution {
