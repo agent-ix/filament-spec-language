@@ -748,6 +748,8 @@ fn receiver_of(spelling: &str) -> RustReceiver {
     }
 }
 
+/// Whether a member needs a `means` clause. A same-named `Boolean` or integer,
+/// bounded or not, has its identity view (FSpec FR-450).
 #[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
 fn value_view_required(value_type: &ValueType, renamed: bool) -> bool {
     if renamed {
@@ -756,7 +758,6 @@ fn value_view_required(value_type: &ValueType, renamed: bool) -> bool {
     match value_type {
         ValueType::Decimal(_)
         | ValueType::Rational(_)
-        | ValueType::Int(_)
         | ValueType::Quantity(_)
         | ValueType::CarriedQuantity(_)
         | ValueType::BoundedQuantity(_)
