@@ -2810,9 +2810,18 @@ impl Run<'_, '_, '_, '_> {
                                 _ => false,
                             };
                             if cut {
+                                let (state_key, _) = self
+                                    .walk
+                                    .system
+                                    .state_key(
+                                        self.walk.state,
+                                        self.walk.system.identity_limits(),
+                                        &self.walk.ctx(),
+                                    )
+                                    .map_err(super::state_key_stop)?;
                                 self.walk.system.record_value_bound_cut(
                                     &self.application.text,
-                                    &format!("{:?}", self.walk.state.state()),
+                                    &String::from_utf8_lossy(&state_key),
                                     self.transition,
                                 );
                             }

@@ -1500,7 +1500,7 @@ mod stack_safety {
     /// A term as text, from the recursion this module's walks replaced.
     fn shape(term: &Term) -> String {
         match term {
-            Term::Ref(key) => format!("ref:{key:?}"),
+            Term::Ref(key) => format!("ref:{key}"),
             Term::Integer(integer) => {
                 let (bounds, storage) = test_limits();
                 let text = integer

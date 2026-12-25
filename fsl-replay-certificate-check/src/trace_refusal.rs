@@ -206,7 +206,7 @@ pub enum ModelTraceRefusal {
     /// has: a deadlock-freedom or race-freedom payload under any identity
     /// but its derived item's, or an authored clause's payload under a
     /// derived item's.
-    #[error("stale_dependency/content-mismatch: the envelope names clause {clause_node:?} at {occurrence_key:?}; the payload's item is {expected_node:?} at {expected_key:?}")]
+    #[error("stale_dependency/content-mismatch: the envelope names clause {clause_node} at {occurrence_key:?}; the payload's item is {expected_node} at {expected_key:?}")]
     ItemIdentity {
         /// The envelope's clause node.
         clause_node: NodeKey,

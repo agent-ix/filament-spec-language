@@ -1183,7 +1183,7 @@ impl ClauseLetters<'_, '_> {
                     key.push(b'c');
                     return Ok(());
                 }
-                let declaration = format!("{:?}", record.declaration());
+                let declaration = record.declaration().to_string();
                 key.push(b'c');
                 key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
                 key.extend_from_slice(declaration.as_bytes());

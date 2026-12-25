@@ -1517,6 +1517,22 @@ fn requirement_json<'a>(
     })
 }
 
+fn requirement_line(
+    key: &OccurrenceKey,
+    record: &fsl_semantics::check::RequirementRecord,
+    wire: &WireLimits<'_>,
+) -> Result<String, Failure> {
+    let row = requirement_json(key, record, wire)?;
+    Ok(format!(
+        "Requirement {} {}/{}: owner {:?}, extent roots {:?}\n",
+        row.occurrence.node,
+        row.occurrence.role,
+        row.occurrence.ordinal,
+        row.owner,
+        row.extent_roots
+    ))
+}
+
 fn region_json(region: &SourceRegion) -> RegionJson<'_> {
     RegionJson {
         source_authority: region.source().authority(),
@@ -1810,7 +1826,7 @@ where
                 })?;
             }
             for (occurrence, record) in &package.requirements {
-                writer.unit(|| format!("Requirement {occurrence:?}: {record:?}\n"))?;
+                writer.try_unit(|| requirement_line(occurrence, record, &wire))?;
             }
             for capability in package.capability_report {
                 writer.unit(|| format!("Capability: {capability:?}\n"))?;
@@ -1827,10 +1843,23 @@ where
                     node.node.semantic_form()
                 ))
             })?;
-            writer.unit(|| format!("Semantic type: {:?}\n", node.node.semantic_type()))?;
+            writer.try_unit(|| {
+                let semantic_type = node
+                    .node
+                    .semantic_type()
+                    .map(|key| node_text(&key, &wire))
+                    .transpose()?;
+                Ok(format!("Semantic type: {semantic_type:?}\n"))
+            })?;
             writer.unit(|| format!("Declaration: {:?}\n", node.node.declaration()))?;
             for occurrence in &node.occurrences {
-                writer.unit(|| format!("Occurrence: {:?}\n", occurrence.key))?;
+                writer.try_unit(|| {
+                    let key = occurrence_key_json(&occurrence.key, &wire)?;
+                    Ok(format!(
+                        "Occurrence: {} {}/{}\n",
+                        key.node, key.role, key.ordinal
+                    ))
+                })?;
                 for region in occurrence.regions {
                     writer.unit(|| {
                         format!(
@@ -1843,7 +1872,7 @@ where
                 }
             }
             for (occurrence, record) in &node.requirements {
-                writer.unit(|| format!("Requirement {occurrence:?}: {record:?}\n"))?;
+                writer.try_unit(|| requirement_line(occurrence, record, &wire))?;
             }
             Ok(())
         }

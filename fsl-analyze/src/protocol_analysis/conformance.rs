@@ -3688,7 +3688,7 @@ fn behavior_obligations(
     let mut rows = Vec::new();
     for edge in &protocol.edges {
         rows.push((super::recording::edge_publication_key(protocol, edge, Occurrence::Static)?,
-            output(serde_json::json!({"kind":"causal-order", "from":format!("{:?}",edge.from().node()), "to":format!("{:?}",edge.to().node())}), "by-construction", verdict, cause.clone(), witness.clone())));
+            output(serde_json::json!({"kind":"causal-order", "from":protocol.order_keys.subject(edge.from().node())?.anchor.to_string(), "to":protocol.order_keys.subject(edge.to().node())?.anchor.to_string()}), "by-construction", verdict, cause.clone(), witness.clone())));
     }
     for control in protocol.controls.controls() {
         let class = match control.kind() {
@@ -3734,8 +3734,9 @@ fn behavior_obligations(
     for awaited in &protocol.awaits {
         let node = protocol.order_keys.subject(awaited.node())?;
         let declaring = node.anchor.clone();
+        let written = declaring.to_string();
         rows.push((PublicationKey::new(Subject::Window { node, declaring }, Occurrence::Static),
-            output(serde_json::json!({"kind":"window","node":format!("{:?}",awaited.node()),"clock":awaited.clock()}), "explored", verdict, cause.clone(), witness.clone())));
+            output(serde_json::json!({"kind":"window","node":written,"clock":awaited.clock()}), "explored", verdict, cause.clone(), witness.clone())));
     }
     for (index, compensation) in protocol.obligations.compensations.iter().enumerate() {
         rows.push((

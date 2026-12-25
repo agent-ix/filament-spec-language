@@ -5989,7 +5989,7 @@ fn undefined_cause(
     {
         return Some((
             format!(
-                "node {:?}, occurrence {}/{}",
+                "node {}, occurrence {}/{}",
                 undefined.locus.node(),
                 undefined.locus.origin().role().as_str(),
                 undefined.locus.origin().ordinal()

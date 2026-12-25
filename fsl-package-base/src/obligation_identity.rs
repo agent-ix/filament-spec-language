@@ -246,7 +246,7 @@ impl ObligationIdentity {
 
 impl fmt::Display for ObligationIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}", self.0.node)?;
+        write!(f, "{}", self.0.node)?;
         if let Some(model) = &self.0.model {
             write!(f, "@{}", model.as_str())?;
         }
@@ -456,6 +456,18 @@ mod tests {
     use ix_trace_rs::trace;
 
     use crate::wire_id::test_limits::limits;
+
+    /// Two nodes with one ordinal and as many path segments have the same
+    /// kernel `Debug` text, so the written identity must spell the node.
+    #[test]
+    #[trace("FR-201-AC-87")]
+    fn distinct_nodes_are_written_as_distinct_obligations() {
+        let written = |name: &str| {
+            let node = make("pkg", vec![PathSegment::Text(name.to_owned())], 0);
+            ObligationIdentity::new(node, None, 0).to_string()
+        };
+        assert_ne!(written("first"), written("second"));
+    }
 
     fn make(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
         let (bounds, storage) = limits();
