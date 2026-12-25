@@ -488,7 +488,9 @@ impl ClauseDispositionWire for Disposition {
                         if let Some(construct) = payload.construct {
                             fields.insert("construct", construct.to_owned());
                         }
-                        if let Some(name) = payload.construct_name {
+                        if let Some(name) =
+                            fsl_replay_spine::spine::call::untranslatable_construct_name(entry)
+                        {
                             fields.insert("construct_name", name);
                         }
                         if let Some(location) = payload.location {

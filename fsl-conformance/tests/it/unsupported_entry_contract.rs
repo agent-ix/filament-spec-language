@@ -45,6 +45,7 @@ fn refusal_document(entry: UnsupportedEntry) -> serde_json::Value {
 }
 
 #[test]
+#[ix_trace_rs::trace("TC-1121", "FR-401-AC-11")]
 fn unsupported_entry_types_and_fr286_payloads_are_stable() {
     let missing = UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
@@ -117,7 +118,8 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
                 .expect("valid operation key"),
             ),
             "operation",
-            "acme/test:[\"operation\",]:0",
+            // FR-259-AC-7: FSL spells a node as its whole compact JSON object.
+            r#"{"package":"acme/test","path":["operation"],"ordinal":0}"#,
         ),
     ];
     for (construct, expected_kind, expected_name) in cases {
@@ -133,7 +135,11 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         let payload = entry.payload();
         assert_eq!(payload.backend, "jit");
         assert_eq!(payload.construct, Some(expected_kind));
-        assert_eq!(payload.construct_name.as_deref(), Some(expected_name));
+        // The payload is filament-eval's; FSL writes an operation's node
+        // itself, asserted on the document below.
+        if expected_kind != "operation" {
+            assert_eq!(payload.construct_name.as_deref(), Some(expected_name));
+        }
         assert_eq!(payload.location, Some(&source_location));
 
         let document = refusal_document(entry);
@@ -142,7 +148,18 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         assert_eq!(refusal["cause"], "untranslatable-entry");
         assert_eq!(refusal["fields"]["backend"], "jit");
         assert_eq!(refusal["fields"]["construct"], expected_kind);
-        assert_eq!(refusal["fields"]["construct_name"], expected_name);
+        let construct_name = refusal["fields"]["construct_name"]
+            .as_str()
+            .expect("construct name is text");
+        if expected_kind == "operation" {
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(construct_name)
+                    .expect("an operation is named by its node"),
+                serde_json::from_str::<serde_json::Value>(expected_name).expect("node text")
+            );
+        } else {
+            assert_eq!(construct_name, expected_name);
+        }
         let serialized_location: serde_json::Value = serde_json::from_str(
             refusal["fields"]["location"]
                 .as_str()

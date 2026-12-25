@@ -834,7 +834,7 @@ impl RunRefusal {
                     filament_eval::UnsupportedCause::NotSupplied => {}
                     filament_eval::UnsupportedCause::Untranslatable { location, .. } => {
                         details["construct"] = json!(payload.construct);
-                        details["construct_name"] = json!(payload.construct_name);
+                        details["construct_name"] = json!(untranslatable_construct_name(entry));
                         details["location"] =
                             fsl_replay_base::result::expression_location_json(location);
                     }
@@ -3235,6 +3235,21 @@ fn convert_stop(
                 Err(Box::new(RunRefusal::KernelStop(stop)))
             }
         },
+    }
+}
+
+/// The `construct_name` FSL writes for `entry`: an operation is named by its
+/// whole node, whose kernel `Debug` text omits the package and path; every
+/// other construct keeps the name its payload gives.
+#[must_use]
+#[implements("FR-401-AC-11")]
+pub fn untranslatable_construct_name(entry: &filament_eval::UnsupportedEntry) -> Option<String> {
+    match &entry.cause {
+        filament_eval::UnsupportedCause::Untranslatable {
+            construct: filament_eval::UntranslatableConstruct::Operation(key),
+            ..
+        } => Some(fsl_foundation::identity_text::node_for_message(key)),
+        _ => entry.payload().construct_name,
     }
 }
 
