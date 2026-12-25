@@ -2739,6 +2739,7 @@ pub(crate) fn admit_unit_bounds(
                 .iter()
                 .find(|wire| wire.parameter == *parameter)?
                 .value;
+            let written: &serde_json::Value = written;
             Some(match supplied.canonical.get(parameter) {
                 Some(read) => (supplied.forms, read, Some(written)),
                 None => (supplied.forms, written, None),
