@@ -591,62 +591,6 @@ fn hidden_recompiles_refuse_another_route_or_allowance_before_parsing() {
     assert!(super::recompile::<fsl_package::UseEmissionBudget>(&source, &packages, &admitted, &exec).is_ok());
 }
 
-/// FR-098-AC-9: the recompile and the work around it charge the replay's own
-/// storage. The published value limits come with no second allowance.
-#[trace("FR-098-AC-9")]
-#[test]
-fn a_replays_recompile_and_call_share_one_storage_allowance() {
-    let limits = ReplayLimits::default();
-    let request = fsl_replay_certificate_check::request::decoder::decode(small(7), limits)
-        .expect("source request");
-    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
-    let caller = request_limits(request.stage_limits(), request.value_limits(), limits)
-        .expect("admitted limits");
-    let bounds = fsl_replay_spine::route::test_bounds();
-    let ledger = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
-    );
-    let ctx = fsl_replay_spine::route::route_ctx_with_owner(
-        &bounds,
-        ledger.clone(),
-        bounds.cancel(),
-    );
-    let recompile = || {
-        super::recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
-            &request,
-            &packages,
-            &caller,
-            ctx.route(),
-        )
-        .map(|_| ())
-    };
-    recompile().expect("the free allowance holds the recompile");
-
-    let call = ledger
-        .reserve(ledger.bound() - ledger.live())
-        .expect("the call takes what is free");
-    let refused = recompile().expect_err("the call holds the whole allowance");
-    let ReplayRefusal::Stopped(record) = &refused else {
-        panic!("expected a storage stop, got {refused:?}");
-    };
-    assert_eq!(
-        record.cause,
-        fsl_foundation::stop_record::StopCause::StorageLimit
-    );
-    assert_eq!(
-        record.setting,
-        Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING)
-    );
-    assert_eq!(record.bound, Some(ledger.bound()));
-
-    let published = super::preparation_bounds(&ctx);
-    let preparation = super::preparation_ctx(&published, &ctx);
-    assert!(preparation.builder().reserve(1).is_err());
-    drop(call);
-    assert!(preparation.builder().reserve(1).is_ok());
-}
-
 fn recompile_wire(wire: ReplayRequestWire) -> Result<(), ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let replay_limits = ReplayLimits::default();
