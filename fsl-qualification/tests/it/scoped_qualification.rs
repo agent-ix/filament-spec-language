@@ -384,7 +384,7 @@ fn selected_native_mismatch_is_restored_in_both_qualification_parity_paths() {
         assert_eq!(part(&report, "corpus")["result"], "failed", "{report}");
         let corpus = part(&report, "corpus")["failures"].as_array().unwrap();
         assert_eq!(corpus.len(), 1, "{report}");
-        assert!(corpus[0].as_str().unwrap().contains("b-native"), "{report}");
+        assert_eq!(corpus[0], "V1-EXPR-002", "{report}");
         let failures = part(&report, "parity")["failures"].as_array().unwrap();
         assert_eq!(failures.len(), 1, "{report}");
         assert!(failures[0]

@@ -848,8 +848,12 @@ impl ReplayRefusal {
             Self::Request(refusal) => refusal
                 .pointer()
                 .map(|pointer| Cow::Owned(pointer.to_owned())),
-            Self::Package(refusal) => Some(Cow::Owned(refusal.pointer())),
-            Self::PackageWithIdentity { refusal, .. } => Some(Cow::Owned(refusal.pointer())),
+            // A host fault claims no artifact locus (FR-096-AC-24).
+            Self::Package(refusal) => (refusal.code() != fsl_foundation::Code::RuntimeInvariant)
+                .then(|| Cow::Owned(refusal.pointer())),
+            Self::PackageWithIdentity { refusal, .. } => (refusal.code()
+                != fsl_foundation::Code::RuntimeInvariant)
+                .then(|| Cow::Owned(refusal.pointer())),
             Self::ModelTrace(refusal) => match refusal.as_ref() {
                 crate::trace_refusal::ModelTraceRefusal::NativeWire { pointer } => {
                     Some(Cow::Owned(pointer.clone()))
