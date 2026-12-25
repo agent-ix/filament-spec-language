@@ -355,7 +355,9 @@ where
         (RenderForm::Json, _) => writer.try_unit(|| view_json(view, limits.output_bytes, &wire))?,
         (RenderForm::Text, _) => view_text(&mut writer, view, sources)?,
         (RenderForm::Dot, View::Trace(trace)) => trace_dot(&mut writer, trace)?,
-        (RenderForm::Dot, View::StateGraph(graph)) => retained_graph_dot(&mut writer, graph)?,
+        (RenderForm::Dot, View::StateGraph(graph)) => {
+            retained_graph_dot(&mut writer, graph, limits.output_bytes)?
+        }
         (RenderForm::Dot, View::ModelCheckStateGraph(graph)) => {
             model_check_graph_dot(&mut writer, graph)?
         }
@@ -1997,29 +1999,34 @@ fn trace_dot(writer: &mut Writer<'_>, view: &TraceView<'_>) -> Step {
     writer.unit(|| String::from("}\n"))
 }
 
-fn retained_graph_dot<S, T, F>(writer: &mut Writer<'_>, view: &StateGraphView<'_, S, T, F>) -> Step
+fn retained_graph_dot<S, T, F>(
+    writer: &mut Writer<'_>,
+    view: &StateGraphView<'_, S, T, F>,
+    encode_limit: usize,
+) -> Step
 where
-    S: fmt::Debug,
-    T: fmt::Debug,
-    F: fmt::Debug,
+    T: filament_canonical::Encode,
 {
+    // The labels are the JSON view's identities: the state key and the
+    // canonical bytes of the transition.
+    let graph = simulation_graph_json(view, encode_limit)?;
     writer.unit(|| String::from("digraph view {\n"))?;
-    for (index, state) in view.states.iter().enumerate() {
+    for state in &graph.states {
         writer.unit(|| {
             format!(
-                "  n{index} [label=\"{}\"];\n",
-                dot_escape(&format!("{state:?}"))
+                "  n{} [label=\"{} depth {} findings {}\"];\n",
+                state.index,
+                state.key_hex.as_deref().unwrap_or("unkeyed"),
+                state.depth,
+                state.findings
             )
         })?;
     }
-    for edge in &view.transitions {
-        let transition = &view.transition_identities[edge.transition];
+    for edge in &graph.transitions {
         writer.unit(|| {
             format!(
                 "  n{} -> n{} [label=\"{}\"];\n",
-                edge.source.index(),
-                edge.target.index(),
-                dot_escape(&format!("{:?}", transition))
+                edge.source, edge.target, edge.transition_hex
             )
         })?;
     }
