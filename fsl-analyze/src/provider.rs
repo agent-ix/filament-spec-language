@@ -3003,7 +3003,7 @@ pub(crate) enum NotAdmitted {
 /// What stopped the strict read of a package.
 #[derive(Clone, Debug)]
 pub(crate) enum ReadStop {
-    /// The read's own storage owner denied a charge. The record names
+    /// A stop with its own record. A storage denial of the read names
     /// `i2.read_storage_bytes`, which the route's storage setting is not.
     Storage(fsl_foundation::stop_record::StopRecord),
     /// Any other stop, which its cause names in full.
@@ -3204,15 +3204,13 @@ type Group<'g, 'w> = (
     Vec<(RequestIndex, &'g ProviderWork<'w>)>,
 );
 
-/// The incomplete result of the items whose package emission `stop` ended.
-fn emission_incomplete(
-    exec: &EvalContext<'_>,
-    stop: filament_exact::Stop,
-) -> fsl_replay::IncompleteCause {
-    exec.portable_stop(stop, None)
-        .map_or(fsl_replay::IncompleteCause::ResourceExhausted, |record| {
-            crate::analyze::stop_cause(&record)
-        })
+/// What stopped the items whose package emission `stop` ended: the route's
+/// record of it, or the stop itself when it has no record.
+fn emission_stop(exec: &EvalContext<'_>, stop: Stop) -> ReadStop {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => ReadStop::Storage(*record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => ReadStop::Kernel(stop),
+    }
 }
 
 /// Send one FSpec FR-331 request to each external provider that `items`
@@ -3320,13 +3318,13 @@ pub(crate) fn settle_items(
                                 // incomplete result, not a package that did
                                 // not emit.
                                 let stop = match failure {
-                                    NotAdmitted::Stopped(stop) => Some(stop.into_incomplete()),
+                                    NotAdmitted::Stopped(stop) => Some(stop),
                                     NotAdmitted::Other(Some(refusal)) => match *refusal {
                                         fsl_package_base::EmitRefusal::Stopped(stop) => {
-                                            Some(emission_incomplete(exec, *stop))
+                                            Some(emission_stop(exec, *stop))
                                         }
                                         fsl_package_base::EmitRefusal::Cancelled { cause } => {
-                                            Some(emission_incomplete(
+                                            Some(emission_stop(
                                                 exec,
                                                 filament_exact::Stop::Cancelled { cause },
                                             ))
@@ -3336,9 +3334,10 @@ pub(crate) fn settle_items(
                                     NotAdmitted::Other(None) | NotAdmitted::Refused(_) => None,
                                 };
                                 for index in indices {
-                                    let refusal = stop
-                                        .clone()
-                                        .map_or(Refusal::NotEmitted, Refusal::Incomplete);
+                                    let refusal =
+                                        stop.clone().map_or(Refusal::NotEmitted, |stop| {
+                                            Refusal::Incomplete(stop.into_incomplete())
+                                        });
                                     settled.insert(index, Err(refusal));
                                 }
                                 continue;
