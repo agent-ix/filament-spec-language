@@ -650,16 +650,19 @@ fn assert_snapshot_refusal(
         fsl_replay_spine::spine::ClauseRunStage::Admit
     );
     // A current snapshot refuses as `SnapshotAdmission`, which keeps the
-    // document labels for FR-663's locus.
-    let crate::spine::clause::ClauseDisposition::SnapshotAdmission {
-        failure: fsl_semantics::model::observation::AdmissionFailure::Refused(record),
-        ..
-    } = &report.disposition
-    else {
-        panic!(
-            "expected the {cause} snapshot refusal, got {:?}",
-            report.disposition
-        );
+    // document labels for FR-663's locus. A state-clause run over a snapshot
+    // that lacks a declared member is incomplete (FR-285-AC-14).
+    use fsl_semantics::model::observation::AdmissionFailure;
+    let record = match &report.disposition {
+        crate::spine::clause::ClauseDisposition::SnapshotAdmission {
+            failure: AdmissionFailure::Incomplete(record),
+            ..
+        } if cause == "missing-member" => record,
+        crate::spine::clause::ClauseDisposition::SnapshotAdmission {
+            failure: AdmissionFailure::Refused(record),
+            ..
+        } if cause != "missing-member" => record,
+        other => panic!("expected the {cause} snapshot admission item, got {other:?}"),
     };
     assert_eq!(record.catalog.cause(), cause);
     assert_eq!(
