@@ -7965,6 +7965,18 @@ fn unavailable_graph_record(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
 ) -> Result<TerminalRecord, AnalyzeDocumentError> {
+    // A resource stop of the emitter is that item's incomplete result, not a
+    // missing graph. A semantic stop is a fault like any other below.
+    if let super::GraphUnavailable::EmitRefused(refusal) = cause {
+        if let fsl_package_base::EmitRefusal::Stopped(stop) = refusal.as_ref() {
+            if let Ok(record) = fsl_foundation::stop_record::StopRecord::from_kernel(
+                (**stop).clone(),
+                fsl_foundation::Setting::EmitUseLocationStorage.name(),
+            ) {
+                return Ok(TerminalRecord::open_item_stopped(index, record));
+            }
+        }
+    }
     // A reached emit limit is that item's incomplete result, not a missing graph.
     if matches!(cause, super::GraphUnavailable::EmitRefused(refusal)
         if refusal.cause().is_none() && refusal.limit().is_none())
