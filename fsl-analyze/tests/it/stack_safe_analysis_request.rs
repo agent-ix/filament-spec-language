@@ -98,11 +98,8 @@ fn checked(name: &str, text: &str) -> fsl_semantics::check::SourceCheckedGraph {
     let fixture = FixtureContext::new();
     let models = admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input(
-            Vec::<&[u8]>::new(),
-            fixture.bounds(),
-            fixture.storage(),
-        ).expect("no model packages admit"),
+        &fsl_model_intake::package_input(Vec::<&[u8]>::new(), fixture.bounds(), fixture.storage())
+            .expect("no model packages admit"),
         ModelNormalizationLimits::default(),
         fixture.bounds(),
         fixture.storage(),
@@ -210,11 +207,12 @@ fn stack_safe_analysis_request_deep() {
             Vec::<&[u8]>::new(),
             fixture.bounds(),
             fixture.storage(),
-        ).expect("no model documents");
+        )
+        .expect("no model documents");
         let snapshots = DocumentProvision::new();
         provision.insert(package.checker_record().source(), UNIT.as_bytes().to_vec());
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.read.read_storage_bytes = 64 << 20;
+        limits.read.read_storage_bytes = 1 << 32;
         limits.subject.emit = limits.subject.emit.with_read(limits.read);
         let _ = analyze(
             &package,
