@@ -328,9 +328,9 @@ fn run_refusal(directory: &Path, request: &Value) -> (u8, Value) {
     }
 }
 
-fn run_clause_refusal(path: &Path) -> (Value, fsl_replay::spine::ClauseRunRecord) {
+fn run_clause_refusal(path: &Path, exit: i32) -> (Value, fsl_replay::spine::ClauseRunRecord) {
     let output = run_file(path);
-    assert_eq!(output.status.code(), Some(20), "{output:?}");
+    assert_eq!(output.status.code(), Some(exit), "{output:?}");
     let bytes = if output.stdout.is_empty() {
         &output.stderr
     } else {
@@ -1754,7 +1754,9 @@ fn snapshot_and_model_header_refusals_round_trip_document_loci() {
             serde_json::to_vec(&current_clause_request()).unwrap(),
         )
         .unwrap();
-        let (wire, record) = run_clause_refusal(&request_path);
+        // FR-285-AC-14: an absent member is incomplete; a malformed one refuses.
+        let exit = if case == "missing-parent" { 22 } else { 20 };
+        let (wire, record) = run_clause_refusal(&request_path, exit);
         assert_eq!(wire["disposition"]["stage"], "admit", "{case}: {wire}");
         assert_document_refusal(
             &record,

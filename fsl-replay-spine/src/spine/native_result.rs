@@ -1077,7 +1077,15 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
             if matches!(value.stage, Stage::Compile) {
                 validate_compile_limit(refusal)?;
             }
-            if catalog_category(&refusal.code) != Some(value.category.as_str()) {
+            // FR-285-AC-14: a member the snapshot's object does not carry is a
+            // fact the caller can supply, so its admission record is incomplete.
+            let absent_member = matches!(value.stage, Stage::Admit)
+                && matches!(value.category, Category::Incomplete)
+                && refusal.code == "invalid_runtime_input"
+                && refusal.cause.as_deref() == Some("missing-member");
+            if !absent_member
+                && catalog_category(&refusal.code) != Some(value.category.as_str())
+            {
                 return Err(invalid(
                     "disposition.category",
                     "category disagrees with refusal catalog code",
