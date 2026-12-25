@@ -290,10 +290,8 @@ verify Release using v {
     );
 }
 
-#[test]
-#[trace("FR-285-AC-3")]
-fn refinement_transfer() {
-    let dir = tempfile::tempdir().unwrap();
+/// A `refinement_transfer` request over files it writes to `dir`.
+pub(super) fn transfer_request(dir: &Path) -> Value {
     let docs = refinement_cas::documents(Variant::CAS);
     let mut models = Vec::new();
     for (id, bytes, name) in [
@@ -301,10 +299,10 @@ fn refinement_transfer() {
         (refinement_cas::THIRD, &docs[2], "third"),
     ] {
         let file = format!("{name}.json");
-        std::fs::write(dir.path().join(&file), bytes).unwrap();
+        std::fs::write(dir.join(&file), bytes).unwrap();
         models.push(json!({"format":"semantic-ir/2.0.0","source":source(&file)}));
         write(
-            dir.path(),
+            dir,
             &format!("{name}-0.json"),
             json!({
                 "format":"filament.state.snapshot/v1","model":{"identity":id},
@@ -333,15 +331,19 @@ refinement ThirdRefinesSpec using inf abstract Spec concrete Third {
   step Third::Counter::inc -> Spec::Counter::inc(self);
 }
 "#;
-    exercise(
-        RunRoute::RefinementTransfer,
-        dir.path(),
-        json!({
-            "models":models,"program":program(dir.path(),unit),
-            "refinement_transfer":{"refinement":"ThirdRefinesSpec","clauses":["PrevSafe"],
-                "abstract":{"model":"Spec","initial":["spec-0"]},
-                "concrete":{"model":"Third","initial":["third-0"]},
-                "observations":{"spec-0":"spec-0.json","third-0":"third-0.json"}}
-        }),
-    );
+    json!({
+        "models":models,"program":program(dir,unit),
+        "refinement_transfer":{"refinement":"ThirdRefinesSpec","clauses":["PrevSafe"],
+            "abstract":{"model":"Spec","initial":["spec-0"]},
+            "concrete":{"model":"Third","initial":["third-0"]},
+            "observations":{"spec-0":"spec-0.json","third-0":"third-0.json"}}
+    })
+}
+
+#[test]
+#[trace("FR-285-AC-3")]
+fn refinement_transfer() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = transfer_request(dir.path());
+    exercise(RunRoute::RefinementTransfer, dir.path(), request);
 }

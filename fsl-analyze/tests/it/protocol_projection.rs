@@ -1767,7 +1767,12 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
         let exec = root.exec();
         let records = analyze_items(
             &Engines::fsl().unwrap(),
-            vec![projection_item(RequestIndex::new(0), &admitted, request)],
+            vec![projection_item(
+                RequestIndex::new(0),
+                &admitted,
+                request,
+                crate::route::value_limits(),
+            )],
             root.bounds().cancel(),
             &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1939,7 +1944,12 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
         &Engines::fsl().expect("the protocol engine registers"),
-        vec![projection_item(RequestIndex::new(0), &package, request)],
+        vec![projection_item(
+            RequestIndex::new(0),
+            &package,
+            request,
+            crate::route::value_limits(),
+        )],
         cancel,
         &crate::route::TestRoot::with_cancel(&cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,

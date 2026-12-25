@@ -263,10 +263,10 @@ pub(super) fn run_selected(
             ),
             input.types,
             packages,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            analyze_limits.subject.normalization,
             &documents,
             &read.reference,
-            fsl_semantics::model::observation::ObservationLimits::default(),
+            analyze_limits.subject.observation,
             route_ctx.bounds(),
             route_ctx.builder(),
         )

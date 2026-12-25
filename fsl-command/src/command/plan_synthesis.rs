@@ -175,7 +175,7 @@ fn objective_failure(
 }
 
 /// The plan's value limits: its eight request entries over the finite defaults.
-fn plan_value_limits(request: &PlanRequest) -> filament_exact::ValueLimits {
+pub(super) fn plan_value_limits(request: &PlanRequest) -> filament_exact::ValueLimits {
     let mut limits = fsl_replay_base::limits::default_value_limits();
     for (setting, bound) in &request.accounting {
         if let Some(field) = fsl_foundation::value_limit_field(&mut limits, *setting) {

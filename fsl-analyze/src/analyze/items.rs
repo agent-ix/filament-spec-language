@@ -1195,11 +1195,13 @@ where
 
 /// The `probabilistic-satisfaction` item that runs `request` on EN-4 and
 /// settles it by `check_statistical` and FR-192's map, the two calls the
-/// FR-280 provider entry makes.
+/// FR-280 provider entry makes. The run and its settlement hold to
+/// `value_limits`, the request's.
 #[implements("FR-621-AC-40")]
 pub fn statistical_item<'a>(
     index: RequestIndex,
     request: StatisticalRequest<'a>,
+    value_limits: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new(
         index,
@@ -1210,7 +1212,6 @@ pub fn statistical_item<'a>(
         move |cancel| {
             let simulation = &request.subject.simulation;
             let expansion = simulation.limits.expansion;
-            let value_limits = fsl_foundation::default_value_limits();
             let sampling_limits = request.limits;
             let sampling_method = request.method;
             let root = super::RouteRoot::new(value_limits, cancel);

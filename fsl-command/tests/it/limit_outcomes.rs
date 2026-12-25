@@ -4,6 +4,7 @@
 
 mod analysis;
 mod synthesis;
+mod value_bounds;
 
 use crate::negotiation::Fr290;
 use crate::package_run::{compile_graph, graph_clause, source};

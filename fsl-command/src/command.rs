@@ -8161,7 +8161,7 @@ fn prepare_complete_run(
     } else {
         None
     };
-    let mut spine_call = read_call(call, request)?;
+    let mut spine_call = read_call(call, request, overrides)?;
     if let Some(file) = &call.snapshot {
         let limits = observation_override.unwrap_or_default();
         let bytes = intake.file(file, intake.remaining)?;
@@ -8560,7 +8560,11 @@ fn clause_value_limits(
 
 /// FR-100, FR-650: the spine call a request's `call` names, its arguments in
 /// the run value form, before any snapshot is read.
-fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::spine::Call> {
+fn read_call(
+    call: &wire::Call,
+    request: &wire::Request,
+    overrides: &RequestOverrides<'_>,
+) -> Result<fsl_replay::spine::Call> {
     // Canonical run values are objects; the typed reader closes their
     // member sets against each parameter after the program is checked.
     let wire_arguments = call
@@ -8584,8 +8588,10 @@ fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::s
     let mut spine_call = fsl_replay::spine::Call::new(
         call.function.clone(),
         Vec::new(),
-        call.bounds
-            .value_limits(fsl_replay_base::limits::default_value_limits()),
+        overrides.value_limits_over(
+            call.bounds
+                .value_limits(fsl_replay_base::limits::default_value_limits()),
+        ),
         request.limits.supplied.unwrap_or_default(),
     );
     spine_call.wire_arguments = wire_arguments;

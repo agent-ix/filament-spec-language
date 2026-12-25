@@ -1478,7 +1478,12 @@ pub(super) fn protocol_analysis_item<'a>(
             assessed_root: Some(root),
             budget: fsl_replay::protocol_analysis::RunBudget::default(),
         };
-        return crate::protocol_analysis::projection_item_owned(item.request_index, v2, request);
+        return crate::protocol_analysis::projection_item_owned(
+            item.request_index,
+            v2,
+            request,
+            limits.value,
+        );
     }
     let over = super::protocol_item::over_instance(binding, over);
     let Ok(subject) = super::protocol_item::subject_of(
@@ -1936,7 +1941,7 @@ fn work<'a>(
                     super::exact_probabilistic_item(item.request_index, request, limits.value)
                 }
                 Some(ProbabilityWork::Statistical(request)) => {
-                    super::statistical_item(item.request_index, request)
+                    super::statistical_item(item.request_index, request, limits.value)
                 }
                 None => absent(),
             }

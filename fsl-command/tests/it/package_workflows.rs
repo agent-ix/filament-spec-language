@@ -101,7 +101,7 @@ object Counter {
 population counters: Counter;
 "#;
 
-const PROGRAM: &str = r#"language "ix:native" edition "1-draft";
+pub(crate) const PROGRAM: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile t = "filament.temporal.event-position.false-extension/v1";
 model M = "test/workflows";
@@ -132,7 +132,7 @@ fn fixture() -> tempfile::TempDir {
     fixture_with_program(PROGRAM)
 }
 
-fn fixture_with_program(program: &str) -> tempfile::TempDir {
+pub(crate) fn fixture_with_program(program: &str) -> tempfile::TempDir {
     fixture_with_model_and_program(MODEL, program)
 }
 
@@ -165,8 +165,19 @@ fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempD
     directory
 }
 
-fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>) -> (u8, Value) {
-    run_with_negotiation(root, package, member, limits, &mut crate::negotiation::Fr290)
+pub(crate) fn run(
+    root: &Path,
+    package: bool,
+    member: Value,
+    limits: &BTreeMap<Setting, u64>,
+) -> (u8, Value) {
+    run_with_negotiation(
+        root,
+        package,
+        member,
+        limits,
+        &mut crate::negotiation::Fr290,
+    )
 }
 
 fn run_with_negotiation(
@@ -202,7 +213,7 @@ fn run_with_negotiation(
     }
 }
 
-fn model_test(clause: &str) -> Value {
+pub(crate) fn model_test(clause: &str) -> Value {
     json!({"model_based_test":{"clause":clause,"seed":7,"max_cases":20,
         "max_trace_length":8,"initial":"initial.json"}})
 }
@@ -213,7 +224,7 @@ fn plan_request() -> Value {
 }
 
 /// Obtain the source emitter's actual document, not a hand-authored plan.
-fn emitted_plan(root: &Path) -> Value {
+pub(crate) fn emitted_plan(root: &Path) -> Value {
     let (exit, result) = run(
         root,
         false,
@@ -229,7 +240,7 @@ fn emitted_plan(root: &Path) -> Value {
     plan
 }
 
-fn package_plan(mut request: Value) -> Value {
+pub(crate) fn package_plan(mut request: Value) -> Value {
     request["verification_plan"]["document"] = json!({"file":"plan.json"});
     request
 }
