@@ -967,18 +967,14 @@ impl SourceCheckedGraph {
         span_at: &mut impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
         if let Some(span) = self.parameter_span(node.clone(), origin) {
-            // No function before an identity's first position has it, so the
-            // search starts there.
-            let function_index = self.functions.by_identity.get(node).and_then(|&first| {
-                self.function_sources
-                    .range(first..)
-                    .map(|(index, _)| *index)
-                    .inspect(|_| step())
-                    .find(|index| self.function_identity_at(*index).as_ref() == Some(node))
-            });
-            let source = match function_index {
-                Some(index) => function_source(&self.function_sources, &self.source, index)?,
-                None => &self.source,
+            // The occurrence is recorded at its function's body, and that
+            // function's source unit is the one that declares the parameter.
+            // The node cannot say which: functions share parameter nodes.
+            let source = match &self.checked.occurrences().resolve(node, origin)?.origin {
+                Origin::Body { index, .. } => {
+                    function_source(&self.function_sources, &self.source, *index)?
+                }
+                _ => &self.source,
             };
             let embedding = (source == &self.source)
                 .then_some(self.embedding.as_deref())
@@ -1120,6 +1116,79 @@ mod tests {
             });
             assert_eq!(steps, 1);
         }
+    }
+
+    /// A parameter of a function written in another source unit resolves to
+    /// that unit and its own bytes there, not to the first unit.
+    #[trace("FR-096-AC-1", "FR-093-AC-9")]
+    #[test]
+    fn a_parameter_resolves_to_the_unit_that_declares_its_function() {
+        let header = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n";
+        let texts = [
+            (
+                "a-unit",
+                format!("{header}function f using v(a: Integer): Integer pure {{ a }}\n"),
+            ),
+            (
+                "b-unit",
+                format!("{header}function g using v(b: Boolean): Boolean pure {{ b }}\n"),
+            ),
+        ];
+        let units: Vec<_> = texts
+            .iter()
+            .map(|(identity, text)| {
+                let parsed = fsl_cst::parse(
+                    &fsl_cst::ParserContext::new(),
+                    SourceIdentity::new("a", *identity),
+                    "unit.native",
+                    text.as_bytes(),
+                    fsl_cst::SyntaxLimits::default(),
+                )
+                .expect("the source parses");
+                assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+                (
+                    parsed.source().reference().clone(),
+                    fsl_forms::build_unit(&parsed).expect("the source forms build"),
+                )
+            })
+            .collect();
+        let sources: Vec<_> = units.iter().map(|(source, _)| source.clone()).collect();
+        let checked = PackageDeclarations::assemble_units(
+            "units".to_owned(),
+            units,
+            crate::model::intake::SelectedModels::default(),
+            Vec::new(),
+            crate::check::AssemblyLimits::default(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("the units assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the units check");
+
+        let mut declared: Vec<(usize, &str)> = checked
+            .parameter_spans
+            .keys()
+            .map(|(node, origin)| {
+                let region = checked
+                    .occurrence_region(node.clone(), origin)
+                    .expect("a parameter occurrence has a region");
+                let unit = sources
+                    .iter()
+                    .position(|source| source == region.source())
+                    .expect("the region names one of the units");
+                let start = usize::try_from(region.start()).expect("in the text");
+                let end = usize::try_from(region.end()).expect("in the text");
+                (unit, &texts[unit].1[start..end])
+            })
+            .collect();
+        declared.sort_unstable();
+        assert_eq!(declared, [(0, "a: Integer"), (1, "b: Boolean")]);
     }
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\

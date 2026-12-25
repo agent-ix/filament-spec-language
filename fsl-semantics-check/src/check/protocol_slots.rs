@@ -36,7 +36,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::NodeKind;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use filament_exact::{IllTypedCause, ValueType};
 
@@ -52,11 +52,12 @@ use fsl_forms::{
     TerminalForm,
 };
 use fsl_foundation::{PopulationName, Span};
+use ix_trace_rs::implements;
 
 use super::check::{NamedScope, Scope};
 use super::lookup::{step, FirstBy, RecordBinders};
 use super::lowering::{protocol_location, ProtocolSite};
-use super::protocol_clause::{written_owner, BoundAttempt, ProtocolDraft};
+use super::protocol_clause::{BoundAttempt, ProtocolDraft, WrittenOwners};
 use super::protocol_obligation::{
     model_state_reads, span_of, type_named_body, wraps, BodyTypingOptions, Goal,
 };
@@ -1831,6 +1832,7 @@ pub(crate) fn check(
     // `scope` region, or the `until` predicate over `C0` and the role's
     // binder.
     let no_reads = BTreeSet::new();
+    let mut regions = None;
     for (index, role) in protocol.roles.iter().enumerate() {
         let Some(replicated) = &role.replicated else {
             continue;
@@ -1845,11 +1847,11 @@ pub(crate) fn check(
         }
         let lifetime = match &replicated.lifetime {
             RoleLifetime::Workflow(_) => Some(CheckedLifetime::Workflow),
-            RoleLifetime::Scope(_) => Some(CheckedLifetime::Scope(region(
-                protocol,
-                checked,
-                &role.name.name,
-            ))),
+            RoleLifetime::Scope(_) => Some(CheckedLifetime::Scope(
+                regions
+                    .get_or_insert_with(|| RoleRegions::new(protocol, &checked.controls))
+                    .of(&role.name.name),
+            )),
             RoleLifetime::Until(predicate) if checker.role_binders.contains_key(&index) => checker
                 .named_slot(
                     &Slot {
@@ -2146,80 +2148,97 @@ fn nested_repeats(
     nested
 }
 
-/// FR-218 "Scopes": the smallest control of `checked`'s `run` tree that
-/// strictly holds every node `by` the role `role` (an `attempt`, `event` or
-/// `commit` written `by` it, a `choice` or `repeat` it owns): the lowest
-/// common ancestor of those nodes' parents, the root standing for itself.
-fn region(
-    protocol: &ProtocolDeclarationForm,
-    checked: &ProtocolDraft,
-    role: &str,
-) -> Option<ProtocolNodeId> {
-    let tree = &checked.controls;
-    let mut parents: BTreeMap<ProtocolNodeId, ProtocolNodeId> = BTreeMap::new();
-    for control in tree.controls() {
-        for child in control.children() {
-            parents.insert(*child, control.node());
+/// The `run` tree's parents, and the nodes `by` each role (an `attempt`,
+/// `event` or `commit` written `by` it, a `send` or `receive` it owns by its
+/// channel, a `choice` or `repeat` it owns), found once for every role.
+struct RoleRegions<'a> {
+    parents: HashMap<usize, ProtocolNodeId>,
+    members: HashMap<&'a str, Vec<ProtocolNodeId>>,
+}
+
+impl<'a> RoleRegions<'a> {
+    #[implements("NFR-011-AC-1")]
+    fn new(protocol: &'a ProtocolDeclarationForm, tree: &CheckedControlTree) -> Self {
+        let mut held = HashSet::new();
+        let mut parents = HashMap::new();
+        for control in tree.controls() {
+            step();
+            held.insert(control.node().index());
+            for child in control.children() {
+                step();
+                parents.insert(child.index(), control.node());
+            }
         }
+        let mut members: HashMap<&str, Vec<ProtocolNodeId>> = HashMap::new();
+        let mut member = |role: &'a str, node: usize| {
+            step();
+            if held.contains(&node) {
+                members
+                    .entry(role)
+                    .or_default()
+                    .push(ProtocolNodeId::new(node));
+            }
+        };
+        let written = WrittenOwners::new(protocol);
+        for (index, declaration) in protocol.declarations.iter().enumerate() {
+            if let Some(role) = written.of(index) {
+                member(role, index);
+            }
+            if let Some(role) = &declaration.role {
+                member(&role.name, index);
+            }
+        }
+        for choice in &protocol.choices {
+            member(&choice.owner.name, choice.declaration);
+        }
+        for repeat in &protocol.repeats {
+            member(&repeat.owner.name, repeat.declaration);
+        }
+        Self { parents, members }
     }
-    let members = (0..protocol.declarations.len())
-        .filter(|index| {
-            // A node `by` the role as written (an `attempt`, `event` or
-            // `commit`), or a `send` or `receive` the role owns by its
-            // channel.
-            written_owner(protocol, *index) == Some(role)
-                || protocol
-                    .declarations
-                    .get(*index)
-                    .is_some_and(|declaration| {
-                        declaration
-                            .role
-                            .as_ref()
-                            .is_some_and(|written| written.name == role)
-                    })
-        })
-        .chain(
-            protocol
-                .choices
-                .iter()
-                .filter(|choice| choice.owner.name == role)
-                .map(|choice| choice.declaration),
-        )
-        .chain(
-            protocol
-                .repeats
-                .iter()
-                .filter(|repeat| repeat.owner.name == role)
-                .map(|repeat| repeat.declaration),
-        )
-        .map(ProtocolNodeId::new)
-        .filter(|node| tree.control(*node).is_some());
-    // Each container's chain of ancestors, root first.
-    let chain = |node: ProtocolNodeId| {
-        let mut chain = vec![node];
-        let mut at = node;
-        while let Some(parent) = parents.get(&at) {
-            chain.push(*parent);
-            at = *parent;
-        }
-        chain.reverse();
-        chain
-    };
-    let mut common: Option<Vec<ProtocolNodeId>> = None;
-    for member in members {
-        let container = parents.get(&member).copied().unwrap_or(member);
-        let path = chain(container);
-        common = Some(match common {
-            None => path,
-            Some(shared) => shared
-                .into_iter()
-                .zip(path)
-                .take_while(|(left, right)| left == right)
-                .map(|(left, _)| left)
-                .collect(),
+
+    /// FR-218 "Scopes": the smallest control of the `run` tree that strictly
+    /// holds every node `by` the role `role`: the lowest common ancestor of
+    /// those nodes' parents, the root standing for itself.
+    #[implements("NFR-011-AC-1")]
+    fn of(&self, role: &str) -> Option<ProtocolNodeId> {
+        let mut containers = self.members.get(role)?.iter().map(|member| {
+            self.parents
+                .get(&member.index())
+                .copied()
+                .unwrap_or(*member)
         });
+        // The first container's chain of ancestors, root first.
+        let mut path = vec![containers.next()?];
+        while let Some(parent) = path.last().and_then(|at| self.parents.get(&at.index())) {
+            step();
+            path.push(*parent);
+        }
+        path.reverse();
+        // The depth on `path` where each node walked so far joins it, so no
+        // node is walked twice.
+        let mut joins: HashMap<usize, usize> = path
+            .iter()
+            .enumerate()
+            .map(|(depth, node)| (node.index(), depth))
+            .collect();
+        let mut shared = path.len().checked_sub(1)?;
+        for container in containers {
+            let mut walked = Vec::new();
+            let mut at = container;
+            let join = loop {
+                step();
+                if let Some(&join) = joins.get(&at.index()) {
+                    break join;
+                }
+                walked.push(at.index());
+                at = *self.parents.get(&at.index())?;
+            };
+            joins.extend(walked.into_iter().map(|node| (node, join)));
+            shared = shared.min(join);
+        }
+        path.get(shared).copied()
     }
-    common?.last().copied()
 }
 
 /// ADR-027 RR-1: the population `role r each T from pop` is drawn from, the

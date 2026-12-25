@@ -11,16 +11,17 @@
 //! walk keeps its own explicit stack, so a control tree of any depth is
 //! compiled without recursion.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{
     AnchorSite, AwaitForm, JoinPolicy, ParallelForm, ProtocolDeclarationForm, RepeatForm,
 };
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::refusal;
-use crate::check::lookup::FirstBy;
+use crate::check::lookup::{step, FirstBy};
 use crate::check::refusal::{internal::semantic_key, KeyFault};
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
 use filament_checked::construct;
@@ -613,91 +614,125 @@ fn required_labels(parallel: &ParallelForm) -> BTreeSet<&str> {
     }
 }
 
-/// Whether `commit` dominates `effect` (FR-381 "Retry, commit and
-/// recovery"), decided on the control tree only, which is conservative and
-/// sound: some `sequence` holds, in order, a child that passes the commit
-/// and a later child that contains the effect. A control passes the commit
-/// when it is the commit, when it is a `sequence` (or the `branch` holding a
-/// body) with a child that passes it, or when it is a `parallel` whose join
-/// requires a branch that passes it; a `choice`, an `await` and a `repeat`
-/// pass none. The causal edge relation does not decide dominance: a commit
-/// in one branch of a `parallel` that a `send`/`receive` orders before an
-/// effect in a sibling branch is admitted (a later extension, STD-189).
-pub(crate) fn dominates(
-    protocol: &ProtocolDeclarationForm,
-    tree: &CheckedControlTree,
-    commit: ProtocolNodeId,
-    effect: ProtocolNodeId,
-) -> bool {
-    use ProtocolNodeKind as K;
-    let mut passes: BTreeMap<ProtocolNodeId, bool> = BTreeMap::new();
-    // Children follow their parent in tree order, so the reverse order
-    // decides every child before its parent.
-    let parallels = FirstBy::new(&protocol.parallels, |form| form.declaration);
-    for control in tree.controls().iter().rev() {
-        let child = |node: &ProtocolNodeId| passes.get(node).copied().unwrap_or(false);
-        let passed = match control.kind() {
-            K::Sequence | K::Branch | K::Case => control.children().iter().any(child),
-            K::Parallel => {
-                let required = parallels
-                    .get(&control.node().index())
-                    .map(required_labels)
-                    .unwrap_or_default();
-                control.children().iter().any(|branch| {
-                    protocol
-                        .declarations
-                        .get(branch.index())
-                        .is_some_and(|declaration| {
-                            required.contains(declaration.name.name.as_str())
-                        })
-                        && child(branch)
-                })
-            }
-            // A `choice` takes one case, an `await` one of its two paths,
-            // and a `repeat` may be skipped: none passes a commit.
-            K::Choice | K::Await | K::Repeat => false,
-            K::Send
-            | K::Receive
-            | K::Attempt
-            | K::Effect
-            | K::Event
-            | K::Commit
-            | K::Check
-            | K::Fence
-            | K::Finish
-            | K::CompensateTemplate => control.node() == commit,
-        };
-        passes.insert(control.node(), passed);
-    }
+/// Commit dominance over one control tree (FR-381 "Retry, commit and
+/// recovery"), with what every `(commit, effect)` pair reads indexed once.
+pub(crate) struct Dominance<'a> {
+    protocol: &'a ProtocolDeclarationForm,
+    controls: FirstBy<usize, &'a CheckedControl>,
+    /// Each node's holder, and its place among the holder's children.
+    places: HashMap<usize, (&'a CheckedControl, usize)>,
+    /// The branches each `parallel`'s join requires.
+    required: HashMap<usize, BTreeSet<&'a str>>,
+}
 
-    let mut parent: BTreeMap<ProtocolNodeId, &CheckedControl> = BTreeMap::new();
-    for control in tree.controls() {
-        for child in control.children() {
-            parent.insert(*child, control);
+impl<'a> Dominance<'a> {
+    #[implements("NFR-011-AC-1")]
+    pub(crate) fn new(protocol: &'a ProtocolDeclarationForm, tree: &'a CheckedControlTree) -> Self {
+        let mut places = HashMap::new();
+        for control in tree.controls() {
+            for (place, child) in control.children().iter().enumerate() {
+                step();
+                places.insert(child.index(), (control, place));
+            }
+        }
+        let mut required = HashMap::new();
+        for parallel in &protocol.parallels {
+            step();
+            required
+                .entry(parallel.declaration)
+                .or_insert_with(|| required_labels(parallel));
+        }
+        Self {
+            protocol,
+            controls: FirstBy::new(tree.controls(), |control| control.node().index()),
+            places,
+            required,
         }
     }
-    let mut current = effect;
-    // Each step moves to a strict ancestor, so the walk ends within the
-    // tree's size; the bound guards a malformed parent map.
-    for _ in 0..tree.controls().len() {
-        let Some(holder) = parent.get(&current) else {
+
+    /// Whether `commit` dominates `effect`, decided on the control tree only,
+    /// which is conservative and sound: some `sequence` holds, in order, a
+    /// child that passes the commit and a later child that contains the
+    /// effect. A control passes the commit when it is the commit, when it is
+    /// a `sequence` (or the `branch` holding a body) with a child that passes
+    /// it, or when it is a `parallel` whose join requires a branch that passes
+    /// it; a `choice`, an `await` and a `repeat` pass none. The causal edge
+    /// relation does not decide dominance: a commit in one branch of a
+    /// `parallel` that a `send`/`receive` orders before an effect in a sibling
+    /// branch is admitted (a later extension, STD-189).
+    #[implements("NFR-011-AC-1")]
+    pub(crate) fn dominates(&self, commit: ProtocolNodeId, effect: ProtocolNodeId) -> bool {
+        use ProtocolNodeKind as K;
+        // Only a leaf is the commit itself; a structural node is decided by
+        // its children.
+        let leaf = self.controls.get(&commit.index()).is_some_and(|control| {
+            matches!(
+                control.kind(),
+                K::Send
+                    | K::Receive
+                    | K::Attempt
+                    | K::Effect
+                    | K::Event
+                    | K::Commit
+                    | K::Check
+                    | K::Fence
+                    | K::Finish
+                    | K::CompensateTemplate
+            )
+        });
+        if !leaf {
             return false;
-        };
-        if holder.kind() == K::Sequence {
-            let earlier = holder
-                .children()
-                .iter()
-                .take_while(|child| **child != current);
-            if earlier
-                .into_iter()
-                .any(|child| passes.get(child).copied().unwrap_or(false))
+        }
+        // The nodes that pass the commit are one chain up from it: each
+        // holder's passing child, by the holder.
+        let mut passing: HashMap<usize, usize> = HashMap::new();
+        let mut current = commit.index();
+        // Both walks move to a strict ancestor each step; the bound guards a
+        // malformed place map.
+        for _ in 0..self.places.len() {
+            let Some(&(holder, place)) = self.places.get(&current) else {
+                break;
+            };
+            step();
+            let node = holder.node().index();
+            passing.insert(node, place);
+            let passes = match holder.kind() {
+                K::Sequence | K::Branch | K::Case => true,
+                K::Parallel => self
+                    .protocol
+                    .declarations
+                    .get(current)
+                    .is_some_and(|branch| {
+                        self.required
+                            .get(&node)
+                            .is_some_and(|labels| labels.contains(branch.name.name.as_str()))
+                    }),
+                // A `choice` takes one case, an `await` one of its two
+                // paths, and a `repeat` may be skipped: none passes a commit.
+                _ => false,
+            };
+            if !passes {
+                break;
+            }
+            current = node;
+        }
+        let mut current = effect.index();
+        for _ in 0..self.places.len() {
+            let Some(&(holder, place)) = self.places.get(&current) else {
+                return false;
+            };
+            step();
+            current = holder.node().index();
+            if holder.kind() == K::Sequence
+                && passing
+                    .get(&current)
+                    .is_some_and(|earlier| *earlier < place)
             {
                 return true;
             }
         }
-        current = holder.node();
+        false
     }
-    false
 }
 
 /// Builds the synthetic protocol-clause fault row.

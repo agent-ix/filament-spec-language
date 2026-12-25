@@ -56,9 +56,9 @@ impl<'a> RecordBinders<'a> {
         Self { by_start }
     }
 
-    /// The record binder of `declaration`, as
-    /// [`record_binder`](super::protocol_clause::record_binder) chooses it:
-    /// the first that starts after the declaration's name ends.
+    /// The `as (x: T)` record binder of the node `declaration` declares: the
+    /// first record binder written after the node's name. Every node that has
+    /// one writes it before any other binder.
     #[implements("NFR-011-AC-1")]
     pub(crate) fn of(
         &self,
@@ -77,8 +77,16 @@ impl<'a> RecordBinders<'a> {
 /// Count one item read, in test builds only.
 #[inline]
 pub(crate) fn step() {
+    steps_of(1);
+}
+
+/// Count `amount` items read, in test builds only.
+#[inline]
+pub(crate) fn steps_of(amount: u128) {
     #[cfg(test)]
-    steps::add(1);
+    steps::add(u64::try_from(amount).unwrap_or(u64::MAX));
+    #[cfg(not(test))]
+    let _ = amount;
 }
 
 /// The items read on this thread.
