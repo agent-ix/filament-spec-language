@@ -72,6 +72,13 @@ live-frame limit (FR-277). The operation deadline bounds total effort across
 those walks. Any fixed-point pass SHALL either demonstrate strict progress
 over a finite state space or use an explicit iteration cap (QSL-4936 R7).
 
+## Acceptance Criteria
+
+| ID | Criteria | Verification |
+| --- | --- | --- |
+| NFR-011-AC-1 | Checking and lowering find a protocol's forms, a checked graph's operation clauses and their like, per item, through indexes built once, so the items read grow linearly with the number of controls and declarations. | Test |
+| NFR-011-AC-2 | A recursion group member's debug text does not grow with the number of the group's members. | Test |
+
 ## Verification
 
 Documented examples SHALL cover exact-fit and one-byte, one-node and one-bit
