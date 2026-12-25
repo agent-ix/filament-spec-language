@@ -186,20 +186,23 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   is `B(k)` or `B(s)` ("Batch equality"). The `Settlement` records how the
   clause settled ("Settlement" below). A status changes when the clause
   passes from `Pending` to `Settled`, or when its report's category or
-  disposition changes.
+  disposition changes. A step that finds later breaches of a settled clause
+  names the clause as changed and lists one `Settled` status for each of them
+  ("Later breaches"), so a clause can have more than one status in a step.
 - `MonitorOutcome`: FR-283's outcome over the whole trace, with the final
   ledger when the kind carries progress, and each settled clause's
   `Settlement`.
 - `MonitorState`: the checkpoint, bytes in the closed JSON form
-  `filament.monitor-state/2`: the package identity, the content the session
+  `filament.monitor-state/3`: the package identity, the content the session
   reads (`integrity`: a SHA-256 digest of each source's text in the order the
   package was checked from them, and of each domain package's canonical bytes,
   ADR-013 §2), the timestamp cover and temporal clock selections (`reading`),
   the open request's clause
   selections, kind, binding and lower boundary, the number of positions seen,
   the identities and stamps of the positions a counterexample can still cite,
-  each settled clause's report and each unsettled clause's FR-820 `ClauseState`
-  bytes (which hold the admitted values it retains and the FR-993 content
+  each settled clause's report, and the FR-820 `ClauseState` bytes of each
+  unsettled clause and of each settled clause still read for later breaches
+  (which hold the admitted values it retains and the FR-993 content
   fingerprints of its covered samples), and the ledger in
   `filament.progress-ledger/1` form (FR-641).
 
@@ -306,15 +309,61 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     FR-642 exact-rational string; absent for `limit` and `finish`;
   - `position`: for `decided`, a decimal string read from the deciding
     reading: for a `violation` (an `Undefined` that is a violation
-    included), its outcome's `where`, the failing activation's position;
+    included), its outcome's `where`, the failing activation's position, and
+    for a timed clause activated `on origin` whose formula is an `always`, the
+    first position of the `always` window its operand is false at;
     for a `success`, the least position of its FR-501 decision support; and
     `null` for a reading with no `where` and no decision support; absent
     for `limit` and `finish`;
   - `through`: for a timed clause settled by `assert_through`, that value as
     an FSpec FR-642 exact-rational string; absent otherwise.
 - **Finality.** Once a clause's status is `Settled`, every later step SHALL
-  report the same report for it, and the session SHALL stop evaluating that
-  clause.
+  report the same report for it, `finish` SHALL return that report, and the
+  session SHALL stop evaluating that clause, except to find its later
+  breaches. A later breach never changes the settled report, settlement,
+  category or truth.
+- **Later breaches.** The session SHALL report every breach of a `Timed`
+  clause, not only the one that settles it. A breach is:
+  - for a clause activated `on each`, an activation whose formula is violated
+    (a guarded position counts when its guard holds); its position is the
+    activation's;
+  - for a clause activated `on origin` whose formula is an `always`, a position
+    inside the `always` window at which the operand is false; its position is
+    that position. In `always (req implies eventually[0 ms, 200 ms] ack)` each
+    `req` whose deadline passes is one breach;
+  - for either, a position whose value is undefined when an undecided
+    activation or operand reads it: one breach at that position, however many
+    activations it decides.
+
+  Each breach SHALL be reported once, at the first counted call at which it is
+  known, whatever the state of earlier positions: a position whose value is
+  still unknown delays no other. The first is the clause's settlement. Each
+  later one is a `Settled` status in the step that finds it, with
+  - a `Settlement` whose `step` is that call, `trigger` is `decided`,
+    `position` is the breach's and `horizon` is the stamp or `through` that
+    decided it;
+  - a report of category `violation` whose `where` is the breach's position.
+    The counterexample of a violated formula lists the positions from the
+    breach to the last one seen, and that of an undefined value the positions
+    up to it.
+
+  Breaches found by one call SHALL be reported in this order: the one that
+  settles the clause when the call settles it, the violated ones by position,
+  the undefined one. In a step that finds later breaches of a clause settled
+  before, these are the clause's statuses; in every other step the clause has
+  the one status "Finality" gives.
+  A clause has no later breach, and the session SHALL drop its state, when it
+  settled `success` or on a limit; when it is activated `on origin` and its
+  formula is not an `always`, because it has one activation; when it is
+  activated `on origin` and settled on an undefined value, because no later
+  operand is then defined; and once the `always` window has ended with every
+  operand in it decided.
+  When the state of a clause read for later breaches would exceed
+  `retained_positions` or `retained_identities`, or a call reaches one of the
+  clause's bounds, the session SHALL report one last `Settled` status with the
+  limit report and `trigger` `limit`, and drop the state: breaches after that
+  call are not reported. The clause's settled report stays the violation.
+  Clauses of the other trace kinds report the breach that settles them.
 - **Settling.** The session SHALL settle a clause at the first call at which
   its profile's evaluator returns a decided verdict over the observations
   seen, and SHALL NOT settle it at any other call before `finish`:
@@ -396,6 +445,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   "monitor.retained_positions"}`; when it would make its `cited()` exceed
   `retained_identities`, that clause SHALL settle `incomplete` with
   `{limit: "node count", value, setting: "monitor.retained_identities"}`.
+  A settled clause read for later breaches keeps its settled report instead
+  ("Later breaches").
   In either case the session SHALL drop that clause's `ClauseState`, so
   neither count grows past its limit, and the other clauses SHALL continue. A pending infinite-trace `always` over
   an unending stream therefore stops `incomplete` at `retained_identities`
@@ -417,7 +468,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   `reason` `monitor-state-mismatch`, a state whose package identity, content
   digests, cover, temporal clock selections, clause
   selections, kind or binding differ from the given package and request, and a
-  state document that is not a closed `filament.monitor-state/2`.
+  state document that is not a closed `filament.monitor-state/3`. A state of an
+  earlier format is refused, never converted.
 - `open` SHALL refuse a clause whose profile does not read `kind` with FR-645's
   `trace-kind-mismatch`, before any observation.
 
@@ -441,7 +493,9 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-14 | At next observation index 1, a missing entry whose position is 0 or 2, or whose atom is not a `holds` or aggregate node admitted by the selected clauses' batch run, refuses `invalid_runtime_input`/`invalid-value` naming `missing`. A nonempty missing slice on a `Finite`, `Progressed` or `Timed` session refuses likewise. Each refusal leaves checkpoint bytes and observation/count-call indices unchanged; the corrected observation is accepted at index 1. An empty slice is accepted wherever the same observation without absences is accepted. | Test |
 | FR-643-AC-15 | A finite deadline armed for `open` or `resume` that expires during admission or restoration returns `Cancelled{source: Deadline}` and produces no session. A finite deadline expiring during `step`, `assert_progress`, `assert_through` or `finish` returns the same cancellation cause, leaves any live session unchanged, and creates no clause verdict; settled reports remain unchanged. Each call uses the FR-255 finite default unless its caller supplies a shorter deadline, and no call accepts an unbounded deadline. | Test |
 | FR-643-AC-16 | An event-position `on each` clause `eventually[0,5]` whose activations are all satisfied reports `pending` at every observation step over a `Progressed` trace and settles at no step, the step for progress with scope `closed` included (that step reports the batch report over the records so far). `finish` reports `success` only where the scope is `closed` and the records are complete through the newest position plus 5 (FR-501 "A whole `on each` clause"); finished complete through one position less, or with scope `open`, it reports `pending`. | Test |
-| FR-643-AC-17 | A checkpoint of a clause that calls two helper functions resumes over the same source; after a helper's body changes, the two bodies are swapped, or the clause formula changes, each under unchanged names, resume refuses `monitor-state-mismatch`. A `filament.monitor-state/1` document refuses the same way. | Test |
+| FR-643-AC-17 | A checkpoint of a clause that calls two helper functions resumes over the same source; after a helper's body changes, the two bodies are swapped, or the clause formula changes, each under unchanged names, resume refuses `monitor-state-mismatch`. A `filament.monitor-state/1` and a `filament.monitor-state/2` document refuse the same way. | Test |
+| FR-643-AC-18 | In a `Timed` session, `always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))` `on origin` over `req` at 0 and 300 and neither at 100, 250, 600 and 700 settles `violation` at stamp 250 with `position` 0 and `horizon` 250, and the step at stamp 600 names the clause as changed with one status, `position` 3 and `horizon` 600; `always holds(s.open_calls <= 5)` reports each violating position; `on each` with the same implication reports each activation that misses its deadline; two requests at 0 and 100 with the next record at 500 give two statuses in one step, positions 0 and 1 in that order. A breach at a position after one whose value is still unknown is reported at the call that finds it, and the earlier one when it is decided. `always[0 ms, 300 ms] holds(r.req = false)` reports the breaches at 100 and 200 and none after 300. An `on each` clause reading an undefined value at one position with several activations open reports one breach there and goes on to report the next violation. After each later breach the settled report, its settlement and the outcome of `finish` are those of the first. | Test |
+| FR-643-AC-19 | A session resumed from a checkpoint taken after a later breach, with an activation open, writes the same checkpoint bytes and reports the same later breaches as the uninterrupted one; a step refused, and a step cancelled, after a breach leaves the checkpoint unchanged and the next breach is still reported once. With `retained_identities` 4, a clause settled `violation` at the third observation and read on reports a status with `trigger` `limit` naming `monitor.retained_identities` at the fifth, no breach after it, and `violation` at `finish`. | Test |
 
 ## Dependencies
 

@@ -78,7 +78,7 @@ The request file, a closed JSON envelope `{"format": "native-monitor/1",
 - `trace`: `{"kind": "finite"|"progressed"|"timestamped"|"timed", "lower_boundary":
   B, "binding": T, "cover": C}`, the members FR-641 gives that kind (no positions);
 - `ledger`: optional, an FR-641 ledger file;
-- `state`: optional, the path of a `filament.monitor-state/2` checkpoint to resume
+- `state`: optional, the path of a `filament.monitor-state/3` checkpoint to resume
   from (FR-643);
 - `target`: optional, a closed object with the `MonitorTarget` inputs of
   FR-251: `counter`, `unit`, `width_bits`, `uncertainty`, `max_event_rate` and
@@ -308,8 +308,9 @@ admitted package does not hold; no source-route assessment is attempted.
 
 ## Outputs
 
-- One `filament.monitor-event/1` object per clause whose status changed at a
-  record, in `clauses` order: `{"format", "record", "position", "clause",
+- One `filament.monitor-event/1` object per status of each clause whose status
+  changed at a record, in `clauses` order (one, or one per breach when the
+  record shows several, FR-643 "Later breaches"): `{"format", "record", "position", "clause",
   "settled", "category", "basis", "disposition", "settlement"}`, `settlement`
   present exactly when `settled` is `true`, where `settled` is `true`
   exactly when the clause's status is `Settled` after the record, `record` is the zero-based line
@@ -331,7 +332,7 @@ admitted package does not hold; no source-route assessment is attempted.
   settled by the end itself), category, basis and disposition, and
   `settlement` with the event's shape, present for every clause: a clause
   settled before the end carries the `settlement` of the event that settled
-  it, and a clause settled by the end itself carries `{"step": "<n>",
+  it, the first of them when later breaches gave more, and a clause settled by the end itself carries `{"step": "<n>",
   "trigger": "finish"}`, `n` the number of counted calls made before
   `finish` (FR-643 "Counted calls": refused records do not count), and a clause
   still open when the stream is cancelled carries `{"step": "<n>",
@@ -364,7 +365,8 @@ admitted package does not hold; no source-route assessment is attempted.
   summary agree with a batch run over the same records in FR-643's "Batch
   equality" sense (FSpec FR-114): a pending clause's latest event carries the
   batch disposition over the records so far, a settled clause's carries
-  the batch disposition over the records that decided it, and a clause
+  the batch disposition over the records that decided it (an event for a later
+  breach adds to that one and does not replace it), and a clause
   settled on a limit carries its `incomplete` limit report instead, which no
   batch run produces (FR-643 "Settlement").
 - The observation reader SHALL reject a `missing` value that is `null` or not
