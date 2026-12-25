@@ -196,6 +196,7 @@ pub(super) fn analyze_size_limits() -> command::CommandLimits {
         (Setting::I2Nodes, 10_000_000),
         (Setting::I2Edges, 10_000_000),
         (Setting::I2Occurrences, 10_000_000),
+        (Setting::I2ReadStorageBytes, 1_073_741_824),
         (Setting::ReplayInputBytes, 1_073_741_824),
         (Setting::ObservationInputBytes, 1_073_741_824),
         (Setting::EmitOutputBytes, 1_073_741_824),
