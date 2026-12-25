@@ -331,7 +331,7 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
 
 # The repo's tests: the test lines of ci-default-features, without fmt and clippy.
-test: export CARGO_TARGET_DIR := $(or $(CI_DEFAULT_TARGET_DIR),$(or $(CARGO_TARGET_DIR),target)/test)
+test: export CARGO_TARGET_DIR := $(or $(value CI_DEFAULT_TARGET_DIR),$(or $(value CARGO_TARGET_DIR),target)/test)
 test:
 	cargo run --locked --package xtask -- test-suites default-workspace --locked --workspace --exclude fsl-analyze
 	cargo test --locked -p fsl-analyze --lib
