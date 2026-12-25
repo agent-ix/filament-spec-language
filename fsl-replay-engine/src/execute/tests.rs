@@ -3115,7 +3115,8 @@ fn tc_904_predicate_replay_still_refuses_a_non_boolean_function() {
     function_replay_refuses_without_source_observation(parity("small", 7));
 }
 
-/// Starved limits: the function arm's conversion stops at a pre-call limit.
+/// Starved limits: the function arm's call stops at the request's value bound
+/// and keeps the stop record.
 #[trace("TC-904", "FR-357-AC-10")]
 #[test]
 fn tc_904_a_starved_function_evaluation_is_incomplete() {
@@ -3125,10 +3126,12 @@ fn tc_904_a_starved_function_evaluation_is_incomplete() {
         ..fsl_replay_base::limits::default_value_limits()
     };
     let report = replay_generated(starved, integer(4), ReplayLimits::default());
-    assert!(
-        matches!(report.result(), ValueParityResult::PreCallIncomplete(_)),
-        "{report:?}"
-    );
+    let ValueParityResult::Incomplete(record) = report.result() else {
+        panic!("expected the call's stop, got {report:?}");
+    };
+    assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(record.setting, Some("value.integer_bits"));
+    assert_eq!(record.bound, Some(0));
     assert!(matches!(
         report.into_terminal_value(),
         TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
