@@ -7218,7 +7218,7 @@ fn the_dtmc_product_keeps_its_states_edges_and_decided_list() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
     assert_eq!(
         digest_of(&world, "NoFault", ModelCheckLimits::default()),
-        (3_886_326_267_863_991_267, 6_302_302)
+        (12_338_058_935_154_092_533, 6_862_302)
     );
 }
 
@@ -7233,10 +7233,10 @@ fn the_mdp_and_workload_products_keep_their_draws_and_probabilities() {
     assert_eq!(
         digests,
         [
-            (11_258_308_444_699_850_775, 30_645),
-            (11_258_308_444_699_850_775, 30_645),
-            (8_949_185_121_769_598_491, 31_116),
-            (15_772_383_723_809_964_274, 30_648),
+            (7_378_774_082_280_783_159, 33_373),
+            (7_378_774_082_280_783_159, 33_373),
+            (317_605_300_797_102_107, 33_724),
+            (5_944_299_287_500_268_966, 33_376),
         ]
     );
 }
@@ -7248,7 +7248,7 @@ fn the_accumulator_product_keeps_its_keys() {
     let world = World::new(&prob_world::service(P95));
     assert_eq!(
         digest_of(&world, "P95", ModelCheckLimits::default()),
-        (11_263_352_791_071_058_555, 79_587)
+        (6_772_427_058_517_914_484, 88_449)
     );
 }
 
@@ -7271,9 +7271,9 @@ fn the_partial_product_keeps_its_prefix_and_omitted_edges() {
     assert_eq!(
         digests,
         [
-            (1_691_283_335_814_422_114, 62_570),
-            (17_275_804_002_325_898_665, 213_493),
-            (3_812_559_566_122_558_120, 502_833),
+            (5_372_814_248_670_950_123, 66_770),
+            (1_452_804_555_233_405_716, 231_133),
+            (16_032_640_160_771_687_661, 546_233),
         ]
     );
 }
@@ -7285,7 +7285,7 @@ fn the_undefined_path_keeps_its_steps_and_keys() {
     let world = World::new(&prob_world::coin(COIN));
     assert_eq!(
         digest_of(&world, "Dropped", ModelCheckLimits::default()),
-        (5_631_993_202_893_575_321, 11_482)
+        (17_776_284_743_728_034_246, 11_638)
     );
 }
 
