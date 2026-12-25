@@ -410,9 +410,7 @@ fn read_back<'a>(
         AnalysisEmission::Refused(EmitRefusal::Stopped(stop)) => {
             return Err(ClauseRootRefusal::Stopped(*stop))
         }
-        AnalysisEmission::Refused(other) => {
-            return Err(ClauseRootRefusal::Package(other.to_string()))
-        }
+        AnalysisEmission::Refused(other) => return Err(ClauseRootRefusal::emission(&other)),
     };
     if emission.package().name() != package.checker_record().checked().package_name() {
         return Err(PackageProvisionBindingRefusal::PackageName.into());
@@ -837,6 +835,10 @@ pub enum ClauseRootRefusal {
     /// look up.
     #[error("clause-root-unresolved: the package did not emit or read: {0}")]
     Package(String),
+    /// The emission reached a caller limit (`emit.*`), kept as the emitter's
+    /// own refusal so the item settles as that limit does (FR-255).
+    #[error("{0}")]
+    EmitLimit(Box<EmitRefusal>),
     /// The offered bytes did not name the package whose claim is checked.
     #[error("the package provision did not match the checked package: {0}")]
     Provision(#[from] PackageProvisionBindingRefusal),
@@ -854,6 +856,20 @@ pub enum ClauseRootRefusal {
     /// caller's, never a verdict.
     #[error("the clause-root lookup stopped")]
     Stopped(Stop),
+}
+
+impl ClauseRootRefusal {
+    /// The refusal of a lookup whose package emission was refused: a caller
+    /// limit stays that refusal (FR-255), and every other refusal is the
+    /// package that did not emit.
+    #[must_use]
+    #[implements("FR-255-AC-1")]
+    pub fn emission(refusal: &EmitRefusal) -> Self {
+        match refusal.limit() {
+            Some(_) => Self::EmitLimit(Box::new(refusal.clone())),
+            None => Self::Package(refusal.to_string()),
+        }
+    }
 }
 
 /// Why a complete package provision could not be bound to the checked source.

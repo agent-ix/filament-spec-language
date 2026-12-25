@@ -121,7 +121,7 @@ pub(crate) fn over_for_run(
             ));
         }
         AnalysisEmission::Refused(other) => {
-            return Err(ClauseRootRefusal::Package(other.to_string()));
+            return Err(ClauseRootRefusal::emission(other));
         }
     };
     let emitted = emission.package();

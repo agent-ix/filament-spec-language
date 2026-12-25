@@ -2780,6 +2780,11 @@ fn model_refusal_borrowed(
             bounds,
             storage,
         ),
+        // FR-255-AC-1: an emit limit reached by the clause-root emission
+        // settles the item as every other emit limit does.
+        ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::EmitLimit(refusal))) => {
+            Refusal::UnavailableEmission(refusal)
+        }
         // The clause-root read reached a caller limit (`i2.*`): the refusal
         // keeps the limit's own code and names its setting, bound and the
         // count reached (FR-255 Behavior 1), not the broken-invariant code.

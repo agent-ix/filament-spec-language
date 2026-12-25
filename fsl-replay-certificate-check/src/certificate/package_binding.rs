@@ -219,9 +219,7 @@ fn read_back(
                 cause: *cause,
             }))
         }
-        AnalysisEmission::Refused(other) => {
-            return Err(ClauseRootRefusal::Package(other.to_string()))
-        }
+        AnalysisEmission::Refused(other) => return Err(ClauseRootRefusal::emission(other)),
     };
     let emitted = emission.package();
     let artifact_identity =
