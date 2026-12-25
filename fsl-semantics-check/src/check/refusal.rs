@@ -1080,13 +1080,25 @@ pub(super) fn type_fault_class(fault: &super::type_form::TypeFormFault) -> (Code
     }
 }
 
+/// The `stage_limit_exceeded` cause of a reached value limit: the kind of the
+/// setting that raises it (FSpec FR-272).
+#[implements("FR-255-AC-1")]
+fn value_limit_cause(limit: filament_exact::LimitKind) -> &'static str {
+    Setting::from_name(fsl_foundation::stop_record::limit_setting(limit))
+        .map_or(
+            fsl_foundation::diagnostic::LimitKind::StepBudget,
+            Setting::kind,
+        )
+        .catalog_cause()
+}
+
 /// The catalog code and tag a kernel stop refuses with, the classes
 /// [`CheckCause::Stopped`] uses.
 pub(super) fn stop_class(stop: &filament_exact::Stop) -> (Code, &'static str) {
     use filament_exact::{PhysicalStop, Stop};
     match stop {
         Stop::Cancelled { .. } => (Code::Cancelled, "cancelled"),
-        Stop::ValueLimit { .. } => (Code::StageLimitExceeded, "insufficient-next-charge"),
+        Stop::ValueLimit { limit, .. } => (Code::StageLimitExceeded, value_limit_cause(*limit)),
         Stop::Physical(PhysicalStop::Allocation { .. }) => {
             (Code::ResourceExhausted, "allocation-failed")
         }
@@ -3053,6 +3065,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ExactProbMaxRationalBits
             | Setting::ExactProbMaxPolicyIterations
             | Setting::ExactProbMaxWitnessPaths
+            | Setting::ExactProbMaxStateEdgeVisits
             | Setting::ExactProbMaxClocks
             | Setting::ExactProbMaxClockScale
             | Setting::ExactProbMaxClockCap
@@ -4297,9 +4310,8 @@ fn stop_cause(stop: &filament_exact::Stop) -> &'static str {
     match stop {
         Stop::Physical(PhysicalStop::Allocation { .. }) => "allocation-failed",
         Stop::Physical(PhysicalStop::Capacity { .. }) => "reservation-size-overflow",
-        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
-            "insufficient-next-charge"
-        }
+        Stop::ValueLimit { limit, .. } => value_limit_cause(*limit),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => "insufficient-next-charge",
         Stop::Cancelled { .. } => "cancelled",
         Stop::Semantic(_) => "established-invariant-broken",
     }
@@ -4706,7 +4718,9 @@ impl CheckCause {
             Self::Probabilistic(cause) => Some(cause.tag()),
             Self::RewardEvaluation(failure) => Some(failure.catalog.cause()),
             Self::ModelConformance(failure) => Some(failure.cause.as_str()),
-            Self::ModelIncomplete(_) => Some("search-limit"),
+            Self::ModelIncomplete(record) => {
+                Some(fsl_foundation::stop_record::stage_limit_code(record).cause())
+            }
             Self::TypeAdmission { cause, .. } => Some(cause),
             Self::EmptyPackage { .. } => Some("empty-package"),
             Self::TypeCheckStorage(filament_exact::PhysicalStop::Allocation { .. }) => {

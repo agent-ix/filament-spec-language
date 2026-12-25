@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fallible growth of an ordinary native buffer.
 
+use alloc::vec::Vec;
+use core::alloc::Layout;
 use filament_exact::{Needed, PhysicalStop};
 use ix_trace_rs::implements;
-use std::alloc::Layout;
 
 /// Ensure room for more entries in an ordinary native buffer.
 ///

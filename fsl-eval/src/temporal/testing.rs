@@ -9,7 +9,7 @@ use crate::context::{EvalContext, StorageSettings};
 /// The `storage.*` settings a storage stop in a temporal test names.
 const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Value limits wide enough for every temporal fixture.

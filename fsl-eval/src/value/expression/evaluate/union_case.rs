@@ -211,7 +211,7 @@ fn run(world: &World, body: &CheckedBody, slots: usize) -> Result<Evaluation, In
         },
         StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let evaluator_body = &body;

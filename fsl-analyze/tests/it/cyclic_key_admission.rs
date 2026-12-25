@@ -167,7 +167,7 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
                 if matches!(&**issue, fsl_replay::ExactProbBuildIssue::Expansion(
                     fsl_eval::simulation::ExpansionFailure::Stopped(record)
                 ) if record.cause == StopCause::StorageLimit
-                    && record.setting == Some("storage.pending_bytes"))
+                    && record.setting == Some("storage.session_bytes"))
         ),
         "pending storage admission result: {pending_storage:?}"
     );

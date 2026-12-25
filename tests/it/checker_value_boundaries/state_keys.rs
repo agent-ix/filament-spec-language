@@ -69,7 +69,7 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
             },
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let system = ModelSystem::new(ModelSimulationRequest {input:ModelCheckInput::source(checked.package()),packages:&packages,snapshots:&snapshots,initial:vec![shallow,deep],

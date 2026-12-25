@@ -277,8 +277,8 @@ mod family_incomplete_call_wire_tests {
         assert!(matches!(
             record.outcome(),
             Some(NativeRunOutcome::Incomplete {
-                limit: "search.max_states",
-                value: Some("2"),
+                limit: "max_states",
+                value: Some("1"),
                 setting: Some("search.max_states"),
             })
         ));

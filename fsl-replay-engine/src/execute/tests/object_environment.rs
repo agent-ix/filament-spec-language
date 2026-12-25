@@ -1138,7 +1138,7 @@ fn an_admission_fault_stays_a_fault() {
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let fault = AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(

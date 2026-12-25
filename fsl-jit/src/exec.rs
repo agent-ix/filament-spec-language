@@ -556,7 +556,7 @@ mod exit_tests {
                 },
                 StorageSettings {
                     builder: "storage.builder_bytes",
-                    pending: "storage.pending_bytes",
+                    pending: "storage.session_bytes",
                 },
             );
             let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);

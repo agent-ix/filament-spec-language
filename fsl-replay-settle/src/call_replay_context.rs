@@ -474,7 +474,7 @@ mod tests {
             call.storage,
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let outcome = fsl_replay_spine::spine::call::run_compiled(

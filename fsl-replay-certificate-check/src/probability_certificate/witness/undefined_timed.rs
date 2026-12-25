@@ -663,10 +663,9 @@ fn carried(
     stop: fsl_eval::simulation::ExpansionFailure,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityWitnessError> {
-    let _ = meter;
     match stop {
         fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-            Err(ProbabilityDocumentError::Stopped(Box::new(record)).into())
+            Err(meter.stop_record_error(record).into())
         }
         fsl_eval::simulation::ExpansionFailure::Allocation { .. }
         | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
@@ -1165,7 +1164,7 @@ fn read_predicate(
         )
         .map_err(|stop| match stop {
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-                ProbabilityWitnessError::from(ProbabilityDocumentError::Stopped(Box::new(record)))
+                ProbabilityWitnessError::from(meter.stop_record_error(record))
             }
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
             | fsl_eval::simulation::ExpansionFailure::Fault(_)) => ProbabilityWitnessError::Build(

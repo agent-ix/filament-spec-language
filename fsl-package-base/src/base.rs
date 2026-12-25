@@ -229,7 +229,11 @@ pub enum EmitRefusal {
     SourceUseOwnerPoisoned,
     /// The caller's region conversion places no region, or an empty one,
     /// for one occurrence.
-    #[error("occurrence {role:?}/{ordinal} of node {node:?} has no source region")]
+    #[error(
+        "occurrence {}/{ordinal} of node {} has no source region",
+        role.as_wire(),
+        fsl_foundation::identity_text::node_for_message(node)
+    )]
     UnlocatedOccurrence {
         /// The node.
         node: NodeKey,
@@ -239,7 +243,10 @@ pub enum EmitRefusal {
         ordinal: u64,
     },
     /// `check` recorded an occurrence role FR-322 does not name.
-    #[error("occurrence role {role} of node {node:?} is not an FR-322 occurrence role")]
+    #[error(
+        "occurrence role {role} of node {} is not an FR-322 occurrence role",
+        fsl_foundation::identity_text::node_for_message(node)
+    )]
     UnknownOccurrenceRole {
         /// The node.
         node: NodeKey,

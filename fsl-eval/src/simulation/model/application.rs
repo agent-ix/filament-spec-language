@@ -1484,7 +1484,7 @@ mod tests {
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         )
     }

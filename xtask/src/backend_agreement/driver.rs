@@ -328,7 +328,7 @@ pub(super) fn agreement_context<'a>(
         },
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     )
 }

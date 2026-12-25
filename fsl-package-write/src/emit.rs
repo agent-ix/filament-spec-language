@@ -9130,6 +9130,9 @@ fn emit_package_nodes_with(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::ProducerTemporalClaimTerm,
     ));
+    if let Some(refusal) = denied() {
+        return Err(refusal);
+    }
     let producer_node_ids =
         producer_node_ids_after_timed_rekey(&emitted_node_ids, &timed_substitutions)?;
     let temporal_rows = temporal_binding_rows(
@@ -9454,6 +9457,10 @@ fn emit_package_nodes_with(
     probe.event(EmitProbeEvent::PhaseStarted(
         S4Phase::RetainedEmissionAssembly,
     ));
+    // A cancel here is the emitter's cancellation, as at its other checkpoints.
+    if let Some(refusal) = denied() {
+        return Err(refusal);
+    }
     let selected_rows: fsl_package_base::internal::SelectedEmissionRows = (
         selected_operation_member_rows,
         selected_tuple_declaration_rows,

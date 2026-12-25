@@ -11,6 +11,7 @@ use filament_semantic_value::value_path::ValuePathSubject;
 use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::runtime_value_path_wire::{OccurrenceWire, RuntimeValuePathWire};
+use fsl_foundation::scalar_wire::U64String;
 use fsl_foundation::value_wire::{
     decode_element, encode_element, validate_boolean_element_shape, validate_element_shape,
     ValueWireContext,
@@ -456,7 +457,7 @@ impl ProtocolWitnessWire {
             .validate_shape(w)
             .map_err(|error| shape_or_stop(error, "value_path"))?;
         if let Some(position) = &self.trace_position {
-            canonical_decimal(position).ok_or(CauseCodecError::Shape("trace_position"))?;
+            U64String::parse(position).ok_or(CauseCodecError::Shape("trace_position"))?;
         }
         Ok(())
     }
@@ -502,7 +503,7 @@ impl ProtocolWitnessWire {
         let node_equal = text_equal(&self.deciding_element, node, bounds)?;
         let position_equal = match (&self.trace_position, &record.trace_position) {
             (Some(wire), Some(native)) => {
-                if canonical_decimal(wire).is_none() {
+                if U64String::parse(wire).is_none() {
                     return Err(CauseCodecError::Shape("trace_position"));
                 }
                 text_equal(wire, native.as_str(), bounds)?
@@ -544,7 +545,7 @@ impl ProtocolWitnessWire {
     /// The trace position, `None` for a record that did not validate.
     #[doc(hidden)]
     pub fn trace_position(&self) -> Option<u64> {
-        self.trace_position.as_deref().and_then(canonical_decimal)
+        self.trace_position.as_deref().and_then(U64String::parse)
     }
 }
 
@@ -578,17 +579,6 @@ fn read_protocol_universe(
         filament_exact::Stop::Semantic(_) => CauseCodecError::Shape("universe"),
         stop => CauseCodecError::IdentityComparison(stop),
     })
-}
-
-/// The value of a canonical decimal string: ASCII digits only, with no sign
-/// and no leading zero.
-fn canonical_decimal(text: &str) -> Option<u64> {
-    let digits = text.as_bytes();
-    let leading_zero = digits.len() > 1 && digits.first() == Some(&b'0');
-    if digits.is_empty() || leading_zero || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    text.parse().ok()
 }
 
 impl RecordWire<ElementSlot> {
@@ -633,7 +623,7 @@ impl RecordWire<ElementSlot> {
             .validate(w)
         } else {
             if let Some(position) = record.trace_position.take() {
-                canonical_decimal(&position).ok_or(CauseCodecError::Shape("trace_position"))?;
+                U64String::parse(&position).ok_or(CauseCodecError::Shape("trace_position"))?;
             }
             record.validate_state(w)
         }

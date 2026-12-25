@@ -141,7 +141,7 @@ mod tests {
 
     const SETTINGS: StorageSettings = StorageSettings {
         builder: "storage.builder_bytes",
-        pending: "storage.pending_bytes",
+        pending: "storage.session_bytes",
     };
 
     /// Run `check` under a route context with the shared fixture limits.

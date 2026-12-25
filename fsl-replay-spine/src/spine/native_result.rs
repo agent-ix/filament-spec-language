@@ -885,9 +885,26 @@ fn catalog_category(code: &str) -> Option<&'static str> {
     )
 }
 
+/// The limits of FSpec FR-352's table, which carry both `value` and `setting`:
+/// the setting of a semantic value limit, of the live-occurrence limit and of
+/// the candidate bound.
+#[implements("FSpec-FR-352-AC-30")]
+fn limit_table_setting(limit: &str) -> Option<&'static str> {
+    match limit {
+        "live_occurrences" => Some("evaluation.live_occurrences"),
+        "max_candidates" => Some("expansion.max_candidates"),
+        _ => fsl_foundation::Setting::ALL
+            .iter()
+            .map(|setting| setting.name())
+            .find(|name| name.strip_prefix("value.") == Some(limit)),
+    }
+}
+
 /// An `incomplete` outcome names its limit as the last segment of the setting
 /// that raises it, carries `value` only with that setting, and names no
-/// setting for a stop that has none (a deadline or a cancellation).
+/// setting for a stop that has none (a deadline or a cancellation). A limit of
+/// FSpec FR-352's table carries both members; the window limit, whose temporal
+/// row carries its own, carries neither.
 #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunReadError> {
     let Some(Outcome::Incomplete {
@@ -899,24 +916,34 @@ fn validate_limit_outcome(outcome: Option<&Outcome>) -> Result<(), NativeRunRead
         return Ok(());
     };
     let invalid = |member, reason| Err(NativeRunReadError::invalid(member, reason));
-    if let Some(setting) = setting.as_deref() {
-        if setting.rsplit('.').next() != Some(limit.as_str()) {
-            return invalid(
-                "disposition.outcome.setting",
-                "setting is the one that raises the limit, absent when none does",
-            );
+    let setting_rule = "setting is the one that raises the limit, absent when none does";
+    let value_rule = "value is the bound as a decimal string, present with setting";
+    if temporal::is_window_limit(limit) {
+        if setting.is_some() {
+            return invalid("disposition.outcome.setting", setting_rule);
+        }
+        if value.is_some() {
+            return invalid("disposition.outcome.value", value_rule);
         }
     }
-    let canonical = value.as_ref().is_some_and(|value| {
-        value
-            .parse::<u64>()
-            .is_ok_and(|bound| bound.to_string() == *value)
-    });
-    if (value.is_some() && setting.is_none()) || (value.is_some() && !canonical) {
-        return invalid(
-            "disposition.outcome.value",
-            "value is the bound as a decimal string, present with setting",
-        );
+    if let Some(expected) = limit_table_setting(limit) {
+        if setting.as_deref() != Some(expected) {
+            return invalid("disposition.outcome.setting", setting_rule);
+        }
+        if value.is_none() {
+            return invalid("disposition.outcome.value", value_rule);
+        }
+    }
+    if let Some(setting) = setting.as_deref() {
+        if setting.rsplit('.').next() != Some(limit.as_str()) {
+            return invalid("disposition.outcome.setting", setting_rule);
+        }
+    }
+    let canonical = value
+        .as_ref()
+        .is_some_and(|value| fsl_foundation::scalar_wire::U64String::parse(value).is_some());
+    if value.is_some() && (setting.is_none() || !canonical) {
+        return invalid("disposition.outcome.value", value_rule);
     }
     Ok(())
 }

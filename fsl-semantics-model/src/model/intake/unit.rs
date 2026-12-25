@@ -615,7 +615,7 @@ impl UnitIntakeCause {
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         match self {
             Self::Refused(refusals) => Some(refusals[0].catalog_code()),
-            Self::Limit(_) => Some(CatalogCode::new("stage_limit_exceeded", "search-limit")),
+            Self::Limit(record) => Some(fsl_foundation::stop_record::stage_limit_code(record)),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }

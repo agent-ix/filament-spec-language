@@ -11,7 +11,7 @@ fn storage_failure_settles_resource_exhausted_with_its_cause() {
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     for (stop, cause) in [
