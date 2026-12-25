@@ -33,7 +33,7 @@ step 3's `probe` unit (precondition `ReachesTarget`) and use its chain
    `Input`-arm envelope; `ParentOrder` over violating-parent.
 2. `VersionAdvances` over unchanged-version; `ParentOrder` over
    healthy-parent; `ParentOrder` over violating-parent with the request's
-   evaluation budget at zero.
+   value limits stopping before evaluation.
 3. `VersionAdvances` over changed-version with the request's
    `state_clause` naming `Absent`; with it naming `sameIdentity`.
 4. `ReachesTarget` with `PreCall` over the chain's pre snapshot, `self`

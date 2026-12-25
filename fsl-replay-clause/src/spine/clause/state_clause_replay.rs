@@ -165,10 +165,9 @@ impl StateClauseReplayResult {
 ///
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
-/// The request's value limits and `cancel` bound the run. A stop the evaluator
-/// reaches settles with its record. A value or storage stop outside it is
-/// carried as [`ReplayRefusal::Stopped`] unless a range violation was already
-/// found. A deadline or a cancellation outside it is always
+/// The request's value limits and `cancel` bound the run. A bound reached in
+/// the clause's admission or evaluation settles `inconclusive`, `NoValue`, with
+/// its record. A deadline or a cancellation outside the evaluator is always
 /// [`ReplayRefusal::Stopped`], never a verdict.
 #[implements("FR-122-AC-1", "FR-122-AC-2", "FR-122-AC-7")]
 pub(crate) fn replay_state_clause(
@@ -212,17 +211,12 @@ pub(crate) fn replay_state_clause(
         .and_then(|observed| observed.post.as_ref())
         .map(|post| post.out_of_range.clone())
         .unwrap_or_default();
-    // A stop the check carried is the replay's refusal, never a verdict,
-    // except a bound reached after admission found a range violation: that
-    // violation is still reported, with the stop's record (FR-122).
+    // A bound the check carried settles with its record and no value
+    // (FR-122-AC-2); an interruption is the replay's refusal, never a
+    // verdict.
     let carried = match check.report.disposition.take_stop(&ctx) {
         None => None,
-        Some(Ok(record))
-            if !range_violations.is_empty()
-                && !fsl_foundation::stop_record::is_interruption(&record) =>
-        {
-            Some(*record)
-        }
+        Some(Ok(record)) if !fsl_foundation::stop_record::is_interruption(&record) => Some(*record),
         Some(Ok(record)) => return Err(ReplayRefusal::Stopped(record)),
         Some(Err(refusal)) => {
             return Err(match *refusal {

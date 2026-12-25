@@ -3187,8 +3187,8 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
         None,
         witness_source(),
     );
-    wire.stage_limits
-        .insert("temporal_evidence.evaluation_steps".to_owned(), 0);
+    let admitting_bits = wire.value_limits.integer_bits;
+    wire.value_limits.integer_bits = 0;
     let envelope = envelope.expect("the exhausted envelope reconstructs");
     let derive_exhausted = || {
         derive_state_clause_witness(
@@ -3196,26 +3196,33 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
             &envelope,
             fsl_replay_base::bounds::ReplayLimits::default(),
         )
-        .expect_err("the search bound stops evaluation")
+        .expect_err("the value bound stops the derivation")
     };
     let exhausted = derive_exhausted();
     let repeated_exhausted = derive_exhausted();
     let crate::spine::clause::DerivationRefusal::Replay(ReplayRefusal::Stopped(stop)) =
         &exhausted
     else {
-        panic!("expected bounded search stop, got {exhausted:?}");
+        panic!("expected a bounded stop, got {exhausted:?}");
     };
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
-    assert_eq!(stop.setting.as_deref(), Some("temporal_evidence.evaluation_steps"));
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
+    assert_eq!(stop.setting.as_deref(), Some("value.integer_bits"));
     assert_eq!(stop.bound, Some(0));
     assert_eq!(
-        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
-        Some((filament_exact::Needed::AtLeast(1), fsl_foundation::stop_record::StopUnit::Count))
+        stop.needed
+            .as_ref()
+            .map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::Exact(1),
+            fsl_foundation::stop_record::StopUnit::Bits
+        ))
     );
     assert_eq!(exhausted.to_string(), repeated_exhausted.to_string());
 
-    wire.stage_limits
-        .insert("temporal_evidence.evaluation_steps".to_owned(), 1);
+    wire.value_limits.integer_bits = admitting_bits;
     assert!(
         derive_state_clause_witness(
             wire,
@@ -3223,7 +3230,7 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
             fsl_replay_base::bounds::ReplayLimits::default()
         )
         .is_ok(),
-        "one evaluation step completes this clause"
+        "the request's own value limits complete this clause"
     );
 }
 
