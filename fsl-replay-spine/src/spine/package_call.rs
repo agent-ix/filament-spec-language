@@ -548,7 +548,8 @@ mod tests {
         let emitted = crate::spine::package::<fsl_package::UseEmissionBudget>(
             &checked,
             crate::spine::PackageEmissionLimits::default(),
-            &cancel,
+            // The source-use owner is bound to the check's cancel handle.
+            bounds.cancel(),
         )
         .expect("ConfigVersion package emits")
         .into_value();
