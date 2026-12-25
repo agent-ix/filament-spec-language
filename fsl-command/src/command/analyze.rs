@@ -1296,6 +1296,34 @@ fn request_cancel(cancel: &Cancel) -> Cancel {
     }
 }
 
+/// Read the request file of an `analyze` or `prove` and run `action` over it,
+/// under [`request_cancel`]. A file that was never read holds no open item, so
+/// an interruption already held is then the outcome (FR-620).
+#[implements("FR-276-AC-7", "FR-620-AC-21")]
+fn with_open_request<T>(
+    operation: fsl_replay::Operation,
+    path: &Path,
+    request_bytes: usize,
+    cancel: &Cancel,
+    action: impl FnOnce(&Path, &[u8]) -> Result<T>,
+) -> std::result::Result<T, Box<RunError>> {
+    let mut read = false;
+    let result = super::with_request_limits(
+        operation,
+        path,
+        request_bytes,
+        &request_cancel(cancel),
+        |directory, bytes| {
+            read = true;
+            action(directory, bytes)
+        },
+    );
+    if !read && cancel.cause().is_some() {
+        super::read_request(operation, path, request_bytes, cancel)?;
+    }
+    result
+}
+
 /// The request's inputs and the intake that read them, which still charges
 /// the libraries and domain packages compilation reads.
 #[implements("FR-636-AC-10")]
@@ -1910,11 +1938,11 @@ fn with_analyze_execution_or<R>(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
-            super::with_request_limits(
+            with_open_request(
                 operation,
                 path,
                 limits.request_bytes,
-                &request_cancel(cancel),
+                cancel,
                 |directory, bytes| {
                     let ledger = SettledLedger::default();
                     let run = || -> Result<R> {
@@ -2110,11 +2138,11 @@ pub(super) fn run_prove(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
         |deadline| {
-            super::with_request_limits(
+            with_open_request(
                 operation,
                 path,
                 limits.request_bytes,
-                &request_cancel(cancel),
+                cancel,
                 |directory, bytes| {
                     let ledger = SettledLedger::default();
                     let run = || -> Result<(SettledRun, crate::Sources)> {
