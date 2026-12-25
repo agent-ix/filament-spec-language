@@ -782,8 +782,8 @@ fn a_cyclic_round_preserves_the_first_typed_nonrefutation_outcome() {
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert_eq!(
-        result.to_wire().expect("planner result")["cause"]["kind"],
-        "cancelled"
+        result.to_wire().expect("planner result")["cause"],
+        json!({"type": "cancelled", "source": "requested"})
     );
 }
 
@@ -874,7 +874,10 @@ fn cancellation_in_an_acyclic_singleton_keeps_its_typed_incomplete_result() {
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Incomplete);
     let wire = result.to_wire().expect("planner result");
-    assert_eq!(wire["cause"]["kind"], "cancelled");
+    assert_eq!(
+        wire["cause"],
+        json!({"type": "cancelled", "source": "requested"})
+    );
     assert_eq!(wire["discharge"]["iterations"].as_array().unwrap().len(), 1);
     assert_eq!(wire["discharge"]["iterations"][0]["kind"], "acyclic");
 }
