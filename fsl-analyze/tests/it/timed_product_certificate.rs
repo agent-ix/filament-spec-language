@@ -894,7 +894,10 @@ fn workload_infinite_mean_time_is_certified() {
             &checked,
             Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
                 if rejection.rule == fsl_replay::ProbabilityCertificateRule::Malformed
-                    && rejection.at == fsl_replay::ProbabilityCertificateLocus::Member("values")
+                    && matches!(
+                        rejection.at,
+                        fsl_replay::ProbabilityCertificateLocus::ProductState(_)
+                    )
         ),
         "an extra value row is malformed: {checked:?}"
     );

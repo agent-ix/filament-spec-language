@@ -759,6 +759,78 @@ fn reference_argument_without_a_snapshot_refuses() {
     );
 }
 
+/// FR-651: the items document echoes only the string members of the program
+/// source, so a deeply nested member of it is not copied by recursion.
+#[test]
+#[trace("FR-650-AC-13", "FR-651-AC-6")]
+fn a_deeply_nested_program_source_member_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    let path = directory.path().to_owned();
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let mut program = source("spine-unit.native", "SpineUnit");
+            program["authority"] = json!("DEEP");
+            let depth = 100_000;
+            let request = json!({"format": "native-run/1", "request": {
+                "models": [{"format":"semantic-ir/2.0.0", "source":
+                    source("spine-model.semantic-ir.json", "SpineModel")}],
+                "program": {"source": program},
+                "items": {"observations": observations(), "selections": [parent_order(
+                    "current",
+                    json!({"each": {"population": "ix://example/config-version/nowhere"}}),
+                )]},
+            }})
+            .to_string()
+            .replace(
+                "\"DEEP\"",
+                &format!("{}{}", "[".repeat(depth), "]".repeat(depth)),
+            );
+            let request_path = path.join("request.json");
+            std::fs::write(&request_path, request).unwrap();
+            let mut negotiation = crate::negotiation::Fr290;
+            let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+                &request_path,
+                &mut negotiation,
+            ))
+            .unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(result.exit_code, 20);
+            let bytes = result.value.to_bytes().expect("the result encodes");
+            let document: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(document["source"]["authority"], Value::Null, "{document}");
+            assert_eq!(document["source"]["identity"], "SpineUnit", "{document}");
+        })
+        .expect("the thread starts")
+        .join()
+        .expect("the request is read and released on the small stack");
+}
+
+/// FR-651: an items request is read with repeated member names refused, at
+/// the request level as well as inside an argument.
+#[test]
+#[trace("FR-651-AC-5")]
+fn a_repeated_member_anywhere_in_an_items_request_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format":"semantic-ir/2.0.0", "source":
+            source("spine-model.semantic-ir.json", "SpineModel")}],
+        "program": {"source": source("spine-unit.native", "SpineUnit")},
+        "items": {"observations": observations(), "selections": [
+            parent_order("current", child())]},
+    }})
+    .to_string()
+    .replacen("\"models\":", "\"models\":[],\"models\":", 1);
+    std::fs::write(directory.path().join("request.json"), request).unwrap();
+    let output = run_file(&directory.path().join("request.json"));
+    assert_eq!(output.status.code(), Some(20), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("duplicate object key"),
+        "{output:?}"
+    );
+}
+
 /// The links of the argument's record chain: far past a tree reader's depth.
 const DEEP_LINKS: usize = 500;
 

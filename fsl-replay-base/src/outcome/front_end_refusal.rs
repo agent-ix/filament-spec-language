@@ -537,6 +537,17 @@ impl CompileRefusal {
                 leaf.limit()?.catalog_fields()
             }
             Self::Intake { refusal, .. } => limit_record_fields(&refusal.cause.stop_record()?),
+            // A value limit's record names its own setting; the storage name
+            // is not used.
+            Self::Assembly { refusal } => refusal.errors().find_map(|error| match &error.cause {
+                fsl_semantics::check::AssemblyCause::Stopped(
+                    stop @ filament_exact::Stop::ValueLimit { .. },
+                ) => StopRecord::from_kernel(stop.clone(), "storage.checker_bytes")
+                    .ok()
+                    .as_ref()
+                    .and_then(limit_record_fields),
+                _ => None,
+            }),
             // FR-302: a family that stopped on a caller-budget ceiling
             // reports its retained charge.
             Self::Check { refusals } => {

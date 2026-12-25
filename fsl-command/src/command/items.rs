@@ -47,7 +47,7 @@ struct PreparedValueInvariants {
 
 /// Read a tree of an items request into a typed member through its text, so a
 /// tree nested past the reader's depth is refused, never recursed over.
-fn read_shallow<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+pub(super) fn read_shallow<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
     let text = Deep::text_of(value).map_err(RunCause::Json)?;
     serde_json::from_slice(&text).map_err(RunCause::Json)
 }
@@ -1500,10 +1500,13 @@ fn source_from_request(request: &Value) -> Value {
     else {
         return Value::Null;
     };
+    // Only strings are echoed: any other member may nest to any depth, and
+    // `json!` copies a tree by recursion.
+    let member = |name: &str| source.get(name).and_then(Value::as_str);
     json!({
-        "authority": source.get("authority"),
-        "identity": source.get("identity"),
-        "path": source.get("file"),
+        "authority": member("authority"),
+        "identity": member("identity"),
+        "path": member("file"),
     })
 }
 

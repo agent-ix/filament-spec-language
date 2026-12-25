@@ -2474,13 +2474,11 @@ pub(super) fn prepare_value_invariants(
     }
     let stage = overrides.spine_limits();
     let observation_files: std::collections::BTreeMap<String, String> =
-        serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
+        super::items::read_shallow(input.observations)?;
     let requested: Option<fsl_replay::spine::ObservationLimitsWire> = input
         .observation_limits
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(RunCause::Json)?;
+        .map(super::items::read_shallow)
+        .transpose()?;
     let observation_limits = match overrides.observation_limits() {
         Some(_) if requested.is_some() => {
             return Err(invalid(
