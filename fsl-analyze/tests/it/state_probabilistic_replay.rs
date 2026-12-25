@@ -225,13 +225,17 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
         ));
         let mut limits = ExactProbLimits::default();
         limits.document.storage_bytes = 1;
-        assert!(matches!(
-            replay(&world, &witness, &limits, &Cancel::new()),
-            Err(ProbabilityWitnessError::Stopped(record))
-                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                    && record.setting == Some("exact_prob.storage_bytes")
-                    && record.bound == Some(1)
-        ));
+        let starved = replay(&world, &witness, &limits, &Cancel::new());
+        assert!(
+            matches!(
+                &starved,
+                Err(ProbabilityWitnessError::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        && record.setting == Some("exact_prob.storage_bytes")
+                        && record.bound == Some(1)
+            ),
+            "{starved:?}"
+        );
         let limits = ExactProbLimits {
             max_rational_bits: 1,
             ..ExactProbLimits::default()
