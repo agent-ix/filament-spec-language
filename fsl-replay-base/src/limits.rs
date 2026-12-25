@@ -221,6 +221,9 @@ pub struct EngineLimits {
     pub certificate: CertificateCheckLimits,
     /// `certificate_check.max_rank` (FR-201).
     pub certificate_max_rank: u64,
+    /// `task_product.max_steps` (FR-249): the EN-6 concrete search's
+    /// expansions.
+    pub task_product_max_steps: u64,
     /// `analysis.retained_bytes` (FR-255).
     pub analysis_retained_bytes: u64,
     /// `schedule.max_demand_points` (FR-247).
@@ -257,6 +260,7 @@ impl Default for EngineLimits {
             zone_check: ZoneCheckLimits::default(),
             certificate: CertificateCheckLimits::default(),
             certificate_max_rank: DEFAULT_CERTIFICATE_MAX_RANK,
+            task_product_max_steps: fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
             analysis_retained_bytes: const {
                 Setting::AnalysisRetainedBytes
                     .default_bound()
@@ -366,6 +370,7 @@ impl SettingLimits for EngineLimits {
                 Setting::ZoneCheckMaxCheckWork,
                 self.certificate.max_check_work,
             ),
+            (Setting::TaskProductMaxWork, self.task_product_max_steps),
             (Setting::AnalysisRetainedBytes, self.analysis_retained_bytes),
             (
                 Setting::CertificateCheckMaxCertificateEdges,
@@ -458,6 +463,7 @@ impl SettingLimits for EngineLimits {
             | Setting::ZoneCheckMaxAutomatonStates
             | Setting::ZoneCheckMaxZoneBytes => return self.zone_check.set_bound(setting, bound),
             Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
+            Setting::TaskProductMaxWork => self.task_product_max_steps = bound,
             Setting::AnalysisRetainedBytes => self.analysis_retained_bytes = bound,
             Setting::CertificateCheckMaxCertificateEdges => {
                 self.certificate.max_certificate_edges = bound;
