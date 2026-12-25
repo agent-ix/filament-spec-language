@@ -2356,7 +2356,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
-                CatalogCode::new("stage_limit_exceeded", "node-count-exceeded")
+                CatalogCode::new("stage_limit_exceeded", "edge-count-exceeded")
             );
             assert_eq!(
                 fields,
@@ -2364,7 +2364,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
                     ("setting", "model.ancestor_steps".to_owned()),
                     ("bound", "5".to_owned()),
                     ("actual", "6".to_owned()),
-                    ("kind", "node-count-exceeded".to_owned()),
+                    ("kind", "edge-count-exceeded".to_owned()),
                 ])
             );
         }
@@ -2386,7 +2386,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
-                CatalogCode::new("stage_limit_exceeded", "node-count-exceeded")
+                CatalogCode::new("stage_limit_exceeded", "edge-count-exceeded")
             );
             assert_eq!(
                 fields,
@@ -2394,7 +2394,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
                     ("setting", "model.family_steps".to_owned()),
                     ("bound", "3".to_owned()),
                     ("actual", "4".to_owned()),
-                    ("kind", "node-count-exceeded".to_owned()),
+                    ("kind", "edge-count-exceeded".to_owned()),
                 ])
             );
         }
