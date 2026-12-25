@@ -306,6 +306,7 @@ pub(super) fn model_input_error(
     };
     let route_stop = |stop| super::stop_cause(stop, |stop| exec.route().stop_record(stop));
     let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&original);
+    eprintln!("MBTDIAG {original:?}");
     match original {
         E::Fault(original) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
