@@ -5060,16 +5060,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
         let handoff = directory.path().join("handoff");
-        let package = std::fs::read_dir(&handoff)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .unwrap();
-        let removed = package.file_name().unwrap().to_string_lossy().into_owned();
-        std::fs::remove_file(package).unwrap();
+        // Named, not the first listed: listing order is the file system's.
+        let removed = "checked-package.json";
+        std::fs::remove_file(handoff.join(removed)).unwrap();
         let mut executor = FakeExecutor {
             cancel_in_callback: None,
             calls: 0,
@@ -5090,7 +5083,7 @@ mod tests {
             .items()
             .iter()
             .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
-        assert!(String::from_utf8(result.bytes).unwrap().contains(&removed));
+        assert!(String::from_utf8(result.bytes).unwrap().contains(removed));
     }
 
     struct BothInputRoutes {
