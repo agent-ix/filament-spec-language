@@ -4615,7 +4615,7 @@ fn write_fence_package(
     directory: &Path,
     output: &str,
     admitted: &fsl_model_intake::InventoryPackage,
-    cancel: &Cancel,
+    cancel: &filament_exact::Cancel,
 ) -> Result<()> {
     let documents: Vec<&serde_json::Value> = admitted
         .input
