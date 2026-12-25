@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 
 const STAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
-/// One unit: `Ack` answers every request (`level = 1`) with an
-/// acknowledgement (`level = 2`) within 10 ms, and `Seen` asks for a reading
+/// One unit: `Ack` answers the request at the origin (`level = 1`) with an
+/// acknowledgement (`level = 2`) within 10 ms, one activation as in FSpec
+/// FR-160-AC-9 (a whole `on each` clause stays open to later activations,
+/// FR-501), and `Seen` asks for a reading
 /// of 2 within 5 ms of the origin.
 fn unit() -> String {
     format!(
@@ -22,7 +24,7 @@ fn unit() -> String {
          profile v = \"filament.value.complete/v1\";\n\
          profile w = \"{STAMPED}\";\n\
          record Reading {{ level: Int[0, 9]; }}\n\
-         temporal Ack using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) \
+         temporal Ack using w over (r: Reading) clock \"plant-ms\" on origin \
          {{ holds(r.level = 1) implies eventually[0,10] holds(r.level = 2) }}\n\
          temporal Seen using w over (r: Reading) clock \"plant-ms\" on origin \
          {{ eventually[0,5] holds(r.level = 2) }}\n\
