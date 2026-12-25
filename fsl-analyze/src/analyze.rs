@@ -1654,42 +1654,30 @@ impl RouteRoot {
     }
 }
 
-/// The bounds for projecting terminal records after cancellation was settled.
+/// The context that writes and binds records the run has settled. A settled
+/// record survives a cancellation or deadline that trips while it is written
+/// (FR-276), so writing it is bounded by the run's value limits and storage
+/// ledger, not by the run's cancel handle.
 struct SettledProjection {
     bounds: Bounds,
-    storage: filament_eval::StorageLimits,
+    storage: filament_exact::StorageBudget,
 }
 
 impl SettledProjection {
-    fn after_cancellation<'a>(
-        mut values: impl Iterator<Item = &'a TerminalValue>,
-        exec: &EvalContext<'_>,
-    ) -> Option<Self> {
-        let source = exec.bounds().cancel().cause()?;
-        if !values.any(|value| {
-            matches!(
-                value.incomplete_cause(),
-                Some(IncompleteCause::Stopped { stop })
-                    if stop.cause == fsl_foundation::stop_record::StopCause::from(source)
-            )
-        }) {
-            return None;
-        }
-        // The terminal record carries the interruption. Project those records
-        // with the same value limits and at most the storage still available.
-        let remaining =
-            |owner: &filament_exact::StorageBudget| owner.bound().saturating_sub(owner.live());
-        Some(Self {
+    #[implements("FR-276-AC-4")]
+    fn of(exec: &EvalContext<'_>) -> Self {
+        Self {
             bounds: Bounds::new(*exec.bounds().limits(), Cancel::new()),
-            storage: filament_eval::StorageLimits {
-                builder_bytes: remaining(exec.builder()),
-                pending_bytes: remaining(exec.pending()),
-            },
-        })
+            storage: exec.builder().clone(),
+        }
     }
 
     fn exec(&self) -> EvalContext<'_> {
-        fsl_replay_spine::route::route_ctx(&self.bounds, self.storage)
+        fsl_replay_spine::route::route_ctx_with_owner(
+            &self.bounds,
+            self.storage.clone(),
+            self.bounds.cancel(),
+        )
     }
 }
 
@@ -1869,6 +1857,8 @@ pub(crate) fn apply_certification_policy(
     exec: &EvalContext<'_>,
 ) -> Result<Vec<AnalyzeRecord>, AnalyzeRefusal> {
     if certification == CertificationPolicy::RequireCertified {
+        let projection = SettledProjection::of(exec);
+        let exec = &projection.exec();
         for index in 0..records.len() {
             let original = records.swap_remove(index);
             let result = original.require_certified(exec);
@@ -2148,9 +2138,7 @@ impl DocumentGraphs {
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(AnalyzeRefusal::Package(refusal))
             }
-            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                Err(stop.into_refusal())
-            }
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(stop.into_refusal()),
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
                 None => Err(AnalyzeRefusal::Emission(GraphUnavailable::of_not_admitted(
@@ -2360,7 +2348,8 @@ fn stopped_retention_document(
     operation: Operation,
     failure: &filament_exact::Stop,
 ) -> OutcomeDocument {
-    if let Some(requested) = fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
+    if let Some(requested) =
+        fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
     {
         return OutcomeDocument::native_allocation(operation, requested, None);
     }
@@ -3408,11 +3397,7 @@ impl AnalyzeOutcome {
             details.entry(detail.request_index).or_insert(detail);
         }
         let exec = self.route_root.exec();
-        let projection = SettledProjection::after_cancellation(
-            self.records.iter().map(|record| record.value()),
-            &exec,
-        );
-        let projection_exec = projection.as_ref().map(SettledProjection::exec);
+        let projection = SettledProjection::of(&exec);
         analyze_document_routed_with_precomputed(
             RoutedRecordViews {
                 records: &mut self.records,
@@ -3424,7 +3409,7 @@ impl AnalyzeOutcome {
             &self.shared_recording_outputs,
             &self.item_diagnostics,
             |index| details.get(&index).copied(),
-            projection_exec.as_ref().unwrap_or(&exec),
+            &projection.exec(),
             &mut output_admission,
         )
         .map(|document| {
@@ -6406,14 +6391,8 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
     package: Option<&CheckedPackage>,
     exec: &EvalContext<'_>,
 ) -> RetainedRecordSplitWithPrecomputed {
-    let projection = SettledProjection::after_cancellation(
-        records
-            .iter()
-            .filter_map(|record| record.terminal().map(|terminal| terminal.value())),
-        exec,
-    );
-    let projection_exec = projection.as_ref().map(SettledProjection::exec);
-    let exec = projection_exec.as_ref().unwrap_or(exec);
+    let projection = SettledProjection::of(exec);
+    let exec = &projection.exec();
     let mut terminals = Vec::with_capacity(records.len());
     let mut counterexamples = Vec::new();
     let mut recording_settlements = Vec::new();

@@ -1267,7 +1267,7 @@ fn with_package_settlement<R>(
         gates,
         negotiated,
         unrouted_items,
-        settled,
+        mut settled,
         echoes,
         simulations,
     } = negotiate_items(
@@ -1574,7 +1574,10 @@ fn with_package_settlement<R>(
                         .into());
                     }
                     Err(super::super::simulation_item::SimulationFault::AdmissionStopped(error)) => {
-                        return Err((*error).into());
+                        let Some(cause) = error.interruption() else {
+                            return Err((*error).into());
+                        };
+                        settled.insert(item.index, super::interrupted_simulation(item.index, cause));
                     }
                     Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                         return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());

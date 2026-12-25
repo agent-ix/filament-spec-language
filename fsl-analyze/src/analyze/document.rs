@@ -5328,6 +5328,18 @@ impl OpenItem {
     }
 }
 
+/// A simulation item `cause` stopped before it produced a document: it settles
+/// `incomplete` beside the items already settled, which keep their records
+/// (FR-276).
+#[implements("FR-276-AC-4")]
+fn interrupted_simulation(index: RequestIndex, cause: filament_exact::CancelCause) -> SettledItem {
+    SettledItem {
+        claim_name: None,
+        scoped: false,
+        record: TerminalRecord::open_item_stopped(index, super::interrupted_record(cause)),
+    }
+}
+
 /// The FR-621 run of a decoded request that `cause` interrupted before any of
 /// its items settled: each item `incomplete` with that cause, no engine run
 /// (FR-620, FR-276).
@@ -6014,7 +6026,7 @@ fn with_settlement<'a, R>(
         gates,
         negotiated,
         unrouted_items,
-        settled,
+        mut settled,
         echoes,
         simulations,
     } = negotiate_items(
@@ -6467,7 +6479,10 @@ fn with_settlement<'a, R>(
                             ));
                         }
                         Err(super::simulation_item::SimulationFault::AdmissionStopped(error)) => {
-                            return Err(*error);
+                            let Some(cause) = error.interruption() else {
+                                return Err(*error);
+                            };
+                            settled.insert(item.index, interrupted_simulation(item.index, cause));
                         }
                         Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                             return Err(AnalyzeDocumentError::ReferenceOutput(cause));
@@ -7305,7 +7320,12 @@ fn write_run(
     original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&EvalContext<'_>>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
+    let live = exec.ok_or(AnalyzeDocumentError::Fault)?;
+    // Everything written here is already settled, so a tripped run handle
+    // does not stop it. Only the recording-row preparation below still reads
+    // the live handle.
+    let projection = super::SettledProjection::of(live);
+    let exec = &projection.exec();
     let mut output_admission = outcome.output_admission;
     let mut records: Vec<TerminalRecord> = outcome.records;
     let mut details: BTreeMap<_, _> = outcome
@@ -7406,7 +7426,7 @@ fn write_run(
             Some(original) => {
                 fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_work(
                     original,
-                    exec.bounds().cancel(),
+                    live.bounds().cancel(),
                     at,
                 )
             }
@@ -7439,12 +7459,6 @@ fn write_run(
         })
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
-    let projection = super::SettledProjection::after_cancellation(
-        records.iter().map(|record| record.value()),
-        exec,
-    );
-    let projection_exec = projection.as_ref().map(super::SettledProjection::exec);
-    let exec = projection_exec.as_ref().unwrap_or(exec);
     let base = super::analyze_document_routed_with_precomputed(
         super::RoutedRecordViews {
             records: &mut records,

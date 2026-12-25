@@ -921,6 +921,16 @@ fn run_service_with_checkpoint(
     limits: &AnalyzeLimits,
     stop_at_second: Option<CancelCause>,
 ) -> Vec<fsl_replay::TerminalRecord> {
+    settle_service_with_checkpoint(world, items, Vec::new(), limits, stop_at_second).records
+}
+
+fn settle_service_with_checkpoint(
+    world: &crate::prob_world::World,
+    items: Vec<NegotiatedItem>,
+    simulations: Vec<fsl_analyze::analyze::SimulationItem>,
+    limits: &AnalyzeLimits,
+    stop_at_second: Option<CancelCause>,
+) -> fsl_analyze::analyze::document::SettledRun {
     use fsl_analyze::analyze::document::{
         settle_run_with_checkpoint, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
@@ -949,6 +959,11 @@ fn run_service_with_checkpoint(
                 unrouted: false,
             }))
         })
+        .chain(
+            simulations
+                .into_iter()
+                .map(|item| ResolvedItem::Simulation(Box::new(item))),
+        )
         .collect();
     let fixture = FixtureContext::new();
     let cancel = fixture.bounds().cancel();
@@ -978,7 +993,61 @@ fn run_service_with_checkpoint(
         },
     )
     .expect("the service analysis settles")
-    .records
+}
+
+/// FR-276-AC-4: a handle cancelled while the second claim is due keeps the
+/// first claim's settled rejection and its witnesses, settles the open items
+/// `incomplete`, and writes a document holding all three, the simulation
+/// after them included.
+#[trace("TC-757", "FR-276-AC-4")]
+#[test]
+fn an_interrupt_before_a_simulation_keeps_the_settled_claim() {
+    use crate::prob_world::{self, World};
+    use fsl_analyze::analyze::{SimulationItem, SimulationMode, SimulationSelection};
+    use fsl_replay::statistical::Decision;
+
+    let claim = "probabilistic Two using ev on M over (s: M::Server) under Steady on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
+         until holds(s.phase = 2) within 10) <= 2 }\n";
+    let world = World::new(&prob_world::service(claim));
+    let simulation = SimulationItem {
+        index: index(2),
+        settings: SimulationSelection {
+            mode: SimulationMode::Sample,
+            seed: Some(7),
+            samples: None,
+            max_steps: std::num::NonZeroU64::new(4),
+            max_states: None,
+            max_state_key_bytes: None,
+        },
+        subject: None,
+    };
+
+    let run = settle_service_with_checkpoint(
+        &world,
+        routed_service_items(&world, 2),
+        vec![simulation],
+        &unmetered_limits(),
+        Some(CancelCause::Requested),
+    );
+
+    assert!(matches!(
+        run.records[0].value(),
+        TerminalValue::Measured(verdict) if verdict.decision == Decision::Rejected
+    ));
+    assert!(matches!(
+        run.records[1].value(),
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
+    assert_eq!(
+        run.items
+            .iter()
+            .map(|item| item["request_index"].as_u64())
+            .collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
 }
 
 /// The `analyze` half of FR-280-AC-5 (TC-761 step 4); FR-280-AC-2 stays
