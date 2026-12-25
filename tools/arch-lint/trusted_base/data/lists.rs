@@ -63,11 +63,8 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_certificate_check::execute::recompile::request_limits",
     "fsl_replay_base::identity::DefinitionSourceRef::from_wire",
     "fsl_replay_base::identity::is_effective_form",
-    "fsl_replay_base::limits::AccountingLimits::setting_of",
-    "fsl_replay_base::limits::AccountingLimits::setting_name",
     "fsl_replay_base::limits::CallerLimits::from_operands",
     "fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES",
-    "fsl_replay_base::model_check::limits::meter_bound",
     "fsl_replay_base::shared_wire::locus::WireLocus::of",
     "fsl_replay_base::limits::model_check_limits::ExactProbLimits::default",
     "fsl_replay_base::request::ByteProvision::admit",
@@ -287,6 +284,8 @@ pub(super) const B12: &[&str] = &[
 ];
 
 pub(super) const B13: &[&str] = &[
+    "fsl_eval::automaton::policy::PolicyStateError::from",
+    "fsl_eval::value::collections::Spec::new",
     "fsl_eval::automaton::policy::StepPolicy::new",
     "fsl_eval::automaton::policy::StepPolicy::compare_states",
     "fsl_eval::automaton::policy::StepPolicy::copy_states",
@@ -296,12 +295,10 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy_native::copy_policy_integer",
     "fsl_eval::automaton::policy_native::copy_policy_stamps",
     "fsl_eval::automaton::policy_native::copy_policy_trace",
-    "fsl_eval::automaton::policy_native::fund_plan_matrix",
     "fsl_eval::automaton::policy_native::grow_policy_storage",
     "fsl_eval::automaton::policy_native::plan_clock_bound",
     "fsl_eval::automaton::policy_native::plan_clock_scale",
     "fsl_eval::automaton::policy_native::plan_clock_ratio",
-    "fsl_eval::automaton::policy_native::policy_number",
     "fsl_eval::automaton::policy_native::policy_plan_quiescence",
     "fsl_eval::automaton::policy_native::policy_states_equal",
     "fsl_eval::automaton::policy_native::policy_tick_duration",
@@ -801,7 +798,6 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::product_action::Schedule::read_canonical_with_budget", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_transition", "C-1"),
     ("fsl_replay_base::product_action::Schedule::read_pending_with_budget", "C-1"),
-    ("fsl_replay_base::limits::AccountingLimits::default", "C-4"),
     ("fsl_replay_base::shared_wire::write_safe_count", "C-1"),
     ("fsl_replay_base::shared_wire::read_safe_count", "C-1"),
     ("fsl_replay_base::shared_wire::transition::TransitionIdentity::borrowed", "C-2"),
@@ -910,8 +906,8 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::hybrid_replay::certificate::wire::read_certificate", "C-1"),
     ("fsl_replay_base::hybrid_replay::trace::ExactInterval::new", "C-2"),
     ("fsl_replay_base::hybrid_replay::trace::ExactInterval::point", "C-2"),
-    ("fsl_replay_certificate_check::hybrid_replay::HybridCheckBounds::new", "C-4"),
-    ("fsl_replay_certificate_check::hybrid_replay::HybridReplayBounds::new", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::HybridCheckBounds::new", "C-4"),
+    ("fsl_replay_certificate_check::hybrid_replay::check::HybridReplayBounds::new", "C-4"),
     ("fsl_replay_base::model_check::identity::node_occurrence", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::name", "C-3"),
     ("fsl_replay_base::refinement::read::vocabulary::RefinementRead::member_view", "C-3"),
@@ -937,4 +933,20 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::refinement::vocabulary::AbstractInitial::from", "C-2"),
     ("fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope::with_zone_certificate", "C-2"),
     ("fsl_replay_certificate_check::certificate::zone_certificate::retention::ZoneCertificateScope::retain_zone_certificate", "C-1"),
+];
+/// B-17 types: the route's execution context and its storage setting names.
+pub(super) const B17_TYPE_ITEMS: &[&str] = &[
+    "fsl_eval::context::EvalContext",
+    "fsl_eval::context::StorageSettings",
+];
+/// B-17 functions: route-context reads and stop plumbing.
+pub(super) const B17: &[&str] = &[
+    "fsl_eval::context::EvalContext::bounds",
+    "fsl_eval::context::EvalContext::poll",
+    "fsl_eval::context::EvalContext::route_root",
+    "fsl_eval::value::stop::admit_occurrences",
+    "fsl_eval::value::stop::from_stop",
+    "fsl_eval::value::stop::into_stop",
+    "fsl_eval::value::stop::refused",
+    "fsl_eval::value::stop::undefined",
 ];

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FCD parsing and validation stay at the model-intake adapter boundary.
 
+use crate::bounded::{package_input, parse_document, parse_document_with_causes, read_records};
+use crate::kernel::{normalize_with_steps, read_domain_package};
 use filament_exact::Integer;
 use fsl_foundation::Code;
-use fsl_model_intake::{package_input, parse_document, parse_document_with_causes, IntakeLimits};
+use fsl_model_intake::IntakeLimits;
 use fsl_semantics::model::domain_package::{DomainPackageRecord, ScalarValueDomain};
-use fsl_semantics::model::intake::read_records;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -267,8 +268,8 @@ fn model_intake_boundary_does_not_resolve_forbidden_namespace_supertypes() {
 
 fn read_package_records(document: &Value) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::{admit, read_domain_package};
-    use fsl_semantics::model::normalize::{normalize_with_steps, NormalizeOutcome};
+    use fsl_semantics::model::intake::admit;
+    use fsl_semantics::model::normalize::NormalizeOutcome;
     let bytes = document.to_string();
     let input = package_input([bytes.as_bytes()]).map_err(|r| vec![r])?;
     let (selection, admitted) =
@@ -810,8 +811,7 @@ fn model_intake_boundary_refuses_double_optional_parameters_through_package_inpu
     let (selection, admitted) =
         fsl_semantics::model::intake::admit("acme/orders", &input, IntakeLimits::default())
             .expect("valid operation admission");
-    let package = fsl_semantics::model::intake::read_domain_package(selection, &admitted)
-        .expect("operation origin is retained");
+    let package = read_domain_package(selection, &admitted).expect("operation origin is retained");
     assert_eq!(
         package
             .originals

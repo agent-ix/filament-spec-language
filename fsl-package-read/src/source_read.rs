@@ -332,8 +332,17 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
             })?;
         // Identity rows already carry source tuples. Complete the selection
-        // with model tuples and source units. Source enum rows use the same
-        // identity-file join as the bytes route.
+        // with model tuples, source units and source collection types, which
+        // IR's whole-witness validation requires. Source enum rows use the
+        // same identity-file join as the bytes route.
+        let join_failure = |error: filament_contract_model::ExactTypeProjectionBoundedError| match error {
+            filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) => {
+                WitnessSupplyFailure::Fault
+            }
+            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
+                WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop))
+            }
+        };
         let identities = identities
             .with_admitted_type_rows_bounded(
                 admitted,
@@ -342,12 +351,28 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 bounds,
                 storage,
             )
-            .map_err(|error| match error {
-                filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) =>
-                    WitnessSupplyFailure::Fault,
-                filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
-                    WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop)),
-            })?;
+            .map_err(join_failure)?;
+        let collections = self
+            .emission
+            .selected_source_collection_rows()
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                fsl_package_base::selected_source_collection_row_to_ir(
+                    row,
+                    bounds,
+                    storage,
+                    filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
+                        form: "selected_source_collection_row",
+                    },
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(WitnessSupplyFailure::Rows)?;
+        let identities = identities
+            .with_source_collection_rows_bounded(admitted, collections, bounds, storage)
+            .map_err(join_failure)?;
         Ok(EvaluationWitnesses {
             identities: Some(identities),
         })
@@ -357,6 +382,7 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 /// Admit `emission`, the bytes `package` was emitted to (with the clock
 /// selections of its temporal clauses, FR-050), and its dependency closure
 /// through the I2 reader, and retain the successful read for evaluator use.
+/// The closure is read under `cancel` and one `i2.read_storage_bytes` owner.
 ///
 /// Refuses [`ImportViewRefusal::Emission`] for an emission that omits a node.
 #[doc(hidden)]
@@ -369,10 +395,11 @@ pub fn read_evaluation_emission<'package>(
     limits: V2ReadLimits,
     mut emissions: BTreeMap<LibraryName, Arc<Emission>>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
+    cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
-    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = limits.read_resources(cancel);
     let mut reader = ClosureReader {
         held,
         domain_packages,
@@ -771,10 +798,11 @@ pub fn supply_closure(
     limits: V2ReadLimits,
     emissions: &BTreeMap<LibraryName, Arc<Emission>>,
     evidence: &mut CheckedPackageEvidence,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
-    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = limits.read_resources(cancel);
     ClosureReader {
         held,
         domain_packages,

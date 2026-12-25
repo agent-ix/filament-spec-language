@@ -332,6 +332,23 @@ fn native_package_input_catalog(
 }
 
 impl ReplayRefusal {
+    /// The refusal of a subject that is not simulated. A cancel, deadline or
+    /// limit reached during the subject's admission is the stop it arose as,
+    /// never a claim about the trace.
+    #[implements("FR-255-AC-1", "FR-1051-AC-43")]
+    pub fn not_simulated(refusal: fsl_eval::simulation::NotSimulated) -> Self {
+        use fsl_eval::simulation::{ExpansionFailure, NotSimulated};
+        match refusal {
+            NotSimulated::Stopped(stop)
+            | NotSimulated::KernelFailure(ExpansionFailure::Stopped(stop)) => {
+                Self::Stopped(Box::new(stop))
+            }
+            other => Self::ModelTrace(Box::new(
+                crate::trace_refusal::ModelTraceRefusal::NotSimulated(Box::new(other)),
+            )),
+        }
+    }
+
     /// Return the original output-owner refusal, including one retained by a
     /// protocol witness cause codec.
     #[implements("FR-286-AC-21")]

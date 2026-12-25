@@ -771,6 +771,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             limits.subject.emit,
             limits.read,
             &selections,
+            cancel,
         )
     });
     let read = match read {
@@ -781,7 +782,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             )));
         }
         Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-            return Err(StageFailure::Stopped(stop));
+            return Err(stop.into_stage());
         }
         Err(crate::provider::NotAdmitted::Other(refusal)) => {
             own_refusal = refusal;
@@ -798,7 +799,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+        .map_err(binding_stage)?;
     // Continuation users share the original prepared owners and route bounds.
     let source_input = analysis.model.clone();
     let input = &analysis.model;
@@ -817,7 +818,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     } else {
         fsl_eval::simulation::model::ModelSystem::new(simulation, &mut exec).map(|_| ())
     };
-    admission.map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    admission.map_err(binding_stage)?;
     check_provision(package, provision)
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Provision(failure)))?;
     let shared = read
@@ -868,6 +869,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             limits.subject.emit,
             limits.read,
             &[],
+            cancel,
         );
         let graph = match read {
             Ok(read) => read_graph(read.emission().package().bytes())?,
@@ -877,7 +879,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 )));
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                return Err(StageFailure::Stopped(stop));
+                return Err(stop.into_stage());
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => {
@@ -1085,6 +1087,29 @@ pub(crate) struct AnalyzeExecution<'a> {
         Result<fsl_package::AdmittedPackageRead<'a>, crate::provider::NotAdmitted>,
         Option<fsl_package_base::EmissionGraph>,
     )>,
+}
+
+/// The request's failure for a subject admission that did not complete: a stop
+/// of the request's bounds or cancel is that stop, never a refusal of the
+/// binding.
+#[implements("FR-276-AC-7", "FR-286-AC-5")]
+fn binding_stage(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+) -> fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal> {
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match failure {
+        AdmissionFailure::Stopped(stop) => StageFailure::Stopped(stop),
+        AdmissionFailure::Recorded(record) => {
+            match fsl_foundation::stop_record::interruption(&record) {
+                Some(cause) => StageFailure::Cancelled(cause),
+                None => StageFailure::Refused(super::AnalyzeRefusal::Binding(
+                    AdmissionFailure::Recorded(record),
+                )),
+            }
+        }
+        failure => StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)),
+    }
 }
 
 #[implements("FR-281-AC-20")]

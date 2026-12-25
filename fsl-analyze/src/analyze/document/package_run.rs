@@ -689,31 +689,33 @@ impl<'v> AdmittedProtocolMonitor<'v> {
 /// `selections`, the bytes a provider's package request carries: a protocol
 /// monitor stream's package run reads only these (FR-644 "Protocol
 /// obligations"). `None` when the emission or its read-back is refused.
+///
+/// # Errors
+///
+/// What stopped the emission or the read-back under `cancel` or the limits:
+/// a stop is no refusal, and no other settlement stands in for it.
 #[implements("FR-644-AC-35")]
 pub fn admitted_analysis_read<'p>(
     package: &'p fsl_package::CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &AnalyzeLimits,
-) -> Option<fsl_package::AdmittedPackageRead<'p>> {
-    let identity =
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
-    let fsl_package_base::AnalysisEmission::Complete(emission) =
-        crate::provider::emit_selected_for_analysis(package, selections, limits.subject.emit)
-    else {
-        return None;
-    };
-    let emission = std::sync::Arc::new(emission);
-    fsl_package::read_evaluation_emission(
+    cancel: &Cancel,
+) -> Result<Option<fsl_package::AdmittedPackageRead<'p>>, super::super::AnalyzeRefusal> {
+    match crate::provider::read_package_with_temporal_selections(
         package,
-        &emission,
-        identity,
         packages,
-        limits.read,
         limits.subject.emit,
-        fsl_package::SourceWitnessSupplier::new(&emission),
-    )
-    .ok()
+        limits.read,
+        selections,
+        cancel,
+    ) {
+        Ok(read) => Ok(Some(read)),
+        Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(stop.into_refusal()),
+        Err(crate::provider::NotAdmitted::Refused(_) | crate::provider::NotAdmitted::Other(_)) => {
+            Ok(None)
+        }
+    }
 }
 
 /// Visit the package run a protocol monitor stream runs over (FR-644
@@ -1346,9 +1348,7 @@ fn with_package_settlement<R>(
             super::super::request::simulation(model, &binding, &limits),
             &mut exec,
         )
-        .map_err(|failure| {
-            AnalyzeDocumentError::from(super::super::AnalyzeRefusal::Binding(failure))
-        })?;
+        .map_err(|failure| super::binding_failure(&exec, failure))?;
     }
     let selection = super::admitted::selection_facts(&negotiated, &echoes, |claim| {
         !binding.initial.is_empty() && is_invariant(claim)
@@ -5310,7 +5310,7 @@ impl<'r> super::composition_item::CompositionFront for PackageCompositions<'_, '
         )
         .map_err(|error| match error {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                super::composition_item::Unavailable::Stopped(stop)
+                super::composition_item::Unavailable::Stopped(stop.into())
             }
             fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
                 super::composition_item::Unavailable::Emission(

@@ -2,17 +2,17 @@
 //! FR-304-AC-6 (TC-801): Rust spellings in abstraction bindings use Rust
 //! 2021 identifier, path, field and receiver syntax.
 
+use crate::bounded::{link_dispatch, package_input_from_sources};
+use crate::kernel::{admit_unit, assemble, bounds, storage};
 use crate::reward_evaluator;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{Code, SourceIdentity};
-use fsl_model_intake::package_input_from_sources;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     AbstractionRefusal, AuthoredBinding, CheckCause, ObjectBinding, PackageDeclarations, RustPath,
     SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 
 const SHOP: &str = include_str!("../fixtures/abstraction-rust-shop.native");
@@ -45,7 +45,7 @@ fn declarations(unit_text: &str) -> PackageDeclarations {
         ModelNormalizationLimits::default(),
     )
     .expect("the selected model is admitted");
-    PackageDeclarations::assemble(
+    assemble(
         parsed.source().reference().clone(),
         "abstraction-rust-syntax-tests".to_owned(),
         built,
@@ -57,9 +57,7 @@ fn declarations(unit_text: &str) -> PackageDeclarations {
 
 fn checked_graph(unit_text: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
     let mut declarations = declarations(unit_text);
-    declarations
-        .link_dispatch(ModelNormalizationLimits::default())
-        .expect("dispatch links");
+    link_dispatch(&mut declarations, ModelNormalizationLimits::default()).expect("dispatch links");
     declarations.check(
         CheckMode::Linked,
         CheckingLimits::default(),
@@ -152,7 +150,7 @@ fn public_abstraction_check_refuses_synthetic_bad_spellings_without_a_fake_span(
         },
     };
     let refusals = graph
-        .check_abstraction(&[binding])
+        .check_abstraction(&[binding], &bounds(), &storage())
         .expect_err("publicly supplied malformed spelling is refused");
     let [AbstractionRefusal::InvalidRustSpelling {
         segment,

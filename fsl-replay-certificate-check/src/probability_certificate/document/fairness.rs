@@ -289,12 +289,16 @@ impl Admission<'_, '_> {
         self.encoded(record)
     }
     fn declaration(&mut self, text: &str) -> Result<NodeKey, ProbabilityDocumentError> {
-        let admission = ProbabilityKeyAdmission::new(
+        let mut admission = ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
             self.limits.storage_bytes,
             self.cancel,
         );
+        // The caller keeps the key, which holds the text's bytes.
+        admission
+            .reserve(text.len())
+            .map_err(|_| admission.denied())?;
         let (bounds, storage) = admission.bounds();
         fsl_foundation::node_wire::node_key_from_text(text, bounds, storage).map_err(|stop| {
             match stop {

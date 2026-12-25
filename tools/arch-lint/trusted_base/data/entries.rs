@@ -99,10 +99,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared(
         "S-12",
-        "fsl_replay_base::product_action::ProductAction::free_delays",
-    ),
-    shared(
-        "S-12",
         "fsl_replay_base::product_action::ProductAction::parse",
     ),
     shared(

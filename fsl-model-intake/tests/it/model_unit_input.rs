@@ -3,17 +3,17 @@
 //! a domain package document, and intake admits it as it admits the compiled
 //! document.
 
+use crate::bounded::{
+    compile_model_unit, compile_model_unit_with_causes, link_dispatch, package_input,
+    package_input_from_sources, read_records,
+};
+use crate::kernel::{self, admit_unit, assemble, built, read_domain_package};
 use crate::{neutral_package_input, reward_evaluator, TEST_PACKAGE_NAME};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_model_intake::{
-    compile_model_unit, compile_model_unit_with_causes, package_input, package_input_from_sources,
-};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
-use fsl_semantics::model::intake::{
-    admit, admit_unit, read_domain_package, read_records, ModelPackageInput,
-};
+use fsl_semantics::model::intake::{admit, ModelPackageInput};
 use ix_trace_rs::trace;
 
 /// FR-710-AC-1's model unit.
@@ -187,7 +187,7 @@ fn selected_unit_declarations(
         ModelNormalizationLimits::default(),
     )
     .map_err(|refusal| format!("{refusal:?}"))?;
-    PackageDeclarations::assemble(
+    assemble(
         parsed.source().reference().clone(),
         TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -218,9 +218,7 @@ fn a_supplied_model_unit_is_admitted_as_its_compiled_document() {
     assert_eq!(checked_source, checked_document);
     let mut declarations = selected_unit_declarations("example/shop", &source_packages)
         .expect("the model unit is admitted");
-    declarations
-        .link_dispatch(ModelNormalizationLimits::default())
-        .expect("dispatch links");
+    link_dispatch(&mut declarations, ModelNormalizationLimits::default()).expect("dispatch links");
     declarations
         .check(
             CheckMode::Linked,
@@ -390,9 +388,7 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
         .expect("source-labelled model compiles");
     let mut declarations = selected_unit_declarations("example/shop", &source_packages)
         .expect("the source-supplied AC-1 model with its invariant is admitted");
-    declarations
-        .link_dispatch(ModelNormalizationLimits::default())
-        .expect("dispatch links");
+    link_dispatch(&mut declarations, ModelNormalizationLimits::default()).expect("dispatch links");
     declarations
         .check(
             CheckMode::Linked,
@@ -1269,9 +1265,7 @@ population orders: Order;
     let _checked_document = checked_domain_package("example/shop", &packages);
     let mut declarations = selected_unit_declarations("example/shop", &packages)
         .expect("the named type's compiled document passes strict intake");
-    declarations
-        .link_dispatch(ModelNormalizationLimits::default())
-        .expect("dispatch links");
+    link_dispatch(&mut declarations, ModelNormalizationLimits::default()).expect("dispatch links");
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -1361,9 +1355,7 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
         let packages = package_input([compiled.bytes()]).unwrap();
         checked_domain_package("example/shop", &packages);
         let mut declarations = selected_unit_declarations("example/shop", &packages).unwrap();
-        declarations
-            .link_dispatch(ModelNormalizationLimits::default())
-            .unwrap();
+        link_dispatch(&mut declarations, ModelNormalizationLimits::default()).unwrap();
         let graph = declarations
             .check(
                 CheckMode::Linked,
@@ -1392,7 +1384,11 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
         );
         for (value, expected) in [(-3_i64, false), (-2, true), (3, true), (4, false)] {
             assert_eq!(
-                value_type.admits(&Value::Integer(Integer::from(value))),
+                built(value_type.admits(
+                    &Value::Integer(Integer::from(value)),
+                    &kernel::bounds(),
+                    &kernel::storage(),
+                )),
                 expected,
                 "admission of {value} under {field_type}"
             );

@@ -468,7 +468,7 @@ fn emit_heap(family: Family, count: usize) -> EmitHeap {
                 emission = Some(
                     crate::emit(
                         &package,
-                        &crate::EmitRequest::new(crate::EmitLimits::new(1 << 32)),
+                        &crate::EmitRequest::new(large_ceiling()),
                     )
                     .unwrap_or_else(|failure| {
                         panic!("{family:?}: emission failed with code {:?}", failure.code())

@@ -3,15 +3,13 @@
 //! operation `redefines` (FR-710 grammar) reach the checked model, where
 //! FR-081 and FR-082 decide them.
 
+use crate::bounded::{compile_model_unit_with_causes, link_dispatch, read_records};
+use crate::kernel::{admit_unit, assemble};
 use crate::{neutral_package_input, reward_evaluator, TEST_PACKAGE_NAME};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_model_intake::compile_model_unit_with_causes;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use fsl_semantics::model::intake::{
-    admit, admit_unit, read_records, ModelPackageInput, UnitIntakeCause,
-};
+use fsl_semantics::model::intake::{admit, ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::normalize::ModelRefusalCause;
 use ix_trace_rs::trace;
 
@@ -104,7 +102,7 @@ fn check_causes(packages: &ModelPackageInput) -> Vec<&'static str> {
             return vec![refusal.cause.cause().expect("a catalogued intake refusal")];
         }
     };
-    let mut declarations = match PackageDeclarations::assemble(
+    let mut declarations = match assemble(
         parsed.source().reference().clone(),
         TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -121,7 +119,7 @@ fn check_causes(packages: &ModelPackageInput) -> Vec<&'static str> {
                 .collect();
         }
     };
-    let pending = match declarations.link_dispatch(ModelNormalizationLimits::default()) {
+    let pending = match link_dispatch(&mut declarations, ModelNormalizationLimits::default()) {
         Ok(pending) => pending,
         Err(refusals) => {
             eprintln!("S3 dispatch refusals: {refusals:#?}");

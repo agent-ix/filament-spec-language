@@ -644,10 +644,11 @@ pub(super) fn run_bytes(
                         )
                 );
                 if is_stop {
-                    match report
-                        .disposition
-                        .into_stop(&route_ctx)
-                        .expect("the disposition was just checked as a stop")
+                    match fsl_replay_clause::spine::clause::CarriedStop::into_stop(
+                        report.disposition,
+                        &route_ctx,
+                    )
+                    .expect("the disposition was just checked as a stop")
                     {
                         Ok(record) => super::stopped(record),
                         Err(refusal) => RunCause::SpineRun(refusal),
@@ -745,11 +746,19 @@ pub(super) fn run_bytes(
                     )))
                 }
                 (fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result), None) => {
-                    use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
+                    use fsl_replay::spine::ValueInvariantsBatchFailure::{Funding, Read};
                     let result = result.map_err(|failure| *failure);
-                    // The table read is item work. A refusal of the program's
-                    // strict read-back still stops the request before execution.
-                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(stop))) = &result {
+                    // FR-940 "A refused read of the compiled package": the
+                    // refusal is the run's outcome and no item runs.
+                    if let Err(Read(refusal)) = &result {
+                        return Err(super::settle::read_refusal_cause(refusal));
+                    }
+                    // The table read is item work, so its denied charge is the
+                    // item's result. A cancelled request stops as a whole.
+                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(
+                        stop @ filament_exact::Stop::Cancelled { .. },
+                    ))) = &result
+                    {
                         return Err(super::ctx_stop(&route_ctx, stop.clone()));
                     }
                     let item = value_invariant_items(
@@ -1172,7 +1181,7 @@ fn value_invariant_items(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Read(refusal)) => {
-            Err(super::settle::read_refusal_cause(&refusal, route_ctx))
+            Err(super::settle::read_refusal_cause(&refusal))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::PackageName) => {
             Err(RunCause::AnalyzeFault)
@@ -1193,7 +1202,16 @@ fn funding_cause(
 ) -> RunCause {
     use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(stop) => super::ctx_stop(route_ctx, stop.clone()),
+        Traversal::Budget(stop) => match super::native_join_limit(stop) {
+            Some(limit) => RunCause::NativeJoinLimit {
+                message: format!(
+                    "stage_limit_exceeded: {}: type invariant table read: {limit}",
+                    limit.setting()
+                ),
+                limit: Box::new(limit),
+            },
+            None => super::ctx_stop(route_ctx, stop.clone()),
+        },
         Traversal::Allocation { requested } => RunCause::NativeConstruction {
             requested: *requested,
             location: None,

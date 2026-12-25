@@ -15,7 +15,9 @@ use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
 use super::scalar_site::{applies, check_node_operands, in_body};
-use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
+use super::{
+    function_target, lookup, recompile_under_published_limits, request_limits, ReplayRefusal,
+};
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, GeneratedFault, NativeOutcome, OperandRefusal,
     OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,
@@ -384,14 +386,20 @@ fn settle(
         request.value_limits(),
         replay_limits,
     )?;
+    let published = super::preparation_bounds(ctx);
+    let preparation = super::preparation_ctx(&published, ctx);
     crate::execute::admit_function_source_observation(
         request,
         limits.observation,
-        ctx,
-        ctx.builder(),
+        &preparation,
+        preparation.builder(),
     )?;
-    let compiled =
-        recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits, ctx.route())?;
+    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
+        request,
+        packages,
+        &limits,
+        ctx.route(),
+    )?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();
@@ -434,7 +442,7 @@ fn settle(
             },
         )));
     }
-    check_node_operands(node, &claim.node, &claim.operation, ctx)?;
-    verify_obligation(claim, request.obligation_identity(), ctx)?;
+    check_node_operands(node, &claim.node, &claim.operation, &preparation)?;
+    verify_obligation(claim, request.obligation_identity(), &preparation)?;
     compare(claim, ctx)
 }

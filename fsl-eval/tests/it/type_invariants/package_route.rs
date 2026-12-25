@@ -199,6 +199,7 @@ fn package_walk(
             .expect("the package world reads"),
         &observations,
         ctx,
+        &kernel::storage(),
         owner,
     )
     .map_err(|failure| match failure {

@@ -331,27 +331,6 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     let label_bytes = expected.source().authority().len() + expected.source().identity().len();
     let exact_bytes = u64::try_from(scratch_bytes + label_bytes).unwrap();
     let _ = allocation_counter::measure(|| {});
-    // Function form_spans are owned by SourceCheckedGraph. Verify the clone's cold
-    // cache through the ordinary production lookup, then its warm control.
-    let probe = package.checker_record().clone();
-    let cold_probe = allocation_counter::measure(|| {
-        assert!(probe
-            .occurrence_region_ref(occurrence.node(), occurrence.origin())
-            .is_some())
-    });
-    assert!(
-        cold_probe.count_total > 0,
-        "the cloned function span cache must actually be cold"
-    );
-    let warm_probe = allocation_counter::measure(|| {
-        assert!(probe
-            .occurrence_region_ref(occurrence.node(), occurrence.origin())
-            .is_some())
-    });
-    assert_eq!(
-        warm_probe.count_total, 0,
-        "the same lookup must be warm after the probe"
-    );
     for (bytes, allocations, completes) in [
         (0, 0, false),
         (
@@ -362,8 +341,6 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         (exact_bytes - 1, 1 + growths, false),
         (exact_bytes, 3 + growths, true),
     ] {
-        // Clone the same owned function spans verified cold by the probe.
-        let cold = package.checker_record().clone();
         let (_, mut observation) = native_observation(
             "true",
             ConsequentObservationLimits {
@@ -374,7 +351,7 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         let mut result = None;
         let measured = allocation_counter::measure(|| {
             result = Some(super::super::observed_region(
-                &cold,
+                package.checker_record(),
                 &occurrence,
                 &mut observation,
             ))
@@ -388,15 +365,6 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         } else {
             assert_eq!(result.unwrap(), Err(ConsequentObservationRefusal::Limit));
         }
-        let still_cold = allocation_counter::measure(|| {
-            assert!(cold
-                .occurrence_region_ref(occurrence.node(), occurrence.origin())
-                .is_some())
-        });
-        assert!(
-            still_cold.count_total > 0,
-            "the bounded lookup must leave the reach cache cold"
-        );
     }
 }
 

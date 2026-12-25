@@ -142,7 +142,7 @@ impl World {
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_with(
-            fsl_replay::spine::run_package_temporal,
+            fsl_replay_clause::spine::clause::run_package_temporal,
             names,
             key,
             trace,
@@ -901,7 +901,7 @@ fn faulting_evaluator(
     request: &PackageTemporalRequest<'_>,
     context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> ClauseRunReport {
-    let mut report = fsl_replay::spine::run_package_temporal(request, context);
+    let mut report = fsl_replay_clause::spine::clause::run_package_temporal(request, context);
     if request.name == "Broken" {
         report.disposition = ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("test", "a-broken-invariant"),
@@ -938,8 +938,11 @@ fn an_evaluator_fault_for_one_clause_fails_the_whole_request() {
     );
 
     // Without the fault the same two clauses each report a record.
-    let outcome = run(fsl_replay::spine::run_package_temporal, &["Safe", "Broken"])
-        .expect("the request completes");
+    let outcome = run(
+        fsl_replay_clause::spine::clause::run_package_temporal,
+        &["Safe", "Broken"],
+    )
+    .expect("the request completes");
     assert_eq!(outcome.records.len(), 2);
 }
 

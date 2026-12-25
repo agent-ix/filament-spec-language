@@ -34,7 +34,7 @@ fn consuming_use_denial_drops_reproduced_evidence_and_keeps_native_code_cause_an
         let native = fsl_package_base::NativeRowError::stopped(stop.clone(), locus);
         let refusal = finish_own_use(Some(UseSourceRefusal::Native(native)), Ok(reproduced()))
             .expect_err("no completed replay or evidence survives the denial");
-        assert_eq!(refusal.code(), Code::ResourceExhausted);
+        assert_eq!(refusal.code(), Code::StageLimitExceeded);
         assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
         assert_eq!(
             refusal.pointer().as_deref(),

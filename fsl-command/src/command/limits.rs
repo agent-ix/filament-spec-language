@@ -210,6 +210,7 @@ const COMMON: &[Setting] = &[
     Setting::S1InputBytes,
     Setting::S1Tokens,
     Setting::S1Nodes,
+    Setting::S1WorkUnits,
     Setting::S1Diagnostics,
     Setting::S3Nodes,
     Setting::S3InputBytes,
@@ -282,7 +283,6 @@ const REPLAY_ONLY: &[Setting] = &[
 /// The step counters of the removed work-budget interface. The replay wire
 /// still names them, but no command lists or accepts them.
 const REMOVED_COUNTERS: &[Setting] = &[
-    Setting::S1WorkUnits,
     Setting::S3Steps,
     Setting::EnvironmentSteps,
     Setting::ModelSteps,
@@ -736,6 +736,7 @@ mod tests {
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
+        "s1.work_units",
         "s1.diagnostics",
         "s3.nodes",
         "s3.input_bytes",

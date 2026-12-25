@@ -7,6 +7,7 @@
 //! so producer and replay derive the record the same way.
 
 
+use super::CarriedStop;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_semantics::model::intake::ModelPackageInput;

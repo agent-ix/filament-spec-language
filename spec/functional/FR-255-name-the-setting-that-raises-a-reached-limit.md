@@ -478,7 +478,9 @@ Every lifecycle route accepts `evaluation.deadline_ms` as the finite default
 and resolves an omitted request `deadline_ms` from it. The frontend arms the
 deadline at intake. A supplied finite `deadline_ms` may shorten that inherited
 default, but never extend it; the effective deadline is the earlier of the
-finite default and the requested finite deadline. The frontend carries the
+finite default and the requested finite deadline. A replay request states its
+deadline as the `stage_limits` entry `evaluation.deadline_ms`, which shortens
+the default in the same way. The frontend carries the
 armed deadline through evaluation and publication. Only the trusted-local
 path may select `DeadlineSupply::Unbounded`. External replay and independent
 checking require a finite deadline and never accept `DeadlineSupply::Unbounded`.

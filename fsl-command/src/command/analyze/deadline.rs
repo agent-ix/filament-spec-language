@@ -54,7 +54,15 @@ pub(in crate::command) fn request_milliseconds(bytes: &[u8]) -> super::super::Re
         .and_then(|synthesis| serde_json::from_str::<Members<'_>>(synthesis.get()).ok())
         .and_then(|mut synthesis| synthesis.remove("deadline_ms"))
         .and_then(|deadline| serde_json::from_str::<u64>(deadline.get()).ok());
-    Ok(outer.into_iter().chain(synthesis).min())
+    // A replay request states the lifecycle deadline as a stage limit, in the
+    // decimal text of every such entry. Its reader refuses any other value.
+    let replay = request
+        .get("stage_limits")
+        .and_then(|limits| serde_json::from_str::<Members<'_>>(limits.get()).ok())
+        .and_then(|mut limits| limits.remove(fsl_foundation::Setting::EvaluationDeadlineMs.name()))
+        .and_then(|bound| serde_json::from_str::<String>(bound.get()).ok())
+        .and_then(|bound| bound.parse::<u64>().ok());
+    Ok(outer.into_iter().chain(synthesis).chain(replay).min())
 }
 
 /// Run `work`, cancelling `cancel` with [`CancelCause::Deadline`] once

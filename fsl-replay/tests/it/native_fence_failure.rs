@@ -37,8 +37,7 @@ fn check(limits: CheckLimits, cancel: &Cancel) -> Result<(), StageFailure<FenceC
     .unwrap();
     let bounds =
         fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     spine::check_native_fences(
         &spine::NativeFenceRequest {
             original: &original,
@@ -48,7 +47,8 @@ fn check(limits: CheckLimits, cancel: &Cancel) -> Result<(), StageFailure<FenceC
             integer_division: None,
         },
         limits,
-        &mut ctx,
+        ctx.bounds(),
+        ctx.builder(),
     )
     .map(|_| ())
 }

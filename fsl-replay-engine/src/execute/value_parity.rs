@@ -27,8 +27,9 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, function_target, recompile, request_limits, select,
-    Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
+    arguments, call_failure_to_replay_refusal, function_target, preparation_bounds,
+    preparation_ctx, recompile_under_published_limits, request_limits, select, Claim,
+    ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
@@ -257,23 +258,29 @@ fn settle(
         request.value_limits(),
         replay_limits,
     )?;
+    let published = preparation_bounds(ctx);
+    let preparation = preparation_ctx(&published, ctx);
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
-        ctx,
-        ctx.builder(),
+        &preparation,
+        preparation.builder(),
     )?;
-    let compiled =
-        recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
+    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
+        &request,
+        packages,
+        &limits,
+        ctx.route(),
+    )?;
     let package = compiled.checked.package();
-    let call = select(compiled.own(), function, Claim::ValueParity, ctx)?;
-    check_identity(&request, package, &call, function, ctx)?;
+    let call = select(compiled.own(), function, Claim::ValueParity, &preparation)?;
+    check_identity(&request, package, &call, function, &preparation)?;
     let joined = arguments(
         &call,
         request.source(),
         request.obligation_identity(),
         None,
-        ctx,
+        &preparation,
     )?;
     let mut run = SuppliedRun::new(
         request.supplied_limits(),

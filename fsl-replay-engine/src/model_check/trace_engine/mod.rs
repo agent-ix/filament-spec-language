@@ -489,9 +489,7 @@ fn claim_instances_for_replay(
     system
         .claim_instances(over, ctx.bounds(), ctx.builder())
         .map_err(|refusal| match refusal {
-            NoClaimInstances::NotSimulated(refusal) => {
-                refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
-            }
+            NoClaimInstances::NotSimulated(refusal) => ReplayRefusal::not_simulated(refusal),
             NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
                 refused(ModelTraceRefusal::OverBinding)
             }

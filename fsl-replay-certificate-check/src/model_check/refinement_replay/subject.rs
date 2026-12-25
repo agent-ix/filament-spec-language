@@ -213,13 +213,11 @@ fn read_opened<'c, R: ReplayCompletion>(
             &binding.memory,
             ctx,
         )
-        .map_err(|refusal| {
-            refused(match refusal {
-                CapacityAdmissionRefusal::Protocol(error) => ModelTraceRefusal::Protocol(error),
-                CapacityAdmissionRefusal::NotSimulated(error) => {
-                    ModelTraceRefusal::NotSimulated(Box::new(error))
-                }
-            })
+        .map_err(|refusal| match refusal {
+            CapacityAdmissionRefusal::Protocol(error) => {
+                refused(ModelTraceRefusal::Protocol(error))
+            }
+            CapacityAdmissionRefusal::NotSimulated(error) => ReplayRefusal::not_simulated(error),
         })?;
     }
     for protocol in systems

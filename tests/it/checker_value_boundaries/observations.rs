@@ -300,6 +300,7 @@ fn invocation_native_parameters_and_result_are_admitted_in_their_declared_roles(
             .checked_copy(fixture.bounds(), fixture.storage())
             .expect("the operation table fits fixture bounds"),
         named_populations: vec![],
+        read_members: None,
     };
     let reference = |name: &str| DocumentRef {
         authority: "boundary-tests".into(),

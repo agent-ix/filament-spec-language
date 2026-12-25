@@ -45,9 +45,7 @@ pub(super) fn admit_instance(
             .get(slot)
             .ok_or_else(|| super::shape_error("SMT parameter has no checked subject"))?
             .hyper_bindable(parameter.object(), ctx.bounds(), ctx.builder())
-            .map_err(|refusal| {
-                super::refused(super::ModelTraceRefusal::NotSimulated(Box::new(refusal)))
-            })?;
+            .map_err(super::ReplayRefusal::not_simulated)?;
         if !listed.iter().any(|instance| &instance.key == key) {
             return Err(super::shape_error(
                 "SMT instance key is outside its checked population",

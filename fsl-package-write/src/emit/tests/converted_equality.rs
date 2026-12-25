@@ -1075,6 +1075,8 @@ fn equality_producer_rows_are_emitted_in_checked_term_data() {
         sidecar.keys().map(String::as_str).collect::<Vec<_>>(),
         [
             "body_locations",
+            "clause_population_bounds",
+            "clause_population_domains",
             "dispatch_tables",
             "equality_decisions",
             "probabilistic_claims",
