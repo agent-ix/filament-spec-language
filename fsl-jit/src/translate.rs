@@ -479,6 +479,8 @@ struct EvaluationContinuation<'a> {
     )],
     parent_callback: Option<FuncId>,
     outermost: bool,
+    /// The representation the receiver of this continuation reads.
+    returned_ty: Ty,
 }
 
 /// The translator of one prepared value: the functions it has translated, the
@@ -512,6 +514,9 @@ struct Emitter<'a, 'b, 'g, 'm> {
     iteration_driver: Option<FuncId>,
     return_function: Option<Clif>,
     return_data: Option<Clif>,
+    /// The representation `return_function` reads, `None` where this emitter
+    /// only forwards to a receiver that another emitter converted for.
+    return_ty: Option<Ty>,
     slots: HashMap<usize, (Clif, Ty)>,
     evaluation_frames: Vec<EvaluationFrame>,
     resume_states: HashMap<(filament_checked::node::NodeId, EvaluationStateKind), Clif>,
@@ -1179,6 +1184,7 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
                 iteration_driver: None,
                 return_function,
                 return_data,
+                return_ty: Some(result_ty),
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -1672,9 +1678,11 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             active_if_branches,
             parent_callback,
             outermost,
+            returned_ty,
         } = continuation;
         let cleanup = if outermost {
-            Some(self.continuation_cleanup(node)?)
+            // The continuation has converted the value already.
+            Some(self.continuation_cleanup(node, returned_ty, returned_ty)?)
         } else {
             None
         };
@@ -1733,6 +1741,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: self.iteration_driver,
                 return_function: None,
                 return_data: None,
+                return_ty: Some(returned_ty),
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -1795,7 +1804,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     Some(emitter.builder.ins().func_addr(pointer, cleanup_ref));
                 emitter.return_data = Some(record);
             }
-            let (resumed, _) = if tail_position {
+            let (resumed, resumed_ty) = if tail_position {
                 emitter.emit_tail(node, 0)?
             } else {
                 emitter.emit(node, 0)?
@@ -1810,6 +1819,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 .return_data
                 .ok_or_else(|| fault("jit-return-data-present"))?;
             if !emitter.terminated {
+                let resumed = emitter.convert(node, resumed, resumed_ty, returned_ty);
                 let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
                 emitter.builder.ins().return_call_indirect(
                     return_signature,
@@ -1837,7 +1847,12 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    fn continuation_cleanup(&mut self, node: CheckedNode<'g>) -> Result<FuncId, Failure> {
+    fn continuation_cleanup(
+        &mut self,
+        node: CheckedNode<'g>,
+        from: Ty,
+        to: Ty,
+    ) -> Result<FuncId, Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
@@ -1893,6 +1908,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: None,
                 return_function: None,
                 return_data: None,
+                return_ty: None,
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -1923,6 +1939,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             );
             let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
+            let result = emitter.convert(node, result, from, to);
             let parent_function = if pointer == types::I64 {
                 parent_function
             } else {
@@ -2021,6 +2038,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: Some(driver),
                 return_function: None,
                 return_data: None,
+                return_ty: None,
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -2157,6 +2175,11 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let (ctx, iteration, return_function, return_data, environment) =
                 (params[0], params[1], params[2], params[3], params[4]);
             let exit = builder.create_block();
+            // `start_iteration_driver` reads a bounded integer result as a handle.
+            let finished_ty = match type_of(node.value_type()) {
+                Some(Ty::Boolean) => Ty::Boolean,
+                _ => Ty::Opaque,
+            };
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
@@ -2173,6 +2196,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: Some(id),
                 return_function: Some(return_function),
                 return_data: Some(return_data),
+                return_ty: Some(finished_ty),
                 slots: HashMap::new(),
                 evaluation_frames: vec![EvaluationFrame {
                     node: node.id(),
@@ -2439,6 +2463,9 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             saved_by_frame.push(saved);
         }
 
+        // Each continuation returns what its receiver reads: the outermost feeds
+        // this emitter's return function, each inner one the continuation before it.
+        let mut receiver_ty = self.return_ty;
         let mut callback = None;
         for (index, parent) in parent_frames.iter().enumerate() {
             if active_branch_nodes.contains(&parent.node) {
@@ -2464,7 +2491,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let child_ty = if child == node.id() {
                 result_ty
             } else {
-                match type_of(node.at(child).value_type()) {
+                match self.continuation_result_type(node.at(child)) {
                     Some(ty) => ty,
                     None => return Err(self.unsupported(node.at(child))),
                 }
@@ -2500,13 +2527,20 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         active_if_branches: &active_if_branches,
                         parent_callback: callback,
                         outermost: callback.is_none(),
+                        returned_ty: receiver_ty.ok_or_else(|| fault("jit-return-type-present"))?,
                     },
                 )?,
             });
+            receiver_ty = Some(child_ty);
         }
         let callback = match callback {
             Some(callback) => callback,
-            None => self.continuation_cleanup(node)?,
+            None => {
+                let to = self
+                    .return_ty
+                    .ok_or_else(|| fault("jit-return-type-present"))?;
+                self.continuation_cleanup(node, result_ty, to)?
+            }
         };
         let callback_ref = self
             .module
@@ -2646,6 +2680,9 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             saved_by_frame.push(saved);
         }
 
+        // Each continuation returns what its receiver reads: the outermost feeds
+        // this emitter's return function, each inner one the continuation before it.
+        let mut receiver_ty = self.return_ty;
         let mut callback = None;
         for (index, parent) in parent_frames.iter().enumerate() {
             if active_branch_nodes.contains(&parent.node) {
@@ -2711,13 +2748,20 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         active_if_branches: &active_if_branches,
                         parent_callback: callback,
                         outermost: callback.is_none(),
+                        returned_ty: receiver_ty.ok_or_else(|| fault("jit-return-type-present"))?,
                     },
                 )?,
             });
+            receiver_ty = Some(child_ty);
         }
         let callback = match callback {
             Some(callback) => callback,
-            None => self.continuation_cleanup(node)?,
+            None => {
+                let to = self
+                    .return_ty
+                    .ok_or_else(|| fault("jit-return-type-present"))?;
+                self.continuation_cleanup(node, call_result_ty, to)?
+            }
         };
 
         let _ = self.shim_call(node, OpKind::FrameEnter, frame, zero);
@@ -2986,6 +3030,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: self.iteration_driver,
                 return_function: None,
                 return_data: None,
+                return_ty: None,
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -3185,6 +3230,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: self.iteration_driver,
                 return_function: None,
                 return_data: None,
+                return_ty: None,
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -3460,6 +3506,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 iteration_driver: None,
                 return_function: None,
                 return_data: None,
+                return_ty: None,
                 slots: HashMap::new(),
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
@@ -3847,6 +3894,17 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     }
 
     #[implements("FR-1056-AC-1")]
+    /// `value`, emitted as `from`, in the representation `to` reads.
+    fn convert(&mut self, node: CheckedNode<'g>, value: Clif, from: Ty, to: Ty) -> Clif {
+        let kind = match (from, to) {
+            (Ty::Int(..), Ty::Opaque) => OpKind::MaterializeInteger,
+            (Ty::Opaque, Ty::Int(..)) => OpKind::UnboxInteger,
+            _ => return value,
+        };
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.shim_call_typed(node, kind, (value, from), (zero, Ty::Opaque))
+    }
+
     fn restore_bounded_integer(&mut self, node: CheckedNode<'g>, value: Clif) -> (Clif, Ty) {
         match type_of(node.value_type()) {
             Some(ty @ Ty::Int(..)) => {
