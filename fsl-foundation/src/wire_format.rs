@@ -74,7 +74,7 @@ formats! {
     /// A monitor run record.
     MonitorRun => "filament.monitor-run/1",
     /// A saved monitor session state.
-    MonitorState => "filament.monitor-state/1",
+    MonitorState => "filament.monitor-state/2",
     /// A protocol recording.
     ProtocolRecording => "filament.protocol-recording/1",
     /// A trace population input of a finite hyper item.

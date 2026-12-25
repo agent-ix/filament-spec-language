@@ -9,7 +9,7 @@ use fsl_eval::context::{EvalContext, StorageSettings};
 /// The `storage.*` settings a storage stop of a benchmark route names.
 const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// The byte bound of each of the benchmark route's storage owners.

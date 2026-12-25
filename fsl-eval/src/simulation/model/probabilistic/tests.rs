@@ -51,7 +51,7 @@ fn through_probability_wire<T>(
 
 const STORAGE_SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Value bounds over `cancel`, generous enough that no fixture reaches them.

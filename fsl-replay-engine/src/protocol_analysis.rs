@@ -138,8 +138,14 @@ fn producer_key_refusal(
 ) -> fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal {
     use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as Refusal;
     match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            Refusal::RecordedStop(Box::new(stop))
+        fsl_eval::simulation::model::ModelKeyError::Stopped(record) => {
+            match fsl_eval::simulation::kernel_stop(&record) {
+                Some(stop) => Refusal::Stopped {
+                    stop,
+                    locus: Some(locus),
+                },
+                None => Refusal::RecordedStop(Box::new(record)),
+            }
         }
         other => Refusal::Key(other),
     }

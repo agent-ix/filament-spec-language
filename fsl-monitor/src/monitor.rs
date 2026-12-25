@@ -104,6 +104,9 @@ pub struct MonitorLimits {
     /// FR-643's `monitor.retained_identities`: the most position identities one
     /// unsettled clause keeps for the counterexample it may still report.
     pub retained_identities: u64,
+    /// The `emit.*` and `i2.*` ceilings a clock-bearing trace's package is
+    /// emitted and read back under (FR-255).
+    pub spine: SpineLimits,
 }
 
 /// The published default of `monitor.retained_identities`.
@@ -710,7 +713,7 @@ impl Runs<'_, '_, '_> {
             self.package,
             self.request.temporal_selections,
             self.request.packages,
-            &SpineLimits::default(),
+            &self.limits.spine,
             self.context.bounds().cancel(),
         )
         .map_err(|failure| Self::emission_failure(&self.request.clauses, failure, &first.name))?;
@@ -760,8 +763,6 @@ impl Runs<'_, '_, '_> {
         };
         match failure {
             AuthenticationFailure::Cancelled(cause) => StageFailure::Cancelled(cause),
-            AuthenticationFailure::Limit(limit) => StageFailure::Limit(limit),
-            AuthenticationFailure::Stopped(stop) => StageFailure::Stopped(stop),
             AuthenticationFailure::MissingSelection { clause } => {
                 let owner = clause
                     .as_deref()
@@ -792,6 +793,8 @@ impl Runs<'_, '_, '_> {
                     PackagesStage::StrictRead => "strict-read",
                 }),
             ),
+            AuthenticationFailure::Limit(limit) => StageFailure::Limit(limit),
+            AuthenticationFailure::Stopped(stop) => StageFailure::Stopped(stop),
             AuthenticationFailure::Fault(fault) => StageFailure::Fault(fault),
         }
     }

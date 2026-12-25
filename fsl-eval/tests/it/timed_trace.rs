@@ -242,6 +242,10 @@ struct Levels<'a> {
 }
 
 impl TemporalLetters for Levels<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -305,6 +309,10 @@ fn timed_population_denial_cannot_be_replaced_by_formula_work() {
     }
 
     impl TemporalLetters for Denied<'_> {
+        fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+            false
+        }
+
         fn begin_position(
             &mut self,
             at: TemporalPosition,

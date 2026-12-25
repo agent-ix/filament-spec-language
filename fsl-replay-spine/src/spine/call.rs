@@ -139,7 +139,7 @@ pub struct Call {
     /// The value limits every value of the call fits.
     pub accounting: ValueLimits,
     /// The byte bounds of the call's builder and pending storage owners
-    /// (`storage.builder_bytes`, `storage.pending_bytes`).
+    /// (`storage.builder_bytes`, `storage.session_bytes`).
     pub storage: filament_eval::StorageLimits,
     /// FR-277: the caller's supplied-value helper ceilings. An omitted
     /// ceiling is its published default.

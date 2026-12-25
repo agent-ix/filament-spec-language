@@ -407,10 +407,15 @@ impl RunCause {
             }
             Self::SpineRun(refusal) => refusal.category(),
             Self::CancelledCallRequirements(retained) => retained.category,
-            // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
+            // FSpec FR-805-AC-13: a plan request's reader work limit (`i2.steps`) refuses;
+            // every other reader bound keeps its code's category.
             Self::PackageReadLimit {
-                plan_request: true, ..
-            } => filament_semantic_value::catalog::Category::Refusal,
+                limit,
+                plan_request: true,
+                ..
+            } if limit.setting() == fsl_foundation::Setting::I2Steps => {
+                filament_semantic_value::catalog::Category::Refusal
+            }
             Self::AnalyzeRefused(refusal) => refusal.document().category(),
             Self::MonitorRefused(refusal) => refusal.document().category(),
             Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,

@@ -90,6 +90,11 @@ already carries.
   activation's formula visits, past positions and positions after the
   activation included. A later position SHALL NOT re-evaluate a capture.
   A capture of one activation SHALL NOT be read by another activation.
+  An atom that reads a capture therefore has one valuation per activation at
+  a position, and every evaluator, carried or batch and over a source or a
+  checked package, keys what it reads by the activation. A result identity
+  (FR-501) lists such an atom's valuations at a position once per activation,
+  in activation order, each with its activation position.
 - The evaluator SHALL evaluate each capture once when the activation is
   created. Its temporal-node visits are covered by the stage-local
   `temporal_evidence.evaluation_steps` bound; capture evaluation does not
@@ -156,6 +161,7 @@ and samples of `level` and `stopped`.
 | FR-860-AC-4 | Through `command::run`, the unit declaring `function k using v(x: Integer): Integer pure { 3 mod x }` and the event-position clause `Div` (`on origin { capture m: Integer = k(2 - r.level); always[0,1] holds(m >= 0) }`), checked under `CheckMode::Kernel` through the library compile entry so its package records `k` as `kernel` and `Div`'s clause functions as `linked` (FR-952-AC-1), and run by a `native-run/1` request that selects those package bytes through its `package` member, over levels 2, 0 reports `undefined` at position 0 with category `violation`, exit 10, and cause `division-by-zero` located at the `mod` in `k`'s body; the clause with the capture written `3 mod (2 - r.level)` refuses at S3 `undefined_expression`/`unproved-nonzero` at the `mod` under Linked (FR-495-AC-3), exit 20; over levels 0, 2 it reports `holds`, the capture being evaluated at position 0 only; the clause `on each (q: Reading)` with the same body over levels 0, 2 reports `undefined` at position 1. With `type Zero = Int[0, 0];` and `capture z: Zero = count<Zero>(m in ints(sequence[r.level]): m > 0);` read by `always[0,1] holds(z = 0)`, the clause refuses at S3 `undefined_expression`/`unproved-range` at the `count` under Linked (FR-766), exit 20, because the count of `ints(sequence[r.level])` is proved only in `[0, 3]`. None of these runs exits 30 or reports `runtime_invariant`. | Test (TC-2440) |
 | FR-860-AC-5 | Through `command::run` with a `native-monitor/1` request, `Fast` over the records levels 5, 1, 1, 1 with `stopped` false stays unsettled at records 0 to 2 and settles `violation` at record 3 with `settlement` `{step: "4", trigger: "decided"}` among its members; its disposition after each record equals the `native-run/1` run of `Fast` over the samples received so far, the capture fixed at record 0 throughout. | Test (TC-2441) |
 | FR-860-AC-6 | A `ClauseState` of `Fast` written by `to_bytes` after the sample at position 1 and read back by `from_bytes` reports, after the samples at positions 2 and 3, the reports of the uninterrupted state, `violation` at position 0 after position 3, without evaluating the capture again; `retained()` does not count the capture. | Test (TC-2441) |
+| FR-860-AC-7 | Through `command::monitor`, over records whose first position activates with `start` 1, whose second activates with `start` 2, whose third completes only id 1 and whose fourth stops, the `on each` clause `holds(not o.stop) until[0,4] holds(o.done = id)` reports `violation`, under the event-position profile over a `progressed` trace and under the finite-window profile over a `timestamped` one. | Test |
 
 ## Dependencies
 

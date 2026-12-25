@@ -80,7 +80,7 @@ pub(super) fn exhausted(limit: ExpansionLimit, bound: u64, needed: u64) -> Expan
             match class {
                 filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
                 filament_exact::StorageClass::Builder => "storage.builder_bytes",
-                filament_exact::StorageClass::Pending => "storage.pending_bytes",
+                filament_exact::StorageClass::Pending => "storage.session_bytes",
                 filament_exact::StorageClass::Retained => "storage.retained_bytes",
                 filament_exact::StorageClass::Cache => "storage.cache_bytes",
             },
@@ -2543,7 +2543,7 @@ mod selected_cache_tests {
             },
             crate::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let walk = walk_of(&system, &state, None, &mut ctx).expect("walk");

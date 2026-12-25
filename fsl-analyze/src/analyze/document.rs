@@ -7766,7 +7766,10 @@ fn unavailable_graph_record(
     index: RequestIndex,
     cause: &super::GraphUnavailable,
 ) -> Result<TerminalRecord, AnalyzeDocumentError> {
-    if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
+    // A reached emit limit is that item's incomplete result, not a missing graph.
+    if matches!(cause, super::GraphUnavailable::EmitRefused(refusal)
+        if refusal.cause().is_none() && refusal.limit().is_none())
+    {
         return Err(HeldIdentityError::NoGraph(cause.clone()).into());
     }
     Ok(unavailable_graph_terminal(index, cause))
@@ -7791,10 +7794,18 @@ pub(super) fn unavailable_graph_terminal(
     TerminalRecord::disposition_unavailable_graph(
         index,
         cause.code(),
-        CatalogCode::new(
-            cause.code().as_str(),
-            cause.cause().unwrap_or("invalid-value"),
-        ),
+        match cause {
+            super::GraphUnavailable::EmitRefused(refusal) => {
+                refusal.limit().map(|limit| limit.catalog_code())
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| {
+            CatalogCode::new(
+                cause.code().as_str(),
+                cause.cause().unwrap_or("invalid-value"),
+            )
+        }),
         limit_detail(
             reason,
             match cause {

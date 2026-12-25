@@ -619,6 +619,28 @@ fn slot_outcome(
     })
 }
 
+/// The FR-331 `cause` of a premise result, as the planner result carries it:
+/// a supplied entry's cause as written, so a count past the native range is
+/// kept, and otherwise the native record's cause in the entry spelling.
+#[implements("FSpec-FR-492-AC-2")]
+fn premise_cause(result: &PremiseResult) -> Option<Arc<PlannerCause>> {
+    let written = result
+        .wire
+        .as_ref()
+        .and_then(|wire| wire.get("result")?.get("cause"))
+        .filter(|cause| !cause.is_null());
+    let value = written.cloned().or_else(|| {
+        result
+            .record
+            .cause_value()
+            .map(fsl_replay_settle::settle::entry::entry_spelling)
+    })?;
+    Some(Arc::new(PlannerCause::Wire {
+        member: "cause",
+        value: Arc::new(value),
+    }))
+}
+
 /// A filled item-backed slot's outcome: its premise result's value,
 /// certification and extent. A proved `model-claim` result that names an
 /// assumption no filled environment record supplies is `inconclusive`.
@@ -641,36 +663,19 @@ pub(super) fn item_outcome(
     }
     let proved = label == ItemLabel::Proved;
     let cause = match value {
-        TerminalValue::Inconclusive(_) => result
-            .record
-            .cause_value()
-            .map(|value| PlannerCause::Wire {
-                member: "cause",
-                value: Arc::new(value),
-            })
-            .map(Arc::new),
+        TerminalValue::Inconclusive(_)
+        | TerminalValue::Incomplete(_)
+        | TerminalValue::IncompleteShared(_) => premise_cause(result),
         TerminalValue::Unsupported(_) => result
             .diagnostic
             .as_ref()
-            .map(|diagnostic| PlannerCause::Wire {
-                member: "diagnostic",
-                value: Arc::new(diagnostic.clone()),
-            })
-            .or_else(|| {
-                result.record.cause_value().map(|value| PlannerCause::Wire {
-                    member: "cause",
-                    value: Arc::new(value),
-                })
-            })
-            .map(Arc::new),
-        TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
-            result.record.cause_value().map(|value| {
+            .map(|diagnostic| {
                 Arc::new(PlannerCause::Wire {
-                    member: "cause",
-                    value: Arc::new(value),
+                    member: "diagnostic",
+                    value: Arc::new(diagnostic.clone()),
                 })
             })
-        }
+            .or_else(|| premise_cause(result)),
         _ => None,
     };
     SlotOutcome {

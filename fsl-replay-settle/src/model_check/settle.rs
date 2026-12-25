@@ -2749,7 +2749,7 @@ mod family_incomplete_settlement_tests {
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         )
     }
@@ -3003,7 +3003,7 @@ mod shared_stop_outcome_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let record = settle(
@@ -3040,7 +3040,7 @@ mod retained_terminal_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let mut record = settle(

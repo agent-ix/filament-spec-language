@@ -303,6 +303,10 @@ fn a_sample_of_another_kind_is_not_taken_by_the_term() {
 fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
     struct Asked(Vec<FormulaNodeId>);
     impl TemporalLetters for Asked {
+        fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+            false
+        }
+
         fn atom(
             &mut self,
             atom: FormulaNodeId,
@@ -490,6 +494,10 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
 fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
     struct Never;
     impl TemporalLetters for Never {
+        fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+            false
+        }
+
         fn atom(
             &mut self,
             _: FormulaNodeId,

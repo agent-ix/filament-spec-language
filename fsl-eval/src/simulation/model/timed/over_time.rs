@@ -1470,7 +1470,7 @@ mod tests {
 
     const SETTINGS: StorageSettings = StorageSettings {
         builder: "storage.builder_bytes",
-        pending: "storage.pending_bytes",
+        pending: "storage.session_bytes",
     };
 
     fn bounds(cancel: Cancel) -> Bounds {

@@ -162,11 +162,31 @@ pub(super) struct Lifter<'a> {
     pub(super) plan: &'a Plan,
     /// Each node's atom class (itself unless another node is the same atom).
     pub(super) classes: &'a [usize],
-    pub(super) cells: &'a HashMap<(usize, usize), Cell>,
+    pub(super) cells: &'a HashMap<CellKey, Cell>,
+    /// Which atom classes read a capture (FR-860), and the anchor of the
+    /// activation being lifted: together they name its readings.
+    pub(super) captured: &'a [bool],
+    pub(super) anchor: usize,
     pub(super) frames: &'a HashMap<(usize, usize), ScanFrame>,
 }
 
+/// The key of one reading: the position, the atom class and, for a class
+/// that reads a capture, the anchor of the activation it was read for. An
+/// atom with no capture has one reading at a position for every activation.
+pub(super) type CellKey = (usize, usize, Option<usize>);
+
+/// The [`CellKey`] of `class` at `position` for the activation at `anchor`.
+pub(super) fn cell_key(captured: &[bool], position: usize, class: usize, anchor: usize) -> CellKey {
+    let own = captured.get(class).copied().unwrap_or(false);
+    (position, class, own.then_some(anchor))
+}
+
 impl Lifter<'_> {
+    fn cell(&self, position: usize, class: usize) -> Option<&Cell> {
+        self.cells
+            .get(&cell_key(self.captured, position, class, self.anchor))
+    }
+
     /// The set the root can take at the root's position, over the
     /// `closure` of node visits it depends on (operands after operators in
     /// arena order, so visiting nodes from the last to the first computes
@@ -210,7 +230,7 @@ impl Lifter<'_> {
                     .map(|(_, poss)| *poss);
                 match fixed {
                     Some(poss) => poss,
-                    None => self.cells.get(&(position, class))?.poss(),
+                    None => self.cell(position, class)?.poss(),
                 }
             }
             Node::Not(inner) => operand(inner, position)?.not(),
@@ -285,8 +305,7 @@ impl Lifter<'_> {
             .filter(|(node, position)| {
                 matches!(self.plan.nodes.get(*node), Some(Node::Atom))
                     && self
-                        .cells
-                        .get(&(*position, self.classes.get(*node).copied().unwrap_or(*node)))
+                        .cell(*position, self.classes.get(*node).copied().unwrap_or(*node))
                         .is_some_and(|cell| cell.ambiguous())
             })
             .map(|(node, position)| (*position, self.classes.get(*node).copied().unwrap_or(*node)))

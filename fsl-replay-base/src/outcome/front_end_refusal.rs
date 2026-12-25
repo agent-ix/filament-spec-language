@@ -552,6 +552,14 @@ impl CompileRefusal {
                                 CheckCause::DispatchLink(cause) => {
                                     cause.stop.as_ref().and_then(limit_record_fields)
                                 }
+                                // A value limit's record names its own
+                                // setting; the storage name is not used.
+                                CheckCause::Stopped(
+                                    stop @ filament_exact::Stop::ValueLimit { .. },
+                                ) => StopRecord::from_kernel(stop.clone(), "storage.checker_bytes")
+                                    .ok()
+                                    .as_ref()
+                                    .and_then(limit_record_fields),
                                 _ => None,
                             })
                     })
@@ -734,6 +742,7 @@ impl CompileRefusal {
                 | Setting::ExactProbMaxRationalBits
                 | Setting::ExactProbMaxPolicyIterations
                 | Setting::ExactProbMaxWitnessPaths
+                | Setting::ExactProbMaxStateEdgeVisits
                 | Setting::ExactProbMaxClocks
                 | Setting::ExactProbMaxClockScale
                 | Setting::ExactProbMaxClockCap

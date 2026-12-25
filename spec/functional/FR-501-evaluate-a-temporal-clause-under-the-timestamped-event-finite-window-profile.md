@@ -333,6 +333,18 @@ ranks below 10.
   `Pending` at one anchor. An atom that evaluates `Undefined` or a condition
   that refuses is returned as FR-327 states, in evaluation order.
 
+### A whole `on each` clause
+
+An `on each` clause holds over every activation, those of positions not yet
+observed included. When every activation seen is true, the clause SHALL report
+`Completed(true)` only when the decision scope is `Closed` and `complete` covers
+the newest stamp plus the formula's future reach; otherwise it SHALL report that
+a later position may still activate it, which maps to `pending` with basis
+`unsettled`. A violating activation is decided as above under either scope. The
+one activation FR-516 evaluates for an instance is not a whole clause and keeps
+its own settlement. The event-position and fixed-sample profiles (FR-504) follow
+the same rule.
+
 ### Counter cover
 
 - When the trace input's cover is `Counter { uncertainty: u }`, each stamp `k`
@@ -492,6 +504,7 @@ as its own ticket, referenced from QSL-1493; it is not part of this repository.
 | FR-501-AC-30 | AC-29's request with no late-data cutoff reads all three observations and its result writes no `late` member; adding the cutoff changes the result identity; with `HistoryCutoff` and the cutoff together, `once[0,4] holds(p)` reports `MissingHistory` for the activation that reaches before the trace and no observation is `late` because of it. | Test (TC-1547) |
 | FR-501-AC-31 | TC-1295 rows 45–47, run over both source and checked-package routes with equal caller sources, preserve the false verdict, `closed-scope` basis and position-1 decision support while rendering every atom use with its exact whole caller text and captured expression locus. This holds for byte-identical and differently spelled shared atoms and descending captured occurrence ordinals. Neither route chooses a candidate by rank, changes checked atom identity or adds an attribution refusal. | Test |
 | FR-501-AC-32 | TC-1295's timestamped aggregate controls use each captured consuming use for named aggregates and decision-support names on both routes, retaining exact authored duration bounds and omitted or explicit default min_count in the label. The supported trace-subject and supplied-sample forms preserve those names and loci on source and package routes; model-subject window aggregates retain FR-194 and FR-330-AC-8's compile refusal. The original evaluator result, basis, support positions and insufficient-data counts are unchanged, without attribution refusal or a new outcome row. | Test |
+| FR-501-AC-33 | `eventually[0,5] holds(p)` `on each` with a guard true only at position 0, `p` true at stamp 0 and a second position stamped 500: with scope `Closed` and `Complete { through: 100 }` the outcome is `pending` with basis `unsettled`; with `Complete { through: 505 }` it is `success` with basis `closed-scope`; with scope `Open` and `through` 505 it is `pending`. A `run` and a `monitor` session over the same records report the same. | Test |
 
 ## Dependencies
 

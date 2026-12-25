@@ -61,7 +61,7 @@ fn fixture_replay(
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let storage = ctx.builder().clone();

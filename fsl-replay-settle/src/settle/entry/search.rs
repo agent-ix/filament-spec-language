@@ -2,6 +2,7 @@
 //! FR-331 state-search causes. Only the native analyze adapter translates
 //! native count fields. Provider documents use canonical decimal strings.
 use super::{typed_object, CauseValue, ClaimKind, Defect, InconclusiveCause};
+use fsl_foundation::scalar_wire::U64String;
 use fsl_replay_base::proof_result::SpillStorageFailure;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::shared_wire::identity_octets;
@@ -37,25 +38,48 @@ pub(super) fn native_fingerprint(cause: &mut Map<String, Value>) -> Result<(), D
     Ok(())
 }
 
+/// Spell a terminal record's cause (FR-286, discriminated by `kind`) as the
+/// FR-331 result entry member, discriminated by `type`: the inverse of the
+/// native analyze adapter above.
+#[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-492-AC-2", "FSpec-FR-331-AC-76")]
+pub fn entry_spelling(mut cause: Value) -> Value {
+    let Some(members) = cause.as_object_mut() else {
+        return cause;
+    };
+    let Some(kind) = members.remove("kind") else {
+        return cause;
+    };
+    if kind == "fingerprint-collision-bound" {
+        for key in ["bits", "seed", "key_inputs"] {
+            if let Some(value) = members.remove(&format!("fingerprint_{key}")) {
+                let value = match value {
+                    Value::Number(number) if key == "key_inputs" => {
+                        Value::String(number.to_string())
+                    }
+                    other => other,
+                };
+                members.insert(key.to_owned(), value);
+            }
+        }
+    }
+    if let Some(segment) = members.get_mut("segment") {
+        if let Value::Number(number) = segment {
+            *segment = Value::String(number.to_string());
+        }
+    }
+    members.insert("type".to_owned(), kind);
+    cause
+}
+
 /// These provider counters span the full u64 range, unlike read_count.
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 fn counter(value: &Value, pointer: &str) -> Result<u64, Defect> {
-    let invalid = || Defect::invalid(pointer.to_owned());
-    match value.as_str() {
-        Some("0") => return Ok(0),
-        Some(text) if text.len() <= 20 => {}
-        _ => return Err(invalid()),
-    }
-    let text = value.as_str().ok_or_else(invalid)?;
-    if !text.bytes().all(|digit| digit.is_ascii_digit()) {
-        return Err(invalid());
-    }
-    text.bytes()
-        .try_fold(0u64, |number, digit| {
-            number.checked_mul(10)?.checked_add(u64::from(digit - b'0'))
-        })
-        .ok_or_else(invalid)
+    value
+        .as_str()
+        .and_then(U64String::parse)
+        .ok_or_else(|| Defect::invalid(pointer.to_owned()))
 }
 
 #[ix_trace_rs::string_edge]

@@ -349,7 +349,7 @@ type StatisticalOutputObserver<'a> =
 /// pending storage bounds.
 const STORAGE_SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// The storage limits of `ctx`: the run's sampler and each of its workers

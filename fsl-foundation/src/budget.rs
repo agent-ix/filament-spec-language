@@ -19,7 +19,8 @@ use alloc::sync::Arc;
 #[cfg(target_has_atomic = "64")]
 use core::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_has_atomic = "64")]
-use filament_exact::{Cancel, CancelCause, Stop};
+use filament_exact::Cancel;
+use filament_exact::{CancelCause, Stop};
 #[cfg(target_has_atomic = "64")]
 use ix_trace_rs::implements;
 

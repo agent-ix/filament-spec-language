@@ -305,6 +305,10 @@ impl<'a> Letters<'a> {
 }
 
 impl TemporalLetters for Letters<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -453,6 +457,10 @@ impl GuardProvenanceLetters<'_> {
 }
 
 impl TemporalLetters for GuardProvenanceLetters<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

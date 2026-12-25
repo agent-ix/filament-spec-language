@@ -380,7 +380,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             },
             crate::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let Ok(evaluation) = evaluate_reward_in_graph(graph, reward, arguments, &mut ctx) else {

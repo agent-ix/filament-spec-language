@@ -55,6 +55,18 @@ pub struct U64String(
     pub u64,
 );
 
+impl U64String {
+    /// The one reading of canonical u64 text: ASCII digits, no sign and no
+    /// leading zero. Every reader of a counter string uses this.
+    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
+    #[must_use]
+    pub fn parse(text: &str) -> Option<u64> {
+        text.parse::<u64>()
+            .ok()
+            .filter(|value| value.to_string() == text)
+    }
+}
+
 impl Serialize for U64String {
     #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -66,11 +78,9 @@ impl<'de> Deserialize<'de> for U64String {
     #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         let text = String::deserialize(decoder)?;
-        let value = text.parse::<u64>().map_err(serde::de::Error::custom)?;
-        if value.to_string() != text {
-            return Err(serde::de::Error::custom("expected a canonical u64 string"));
-        }
-        Ok(Self(value))
+        Self::parse(&text)
+            .map(Self)
+            .ok_or_else(|| serde::de::Error::custom("expected a canonical u64 string"))
     }
 }
 

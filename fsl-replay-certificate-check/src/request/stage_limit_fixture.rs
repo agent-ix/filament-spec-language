@@ -68,6 +68,7 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "exact_prob.max_precision_bits",
     "exact_prob.max_rational_bits",
     "exact_prob.max_policy_iterations",
+    "exact_prob.max_state_edge_visits",
     "statistical.max_samples",
     "statistical.max_draws",
     "statistical.max_cycle_steps",

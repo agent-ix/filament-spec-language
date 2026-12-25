@@ -2,12 +2,15 @@
 //! FR-283, FR-522: the emission a clock-bearing trace is authenticated
 //! against, built from a checked package the caller already holds.
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Stop};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
 use fsl_package::{
-    CheckedPackage, Emission, EmitRefusal, TemporalClockSelection, UseEmissionBudget,
+    CheckedPackage, Emission, EmitRefusal, ImportViewRefusal, PackageAdmissionReaderFailure,
+    PackageAdmissionRefusal, TemporalClockSelection, UseEmissionBudget,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
+use ix_trace_rs::implements;
 
 use super::temporal::TemporalAuthentication;
 use fsl_replay_spine::spine::SpineLimits;
@@ -37,10 +40,6 @@ impl PackageAuthentication {
 pub enum AuthenticationFailure {
     /// The caller's handle stopped the emitter or a dependency's read.
     Cancelled(CancelCause),
-    /// A dependency's strict read reached its `i2.read_storage_bytes` bound.
-    Limit(fsl_foundation::diagnostic::LimitExceeded),
-    /// Another kernel stop of a dependency's strict read.
-    Stopped(filament_exact::Stop),
     /// Emission refused for want of the `TemporalClockSelection` of a
     /// clock-bearing temporal declaration.
     MissingSelection {
@@ -57,6 +56,12 @@ pub enum AuthenticationFailure {
     /// package: the dependency closure does not read back, or the
     /// strict read refuses.
     PackagesDoNotAdmit(PackagesStage),
+    /// Emission or read-back reached an `emit.*` or `i2.*` ceiling: the
+    /// setting, its bound and the attempted count.
+    Limit(LimitExceeded),
+    /// A kernel stop with no setting (a value bound or a physical stop):
+    /// no judgement of the package.
+    Stopped(Stop),
     /// An internal failure: emission refused for a reason no caller input
     /// causes.
     Fault(InternalFault),
@@ -75,14 +80,14 @@ pub enum PackagesStage {
 /// and read the bytes back strictly, under `domain_packages` and the
 /// dependency closure, as the clause run of a source does.
 ///
-/// `limits` is the published default [`SpineLimits`] of the emit and import
-/// ceilings: FR-283's request takes no limit for them, so the caller passes
-/// the default.
+/// `limits` carries the caller's `emit.*` and `i2.*` ceilings (FR-255); a
+/// ceiling reached is [`AuthenticationFailure::Limit`] naming its setting.
 ///
 /// # Errors
 ///
-/// [`AuthenticationFailure`] when emission refuses, is cancelled, or does not
-/// read back.
+/// [`AuthenticationFailure`] when emission refuses, is cancelled, reaches a
+/// ceiling, or does not read back.
+#[implements("FR-283-AC-20")]
 pub fn authenticate_emission(
     package: &CheckedPackage,
     selections: &[TemporalClockSelection],
@@ -95,14 +100,13 @@ pub fn authenticate_emission(
     // independent operation: raw emission refuses `SourceUseOwnerRequired`.
     let emitted = if fsl_package::has_original_source_operation(package) {
         let mut owner = UseEmissionBudget::new(emit, cancel);
-        fsl_package::source_emission_operation(package, &mut owner)
-            .and_then(|mut operation| {
-                operation.emit(&fsl_package::EmitRequest {
-                    temporal_selections: Some(selections),
-                    cancel: Some(cancel),
-                    ..fsl_package::EmitRequest::new(emit)
-                })
+        fsl_package::source_emission_operation(package, &mut owner).and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest {
+                temporal_selections: Some(selections),
+                cancel: Some(cancel),
+                ..fsl_package::EmitRequest::new(emit)
             })
+        })
     } else {
         fsl_package::emit(
             package,
@@ -114,7 +118,10 @@ pub fn authenticate_emission(
         )
     };
     let emission = emitted.map_err(|refusal| match refusal {
-        EmitRefusal::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),
+        refusal @ (EmitRefusal::Cancelled { .. }
+        | EmitRefusal::OutputLimit(_)
+        | EmitRefusal::UseLocationLimit { .. }
+        | EmitRefusal::Stopped(_)) => emission_stop(&refusal).unwrap_or_else(emission_fault),
         EmitRefusal::MissingTemporalClockSelection {
             source_ref, span, ..
         } => AuthenticationFailure::MissingSelection {
@@ -138,10 +145,7 @@ pub fn authenticate_emission(
         | EmitRefusal::InvalidTemporalClockValue { .. } => {
             AuthenticationFailure::SelectionsDoNotFit
         }
-        _ => AuthenticationFailure::Fault(InternalFault::new(
-            "FR-050",
-            "emission-of-a-checked-package-with-selections",
-        )),
+        _ => emission_fault(),
     })?;
     let mut evidence = emission.evidence().clone();
     for (identity, document) in domain_packages.iter() {
@@ -164,33 +168,84 @@ pub fn authenticate_emission(
         &mut evidence,
         cancel,
     )
-    .map_err(|refusal| match refusal.stop() {
-        Some(stop) => closure_stop(stop.clone()),
-        None => AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::Closure),
-    })?;
-    let admitted = match filament_contract_model::CheckedPackageV2::read(
+    .map_err(closure_failure)?;
+    let (bounds, storage) = limits.imports.read_resources(cancel);
+    let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
-        filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
-    ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(admitted) => *admitted,
-        _ => {
-            return Err(AuthenticationFailure::PackagesDoNotAdmit(
-                PackagesStage::StrictRead,
-            ))
-        }
-    };
+        limits.imports,
+        &bounds,
+        &storage,
+    )
+    .map_err(read_back_failure)?;
     Ok(PackageAuthentication { emission, admitted })
 }
 
-/// What stopped a dependency's strict read: never a defect of the documents.
-fn closure_stop(stop: filament_exact::Stop) -> AuthenticationFailure {
-    use fsl_foundation::{diagnostic::LimitExceeded, Setting};
-    if let Some(limit) = LimitExceeded::of_storage_stop(Setting::I2ReadStorageBytes, &stop) {
+/// What stopped a strict read under its own `i2.read_storage_bytes` owner: never
+/// a defect of the documents.
+fn closure_stop(stop: Stop) -> AuthenticationFailure {
+    if let Some(limit) =
+        LimitExceeded::of_storage_stop(fsl_foundation::Setting::I2ReadStorageBytes, &stop)
+    {
         return AuthenticationFailure::Limit(limit);
     }
     match stop {
-        filament_exact::Stop::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),
+        Stop::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),
         stop => AuthenticationFailure::Stopped(stop),
+    }
+}
+
+/// The failure a refused emission is when the caller's ceiling or handle
+/// stopped it; `None` for every other refusal.
+fn emission_stop(refusal: &EmitRefusal) -> Option<AuthenticationFailure> {
+    match refusal {
+        EmitRefusal::Cancelled { cause } => Some(AuthenticationFailure::Cancelled(*cause)),
+        EmitRefusal::OutputLimit(limit) | EmitRefusal::UseLocationLimit { limit, .. } => {
+            Some(AuthenticationFailure::Limit(limit.clone()))
+        }
+        EmitRefusal::Stopped(stop) => Some(AuthenticationFailure::Stopped((**stop).clone())),
+        _ => None,
+    }
+}
+
+fn emission_fault() -> AuthenticationFailure {
+    AuthenticationFailure::Fault(InternalFault::new(
+        "FR-050",
+        "emission-of-a-checked-package-with-selections",
+    ))
+}
+
+/// FR-283: a dependency closure that reaches a ceiling says which; any other
+/// closure failure is the documents'.
+fn closure_failure(refusal: ImportViewRefusal) -> AuthenticationFailure {
+    let documents = || AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::Closure);
+    match refusal {
+        ImportViewRefusal::Read { refusal, .. } => match *refusal {
+            StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
+                AuthenticationFailure::Limit(limit)
+            }
+            StageFailure::Stopped(stop) => closure_stop(stop),
+            StageFailure::Cancelled(cause) => AuthenticationFailure::Cancelled(cause),
+            StageFailure::Fault(fault) => AuthenticationFailure::Fault(fault),
+            StageFailure::Refused(_) | StageFailure::RefusedWithPayload(..) => documents(),
+        },
+        ImportViewRefusal::RootEmission { refusal }
+        | ImportViewRefusal::Emission {
+            refusal: Some(refusal),
+            ..
+        } => emission_stop(&refusal).unwrap_or_else(documents),
+        _ => documents(),
+    }
+}
+
+/// FR-283: the strict read-back's ceiling or stop, or its refusal of the
+/// package under the documents.
+fn read_back_failure(refusal: PackageAdmissionRefusal) -> AuthenticationFailure {
+    if let Some(limit) = refusal.limit {
+        return AuthenticationFailure::Limit(*limit);
+    }
+    match refusal.reader_failure.as_deref() {
+        Some(PackageAdmissionReaderFailure::Stopped(stop)) => closure_stop(stop.clone()),
+        _ => AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::StrictRead),
     }
 }

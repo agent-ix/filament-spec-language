@@ -3204,6 +3204,17 @@ type Group<'g, 'w> = (
     Vec<(RequestIndex, &'g ProviderWork<'w>)>,
 );
 
+/// The incomplete result of the items whose package emission `stop` ended.
+fn emission_incomplete(
+    exec: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> fsl_replay::IncompleteCause {
+    exec.portable_stop(stop, None)
+        .map_or(fsl_replay::IncompleteCause::ResourceExhausted, |record| {
+            crate::analyze::stop_cause(&record)
+        })
+}
+
 /// Send one FSpec FR-331 request to each external provider that `items`
 /// route to, after routing and negotiation (FR-635), and return each item's
 /// answer. Nothing is sent once `cancel` has fired: `run` settles every
@@ -3303,18 +3314,32 @@ pub(crate) fn settle_items(
                                     owned.admitted(),
                                 )
                             }
-                            Err(NotAdmitted::Stopped(stop)) => {
+                            Err(failure) => {
+                                // A read or an emission the caller's bounds,
+                                // storage or cancel stopped is its items'
+                                // incomplete result, not a package that did
+                                // not emit.
+                                let stop = match failure {
+                                    NotAdmitted::Stopped(stop) => Some(stop.into_incomplete()),
+                                    NotAdmitted::Other(Some(refusal)) => match *refusal {
+                                        fsl_package_base::EmitRefusal::Stopped(stop) => {
+                                            Some(emission_incomplete(exec, *stop))
+                                        }
+                                        fsl_package_base::EmitRefusal::Cancelled { cause } => {
+                                            Some(emission_incomplete(
+                                                exec,
+                                                filament_exact::Stop::Cancelled { cause },
+                                            ))
+                                        }
+                                        _ => None,
+                                    },
+                                    NotAdmitted::Other(None) | NotAdmitted::Refused(_) => None,
+                                };
                                 for index in indices {
-                                    settled.insert(
-                                        index,
-                                        Err(Refusal::Incomplete(stop.clone().into_incomplete())),
-                                    );
-                                }
-                                continue;
-                            }
-                            Err(_) => {
-                                for index in indices {
-                                    settled.insert(index, Err(Refusal::NotEmitted));
+                                    let refusal = stop
+                                        .clone()
+                                        .map_or(Refusal::NotEmitted, Refusal::Incomplete);
+                                    settled.insert(index, Err(refusal));
                                 }
                                 continue;
                             }

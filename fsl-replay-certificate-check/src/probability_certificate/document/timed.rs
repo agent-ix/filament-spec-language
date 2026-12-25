@@ -9520,9 +9520,7 @@ pub(super) fn expansion_stop(
     stop: fsl_eval::simulation::ExpansionFailure,
 ) -> ProbabilityDocumentError {
     match stop {
-        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-            ProbabilityDocumentError::Stopped(Box::new(record))
-        }
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => meter.stop_record_error(record),
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
         | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))

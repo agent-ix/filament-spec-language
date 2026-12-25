@@ -201,7 +201,7 @@ fn enumerate_controlled(
             .state_predicates(state, &[(predicate, binding)], &mut meter.ctx_mut())
             .map_err(|stop| match stop {
                 fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-                    ProbabilityDocumentError::Stopped(Box::new(record))
+                    meter.stop_record_error(record)
                 }
                 stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
                 | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {

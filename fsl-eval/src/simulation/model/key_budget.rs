@@ -732,7 +732,7 @@ pub(super) mod test_route {
 
     pub(in crate::simulation::model) const SETTINGS: StorageSettings = StorageSettings {
         builder: "storage.builder_bytes",
-        pending: "storage.pending_bytes",
+        pending: "storage.session_bytes",
     };
 
     pub(in crate::simulation::model) fn bounds(cancel: Cancel) -> Bounds {

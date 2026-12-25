@@ -3098,6 +3098,7 @@ pub fn admit_value_invariant_selection<'a>(
         Some(preloaded),
         limits,
         model_limits.ancestor_steps,
+        None,
         bounds,
         storage,
     )?;
@@ -3633,6 +3634,7 @@ pub fn admit_observations<'a>(
                 &named,
                 provisions,
                 invocation,
+                clause.read_members.as_ref(),
                 limits,
                 model_limits,
                 bounds,
@@ -3664,6 +3666,7 @@ pub fn admit_observations<'a>(
                 &named,
                 provisions,
                 invocation,
+                None,
                 limits,
                 model_limits,
                 bounds,
@@ -4151,6 +4154,7 @@ fn admit_invocation_documents<'a>(
     preloaded: Option<InvocationDocuments>,
     limits: ObservationLimits,
     ancestor_steps: u64,
+    read_members: Option<&BTreeSet<String>>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<InvocationAdmission<'a>, AdmissionFailure> {
@@ -4254,7 +4258,7 @@ fn admit_invocation_documents<'a>(
         PostStateRange::Refuse
     };
     let read_machine = state_machine.then_some(clause_context.clone());
-    let mut pre_values = document::admit_population_values(
+    let mut pre_values = document::admit_population_values_reading(
         views,
         types,
         pre_snapshot,
@@ -4262,10 +4266,11 @@ fn admit_invocation_documents<'a>(
         read_machine.clone(),
         PostStateRange::Refuse,
         ancestor_steps,
+        read_members,
         bounds,
         storage,
     )?;
-    let mut post_values = document::admit_population_values(
+    let mut post_values = document::admit_population_values_reading(
         views,
         types,
         post_snapshot,
@@ -4273,6 +4278,7 @@ fn admit_invocation_documents<'a>(
         read_machine,
         post_range,
         ancestor_steps,
+        read_members,
         bounds,
         storage,
     )?;
@@ -4950,6 +4956,7 @@ fn admit_operation(
     named: &NamedReads,
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
+    read_members: Option<&BTreeSet<String>>,
     limits: ObservationLimits,
     model_limits: ModelNormalizationLimits,
     bounds: &Bounds,
@@ -4969,6 +4976,7 @@ fn admit_operation(
         None,
         limits,
         model_limits.ancestor_steps,
+        read_members,
         bounds,
         storage,
     )?;
@@ -5449,6 +5457,7 @@ fn admit_frame_documents<'t>(
         None,
         limits,
         model_limits.ancestor_steps,
+        None,
         bounds,
         storage,
     )?;

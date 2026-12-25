@@ -607,7 +607,12 @@ impl ReplayPackageAdmissionRefusal {
     #[implements("FR-121-AC-42")]
     pub fn cause(&self) -> Option<&str> {
         match self {
-            Self::Budget(refusal) => Some(refusal.catalog_cause()),
+            // A kernel stop (host allocation, storage, cancel) is no reader
+            // cause (FR-096-AC-24).
+            Self::Budget(refusal) => match refusal.reader_failure.as_deref() {
+                Some(fsl_package_read::internal::package_admission::PackageAdmissionReaderFailure::Stopped(_)) => None,
+                _ => Some(refusal.catalog_cause()),
+            },
             Self::Refused { cause, .. } => cause.as_deref(),
             Self::Catalog { .. } | Self::CatalogUnavailable(_) | Self::Incomplete(_) => None,
         }

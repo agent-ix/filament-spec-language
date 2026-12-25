@@ -1885,7 +1885,7 @@ pub(super) struct MonitorRequest {
     /// The path of an FR-641 ledger file.
     #[serde(default)]
     pub ledger: Option<String>,
-    /// The path of a `filament.monitor-state/1` checkpoint to resume from.
+    /// The path of a `filament.monitor-state/2` checkpoint to resume from.
     #[serde(default)]
     pub state: Option<String>,
     /// FR-644's optional FR-251 target, retained raw so every target defect

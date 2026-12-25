@@ -14,7 +14,7 @@ use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 
 pub(in crate::simulation::model) const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Value limits wide enough for every fixture of the model tests.

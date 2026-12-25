@@ -2,6 +2,8 @@
 //! The clause rank's side of the refinement classification: the exhaustive
 //! `match` over a clause run's disposition (FR-342).
 
+use filament_exact::{PhysicalStop, Stop};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Code;
 use fsl_replay_base::outcome::front_end_refusal::RefusalCauseExt as _;
 use fsl_replay_spine::spine::refinement::ClassificationExt as _;
@@ -22,6 +24,27 @@ impl ClassifiableClauseRun for ClauseRunReport {
             classification: classify_disposition(&self.disposition),
         }
     }
+}
+
+/// An admission the kernel stopped: incomplete, keeping the stop's record.
+#[implements("FR-340-AC-4")]
+fn stopped_admission(code: Code, record: Option<StopRecord>) -> Classification {
+    Classification::new(
+        RefinementClass::Incomplete,
+        vec![RefusalCause::new(code, None).stopped(record)],
+    )
+}
+
+/// The common record of a bare kernel stop, naming the setting of its bound.
+fn kernel_record(stop: &Stop) -> Option<StopRecord> {
+    let setting = match stop {
+        Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => {
+            fsl_foundation::stop_record::storage_setting(*class)
+        }
+        _ => fsl_foundation::stop_record::DEADLINE_SETTING,
+    };
+    StopRecord::from_kernel(stop.clone(), setting).ok()
 }
 
 #[implements("FR-342-AC-3")]
@@ -63,15 +86,13 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.catalog.cause()),
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-            AdmissionFailure::Stopped(stop) => one(
-                Incomplete,
+            AdmissionFailure::Stopped(stop) => stopped_admission(
                 fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0,
-                None,
+                kernel_record(stop),
             ),
-            AdmissionFailure::Recorded(record) => one(
-                Incomplete,
+            AdmissionFailure::Recorded(record) => stopped_admission(
                 fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0,
-                None,
+                Some(record.clone()),
             ),
         },
         ClauseDisposition::SnapshotAdmission { failure, .. } => match failure {
@@ -86,15 +107,13 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.catalog.cause()),
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-            AdmissionFailure::Stopped(stop) => one(
-                Incomplete,
+            AdmissionFailure::Stopped(stop) => stopped_admission(
                 fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0,
-                None,
+                kernel_record(stop),
             ),
-            AdmissionFailure::Recorded(record) => one(
-                Incomplete,
+            AdmissionFailure::Recorded(record) => stopped_admission(
                 fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0,
-                None,
+                Some(record.clone()),
             ),
         },
         ClauseDisposition::ArgumentRefusal(refusal) if refusal.cancel_cause().is_some() => {

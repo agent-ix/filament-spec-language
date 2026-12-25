@@ -943,3 +943,145 @@ fn a_timed_step_costs_the_same_after_four_thousand_records_as_after_one_thousand
         "1,000 records: {short:?}, 4,000 records: {long:?}"
     );
 }
+
+/// An `on each` rule whose atom divides by zero where `level` is 2.
+fn dividing(body: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile t = \"filament.temporal.timed/v1\";\n\
+         dimension Time;\n\
+         unit ms : Time = rational(1, 1);\n\
+         record Reading {{ level: Int[0, 9]; go: Boolean; }}\n\
+         function k using v(x: Integer): Integer pure {{ 3 mod x }}\n\
+         temporal Divides using t over (r: Reading) clock \"plant\" \
+         on each (q: Reading) when (q.go) {{ {body} }}\n"
+    )
+}
+
+/// FR-642-AC-8: an atom with no value decides an `on each` clause at the first
+/// position that reaches it, at an activation's own position as at any other,
+/// and not where the stamp alone has already decided the activation; `run`, a
+/// session, its `finish` and a resumed session agree.
+#[test]
+#[trace("FR-642-AC-8")]
+fn an_undefined_atom_decides_only_where_it_is_read() {
+    type Rows<'a> = &'a [(u8, bool, i64)];
+    let always = "always[0 ms, 2 ms] holds(k(2 - r.level) >= 0)";
+    let eventually = "eventually[0 ms, 2 ms] holds(k(2 - r.level) >= 5)";
+    let cases: [(&str, Rows<'_>, u8, bool); 5] = [
+        (always, &[(2, true, 0)], 10, true),
+        (always, &[(0, false, 0), (2, true, 1)], 10, true),
+        (always, &[(0, true, 0), (2, false, 1)], 10, true),
+        (always, &[(0, true, 0), (0, false, 1), (2, false, 5)], 0, false),
+        (eventually, &[(0, true, 0), (0, false, 1), (2, false, 5)], 10, false),
+    ];
+    let level = |level: u8, go: bool| {
+        format!(r#"{{"level":{{"integer":"{level}"}},"go":{{"boolean":{go}}}}}"#)
+    };
+    for (body, rows, exit, undefined) in cases {
+        let world = world_source_mode(&dividing(body), Some(CheckMode::Kernel));
+        let step = |session: &mut MonitorSession<'_>, (value, go, at): (u8, bool, i64)| {
+            let text = level(value, go);
+            session
+                .step(
+                    MonitorObservation {
+                        position: MonitorPosition::Sample(&text),
+                        stamp: Some(MonitorStamp::Exact(stamp(at, 1))),
+                        order_key: None,
+                        missing: &[],
+                    },
+                    &Cancel::new(),
+                )
+                .unwrap();
+        };
+        let finished = |session: MonitorSession<'_>| {
+            let outcome = session.finish(&Cancel::new()).unwrap();
+            let record = &outcome.records[0];
+            (
+                record.report().disposition.exit_code(),
+                record.verdict == MonitorVerdict::Undefined,
+            )
+        };
+        let open = || {
+            world
+                .open(&["Divides"], MonitorTraceKind::Timed, None, 8)
+                .unwrap()
+        };
+
+        let trace = TraceInput::Timed {
+            prefix: rows
+                .iter()
+                .map(|(value, go, at)| TimedObservation {
+                    document: spine::sample_position(&level(*value, *go)),
+                    stamp: fixture_rational(*at, 1),
+                })
+                .collect(),
+            repeat: vec![],
+            period: None,
+            through: None,
+            binding: None,
+        };
+        let authentication = spine::authenticate_emission(
+            world.unit.package(),
+            &world.selections,
+            &world.packages,
+            &SpineLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
+        let report = run_package_temporal(&PackageTemporalRequest {
+            bounds: Default::default(),
+            package: world.unit.package(),
+            packages: &world.packages,
+            model_limits: ModelNormalizationLimits::default(),
+            snapshots: &DocumentProvision::new(),
+            observation_limits: ObservationLimits::default(),
+            name: "Divides",
+            trace: &trace,
+            over: None,
+            ledger: None,
+            sources: &world.sources,
+            authentication: Some(authentication.temporal()),
+        });
+        assert_eq!(
+            report.disposition.exit_code(),
+            exit,
+            "{body} {rows:?}: {:?}",
+            report.disposition
+        );
+
+        let mut session = open();
+        for row in rows {
+            step(&mut session, *row);
+        }
+        assert_eq!(finished(session), (exit, undefined), "{body} {rows:?}");
+
+        let (last, first) = rows.split_last().expect("a row");
+        let mut session = open();
+        for row in first {
+            step(&mut session, *row);
+        }
+        let saved = session.checkpoint().unwrap();
+        let mut resumed = MonitorSession::resume(
+            world.unit.package(),
+            &saved,
+            MonitorOpen {
+                clauses: clauses(&["Divides"]),
+                kind: MonitorTraceKind::Timed,
+                lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                binding: None,
+                cover: None,
+                ledger: None,
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &limits(8),
+            &Cancel::new(),
+        )
+        .unwrap();
+        step(&mut resumed, *last);
+        assert_eq!(finished(resumed), (exit, undefined), "{body} {rows:?}");
+    }
+}

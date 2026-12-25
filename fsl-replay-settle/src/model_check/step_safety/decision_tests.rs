@@ -55,7 +55,7 @@ fn the_private_fold_keeps_row_certification_and_query_rejection_mapping() {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         for standing in [
@@ -161,7 +161,7 @@ fn the_private_fold_selects_original_other_rows_after_counterexamples_and_reject
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         for (changes, rejection, counterexample, original) in [

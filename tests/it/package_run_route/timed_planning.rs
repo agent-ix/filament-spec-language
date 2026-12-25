@@ -579,7 +579,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let mut check = |package, declaration, policies| {
@@ -1760,7 +1760,7 @@ fn directly_check_policy_admission(
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let mut check = |subject: &_, selection: &_| {

@@ -360,23 +360,22 @@ pub fn behaviour_valuations(
                     refusal @ fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. },
                 ),
             ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
+            // A bound or cancellation reached while building a letter or a
+            // value ends the enumeration as any other stop does, keeping the
+            // completed valuations and the stop's own record.
             fsl_eval::simulation::model::BehavioursEnd::Broken(
                 fsl_eval::temporal::ValuationStop::Refused(
                     fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
-                ),
-            ) => match *outcome {
-                fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
-                    return Err(ReplayRefusal::Stopped(Box::new(stop)));
-                }
-                _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
-            },
-            fsl_eval::simulation::model::BehavioursEnd::Broken(
-                fsl_eval::temporal::ValuationStop::Letter(
+                )
+                | fsl_eval::temporal::ValuationStop::Letter(
                     fsl_eval::temporal::LetterStop::NativeConstruction(outcome),
                 ),
             ) => match *outcome {
                 fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
-                    return Err(ReplayRefusal::Stopped(Box::new(stop)));
+                    return Ok(BehaviourValuations {
+                        traces,
+                        end: BehaviourValuationEnd::Halted(Box::new(stop)),
+                    })
                 }
                 _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
             },
