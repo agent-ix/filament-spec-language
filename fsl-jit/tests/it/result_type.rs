@@ -178,3 +178,25 @@ fn suspending_conditional_result_feeds_an_enclosing_expression() {
         }
     }
 }
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn a_resumed_bounded_result_reaches_its_caller_as_a_number() {
+    let package = package_of(
+        "function coerced using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { (if n = 0 then n else coerced(n - 1)) + 0 }\n\
+         function two_mod using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { (if n = 0 then 3 else two_mod(n - 1) + two_mod(n - 1)) mod 7 }\n",
+    );
+    for function in ["coerced", "two_mod"] {
+        let prepared = prepare(&package, &[function]);
+        assert!(
+            unsupported_names(&prepared).is_empty(),
+            "{function} is supported"
+        );
+        for depth in [0, 1, 2, 3, 9] {
+            let arguments = [int(depth)];
+            let expected = interpreted(&package, function, &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
+            assert_eq!(actual.result, expected.result, "{function}({depth})");
+        }
+    }
+}
