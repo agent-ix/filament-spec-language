@@ -395,25 +395,23 @@ pub(crate) struct ModelStepLimit {
     pub(crate) actual: u128,
 }
 
-/// The FR-286 record of a reached model bound. The declaration records and the
-/// intake sizes are inputs to admission; a walk is a search over edges.
+/// The FR-286 record of a reached model bound. Only a supplied byte bound is
+/// an input limit; a record, node or edge count is a search limit (FR-255).
 #[implements("FR-255-AC-6", "FR-226-AC-13")]
 pub(super) fn model_stop(
     setting: fsl_foundation::Setting,
     bound: u64,
     needed: u128,
-    input: bool,
 ) -> fsl_foundation::stop_record::StopRecord {
     use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
-    let cause = if input || setting == fsl_foundation::Setting::ModelDeclarationRecords {
-        StopCause::InputLimit
-    } else {
-        StopCause::SearchLimit
-    };
-    let unit = match setting.kind() {
-        fsl_foundation::diagnostic::LimitKind::EdgeCount => StopUnit::Edges,
-        fsl_foundation::diagnostic::LimitKind::InputBytes => StopUnit::Bytes,
-        _ => StopUnit::Count,
+    let (cause, unit) = match setting.kind() {
+        fsl_foundation::diagnostic::LimitKind::InputBytes => {
+            (StopCause::InputLimit, StopUnit::Bytes)
+        }
+        fsl_foundation::diagnostic::LimitKind::EdgeCount => {
+            (StopCause::SearchLimit, StopUnit::Edges)
+        }
+        _ => (StopCause::SearchLimit, StopUnit::Count),
     };
     // A setting name is never empty, so the named constructor admits it.
     StopRecord::named_limit(cause, setting.name(), bound, needed, unit)
@@ -423,7 +421,7 @@ pub(super) fn model_stop(
 impl ModelStepLimit {
     /// The common FR-286 record for the named search bound.
     pub(crate) fn stop_record(&self) -> fsl_foundation::stop_record::StopRecord {
-        model_stop(self.limit_kind.setting(), self.limit, self.actual, false)
+        model_stop(self.limit_kind.setting(), self.limit, self.actual)
     }
 }
 

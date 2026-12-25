@@ -3539,7 +3539,7 @@ fn qsl204_an_over_limit_domain_package_refuses_admission_naming_the_limit() {
     };
     match admit_p1_under(&domain_package, over).map_err(|outcome| *outcome) {
         Err(NormalizeOutcome::Incomplete(incomplete)) => {
-            assert_eq!(incomplete.cause, filament_exact::StopCause::InputLimit);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
             assert_eq!(incomplete.setting, Some("model.declaration_records"));
             assert_eq!(incomplete.bound, Some(3));
             assert_eq!(
