@@ -708,6 +708,7 @@ impl PackageDeclarations {
             versions,
             meter,
             rows,
+            record_clauses: _,
         } = selected.into_parts();
         let mut declarations = Self::new(source, package_name, identity);
         declarations.models = entries

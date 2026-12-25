@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::ModelPackageDocument;
+use filament_checked::key::DeclarationKey;
 
 /// A package identity a [`ModelPackageInput`] already holds.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -19,6 +20,7 @@ pub struct DuplicatePackageIdentity(pub String);
 pub struct ModelPackageInput {
     documents: BTreeMap<String, (Arc<ModelPackageDocument>, u64)>,
     parse_count: usize,
+    record_clauses: BTreeMap<String, DeclarationKey>,
 }
 
 impl ModelPackageInput {
@@ -58,6 +60,19 @@ impl ModelPackageInput {
         self.documents.insert(identity, (document, source_bytes));
         self.parse_count += 1;
         Ok(())
+    }
+
+    /// Names `owner` as the record that authored the unit clause `clause` in a
+    /// `filament` fence, so the clause's qualified names resolve through that
+    /// record's domain, as a package clause's do (FR-355, FR-366).
+    #[ix_trace_rs::implements("FR-355-AC-13")]
+    pub fn insert_record_clause(&mut self, clause: String, owner: DeclarationKey) {
+        self.record_clauses.insert(clause, owner);
+    }
+
+    /// The unit clauses a record's fence authored, by name.
+    pub(crate) fn record_clauses(&self) -> &BTreeMap<String, DeclarationKey> {
+        &self.record_clauses
     }
 
     /// Looks up a package document by the selected identity.
@@ -104,6 +119,7 @@ impl ModelPackageInput {
             return Err(DuplicatePackageIdentity(identity.clone()));
         }
         self.parse_count += other.parse_count;
+        self.record_clauses.extend(other.record_clauses);
         self.documents.extend(other.documents);
         Ok(())
     }

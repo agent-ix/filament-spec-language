@@ -64,6 +64,7 @@ pub struct SelectedModels {
     versions: BTreeMap<String, String>,
     meter: NormalizationOwner,
     rows: SelectedExactRows,
+    record_clauses: BTreeMap<String, DeclarationKey>,
 }
 
 /// Components extracted from the selected-model admission owner.
@@ -76,6 +77,8 @@ pub struct SelectedModelsParts {
     pub meter: NormalizationSteps,
     /// Exact identity rows retained with the selected models.
     pub rows: SelectedExactRows,
+    /// The unit clauses a record's fence authored, by name, with that record.
+    pub record_clauses: BTreeMap<String, DeclarationKey>,
 }
 
 impl Default for SelectedModels {
@@ -87,6 +90,7 @@ impl Default for SelectedModels {
                 ModelNormalizationLimits::default(),
             )),
             rows: SelectedExactRows::default(),
+            record_clauses: BTreeMap::new(),
         }
     }
 }
@@ -243,6 +247,7 @@ impl SelectedModels {
             versions: self.versions,
             meter: self.meter.into_meter(),
             rows: self.rows,
+            record_clauses: self.record_clauses,
         }
     }
 
@@ -288,6 +293,7 @@ impl SelectedModels {
             versions,
             meter,
             rows,
+            record_clauses,
         } = self;
         let entries = entries
             .into_iter()
@@ -298,6 +304,7 @@ impl SelectedModels {
             versions,
             meter,
             rows,
+            record_clauses,
         })
     }
 
@@ -312,6 +319,7 @@ impl SelectedModels {
             versions,
             meter,
             rows,
+            record_clauses,
         } = self;
         let entries = entries
             .into_iter()
@@ -322,6 +330,7 @@ impl SelectedModels {
             versions,
             meter,
             rows,
+            record_clauses,
         })
     }
 
@@ -417,6 +426,7 @@ impl SelectedModels {
                 ModelNormalizationLimits::UNLIMITED,
             )),
             rows: SelectedExactRows::default(),
+            record_clauses: BTreeMap::new(),
         }
     }
 
@@ -459,6 +469,7 @@ impl SelectedModels {
             }],
             meter: NormalizationOwner::new(meter),
             rows: SelectedExactRows::default(),
+            record_clauses: BTreeMap::new(),
         })
     }
 }
@@ -1105,6 +1116,7 @@ pub fn admit_unit(
         versions,
         meter: NormalizationOwner::new(meter),
         rows,
+        record_clauses: packages.record_clauses().clone(),
     })
 }
 
@@ -1156,6 +1168,7 @@ pub fn admit_units(
         versions,
         meter: admitted.meter,
         rows: admitted.rows,
+        record_clauses: admitted.record_clauses,
     })
 }
 

@@ -5206,6 +5206,16 @@ fn read_filament_clause(
         name = binding.clause,
         body = body,
     );
+    // The record authored the clause, so a name it qualifies resolves through
+    // the record's domain, as `check --fences` resolves it (FR-355, FR-366).
+    let mut package = package;
+    package.insert_record_clause(
+        binding.clause.clone(),
+        filament_checked::key::DeclarationKey {
+            package: identity.clone(),
+            node: owner,
+        },
+    );
     clause::read_inventory_unit(
         intake,
         request,

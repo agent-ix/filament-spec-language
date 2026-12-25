@@ -109,6 +109,9 @@ pub struct StateClauseDeclaration {
     pub name: String,
     /// The source declaring this clause, for FR-480 source-local imports.
     pub source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
+    /// The record whose `filament` fence authored this clause; its domain
+    /// qualifies the body's names (FR-355, FR-366). `None` for a unit's own.
+    pub record_owner: Option<filament_checked::key::DeclarationKey>,
     /// The span of the authored clause name, used for binding refusals.
     pub name_span: fsl_foundation::Span,
     /// The operation name exactly as authored in `on M::T::op`; it is
@@ -155,7 +158,7 @@ impl StateClauseDeclaration {
     fn view(&self) -> ClauseView<'_> {
         ClauseView {
             source_owner: self.source_owner.as_ref(),
-            domain_owner: None,
+            domain_owner: self.record_owner.as_ref(),
             kind: self.kind,
             complete_value: is_complete_value(&self.selection),
             context: Some(self.context.clone()),
