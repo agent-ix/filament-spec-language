@@ -418,8 +418,10 @@ fn run_incomplete_outcome(
                 .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?;
             Ok(WireArgument {
                 parameter: parameter.to_owned(),
-                value: native_run_value(value)
-                    .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?,
+                value: fsl_foundation::unique_json::Deep::new(
+                    native_run_value(value)
+                        .ok_or_else(|| UnbuildableCause::InvalidCall(request_path.to_owned()))?,
+                ),
                 selected_object: None,
             })
         })

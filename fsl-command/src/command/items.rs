@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-651: read several independent selections through the public run command.
 
+use fsl_foundation::unique_json::Deep;
+
 use super::{
     output::NativeResult, prepare_run_bytes_with_sources, RequestOverrides, Result, RunCause,
     RunError, RunLimits, RunResult,
@@ -43,6 +45,13 @@ struct PreparedValueInvariants {
     request: fsl_replay::spine::ValueInvariantsBatchRequest,
 }
 
+/// Read a tree of an items request into a typed member through its text, so a
+/// tree nested past the reader's depth is refused, never recursed over.
+fn read_shallow<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T> {
+    let text = Deep::text_of(value).map_err(RunCause::Json)?;
+    serde_json::from_slice(&text).map_err(RunCause::Json)
+}
+
 /// FR-255: the `items` object carries only the four named members.
 fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> {
     match items
@@ -74,11 +83,14 @@ pub(super) fn run_bytes(
     {
         return Ok(None);
     }
-    let mut request: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
+    // A selection argument nests as deep as its bytes: every tree here is
+    // read, copied, written and released without recursion (FR-650).
+    let mut request = fsl_foundation::unique_json::read(bytes)
+        .map_err(|error| RunCause::Json(serde::de::Error::custom(error)))?;
     let Some(body) = request.get_mut("request").and_then(Value::as_object_mut) else {
         return Ok(None);
     };
-    let Some(items) = body.remove("items") else {
+    let Some(items) = body.remove("items").map(Deep::new) else {
         return Ok(None);
     };
     super::require_interpreter(execution_backend)?;
@@ -127,8 +139,8 @@ pub(super) fn run_bytes(
         .unwrap_or_default();
     let observations = items
         .get("observations")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+        .map(Deep::copy)
+        .unwrap_or_else(|| Deep::new(json!({})));
     let observation_files = observations
         .as_object()
         .map(|observations| {
@@ -223,7 +235,7 @@ pub(super) fn run_bytes(
                 return Err(refused("side", "expected `pre` or `post`"));
             }
         }
-        let mut decoded = value.clone();
+        let mut decoded = Deep::copy(value);
         if find_selector_for(kind, &decoded).is_some() {
             set_selector_reference(
                 kind,
@@ -231,14 +243,20 @@ pub(super) fn run_bytes(
                 json!({"population": "ix://request-preflight/placeholder", "key": "placeholder"}),
             )?;
         }
+        // The selection's reader takes text: a tree reader recurses once per
+        // level of an argument.
         if kind == "call" {
-            serde_json::from_value::<super::wire::Call>(decoded)
+            let text = Deep::text_of(&decoded).map_err(RunCause::Json)?;
+            serde_json::from_slice::<super::wire::Call>(&text)
                 .map_err(|error| refused("selections", error.to_string()))?;
         } else if kind != "value_invariants" {
-            serde_json::from_value::<fsl_replay_spine::spine::ClauseRunSelectionWire>(
-                json!({kind: decoded}),
-            )
-            .map_err(|error| refused("selections", error.to_string()))?;
+            let selection = Deep::new(Value::Object(Map::from_iter([(
+                kind.clone(),
+                decoded.into_inner(),
+            )])));
+            let text = Deep::text_of(&selection).map_err(RunCause::Json)?;
+            serde_json::from_slice::<fsl_replay_spine::spine::ClauseRunSelectionWire>(&text)
+                .map_err(|error| refused("selections", error.to_string()))?;
         }
         let observation = match kind.as_str() {
             "clause" => value.get("observation").and_then(Value::as_str),
@@ -289,11 +307,11 @@ pub(super) fn run_bytes(
                 return Err(refused(member, format!("expected a {expected} document")));
             }
         }
-        normalized.push((index, kind.clone(), value.clone()));
+        normalized.push((index, kind.clone(), Deep::copy(value)));
     }
 
-    let observation_limits = items.get("observation_limits").cloned();
-    let mut expanded = Vec::<(usize, String, Value, Option<Value>, Option<String>)>::new();
+    let observation_limits = items.get("observation_limits").map(Deep::copy);
+    let mut expanded = Vec::<(usize, String, Deep, Option<Value>, Option<String>)>::new();
     let mut population_parameters = std::collections::BTreeMap::new();
     let mut selection_counts = Vec::with_capacity(normalized.len());
     for (index, kind, value) in normalized {
@@ -349,7 +367,7 @@ pub(super) fn run_bytes(
                     let Some(key) = object.get("key").and_then(Value::as_str) else {
                         continue;
                     };
-                    let mut selected_value = value.clone();
+                    let mut selected_value = Deep::copy(&value);
                     set_selector_reference(
                         &kind,
                         &mut selected_value,
@@ -390,16 +408,15 @@ pub(super) fn run_bytes(
             prepared.push((index, object, ItemExecution::PopulationNotHeld(population)));
             continue;
         }
-        let mut single = request.clone();
+        let mut single = Deep::copy(&request);
         let single_body = single
             .get_mut("request")
             .and_then(Value::as_object_mut)
             .expect("request object was checked");
         if kind == "call" {
-            let mut call = value
-                .as_object()
-                .cloned()
-                .ok_or_else(|| refused("call", "expected a call object"))?;
+            let Value::Object(mut call) = Deep::copy(&value).into_inner() else {
+                return Err(refused("call", "expected a call object"));
+            };
             // FR-650-AC-15: a call selection's `snapshot` names an
             // observation key of the items request; the run reads the
             // snapshot file that key names.
@@ -414,20 +431,26 @@ pub(super) fn run_bytes(
             single_body.insert("call".to_owned(), Value::Object(call));
         } else if kind != "value_invariants" {
             let mut clause = Map::new();
-            let selection = json!({kind.clone(): value});
-            clause.insert("selection".to_owned(), selection);
-            clause.insert("observations".to_owned(), observations.clone());
-            if let Some(limits) = observation_limits.clone() {
-                clause.insert("observation_limits".to_owned(), limits);
+            let selection = Map::from_iter([(kind.clone(), Deep::copy(&value).into_inner())]);
+            clause.insert("selection".to_owned(), Value::Object(selection));
+            clause.insert(
+                "observations".to_owned(),
+                Deep::copy(&observations).into_inner(),
+            );
+            if let Some(limits) = &observation_limits {
+                clause.insert(
+                    "observation_limits".to_owned(),
+                    Deep::copy(limits).into_inner(),
+                );
             }
             single_body.insert("clause".to_owned(), Value::Object(clause));
         }
-        let single_bytes = serde_json::to_vec(&single).map_err(RunCause::Json)?;
+        let single_bytes = Deep::text_of(&single).map_err(RunCause::Json)?;
         let execution = if kind == "value_invariants" {
             let input = ValueInvariantInput {
                 selection: &value,
                 observations: &observations,
-                observation_limits: observation_limits.as_ref(),
+                observation_limits: observation_limits.as_deref(),
             };
             let parsed: super::wire::Request =
                 super::request_with_overrides(&single_bytes, overrides)?;
@@ -891,13 +914,9 @@ fn prepare_value_invariants(
     }
     super::validate_extension_entries(&request.extensions)?;
     let observation_files: std::collections::BTreeMap<String, String> =
-        serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
-    let observation_limits: Option<fsl_replay::spine::ObservationLimitsWire> = input
-        .observation_limits
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(RunCause::Json)?;
+        read_shallow(input.observations)?;
+    let observation_limits: Option<fsl_replay::spine::ObservationLimitsWire> =
+        input.observation_limits.map(read_shallow).transpose()?;
     let mut intake = super::intake_with_bytes(
         directory,
         super::FileCounts {
@@ -1385,11 +1404,16 @@ fn set_selector_reference(kind: &str, value: &mut Value, reference: Value) -> Re
                     "expected a population selector in an argument value",
                 )
             })?;
-        argument["value"] = if reference.get("each").is_some() {
+        let selected = if reference.get("each").is_some() {
             reference
         } else {
             json!({"reference": reference})
         };
+        // The replaced selector may hold a tree nested past a recursive drop.
+        drop(Deep::new(std::mem::replace(
+            &mut argument["value"],
+            selected,
+        )));
         return Ok(());
     }
     let Some(over) = value.get_mut("over").and_then(Value::as_object_mut) else {
@@ -1398,7 +1422,10 @@ fn set_selector_reference(kind: &str, value: &mut Value, reference: Value) -> Re
             "expected an object for a population selector",
         ));
     };
-    over.insert("reference".to_owned(), reference);
+    drop(
+        over.insert("reference".to_owned(), reference)
+            .map(Deep::new),
+    );
     Ok(())
 }
 
@@ -1406,7 +1433,7 @@ fn set_clause_self(value: &mut Value, self_object: Value) -> Result<()> {
     let Some(object) = value.as_object_mut() else {
         return Err(refused("clause", "expected a clause selection object"));
     };
-    object.insert("self".to_owned(), self_object);
+    drop(object.insert("self".to_owned(), self_object).map(Deep::new));
     Ok(())
 }
 

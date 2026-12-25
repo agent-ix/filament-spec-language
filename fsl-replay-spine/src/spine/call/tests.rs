@@ -2960,10 +2960,10 @@ fn a_record_argument_beyond_a_unit_bound_refuses_at_its_field() {
         let mut request = call("span", Vec::new());
         request.wire_arguments = vec![crate::spine::call::WireArgument {
             parameter: "r".to_owned(),
-            value: serde_json::json!({"record": {"type": "ix://acme/orders/Span", "fields": {
+            value: fsl_foundation::unique_json::Deep::new(serde_json::json!({"record": {"type": "ix://acme/orders/Span", "fields": {
                 "d": {"kind": "quantity", "unit": "ms",
                     "magnitude": {"kind": "rational", "numerator": magnitude, "denominator": "1"}}
-            }}}),
+            }}})),
             selected_object: None,
         }];
         run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
@@ -3024,7 +3024,7 @@ fn a_unit_bound_reaches_every_slot_of_a_composite_argument() {
         let mut request = call(function, Vec::new());
         request.wire_arguments = vec![crate::spine::call::WireArgument {
             parameter: "r".to_owned(),
-            value,
+            value: fsl_foundation::unique_json::Deep::new(value),
             selected_object: None,
         }];
         run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
@@ -3132,7 +3132,7 @@ fn a_unit_bound_path_is_spelled_in_the_canonical_form_the_caller_wrote() {
             .into_iter()
             .map(|value| crate::spine::call::WireArgument {
                 parameter: "r".to_owned(),
-                value,
+                value: fsl_foundation::unique_json::Deep::new(value),
                 selected_object: None,
             })
             .collect();

@@ -49,6 +49,20 @@ impl<'a> RequestMembers<'a> {
         Ok(Some(Self { envelope, request }))
     }
 
+    /// Whether `request.program.extraction` is present and not `null`.
+    #[cfg(feature = "filament-extraction")]
+    #[ix_trace_rs::string_edge]
+    pub(super) fn selects_extraction(&self) -> bool {
+        self.request
+            .get("program")
+            .and_then(|program| {
+                serde_json::from_str::<std::collections::BTreeMap<String, &RawValue>>(program.get())
+                    .ok()
+            })
+            .and_then(|program| program.get("extraction").copied())
+            .is_some_and(|extraction| extraction.get() != "null")
+    }
+
     /// Whether the envelope names `format`.
     pub(super) fn has_format(&self, format: fsl_foundation::wire_format::WireFormat) -> bool {
         self.envelope
@@ -581,7 +595,8 @@ fn counter<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, 
 #[serde(deny_unknown_fields)]
 pub(super) struct Argument {
     pub parameter: String,
-    pub value: serde_json::Value,
+    /// Read and released without recursion, at any nesting depth (FR-650).
+    pub value: fsl_foundation::unique_json::Deep,
 }
 
 #[derive(Deserialize)]

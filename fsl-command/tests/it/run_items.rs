@@ -759,6 +759,86 @@ fn reference_argument_without_a_snapshot_refuses() {
     );
 }
 
+/// The links of the argument's record chain: far past a tree reader's depth.
+const DEEP_LINKS: usize = 500;
+
+/// FR-650: an argument is read at any nesting depth, by a `call`, a `function`
+/// selection and an items request, on a small stack.
+#[test]
+#[trace("TC-2374", "FR-650-AC-13")]
+fn a_deeply_nested_argument_is_read_on_every_route() {
+    let directory = tempfile::tempdir().unwrap();
+    write_cases(directory.path());
+    extend_unit(
+        directory.path(),
+        "record Link { head: Int[0,9]; tail: Option<Link>; }\n\
+         function chain using v(n: Int[0,100000]): Option<Link> pure decreases(n) \
+         { if n = 0 then none else Some(Link { head: 7, tail: chain(n - 1) }) }\n\
+         function keep using v(c: Option<Link>): Boolean pure { true }\n",
+    );
+    let path = directory.path().to_owned();
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || deep_argument_routes(&path))
+        .expect("the thread starts")
+        .join()
+        .expect("every route reads and releases the argument on the small stack");
+}
+
+fn deep_argument_routes(directory: &Path) {
+    // The argument is written as text: a tree writer recurses once per level.
+    let run = |member: &str, body: Value, argument: &str| {
+        let mut inner = json!({
+            "models": [{"format":"semantic-ir/2.0.0", "source":
+                source("spine-model.semantic-ir.json", "SpineModel")}],
+            "program": {"source": source("spine-unit.native", "SpineUnit")},
+        });
+        inner[member] = body;
+        let request = json!({"format": "native-run/1", "request": inner}).to_string();
+        let path = directory.join("request.json");
+        std::fs::write(&path, request.replace("\"DEEP\"", argument)).unwrap();
+        let mut negotiation = crate::negotiation::Fr290;
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+            &path,
+            &mut negotiation,
+        ))
+        .unwrap_or_else(|error| panic!("{member}: {error}"));
+        let bytes = result.value.to_bytes().expect("the result encodes");
+        (result.exit_code, bytes)
+    };
+    let count = |value: usize| json!({"type": "integer", "value": value.to_string()});
+    let (code, bytes) = run(
+        "call",
+        json!({"function": "chain", "arguments": [{"parameter": "n", "value": count(DEEP_LINKS)}]}),
+        "",
+    );
+    assert_eq!(code, 0);
+    let document = fsl_foundation::unique_json::read(&bytes).expect("canonical JSON");
+    let chain = fsl_foundation::unique_json::Deep::text_of(&document["outcome"]["value"])
+        .expect("the chain is written");
+    let chain = String::from_utf8(chain).expect("canonical JSON is UTF-8");
+    assert_eq!(chain.matches("\"head\"").count(), DEEP_LINKS);
+
+    let arguments = json!([{"parameter": "c", "value": "DEEP"}]);
+    let call = json!({"function": "keep", "arguments": arguments});
+    let function = json!({"name": "keep", "snapshot": "current", "arguments": arguments});
+    for (member, body) in [
+        ("call", call.clone()),
+        (
+            "clause",
+            json!({"observations": observations(), "selection": {"function": function}}),
+        ),
+        (
+            "items",
+            json!({"observations": observations(), "selections": [
+                {"call": call}, {"function": function}]}),
+        ),
+    ] {
+        let (code, bytes) = run(member, body, &chain);
+        assert_eq!(code, 0, "{member}: {}", String::from_utf8_lossy(&bytes));
+    }
+}
+
 /// Append `functions` to the written spine unit.
 fn extend_unit(directory: &Path, functions: &str) {
     let unit = std::fs::read_to_string(directory.join("spine-unit.native")).unwrap();
