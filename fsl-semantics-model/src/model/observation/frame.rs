@@ -27,7 +27,7 @@ use super::helpers::object_reference;
 use super::relationships::{first_link_change, LinkFinding, RawEntry};
 use super::{
     fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef, FrameChange,
-    FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey, SelectedObject,
+    FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey, RawForm, SelectedObject,
     SnapshotValue,
 };
 use crate::model::accounting::{
@@ -184,7 +184,15 @@ fn wire_fields<'a>(
             package: owner.package.clone(),
             node: format!("{}/{name}", owner.node),
         };
-        let value = raw_field(values, name).ok_or_else(|| fault("frame-declared-field-missing"))?;
+        let Some(value) = raw_field(values, name) else {
+            // An optional member admission let the object leave out has no
+            // value to compare; it compares equal to an explicit `absent` and
+            // to the same omission, and differs from a present value.
+            if attribute.field().presence() == filament_exact::Presence::Optional {
+                continue;
+            }
+            return Err(fault("frame-declared-field-missing"));
+        };
         fields.insert(
             key.clone(),
             TypedRaw {
@@ -778,6 +786,10 @@ fn typed_values_equal<'t>(
             bounds,
             storage,
         ),
-        _ => Ok(false),
+        // A left-out optional member and an explicit `{"absent": {}}` admit as
+        // the same Absent value, so they are equal; a present value is not.
+        (Some(only), None) | (None, Some(only)) => {
+            Ok(matches!(only.value.form(), RawForm::Absent))
+        }
     }
 }

@@ -56,7 +56,7 @@
         "request_index":{},"record":{},"result":{},"cause":{},"diagnostic":{},
         "diagnostics":{},"basis":{},"certification":{},"cross_check":{},"accounting":{},
         "load_buffering_diagnostics":{},"measured":{},"verdict":{},"notes":{},
-        "limit_reached":{},"position":{},"counterexample":{},"decisive":{},"witness":{},
+        "limit_reached":{},"position":{},"counterexample":{},"decisive":{},"witness":{},"member_reads":{},
         "evidence":{},"certificate_document":{},"instance":{},"count":{},"min_count":{},
         "clause":{"type":"string"},"axes":{},"category":{},
         "method":{},"max_depth":{},"seed":{},"witness_samples":{},"limits":{},

@@ -4440,7 +4440,7 @@ fn fence_check(
             (
                 path.clone(),
                 fsl_replay::spine::FenceArtifactMetadata {
-                    id: artifact.id.clone(),
+                    id: artifact.name.clone(),
                 },
             )
         })
@@ -4509,7 +4509,7 @@ fn write_fence_package(
     let artifacts: std::collections::BTreeMap<&str, &str> = admitted
         .artifacts
         .iter()
-        .map(|(path, artifact)| (path.as_str(), artifact.id.as_str()))
+        .map(|(path, artifact)| (path.as_str(), artifact.name.as_str()))
         .collect();
     let body = serde_json::json!({
         "format": FENCE_PACKAGE_FORMAT,
@@ -5145,7 +5145,7 @@ fn read_filament_clause(
                         program.source.file
                     ),
                 })?;
-            (admitted.identity.clone(), record.id.clone(), admitted.input)
+            (admitted.identity.clone(), record.name.clone(), admitted.input)
         }
     };
     let owner = format!("ix://{identity}/{record_id}");
