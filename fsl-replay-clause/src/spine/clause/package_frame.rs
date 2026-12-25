@@ -94,6 +94,12 @@ pub fn run_package_frame(
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    // The run's value limits bound its admission and evaluation, not the
+    // reading of the package's own model, which the package's limits bound.
+    let model_bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        request.cancel,
+    );
     let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
     let Some(identity) = request
         .package
@@ -106,7 +112,7 @@ pub fn run_package_frame(
         request.package,
         request.packages,
         request.model_limits,
-        ctx.bounds(),
+        &model_bounds,
         storage,
     )
     .map_err(Box::new)?;
@@ -123,7 +129,7 @@ pub fn run_package_frame(
     };
     let name = request.operation.operation.as_str();
     let Some(frame) = model
-        .operation_frame(context, name, ctx.bounds(), ctx.builder())
+        .operation_frame(context, name, &model_bounds, ctx.builder())
         .map_err(Box::new)?
     else {
         return Ok(missing());

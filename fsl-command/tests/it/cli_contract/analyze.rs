@@ -502,7 +502,7 @@ fn a_cancelled_run_settles_every_item_incomplete() {
             .iter()
             .zip(["WithinCapacity", "NeverFull"])
         {
-            assert_eq!(item["claim"], claim, "{item}");
+            assert_eq!(item["claim_name"], claim, "{item}");
             assert_eq!(
                 item["record"]["cause"],
                 json!({"kind": "cancelled", "source": source}),

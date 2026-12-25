@@ -1246,9 +1246,7 @@ impl OpenRequest {
     #[implements("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21")]
     fn settle(self, cancel: &Cancel, cause: RunCause) -> Result<SettledRun> {
         match cancel.cause() {
-            Some(source)
-                if !self.items.is_empty() && cause.code() == fsl_foundation::Code::Cancelled =>
-            {
+            Some(source) if !self.items.is_empty() && is_interruption(&cause) => {
                 fsl_analyze::analyze::document::settle_open_items(
                     self.items,
                     source,
@@ -1261,6 +1259,19 @@ impl OpenRequest {
             _ => Err(cause),
         }
     }
+}
+
+/// Whether `cause` is a cancellation or a deadline, as the refusal of that
+/// code or as the portable stop record a settled run carries.
+fn is_interruption(cause: &RunCause) -> bool {
+    if cause.code() == fsl_foundation::Code::Cancelled {
+        return true;
+    }
+    let RunCause::SpineRun(refusal) = cause else {
+        return false;
+    };
+    matches!(refusal.as_ref(), fsl_replay::spine::RunRefusal::Stopped(record)
+        if fsl_foundation::stop_record::interruption(record).is_some())
 }
 
 /// The handle a request file is read under. Items are open once the request

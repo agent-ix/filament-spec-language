@@ -335,7 +335,7 @@ fn a_pre_cancelled_request_stops_the_package_request_as_cancelled() {
             .expect_err("a pre-cancelled handle stops the request");
         assert_eq!(fsl_command::command::package_admissions() - before, 0);
         assert_eq!(
-            tripping.tripped(),
+            tripping.cause(),
             Some(filament_exact::CancelCause::Requested)
         );
         assert!(matches!(
