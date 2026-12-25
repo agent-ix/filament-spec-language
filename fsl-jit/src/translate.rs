@@ -1678,18 +1678,6 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         } else {
             None
         };
-        // What the receiver of this continuation reads: the function's declared
-        // result for the outermost frame, else the type predicted for `node`.
-        let expected = if outermost {
-            self.state
-                .get(&self.current_function)
-                .and_then(|state| match state {
-                    State::Declared(_, ty) | State::Done(_, ty) => Some(*ty),
-                    State::Unsupported(_) => None,
-                })
-        } else {
-            self.continuation_result_type(node)
-        };
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
@@ -1807,7 +1795,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     Some(emitter.builder.ins().func_addr(pointer, cleanup_ref));
                 emitter.return_data = Some(record);
             }
-            let (mut resumed, ty) = if tail_position {
+            let (resumed, _) = if tail_position {
                 emitter.emit_tail(node, 0)?
             } else {
                 emitter.emit(node, 0)?
@@ -1822,20 +1810,6 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 .return_data
                 .ok_or_else(|| fault("jit-return-data-present"))?;
             if !emitter.terminated {
-                let conversion = match (ty, expected) {
-                    (Ty::Int(..), Some(Ty::Opaque)) => Some(OpKind::MaterializeInteger),
-                    (Ty::Opaque, Some(Ty::Int(..))) => Some(OpKind::UnboxInteger),
-                    _ => None,
-                };
-                if let Some(conversion) = conversion {
-                    let zero = emitter.builder.ins().iconst(types::I64, 0);
-                    resumed = emitter.shim_call_typed(
-                        node,
-                        conversion,
-                        (resumed, ty),
-                        (zero, Ty::Opaque),
-                    );
-                }
                 let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
                 emitter.builder.ins().return_call_indirect(
                     return_signature,
