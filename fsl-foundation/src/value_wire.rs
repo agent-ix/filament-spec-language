@@ -35,7 +35,7 @@ use filament_exact::{
     Decimal, DecimalType, EffectiveId, EnumMember, EnumShape, FieldValue, FloatType, IeeeValue,
     IeeeWidth, Integer, IntegerInterval, ObjectId, ObjectReference, OptionValue, Outcome, Presence,
     Quantity, Rational, RationalDomain, RoundingMode, Stop, TextPayload, TextProfile, TextType,
-    UnitDomain, UnitId, Value, ValueType,
+    Timestamp, UnitDomain, UnitId, Uuid, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use ix_trace_rs::implements;
@@ -125,6 +125,15 @@ fn refined<T>(result: Result<T, Stop>, member: &'static str) -> Result<T, ValueW
         Ok(value) => Ok(value),
         Err(Stop::Semantic(_)) => Err(ValueWireError::Value(member)),
         Err(stop) => Err(ValueWireError::Stopped(stop)),
+    }
+}
+
+/// A kernel refusal of a constructor's operands is `member` being invalid; any
+/// other stop is a stop.
+fn stopped_member(stop: Stop, member: &'static str) -> ValueWireError {
+    match stop {
+        Stop::Semantic(_) => ValueWireError::Value(member),
+        stop => ValueWireError::Stopped(stop),
     }
 }
 
@@ -607,6 +616,8 @@ enum TypeLeafWire {
         text_type: TextTypeWire,
     },
     String,
+    Uuid,
+    Timestamp,
     Enum {
         ordered: bool,
         variants: Vec<String>,
@@ -683,6 +694,7 @@ impl TypeLeafWire {
                 text_type.read()?;
             }
             Self::String => {}
+            Self::Uuid | Self::Timestamp => {}
             Self::Enum { ordered, variants } => {
                 let variants = variants
                     .iter()
@@ -755,6 +767,8 @@ impl TypeLeafWire {
                 text_type: TextTypeWire::of(text_type),
             },
             ValueType::String => Self::String,
+            ValueType::Uuid => Self::Uuid,
+            ValueType::Timestamp => Self::Timestamp,
             ValueType::Enum(shape) => Self::Enum {
                 ordered: shape.is_ordered(),
                 variants: shape
@@ -781,9 +795,7 @@ impl TypeLeafWire {
             | ValueType::CarriedQuantity(_)
             | ValueType::Map(_)
             | ValueType::Bytes
-            | ValueType::JsonObject
-            | ValueType::Uuid
-            | ValueType::Timestamp => return Ok(None),
+            | ValueType::JsonObject => return Ok(None),
         }))
     }
 
@@ -834,6 +846,8 @@ impl TypeLeafWire {
             Self::Quantity { unit } => ValueType::Quantity(keys.unit(&unit)?),
             Self::Text { text_type } => ValueType::Text(text_type.read()?),
             Self::String => ValueType::String,
+            Self::Uuid => ValueType::Uuid,
+            Self::Timestamp => ValueType::Timestamp,
             Self::Enum { ordered, variants } => {
                 let variants = variants
                     .iter()
@@ -906,6 +920,12 @@ enum ScalarWire {
     String {
         text: String,
     },
+    Uuid {
+        text: String,
+    },
+    Timestamp {
+        nanoseconds: String,
+    },
     Enum {
         variant: String,
         rank: u32,
@@ -967,6 +987,13 @@ impl ScalarWire {
                 admitted_text(&payload, text_type, w)?;
             }
             Self::String { .. } => {}
+            Self::Uuid { text } => {
+                Uuid::from_canonical_text(&text).map_err(|_| ValueWireError::Value("text"))?;
+            }
+            Self::Timestamp { nanoseconds } => {
+                Timestamp::from_canonical_text(&nanoseconds, w.bounds, w.storage)
+                    .map_err(|stop| stopped_member(stop, "nanoseconds"))?;
+            }
             Self::Enum { variant, .. } => {
                 spelled(
                     crate::identity_text::variant_from_text(&variant, w),
@@ -1025,6 +1052,12 @@ impl ScalarWire {
             Value::String(text) => Self::String {
                 text: text.as_str().to_owned(),
             },
+            Value::Uuid(uuid) => Self::Uuid {
+                text: uuid.to_string(),
+            },
+            Value::Timestamp(stamp) => Self::Timestamp {
+                nanoseconds: stamp.nanoseconds().to_string(),
+            },
             Value::Enum(member) => Self::Enum {
                 variant: crate::identity_text::variant_text(member.variant(), w)?
                     .unwrap_or_default(),
@@ -1045,8 +1078,6 @@ impl ScalarWire {
             | Value::Map(_)
             | Value::Bytes(_)
             | Value::JsonObject(_)
-            | Value::Uuid(_)
-            | Value::Timestamp(_)
             | Value::UnavailableSequenceOccurrence => return Ok(None),
         }))
     }
@@ -1084,6 +1115,13 @@ impl ScalarWire {
                 Value::Text(admitted_text(&payload, text_type, w)?)
             }
             Self::String { text } => refined(Value::string(&text, w.bounds, w.storage), "text")?,
+            Self::Uuid { text } => Value::Uuid(
+                Uuid::from_canonical_text(&text).map_err(|_| ValueWireError::Value("text"))?,
+            ),
+            Self::Timestamp { nanoseconds } => Value::Timestamp(
+                Timestamp::from_canonical_text(&nanoseconds, w.bounds, w.storage)
+                    .map_err(|stop| stopped_member(stop, "nanoseconds"))?,
+            ),
             Self::Enum { variant, rank } => Value::Enum(refined(
                 EnumMember::construct(
                     spelled(
@@ -1301,10 +1339,7 @@ impl filament_canonical::Encode for ElementEncode<'_> {
                     // A state clause cannot name a population (ADR-016 FE-4),
                     // so no claim's domain holds one, and no source form
                     // builds a union.
-                    Value::Population(_)
-                    | Value::Uuid(_)
-                    | Value::Timestamp(_)
-                    | Value::Union(_) => {
+                    Value::Population(_) | Value::Union(_) => {
                         self.unsupported.set(true);
                         return Err(filament_canonical::Error::Serialize(
                             "this value kind has no deciding-element encoding".to_owned(),
@@ -1322,9 +1357,7 @@ impl filament_canonical::Encode for ElementEncode<'_> {
                     },
                 },
                 Emit::Type(value_type) => match value_type {
-                    ValueType::Uuid
-                    | ValueType::Timestamp
-                    | ValueType::Map(_)
+                    ValueType::Map(_)
                     | ValueType::BoundedQuantity(_)
                     | ValueType::CarriedQuantity(_) => {
                         self.unsupported.set(true);

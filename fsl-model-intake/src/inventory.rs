@@ -52,6 +52,16 @@ pub enum InventoryPackageFailure {
     /// The assembled package failed FCD's Semantic IR validation.
     #[error("{} package validation diagnostic(s): {}", .0.len(), describe_diagnostics(.0))]
     Validation(Vec<Diagnostic>),
+    /// Two records need one FSL identifier.
+    #[error("record `{record}` needs the FSL identifier `{name}`, which `{holder}` holds")]
+    Name {
+        /// The record whose id is not an FSL identifier.
+        record: String,
+        /// The record that holds the identifier.
+        holder: String,
+        /// The identifier both need.
+        name: String,
+    },
     /// FSL intake refused the validated Semantic IR document.
     #[error("package intake refused: {0:?}")]
     Intake(ModelRefusal),
@@ -101,6 +111,10 @@ pub struct InventoryPackage {
 pub struct InventoryArtifact {
     /// Frontmatter `id`.
     pub id: String,
+    /// The FSL identifier the artifact's type is declared and addressed by: the
+    /// `id` when it is one, else the type's display name, else the `id` with each
+    /// character an identifier cannot hold replaced.
+    pub name: String,
     /// Frontmatter `object`, absent for composed or non-object documents.
     pub object: Option<String>,
     /// Whether one of the supplied module manifests declares this object type.
@@ -137,7 +151,7 @@ pub fn package_input_from_inventory(
         .map_err(InventoryPackageFailure::Bundle)?;
     check_inventory_cancel(cancel)?;
     let package_identity = inventory_bundle.package().identity();
-    let artifacts = inventory_bundle
+    let artifacts: BTreeMap<String, InventoryArtifact> = inventory_bundle
         .documents()
         .iter()
         .map(|document| {
@@ -145,6 +159,7 @@ pub fn package_input_from_inventory(
                 document.path().to_owned(),
                 InventoryArtifact {
                     id: document.id().to_owned(),
+                    name: document.id().to_owned(),
                     object: document.object().map(str::to_owned),
                     object_type_available: document
                         .object()
@@ -203,8 +218,18 @@ pub fn package_input_from_inventory(
     check_inventory_cancel(cancel)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
     check_inventory_cancel(cancel)?;
-    let bytes =
-        with_transition_rows(document.bytes()).map_err(InventoryPackageFailure::Assemble)?;
+    let ids: Vec<&str> = artifacts
+        .values()
+        .map(|artifact| artifact.id.as_str())
+        .collect();
+    let (bytes, names) = with_fsl_names(document.bytes(), &ids)?;
+    let bytes = with_transition_rows(&bytes).map_err(InventoryPackageFailure::Assemble)?;
+    let mut artifacts = artifacts;
+    for artifact in artifacts.values_mut() {
+        if let Some(name) = names.get(&artifact.id) {
+            artifact.name.clone_from(name);
+        }
+    }
     let input =
         super::package_input([bytes.as_slice()], bounds, storage).map_err(
             |failure| match failure {
@@ -249,8 +274,28 @@ fn last_segment(identity: &str) -> &str {
     identity.rsplit('/').next().unwrap_or(identity)
 }
 
+/// Whether `types` holds a type of the author's own under the row type's
+/// identity: any type there that is not the generated row record.
+fn declares_own_row_type(types: &[serde_json::Value], identity: &str) -> bool {
+    const GENERATED: [&str; 4] = ["fromState", "toState", "trigger", "guard"];
+    types
+        .iter()
+        .filter(|declared| declared["identity"] == identity)
+        .any(|declared| {
+            let fields: Vec<&str> = declared["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|field| field["name"].as_str())
+                .collect();
+            fields != GENERATED
+        })
+}
+
 /// The transition tables of the state machines of one package document: every
-/// type that declares transitions.
+/// type that declares transitions, except a machine whose package declares its
+/// own type under the machine's row-type name, which keeps the author's type
+/// and gets no generated table.
 pub fn transition_tables(document: &serde_json::Value) -> Vec<TransitionTable> {
     let Some(types) = document["types"].as_array() else {
         return Vec::new();
@@ -261,7 +306,11 @@ pub fn transition_tables(document: &serde_json::Value) -> Vec<TransitionTable> {
             let transitions = declared["transitions"]
                 .as_array()
                 .filter(|rows| !rows.is_empty())?;
-            let machine = last_segment(declared["identity"].as_str()?).to_owned();
+            let identity = declared["identity"].as_str()?;
+            let machine = last_segment(identity).to_owned();
+            if declares_own_row_type(types, &format!("{identity}{TRANSITION_ROW_SUFFIX}")) {
+                return None;
+            }
             let rows = transitions
                 .iter()
                 .map(|row| {
@@ -435,4 +484,236 @@ fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure
         }
     }
     Ok(())
+}
+
+/// Whether `text` is shaped as an FSL identifier.
+fn identifier_shaped(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|next| next.is_ascii_alphanumeric() || next == '_')
+}
+
+/// `id` with each character an identifier cannot hold replaced by `_`.
+fn sanitized(id: &str) -> String {
+    let mut name: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if !name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    {
+        name.insert(0, '_');
+    }
+    name
+}
+
+/// Replace the identity prefix `old` with `new` in every string of `value`
+/// that is `old` or continues it with `/`, and every string `slots` names.
+fn rename_identity(
+    value: &mut serde_json::Value,
+    old: &str,
+    new: &str,
+    slots: &BTreeMap<String, String>,
+) {
+    match value {
+        serde_json::Value::String(text) => {
+            if text == old {
+                *text = new.to_owned();
+            } else if let Some(rest) = text.strip_prefix(old).filter(|rest| rest.starts_with('/')) {
+                *text = format!("{new}{rest}");
+            } else if let Some(renamed) = slots.get(text.as_str()) {
+                text.clone_from(renamed);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                rename_identity(item, old, new, slots);
+            }
+        }
+        serde_json::Value::Object(members) => {
+            for (_, member) in members.iter_mut() {
+                rename_identity(member, old, new, slots);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every `identity` member of `value`, at any depth.
+fn declared_identities<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                declared_identities(item, found);
+            }
+        }
+        serde_json::Value::Object(members) => {
+            for (key, member) in members {
+                match member.as_str() {
+                    Some(identity) if key == "identity" => found.push(identity),
+                    _ => declared_identities(member, found),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The new spelling of each identity that carries the type id `id` outside the
+/// type's own path (FCD FR-095): the `variant/` and `constraint/` identities
+/// of the type itself, and every `relationship/<owner>-<verb>-<target>` that
+/// names it as owner or target. Intake checks a case and a relationship
+/// identity against the names of their owner and target.
+fn slot_renames(
+    types: &[serde_json::Value],
+    package: &str,
+    (id, name): (&str, &str),
+) -> BTreeMap<String, String> {
+    let old = format!("ix://{package}/{id}");
+    let relationship = format!("ix://{package}/relationship/");
+    let mut renames = BTreeMap::new();
+    for declared in types {
+        let owns = declared["identity"].as_str() == Some(old.as_str());
+        if owns {
+            let mut found = Vec::new();
+            declared_identities(declared, &mut found);
+            for identity in found {
+                for (slot, separator) in
+                    [("variant", '-'), ("constraint", '-'), ("constraint", '/')]
+                {
+                    let prefix = format!("ix://{package}/{slot}/{id}{separator}");
+                    if let Some(rest) = identity.strip_prefix(&prefix) {
+                        renames.insert(
+                            identity.to_owned(),
+                            format!("ix://{package}/{slot}/{name}{separator}{rest}"),
+                        );
+                    }
+                }
+            }
+        }
+        for declared in declared["relationships"].as_array().into_iter().flatten() {
+            let Some(identity) = declared["identity"].as_str() else {
+                continue;
+            };
+            let Some(mut tail) = identity.strip_prefix(&relationship).map(str::to_owned) else {
+                continue;
+            };
+            if owns {
+                if let Some(rest) = tail.strip_prefix(&format!("{id}-")) {
+                    tail = format!("{name}-{rest}");
+                }
+            }
+            if declared["targetEnd"]["type"].as_str() == Some(old.as_str()) {
+                if let Some(rest) = tail.strip_suffix(&format!("-{id}")) {
+                    tail = format!("{rest}-{name}");
+                }
+            }
+            let renamed = format!("{relationship}{tail}");
+            if renamed != identity {
+                renames.insert(identity.to_owned(), renamed);
+            }
+        }
+    }
+    renames
+}
+
+/// Declare each artifact whose id is not an FSL identifier (a hyphenated
+/// `SM-ORDER-LIFECYCLE`) under an identifier a rule can name: the type's display
+/// name when that is one no declaration holds, else the id sanitized. Every
+/// identity that carries the id is renamed with it. Returns the document and
+/// each renamed id's new name; two records that need one name are refused.
+#[implements("FR-355-AC-19")]
+fn with_fsl_names(
+    bytes: &[u8],
+    ids: &[&str],
+) -> Result<(Vec<u8>, BTreeMap<String, String>), InventoryPackageFailure> {
+    let mut document: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(InventoryPackageFailure::Assemble)?;
+    let package = document["package"]["identity"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut names: BTreeMap<String, String> = BTreeMap::new();
+    for id in ids.iter().copied().filter(|id| !identifier_shaped(id)) {
+        let types = document["types"].as_array().cloned().unwrap_or_default();
+        let old = format!("ix://{package}/{id}");
+        let Some(declared) = types
+            .iter()
+            .find(|declared| declared["identity"].as_str() == Some(old.as_str()))
+        else {
+            continue;
+        };
+        let display = declared["displayName"].as_str().unwrap_or_default();
+        let mut taken = Vec::new();
+        declared_identities(&document, &mut taken);
+        let free = |name: &str| !taken.contains(&format!("ix://{package}/{name}").as_str());
+        let fallback = sanitized(id);
+        let name = if identifier_shaped(display) && free(display) {
+            display.to_owned()
+        } else if free(&fallback) {
+            fallback
+        } else {
+            let holder = names
+                .iter()
+                .find(|(_, name)| **name == fallback)
+                .map_or(fallback.as_str(), |(holder, _)| holder.as_str());
+            return Err(InventoryPackageFailure::Name {
+                record: id.to_owned(),
+                holder: holder.to_owned(),
+                name: fallback.clone(),
+            });
+        };
+        let new = format!("ix://{package}/{name}");
+        let slots = slot_renames(&types, &package, (id, &name));
+        rename_identity(&mut document, &old, &new, &slots);
+        names.insert(id.to_owned(), name);
+    }
+    let bytes = serde_json::to_vec(&document).map_err(InventoryPackageFailure::Assemble)?;
+    Ok((bytes, names))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_fsl_names;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    /// QSL-4967: a relationship identity names its owner and its target, so
+    /// both follow a renamed record, whichever is renamed first.
+    #[test]
+    #[trace("FR-355-AC-19")]
+    fn a_relationship_identity_follows_its_renamed_owner_and_target() {
+        let document = json!({
+            "package": {"identity": "fixture/domain"},
+            "types": [
+                {"identity": "ix://fixture/domain/ACC-MAIN", "displayName": "Account"},
+                {
+                    "identity": "ix://fixture/domain/DOM-SHOP",
+                    "displayName": "Shop",
+                    "relationships": [{
+                        "identity": "ix://fixture/domain/relationship/DOM-SHOP-has-ACC-MAIN",
+                        "targetEnd": {"type": "ix://fixture/domain/ACC-MAIN"}
+                    }]
+                }
+            ]
+        });
+        let bytes = serde_json::to_vec(&document).unwrap();
+        for ids in [["ACC-MAIN", "DOM-SHOP"], ["DOM-SHOP", "ACC-MAIN"]] {
+            let (renamed, _) = with_fsl_names(&bytes, &ids).unwrap();
+            let renamed: Value = serde_json::from_slice(&renamed).unwrap();
+            let relationship = &renamed["types"][1]["relationships"][0];
+            assert_eq!(
+                relationship["identity"], "ix://fixture/domain/relationship/Shop-has-Account",
+                "{ids:?}"
+            );
+            assert_eq!(
+                relationship["targetEnd"]["type"], "ix://fixture/domain/Account",
+                "{ids:?}"
+            );
+        }
+    }
 }
