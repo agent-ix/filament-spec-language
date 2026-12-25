@@ -421,14 +421,16 @@ fn a_saved_state_refuses_changed_content_under_unchanged_names() {
     }
     let path = directory.path().join("saved.json");
     let saved = std::fs::read_to_string(&path).expect("the state is written");
-    let older = saved.replace("filament.monitor-state/2", "filament.monitor-state/1");
-    assert_ne!(saved, older);
-    std::fs::write(&path, older).expect("the state is rewritten");
-    let (_, refused) = run(&original, Some("saved.json"), &next);
-    assert!(
-        refused.to_string().contains("monitor-state-mismatch"),
-        "{refused}"
-    );
+    for format in ["filament.monitor-state/1", "filament.monitor-state/2"] {
+        let older = saved.replace("filament.monitor-state/3", format);
+        assert_ne!(saved, older);
+        std::fs::write(&path, older).expect("the state is rewritten");
+        let (_, refused) = run(&original, Some("saved.json"), &next);
+        assert!(
+            refused.to_string().contains("monitor-state-mismatch"),
+            "{refused}"
+        );
+    }
 }
 
 /// FR-643-AC-17: a change to a library the checkpoint's package was checked

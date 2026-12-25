@@ -1012,3 +1012,338 @@ fn an_undefined_atom_decides_only_where_it_is_read() {
         assert_eq!(finished(resumed), (exit, undefined), "{body} {rows:?}");
     }
 }
+
+const BREACHES: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Reading { req: Boolean; ack: Boolean; }
+temporal Each using t over (r: Reading) clock "plant" on each (x: Reading) {
+    holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack)
+}
+temporal Window using t over (r: Reading) clock "plant" on origin {
+    always[0 ms, 300 ms] holds(r.req = false)
+}
+temporal Mixed using t over (r: Reading) clock "plant" on origin {
+    always ((holds(r.req) implies eventually[0 ms, 500 ms] holds(r.ack))
+        and holds(r.req or r.ack))
+}
+"#;
+
+/// A status a step reports as changed: its record, position and horizon, or
+/// `None` for a limit.
+type Reported = (usize, Option<(u64, ExactRational)>);
+
+fn reading(status: &fsl_analyze::monitor_session::ClauseStatus) -> Option<(u64, ExactRational)> {
+    let reading = status.settlement()?.reading.as_ref()?;
+    match &reading.horizon {
+        MonitorStamp::Exact(horizon) => Some((reading.position?, *horizon)),
+        MonitorStamp::Tick(_) => None,
+    }
+}
+
+/// Every settled status `step` names as changed.
+fn reported(record: usize, step: &fsl_analyze::monitor_session::MonitorStep) -> Vec<Reported> {
+    step.statuses
+        .iter()
+        .filter(|(name, status)| step.changed.contains(name) && status.is_settled())
+        .map(|(_, status)| (record, reading(status)))
+        .collect()
+}
+
+/// Every breach the one `clause` of `source` reports over `rows`, one sample
+/// and stamp each. The settled report and the outcome stay the first breach's.
+fn breaches(source: &str, clause: &str, rows: &[(String, i64)]) -> Vec<Reported> {
+    let world = world_source_mode(source, Some(CheckMode::Kernel));
+    let limit = fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS;
+    let mut session = world
+        .open(&[clause], MonitorTraceKind::Timed, None, limit)
+        .unwrap();
+    let mut found = Vec::new();
+    let mut settled = None;
+    for (record, (text, at)) in rows.iter().enumerate() {
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(text),
+                    stamp: Some(MonitorStamp::Exact(stamp(*at, 1))),
+                    order_key: None,
+                    missing: &[],
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        found.extend(reported(record, &step));
+        let first = &step.statuses[0].1;
+        if settled.is_none() && first.is_settled() {
+            settled = Some((
+                members(first.record().report()),
+                first.settlement().cloned(),
+            ));
+        }
+        if step.changed.is_empty() {
+            if let Some((report, settlement)) = &settled {
+                assert_eq!(&members(first.record().report()), report);
+                assert_eq!(&first.settlement().cloned(), settlement);
+            }
+        }
+    }
+    let outcome = session.finish(&Cancel::new()).unwrap();
+    if let Some((report, settlement)) = settled {
+        assert_eq!(members(outcome.records[0].report()), report);
+        assert_eq!(Some(outcome.settlements[0].clone()), settlement);
+    }
+    found
+}
+
+fn at(record: usize, position: u64, horizon: i64) -> Reported {
+    (record, Some((position, stamp(horizon, 1))))
+}
+
+/// `(req, ack, stamp)` rows as samples.
+fn requests(rows: &[(bool, bool, i64)]) -> Vec<(String, i64)> {
+    rows.iter()
+        .map(|(req, ack, at)| (sample(*req, *ack), *at))
+        .collect()
+}
+
+/// FR-643-AC-18: each request that misses its deadline is one breach, at the
+/// request's position, for the origin clause and the `on each` one.
+#[test]
+#[trace("FR-643-AC-18")]
+fn each_missed_deadline_is_a_breach_of_its_own() {
+    let rows = requests(&[
+        (true, false, 0),
+        (false, false, 100),
+        (false, false, 250),
+        (true, false, 300),
+        (false, false, 600),
+        (false, false, 700),
+    ]);
+    let expected = vec![at(2, 0, 250), at(4, 3, 600)];
+    assert_eq!(breaches(SOURCE, "Ack", &rows), expected);
+    assert_eq!(breaches(BREACHES, "Each", &rows), expected);
+}
+
+/// FR-643-AC-18: breaches one call shows are one status each, by position, in
+/// the call that settles the clause and in a later one.
+#[test]
+#[trace("FR-643-AC-18")]
+fn breaches_of_one_call_are_reported_in_position_order() {
+    let rows = requests(&[
+        (true, false, 0),
+        (true, false, 100),
+        (false, false, 500),
+        (true, false, 600),
+        (true, false, 700),
+        (false, false, 1000),
+    ]);
+    let expected = vec![
+        at(2, 0, 500),
+        at(2, 1, 500),
+        at(5, 3, 1000),
+        at(5, 4, 1000),
+    ];
+    assert_eq!(breaches(SOURCE, "Ack", &rows), expected);
+    assert_eq!(breaches(BREACHES, "Each", &rows), expected);
+}
+
+/// FR-643-AC-18: an `always` over a state predicate reports each violating
+/// position, and a bounded one none past its window.
+#[test]
+#[trace("FR-643-AC-18")]
+fn an_always_clause_reports_each_violating_position() {
+    let calls: Vec<_> = (0_i64..)
+        .zip([0, 0, 6, 0, 7, 8, 0])
+        .map(|(index, calls)| (step_sample(calls), index * 1000))
+        .collect();
+    assert_eq!(
+        breaches(BOUNDED, "Bounded", &calls),
+        vec![at(2, 2, 2000), at(4, 4, 4000), at(5, 5, 5000)]
+    );
+    let rows = requests(&[
+        (false, false, 0),
+        (true, false, 100),
+        (true, false, 200),
+        (false, false, 400),
+        (true, false, 500),
+    ]);
+    assert_eq!(
+        breaches(BREACHES, "Window", &rows),
+        vec![at(1, 1, 100), at(2, 2, 200)]
+    );
+}
+
+/// FR-643-AC-18: a breach is reported when it is known, though the value at an
+/// earlier position is not, and the earlier one is reported when it is decided.
+#[test]
+#[trace("FR-643-AC-18")]
+fn an_undecided_position_delays_no_later_breach() {
+    let rows = requests(&[
+        (true, false, 0),
+        (false, false, 100),
+        (false, false, 200),
+        (true, false, 600),
+    ]);
+    assert_eq!(
+        breaches(BREACHES, "Mixed", &rows),
+        vec![at(1, 1, 100), at(2, 2, 200), at(3, 0, 600)]
+    );
+}
+
+/// FR-643-AC-18: an undefined value is one breach at its position however many
+/// activations read it, and the next violation is still reported.
+#[test]
+#[trace("FR-643-AC-18")]
+fn an_undefined_value_is_one_breach_and_reading_goes_on() {
+    let level = |level: u8, at: i64| {
+        let text = format!(r#"{{"level":{{"integer":"{level}"}},"go":{{"boolean":true}}}}"#);
+        (text, at)
+    };
+    // `k(2 - level)` is 1 at level 0, 0 at level 1 and undefined at level 2.
+    let source = dividing("always[0 ms, 2 ms] holds(k(2 - r.level) >= 1)");
+    let rows = [
+        level(0, 0),
+        level(0, 1),
+        level(2, 2),
+        level(1, 10),
+        level(0, 20),
+        level(2, 30),
+    ];
+    assert_eq!(
+        breaches(&source, "Divides", &rows),
+        vec![at(2, 2, 2), at(3, 3, 10), at(5, 5, 30)]
+    );
+}
+
+/// The request of a session over `Ack`.
+fn ack_open<'a>(world: &'a World) -> MonitorOpen<'a> {
+    MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    }
+}
+
+/// FR-643-AC-19: a checkpoint taken after a later breach, one request still
+/// open, resumes to the same state and reports the same later breaches.
+#[test]
+#[trace("FR-643-AC-19", "FR-643-AC-4")]
+fn a_checkpoint_after_a_later_breach_resumes_with_its_open_requests() {
+    let world = world_source(SOURCE);
+    let mut session =
+        MonitorSession::open(world.unit.package(), ack_open(&world), &limits(8), &Cancel::new())
+            .unwrap();
+    for (req, at) in [(true, 0), (false, 250), (true, 300), (true, 600)] {
+        feed(&mut session, req, false, stamp(at, 1)).unwrap();
+    }
+    let saved = session.checkpoint().unwrap();
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        ack_open(&world),
+        &limits(8),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(resumed.checkpoint().unwrap(), saved);
+    let mut found = Vec::new();
+    for (record, (req, at)) in [(false, 700), (false, 900), (true, 1000), (false, 1300)]
+        .into_iter()
+        .enumerate()
+    {
+        let kept = feed(&mut session, req, false, stamp(at, 1)).unwrap();
+        let again = feed(&mut resumed, req, false, stamp(at, 1)).unwrap();
+        let texts = |step: &fsl_analyze::monitor_session::MonitorStep| {
+            step.statuses
+                .iter()
+                .map(|(_, status)| members(status.record().report()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(texts(&kept), texts(&again));
+        assert_eq!(reported(record, &kept), reported(record, &again));
+        found.extend(reported(record, &kept));
+    }
+    assert_eq!(found, vec![at(1, 3, 900), at(3, 6, 1300)]);
+    assert_eq!(
+        resumed.checkpoint().unwrap(),
+        session.checkpoint().unwrap()
+    );
+}
+
+/// FR-643-AC-19: a refused and a cancelled step after a breach change nothing,
+/// and the next breach is reported once.
+#[test]
+#[trace("FR-643-AC-19", "FR-643-AC-15")]
+fn a_refused_or_cancelled_step_after_a_breach_changes_nothing() {
+    let world = world_source(SOURCE);
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 8)
+        .unwrap();
+    for (req, at) in [(true, 0), (false, 250), (true, 300)] {
+        feed(&mut session, req, false, stamp(at, 1)).unwrap();
+    }
+    let saved = session.checkpoint().unwrap();
+    assert!(feed(&mut session, true, false, stamp(10, 1)).is_err());
+    assert_eq!(session.checkpoint().unwrap(), saved);
+    // The cancel comes after the call has read the breach of the request at 300.
+    let cancel = Cancel::new();
+    let cancelled = session.assert_through_with_checkpoint(stamp(600, 1), &cancel, &|| {
+        cancel.cancel(filament_exact::CancelCause::Deadline)
+    });
+    assert!(matches!(cancelled, Err(StageFailure::Cancelled(_))));
+    assert_eq!(session.checkpoint().unwrap(), saved);
+    let step = session
+        .assert_through(stamp(600, 1), &Cancel::new())
+        .unwrap();
+    assert_eq!(reported(0, &step), vec![at(0, 2, 600)]);
+    let after = feed(&mut session, false, false, stamp(700, 1)).unwrap();
+    assert_eq!(reported(1, &after), vec![]);
+}
+
+/// FR-643-AC-19: a clause read on for later breaches that reaches a retained
+/// limit says so once, reports no breach after it and stays violated.
+#[test]
+#[trace("FR-643-AC-19", "FR-643-AC-11")]
+fn a_limit_ends_the_reading_of_later_breaches_and_keeps_the_violation() {
+    let world = world_source(SOURCE);
+    let mut bound = limits(8);
+    bound.retained_identities = 4;
+    let mut session =
+        MonitorSession::open(world.unit.package(), ack_open(&world), &bound, &Cancel::new())
+            .unwrap();
+    let mut found = Vec::new();
+    for (record, (req, at)) in [
+        (true, 0),
+        (false, 100),
+        (true, 250),
+        (false, 300),
+        (false, 400),
+        (false, 900),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let step = feed(&mut session, req, false, stamp(at, 1)).unwrap();
+        if record == 4 {
+            assert_eq!(
+                step.statuses[0].1.record().verdict,
+                MonitorVerdict::Incomplete
+            );
+        }
+        found.extend(reported(record, &step));
+    }
+    assert_eq!(found, vec![at(2, 0, 250), (4, None)]);
+    let saved: serde_json::Value =
+        serde_json::from_slice(session.checkpoint().unwrap().as_bytes()).unwrap();
+    assert!(saved["clauses"][0]["state"].is_null());
+    let outcome = session.finish(&Cancel::new()).unwrap();
+    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Violated);
+}

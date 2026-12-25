@@ -354,10 +354,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   the one status "Finality" gives.
   A clause has no later breach, and the session SHALL drop its state, when it
   settled `success` or on a limit; when it is activated `on origin` and its
-  formula is not an `always`, because it has one activation; when it is
-  activated `on origin` and settled on an undefined value, because no later
-  operand is then defined; and once the `always` window has ended with every
-  operand in it decided.
+  formula is not an `always`, because it has one activation; and once the
+  `always` window has ended with every operand in it decided.
   When the state of a clause read for later breaches would exceed
   `retained_positions` or `retained_identities`, or a call reaches one of the
   clause's bounds, the session SHALL report one last `Settled` status with the

@@ -2385,7 +2385,10 @@ fn admit_and_evaluate(
     // `over` resolves in the observation at position 0 (FR-330 Inputs).
     let resolved_over;
     let observing = match (over, tape) {
-        (None, Some(tape)) => ObservedPositions::Tape(tape.tape),
+        (None, Some(tape)) => ObservedPositions::Tape {
+            tape: tape.tape,
+            captures: tape.captures,
+        },
         (None, None) => ObservedPositions::Samples(&samples),
         (
             Some(over),
@@ -2418,7 +2421,7 @@ fn admit_and_evaluate(
     let objects = match observing {
         ObservedPositions::Objects { environments, over } => Some((environments, over)),
         ObservedPositions::Samples(_)
-        | ObservedPositions::Tape(_)
+        | ObservedPositions::Tape { .. }
         | ObservedPositions::ObjectTape { .. } => None,
     };
     let snapshot = tape.and_then(|tape| tape.snapshot);
@@ -2804,7 +2807,7 @@ fn admit_and_evaluate(
             evaluate_observed_decisive(run.package, node, environments, shape, over, None, ctx)
         }
         positions @ (ObservedPositions::Samples(_)
-        | ObservedPositions::Tape(_)
+        | ObservedPositions::Tape { .. }
         | ObservedPositions::ObjectTape { .. }) => {
             fsl_eval::temporal::evaluate_positions(run.package, node, positions, shape, None, ctx)
         }
@@ -3277,7 +3280,7 @@ fn run_window(
             )
         }
         positions @ (ObservedPositions::Samples(_)
-        | ObservedPositions::Tape(_)
+        | ObservedPositions::Tape { .. }
         | ObservedPositions::ObjectTape { .. }) => match carried {
             Some(carried) => {
                 carried
