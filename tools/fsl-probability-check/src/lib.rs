@@ -215,12 +215,14 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
             builder_bytes: request.limits.storage_bytes,
         },
     );
-    let node = fsl_foundation::node_wire::node_key_from_text(
+    let node = match fsl_foundation::node_wire::node_key_from_text(
         request.item.node_id.get(),
         &bounds,
         ctx.pending(),
-    )
-    .map_err(|stop| format!("{stop:?}"))?;
+    ) {
+        Ok(node) => node,
+        Err(stop) => return kernel_stop(stop),
+    };
     let item = ObligationIdentity::new(
         node,
         request
@@ -484,12 +486,14 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
         .ok_or_else(|| "kernel checking returned no result".to_owned())?
         .map_err(|error| format!("kernel checking refused: {error:?}"))?;
 
-    let node = fsl_foundation::node_wire::node_key_from_text(
+    let node = match fsl_foundation::node_wire::node_key_from_text(
         request.item.node_id.get(),
         &bounds,
         ctx.pending(),
-    )
-    .map_err(|stop| format!("{stop:?}"))?;
+    ) {
+        Ok(node) => node,
+        Err(stop) => return kernel_stop(stop),
+    };
     let item = ObligationIdentity::new(
         node,
         request
@@ -776,6 +780,18 @@ fn stop_limit(record: &fsl_foundation::stop_record::StopRecord) -> Value {
     json!({"setting":setting, "bound":record.bound, "actual":actual})
 }
 
+/// The stopped output of a kernel stop the checker's own reads reached, with
+/// the reached bound named as the source route names it.
+#[implements("FR-201-AC-86")]
+fn kernel_stop(stop: filament_exact::Stop) -> Result<Value, String> {
+    let reason = format!("{stop:?}");
+    let mut output = source_failure(ProbabilitySourceError::Document(
+        ProbabilityDocumentError::Kernel(Box::new(stop)),
+    ))?;
+    output["reason"] = Value::String(reason);
+    Ok(output)
+}
+
 #[implements("FR-201-AC-86")]
 #[implements("FR-201-AC-90")]
 fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
@@ -916,7 +932,11 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
         }) => Some(
             json!({"setting":"exact_prob.max_rational_bits", "bound":bit_bound, "decimal_digits":decimal_digits}),
         ),
-        _ => source_stop(&error).as_ref().map(stop_limit),
+        // An interruption names no bound, so it reports no limit.
+        _ => source_stop(&error)
+            .filter(|record| record.setting.is_some() || record.bound.is_some())
+            .as_ref()
+            .map(stop_limit),
     };
     let at = match &error {
         ProbabilitySourceError::Document(Document::ZeroWeightComponent { state }) => Some(
