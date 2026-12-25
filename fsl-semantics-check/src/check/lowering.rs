@@ -40,9 +40,7 @@ use std::collections::{hash_map, BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::ControlFlow;
 
-use filament_semantic_value::node_table::{
-    standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
-};
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 
 use super::stage_exec::StageExec;
 use filament_exact::{
@@ -174,12 +172,14 @@ pub struct NodeRecursion {
 }
 
 impl DebugWith for NodeRecursion {
-    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
+    #[implements("NFR-011-AC-2")]
+    fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, _: &DebugTable) -> std::fmt::Result {
+        // The group's keys are its members' own to print: printing them at
+        // every member is quadratic in the group.
         f.debug_struct("NodeRecursion")
             .field("ordinal", &self.ordinal)
             .field("size", &self.size)
-            .field("members", &NodeList(self.members.iter(), table))
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -2300,7 +2300,7 @@ impl<'w> LeafWalk<'w> {
         // Each composite reached and not yet answered, with the unanswered
         // composites its members name; and those whose members name a profile
         // leaf, or a composite known to reach one.
-        let mut names: BTreeMap<NodeKey, Vec<NodeKey>> = BTreeMap::new();
+        let mut names: HashMap<NodeKey, Vec<NodeKey>> = HashMap::new();
         let mut reaching: Vec<NodeKey> = Vec::new();
         let mut pending = vec![declaration.clone()];
         while let Some(composite) = pending.pop() {
@@ -2362,7 +2362,7 @@ impl<'w> LeafWalk<'w> {
         }
         // A composite reaches a profile leaf when one it names does: follow
         // the names backwards from every composite that reaches one directly.
-        let mut named_by: BTreeMap<NodeKey, Vec<NodeKey>> = BTreeMap::new();
+        let mut named_by: HashMap<NodeKey, Vec<NodeKey>> = HashMap::new();
         for (composite, named) in &names {
             for next in named {
                 named_by
@@ -2371,7 +2371,7 @@ impl<'w> LeafWalk<'w> {
                     .push(composite.clone());
             }
         }
-        let mut reaches = BTreeSet::new();
+        let mut reaches = HashSet::new();
         while let Some(composite) = reaching.pop() {
             if reaches.insert(composite.clone()) {
                 reaching.extend(named_by.get(&composite).into_iter().flatten().cloned());
@@ -2613,15 +2613,14 @@ impl<'a> Lowering<'a> {
                     .map_err(|stop| super::stage_exec::stop_refusal(at, &stop))?;
             }
         }
-        let mut parameter_sites: BTreeMap<(NodeKey, Location), fsl_foundation::Span> = self
-            .parameter_spans
-            .iter()
-            .filter_map(|(site, span)| {
-                self.binders
-                    .get(site)
-                    .map(|key| ((key.clone(), site.binder.clone()), *span))
-            })
-            .collect();
+        // By node first: an occurrence of another node costs one hash.
+        let mut parameter_sites: HashMap<NodeKey, BTreeMap<Location, _>> = HashMap::new();
+        for (site, span) in &self.parameter_spans {
+            if let Some(key) = self.binders.get(site) {
+                let sites = parameter_sites.entry(key.clone()).or_default();
+                sites.insert(site.binder.clone(), *span);
+            }
+        }
         // Only each node's own occurrences' order decides which one a site's
         // span goes to, so the nodes may come in any order.
         let parameter_spans: BTreeMap<_, _> = self
@@ -2630,9 +2629,8 @@ impl<'a> Lowering<'a> {
             .filter_map(|(key, origin, location)| {
                 // The declaration occurrence precedes reads of its parameter;
                 // removing the site assigns its span to that one occurrence only.
-                parameter_sites
-                    .remove(&(key.clone(), location.clone()))
-                    .map(|span| ((key, origin), span))
+                let span = parameter_sites.get_mut(&key)?.remove(location)?;
+                Some(((key, origin), span))
             })
             .collect();
         if let Some(query) = &self.scope.authoring {
@@ -10598,6 +10596,8 @@ fn takes_inline_integer_literals(identity: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod test_support;
 
+#[cfg(test)]
+mod recursion_debug_tests;
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests;
 

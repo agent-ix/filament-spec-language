@@ -27,12 +27,15 @@
 //! own name (FSpec FR-464 "Control tree").
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::node_wire::NodeWireText;
 use filament_exact::{Integer, NodeKey};
 use filament_semantic_value::protocol::ProtocolNodeKind;
-use fsl_forms::{AnchorSite, JoinPolicy, Outstanding};
+use fsl_forms::{
+    AnchorSite, AttemptForm, AwaitForm, ChoiceForm, FenceForm, JoinPolicy, Outstanding,
+    ParallelForm, RepeatForm,
+};
 use ix_trace_rs::implements;
 
 use super::super::{fault, Binder, Binders, Lowering, NodeRef};
@@ -41,14 +44,17 @@ use super::{
     ProtocolInput, ProtocolSite, RelatedSide,
 };
 use crate::check::family::OccurrenceRole;
+use crate::check::lookup::{step, FirstBy};
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeTag, Operation,
     OperationLaw, TupleMember, TupleTerm,
 };
+use crate::check::protocol_slots::RelatedDraft;
 use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::value::member::Member;
 use filament_checked::model::protocol::{
-    CheckedCommit, CheckedControl, CheckedControlTree, CheckedNodeBody, ProtocolNodeId,
+    CheckedAwait, CheckedChoice, CheckedCommit, CheckedCompensation, CheckedControl,
+    CheckedControlTree, CheckedNodeBody, CheckedRepeat, CheckedVia, ProtocolNodeId,
 };
 use filament_checked::model::semantic_graph::Operator;
 use filament_checked::CheckedBody;
@@ -125,6 +131,78 @@ struct Controls<'a, 'p> {
     bodies: BTreeMap<ProtocolNodeId, &'a CheckedNodeBody>,
     /// The name each slot was bound under.
     slot_names: Vec<String>,
+    index: ControlIndex<'a>,
+}
+
+/// The forms and S3 facts of one protocol, each by what a control reads it
+/// by: a control's node is its declaration's index.
+struct ControlIndex<'a> {
+    awaited: FirstBy<usize, &'a CheckedAwait>,
+    vias: FirstBy<usize, &'a CheckedVia>,
+    channels: FirstBy<&'a str, &'a (String, NodeKey)>,
+    roles: FirstBy<&'a str, &'a (String, NodeKey)>,
+    fences: FirstBy<usize, &'a FenceForm>,
+    attempts: FirstBy<usize, &'a AttemptForm>,
+    /// The attempts written `recommend`.
+    recommendations: FirstBy<usize, &'a AttemptForm>,
+    attempt_nodes: FirstBy<usize, &'a AttemptNodes>,
+    awaits: FirstBy<usize, &'a AwaitForm>,
+    parallels: FirstBy<usize, &'a ParallelForm>,
+    choices: FirstBy<usize, &'a ChoiceForm>,
+    checked_choices: FirstBy<usize, &'a CheckedChoice>,
+    repeats: FirstBy<usize, &'a RepeatForm>,
+    checked_repeats: FirstBy<usize, &'a CheckedRepeat>,
+    /// Each predicate join's control and its function's index.
+    joins: FirstBy<usize, (usize, usize)>,
+    /// Each compensation template's name and index.
+    templates: FirstBy<&'a str, (usize, &'a CheckedCompensation)>,
+    /// Each node's `related` clauses, in source order.
+    related: HashMap<usize, Vec<&'a RelatedDraft>>,
+}
+
+impl<'a> ControlIndex<'a> {
+    fn new(protocol: &'a ProtocolInput<'_>, inputs: &'a RunInputs<'a>) -> Self {
+        let form = protocol.form;
+        let checked = protocol.checked;
+        let mut related: HashMap<usize, Vec<&'a RelatedDraft>> = HashMap::new();
+        for clause in &checked.slots.related {
+            step();
+            related.entry(clause.node.index()).or_default().push(clause);
+        }
+        Self {
+            awaited: FirstBy::new(&checked.awaits, |awaited| awaited.node().index()),
+            vias: FirstBy::new(&checked.vias, |via| via.node().index()),
+            channels: FirstBy::new(inputs.channels, |(name, _)| name.as_str()),
+            roles: FirstBy::new(inputs.roles, |(name, _)| name.as_str()),
+            fences: FirstBy::new(&form.fences, |fence| fence.declaration),
+            attempts: FirstBy::new(&form.attempts, |attempt| attempt.declaration),
+            recommendations: FirstBy::new(
+                form.attempts
+                    .iter()
+                    .filter(|attempt| attempt.recommendation),
+                |attempt| attempt.declaration,
+            ),
+            attempt_nodes: FirstBy::new(inputs.attempts, |nodes| nodes.declaration),
+            awaits: FirstBy::new(&form.awaits, |awaited| awaited.declaration),
+            parallels: FirstBy::new(&form.parallels, |parallel| parallel.declaration),
+            choices: FirstBy::new(&form.choices, |choice| choice.declaration),
+            checked_choices: FirstBy::new(&checked.slots.choices, |choice| choice.node().index()),
+            repeats: FirstBy::new(&form.repeats, |repeat| repeat.declaration),
+            checked_repeats: FirstBy::new(&checked.slots.repeats, |repeat| repeat.node().index()),
+            joins: FirstBy::new(
+                checked
+                    .pending_predicate_joins
+                    .iter()
+                    .map(|join| (join.node.index(), join.function)),
+                |(node, _)| node,
+            ),
+            templates: FirstBy::new(
+                checked.obligations.compensations().iter().enumerate(),
+                |(_, template)| template.name(),
+            ),
+            related,
+        }
+    }
 }
 
 impl Lowering<'_> {
@@ -148,6 +226,7 @@ impl Lowering<'_> {
         let mut controls = Controls {
             protocol,
             inputs,
+            index: ControlIndex::new(protocol, inputs),
             binders: inputs
                 .clause_binders
                 .iter()
@@ -258,10 +337,10 @@ impl Lowering<'_> {
                 ..Operation::plain("filament.op.protocol.control")
             };
             let body = if control.kind() == ProtocolNodeKind::Await {
-                let profile = checked
-                    .awaits
-                    .iter()
-                    .find(|awaited| awaited.node() == node)
+                let profile = controls
+                    .index
+                    .awaited
+                    .get(&node.index())
                     .and_then(|awaited| awaited.profile())
                     .ok_or_else(unchecked)?;
                 BodyTerm::temporal_application(
@@ -336,24 +415,20 @@ impl Lowering<'_> {
         let role = |name: Option<&str>| {
             let name = name.ok_or_else(unchecked)?;
             controls
-                .inputs
-                .roles
-                .iter()
-                .find(|(declared, _)| declared == name)
-                .map(|(_, key)| MemberTerm::bound("role", LeafTerm::reference(key.clone())))
+                .role(name)
+                .map(|key| MemberTerm::bound("role", LeafTerm::reference(key)))
                 .ok_or_else(unchecked)
         };
         let channel = || {
-            let via = checked
+            let via = controls
+                .index
                 .vias
-                .iter()
-                .find(|via| via.node() == node)
+                .get(&node.index())
                 .ok_or_else(unchecked)?;
             controls
-                .inputs
+                .index
                 .channels
-                .iter()
-                .find(|(declared, _)| *declared == via.channel())
+                .get(via.channel())
                 .map(|(_, key)| MemberTerm::bound("channel", LeafTerm::reference(key.clone())))
                 .ok_or_else(unchecked)
         };
@@ -380,10 +455,10 @@ impl Lowering<'_> {
                 ("check", vec![MemberTerm::bound("condition", condition)])
             }
             ProtocolNodeKind::Fence => {
-                let fence = form
+                let fence = controls
+                    .index
                     .fences
-                    .iter()
-                    .find(|fence| fence.declaration == node.index())
+                    .get(&node.index())
                     .ok_or_else(unchecked)?;
                 let ordering = self.text_literal(fence.ordering.value.label(), location)?;
                 ("fence", vec![MemberTerm::bound("ordering", ordering)])
@@ -414,16 +489,15 @@ impl Lowering<'_> {
                 )
             }
             ProtocolNodeKind::Attempt => {
-                let attempt = form
+                let attempt = controls
+                    .index
                     .attempts
-                    .iter()
-                    .find(|attempt| attempt.declaration == node.index())
+                    .get(&node.index())
                     .ok_or_else(unchecked)?;
                 let nodes = controls
-                    .inputs
-                    .attempts
-                    .iter()
-                    .find(|nodes| nodes.declaration == node.index())
+                    .index
+                    .attempt_nodes
+                    .get(&node.index())
                     .ok_or_else(unchecked)?;
                 let ordering = match &attempt.ordering {
                     None => empty_group(),
@@ -463,20 +537,17 @@ impl Lowering<'_> {
                 )
             }
             ProtocolNodeKind::Event
-                if form.attempts.iter().any(|attempt| {
-                    attempt.declaration == node.index() && attempt.recommendation
-                }) =>
+                if controls.index.recommendations.get(&node.index()).is_some() =>
             {
-                let form = form
-                    .attempts
-                    .iter()
-                    .find(|attempt| attempt.declaration == node.index() && attempt.recommendation)
+                let form = controls
+                    .index
+                    .recommendations
+                    .get(&node.index())
                     .ok_or_else(unchecked)?;
                 let nodes = controls
-                    .inputs
-                    .attempts
-                    .iter()
-                    .find(|nodes| nodes.declaration == node.index())
+                    .index
+                    .attempt_nodes
+                    .get(&node.index())
                     .ok_or_else(unchecked)?;
                 let constraint = self.control_body(controls, node, entry, true, location)?;
                 (
@@ -528,11 +599,16 @@ impl Lowering<'_> {
                 )
             }
             ProtocolNodeKind::Await => {
-                let parts = AwaitParts::of(form, control).ok_or_else(unchecked)?;
-                let awaited = checked
+                let parts = controls
+                    .index
                     .awaits
-                    .iter()
-                    .find(|awaited| awaited.node() == node)
+                    .get(&node.index())
+                    .and_then(|awaiting| AwaitParts::of(form, awaiting, control))
+                    .ok_or_else(unchecked)?;
+                let awaited = controls
+                    .index
+                    .awaited
+                    .get(&node.index())
                     .ok_or_else(unchecked)?;
                 let (kind, target) = match controls.template_of(node) {
                     Some(index) => (
@@ -577,7 +653,7 @@ impl Lowering<'_> {
             }
             ProtocolNodeKind::Parallel => (
                 "parallel",
-                self.parallel_arguments(protocol, control, keys, location)?,
+                self.parallel_arguments(controls, control, keys, location)?,
             ),
             ProtocolNodeKind::Choice => (
                 "choice",
@@ -609,17 +685,17 @@ impl Lowering<'_> {
     /// `outstanding` rule. An absent optional is the empty Group.
     fn parallel_arguments(
         &mut self,
-        protocol: &ProtocolInput<'_>,
+        controls: &Controls<'_, '_>,
         control: &CheckedControl,
         keys: &BTreeMap<ProtocolNodeId, NodeRef>,
         location: &filament_semantic_value::location::ExpressionLocation,
     ) -> Result<Vec<MemberTerm>, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
-        let form = protocol
-            .form
+        let protocol = controls.protocol;
+        let form = controls
+            .index
             .parallels
-            .iter()
-            .find(|parallel| parallel.declaration == control.node().index())
+            .get(&control.node().index())
             .ok_or_else(unchecked)?;
         let mut branches: Vec<(&str, NodeRef)> = Vec::with_capacity(control.children().len());
         for branch in control.children() {
@@ -658,12 +734,11 @@ impl Lowering<'_> {
             // types: one Boolean parameter per joined label, a Boolean
             // result.
             JoinPolicy::Predicate(_) => {
-                let function = protocol
-                    .checked
-                    .pending_predicate_joins
-                    .iter()
-                    .find(|join| join.node == control.node())
-                    .and_then(|join| self.functions.get(join.function).cloned().flatten())
+                let function = controls
+                    .index
+                    .joins
+                    .get(&control.node().index())
+                    .and_then(|(_, function)| self.functions.get(function).cloned().flatten())
                     .ok_or_else(unchecked)?;
                 join.push(member("predicate", LeafTerm::reference_node(function)));
             }
@@ -716,19 +791,17 @@ impl Lowering<'_> {
     ) -> Result<Vec<MemberTerm>, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let protocol = controls.protocol;
-        let form = protocol
-            .form
+        let form = controls
+            .index
             .choices
-            .iter()
-            .find(|choice| choice.declaration == control.node().index())
+            .get(&control.node().index())
             .ok_or_else(unchecked)?;
-        let checked = protocol
-            .checked
-            .slots
-            .choices
-            .iter()
-            .find(|choice| choice.node() == control.node())
+        let checked = controls
+            .index
+            .checked_choices
+            .get(&control.node().index())
             .ok_or_else(unchecked)?;
+        let guards = FirstBy::new(checked.cases(), |case| case.name());
         let owner = controls.role(&form.owner.name).ok_or_else(unchecked)?;
         let visible = self.visible_entries(controls, checked.visible(), entry, location)?;
         let mut cases: Vec<(&str, LeafTerm, NodeRef)> =
@@ -744,11 +817,7 @@ impl Lowering<'_> {
                 return Err(unchecked());
             };
             let body = keys.get(&body).cloned().ok_or_else(unchecked)?;
-            let guard = checked
-                .cases()
-                .iter()
-                .find(|checked| checked.name() == case.name())
-                .ok_or_else(unchecked)?;
+            let guard = guards.get(case.name()).ok_or_else(unchecked)?;
             let guard = self.scoped_body(controls, guard.guard(), entry, location)?;
             cases.push((case.name(), guard, body));
         }
@@ -785,18 +854,15 @@ impl Lowering<'_> {
     ) -> Result<Vec<MemberTerm>, SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let protocol = controls.protocol;
-        let form = protocol
-            .form
+        let form = controls
+            .index
             .repeats
-            .iter()
-            .find(|repeat| repeat.declaration == control.node().index())
+            .get(&control.node().index())
             .ok_or_else(unchecked)?;
-        let checked = protocol
-            .checked
-            .slots
-            .repeats
-            .iter()
-            .find(|repeat| repeat.node() == control.node())
+        let checked = controls
+            .index
+            .checked_repeats
+            .get(&control.node().index())
             .ok_or_else(unchecked)?;
         let within = |span: fsl_foundation::Span| {
             control
@@ -943,12 +1009,11 @@ impl Lowering<'_> {
         }
         let mut records = Vec::new();
         for (source_ordinal, related) in controls
-            .protocol
-            .checked
-            .slots
+            .index
             .related
-            .iter()
-            .filter(|related| related.node == node)
+            .get(&node.index())
+            .into_iter()
+            .flatten()
             .enumerate()
         {
             let relationship = controls
@@ -1166,12 +1231,9 @@ impl AwaitParts {
     /// apart by the spans S2 records for them.
     fn of(
         protocol: &fsl_forms::ProtocolDeclarationForm,
-        control: &filament_checked::model::protocol::CheckedControl,
+        form: &AwaitForm,
+        control: &CheckedControl,
     ) -> Option<Self> {
-        let form = protocol
-            .awaits
-            .iter()
-            .find(|form| form.declaration == control.node().index())?;
         let mut event = None;
         let mut then = None;
         let mut timeout = None;
@@ -1203,21 +1265,15 @@ impl Controls<'_, '_> {
         if declaration.kind != ProtocolNodeKind::CompensateTemplate {
             return None;
         }
-        self.protocol
-            .checked
-            .obligations
-            .compensations()
-            .iter()
-            .position(|template| template.name() == declaration.name.name)
+        self.index
+            .templates
+            .get(declaration.name.name.as_str())
+            .map(|(index, _)| index)
     }
 
     /// The node of the role named `name`.
     fn role(&self, name: &str) -> Option<NodeKey> {
-        self.inputs
-            .roles
-            .iter()
-            .find(|(declared, _)| declared == name)
-            .map(|(_, key)| key.clone())
+        self.index.roles.get(name).map(|(_, key)| key.clone())
     }
 
     /// The controls of the tree in an order that keys each after every node

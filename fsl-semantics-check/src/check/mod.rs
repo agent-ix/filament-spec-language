@@ -180,6 +180,7 @@ pub use temporal_source::{
     SourceUseIdentity,
 };
 mod layer;
+pub(crate) mod lookup;
 pub(crate) mod lowering;
 mod source_declarations;
 mod state_assembly;
@@ -1297,9 +1298,7 @@ pub struct SourceCheckedGraph {
     state_clause_facts:
         std::sync::Arc<BTreeMap<source_facts::StateClauseKey, source_facts::StateClauseFacts>>,
     /// The FSL facts of each kept operation clause.
-    operation_clause_facts: std::sync::Arc<
-        BTreeMap<source_facts::OperationClauseKey, source_facts::OperationClauseFacts>,
-    >,
+    operation_clause_facts: std::sync::Arc<region::OperationClauseTable>,
     /// The FSL facts of each type invariant, by clause and owner.
     type_invariant_facts: std::sync::Arc<
         BTreeMap<type_invariant::TypeInvariantKey, type_invariant::TypeInvariantFacts>,

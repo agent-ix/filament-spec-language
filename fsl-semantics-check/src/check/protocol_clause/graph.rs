@@ -14,10 +14,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_semantic_value::protocol::ProtocolNodeKind;
-use fsl_forms::{AnchorSite, JoinPolicy, ParallelForm, ProtocolDeclarationForm, RepeatForm};
+use fsl_forms::{
+    AnchorSite, AwaitForm, JoinPolicy, ParallelForm, ProtocolDeclarationForm, RepeatForm,
+};
 use fsl_foundation::Span;
 
 use super::refusal;
+use crate::check::lookup::FirstBy;
 use crate::check::refusal::{internal::semantic_key, KeyFault};
 use crate::check::refusal::{ProtocolAnchorCause, SemanticCheckRefusal};
 use filament_checked::construct;
@@ -167,6 +170,10 @@ struct Builder<'p> {
     protocol: &'p ProtocolDeclarationForm,
     children: BTreeMap<usize, Vec<usize>>,
     edges: Vec<CausalEdge>,
+    /// Each control form by its declaration.
+    parallels: FirstBy<usize, &'p ParallelForm>,
+    repeats: FirstBy<usize, &'p RepeatForm>,
+    awaits: FirstBy<usize, &'p AwaitForm>,
 }
 
 impl Builder<'_> {
@@ -220,10 +227,9 @@ impl Builder<'_> {
                 }
             }
             ProtocolNodeKind::Parallel => {
-                let form = protocol
+                let form = self
                     .parallels
-                    .iter()
-                    .find(|parallel| parallel.declaration == node)
+                    .get(&node)
                     .ok_or(ProtocolShape::ParallelForm)?;
                 let joined: BTreeSet<&str> = form
                     .labels
@@ -239,11 +245,7 @@ impl Builder<'_> {
                 }
             }
             ProtocolNodeKind::Repeat => {
-                let form = protocol
-                    .repeats
-                    .iter()
-                    .find(|repeat| repeat.declaration == node)
-                    .ok_or(ProtocolShape::RepeatForm)?;
+                let form = self.repeats.get(&node).ok_or(ProtocolShape::RepeatForm)?;
                 let body = self
                     .child_within(node, form.body)
                     .ok_or(ProtocolShape::RepeatBody)?;
@@ -259,11 +261,7 @@ impl Builder<'_> {
                 self.edge(EdgeKind::RepeatBack, exit(body), enter(body));
             }
             ProtocolNodeKind::Await => {
-                let form = protocol
-                    .awaits
-                    .iter()
-                    .find(|await_form| await_form.declaration == node)
-                    .ok_or(ProtocolShape::AwaitForm)?;
+                let form = self.awaits.get(&node).ok_or(ProtocolShape::AwaitForm)?;
                 let event = self
                     .children(node)
                     .iter()
@@ -329,6 +327,9 @@ pub(super) fn compile(
         protocol,
         children: children_of(protocol),
         edges: Vec::new(),
+        parallels: FirstBy::new(&protocol.parallels, |form| form.declaration),
+        repeats: FirstBy::new(&protocol.repeats, |form| form.declaration),
+        awaits: FirstBy::new(&protocol.awaits, |form| form.declaration),
     };
 
     // Tree order: each node before its children, children in authored
@@ -357,6 +358,15 @@ pub(super) fn compile(
         }
     }
 
+    // Each `compensate` template's forward effect, the target of its `for`.
+    let template_effects = FirstBy::new(
+        protocol
+            .scoped_anchors
+            .iter()
+            .zip(resolved)
+            .filter(|(anchor, _)| anchor.site == AnchorSite::CompensateFor),
+        |(anchor, _)| anchor.owner,
+    );
     // The cross-reference edges.
     for (anchor, target) in protocol.scoped_anchors.iter().zip(resolved) {
         let owner = anchor.owner;
@@ -373,13 +383,8 @@ pub(super) fn compile(
                 if template {
                     // The compensation's forward effect: the target of the
                     // template's own `for` anchor.
-                    let effect = protocol
-                        .scoped_anchors
-                        .iter()
-                        .zip(resolved)
-                        .find(|(other, _)| {
-                            other.site == AnchorSite::CompensateFor && other.owner == target.index()
-                        })
+                    let effect = template_effects
+                        .get(&target.index())
                         .map(|(_, effect)| *effect);
                     let Some(effect) = effect else {
                         return Err(fault("protocol-template-effect"));
@@ -510,6 +515,7 @@ pub(super) fn progress(
     // Children follow their parent in tree order, so a reverse walk sees
     // every child before its parent.
     let mut steps: BTreeMap<ProtocolNodeId, bool> = BTreeMap::new();
+    let repeats = FirstBy::new(&protocol.repeats, |form| form.declaration);
     for control in tree.controls().iter().rev() {
         let child = |index: usize| {
             control
@@ -529,10 +535,7 @@ pub(super) fn progress(
             // absent or at least 1 and its body steps. Its `exhausted`
             // control is never counted.
             K::Repeat => {
-                let form = protocol
-                    .repeats
-                    .iter()
-                    .find(|repeat| repeat.declaration == control.node().index());
+                let form = repeats.get(&control.node().index());
                 let entered = form
                     .and_then(|form| form.max.as_ref())
                     .is_none_or(|max| max.value >= 1);
@@ -562,11 +565,7 @@ pub(super) fn progress(
         if control.kind() != ProtocolNodeKind::Repeat {
             continue;
         }
-        let Some(form) = protocol
-            .repeats
-            .iter()
-            .find(|repeat| repeat.declaration == control.node().index())
-        else {
+        let Some(form) = repeats.get(&control.node().index()) else {
             continue;
         };
         let body = repeat_body(protocol, control, form);
@@ -634,15 +633,14 @@ pub(crate) fn dominates(
     let mut passes: BTreeMap<ProtocolNodeId, bool> = BTreeMap::new();
     // Children follow their parent in tree order, so the reverse order
     // decides every child before its parent.
+    let parallels = FirstBy::new(&protocol.parallels, |form| form.declaration);
     for control in tree.controls().iter().rev() {
         let child = |node: &ProtocolNodeId| passes.get(node).copied().unwrap_or(false);
         let passed = match control.kind() {
             K::Sequence | K::Branch | K::Case => control.children().iter().any(child),
             K::Parallel => {
-                let required = protocol
-                    .parallels
-                    .iter()
-                    .find(|parallel| parallel.declaration == control.node().index())
+                let required = parallels
+                    .get(&control.node().index())
                     .map(required_labels)
                     .unwrap_or_default();
                 control.children().iter().any(|branch| {
