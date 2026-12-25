@@ -1914,13 +1914,18 @@ pub(super) fn run_temporal(
     let mut report = admit_and_evaluate(run, request, ctx);
     // A trace admission that stopped is the clause's incomplete outcome
     // (FR-267-AC-43), as every other stop of the run is.
-    report.disposition = match report.disposition {
-        ClauseDisposition::Admit(AdmissionFailure::Stopped(stop)) => carried_stop(ctx, stop),
-        ClauseDisposition::Admit(AdmissionFailure::Recorded(record)) => {
-            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(record)))
+    let carried = match &report.disposition {
+        ClauseDisposition::Admit(AdmissionFailure::Stopped(stop)) => {
+            Some(carried_stop(ctx, stop.clone()))
         }
-        disposition => disposition,
+        ClauseDisposition::Admit(AdmissionFailure::Recorded(record)) => Some(
+            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(record.clone()))),
+        ),
+        _ => None,
     };
+    if let Some(disposition) = carried {
+        report.disposition = disposition;
+    }
     report
 }
 

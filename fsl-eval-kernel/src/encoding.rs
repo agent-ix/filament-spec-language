@@ -843,7 +843,7 @@ impl fmt::Debug for Enc {
                 Self::Null => out.write_str("Null")?,
                 Self::Bool(flag) => write!(out, "Bool({flag:?})")?,
                 Self::Str(text) => write!(out, "Str({text:?})")?,
-                Self::Node(key) => write!(out, "Node({key})")?,
+                Self::Node(key) => write!(out, "Node({})", fsl_foundation::identity_text::node_for_message(key))?,
                 Self::Effective(id) => write!(
                     out,
                     "Effective({})",

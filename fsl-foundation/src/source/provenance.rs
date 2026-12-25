@@ -242,7 +242,7 @@ pub fn occurrence_key(location: &Location) -> OccurrenceKey {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnresolvedOccurrence {
     /// The package maps no occurrence of the tag's node.
-    #[error("the package names no node {0}")]
+    #[error("the package names no node {node_0}", node_0 = crate::identity_text::node_for_message(&.0))]
     UnknownNode(NodeKey),
     /// The package maps the tag's node, but not at the tag's role and
     /// ordinal.

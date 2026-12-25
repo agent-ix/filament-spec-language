@@ -221,7 +221,7 @@ fn unlisted(claim: &OccurrenceKey) -> ItemRefusal {
     ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
         name: format!(
             "{} {}/{}",
-            claim.node(),
+            fsl_foundation::identity_text::node_for_message(claim.node()),
             claim.origin().role().as_str(),
             claim.origin().ordinal()
         ),

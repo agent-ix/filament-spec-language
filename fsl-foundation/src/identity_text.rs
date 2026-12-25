@@ -229,7 +229,7 @@ pub fn universe_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<Unive
 pub fn occurrence_for_message(key: &filament_semantic_value::provenance::OccurrenceKey) -> String {
     format!(
         "{} {}/{}",
-        key.node(),
+        node_for_message(key.node()),
         key.origin().role().as_str(),
         key.origin().ordinal()
     )

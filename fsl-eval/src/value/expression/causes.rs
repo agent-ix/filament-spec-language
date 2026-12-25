@@ -144,7 +144,8 @@ fn origin_spelling(
             field,
         } => format!(
             "ObjectField {{ population: {population}, owner: {owner:?}, field: {} }}",
-            field_text(field)
+            field_text(field),
+            population = node_for_message(population),
         ),
         ReferenceOriginLocus::ContextField { owner, field } => format!(
             "ContextField {{ owner: {} {} {}, field: {} }}",

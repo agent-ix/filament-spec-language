@@ -311,13 +311,13 @@ pub enum ReplayRefusal {
     },
     /// An argument names a node that is not a parameter of the selected
     /// function.
-    #[error("invalid_runtime_input: node {0} is not a parameter of the selected function")]
+    #[error("invalid_runtime_input: node {node_0} is not a parameter of the selected function", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     UnknownParameter(NodeKey),
     /// Two arguments name the same parameter.
-    #[error("invalid_runtime_input: parameter {0} is bound twice")]
+    #[error("invalid_runtime_input: parameter {node_0} is bound twice", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     DuplicateArgument(NodeKey),
     /// A parameter of the selected function has no argument.
-    #[error("invalid_runtime_input: parameter {0} has no argument")]
+    #[error("invalid_runtime_input: parameter {node_0} has no argument", node_0 = fsl_foundation::identity_text::node_for_message(&.0))]
     UnboundParameter(NodeKey),
     /// The backend witness does not decode against the selected function's
     /// parameters. Carries the obligation the request replays (ADR-013

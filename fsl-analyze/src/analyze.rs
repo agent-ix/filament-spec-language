@@ -5990,7 +5990,7 @@ fn undefined_cause(
         return Some((
             format!(
                 "node {}, occurrence {}/{}",
-                undefined.locus.node(),
+                fsl_foundation::identity_text::node_for_message(undefined.locus.node()),
                 undefined.locus.origin().role().as_str(),
                 undefined.locus.origin().ordinal()
             ),
