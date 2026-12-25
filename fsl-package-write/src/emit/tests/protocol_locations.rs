@@ -1115,7 +1115,7 @@ fn the_reader_projects_nested_let_binders_into_distinct_slots() {
 
 /// [`E_C_LET_IF`] with `prelude` (functions, under profile `v`) declared
 /// before the protocol and a `Deep` control whose constraint is `constraint`.
-fn with_deep_control(prelude: &str, constraint: &str) -> String {
+pub(super) fn with_deep_control(prelude: &str, constraint: &str) -> String {
     E_C_LET_IF
         .replace(
             "model M = \"test/orders\";\n",
@@ -1471,4 +1471,10 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         }),
         UnsupportedReason::UnknownIdentityWitness
     );
+}
+pub(super) fn scratch_checked(source: String) -> CheckedPackage {
+    let packages = crate::emit::tests::model_input([domain().as_slice()]).unwrap();
+    CheckedPackage::link(assemble_with_models(source.as_bytes(), &packages).unwrap()
+        .check(CheckMode::Linked, CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator).unwrap())
 }

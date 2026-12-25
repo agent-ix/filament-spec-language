@@ -487,7 +487,7 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
     assert!(matches!(read, Read::Verified { .. }), "I2 read: {read:?}");
 }
 
-fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
+pub(super) fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     let fixture = spine_model_without(&[FIELD_ACCESS, CONFORMING_EQUALITY]);
     let fixture = fixture.replace(
         "profile v = \"filament.model.complete/v1\";\n",
@@ -514,7 +514,7 @@ fn mixed_cycle_text(checks: usize, protocol_first: bool) -> String {
     }
 }
 
-fn checked_large_text(
+pub(super) fn checked_large_text(
     text: &str,
     limits: CheckingLimits,
 ) -> (fsl_semantics::check::SourceCheckedGraph, String) {

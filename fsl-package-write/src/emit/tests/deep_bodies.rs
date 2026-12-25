@@ -342,7 +342,7 @@ fn deep_source(label: &str) -> String {
 }
 
 /// [`deep_source`] with `depth` terms, branches or bindings.
-fn deep_source_at(label: &str, depth: usize) -> String {
+pub(super) fn deep_source_at(label: &str, depth: usize) -> String {
     let mut source =
         format!("{HEADER}function f using v(a: Boolean, x: Integer): Integer pure {{ ");
     for level in 0..depth {
@@ -360,7 +360,7 @@ fn deep_source_at(label: &str, depth: usize) -> String {
 
 /// `source` through S1 and S2 and the assembler, with S1's size and work
 /// limits raised to fit it.
-fn deep_declarations(source: &str) -> PackageDeclarations {
+pub(super) fn deep_declarations(source: &str) -> PackageDeclarations {
     let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let bytes = source.len();

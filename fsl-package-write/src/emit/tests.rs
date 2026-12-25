@@ -242,6 +242,7 @@ mod refused_package;
 mod reserved_slot;
 mod retained_rows;
 mod schedulability_claims;
+mod scratch_scaling;
 mod selected_model_rows;
 mod source_enum_carrier;
 mod source_enum_rows;
