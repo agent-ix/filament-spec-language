@@ -299,9 +299,7 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved
-        .cancel
-        .cancel(filament_exact::CancelCause::Requested);
+    starved.accounting.integer_bits = 0;
     let starved = report(starved);
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
@@ -561,9 +559,7 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome",
     );
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved
-        .cancel
-        .cancel(filament_exact::CancelCause::Requested);
+    starved.accounting.integer_bits = 0;
     let incomplete = document(&report(starved));
     refuses(
         &edited(&incomplete, |value| {
@@ -584,19 +580,14 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome.limit",
     );
 
-    // FR-109-AC-3's exhausted-work report is a stage `evaluate` incomplete.
-    let mut exhausted = super::super::witness::parent_order_request(
-        "healthy-parent",
-        vec![
-            super::super::frame::object("root", 1, None),
-            super::super::frame::object("child", 2, Some("root")),
-        ],
-        true,
-    );
-    exhausted
-        .cancel
-        .cancel(filament_exact::CancelCause::Requested);
-    let exhausted = document(&run_clause(exhausted).expect("a well-formed request always reports"));
+    // Without its row, the value-stopped document is a stage `evaluate`
+    // incomplete of a non-temporal clause run.
+    let exhausted = edited(&incomplete, |value| {
+        value["disposition"]
+            .as_object_mut()
+            .expect("an object")
+            .remove("temporal");
+    });
     assert_eq!(exhausted["disposition"]["stage"], "evaluate");
     assert_eq!(exhausted["disposition"]["outcome"]["kind"], "incomplete");
     read(&exhausted).expect("the exhausted document reads");

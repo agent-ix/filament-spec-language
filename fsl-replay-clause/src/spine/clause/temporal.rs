@@ -1911,6 +1911,24 @@ pub(super) fn run_temporal(
     request: &TemporalRun<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
+    let mut report = admit_and_evaluate(run, request, ctx);
+    // A trace admission that stopped is the clause's incomplete outcome
+    // (FR-267-AC-43), as every other stop of the run is.
+    report.disposition = match report.disposition {
+        ClauseDisposition::Admit(AdmissionFailure::Stopped(stop)) => carried_stop(ctx, stop),
+        ClauseDisposition::Admit(AdmissionFailure::Recorded(record)) => {
+            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(record)))
+        }
+        disposition => disposition,
+    };
+    report
+}
+
+fn admit_and_evaluate(
+    run: &CompiledRun<'_>,
+    request: &TemporalRun<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> ClauseRunReport {
     let TemporalRun {
         max_window_values,
         name,
