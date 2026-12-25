@@ -359,10 +359,7 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
     assert_eq!(pair(result.value()).0, (33, 2));
     // The retained result `(33, 2)` needs `bits(33) = 6` bits and two
     // digits; the expanded dividend `100` is workspace, not a measured value.
-    // The result has lift 0, so its size is exactly 6 bits and the intended
-    // stop is `Exact(6)`; filament-exact `admit_retention` reports
-    // `bits + 3 * lift` as `AtLeast` even at lift 0 (tracked in IR-1765), and
-    // this assertion keeps what the product does.
+    // The result has lift 0, so its size is exactly 6 bits.
     let narrow_bits = ValueLimits {
         integer_bits: 5,
         ..D09
@@ -373,7 +370,7 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
         Outcome::Stopped(Stop::ValueLimit {
             limit: LimitKind::IntegerBits,
             bound: 5,
-            needed: Needed::AtLeast(6),
+            needed: Needed::Exact(6),
         })
     );
     let narrow_digits = ValueLimits {
