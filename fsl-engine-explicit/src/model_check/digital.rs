@@ -1218,6 +1218,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
             return Err(self.limit(ModelCheckLimit::MaxStates, limits.max_states));
         }
         self.stats.product_states += 1;
+        fsl_foundation::search_progress::note_state();
         let index = product.vertices.len();
         product.vertices.push(vertex);
         product.out.push(Vec::new());
@@ -2254,6 +2255,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                             &mut product.scratch,
                         )?;
                         states.push(post);
+                        fsl_foundation::search_progress::note_state();
                         states.len() - 1
                     }
                 };
