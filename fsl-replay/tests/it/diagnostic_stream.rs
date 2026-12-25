@@ -398,9 +398,13 @@ fn diagnostic_occurrence_uses_the_pinned_roles_and_native_unsigned_ordinal_domai
         point["locus"]["occurrence"]["role"] = json!(role);
         point["locus"]["occurrence"]["ordinal"] = json!(u64::MAX);
         let valid = empty_stream(Some(json!({"type":"non-boolean","where":point})));
+        // The pinned schema's usage also requires `frontier_visits`, which
+        // the v0.4 stream does not carry; the ordinal is what is checked here.
+        let mut schema_view = valid.clone();
+        schema_view["usage"]["frontier_visits"] = json!("0");
         assert!(
-            validator.is_valid(&valid),
-            "the pinned schema admits the role/u64 ordinal: {valid}"
+            validator.is_valid(&schema_view),
+            "the pinned schema admits the role/u64 ordinal: {schema_view}"
         );
         let read: RecordedDiagnosticStream = serde_json::from_value(valid.clone()).unwrap();
         assert_eq!(serde_json::to_value(read).unwrap(), valid);
@@ -409,7 +413,9 @@ fn diagnostic_occurrence_uses_the_pinned_roles_and_native_unsigned_ordinal_domai
         let mut point = source_point();
         point["locus"]["occurrence"]["role"] = malformed;
         let stream = empty_stream(Some(json!({"type":"non-boolean","where":point})));
-        assert!(!validator.is_valid(&stream));
+        let mut schema_view = stream.clone();
+        schema_view["usage"]["frontier_visits"] = json!("0");
+        assert!(!validator.is_valid(&schema_view));
         assert!(serde_json::from_value::<RecordedDiagnosticStream>(stream).is_err());
     }
     for malformed in [json!(-1), json!("3"), json!(1.5)] {
