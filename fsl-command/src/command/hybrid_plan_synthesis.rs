@@ -23,6 +23,7 @@ struct GeneratedClaimContext<'a, 'i, 'n> {
     compiled_original: &'a crate::package_inputs::EmittedPackageInputs,
     libraries: &'a [crate::formal_source::FormalSource],
     spine: fsl_replay::spine::SpineLimits,
+    overrides: &'a super::RequestOverrides<'a>,
     settle: &'a super::settle::Settle<'n, 'i>,
     deadline_ms: Option<u64>,
     started: Instant,
@@ -40,6 +41,7 @@ pub(super) struct HybridPlanRun<'a, 'i, 'n> {
     pub compiled: &'a crate::package_inputs::EmittedPackageInputs,
     pub libraries: &'a [crate::formal_source::FormalSource],
     pub spine: fsl_replay::spine::SpineLimits,
+    pub overrides: &'a super::RequestOverrides<'a>,
     pub settle: &'a super::settle::Settle<'n, 'i>,
     pub started: Instant,
     pub deadline_ms: u64,
@@ -111,6 +113,7 @@ fn settle_generated_claim(
         compiled_original,
         libraries,
         spine,
+        overrides,
         settle,
         deadline_ms,
         started,
@@ -162,6 +165,18 @@ fn settle_generated_claim(
     if remaining_ms == Some(0) {
         return Ok(None);
     }
+    // The generated claim settles under the search's own value limits and the
+    // caller's analysis limits.
+    let limits = fsl_analyze::analyze::AnalyzeLimits {
+        value: *ctx.bounds().limits(),
+        ..super::overrides::analyze_limits(
+            super::analyze::analyze_limits(
+                &super::wire::AnalyzeRequestLimitOverrides::default(),
+                remaining_ms,
+            ),
+            overrides,
+        )
+    };
     let generated_source = crate::formal_source::FormalSource::new(
         compiled.checked.source().clone(),
         original.identity().clone(),
@@ -177,10 +192,7 @@ fn settle_generated_claim(
             claim: Some(claim.to_owned()),
             ..ItemSelection::default()
         }]),
-        limits: super::analyze::analyze_limits(
-            &super::wire::AnalyzeRequestLimitOverrides::default(),
-            remaining_ms,
-        ),
+        limits,
         deadline_ms: remaining_ms,
         certification: None,
         invocation: None,
@@ -621,6 +633,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
         compiled,
         libraries,
         spine,
+        overrides,
         settle,
         started,
         deadline_ms,
@@ -636,6 +649,13 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
         .check_grammar(true, "/request/synthesis")
         .map_err(plan_refusal)
         .map_err(super::synthesis::after_package_read)?;
+    // Everything after the request read runs under the request's `accounting`
+    // entries with each value limit the caller names.
+    let bounds = fsl_replay_spine::route::route_bounds(
+        overrides.value_limits_over(super::plan_synthesis::plan_value_limits(&request)),
+        settle.cancel,
+    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let make_sources = || {
         crate::Sources::from_sources(
             std::iter::once(source.source().clone())
@@ -702,6 +722,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
                         compiled_original: compiled,
                         libraries,
                         spine,
+                        overrides,
                         settle,
                         deadline_ms: request.deadline_ms,
                         started,
@@ -737,6 +758,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
                     compiled_original: compiled,
                     libraries,
                     spine,
+                    overrides,
                     settle,
                     deadline_ms: request.deadline_ms,
                     started,
@@ -851,6 +873,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
             compiled_original: compiled,
             libraries,
             spine,
+            overrides,
             settle,
             deadline_ms: request.deadline_ms,
             started,

@@ -1407,6 +1407,7 @@ pub(super) fn run_bytes(
                 compiled: &compiled,
                 libraries: &library_sources,
                 spine,
+                overrides,
                 settle,
                 started: deadline.started(),
                 deadline_ms: deadline.milliseconds(),

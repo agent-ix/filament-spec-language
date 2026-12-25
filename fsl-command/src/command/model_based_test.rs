@@ -311,6 +311,11 @@ pub(super) fn model_input_error(
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
         }
         E::RequestRefused(original) => model_test_error(*original),
+        // A caller bound a state-model run reaches outside a sampled case.
+        E::Stopped(stop) => super::ctx_stop(exec, *stop),
+        E::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            super::ctx_stop_record(record)
+        }
         E::UnsupportedValueBound { node, path } => RunCause::ModelBasedTestRequest {
             code: Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
             path: "/model_based_test/subject".to_owned(),
@@ -1163,6 +1168,11 @@ pub(super) fn prepare(
     )
     .map_err(|error| model_input_error(error, &ctx))?;
     let exit_code = record.exit_code();
+    // The record is written after the run has stopped, so it runs under the
+    // published value limits, not the reached bound.
+    let render_bounds = fsl_replay_spine::route::route_bounds(published.value, &cancel);
+    let ctx =
+        fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let record = result_record(&record, &package_name(source.source().identity()), &ctx)?;
     let document = wire::ModelBasedTestDocument {
         format: fsl_replay::spine::Label::new(),

@@ -60,6 +60,7 @@ struct LoweringWork {
     /// The `cross_evaluate.initial` snapshot.
     snapshot: Option<Vec<u8>>,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    value_limits: filament_exact::ValueLimits,
 }
 
 /// What a package run does once the package is admitted.
@@ -497,7 +498,7 @@ pub(super) fn prepare(
         .as_ref()
         .map(|value| super::requirements::read(value, "/call/requirements"))
         .transpose()?;
-    let mut spine_call = super::read_call(call, request)?;
+    let mut spine_call = super::read_call(call, request, overrides)?;
     let admitted = admit_cached(
         directory,
         request,
@@ -1174,6 +1175,8 @@ fn prepare_lowering(
             lowering,
             snapshot: admitted.snapshot,
             observation_limits: overrides.observation_limits().unwrap_or_default(),
+            value_limits: overrides
+                .value_limits_over(fsl_replay_base::limits::default_value_limits()),
         })),
         item_limits: super::overrides::item_limits(overrides),
         // A clause or lowering run settles no proof.
@@ -2030,15 +2033,15 @@ fn execute_inner(
                 lowering,
                 snapshot,
                 observation_limits,
+                value_limits,
             } = *work;
-            let accounting = fsl_replay_base::limits::default_value_limits();
             let mut package_run = super::tl::PackageRun {
                 context: &mut route_ctx,
                 sources: &sources,
                 packages: &packages,
                 model_limits,
                 snapshot: snapshot.as_deref(),
-                value_limits: accounting,
+                value_limits,
                 observation_limits,
                 cancel: execution_cancel,
             };
@@ -2057,7 +2060,12 @@ fn execute_inner(
                 },
                 // The source route's clause report for the same stop.
                 super::tl::PackageLowered::Reported(mut reported) => {
-                    let binding_bounds = route_bounds(accounting, execution_cancel);
+                    // The report is written after the clause has stopped, so it
+                    // runs under the published limits, not the reached bound.
+                    let binding_bounds = route_bounds(
+                        fsl_replay_base::limits::default_value_limits(),
+                        execution_cancel,
+                    );
                     let binding_context = fsl_replay_spine::route::route_ctx(
                         &binding_bounds,
                         filament_eval::StorageLimits::default(),
@@ -2594,7 +2602,8 @@ pub(super) fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits,
-            accounting: fsl_replay_base::limits::default_value_limits(),
+            accounting: overrides
+                .value_limits_over(fsl_replay_base::limits::default_value_limits()),
             cancel: cancel.clone(),
         },
         emit_output_bytes: super::overrides::stated_emit(overrides)

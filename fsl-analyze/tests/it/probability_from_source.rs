@@ -2011,6 +2011,7 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
                     symmetry: Vec::new(),
                     timed_sampling: fsl_replay::statistical::TimedSampling::default(),
                 },
+                crate::route::value_limits(),
             )
         };
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -2044,6 +2045,58 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
         assert!(wire.get("truth").is_none(), "{wire}");
         assert!(wire.get("decision").is_none(), "{wire}");
     }
+}
+
+/// FR-255-AC-32: a statistical item samples under the request's value limits.
+/// A sample that needs an integer settles incomplete at a zero bound.
+#[trace("FR-255-AC-32")]
+#[test]
+fn a_statistical_item_samples_under_the_request_value_limits() {
+    use filament_semantic_value::selection::DefinitionRef;
+    use fsl_analyze::analyze::statistical_item;
+    use fsl_analyze::statistical::StatisticalRequest;
+    use fsl_replay::statistical::{StatisticalLimits, StatisticalMethod};
+    use fsl_replay::{IncompleteCause, TerminalValue};
+    let world = World::new(&prob_world::link(&format!("{DELIVERED}\n{EVENTUALLY}")));
+    let item = statistical_item(
+        RequestIndex::new(0),
+        StatisticalRequest {
+            workers: 1,
+            subject: world.subject(),
+            claim: world.claim("Delivered"),
+            method: StatisticalMethod::Okamoto,
+            seed: 7,
+            sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").unwrap(),
+            limits: StatisticalLimits::default(),
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        filament_exact::ValueLimits {
+            integer_bits: 0,
+            ..crate::route::value_limits()
+        },
+    );
+    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
+    );
+    let mut output_admission =
+        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let records = analyze_items(
+        &Engines::fsl().unwrap(),
+        vec![item],
+        &Cancel::new(),
+        &TestRoot::new().exec(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+        &mut output_admission,
+    )
+    .expect("the explicit analysis request admits its output");
+    let terminal = records[0].terminal().expect("the reached bound settles");
+    assert!(matches!(
+        &(terminal.value()),
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting.as_deref() == Some("value.integer_bits")
+    ));
 }
 
 /// FR-741 request members: an absent method of a long-run fraction is
@@ -3429,7 +3482,11 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = statistical_item(RequestIndex::new(0), analysis_request);
+    let item = statistical_item(
+        RequestIndex::new(0),
+        analysis_request,
+        crate::route::value_limits(),
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let records = analyze_items(
@@ -3479,6 +3536,7 @@ fn on_each_statistical_evidence_builds_no_product() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
+        crate::route::value_limits(),
     );
     reset_product_construction_counts();
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

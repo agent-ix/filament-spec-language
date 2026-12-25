@@ -1622,7 +1622,12 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         (each, projection_request(each, 64)),
         (sound, stopped),
     ] {
-        items.push(projection_item(at(items.len()), &fixture.admitted, request));
+        items.push(projection_item(
+            at(items.len()),
+            &fixture.admitted,
+            request,
+            fsl_foundation::default_value_limits(),
+        ));
     }
     // Realizability: proved, both refutations, inconclusive, unsupported, failed.
     let mut unstated = sound.request(64);
@@ -1655,6 +1660,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         at(items.len()),
         &sound.admitted,
         transitions,
+        fsl_foundation::default_value_limits(),
     ));
     items.push(realizability_item(
         at(items.len()),

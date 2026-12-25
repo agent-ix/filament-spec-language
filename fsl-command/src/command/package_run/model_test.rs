@@ -42,7 +42,10 @@ pub(super) fn prepare(
         ));
     }
     let stage = overrides.spine_limits();
-    let bounds = super::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let bounds = super::route_bounds(
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        cancel,
+    );
     let route =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let selection = super::super::model_based_test::decode(member, route.bounds(), route.builder())
@@ -129,7 +132,8 @@ pub(super) fn execute(
     })?;
     let model = model.with_reference_budget(
         std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-            route.bounds(), route.builder(),
+            route.bounds(),
+            route.builder(),
         )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: work
@@ -317,6 +321,14 @@ pub(super) fn execute(
         &mut ctx,
     )
     .map_err(|error| super::super::model_based_test::model_input_error(error, &ctx))?;
+    // The record is written after the run has stopped, so it runs under the
+    // published value limits, not the reached bound.
+    let render_bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let ctx =
+        fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let result =
         super::super::model_based_test::result_record(&record, bare.package().name(), &ctx)?;
     let mut projected = super::output_owner();

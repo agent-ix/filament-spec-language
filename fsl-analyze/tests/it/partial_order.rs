@@ -1902,3 +1902,31 @@ fn a_symmetric_liveness_proof_covers_every_orbit() {
     };
     assert_eq!(stats.product_states, 3 * 18);
 }
+
+/// ADR-021 RV-5: a reduced liveness run that cut the graph at an undefined
+/// letter it then did not store proves nothing.
+#[trace("FR-160-AC-6")]
+#[test]
+fn partial_order_liveness_never_proves_past_an_undefined_letter() {
+    let world = reaches_two();
+    for reductions in [Reductions::default(), reduced()] {
+        let atoms = vec![atom(|v| match v {
+            0 => Some(false),
+            1 => None,
+            _ => Some(true),
+        })];
+        let outcome = world
+            .run(
+                Some(0),
+                atoms,
+                reductions.clone(),
+                None,
+                ModelCheckLimits::default(),
+            )
+            .expect("checks");
+        assert!(
+            !format!("{outcome:?}").starts_with("Holds"),
+            "{reductions:?}: {outcome:?}"
+        );
+    }
+}

@@ -118,11 +118,11 @@ fn projection(
     engine: &Engine,
     package: &CheckedPackageV2,
     request: &ProjectionRequest,
-    cancel: &Cancel,
+    (value, cancel): (ValueLimits, &Cancel),
     output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let premises = fsl_replay::spine::protocol_premises_from_view(package, &request.protocol);
-    let root = crate::analyze::RouteRoot::new(fsl_foundation::default_value_limits(), cancel);
+    let root = crate::analyze::RouteRoot::new(value, cancel);
     let exec = root.exec();
     let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
     let (completed, budget) = fsl_engine_protocol::protocol_analysis::project::project_native(
@@ -245,6 +245,7 @@ pub fn projection_item<'a>(
     index: RequestIndex,
     package: &'a CheckedPackageV2,
     request: ProjectionRequest,
+    value: ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -253,7 +254,7 @@ pub fn projection_item<'a>(
         Mode::Unbounded,
         BACKEND_ID,
         move |cancel, engine, _claim, _diagnostic, output| {
-            projection(index, engine, package, &request, cancel, output)
+            projection(index, engine, package, &request, (value, cancel), output)
         },
     )
 }
@@ -263,6 +264,7 @@ pub(crate) fn projection_item_owned<'a>(
     index: RequestIndex,
     package: Box<CheckedPackageV2>,
     request: ProjectionRequest,
+    value: ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -271,7 +273,7 @@ pub(crate) fn projection_item_owned<'a>(
         Mode::Unbounded,
         BACKEND_ID,
         move |cancel, engine, _claim, _diagnostic, output| {
-            projection(index, engine, &package, &request, cancel, output)
+            projection(index, engine, &package, &request, (value, cancel), output)
         },
     )
 }

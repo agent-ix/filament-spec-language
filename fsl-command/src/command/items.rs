@@ -524,7 +524,7 @@ pub(super) fn run_bytes(
                         };
                         bind_population_wire_argument(arguments, parameter, object)?;
                     }
-                    let candidate = compilation_from_clause(&request)?;
+                    let candidate = compilation_from_clause(&request, overrides)?;
                     set_compilation(&mut compilation, candidate)?;
                     ItemExecution::Batch {
                         selection: Some(Box::new(
@@ -543,7 +543,7 @@ pub(super) fn run_bytes(
                     {
                         bind_population_argument(&mut input.call, parameter, object)?;
                     }
-                    let candidate = compilation_from_function(&input, overrides.spine_limits());
+                    let candidate = compilation_from_function(&input, overrides);
                     set_compilation(&mut compilation, candidate)?;
                     let call_output = Some(CallOutput {
                         item_limits: Box::new(super::overrides::item_limits(overrides)),
@@ -1026,6 +1026,7 @@ fn prepare_value_invariants(
 
 fn compilation_from_clause(
     request: &fsl_replay::spine::ClauseRunRequest,
+    overrides: &super::RequestOverrides<'_>,
 ) -> Result<fsl_replay::spine::ProgramCompilationRequest> {
     let fsl_replay::spine::ClauseRunSource::Program {
         identity,
@@ -1038,7 +1039,7 @@ fn compilation_from_clause(
     Ok(fsl_replay::spine::ProgramCompilationRequest {
         source: identity.clone(),
         path: path.clone(),
-        value_limits: fsl_replay_base::limits::default_value_limits(),
+        value_limits: overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         bytes: bytes.clone(),
         package_name: request.package_name.clone(),
         packages: request.packages.clone(),
@@ -1050,17 +1051,17 @@ fn compilation_from_clause(
 
 fn compilation_from_function(
     input: &super::FunctionRunInput,
-    limits: fsl_replay::spine::SpineLimits,
+    overrides: &super::RequestOverrides<'_>,
 ) -> fsl_replay::spine::ProgramCompilationRequest {
     fsl_replay::spine::ProgramCompilationRequest {
         source: input.source.identity().clone(),
         path: input.source.path().to_owned(),
-        value_limits: fsl_replay_base::limits::default_value_limits(),
+        value_limits: overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         bytes: input.source.text().as_bytes().to_vec(),
         package_name: input.package_name.clone(),
         packages: input.packages.clone(),
         dependencies: input.dependencies.clone(),
-        limits,
+        limits: overrides.spine_limits(),
         clocks: input.call.clocks.clone(),
     }
 }
