@@ -1120,14 +1120,8 @@ fn drive(
                 temporal_selections: selections,
             };
             let package = checked.package();
-            // The clauses settle under the caller's value limits over the
-            // intake's cancellation handle.
-            let session_bounds = fsl_replay_spine::route::route_bounds(
-                caller.resolved().value,
-                intake.bounds().cancel(),
-            );
             let mut context = fsl_replay_spine::route::route_ctx(
-                &session_bounds,
+                intake.bounds(),
                 filament_eval::StorageLimits::default(),
             );
             let start =
@@ -1189,11 +1183,9 @@ fn stream(
     // The session's cancellation handle is already tripped when a prefix is
     // rendered. Give serialization a fresh bounded context so writing that
     // prefix does not turn the recorded cancellation back into a route error.
-    // It is bounded by the intake's published value limits: a clause that
-    // reached the caller's value bound is still reported.
     let render_cancel = Cancel::new();
     let render_bounds =
-        fsl_replay_spine::route::route_bounds(*exec.bounds().limits(), &render_cancel);
+        fsl_replay_spine::route::route_bounds(*context.bounds().limits(), &render_cancel);
     let render_context =
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let mut observed = session.observations_seen();

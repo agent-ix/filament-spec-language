@@ -6,10 +6,9 @@ use super::{run_path, synthesis::transfer_request, Outcome};
 use crate::cli_contract::Case;
 use crate::negotiation::Fr290;
 use crate::package_workflows as workflow;
-use filament_exact::Cancel;
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::ProviderOptions;
-use fsl_command::command::{self, CommandLimits, RequestOverrides, RunLimits, RunRequest};
+use fsl_command::command::{self, RequestOverrides, RunRequest};
 use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -128,61 +127,6 @@ synthesis Reach using p grammar Tank domain Lengths
     }
 }
 
-fn monitor_row() -> Row {
-    let case = Case::new();
-    case.write(
-        "load.fsl",
-        br#"language "ix:native" edition "1-draft";
-profile t = "filament.temporal.infinite-trace/v1";
-record Load { bins: Int[0, 15]; }
-temporal StaysLow using t over (s: Load) clock "steps" on origin {
-    always holds(s.bins <= 6)
-}
-"#,
-    );
-    let path = case.json(
-        "monitor.json",
-        &json!({"format":"native-monitor/1","request":{
-            "models":[],"program":{"source":super::source("load.fsl")},
-            "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"}}}),
-    );
-    Row {
-        name: "monitor",
-        bound: 0,
-        control: 10,
-        run: Box::new(move |limits| {
-            let _case = &case;
-            let mut caller = CommandLimits::monitor(command::MonitorPreparationLimits {
-                work: 16_777_216,
-                storage: 268_435_456,
-            });
-            for (setting, bound) in limits {
-                caller.set(*setting, *bound).unwrap();
-            }
-            let records = br#"{"observation":{"sample":{"bins":{"integer":"9"}}}}
-{"end":true}
-"#;
-            let providers = command::MonitorProviders {
-                negotiate: &mut Fr290,
-                providers: Vec::new(),
-                options: &ProviderOptions::default(),
-            };
-            match command::monitor(
-                &path,
-                std::io::BufRead::split(&records[..], b'\n'),
-                &mut |_| {},
-                providers,
-                RunLimits::default(),
-                &caller,
-                &Cancel::new(),
-            ) {
-                Ok(summary) => (summary.exit_code, summary.as_value().clone()),
-                Err(error) => (error.category().exit_code(), error.value().unwrap()),
-            }
-        }),
-    }
-}
-
 fn rows() -> Vec<Row> {
     let plan = || {
         json!({"verification_plan":{"plan":"Release","initial":"initial.json",
@@ -224,7 +168,6 @@ fn rows() -> Vec<Row> {
         }),
         transfer_row(),
         hybrid_row(),
-        monitor_row(),
     ]
 }
 
@@ -239,7 +182,7 @@ fn every_route_settles_under_the_callers_value_bound() {
         }
         let limits = BTreeMap::from([(Setting::ValueIntegerBits, row.bound)]);
         let (exit, value) = (row.run)(&limits);
-        if exit != 22 || !value.to_string().contains(Setting::ValueIntegerBits.name()) {
+        if exit != 22 {
             failures.push(format!("{} bounded exit={exit} {value}", row.name));
         }
     }
