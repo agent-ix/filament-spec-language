@@ -231,21 +231,25 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                     assert_eq!(value["records"], 3, "{value}");
                     assert_eq!(events[1]["category"], "violation", "{events:?}");
                 }
-                if matches!(phase, Phase::Before | Phase::During) {
+                assert!(phase != Phase::Before, "{value}");
+                if phase == Phase::During {
                     assert_eq!(summary.exit_code, 22, "{value}");
                     assert_eq!(value["cancelled"], "requested", "{value}");
-                    assert_eq!(
-                        value["records"],
-                        u64::from(phase == Phase::During),
-                        "{value}"
-                    );
+                    assert_eq!(value["records"], 1, "{value}");
                 }
                 Outcome::new(summary.exit_code, json!({"events":events,"summary":value}))
             }
             Err(error) => {
-                assert!(!matches!(phase, Phase::Before | Phase::During), "{error:?}");
+                assert!(phase != Phase::During, "{error:?}");
                 assert!(events.is_empty(), "{events:?}");
                 let outcome = Outcome::error(&error);
+                // FR-853-AC-3: a handle tripped before the call opens no
+                // session and returns the cancelled open outcome.
+                if phase == Phase::Before {
+                    assert_eq!(outcome.exit, 22, "{}", outcome.value);
+                    assert_eq!(outcome.value["code"], "cancelled", "{}", outcome.value);
+                    return outcome;
+                }
                 if let Some((name, bound)) = routed_limit {
                     // The finite stream is observed, and Even is the only
                     // routed item. Neither runs a state-key search.
