@@ -20,6 +20,7 @@ pub(crate) use preparation::caller::{
     preparation_finish, AdmissionStopped, PreparationCaller, ReaderProvision,
 };
 pub(crate) use preparation::compare_node_ids;
+use preparation::body::BodyRows;
 use preparation::id_order::{is_flat, table_value, NodeOrders};
 use preparation::local_scope::LocalScope;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};

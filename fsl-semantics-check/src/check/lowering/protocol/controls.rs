@@ -119,7 +119,6 @@ pub(super) struct Run {
 /// What the lowering of one control reads of its protocol.
 struct Controls<'a, 'p> {
     protocol: &'a ProtocolInput<'p>,
-    inputs: &'a RunInputs<'a>,
     /// Every binder introduced so far, by its slot.
     binders: BTreeMap<usize, Binder>,
     /// The binder each control introduces.
@@ -225,7 +224,6 @@ impl Lowering<'_> {
 
         let mut controls = Controls {
             protocol,
-            inputs,
             index: ControlIndex::new(protocol, inputs),
             binders: inputs
                 .clause_binders

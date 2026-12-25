@@ -102,7 +102,7 @@ use std::cell::RefCell;
 
 /// Raw IDs beside their structural keys, in row order, read by key through
 /// the key's cached hash.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct KeyedIds<'p> {
     entries: Vec<(NodeKey, &'p CheckedNodeId)>,
     /// The hash and the row of each entry, ascending.

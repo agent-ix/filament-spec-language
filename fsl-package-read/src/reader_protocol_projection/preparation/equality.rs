@@ -312,11 +312,13 @@ pub(in crate::reader_protocol_projection) fn refusal_native(
     );
     let bounds = input.bounds();
     let storage = input.storage_owner();
+    let nodes = NodeOrders::default();
     refusal_using(
         index,
         root,
         &mut Admission {
             caller: Some(&mut input),
+            nodes: Some(&nodes),
             bounds: Some(bounds),
             storage: Some(storage),
         },
