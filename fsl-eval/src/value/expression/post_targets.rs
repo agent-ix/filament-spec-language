@@ -8,9 +8,9 @@
 //! side) with `op` one of `<`, `<=`, `>=`, `>`. In both, `e` reads only
 //! `pre(...)` terms, the operation's arguments and literals. Every other
 //! conjunct says nothing here and is left to the clause's own evaluation on
-//! each candidate. A *guarded* conjunct `G implies C` or `G or C` whose `G`
-//! reads no post-state has one `G` for the application, so it is read as the
-//! conjuncts of `C` or, when `G` skips `C`, says nothing.
+//! each candidate. A *guarded* conjunct `G implies C`, `G or C` or `C or G`
+//! whose `G` reads no post-state has one `G` for the application, so it is
+//! read as the conjuncts of `C` or, when `G` decides it, says nothing.
 //! Only the clause's defined prefix is read (FR-851
 //! "Defined prefix"): the targets stop at the first conjunct that may be
 //! undefined on some candidate, so narrowing never skips a candidate whose
@@ -116,13 +116,30 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
             }
             NodeKind::Literal(_) => continue,
             // The guard has one value on every candidate, and the conjunct is
-            // then true or has the value of its right operand.
-            NodeKind::Connective(connective, _, guard, right) if pre_only(conjunct.at(*guard)) => {
-                let Some(Value::Boolean(guard)) = completed(conjunct.at(*guard))? else {
+            // then decided or has the value of its other operand.
+            NodeKind::Connective(connective, _, left, right) => {
+                let (left, right) = (conjunct.at(*left), conjunct.at(*right));
+                let Some(side) = guard_of(left, right) else {
                     break;
                 };
-                if short_circuit(connective, guard).is_none() {
-                    pending.push(conjunct.at(*right));
+                let guard = match side {
+                    Guard::Left => left,
+                    Guard::Right => right,
+                };
+                let Some(Value::Boolean(value)) = completed(guard)? else {
+                    break;
+                };
+                match side {
+                    Guard::Left if short_circuit(connective, value).is_none() => {
+                        pending.push(right);
+                    }
+                    Guard::Right if matches!(connective, Connective::Or) && !value => {
+                        pending.push(left);
+                    }
+                    // The left operand is evaluated first, so its own fault
+                    // on some candidate is the conjunct's.
+                    Guard::Right if !operands_defined(left, &mut completed)? => break,
+                    Guard::Left | Guard::Right => {}
                 }
                 continue;
             }
@@ -250,6 +267,73 @@ fn plain_operand<'a, N: NodeSource<'a>>(node: N) -> bool {
     }
 }
 
+/// Whether `node`, a tree of connectives and `not`, has a value on every
+/// candidate: each of its leaves does, `completed` giving the value of a part
+/// that reads no post-state.
+fn operands_defined<'a, N: NodeSource<'a>>(
+    node: N,
+    completed: &mut impl FnMut(N) -> Result<Option<Value>, CallFailure>,
+) -> Result<bool, CallFailure> {
+    let mut pending = vec![node];
+    while let Some(next) = pending.pop() {
+        let read_once = match next.kind() {
+            NodeKind::Connective(_, _, left, right) => {
+                pending.push(next.at(*right));
+                pending.push(next.at(*left));
+                continue;
+            }
+            NodeKind::Not(operand) => {
+                pending.push(next.at(*operand));
+                continue;
+            }
+            _ if pre_only(next) => Some(next),
+            NodeKind::Equality(_, _, left, right)
+            | NodeKind::IeeeNumericEquality(left, right)
+            | NodeKind::Order(_, _, left, right) => {
+                oriented(next.at(*left), next.at(*right)).map(|(_, e)| e)
+            }
+            _ => None,
+        };
+        let defined = match read_once {
+            Some(part) => completed(part)?.is_some(),
+            None => always_defined(next) || (is_boolean(next) && plain_operand(next)),
+        };
+        if !defined {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The operand of a connective that reads no post-state.
+#[derive(Clone, Copy)]
+enum Guard {
+    Left,
+    Right,
+}
+
+/// The operand among `left` and `right` that is [`pre_only`], if one is. Both
+/// are scanned in turn, one node at a time, so the cost at each level of a
+/// chain is its smaller operand's when that one is the guard.
+fn guard_of<'a, N: NodeSource<'a>>(left: N, right: N) -> Option<Guard> {
+    let mut left = Some(vec![left]);
+    let mut right = Some(vec![right]);
+    while left.is_some() || right.is_some() {
+        for (scan, guard) in [(&mut left, Guard::Left), (&mut right, Guard::Right)] {
+            let Some(pending) = scan else {
+                continue;
+            };
+            let Some(node) = pending.pop() else {
+                return Some(guard);
+            };
+            if !pre_only_operands(node, pending) {
+                *scan = None;
+            }
+        }
+    }
+    None
+}
+
 /// The field and `e` of `left = right` or `right = left`, when one side is
 /// a field of `self` and the other reads no post-state.
 fn oriented<'a, N: NodeSource<'a>>(left: N, right: N) -> Option<(String, N)> {
@@ -295,6 +379,18 @@ fn self_field<'a, N: NodeSource<'a>>(node: N) -> Option<String> {
 /// "Eligible"): the call reads the pre-state, so it has one value for the
 /// application.
 fn pre_only<'a, N: NodeSource<'a>>(node: N) -> bool {
+    let mut pending = vec![node];
+    while let Some(next) = pending.pop() {
+        if !pre_only_operands(next, &mut pending) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `node` itself may stand in a [`pre_only`] expression, pushing the
+/// operands that must be too.
+fn pre_only_operands<'a, N: NodeSource<'a>>(node: N, pending: &mut Vec<N>) -> bool {
     match node.kind() {
         NodeKind::Pre(_) | NodeKind::Literal(_) => true,
         NodeKind::Local(slot) => *slot != 0,
@@ -312,7 +408,10 @@ fn pre_only<'a, N: NodeSource<'a>>(node: N) -> bool {
         | NodeKind::Equality(..)
         | NodeKind::Connective(..)
         | NodeKind::If { .. }
-        | NodeKind::Let { .. } => node.children().into_iter().all(pre_only),
+        | NodeKind::Let { .. } => {
+            pending.extend(node.children());
+            true
+        }
         _ => false,
     }
 }

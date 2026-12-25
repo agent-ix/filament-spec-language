@@ -71,12 +71,15 @@ The application's successor candidates.
   when it is `self.f = e` with `e` of that same form. A boolean field
   conjunct `self.b` or `not self.b` is the equation `self.b = true` or
   `self.b = false`.
-- A conjunct is *guarded* when it is `G implies C` or `G or C` and `G` reads
-  only `pre(...)` terms, the operation's arguments and literals. `G` then has
-  one value for the application, and the generator SHALL evaluate it once.
+- A conjunct is *guarded* when it is `G implies C`, `G or C` or `C or G` and
+  `G` reads only `pre(...)` terms, the operation's arguments and literals. `G`
+  then has one value for the application, and the generator SHALL evaluate it
+  once.
   When short-circuit evaluation (FR-006) skips `C`, that is when
   `G` is `Completed(false)` in `G implies C` or `Completed(true)` in `G or C`,
   the conjunct is true on every candidate and says nothing about a field.
+  When `G` is `Completed(true)` in `C or G`, the conjunct is true on every
+  candidate on which `C` has a value, and it says nothing about a field.
   Otherwise, when `G` is `Completed`, the conjunct has the value of `C` on
   every candidate, and it SHALL be read as the conjuncts of `C`, in its place;
   one of those may itself be guarded.
@@ -92,6 +95,11 @@ The application's successor candidates.
   - a boolean field literal `self.b` or `not self.b`;
   - a literal `true` or `false`;
   - a guarded conjunct whose `G` evaluated to `Completed` and skips `C`;
+  - a conjunct `C or G` whose `G` evaluated to `Completed(true)`, when `C` is
+    built with `and`, `or`, `implies` and `not` from parts that are each
+    another item of this list, a Boolean operand of the next item's form, or
+    an expression that reads only `pre(...)` terms, the operation's arguments
+    and literals and evaluated to `Completed`, since `C` is evaluated first;
   - a comparison `x op y`, `op` one of `=`, `!=`, `<`, `<=`, `>=`, `>`,
     whose operands are each a literal, an operation argument, or a read
     `self.g` or `pre(self.g)` of a field whose type is `Boolean`, an
@@ -102,7 +110,7 @@ The application's successor candidates.
   undefined or refused on some candidate.
 - The *defined prefix* of a clause is its longest run of leading
   conjuncts, in source order, each defined on every candidate, where a guarded
-  conjunct that does not skip `C` stands for the conjuncts of `C`. A guarded
+  conjunct that has the value of `C` stands for the conjuncts of `C`. A guarded
   conjunct whose `G` has no value ends the prefix. An equation
   or a bound SHALL solve or narrow its field only when it stands in its
   clause's defined prefix. An equation or a bound after the first conjunct
@@ -184,8 +192,8 @@ self.stopped }`, `enterFailsafe` once stopped, and `sample` in every mode but
 | FR-851-AC-3 | With `loseLidar`'s bounds replaced by one that is not of the `self.f op e` form (`300 - self.speed >= 0`), or placed under `or` (`self.speed <= 300 or self.stopped`), the application is enumerated over the whole range: with `max_candidates` 630, under which the narrowed item completes, the item settles `incomplete` naming `max_candidates`. | Test (TC-2411) |
 | FR-851-AC-4 | The rover fixture analyzed through `native-analyze/1` for the temporal clause `always (holds(not r.lidarOk) implies eventually holds(r.stopped))` under `fair weak brake` and `fair weak halt`, with no `temporal.limits`, settles `proved` with basis `exhaustive` and reaches no limit at EN-1's published defaults. | Test (TC-2411) |
 | FR-851-AC-5 | Over a model whose object type `Cell` (population `cells`, universe `{k1}`) declares `a: Int[0, 3]` and `b: Int[0, 99]`, the query operation `nonZero(): Boolean` with an empty frame, body `true` and precondition `self.a != 0`, and the operation `set()` with frame `modifies a, b`, no result, and the clause `post A { self.nonZero() and self.a = 2 and self.b <= 10 }`, from the state with `a` 1 and `b` 50: the first conjunct is a dispatched call and so is not defined on every candidate, the defined prefix is empty, and neither `a` nor `b` is solved or narrowed. The `set` application generates all 400 candidates and counts 401 (one argument vector and 400 candidates); on each of the 100 candidates with `a` 0 the call's precondition is false, so the call is `Undefined` with reason `precondition-false` and the application records one `ContractUndetermined` for `A`; it has the 11 successors with `a` 2 and `b` 0 to 10, equal to forced full enumeration in successors, order and findings. The expansion, which also applies `nonZero` (one argument vector, its one unchanged candidate and its first result pair accepted), counts 404: it completes with `max_candidates` 404 and stops naming `MaxCandidates` with 403. The same model with the clause reordered to `post A { self.a = 2 and self.b <= 10 and self.nonZero() }` solves `a`, narrows `b` to 0 to 10, and the `set` application generates 11 candidates, counts 12 and records no finding, as its forced full enumeration records none, because every candidate with `a` 0 stops at `self.a = 2`. | Test (TC-2411) |
-| FR-851-AC-6 | Over the `Cell` model of AC-5 from the state with `a` 1 and `b` 50, with clauses whose guards read only the pre-state: `true and (pre(self.a) = 1 implies (self.a = 2 and self.b = 7)) and (pre(self.a) = 3 implies (self.a = 0 and self.b = 9))` generates the one candidate `a` 2, `b` 7 and counts 2; `(pre(self.a) = 1 implies self.a = 2) and (pre(self.a) = 1 or (self.a = pre(self.a) and self.b = pre(self.b)))` solves `a` alone, generates 100 candidates and counts 101; and the same clause with `pre(self.a) = 3` for both guards solves both fields and counts 2. Each is equal to its forced full enumeration, which counts 401, in successors, order and findings. | Test (TC-2411) |
-| FR-851-AC-7 | Over the same model and state, an application whose guarded conjuncts cannot all be opened gives its forced full enumeration, successors, order and findings included, and counts 401: at `b` 5, where `mirror(): A` has the precondition `self.b != 5`, a guard with no value (`(pre(self.mirror()) = 2 implies self.a = 2) and self.b = 7`) records one `ContractUndetermined` on each of the 400 candidates and solves nothing; a guard that reads the post-state (`(self.b = 50 implies self.a = 2) and self.a = 2`) solves nothing; and two guarded conjuncts read for the application that both assign `a` (`(pre(self.a) = 1 implies self.a = 2) and (pre(self.b) = 50 implies self.a = 2)`) make it ineligible. | Test (TC-2411) |
+| FR-851-AC-6 | Over the `Cell` model of AC-5 from the state with `a` 1 and `b` 50, with clauses whose guards read only the pre-state: `true and (pre(self.a) = 1 implies (self.a = 2 and self.b = 7)) and (pre(self.a) = 3 implies (self.a = 0 and self.b = 9))` generates the one candidate `a` 2, `b` 7 and counts 2; `(pre(self.a) = 1 implies self.a = 2) and (pre(self.a) = 1 or (self.a = pre(self.a) and self.b = pre(self.b)))` solves `a` alone, generates 100 candidates and counts 101; and the same clause with `pre(self.a) = 3` for both guards solves both fields and counts 2; with the guards written last, `(self.a = pre(self.a) or pre(self.a) = 3 or pre(self.b) = 9) and self.b = 7` solves both fields and counts 2, and with `pre(self.b) = 50` as the last guard it solves `b` alone and counts 5. Each is equal to its forced full enumeration, which counts 401, in successors, order and findings. | Test (TC-2411) |
+| FR-851-AC-7 | Over the same model and state, an application whose guarded conjuncts cannot all be opened gives its forced full enumeration, successors, order and findings included, and counts 401: at `b` 5, where `mirror(): A` has the precondition `self.b != 5`, a guard with no value (`(pre(self.mirror()) = 2 implies self.a = 2) and self.b = 7`) records one `ContractUndetermined` on each of the 400 candidates and solves nothing; at `b` 50, a guard that is true after an operand with no value where `b` is 5 (`(self.mirror() = 2 or pre(self.a) = 1) and self.b = 7`) records one on each of those 4 candidates and solves nothing; a guard that reads the post-state (`(self.b = 50 implies self.a = 2) and self.a = 2`) solves nothing; and two guarded conjuncts read for the application that both assign `a` (`(pre(self.a) = 1 implies self.a = 2) and (pre(self.b) = 50 implies self.a = 2)`) make it ineligible. | Test (TC-2411) |
 | FR-851-AC-8 | A state machine whose `step(command)` post is `true`, then one `(pre(self.phase) = P and command = I) implies (...)` per rule and a final `or` of the rules' guards with the unchanged fields, each arm assigning every field, generates exactly one candidate for each reached state and argument: its exploration counts one argument vector and one candidate for each, and reaches the states and transitions the forced full enumeration reaches. | Test (TC-2411) |
 
 ## Dependencies

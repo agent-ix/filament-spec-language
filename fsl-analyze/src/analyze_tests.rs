@@ -2708,6 +2708,62 @@ mod tests {
         assert_eq!(verdict_cancellation(&report), Some(snapshot));
     }
 
+    /// FR-621-AC-47: an item cut off by its deadline reports what its engine
+    /// had explored, and one whose engine explored nothing reports none.
+    #[trace("TC-1581", "FR-621-AC-47")]
+    #[test]
+    fn an_item_cut_off_by_its_deadline_reports_what_it_explored() {
+        for explored in [
+            Some(fsl_replay::RunStats {
+                product_states: 5,
+                product_edges: 12,
+                ..fsl_replay::RunStats::default()
+            }),
+            None,
+        ] {
+            let mut output_admission =
+                output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
+            let mut engines = Engines::default();
+            engines.with(engine_all("test-all")).expect("one engine");
+            let cancel = Cancel::new();
+            let item = AnalyzeItem::new(
+                RequestIndex::new(0),
+                Capability::OperationContract,
+                Some(DeclarationFamily::StateModel),
+                Mode::Bounded,
+                "test-all",
+                move |cancel: &Cancel| {
+                    cancel.cancel(CancelCause::Deadline);
+                    assert!(cancel.poll());
+                    EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))
+                    .with_accounting(fsl_replay::outcome::accounting::ItemAccounting::new(
+                        RequestIndex::new(0),
+                        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                    ))
+                    .with_exploration(explored)
+                },
+            );
+            let root = crate::test_context::TestRoot::with_cancel(&cancel);
+            let mut records = analyze_items(
+                &engines,
+                vec![item],
+                &cancel,
+                &root.exec(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+                &mut output_admission,
+            )
+            .expect("the declared fixture request admits");
+            assert!(matches!(
+                records[0].terminal().expect("the item is terminal").value(),
+                fsl_replay::TerminalValue::Incomplete(IncompleteCause::Stopped { .. })
+            ));
+            assert_eq!(ItemDetail::of(&mut records[0]).exploration, explored);
+        }
+    }
+
     /// FR-276 Behavior: the operation reads the handle's `tripped()` cause. A
     /// handle cancelled after an item's last poll is not tripped, so that
     /// item's verdict stands.

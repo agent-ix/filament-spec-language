@@ -768,6 +768,19 @@ fn a_guard_over_the_pre_state_opens_or_skips_its_conjunct() {
             2,
             1,
         ),
+        // The guard written last, in the chain a rule's frame is written as.
+        (
+            "(self.a = pre(self.a) or pre(self.a) = 3 or pre(self.b) = 9) and self.b = 7"
+                .to_owned(),
+            2,
+            1,
+        ),
+        (
+            "(self.a = pre(self.a) or pre(self.a) = 3 or pre(self.b) = 50) and self.b = 7"
+                .to_owned(),
+            5,
+            4,
+        ),
         // A guarded conjunct inside the operand a guard selects.
         (
             "pre(self.a) = 1 implies (self.b = 7 and (pre(self.b) = 50 implies self.a = 3))"
@@ -784,8 +797,9 @@ fn a_guard_over_the_pre_state_opens_or_skips_its_conjunct() {
     }
 }
 
-/// FR-851-AC-7: a guard with no value, a guard over the post-state and two
-/// read equations for one field each leave the application enumerated.
+/// FR-851-AC-7: a guard with no value, a guard after an operand with no value
+/// on some candidate, a guard over the post-state and two read
+/// equations for one field each leave the application enumerated.
 #[trace("TC-2411", "FR-851-AC-7")]
 #[test]
 fn a_guard_that_cannot_be_read_once_leaves_the_enumeration() {
@@ -793,6 +807,13 @@ fn a_guard_that_cannot_be_read_once_leaves_the_enumeration() {
     let (counted, applications) = set_against_enumeration(undefined, 5);
     assert_eq!(counted, 401);
     assert_eq!(undetermined(&applications).len(), 400);
+
+    // The operand before the guard has no value where `b` is 5.
+    let undefined_first = "(self.mirror() = 2 or pre(self.a) = 1) and self.b = 7";
+    let (counted, applications) = set_against_enumeration(undefined_first, 50);
+    assert_eq!(counted, 401);
+    assert_eq!(applications.successors.len(), 4);
+    assert_eq!(undetermined(&applications).len(), 4);
 
     for (post, successors) in [
         ("(self.b = 50 implies self.a = 2) and self.a = 2", 100),
