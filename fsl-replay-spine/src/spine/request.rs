@@ -2098,7 +2098,7 @@ pub fn canonical_function_arguments(
         .iter()
         .enumerate()
         .map(|(index, (parameter, value))| {
-            let value: serde_json::Value = serde_json::from_str(value.get())
+            let value = fsl_foundation::unique_json::read(value.get().as_bytes())
                 .map_err(|error| invalid("arguments.value", error.to_string()))?;
             if !value.is_object() {
                 return Err(invalid(

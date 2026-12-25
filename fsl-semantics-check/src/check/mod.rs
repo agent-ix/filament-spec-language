@@ -2325,14 +2325,29 @@ impl PackageDeclarations {
         reward_evaluator: &dyn RewardEvaluator,
         cancel: &Cancel,
     ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
+        self.check_strict_with_execution(mode, limits, reward_evaluator, cancel, None)
+    }
+
+    /// The strict check under `execution`: a refused protocol refuses the
+    /// unit, its refusals leading the returned list in the order found.
+    #[implements("FR-147-AC-16")]
+    fn check_strict_with_execution(
+        self,
+        mode: CheckMode,
+        limits: CheckingLimits,
+        reward_evaluator: &dyn RewardEvaluator,
+        cancel: &Cancel,
+        execution: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
+    ) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
         let mut protocol_refusals = Vec::new();
-        let outcome = self.check_retaining_protocols(
+        let outcome = self.check_retaining_protocols_with_execution(
             mode,
             limits,
             cancel,
             reward_evaluator,
             ProtocolRefusals::StopAfterRefinements,
             &mut protocol_refusals,
+            execution,
         );
         let flatten = |results: Vec<ProtocolCheckRefusal>| -> Vec<SemanticCheckRefusal> {
             results

@@ -1083,7 +1083,7 @@ pub(super) fn type_fault_class(fault: &super::type_form::TypeFormFault) -> (Code
 /// The `stage_limit_exceeded` cause of a reached value limit: the kind of the
 /// setting that raises it (FSpec FR-272).
 #[implements("FR-255-AC-1")]
-fn value_limit_cause(limit: filament_exact::LimitKind) -> &'static str {
+pub(super) fn value_limit_cause(limit: filament_exact::LimitKind) -> &'static str {
     Setting::from_name(fsl_foundation::stop_record::limit_setting(limit))
         .map_or(
             fsl_foundation::diagnostic::LimitKind::StepBudget,

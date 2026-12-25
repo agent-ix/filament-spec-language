@@ -902,7 +902,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 42] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 43] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -942,6 +942,13 @@ mod tests {
             S3_CONSTRUCTOR.file,
             Some(S3_CONSTRUCTOR.receiver),
             "check_retaining_protocols_with_execution",
+        ),
+        // S3: the strict check, which turns refused protocols into the
+        // unit's refusal list.
+        (
+            S3_CONSTRUCTOR.file,
+            Some(S3_CONSTRUCTOR.receiver),
+            "check_strict_with_execution",
         ),
         // S3: the source-use-budget entry under the caller's bounds and
         // storage, and the private step it shares with

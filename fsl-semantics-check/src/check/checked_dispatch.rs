@@ -1396,6 +1396,7 @@ pub fn checked_dispatch_selected_operation(
         versions,
         mut meter,
         rows,
+        record_clauses: _,
     } = selected.into_parts();
     let Some(ordinal) = entries
         .iter()

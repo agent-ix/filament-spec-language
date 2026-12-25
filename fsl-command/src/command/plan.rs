@@ -44,22 +44,22 @@ pub(super) fn check_member(bytes: &[u8]) -> Result<()> {
 /// The request's route and its read `verification_plan` member, when the
 /// document is a `native-run/1` request carrying one.
 fn member(bytes: &[u8]) -> Result<Option<(request::Route, request::PlanRequest)>> {
-    let document: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
-    if document.get("format").and_then(Value::as_str)
-        != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
-    {
-        return Ok(None);
-    }
-    let Some(body) = document.get("request") else {
+    let Some(document) = super::wire::RequestMembers::read(bytes).map_err(RunCause::Json)? else {
         return Ok(None);
     };
-    let route = if body.get("package").is_some() {
+    if !document.has_format(fsl_foundation::wire_format::WireFormat::RunRequest) {
+        return Ok(None);
+    }
+    let route = if document.request.contains_key("package") {
         request::Route::Package
     } else {
         request::Route::Source
     };
-    match body.get("verification_plan") {
-        Some(member) => request::read(member, route).map(|read| Some((route, read))),
+    match document.request.get("verification_plan") {
+        Some(member) => {
+            let member: Value = serde_json::from_str(member.get()).map_err(RunCause::Json)?;
+            request::read(&member, route).map(|read| Some((route, read)))
+        }
         None => Ok(None),
     }
 }

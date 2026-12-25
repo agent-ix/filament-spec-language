@@ -4010,13 +4010,15 @@ fn run_extracted_clause_bytes(
     execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
     cancel: &filament_exact::Cancel,
 ) -> Result<Option<RunResult>> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
-    if !value
-        .pointer("/request/program/extraction")
-        .is_some_and(|extraction| !extraction.is_null())
+    // Only an extraction request is read as a tree: any other document may
+    // nest deeper than a tree reader admits (FR-650).
+    if !wire::RequestMembers::read(bytes)
+        .map_err(RunCause::Json)?
+        .is_some_and(|document| document.selects_extraction())
     {
         return Ok(None);
     }
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     let request =
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides, cancel)?;
     let accounting = request.accounting;
@@ -5264,6 +5266,16 @@ fn read_filament_clause(
         package = identity,
         name = binding.clause,
         body = body,
+    );
+    // The record authored the clause, so a name it qualifies resolves through
+    // the record's domain, as `check --fences` resolves it (FR-355, FR-366).
+    let mut package = package;
+    package.insert_record_clause(
+        binding.clause.clone(),
+        filament_checked::key::DeclarationKey {
+            package: identity.clone(),
+            node: owner,
+        },
     );
     clause::read_inventory_unit(
         intake,

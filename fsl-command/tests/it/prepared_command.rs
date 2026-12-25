@@ -185,7 +185,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         assert_eq!(input.call.wire_arguments.len(), 2);
         assert_eq!(input.call.wire_arguments[0].parameter, "a");
         assert_eq!(
-            input.call.wire_arguments[0].value,
+            *input.call.wire_arguments[0].value,
             json!({"type":"integer","value":"2"})
         );
         for file in ["program.native", "library.native", "model.json", "run.json"] {

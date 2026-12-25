@@ -702,3 +702,35 @@ fn the_callers_i2_storage_bounds_the_native_join_on_both_routes() {
     check_table_limit(package.path(), true);
     check_table_limit(source.path(), false);
 }
+
+/// FR-650: the package route reads `observations` and `observation_limits`
+/// without recursing over them, so a tree nested past the reader's depth is
+/// refused and the process ends normally.
+#[test]
+#[trace("FR-650-AC-13")]
+fn a_deeply_nested_observation_member_is_refused_on_the_package_route() {
+    let directory = tempfile::tempdir().unwrap();
+    write_inputs(directory.path(), 7);
+    compile(directory.path());
+    let depth = 500_000;
+    let deep = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    let unused_observation = json!({"observations":{"s1":"snapshot.json", "unused":"DEEP"},
+        "selections":[{"value_invariants":{"snapshot":"s1"}}]});
+    let mut limits = items();
+    limits["observation_limits"] = json!("DEEP");
+    for body in [unused_observation, limits] {
+        let request = json!({"format":"native-run/1", "request":{
+            "models":models(), "package":{"directory":"handoff"}, "items":body}})
+        .to_string()
+        .replace("\"DEEP\"", &deep);
+        let request_path = directory.path().join("request.json");
+        std::fs::write(&request_path, request).unwrap();
+        let output = run_file(&request_path);
+        assert_eq!(output.status.code(), Some(20), "{:?}", output.status);
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("\"invalid-request\""),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}

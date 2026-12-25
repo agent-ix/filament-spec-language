@@ -264,6 +264,7 @@ pub(super) fn with_checking<R>(
     let form = tree.form();
     let point = Span { start: 0, end: 0 };
     let clause = StateClauseDeclaration {
+        record_owner: None,
         kind: StateClauseKind::Precondition,
         name: "clause".to_owned(),
         source_owner: None,

@@ -2,7 +2,7 @@
 //! FR-1045: request-shape admission for native-run relationship correlation.
 
 use fsl_semantics::model::domain_package::DomainPackageRecord;
-use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor};
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -113,6 +113,11 @@ impl<'de> Visitor<'de> for DuplicateVisitor {
     where
         A: SeqAccess<'de>,
     {
+        // An array outside the selection holds nothing this check reads.
+        if !in_selection(&self.path) {
+            while sequence.next_element::<IgnoredAny>()?.is_some() {}
+            return Ok(None);
+        }
         let mut first = None;
         let mut index = 0usize;
         while let Some(child) = sequence.next_element_seed(DuplicateSeed {
@@ -141,11 +146,25 @@ impl<'de> Visitor<'de> for DuplicateVisitor {
             } else {
                 seen.insert(key.clone());
             }
-            let child = map.next_value_seed(DuplicateSeed { path: child_path })?;
-            first = first.or(child);
+            // FR-650: only the path to the selection is walked; every other
+            // member is skipped without a nesting limit.
+            if in_selection(&child_path)
+                || matches!(child_path.as_str(), "/request" | "/request/call")
+            {
+                let child = map.next_value_seed(DuplicateSeed { path: child_path })?;
+                first = first.or(child);
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
         }
         Ok(first)
     }
+}
+
+/// Whether `path` is the relationship selection or lies inside it.
+fn in_selection(path: &str) -> bool {
+    path.strip_prefix("/request/call/relationships")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 fn pointer_escape(value: &str) -> String {

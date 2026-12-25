@@ -351,6 +351,7 @@ impl Drop for OwnedJson {
 #[cfg(test)]
 mod tests {
     use super::node_key_from_view;
+    use alloc::{borrow::ToOwned, format, vec};
     use filament_exact::{
         Bounds, Cancel, NodeKey, PathSegment, PhysicalStop, Stop, StorageBudget, StorageClass,
     };

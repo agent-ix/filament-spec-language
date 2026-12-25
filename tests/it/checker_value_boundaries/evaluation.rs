@@ -182,9 +182,9 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
             *fixture.bounds().limits(),
             SuppliedLimits::default(),
         );
-        call.wire_arguments.push(WireArgument {parameter:"d".into(),selected_object:None,value:json!({
+        call.wire_arguments.push(WireArgument {parameter:"d".into(),selected_object:None,value:fsl_foundation::unique_json::Deep::new(json!({
             "kind":"quantity","unit":unit,"magnitude":{"kind":"rational","numerator":numerator.to_string(),"denominator":denominator.to_string()}
-        })});
+        }))});
         spine::run(spine::RunRequest::new(
             fsl_replay::CompileUnit {
                 source: fsl_foundation::SourceIdentity::new(

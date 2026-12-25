@@ -35,7 +35,7 @@ fn conditional_document_operations_preserve_the_prior_derived_contract() {
             conditional(Conditional::Vacuous),
             conditional(Conditional::Vacuous),
         ),
-        (spine(5), spine(5)),
+        (spine(1), spine(1)),
     ] {
         let text = write(&original);
         let copied = read(&text).expect("the bounded wire copy reads");
@@ -56,6 +56,28 @@ fn conditional_document_operations_preserve_the_prior_derived_contract() {
         changed.objective.window += 1;
         assert_ne!(original, changed);
     }
+}
+
+/// The document wire admits `conditional` on the outer document only, so a
+/// nested chain is compared as built and the writer refuses it.
+#[test]
+#[trace("FR-356-AC-14")]
+fn a_nested_conditional_document_compares_and_formats_as_built_and_is_not_written() {
+    let original = spine(5);
+    let independently_built = spine(5);
+    assert_eq!(original, independently_built);
+    assert_eq!(format!("{original:?}"), format!("{independently_built:?}"));
+    assert_eq!(
+        format!("{original:#?}"),
+        format!("{independently_built:#?}")
+    );
+    let mut changed = spine(5);
+    changed.objective.window += 1;
+    assert_ne!(original, changed);
+    assert!(matches!(
+        write_measure_probability_certificate(&original, limits(), &Cancel::new()),
+        Err(ProbabilityDocumentError::MalformedMember("kind"))
+    ));
 }
 
 struct Count(usize);

@@ -843,9 +843,12 @@ impl AssemblyCause {
             Self::Stopped(Stop::Physical(PhysicalStop::Capacity { .. })) => {
                 "reservation-size-overflow"
             }
-            Self::Stopped(
-                Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
-            ) => "insufficient-next-charge",
+            Self::Stopped(Stop::ValueLimit { limit, .. }) => {
+                super::refusal::value_limit_cause(*limit)
+            }
+            Self::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => {
+                "insufficient-next-charge"
+            }
             Self::Stopped(Stop::Cancelled { .. }) => "cancelled",
             Self::Stopped(Stop::Semantic(_)) => "established-invariant-broken",
             Self::Handle(_) | Self::NominalAdmission(_) | Self::DimensionClassProjection(_) => {
@@ -4330,6 +4333,7 @@ struct AssemblyStage0<'a> {
     model_versions: BTreeMap<String, String>,
     model_meter: NormalizationSteps,
     rows: crate::model::intake::SelectedExactRows,
+    record_clauses: BTreeMap<String, DeclarationKey>,
     unit: Unit,
     owner: SourceOwner,
     source_node_owners: BTreeMap<String, SourceOwner>,
@@ -5605,6 +5609,7 @@ impl PackageDeclarations {
             versions: model_versions,
             meter: mut model_meter,
             rows,
+            record_clauses,
         } = models.into().into_parts();
         // FR-230 "Clock-typed positions": a package record type that holds a
         // clock is clock-bearing where the unit's own source writes it.
@@ -5744,6 +5749,7 @@ impl PackageDeclarations {
             model_versions,
             model_meter,
             rows,
+            record_clauses,
             unit,
             owner,
             source_node_owners,
@@ -7202,6 +7208,7 @@ impl PackageDeclarations {
             types: &types,
             operations: &stage_1.operations,
             selected: &stage_0.models,
+            record_clauses: &stage_0.record_clauses,
             exact: Exact::new(stage_0.bounds, stage_0.storage),
         };
         // FR-380: a bound applies to the whole package, so every model holds
@@ -7949,6 +7956,8 @@ struct Resolve<'a> {
     types: &'a TypeEnvironment,
     operations: &'a OperationTable,
     selected: &'a [SelectedModel],
+    /// The unit clauses a record's fence authored, by name (FR-355).
+    record_clauses: &'a BTreeMap<String, DeclarationKey>,
     exact: Exact<'a>,
 }
 
@@ -7976,6 +7985,7 @@ fn state_clauses(
         types,
         operations,
         selected,
+        record_clauses,
         exact,
     } = *resolve;
     let selects_model = model_gate::selects_model(profiles);
@@ -8121,7 +8131,9 @@ fn state_clauses(
             .unwrap_or_else(|| source.clone());
         let name = form.name.name;
         let execution_point = execution_points.get(&name).cloned();
+        let record_owner = record_clauses.get(&name).cloned();
         clauses.push(StateClauseDeclaration {
+            record_owner,
             kind: form.kind,
             authored_operation: form
                 .operation

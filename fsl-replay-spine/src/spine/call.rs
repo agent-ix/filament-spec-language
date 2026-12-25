@@ -80,8 +80,9 @@ pub struct CallArgument {
 pub struct WireArgument {
     /// The parameter's declared name.
     pub parameter: String,
-    /// A JSON integer in the signed 64-bit range, or a JSON object.
-    pub value: serde_json::Value,
+    /// A JSON integer in the signed 64-bit range, or a JSON object, owned at
+    /// any nesting depth (FR-650).
+    pub value: fsl_foundation::unique_json::Deep,
     /// A coordinator-owned population selection. Request decoding never
     /// populates this field; it is admitted against the call's object world.
     pub selected_object: Option<fsl_semantics::model::observation::SelectedObject>,
@@ -2483,7 +2484,7 @@ pub(crate) fn admit_wire_arguments(
                     value
                 })
         } else {
-            match &wire.value {
+            match &*wire.value {
                 serde_json::Value::Number(number) => match number.as_i64() {
                     Some(number) => forms.bare_integer(number, value_type),
                     None => Err(ReadStop::Defect(ArgumentDefect {
@@ -2738,6 +2739,7 @@ pub(crate) fn admit_unit_bounds(
                 .iter()
                 .find(|wire| wire.parameter == *parameter)?
                 .value;
+            let written: &serde_json::Value = written;
             Some(match supplied.canonical.get(parameter) {
                 Some(read) => (supplied.forms, read, Some(written)),
                 None => (supplied.forms, written, None),

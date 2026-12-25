@@ -65,7 +65,9 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
                 clocks: Default::default(),
                 wire_arguments: vec![WireArgument {
                     parameter: "p".to_owned(),
-                    value: serde_json::json!({"population": population}),
+                    value: fsl_foundation::unique_json::Deep::new(
+                        serde_json::json!({"population": population}),
+                    ),
                     selected_object: None,
                 }],
                 canonical_values: false,

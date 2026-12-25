@@ -1151,7 +1151,9 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
             state
                 .assert_progress(&progress(index as u64), &cancel)
                 .unwrap();
-            if index == 1 {
+            // Index 2 reaches the window limit, so the last read-back is of
+            // the ended state.
+            if index >= 1 {
                 state = ClauseState::from_bytes(
                     world.unit.package(),
                     clause_node(&world, name),

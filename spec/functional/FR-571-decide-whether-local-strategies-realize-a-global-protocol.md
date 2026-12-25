@@ -51,6 +51,12 @@ knowledge (shared facts) and environment (admitted external events and
 channel outcomes). The last two are optional values: absent is not
 declared-empty (PA-8).
 
+A definition key is spelled `ix://<authority>/<name>`. `<name>` is the
+protocol's qualified name. `<authority>` names an owner of the selected
+declaration: the protocol's own package, or the authority (the text before the
+first `/`) of a domain package the checked package selects. A key with any
+other authority names another package's protocol and is refused.
+
 ### The protocol subject
 
 The request's subject is an `fsl-eval` protocol subject (FR-205), over the

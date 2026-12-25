@@ -19,6 +19,71 @@ pub use refinement_transfer_result::{
     read_refinement_transfer_result, RefinementTransferDocument, RefinementTransferRecord,
 };
 
+/// A request document split into its envelope and request members, each
+/// retained as written. Splitting costs no nesting depth (FR-650), so a route
+/// that only asks whether its member is present reads no deeper than that.
+pub(super) struct RequestMembers<'a> {
+    pub envelope: std::collections::BTreeMap<String, &'a RawValue>,
+    pub request: std::collections::BTreeMap<String, &'a RawValue>,
+}
+
+impl<'a> RequestMembers<'a> {
+    /// `None` when the document or its `request` is not a JSON object.
+    ///
+    /// # Errors
+    /// The bytes are not one JSON document.
+    #[ix_trace_rs::string_edge]
+    pub(super) fn read(bytes: &'a [u8]) -> serde_json::Result<Option<Self>> {
+        let document: &'a RawValue = serde_json::from_slice(bytes)?;
+        let Ok(envelope) = serde_json::from_str::<std::collections::BTreeMap<String, &'a RawValue>>(
+            document.get(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(request) = envelope.get("request").and_then(|request| {
+            serde_json::from_str::<std::collections::BTreeMap<String, &'a RawValue>>(request.get())
+                .ok()
+        }) else {
+            return Ok(None);
+        };
+        Ok(Some(Self { envelope, request }))
+    }
+
+    /// Whether `request.program.extraction` is present and not `null`.
+    #[cfg(feature = "filament-extraction")]
+    #[ix_trace_rs::string_edge]
+    pub(super) fn selects_extraction(&self) -> bool {
+        self.request
+            .get("program")
+            .and_then(|program| {
+                serde_json::from_str::<std::collections::BTreeMap<String, &RawValue>>(program.get())
+                    .ok()
+            })
+            .and_then(|program| program.get("extraction").copied())
+            .is_some_and(|extraction| extraction.get() != "null")
+    }
+
+    /// Whether the envelope names `format`.
+    pub(super) fn has_format(&self, format: fsl_foundation::wire_format::WireFormat) -> bool {
+        self.envelope
+            .get("format")
+            .and_then(|name| serde_json::from_str::<String>(name.get()).ok())
+            .is_some_and(|name| name == format.as_str())
+    }
+
+    /// The document again, its `request` holding the members now held here.
+    ///
+    /// # Errors
+    /// The JSON writer's error.
+    #[ix_trace_rs::string_edge]
+    pub(super) fn to_bytes(&self) -> serde_json::Result<Vec<u8>> {
+        let request = serde_json::value::to_raw_value(&self.request)?;
+        let mut envelope = self.envelope.clone();
+        envelope.insert("request".to_owned(), &request);
+        serde_json::to_vec(&envelope)
+    }
+}
+
 /// The selected request shape owns its admitted envelope format.
 pub(super) trait RequestKind: serde::de::DeserializeOwned {
     const FORMAT: fsl_foundation::wire_format::WireFormat;
@@ -625,7 +690,8 @@ fn counter<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, 
 #[serde(deny_unknown_fields)]
 pub(super) struct Argument {
     pub parameter: String,
-    pub value: serde_json::Value,
+    /// Read and released without recursion, at any nesting depth (FR-650).
+    pub value: fsl_foundation::unique_json::Deep,
 }
 
 #[derive(Deserialize)]

@@ -495,6 +495,12 @@ fn missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body() {
         let tables = wire["checked_term_data"]["dispatch_tables"].as_array_mut().unwrap();
         assert!(!tables.is_empty());
         tables.clear();
+        // The selected function names are those of the tables' candidate
+        // bodies, so a package without the tables carries none.
+        wire["checked_term_data"]
+            .as_object_mut()
+            .unwrap()
+            .remove("selected_function_names");
         let mut evidence = emission.evidence().clone();
         for (identity, document) in &inputs {
             evidence.insert_domain_package_document(identity.as_str(), document.to_json_bytes().into_boxed_slice()).unwrap();

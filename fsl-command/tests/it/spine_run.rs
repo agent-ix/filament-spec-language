@@ -1429,7 +1429,7 @@ fn native_run_live_occurrence_limit_stops_deep_recursion() {
         1_000_000,
         json!({"evaluation": {"live_occurrences": 4_000_000}}),
     );
-    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(code, Some(0), "{document} {stderr}");
     assert_eq!(
         document["outcome"],
         json!({"kind": "completed", "value": {"type": "integer", "value": ZERO}})

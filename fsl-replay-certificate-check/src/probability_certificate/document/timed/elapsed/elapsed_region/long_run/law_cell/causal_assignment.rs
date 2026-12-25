@@ -193,15 +193,13 @@ pub(super) fn assignment(
         return Ok(None);
     }
     let witness = strict_witness(&fiber, dim, &lcd, budget)?;
-    let Some(witness) = witness else {
+    // The witness is already in the original units: `strict_witness` divides
+    // by `lcd` as well as by its own strictness scale.
+    let Some(result) = witness else {
         return Ok(None);
     };
-    let mut result = Vec::with_capacity(dim);
-    for value in witness {
-        result.push(arithmetic(
-            filament_exact::RationalArithmetic::Divide(&value, &denominator),
-            budget,
-        )?);
+    for value in &result {
+        crate::probability_certificate::document::check_scalar(value, budget.limits)?;
     }
     // Recheck the exact specialized point, including strict constraints, so
     // no synthesized proposal can change the original minimum tie or law.
