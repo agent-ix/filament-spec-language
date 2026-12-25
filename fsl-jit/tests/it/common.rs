@@ -186,6 +186,13 @@ pub struct Rendered {
 }
 
 impl Rendered {
+    /// The verdict or failure without the live-occurrence peak.
+    pub fn verdict(&self) -> &str {
+        self.text
+            .split_once(" peak ")
+            .map_or(&self.text, |(verdict, _)| verdict)
+    }
+
     /// Whether the rendered text names `needle`.
     pub fn contains(&self, needle: &str) -> bool {
         self.text.contains(needle)

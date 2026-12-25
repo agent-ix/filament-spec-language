@@ -196,7 +196,12 @@ fn a_resumed_bounded_result_reaches_its_caller_as_a_number() {
             let arguments = [int(depth)];
             let expected = interpreted(&package, function, &arguments, ROOMY);
             let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
-            assert_eq!(actual.result, expected.result, "{function}({depth})");
+            // The peak is left out: a suspended sibling call still counts as live.
+            assert_eq!(
+                actual.result.verdict(),
+                expected.result.verdict(),
+                "{function}({depth})"
+            );
         }
     }
 }

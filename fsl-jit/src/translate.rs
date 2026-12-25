@@ -3893,7 +3893,6 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         }
     }
 
-    #[implements("FR-1056-AC-1")]
     /// `value`, emitted as `from`, in the representation `to` reads.
     fn convert(&mut self, node: CheckedNode<'g>, value: Clif, from: Ty, to: Ty) -> Clif {
         let kind = match (from, to) {
@@ -3905,6 +3904,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         self.shim_call_typed(node, kind, (value, from), (zero, Ty::Opaque))
     }
 
+    #[implements("FR-1056-AC-1")]
     fn restore_bounded_integer(&mut self, node: CheckedNode<'g>, value: Clif) -> (Clif, Ty) {
         match type_of(node.value_type()) {
             Some(ty @ Ty::Int(..)) => {
