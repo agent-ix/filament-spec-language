@@ -3229,6 +3229,16 @@ fn cancel_cause_name(cause: filament_exact::CancelCause) -> &'static str {
     }
 }
 
+/// Whether the request file at `path` is a call that carries `requirements`.
+/// Only a regular file is read, so a stream is still read once.
+fn requires_call_items(path: &Path, maximum: usize) -> bool {
+    path.is_file()
+        && read_file_with_cancel(path, maximum, &filament_exact::Cancel::new())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|document| document.pointer("/request/call/requirements").is_some())
+}
+
 /// Name the operand at the input boundary where cancellation was observed.
 fn poll_input_cancel(cancel: &filament_exact::Cancel, path: &Path) -> Result<()> {
     if let Some(cause) = cancel.cause() {
@@ -3764,6 +3774,19 @@ fn run_with_deadline(
     };
     let unlocated = |cause| RunError::unlocated(entry, cause);
     deadline.poll();
+    // A call that requires items has items to settle even when its caller
+    // held an interruption: it is admitted under a handle of its own, its
+    // items are settled as stopped, and publication reports the caller's
+    // cause in place of the call's value (FR-961-AC-5).
+    let stopped = cancel
+        .cause()
+        .filter(|_| export.is_none() && requires_call_items(path, limits.request_bytes));
+    let admission = filament_exact::Cancel::new();
+    let cancel = if stopped.is_some() {
+        &admission
+    } else {
+        cancel
+    };
     poll_input_cancel(cancel, path).map_err(unlocated)?;
     if trusted_unbounded && export.is_some() {
         return Err(unlocated(RunCause::ClauseRequest {
@@ -3813,6 +3836,7 @@ fn run_with_deadline(
             deadline,
             trusted_unbounded,
             stop_at,
+            stopped,
             #[cfg(feature = "test-support")]
             plan_fault,
         },
@@ -3829,6 +3853,7 @@ struct Settlement<'a> {
     deadline: &'a analyze::deadline::RouteDeadline<'a>,
     trusted_unbounded: bool,
     stop_at: Option<filament_eval::StopAtStep>,
+    stopped: Option<filament_exact::CancelCause>,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3852,6 +3877,7 @@ fn run_configured(
         deadline,
         trusted_unbounded,
         stop_at,
+        stopped,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -3886,6 +3912,8 @@ fn run_configured(
                 engines: &engines,
                 cancel,
                 deadline: Some(deadline),
+                ledger: &fsl_analyze::analyze::document::SettledLedger::default(),
+                stopped,
             };
             if let Some(backend) = compiled {
                 let prepared = prepare_run_bytes_with_sources(

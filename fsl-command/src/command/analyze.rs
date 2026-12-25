@@ -2431,6 +2431,7 @@ fn run_input_with<R>(
                     cancel,
                     deadline: Some(deadline),
                     ledger,
+                    stopped: None,
                 },
                 operation,
                 |admitted| {

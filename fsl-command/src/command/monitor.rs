@@ -1648,6 +1648,7 @@ where
     })?;
     let settle = Settle {
         ledger: &fsl_analyze::analyze::document::SettledLedger::default(),
+        stopped: None,
         negotiator: std::cell::RefCell::new(negotiate),
         engines: &engines,
         cancel,
@@ -1817,6 +1818,7 @@ mod tests {
         let mut negotiator = NoNegotiation;
         let settle = Settle {
             ledger: &fsl_analyze::analyze::document::SettledLedger::default(),
+            stopped: None,
             negotiator: std::cell::RefCell::new(&mut negotiator),
             engines: &engines,
             cancel: &cancel,

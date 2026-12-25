@@ -2391,6 +2391,9 @@ fn settle_value_call(
         requirements,
         context,
     )?;
+    if let Some(stopped) = settle.stopped_call(&items, function, &limits) {
+        return stopped;
+    }
     let documents = fsl_semantics::model::observation::DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
     let identity_bytes = identities

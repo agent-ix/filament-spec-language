@@ -5542,6 +5542,39 @@ pub fn settle_open_items(
     )
 }
 
+/// The settlement of a call of `function` whose `items` `cause` stopped
+/// before any was negotiated: each is `incomplete` with that cause (FR-961).
+///
+/// # Errors
+///
+/// An output or internal failure of writing the document.
+#[implements("FR-961-AC-5")]
+pub fn settle_stopped_call(
+    items: &[CallItem],
+    function: &str,
+    cause: filament_exact::CancelCause,
+    engines: &Engines,
+    limits: &AnalyzeLimits,
+    operation: fsl_replay::Operation,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    let open = items
+        .iter()
+        .map(|item| OpenItem {
+            request_index: item.request_index,
+            claim_name: Some(function.to_owned()),
+            scoped: false,
+        })
+        .collect();
+    settle_open_items(
+        open,
+        cause,
+        engines,
+        limits,
+        operation,
+        &SettledLedger::default(),
+    )
+}
+
 /// The document error of a kernel `stop` the run's own admission work met
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
