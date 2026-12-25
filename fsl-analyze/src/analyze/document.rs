@@ -15,8 +15,10 @@
 use fsl_semantics::check::{
     capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
 };
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
+use std::ops::{Deref, DerefMut};
 
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
@@ -5340,9 +5342,124 @@ fn interrupted_simulation(index: RequestIndex, cause: filament_exact::CancelCaus
     }
 }
 
-/// The FR-621 run of a decoded request that `cause` interrupted before any of
-/// its items settled: each item `incomplete` with that cause, no engine run
-/// (FR-620, FR-276).
+/// What a run has settled so far. The caller of a settlement holds it, so an
+/// interrupt before the engines run loses none of the records (FR-276).
+#[derive(Default)]
+pub struct SettledLedger {
+    /// The resolved items as open items, once resolution has completed.
+    open: RefCell<Option<Vec<OpenItem>>>,
+    /// The records settled without running.
+    records: RefCell<BTreeMap<RequestIndex, SettledItem>>,
+}
+
+impl SettledLedger {
+    /// Whether an interrupt can be settled from the ledger's own open items.
+    #[must_use]
+    pub fn holds_open_items(&self) -> bool {
+        self.open
+            .borrow()
+            .as_ref()
+            .is_some_and(|open| !open.is_empty())
+    }
+
+    /// Forget an abandoned attempt, before another resolves the request.
+    pub fn clear(&self) {
+        self.open.take();
+        self.records.take();
+    }
+
+    fn set_open(&self, items: &[ResolvedItem]) {
+        *self.open.borrow_mut() = OpenItem::of_resolved(items);
+    }
+
+    fn keep(&self, item: SettledItem) {
+        self.records
+            .borrow_mut()
+            .insert(item.record.request_index(), item);
+    }
+
+    fn contains(&self, index: RequestIndex) -> bool {
+        self.records.borrow().contains_key(&index)
+    }
+
+    fn take_records(&self) -> BTreeMap<RequestIndex, SettledItem> {
+        self.records.take()
+    }
+}
+
+/// An item still to be processed, which may already carry its record.
+trait Unprocessed {
+    /// Move the record the item carries, if any, into `ledger`.
+    fn keep(self, ledger: &SettledLedger);
+}
+
+impl Unprocessed for ResolvedItem {
+    fn keep(self, ledger: &SettledLedger) {
+        let item = match self {
+            Self::Settled {
+                claim_name,
+                scoped,
+                record,
+            } => SettledItem {
+                claim_name,
+                scoped,
+                record: *record,
+            },
+            Self::SettledClaim { claim, record } => SettledItem {
+                scoped: has_activation_scope(claim.item.kind),
+                claim_name: Some(claim.claim_name),
+                record: *record,
+            },
+            Self::Composition(composition) => match composition.settled {
+                Some(record) => SettledItem::echoed(*record),
+                None => return,
+            },
+            Self::SelectionStopped(..) | Self::Claim(_) | Self::Simulation(_) => return,
+        };
+        ledger.keep(item);
+    }
+}
+
+/// Items on their way to settlement. Whatever is still held when a stop
+/// abandons them keeps its record in the ledger.
+struct Held<'l, T: Unprocessed> {
+    ledger: &'l SettledLedger,
+    items: Vec<T>,
+}
+
+impl<'l, T: Unprocessed> Held<'l, T> {
+    fn new(ledger: &'l SettledLedger, items: Vec<T>) -> Self {
+        Self { ledger, items }
+    }
+}
+
+impl<T: Unprocessed> Deref for Held<'_, T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Vec<T> {
+        &self.items
+    }
+}
+
+impl<T: Unprocessed> DerefMut for Held<'_, T> {
+    fn deref_mut(&mut self) -> &mut Vec<T> {
+        &mut self.items
+    }
+}
+
+impl<T: Unprocessed> Drop for Held<'_, T> {
+    fn drop(&mut self) {
+        for item in self.items.drain(..) {
+            item.keep(self.ledger);
+        }
+    }
+}
+
+/// The FR-621 run of a decoded request that `cause` interrupted before any
+/// engine ran: an item `ledger` holds a record for keeps it, and each other
+/// item is `incomplete` with that cause (FR-620, FR-276). `items` are the
+/// request's selections, used when the run stopped before resolution
+/// completed.
 ///
 /// # Errors
 ///
@@ -5354,23 +5471,40 @@ pub fn settle_open_items(
     engines: &Engines,
     limits: &AnalyzeLimits,
     operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     // The interruption is in the records. Writing them is bounded by the
     // run's value limits, not by the handle that already tripped.
     let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let settled = items
+    let open = ledger.open.take();
+    // The ledger's own items number the records as they were settled. The
+    // selections may not, so a record then has to name the same claim.
+    let aligned = open.is_some();
+    let mut kept = ledger.take_records();
+    let settled = open
+        .unwrap_or(items)
         .into_iter()
         .map(|item| {
+            let kept = kept.remove(&item.request_index).filter(|kept| {
+                aligned || (kept.claim_name.is_some() && kept.claim_name == item.claim_name)
+            });
+            let (scoped, record) = match kept {
+                Some(kept) => (item.scoped || kept.scoped, kept.record),
+                None => (
+                    item.scoped,
+                    TerminalRecord::open_item_stopped(
+                        item.request_index,
+                        super::interrupted_record(cause),
+                    ),
+                ),
+            };
             (
                 item.request_index,
                 SettledItem {
                     claim_name: item.claim_name,
-                    scoped: item.scoped,
-                    record: TerminalRecord::open_item_stopped(
-                        item.request_index,
-                        super::interrupted_record(cause),
-                    ),
+                    scoped,
+                    record,
                 },
             )
         })
@@ -5807,7 +5941,7 @@ fn settle_run_for_operation<'a>(
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    let open = OpenItem::of_resolved(&run.items);
+    let ledger = SettledLedger::default();
     let (engines, limits) = (run.engines, run.limits);
     let settled = with_settlement(
         run,
@@ -5816,15 +5950,18 @@ fn settle_run_for_operation<'a>(
         evidence,
         operation,
         checkpoint,
+        &ledger,
         |_, _, _, _, _, _, _, execute| execute(),
     )
     .and_then(std::convert::identity);
-    match (settled, open) {
-        (Err(error), Some(open)) => match error.interruption() {
-            Some(cause) => settle_open_items(open, cause, engines, &limits, operation),
+    match settled {
+        Err(error) if ledger.holds_open_items() => match error.interruption() {
+            Some(cause) => {
+                settle_open_items(Vec::new(), cause, engines, &limits, operation, &ledger)
+            }
             None => Err(error),
         },
-        (settled, _) => settled,
+        settled => settled,
     }
 }
 
@@ -5847,7 +5984,8 @@ pub fn with_admitted_analyze<'a, R>(
     owner: &mut fsl_eval::context::EvalContext<'_>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
-    with_admitted_analyze_and_checkpoint(run, registry, negotiate, owner, &|_| None, visit)
+    let ledger = SettledLedger::default();
+    with_admitted_analyze_and_checkpoint(run, registry, negotiate, owner, &|_| None, &ledger, visit)
 }
 
 /// Admit an analyze operation and retain its frontend item checkpoint through
@@ -5858,6 +5996,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     checkpoint: super::ItemCheckpoint<'a>,
+    ledger: &'a SettledLedger,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
@@ -5870,6 +6009,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
         Vec::new(),
         fsl_replay::Operation::Analyze,
         checkpoint,
+        ledger,
         |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
@@ -5901,6 +6041,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
 #[implements("FR-290-AC-16")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 #[implements("FR-281-AC-28")]
+#[allow(clippy::too_many_arguments)]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &mut dyn Negotiate,
@@ -5908,6 +6049,7 @@ fn with_settlement<'a, R>(
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
+    ledger: &'a SettledLedger,
     visit: impl FnOnce(
         Vec<(RequestIndex, BackendId, bool)>,
         Vec<Value>,
@@ -5920,7 +6062,6 @@ fn with_settlement<'a, R>(
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
-    owner.poll().map_err(stopped_record)?;
     let AnalyzeRun {
         package,
         binding,
@@ -5933,6 +6074,10 @@ fn with_settlement<'a, R>(
         invocation,
         source_observation,
     } = run;
+    ledger.clear();
+    ledger.set_open(&items);
+    let items = Held::new(ledger, items);
+    owner.poll().map_err(stopped_record)?;
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
@@ -6026,7 +6171,7 @@ fn with_settlement<'a, R>(
         gates,
         negotiated,
         unrouted_items,
-        mut settled,
+        placeholders,
         echoes,
         simulations,
     } = negotiate_items(
@@ -6182,7 +6327,7 @@ fn with_settlement<'a, R>(
                         }
                         .into());
                     }
-                    if settled.contains_key(&index)
+                    if ledger.contains(index) || placeholders.contains_key(&index)
                         || unrouted_items.contains(&index)
                         || matching_item.item.claim != *evidence.claim()
                         || matching_item.disposition.target().map(|target| target.id())
@@ -6452,6 +6597,8 @@ fn with_settlement<'a, R>(
                 // FR-634: each simulation item's document at its request index; it
                 // settles no claim, so it is no aggregate gap, and its category ranks
                 // in the exit code.
+                let mut settled = ledger.take_records();
+                settled.extend(placeholders);
                 let mut simulated = Vec::new();
                 for item in &simulations {
                     match super::simulation_item::simulate(
@@ -6924,7 +7071,9 @@ struct Negotiation {
     gates: BTreeMap<RequestIndex, Vec<composition_item::Guarantee>>,
     negotiated: Vec<NegotiatedItem>,
     unrouted_items: Vec<RequestIndex>,
-    settled: BTreeMap<RequestIndex, SettledItem>,
+    /// The record each natively composed item holds until the engines run.
+    /// It settles nothing, so the ledger does not keep it.
+    placeholders: BTreeMap<RequestIndex, SettledItem>,
     echoes: BTreeMap<RequestIndex, Echo>,
     simulations: Vec<super::SimulationItem>,
 }
@@ -6934,7 +7083,7 @@ struct Negotiation {
 #[implements("FR-633-AC-1", "FR-633-AC-2", "FR-633-AC-3")]
 #[implements("FR-224-AC-9")]
 fn negotiate_items(
-    items: Vec<ResolvedItem>,
+    mut items: Held<'_, ResolvedItem>,
     negotiate: &mut dyn Negotiate,
     reads: &ItemReads<'_>,
     exec: &mut EvalContext<'_>,
@@ -6943,12 +7092,15 @@ fn negotiate_items(
     // Items negotiation ran for but no route reads: settled by its
     // `unsupported` disposition.
     let mut unrouted_items: Vec<RequestIndex> = Vec::new();
-    let mut settled: BTreeMap<RequestIndex, SettledItem> = BTreeMap::new();
+    let ledger = items.ledger;
+    let mut placeholders: BTreeMap<RequestIndex, SettledItem> = BTreeMap::new();
     let mut echoes: BTreeMap<RequestIndex, Echo> = BTreeMap::new();
     let mut simulations: Vec<super::SimulationItem> = Vec::new();
     let mut components = BTreeMap::new();
     let mut gates = BTreeMap::new();
-    for resolved in items {
+    // Popped, so an early return leaves the rest held.
+    items.reverse();
+    while let Some(resolved) = items.pop() {
         let unavailable_input = matches!(&resolved, ResolvedItem::SettledClaim { .. });
         let (claim, owner, before, required, named, native) = match resolved {
             ResolvedItem::SelectionStopped(stop, bound) => {
@@ -6963,14 +7115,11 @@ fn negotiate_items(
                 scoped,
                 record,
             } => {
-                settled.insert(
-                    record.request_index(),
-                    SettledItem {
-                        claim_name,
-                        scoped,
-                        record: *record,
-                    },
-                );
+                ledger.keep(SettledItem {
+                    claim_name,
+                    scoped,
+                    record: *record,
+                });
                 continue;
             }
             ResolvedItem::Claim(claim) => {
@@ -6996,6 +7145,11 @@ fn negotiate_items(
                 (claim, owner, settled, required, named, native)
             }
         };
+        // Held before any interruptible work on the item.
+        let settled_before = before.is_some();
+        if let Some(record) = before {
+            ledger.keep(SettledItem::echoed(*record));
+        }
         let ResolvedClaim {
             mut item,
             claim_name,
@@ -7079,15 +7233,14 @@ fn negotiate_items(
                 .and_then(|echo| echo.native.as_mut())
                 .ok_or(AnalyzeDocumentError::Fault)?
                 .bind_claim(item.claim);
-            settled.insert(
+            placeholders.insert(
                 item.request_index,
                 SettledItem::echoed(composition_native::placeholder(item.request_index)),
             );
             continue;
         }
-        if let Some(record) = before {
-            // FR-1044: settled before negotiation, with its echo.
-            settled.insert(item.request_index, SettledItem::echoed(*record));
+        // FR-1044: settled before negotiation, with its echo.
+        if settled_before {
             continue;
         }
         reads
@@ -7114,7 +7267,7 @@ fn negotiate_items(
                     )
                 }
             };
-            settled.insert(item.request_index, SettledItem::echoed(record));
+            ledger.keep(SettledItem::echoed(record));
             continue;
         }
         let bounds = exec.bounds();
@@ -7143,7 +7296,7 @@ fn negotiate_items(
                     .find(|descriptor| descriptor.id() == backend)
                 {
                     if let Some(record) = prove_options_refusal(&mut item, descriptor) {
-                        settled.insert(item.request_index, SettledItem::echoed(record));
+                        ledger.keep(SettledItem::echoed(record));
                         continue;
                     }
                 }
@@ -7159,14 +7312,13 @@ fn negotiate_items(
             let mut detail = Map::new();
             detail.insert("kind".to_owned(), json!(capability_wire(item.kind)));
             unrouted_items.push(item.request_index);
-            settled.insert(
-                item.request_index,
-                SettledItem::echoed(TerminalRecord::disposition_unsupported(
+            ledger.keep(SettledItem::echoed(
+                TerminalRecord::disposition_unsupported(
                     item.request_index,
                     fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     detail,
-                )),
-            );
+                ),
+            ));
             continue;
         }
         if let Some(owner) = owner {
@@ -7186,7 +7338,7 @@ fn negotiate_items(
         gates,
         negotiated,
         unrouted_items,
-        settled,
+        placeholders,
         echoes,
         simulations,
     })

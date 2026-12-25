@@ -48,12 +48,12 @@ pub(super) fn refusal(
 
 #[implements("FR-940-AC-77", "FR-940-AC-67")]
 pub(super) fn settle(
-    resolved: Vec<ResolvedItem>,
+    resolved: &mut Vec<ResolvedItem>,
     routes: &BTreeMap<RequestIndex, Route<'_>>,
     input: Option<&PackageModelInput<'_>>,
     inputs: &BTreeMap<RequestIndex, &PackageModelInput<'_>>,
     exec: &EvalContext<'_>,
-) -> Result<Vec<ResolvedItem>, fsl_eval::simulation::model::PendingPackageForm> {
+) -> Result<(), fsl_eval::simulation::model::PendingPackageForm> {
     let settlement = |claim: &super::super::ResolvedClaim| {
         if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_)))
             || matches!(&claim.item.form, Some(ItemForm::Hybrid(_)))
@@ -65,25 +65,30 @@ pub(super) fn settle(
         };
         record(input, claim, exec)
     };
-    resolved
-        .into_iter()
-        .map(|item| {
-            Ok(match item {
-                ResolvedItem::Claim(claim) => match settlement(&claim)? {
-                    Some(record) => ResolvedItem::SettledClaim {
+    // In place, so a stop leaves the records already made in `resolved`.
+    for position in 0..resolved.len() {
+        let record = match &mut resolved[position] {
+            ResolvedItem::Claim(claim) => settlement(claim)?,
+            ResolvedItem::Composition(composition) => {
+                if composition.settled.is_none() {
+                    composition.settled = settlement(&composition.claim)?.map(Box::new);
+                }
+                None
+            }
+            _ => None,
+        };
+        if let Some(record) = record {
+            match resolved.remove(position) {
+                ResolvedItem::Claim(claim) => resolved.insert(
+                    position,
+                    ResolvedItem::SettledClaim {
                         claim,
                         record: Box::new(record),
                     },
-                    None => ResolvedItem::Claim(claim),
-                },
-                ResolvedItem::Composition(mut composition) => {
-                    if composition.settled.is_none() {
-                        composition.settled = settlement(&composition.claim)?.map(Box::new);
-                    }
-                    ResolvedItem::Composition(composition)
-                }
-                other => other,
-            })
-        })
-        .collect()
+                ),
+                other => resolved.insert(position, other),
+            }
+        }
+    }
+    Ok(())
 }

@@ -28,6 +28,9 @@ pub(super) struct Settle<'n, 'a> {
     pub cancel: &'a Cancel,
     /// The original route clock, when the caller owns a finite deadline.
     pub deadline: Option<&'a super::analyze::deadline::RouteDeadline<'a>>,
+    /// What the settlement has settled so far, for the caller to report
+    /// when an interrupt stops it (FR-276).
+    pub ledger: &'a fsl_analyze::analyze::document::SettledLedger,
 }
 
 impl Settle<'_, '_> {
