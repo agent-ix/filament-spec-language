@@ -1055,13 +1055,13 @@ fn function_claim_reports_missing_first_parameter_before_population_conflict() {
             fsl_replay::spine::ClauseArgument {
                 parameter: "p".to_owned(),
                 value: fsl_replay::spine::ClauseArgumentValue::Form(
-                    fsl_foundation::unique_json::Deep::new(json!({"population": population})),
+                    json!({"population": population}),
                 ),
             },
             fsl_replay::spine::ClauseArgument {
                 parameter: "q".to_owned(),
                 value: fsl_replay::spine::ClauseArgumentValue::Form(
-                    fsl_foundation::unique_json::Deep::new(json!({"population": population})),
+                    json!({"population": population}),
                 ),
             },
         ],
@@ -1115,13 +1115,13 @@ fn function_claim_reports_missing_last_parameter_before_population_conflict() {
             fsl_replay::spine::ClauseArgument {
                 parameter: "p".to_owned(),
                 value: fsl_replay::spine::ClauseArgumentValue::Form(
-                    fsl_foundation::unique_json::Deep::new(json!({"population": population})),
+                    json!({"population": population}),
                 ),
             },
             fsl_replay::spine::ClauseArgument {
                 parameter: "q".to_owned(),
                 value: fsl_replay::spine::ClauseArgumentValue::Form(
-                    fsl_foundation::unique_json::Deep::new(json!({"population": population})),
+                    json!({"population": population}),
                 ),
             },
         ],

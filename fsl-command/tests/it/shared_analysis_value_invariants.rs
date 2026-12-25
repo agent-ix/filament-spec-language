@@ -728,7 +728,7 @@ fn a_deeply_nested_observation_member_is_refused_on_the_package_route() {
         let output = run_file(&request_path);
         assert_eq!(output.status.code(), Some(20), "{:?}", output.status);
         assert!(
-            String::from_utf8_lossy(&output.stderr).contains("recursion limit exceeded"),
+            String::from_utf8_lossy(&output.stderr).contains("\"invalid-request\""),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );

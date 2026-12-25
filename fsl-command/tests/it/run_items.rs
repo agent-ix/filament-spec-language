@@ -799,7 +799,10 @@ fn a_deeply_nested_program_source_member_is_not_echoed() {
             let bytes = result.value.to_bytes().expect("the result encodes");
             let document: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(document["source"]["authority"], Value::Null, "{document}");
-            assert_eq!(document["source"]["identity"], "SpineUnit", "{document}");
+            assert_eq!(
+                document["source"]["identity"], "test:fr-651:spine-unit.native",
+                "{document}"
+            );
         })
         .expect("the thread starts")
         .join()

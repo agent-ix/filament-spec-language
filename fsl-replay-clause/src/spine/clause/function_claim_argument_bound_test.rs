@@ -26,14 +26,12 @@ fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
             name: "span".to_owned(),
             arguments: vec![ClauseArgument {
                 parameter: "r".to_owned(),
-                value: ClauseArgumentValue::Form(fsl_foundation::unique_json::Deep::new(
-                    json!({"record": {
-                        "type": "ix://acme/orders/Span",
-                        "fields": {"d": {"kind": "quantity", "unit": "ms",
-                            "magnitude": {"kind": "rational",
-                                "numerator": magnitude, "denominator": "1"}}},
-                    }}),
-                )),
+                value: ClauseArgumentValue::Form(json!({"record": {
+                    "type": "ix://acme/orders/Span",
+                    "fields": {"d": {"kind": "quantity", "unit": "ms",
+                        "magnitude": {"kind": "rational",
+                            "numerator": magnitude, "denominator": "1"}}},
+                }})),
             }],
             snapshot: label,
             snapshot_path: None,

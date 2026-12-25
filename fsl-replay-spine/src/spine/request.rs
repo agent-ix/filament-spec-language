@@ -1736,7 +1736,7 @@ fn selection(
                         // FR-650: any other run value form, read against the
                         // parameter's declared type at the call.
                         ClauseArgumentValue::Form(
-                            fsl_foundation::unique_json::read(raw.as_bytes())
+                            serde_json::from_str(&raw)
                                 .map_err(|error| invalid("arguments.value", error.to_string()))?,
                         )
                     } else {
