@@ -6277,6 +6277,7 @@ where
         }
         let at = self.nodes.len();
         self.nodes.push(node);
+        fsl_foundation::search_progress::note_state();
         self.reconstructions.push(reconstruction);
         if matches!(self.item, Item::Clause { canonical, .. } if !canonical.is_empty()) {
             self.canonical.push(canonical);
