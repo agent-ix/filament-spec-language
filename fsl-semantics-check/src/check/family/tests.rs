@@ -36,6 +36,92 @@ fn retracting_the_latest_occurrence_of_a_role_keeps_the_others() {
     assert_eq!(left, ["anchor", "earlier"]);
 }
 
+/// NFR-011-AC-3: the keys of an `else if` chain share every operand but the
+/// nested one, so comparing two of them walks the chain. Debug text of their
+/// occurrences ranks the keys instead: twice the levels take about twice the
+/// steps, and the text keeps `NodeKey` order.
+#[ix_trace_rs::trace("NFR-011-AC-3")]
+#[test]
+fn debug_text_of_an_else_if_chain_orders_its_nodes_in_linear_steps() {
+    use crate::check::test_exact::node_key_of;
+    use filament_exact::PathSegment;
+
+    let chain = |levels: usize| {
+        let leaf = |name: &str| {
+            node_key_of("p", vec![PathSegment::Text(name.to_owned())], 0).expect("a structural key")
+        };
+        let (condition, then) = (leaf("condition"), leaf("then"));
+        let mut keys = vec![leaf("otherwise")];
+        while keys.len() < levels {
+            let otherwise = keys[keys.len() - 1].clone();
+            keys.push(
+                node_key_of(
+                    "p",
+                    vec![
+                        PathSegment::Text("if".to_owned()),
+                        PathSegment::Node(condition.clone()),
+                        PathSegment::Node(then.clone()),
+                        PathSegment::Node(otherwise),
+                    ],
+                    0,
+                )
+                .expect("a structural key"),
+            );
+        }
+        keys
+    };
+    let occurrences = |keys: &[filament_exact::NodeKey]| {
+        let exact = crate::check::test_exact::exact();
+        let mut map = DeclarationOccurrences::default();
+        for (level, key) in keys.iter().enumerate() {
+            let span = format!("level-{level};");
+            map.record(key.clone(), OccurrenceRole::Expression, span, exact)
+                .expect("an occurrence records");
+        }
+        map
+    };
+    let steps = |levels: usize| {
+        let map = occurrences(&chain(levels));
+        crate::check::lookup::steps::taken_by(|| {
+            use std::fmt::Write;
+            struct Discard;
+            impl Write for Discard {
+                fn write_str(&mut self, _: &str) -> std::fmt::Result {
+                    Ok(())
+                }
+            }
+            write!(Discard, "{map:?}").expect("the text is discarded");
+        })
+    };
+    let (small, large) = (steps(1_000), steps(2_000));
+    assert!(small > 0);
+    assert!(large < 3 * small, "{small} then {large}");
+
+    // Each entry names its level, so the levels in the text are the order.
+    let mut keys = chain(16);
+    let text = format!("{:?}", occurrences(&keys));
+    let written: Vec<usize> = text
+        .split("level-")
+        .skip(1)
+        .map(|entry| {
+            let (level, _) = entry.split_once(';').expect("a level ends");
+            level.parse().expect("a level is a number")
+        })
+        .collect();
+    let levels = keys.clone();
+    keys.sort();
+    let expected: Vec<usize> = keys
+        .iter()
+        .map(|key| {
+            levels
+                .iter()
+                .position(|level| level == key)
+                .expect("one level")
+        })
+        .collect();
+    assert_eq!(written, expected, "{text}");
+}
+
 /// A `Convert` target that does not resolve is refused while measuring,
 /// with the checker's own missing-name refusal, not measured as spelling.
 #[test]

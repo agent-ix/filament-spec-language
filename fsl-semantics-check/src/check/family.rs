@@ -50,6 +50,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use filament_exact::{CollectionKind, NodeKey, Origin, Role};
+use ix_trace_rs::implements;
 
 use filament_semantic_value::absence::AbsenceMode;
 use fsl_forms::{
@@ -1837,12 +1838,15 @@ pub(crate) struct OrdinalTaken;
 /// Each occurrence's node is written through [`NodeKeyDebug`], so under a
 /// [`scoped`] call no node's text repeats.
 impl<S: fmt::Debug> DebugWith for DeclarationOccurrences<S> {
+    #[implements("NFR-011-AC-3")]
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
-        // Debug output has no stage bounds to rank the keys under; it orders
-        // them by `NodeKey`'s public `Ord`, each node's occurrences in
-        // (role, ordinal) order.
-        let mut entries: Vec<_> = self.iter_any_order().collect();
-        entries.sort_by(|(left, ..), (right, ..)| left.cmp(right));
+        // Ascending by node, each node's occurrences in (role, ordinal) order.
+        // The nodes are ranked, not compared: a comparison of two keys walks
+        // every nested key they share.
+        let entries = super::key_order::sorted_by_key_for_debug(
+            self.iter_any_order().collect(),
+            |(node, ..)| node,
+        );
         f.debug_list()
             .entries(
                 entries

@@ -214,9 +214,22 @@ pub(crate) fn sorted_by_key<T>(
         return Ok(items);
     }
     let (ranks, _) = batch_ranks(items.iter().map(&key), bounds, storage)?;
+    Ok(by_rank(items, ranks))
+}
+
+/// [`sorted_by_key`] for debug output, which has no stage bounds to rank
+/// under: the same order, in the same depth-independent time.
+#[implements("NFR-011-AC-3")]
+pub(crate) fn sorted_by_key_for_debug<T>(items: Vec<T>, key: impl Fn(&T) -> &NodeKey) -> Vec<T> {
+    let (ranks, _) = fallback_ranks(items.iter().map(&key));
+    by_rank(items, ranks)
+}
+
+/// `items` ascending by the rank of each; equal ranks keep their order.
+fn by_rank<T>(items: Vec<T>, ranks: Vec<usize>) -> Vec<T> {
     let mut keyed: Vec<(usize, T)> = ranks.into_iter().zip(items).collect();
     keyed.sort_by_key(|(rank, _)| *rank);
-    Ok(keyed.into_iter().map(|(_, item)| item).collect())
+    keyed.into_iter().map(|(_, item)| item).collect()
 }
 
 /// Whether every key of `subset` equals some key of `superset`, in time
@@ -317,7 +330,8 @@ pub(crate) struct UnmeteredBudget;
 impl SourceUseBudget for UnmeteredBudget {
     type Error = Infallible;
 
-    fn visit(&mut self, _: u128, _: SourceUseLocus) -> Result<(), Self::Error> {
+    fn visit(&mut self, amount: u128, _: SourceUseLocus) -> Result<(), Self::Error> {
+        super::lookup::steps_of(amount);
         Ok(())
     }
 }
