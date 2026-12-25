@@ -825,8 +825,9 @@ fn an_envelope_clause_node_other_than_the_frame_refuses_before_recompiling() {
     assert_eq!(refusal.code(), fsl_foundation::Code::StaleDependency);
     let message = refusal.to_string();
     assert!(message.starts_with("stale_dependency/content-mismatch"));
-    assert!(message.contains(&format!("{other_frame:?}")), "{message}");
-    assert!(message.contains(&format!("{frame:?}")), "{message}");
+    let spelled = fsl_foundation::identity_text::node_for_message;
+    assert!(message.contains(&spelled(&other_frame)), "{message}");
+    assert!(message.contains(&spelled(&frame)), "{message}");
 }
 
 /// TC-515 step 3 (FR-116-AC-6): an envelope whose `occurrence_key` is not
@@ -861,8 +862,15 @@ fn an_envelope_occurrence_other_than_the_frame_occurrence_refuses_before_recompi
     assert_eq!(refusal.code(), fsl_foundation::Code::StaleDependency);
     let message = refusal.to_string();
     assert!(message.starts_with("stale_dependency/content-mismatch"));
-    assert!(message.contains(&format!("{other:?}")), "{message}");
-    assert!(message.contains(&format!("{occurrence:?}")), "{message}");
+    for occurrence in [&other, &occurrence] {
+        let spelled = format!(
+            "{} {}/{}",
+            fsl_foundation::identity_text::node_for_message(occurrence.node()),
+            occurrence.origin().role().as_str(),
+            occurrence.origin().ordinal(),
+        );
+        assert!(message.contains(&spelled), "{message}");
+    }
 }
 
 /// TC-515 step 3 (FR-116-AC-3): an `operation` naming `missing` refuses

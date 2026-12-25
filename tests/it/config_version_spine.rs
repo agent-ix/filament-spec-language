@@ -882,8 +882,8 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312: the function-argument adapter diagnoses an invalid deep form by
-/// member after parsing it, rather than refusing at a JSON stack limit.
+/// FR-312: a deeply nested argument form is read, not refused at a JSON stack
+/// limit, and a form outside its parameter's type decides nothing.
 #[trace("TC-891", "FR-312-AC-5")]
 #[test]
 fn clause_run_reader_diagnoses_deep_function_argument() {
@@ -893,7 +893,8 @@ fn clause_run_reader_diagnoses_deep_function_argument() {
     let mut request = current_clause_request();
     request["request"]["clause"]["selection"] = json!({"function": {
         "name":"sameIdentity", "snapshot":"current", "arguments":[
-            {"parameter":"a", "value":"__DEEP_ARGUMENT__"}
+            {"parameter":"a", "value":"__DEEP_ARGUMENT__"},
+            {"parameter":"b", "value":"__DEEP_ARGUMENT__"}
         ]
     }});
     let mut nested = String::from("{\"integer\":\"1\"}");
@@ -904,12 +905,13 @@ fn clause_run_reader_diagnoses_deep_function_argument() {
         .unwrap()
         .replace("\"__DEEP_ARGUMENT__\"", &nested);
     std::fs::write(path.join("request.json"), text).unwrap();
-    let error = fsl_command::command::read_clause_run_request(&path.join("request.json"))
-        .err()
-        .expect("nested argument is outside the function argument forms");
+    let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"))
+        .expect("a run value form is read at any depth");
+    let report = run_clause(decoded).expect("a refused argument still reports");
+    let disposition = format!("{:?}", report.disposition);
     assert!(
-        format!("{error:?}").contains("arguments.value"),
-        "{error:?}"
+        disposition.contains("position: 0") && disposition.contains("wrong-value-kind"),
+        "the form is diagnosed against its parameter's type: {disposition}"
     );
 }
 
