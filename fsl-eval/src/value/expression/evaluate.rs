@@ -182,7 +182,7 @@ fn direct_integer_equality(operator: EqualityOperator, left: &Integer, right: &I
 /// A decided left operand skips the right expression. Otherwise its value
 /// is the right expression's result, including any stop.
 #[implements("FSpec-FR-006-AC-1")]
-fn short_circuit(connective: &Connective, left: bool) -> Option<bool> {
+pub(super) fn short_circuit(connective: &Connective, left: bool) -> Option<bool> {
     match connective {
         Connective::And => (!left).then_some(false),
         Connective::Or => left.then_some(true),

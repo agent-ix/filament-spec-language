@@ -1416,6 +1416,29 @@ impl<'a> ModelSystem<'a> {
             .collect())
     }
 
+    /// The successors of `state` by `transition` alone, in the order the full
+    /// expansion gives them. Only its candidates are generated: every
+    /// other argument vector is counted and passed over.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionFailure`] as `successors` returns it.
+    #[implements("FR-170-AC-13")]
+    pub fn successors_by(
+        &self,
+        state: &ModelSimState,
+        transition: &ModelTransition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ModelSimState>, ExpansionFailure> {
+        let selected = BTreeSet::from([transition.clone()]);
+        let expansion = super::walk::expand_selected(self, state, &selected, ctx)?;
+        Ok(expansion
+            .successors
+            .into_iter()
+            .map(|(_, next)| next)
+            .collect())
+    }
+
     /// Expand `state` for a partial-order run (FR-155 "Read enforcement"):
     /// as [`Self::successors_within`] with nothing withheld, a read outside
     /// a step's footprint stopping the expansion as an internal failure.

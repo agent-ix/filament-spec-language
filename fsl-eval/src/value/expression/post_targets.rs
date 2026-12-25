@@ -8,7 +8,10 @@
 //! side) with `op` one of `<`, `<=`, `>=`, `>`. In both, `e` reads only
 //! `pre(...)` terms, the operation's arguments and literals. Every other
 //! conjunct says nothing here and is left to the clause's own evaluation on
-//! each candidate. Only the clause's defined prefix is read (FR-851
+//! each candidate. A *guarded* conjunct `G implies C` or `G or C` whose `G`
+//! reads no post-state has one `G` for the application, so it is read as the
+//! conjuncts of `C` or, when `G` skips `C`, says nothing.
+//! Only the clause's defined prefix is read (FR-851
 //! "Defined prefix"): the targets stop at the first conjunct that may be
 //! undefined on some candidate, so narrowing never skips a candidate whose
 //! clause enumeration would leave undefined. Both routes read their clause through
@@ -21,6 +24,7 @@ use filament_semantic_value::declaration::EqualityOperator;
 use ix_trace_rs::implements;
 
 use super::evaluate::node_source::NodeSource;
+use super::evaluate::short_circuit;
 use super::CallFailure;
 
 /// What one conjunct of a postcondition says about a field of `self`.
@@ -64,8 +68,9 @@ pub struct PostTargets {
 }
 
 /// The targets of the postcondition `body`, whose slot 0 is `self` and whose
-/// slot 1 is `result` when `binds_result`. `evaluate` computes one `e`; it is
-/// called only for an `e` that reads no post-state.
+/// slot 1 is `result` when `binds_result`. `evaluate` computes one `e` or
+/// guard; it is called only for one that reads no post-state.
+#[implements("FR-851-AC-6", "FR-851-AC-7", "FR-851-AC-8")]
 pub(super) fn targets<'a, N: NodeSource<'a>>(
     body: N,
     binds_result: bool,
@@ -101,8 +106,26 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
     // FR-851 "Defined prefix": a conjunct narrows only while every conjunct
     // before it is defined on every candidate, so each candidate narrowing
     // skips has its clause `Completed(false)` under enumeration.
-    for conjunct in conjuncts(body) {
+    let mut pending = vec![body];
+    while let Some(conjunct) = pending.pop() {
         let target = match conjunct.kind() {
+            NodeKind::Connective(Connective::And, _, left, right) => {
+                pending.push(conjunct.at(*right));
+                pending.push(conjunct.at(*left));
+                continue;
+            }
+            NodeKind::Literal(_) => continue,
+            // The guard has one value on every candidate, and the conjunct is
+            // then true or has the value of its right operand.
+            NodeKind::Connective(connective, _, guard, right) if pre_only(conjunct.at(*guard)) => {
+                let Some(Value::Boolean(guard)) = completed(conjunct.at(*guard))? else {
+                    break;
+                };
+                if short_circuit(connective, guard).is_none() {
+                    pending.push(conjunct.at(*right));
+                }
+                continue;
+            }
             NodeKind::Attribute { .. } if is_boolean(conjunct) => {
                 self_field(conjunct).map(|field| PostTarget::Equation {
                     field,
@@ -225,21 +248,6 @@ fn plain_operand<'a, N: NodeSource<'a>>(node: N) -> bool {
         NodeKind::Pre(operand) => field(node.at(*operand)),
         _ => field(node),
     }
-}
-
-/// The top-level `and` operands of `body`, left to right.
-fn conjuncts<'a, N: NodeSource<'a>>(body: N) -> Vec<N> {
-    let mut found = Vec::new();
-    let mut pending = vec![body];
-    while let Some(node) = pending.pop() {
-        if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
-            pending.push(node.at(*right));
-            pending.push(node.at(*left));
-        } else {
-            found.push(node);
-        }
-    }
-    found
 }
 
 /// The field and `e` of `left = right` or `right = left`, when one side is

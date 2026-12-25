@@ -276,8 +276,9 @@ fn classify(
 
 #[cfg(test)]
 mod tests {
+    use filament_exact::StorageClass;
     use filament_semantic_value::declaration::{
-        CompositeDeclaration, FieldDeclaration, Presence, TypeEnvironmentLimits,
+        CompositeDeclaration, FieldDeclaration, TypeEnvironmentLimits,
     };
     use ix_trace_rs::trace;
 
@@ -290,13 +291,18 @@ mod tests {
     /// Whether `R0` needs a value bound, `R{at}` holding a field of each type
     /// `members` gives for `at`.
     fn needs_bits(count: usize, members: impl Fn(usize) -> Vec<ValueType>) -> bool {
-        let (bounds, storage) = crate::test_support::context();
+        let bounds = crate::test_support::context().0;
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
         let declarations = (0..count).map(|at| {
             let fields = members(at)
                 .into_iter()
                 .enumerate()
                 .map(|(index, member)| {
-                    FieldDeclaration::new(format!("f{index}"), member, Presence::Optional)
+                    FieldDeclaration::new(
+                        format!("f{index}"),
+                        member,
+                        filament_exact::Presence::Optional,
+                    )
                 })
                 .collect();
             CompositeDeclaration::new(key(at), "R", CompositeShape::Record(fields))
