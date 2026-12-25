@@ -706,12 +706,13 @@ fn a_state_machine_clause_names_a_missing_context_fact() {
     }
 }
 
-/// An enumeration record and a state machine record with a property of it,
-/// both under hyphenated ids, and the domain a fence clause names a case
-/// through.
+/// An enumeration record and a state machine record with two properties of it,
+/// both under hyphenated ids, and a domain that lists them. The clause compares
+/// the properties and names no case: `run` compiles the fence in a unit with no
+/// domain owner, so a domain-qualified case does not resolve there.
 const STATE_ENUMERATION: &str = "---\nid: ENUM-LIFE-STATE\ntitle: LifeState\nobject: enumeration\ntype: enumeration\n---\n# LifeState\n\n## Values\n\n| Value | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n";
-const SHOP_DOMAIN: &str = "---\nid: Shop\ntitle: Shop\nobject: domain\ntype: domain\n---\n# Shop\n\n## Bounded Context\n\nThe shop.\n\n## Relationships\n\n| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n| ENUM-LIFE-STATE | contains | ENUM-LIFE-STATE | 0..* |\n| SM-LIFE | contains | SM-LIFE | 0..* |\n";
-const ENUMERATION_MACHINE: &str = "---\nid: SM-LIFE\ntitle: Lifecycle\nobject: state_machine\ntype: state_machine\n---\n# Lifecycle\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| current_state | LifeState | 1 | |\n\n## Invariants\n\n### StillOpen\n\n```filament\nself.current_state = Shop::LifeState::Open\n```\n\n## Operations\n\n### finish\n\nFinish the lifecycle.\n\nPost: StillOpen\n\n## States\n\n| State | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|------|----|---------|-------|-------|\n| Open | Closed | finish | | |\n";
+const SHOP_DOMAIN: &str = "---\nid: Shop\ntitle: Shop\nobject: domain\ntype: domain\n---\n# Shop\n\n## Bounded Context\n\nThe shop.\n\n## Relationships\n\n| Name | Verb | Target | Multiplicity |\n|---|---|---|---|\n| state | contains | ENUM-LIFE-STATE | 0..* |\n| machine | contains | SM-LIFE | 0..* |\n";
+const ENUMERATION_MACHINE: &str = "---\nid: SM-LIFE\ntitle: Lifecycle\nobject: state_machine\ntype: state_machine\n---\n# Lifecycle\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| current_state | LifeState | 1 | |\n| previous_state | LifeState | 1 | |\n\n## Invariants\n\n### SameState\n\n```filament\nself.current_state = self.previous_state\n```\n\n## Operations\n\n### finish\n\nFinish the lifecycle.\n\nPost: SameState\n\n## States\n\n| State | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|------|----|---------|-------|-------|\n| Open | Closed | finish | | |\n";
 
 /// QSL-4967: an enumeration under a hyphenated id keeps its values when it is
 /// renamed, so the bundle checks and the clause that reads them runs.
@@ -740,24 +741,29 @@ fn a_hyphenated_enumeration_property_checks_and_runs() {
     let inventory = json!({
         "root": ".", "alias": "Accounts", "module_roots": [MODULE], "artifacts": artifacts
     });
-    for (case, exit) in [("Open", 0), ("Closed", 10)] {
+    let state =
+        |case: &str| json!({"variant": {"type": "ix://fixture/domain/LifeState", "case": case}});
+    for (current, previous, exit) in [
+        ("Open", "Open", 0),
+        ("Closed", "Closed", 0),
+        ("Closed", "Open", 10),
+    ] {
         write_invocation(root, "ix://fixture/domain/Lifecycle", true, true);
         for file in ["pre.json", "post.json"] {
             let path = root.join(file);
             let mut side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            side["contexts"][0]["fields"] = json!({"current_state": {
-                "variant": {"type": "ix://fixture/domain/LifeState", "case": case}
-            }});
+            side["contexts"][0]["fields"] =
+                json!({"current_state": state(current), "previous_state": state(previous)});
             std::fs::write(&path, side.to_string()).unwrap();
         }
         let path = lifecycle_request(root, inventory.clone(), "post");
         let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        request["request"]["program"]["clauses"][0]["clause"] = json!("StillOpen");
-        request["request"]["program"]["extraction"]["body"]["document"] = json!("StillOpen");
-        request["request"]["clause"]["selection"]["context"]["name"] = json!("StillOpen");
+        request["request"]["program"]["clauses"][0]["clause"] = json!("SameState");
+        request["request"]["program"]["extraction"]["body"]["document"] = json!("SameState");
+        request["request"]["clause"]["selection"]["context"]["name"] = json!("SameState");
         std::fs::write(&path, request.to_string()).unwrap();
         let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!(code, exit, "{case}: {document}");
+        assert_eq!(code, exit, "{current} {previous}: {document}");
     }
 }
 
