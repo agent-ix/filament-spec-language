@@ -1009,51 +1009,95 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
     }
 }
 
-/// FR-100-AC-13 (TC-921 step 5): the call's `integer_bits` value bound
-/// reaches evaluation. A literal that already fits still completes, while
-/// arithmetic whose result needs another bit is incomplete under a zero-bit
-/// bound and names `value.integer_bits`.
+/// FR-100-AC-13 (TC-921 step 1): the call's `integer_bits` value bound
+/// reaches evaluation. Over a type whose bounds need three bits, `7` completes
+/// at three bits and is incomplete at two, and arithmetic that passes through
+/// `8` is incomplete at three. Each stop names `value.integer_bits`.
 #[test]
 #[trace("TC-921", "FR-100-AC-13")]
 fn native_run_integer_bits_limit_reaches_evaluation() {
-    let fixture = std::fs::read_to_string(RUN_FIXTURE).unwrap();
-    let literal_directory = tempfile::tempdir().unwrap();
-    let mut literal_call = call("seven", json!([]));
-    literal_call["accounting"] = json!({"integer_bits": 0});
-    spine_run_request(literal_directory.path(), fixture.as_bytes(), literal_call);
-    let literal_output = run(literal_directory.path());
-    assert_eq!(literal_output.status.code(), Some(0));
-    let literal_document: Value = serde_json::from_slice(&literal_output.stdout).unwrap();
-    assert_eq!(
-        literal_document["outcome"],
-        json!({"kind": "completed", "value": {"type": "integer", "value": "7"}})
-    );
-
-    let program = fixture.replace(
+    let recorded = std::fs::read_to_string(RUN_FIXTURE).unwrap();
+    let fixture = recorded.replace("type Digit = Int[0, 9];", "type Digit = Int[0, 7];");
+    assert_ne!(fixture, recorded, "the fixture's Digit bounds must be updated");
+    let sum = fixture.replace(
         "function seven using v(): Digit pure { 7 }",
-        "function seven using v(): Digit pure { 7 + 1 }",
+        "function seven using v(): Digit pure { 4 + 4 - 1 }",
     );
-    assert_ne!(program, fixture, "the fixture's seven body must be updated");
-    let directory = tempfile::tempdir().unwrap();
-    let mut request = call("seven", json!([]));
-    request["accounting"] = json!({"integer_bits": 0});
-    spine_run_request(directory.path(), program.as_bytes(), request);
-
-    let output = run(directory.path());
-    assert_eq!(
-        output.status.code(),
-        Some(22),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        document["outcome"],
+    assert_ne!(sum, fixture, "the fixture's seven body must be updated");
+    let completed = json!({"kind": "completed", "value": {"type": "integer", "value": "7"}});
+    let stopped = |bound: &str| {
         json!({
-            "kind": "incomplete", "limit": "integer_bits", "value": "0",
+            "kind": "incomplete", "limit": "value-limit", "value": bound,
             "setting": "value.integer_bits"
         })
+    };
+    for (program, bits, exit, outcome) in [
+        (&fixture, 3, 0, completed),
+        (&fixture, 2, 22, stopped("2")),
+        (&sum, 3, 22, stopped("3")),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut request = call("seven", json!([]));
+        request["bounds"] = json!({"integer_bits": bits});
+        spine_run_request(directory.path(), program.as_bytes(), request);
+        let output = run(directory.path());
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{bits}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(document["outcome"], outcome, "{bits}");
+    }
+}
+
+/// FR-100-AC-13: the storage and live-occurrence members bound the run and
+/// name their settings; a limit stated twice, an unknown member and a value
+/// that is no count refuse `invalid-request`.
+#[test]
+#[trace("TC-921", "FR-100-AC-13")]
+fn native_run_bounds_reach_storage_and_frames_and_refuse_malformed_members() {
+    let fixture = std::fs::read_to_string(RUN_FIXTURE).unwrap();
+    let run_with = |bounds: Value, evaluation: Option<Value>| {
+        let directory = tempfile::tempdir().unwrap();
+        let mut request = call("seven", json!([]));
+        request["bounds"] = bounds;
+        if let Some(evaluation) = evaluation {
+            request["evaluation"] = evaluation;
+        }
+        spine_run_request(directory.path(), fixture.as_bytes(), request);
+        let output = run(directory.path());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.code(), text)
+    };
+    let (exit, text) = run_with(
+        json!({"builder_bytes": 1 << 20, "live_occurrences": 64}),
+        None,
     );
+    assert_eq!(exit, Some(0), "{text}");
+    let (exit, text) = run_with(json!({"live_occurrences": 0}), None);
+    assert_eq!(exit, Some(22), "{text}");
+    assert!(text.contains("evaluation.live_occurrences"), "{text}");
+    for (bounds, evaluation) in [
+        (
+            json!({"live_occurrences": 8}),
+            Some(json!({"live_occurrences": 8})),
+        ),
+        (json!({"max_states": 1}), None),
+        (json!({"integer_bits": -1}), None),
+        (json!({"integer_bits": null}), None),
+        (json!([]), None),
+    ] {
+        let (exit, text) = run_with(bounds.clone(), evaluation);
+        assert_eq!(exit, Some(20), "{bounds}: {text}");
+        assert!(text.contains("invalid-request"), "{bounds}: {text}");
+    }
 }
 
 /// FR-100-AC-4 (TC-451 step 4): an argument `value` of `true`, `"7"`, `1.5`

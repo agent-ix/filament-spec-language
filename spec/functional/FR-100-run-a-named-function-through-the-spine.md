@@ -341,8 +341,17 @@ A native-run/1 request (FR-026's closed envelope and shared limits). For a
   - `relationships`: optional, the closed relationship-correlation selection
     specified by FR-1045. When present, it requires `snapshot`; FR-1045 owns
     its eight members and all nested wire forms.
-  - `bounds`: the caller's value, search, live-frame and storage limits for
-    this run. Omitted value limits use FR-255's finite defaults. A run cannot
+  - `bounds`: optional, a closed object of the caller's limits for this run.
+    Each member is a JSON integer from 0 to 18446744073709551615 and
+    overrides only the default of the FR-255 setting it names:
+    `integer_bits`, `decimal_digits`, `scale_expansion`, `text_input_bytes`,
+    `text_scalars`, `normalized_scalars`, `unit_edges` and
+    `value_occurrences` name the `value.*` settings; `builder_bytes` and
+    `pending_bytes` name the `storage.*` settings; `live_occurrences` names
+    `evaluation.live_occurrences`. A request that states the live-occurrence
+    limit in both `bounds` and `evaluation` refuses `invalid-request`. A
+    function call runs no search, so the object has no search member.
+    Omitted limits use FR-255's finite defaults. A run cannot
     disable its inherited finite deadline unless it is explicitly trusted
     local execution; replay, independent checking and third-party package
     execution always retain a deadline.
@@ -784,7 +793,7 @@ apply to it.
 | FR-100-AC-10 | With `type Pos = Int[1, 9]` checked under `CheckMode::Kernel`, S6a evaluation of `sum<Pos>(x in q: x)` for an empty `q` of `Sequence<Int[1, 9]>[0, 2]` returns `Outcome::Undefined(Undefined::SumOutOfDomain)` located at the `sum` node, and the outcome mapping renders it `{"kind": "undefined", "reason": "sum-out-of-domain"}`, exit 10. The same `sum` for `q` holding `4` completes with `4`. | Test |
 | FR-100-AC-11 | Every exit status `run` returns equals FR-285's exit code of the outcome's O-16 category: FR-100-AC-10's `sum-out-of-domain` outcome and a `FamilyResult::Undefined` with reason `precondition-false` each write outcome kind `undefined` and exit 10; FR-100-AC-4's `invalid_runtime_input` refusals exit 20; FR-650-AC-6's unsupported result type exits 21; FR-100-AC-6 exits 22; a `CallFailure::Fault` exits 30. The `execute` operation (FR-279) over each of these inputs returns an outcome whose FR-285 exit code equals the command's. | Test |
 | FR-100-AC-12 | `fsl_replay::spine::run` over FR-100-AC-1's `seven`, with a `Cancel` that trips during the run and not before it, returns `RunRefusal::Cancelled` carrying the handle's cause, category incomplete, exit 22, and never `RunRefusal::Fault`: tripped with `Requested` at the last front-end charge (before S6a starts) and tripped with `Deadline` at the first S6a charge (inside `CheckedPackage::call`), each gives `Cancelled` with that cause. `OutcomeDocument::from_run` over each writes `category` incomplete, `last_stage` `null` and one `cancelled` diagnostic whose cause is `requested` and `deadline` respectively. | Test |
-| FR-100-AC-13 | A `1-draft` call accepts the closed `bounds` object and applies each supplied value, search, live-frame and storage bound unchanged. Omitted value limits use FR-255's finite defaults. An external replay or independent-checking request cannot disable its inherited deadline; an explicitly trusted local run may disable its default deadline. | Test (TC-450, TC-921) |
+| FR-100-AC-13 | A `1-draft` call accepts the closed `bounds` object and applies each supplied value, live-frame and storage bound unchanged. Omitted value limits use FR-255's finite defaults. An external replay or independent-checking request cannot disable its inherited deadline; an explicitly trusted local run may disable its default deadline. | Test (TC-450, TC-921) |
 | FR-100-AC-14 | TC-792's exact source-compiled Value lookup with real admitted Population/Reference inputs reaches S6a through `spine::run`; a reference resolving in the object world but absent from the selected population produces the actual enclosing `FamilyResult::Refused`, StateModel `absent-key` cause, refusal category and exit 20, with the owning fields and source location. Compile/select/admit/unsupported-result failures do not satisfy this criterion. | Test |
 | FR-100-AC-15 | With the same compiled lookup and model, selecting a population containing that reference completes with `CallValue::Reference` whose universe, most-specific type and object identity equal the supplied reference, exit 0. The Reference result encoding retains all three components exactly. | Test |
 | FR-100-AC-16 | Independently supply a wrong-kind argument, an unregistered PopulationId, a binding whose declared maximum differs from the parameter's, a foreign selected model/universe, and a dangling Reference. Each refuses before evaluation with its owning typed cause and parameter/identity fields. TC-792's actual selected-model exact type and genuine proper subtype both pass Reference admission, retaining the most-specific identity; an in-model unrelated type refuses WrongValueKind. Combined foreign-universe plus nonconforming type retains the foreign-universe cause before conformance. Unknown, duplicate and missing parameter failures retain precedence over value admission, and declared parameter order selects the first failing input. A function ignoring its arguments cannot bypass these checks. | Test |

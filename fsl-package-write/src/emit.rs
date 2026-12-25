@@ -14567,6 +14567,7 @@ pub fn provide_closure(
 
 /// Supply the reader evidence with the admitted package of every direct
 /// selection, using the original dependency snapshots.
+/// The closure reads stop when `cancel` trips.
 #[implements("FR-640-AC-17")]
 pub fn supply_closure(
     package: &CheckedPackage,
@@ -14574,14 +14575,24 @@ pub fn supply_closure(
     limits: V2ReadLimits,
     emit: EmitLimits,
     evidence: &mut CheckedPackageEvidence,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(), ImportViewRefusal> {
     let emissions = provide_closure_emissions(package, emit, None)?;
-    crate::read::source_read::supply_closure(package, domain_packages, limits, &emissions, evidence)
+    crate::read::source_read::supply_closure(
+        package,
+        domain_packages,
+        limits,
+        &emissions,
+        evidence,
+        cancel,
+    )
 }
 
-/// Read an emission with the dependency closure selected at link time.
-#[implements("FR-640-AC-17")]
-pub fn read_evaluation_emission<'package>(
+/// Read an emission with the dependency closure selected at link time, under
+/// the request's `cancel`.
+#[implements("FR-640-AC-17", "FR-276-AC-1")]
+#[allow(clippy::too_many_arguments, reason = "The package binding, limits, witnesses and cancel handle are explicit.")]
+pub fn read_evaluation_emission_under<'package>(
     package: &'package CheckedPackage,
     emission: &Arc<Emission>,
     identity: LibraryName,
@@ -14589,6 +14600,7 @@ pub fn read_evaluation_emission<'package>(
     limits: V2ReadLimits,
     emit: EmitLimits,
     witnesses: impl EvaluationWitnessSupplier + 'package,
+    cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let emissions = provide_closure_emissions(package, emit, None)?;
     crate::read::source_read::read_evaluation_emission(
@@ -14599,11 +14611,37 @@ pub fn read_evaluation_emission<'package>(
         limits,
         emissions,
         witnesses,
+        cancel,
+    )
+}
+
+/// [`read_evaluation_emission_under`] for a fixture, which no request cancels.
+/// Every route states its own handle.
+#[cfg(any(test, feature = "test-support"))]
+pub fn read_evaluation_emission<'package>(
+    package: &'package CheckedPackage,
+    emission: &Arc<Emission>,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit: EmitLimits,
+    witnesses: impl EvaluationWitnessSupplier + 'package,
+) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
+    read_evaluation_emission_under(
+        package,
+        emission,
+        identity,
+        domain_packages,
+        limits,
+        emit,
+        witnesses,
+        &filament_exact::Cancel::new(),
     )
 }
 
 /// Emit `package`, admit those bytes and its dependency closure through the
 /// I2 reader, and retain the successful read for evaluator use.
+/// This standalone read belongs to no request, so nothing cancels it.
 pub fn read_evaluation_package<'package>(
     package: &'package CheckedPackage,
     identity: LibraryName,
@@ -14621,7 +14659,7 @@ pub fn read_evaluation_package<'package>(
         package: identity.clone(),
         refusal: Some(Box::new(refusal)),
     })?;
-    read_evaluation_emission(
+    read_evaluation_emission_under(
         package,
         &emission,
         identity,
@@ -14629,6 +14667,7 @@ pub fn read_evaluation_package<'package>(
         limits,
         emit_limits,
         crate::read::source_read::SourceWitnessSupplier::new(&emission),
+        &filament_exact::Cancel::new(),
     )
 }
 pub use source_operation::SourceEmissionOperation;

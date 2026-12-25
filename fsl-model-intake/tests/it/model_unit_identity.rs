@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original/effective correspondence reached from authored model units.
 
+use crate::bounded::{compile_model_unit_with_causes, package_input};
+use crate::kernel::{admit_unit, bounds, built, storage};
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::{compile_model_unit_with_causes, package_input};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{
-    admit_unit, SelectedModels, UnitIntakeCause, UnitIntakeRefusal,
-};
+use fsl_semantics::model::intake::{SelectedModels, UnitIntakeCause, UnitIntakeRefusal};
 use fsl_semantics::model::key::{effective_id_of, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE};
 use fsl_semantics::model::normalize::{EffectiveView, ModelRefusalCause, ViewEntry};
 use ix_trace_rs::trace;
@@ -43,7 +42,6 @@ fn selected(declarations: &str) -> Result<SelectedModels, Box<UnitIntakeRefusal>
         &packages,
         ModelNormalizationLimits::default(),
     )
-    .map_err(Box::new)
 }
 
 fn view(declarations: &str) -> EffectiveView {
@@ -85,10 +83,12 @@ fn inherited_source_member_keeps_original_and_changes_effective_owner() {
     for member in [&base, &child] {
         assert_eq!(
             member.effective_id,
-            effective_id_of(
-                member.preimage.owner_effective_type.clone(),
-                &member.preimage.original
-            )
+            built(effective_id_of(
+                member.preimage.owner_effective_type.as_ref(),
+                &member.preimage.original,
+                &bounds(),
+                &storage(),
+            ))
         );
     }
     assert_eq!(base.preimage.derivation.len(), 1);

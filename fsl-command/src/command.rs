@@ -3153,18 +3153,47 @@ pub(super) fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> R
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
 }
 
-/// Preserve a strict package reader's native stop as the portable record for
-/// the caller-owned I2 read-storage bound.
-pub(super) fn package_read_stop_cause(
-    stop: filament_exact::Stop,
-    bounds: &filament_exact::Bounds,
-    storage: filament_exact::StorageBudget,
-) -> RunCause {
-    let exec = fsl_foundation::exec::Exec::route_root(
-        bounds,
-        fsl_foundation::exec::StorageOwner::new(storage, "i2.read_storage_bytes"),
-    );
-    stop_cause(stop, |stop| exec.stop_record(stop))
+/// The run's stop for a strict package read's kernel stop: a storage stop
+/// names the read's own setting, whatever setting the route's storage has.
+#[implements("FR-255-AC-51")]
+pub(super) fn package_read_stop_cause(stop: filament_exact::Stop) -> RunCause {
+    stop_cause(stop, |stop| {
+        fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::I2ReadStorageBytes.name(),
+        )
+        .map(Box::new)
+    })
+}
+
+/// The stage limit a denied native-join charge reached (FR-255): the join owner
+/// has the one setting `i2.native_join_storage`. `None` for a stop that is no
+/// storage denial.
+#[implements("FR-255-AC-18", "FR-255-AC-66")]
+pub(super) fn native_join_limit(
+    stop: &filament_exact::Stop,
+) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
+    fsl_foundation::diagnostic::LimitExceeded::of_storage_stop(
+        fsl_foundation::Setting::I2NativeJoinStorage,
+        stop,
+    )
+}
+
+/// The run's cause for a stop met while reading or joining native witnesses on
+/// the join owner: a denied charge is the stage limit it reached, and any
+/// other stop keeps its kernel form.
+#[implements("FR-255-AC-66")]
+#[ix_trace_rs::string_edge]
+pub(super) fn native_join_stop(stop: filament_exact::Stop) -> RunCause {
+    match native_join_limit(&stop) {
+        Some(limit) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::StageLimitExceeded,
+            cause: Some(limit.kind().catalog_cause().to_owned()),
+            pointer: None,
+            message: format!("stage_limit_exceeded: {}: {limit}", limit.setting()),
+        },
+        None => RunCause::NativeStop(stop),
+    }
 }
 
 /// [`stop_cause`] with the portable record of `ctx`, the route's evaluator
@@ -4408,8 +4437,7 @@ fn fence_check(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let admitted = fsl_model_intake::package_input_from_inventory(
         &root,
         &intake_artifacts,
@@ -4500,7 +4528,8 @@ fn fence_check(
     let outcome = match fsl_replay::spine::check_fences(
         &request,
         fsl_replay::spine::CheckLimits::default(),
-        &mut ctx,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(report) => fsl_replay::OutcomeDocument::from_filament_fences(&report.into_value()),
         Err(failure) => fsl_replay::OutcomeDocument::from_filament_fence_failure(&failure),
@@ -4707,7 +4736,7 @@ fn check_markdown_document(
             }),
         integer_division: None,
     };
-    let mut ctx = fsl_replay_spine::route::route_ctx(
+    let ctx = fsl_replay_spine::route::route_ctx(
         intake.bounds(),
         filament_eval::StorageLimits::default(),
     );
@@ -4715,7 +4744,8 @@ fn check_markdown_document(
         match fsl_replay::spine::check_native_fences(
             &request,
             fsl_replay::spine::CheckLimits::default(),
-            &mut ctx,
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             Ok(report) => fsl_replay::OutcomeDocument::from_native_fences(&report.into_value()),
             Err(failure) => fsl_replay::OutcomeDocument::from_native_fence_failure(&failure),
@@ -4934,7 +4964,6 @@ fn read_clause_run_request_bytes(
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
     let observation_override = overrides.observation_limits();
-    let value_limits = overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     overrides::admit(overrides::RunRoute::Clause, overrides)?;
     let request: wire::Request = request_with_overrides(bytes, overrides)?;
     // FR-1047: of the checks below, only a package's member refusals and the
@@ -4967,6 +4996,7 @@ fn read_clause_run_request_bytes(
             member: "clause".to_owned(),
             reason: "missing clause run".to_owned(),
         })?;
+    let value_limits = clause_value_limits(clause, overrides)?;
     if request.call.is_some() {
         return Err(RunCause::ClauseRequest {
             member: "call".to_owned(),
@@ -5576,6 +5606,25 @@ fn extension_missing_member_locus(
     })
 }
 
+/// The storage a compile runs on and the setting a denied charge names. A handoff
+/// request states its own allowance (FR-255-AC-16).
+fn compile_storage(request: &wire::CompileRequest) -> (u64, &'static str) {
+    let join = request
+        .handoff
+        .as_ref()
+        .and_then(|handoff| handoff.native_join.as_ref());
+    match join {
+        Some(owner) => (
+            owner.storage,
+            fsl_foundation::Setting::I2NativeJoinStorage.name(),
+        ),
+        None => (
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+        ),
+    }
+}
+
 #[implements("FR-287-AC-15")]
 fn compile_outcome_inner(
     path: &Path,
@@ -5598,22 +5647,12 @@ fn compile_outcome_inner(
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            request
-                .handoff
-                .as_ref()
-                .and_then(|handoff| handoff.native_join.as_ref())
-                .map_or(fsl_replay_spine::route::DEFAULT_BUILDER_BYTES, |owner| {
-                    owner.storage
-                }),
-        );
+        let (bound, setting) = compile_storage(&request);
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, bound);
         let exec = fsl_foundation::exec::Exec::route_root(
             &bounds,
-            fsl_foundation::exec::StorageOwner::new(
-                storage.clone(),
-                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-            ),
+            fsl_foundation::exec::StorageOwner::new(storage.clone(), setting),
         );
         deadline.shorten(request.deadline_ms);
         // FR-767: a malformed or unknown law refuses before any file is read.
@@ -7930,8 +7969,7 @@ fn prepare_complete_run(
                 reason: "call and clause are mutually exclusive".to_owned(),
             });
         }
-        let value_limits =
-            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
+        let value_limits = clause_value_limits(clause, overrides)?;
         let request = clause::read(
             intake,
             request,
@@ -8436,6 +8474,26 @@ fn execute_prepared(
     Ok(result)
 }
 
+/// The value limits a clause run evaluates under: the caller's override of a
+/// setting, else the request's `clause.bounds` member, else the default
+/// (FR-312).
+fn clause_value_limits(
+    clause: &wire::ClauseRun,
+    overrides: &RequestOverrides<'_>,
+) -> Result<filament_exact::ValueLimits> {
+    if let Some(member) = clause.bounds.call_only_member() {
+        return Err(RunCause::ClauseRequest {
+            member: format!("clause.bounds.{member}"),
+            reason: "a clause run applies value limits only".to_owned(),
+        });
+    }
+    Ok(overrides.value_limits_over(
+        clause
+            .bounds
+            .value_limits(fsl_replay_base::limits::default_value_limits()),
+    ))
+}
+
 /// FR-100, FR-650: the spine call a request's `call` names, its arguments in
 /// the run value form, before any snapshot is read.
 fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::spine::Call> {
@@ -8462,12 +8520,19 @@ fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::s
     let mut spine_call = fsl_replay::spine::Call::new(
         call.function.clone(),
         Vec::new(),
-        fsl_replay_base::limits::default_value_limits(),
+        call.bounds
+            .value_limits(fsl_replay_base::limits::default_value_limits()),
         request.limits.supplied.unwrap_or_default(),
     );
     spine_call.wire_arguments = wire_arguments;
     spine_call.canonical_values = true;
-    spine_call.live_occurrences = call.evaluation.live_occurrences();
+    spine_call.storage = call.bounds.storage(spine_call.storage);
+    spine_call.live_occurrences =
+        call.live_occurrences()
+            .ok_or_else(|| RunCause::ClauseRequest {
+                member: "/call/bounds/live_occurrences".to_owned(),
+                reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
+            })?;
     Ok(spine_call)
 }
 

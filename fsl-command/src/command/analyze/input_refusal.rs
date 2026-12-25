@@ -227,6 +227,11 @@ fn package_input_refusal_inner(
         PendingPackageForm::World(failure) | PendingPackageForm::Reward(failure) => {
             let failure = match *failure {
                 fsl_package::BareSelectionFailure::NativeJoin(failure) => {
+                    // World preparation runs on the route's storage, so its denied
+                    // charge is that owner's stop, not a join limit.
+                    if let Some(stop) = failure.stop().cloned() {
+                        return RunCause::NativeStop(stop);
+                    }
                     return native_join_cause(*failure);
                 }
                 fsl_package::BareSelectionFailure::Slot(

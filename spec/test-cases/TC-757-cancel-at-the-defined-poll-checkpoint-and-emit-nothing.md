@@ -30,7 +30,7 @@ Tag the tests `#[trace("TC-757", "<AC id>")]`; tag step 7 with `FR-093-AC-26` an
 
 ## Expected Results
 
-- Step 1: each `Staged` operation returns `StageFailure::Cancelled(Requested)` with no output; `execute` returns `CallFailure::Cancelled(Requested)`.
+- Step 1: each `Staged` operation other than `analyze` returns `StageFailure::Cancelled(Requested)` with no output; `execute` returns `CallFailure::Cancelled(Requested)`; `analyze` returns one `incomplete` record per item with cause cancelled.
 - Step 2: `check` returns `StageFailure::Cancelled(Deadline)` and no `CheckedPackage`; cancellation is observed at the defined poll checkpoint.
 - Step 3: `execute` returns `CallFailure::Cancelled(Requested)` and no value.
 - Step 4: the first record is unchanged; the second is `incomplete` with cause cancelled.

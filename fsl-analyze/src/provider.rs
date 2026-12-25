@@ -46,6 +46,7 @@ use fsl_route::request::{ExtentClassification, ItemKind, RequirementItem};
 use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderParty, Registry};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};
@@ -170,7 +171,7 @@ impl ProviderResults {
 }
 
 /// The incomplete verdict corresponding to the caller's stopped route.
-fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
+pub(crate) fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
         fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
@@ -256,6 +257,13 @@ pub fn run(
                 StageFailure::Stopped(stop) => {
                     fsl_foundation::stop_record::StopRecord::from_kernel(
                         stop.clone(),
+                        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+                    )
+                    .ok()
+                }
+                StageFailure::Cancelled(cause) => {
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        Stop::Cancelled { cause: *cause },
                         fsl_replay_spine::route::BUILDER_BYTES_SETTING,
                     )
                     .ok()
@@ -2974,8 +2982,9 @@ pub(crate) fn admitted_bytes(
     packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package_base::V2ReadLimits,
+    cancel: &Cancel,
 ) -> Result<EmittedPackage, NotAdmitted> {
-    let read = read_package(package, packages, emit, limits)?;
+    let read = read_package(package, packages, emit, limits, cancel)?;
     Ok(read.emission().package().clone())
 }
 
@@ -2984,23 +2993,89 @@ pub(crate) enum NotAdmitted {
     /// The strict reader refused the package it was given back: the typed
     /// refusal, with the reader's code, cause and pointer.
     Refused(fsl_package::PackageAdmissionRefusal),
-    /// The strict reader's admitted allocation was refused by the host.
-    /// The caller's bounds or live storage stopped strict admission.
-    Stopped(filament_exact::Stop),
+    /// A bound, the caller's cancel or the host stopped the strict read.
+    Stopped(ReadStop),
     /// The package did not emit, or the read failed for a reason that is no
     /// admission refusal: the emitter's own refusal when it named one.
     Other(Option<Box<fsl_package_base::EmitRefusal>>),
 }
 
+/// What stopped the strict read of a package.
+#[derive(Clone, Debug)]
+pub(crate) enum ReadStop {
+    /// A stop with its own record. A storage denial of the read names
+    /// `i2.read_storage_bytes`, which the route's storage setting is not.
+    Storage(fsl_foundation::stop_record::StopRecord),
+    /// Any other stop, which its cause names in full.
+    Kernel(Stop),
+}
+
+impl ReadStop {
+    #[implements("FR-255-AC-51")]
+    fn new(stop: Stop) -> Self {
+        if !matches!(
+            stop,
+            Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. })
+        ) {
+            return Self::Kernel(stop);
+        }
+        match fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::I2ReadStorageBytes.name(),
+        ) {
+            Ok(record) => Self::Storage(record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => Self::Kernel(stop),
+        }
+    }
+
+    /// The request's failure for this stop.
+    pub(crate) fn into_stage(self) -> StageFailure<AnalyzeRefusal> {
+        match self {
+            Self::Storage(record) => {
+                StageFailure::Refused(AnalyzeRefusal::Document(AdmissionFailure::Recorded(record)))
+            }
+            Self::Kernel(stop) => StageFailure::Stopped(stop),
+        }
+    }
+
+    /// The incomplete result of an item whose read this stop ended.
+    pub(crate) fn into_incomplete(self) -> fsl_replay::IncompleteCause {
+        match self {
+            Self::Storage(record) => fsl_replay::IncompleteCause::Stopped {
+                stop: Box::new(record),
+            },
+            Self::Kernel(stop) => incomplete_stop(stop),
+        }
+    }
+
+    /// The analyze refusal that carries this stop.
+    pub(crate) fn into_refusal(self) -> AnalyzeRefusal {
+        AnalyzeRefusal::Document(match self {
+            Self::Storage(record) => AdmissionFailure::Recorded(record),
+            Self::Kernel(stop) => AdmissionFailure::Stopped(stop),
+        })
+    }
+}
+
+impl From<ReadStop> for fsl_eval::simulation::ExpansionFailure {
+    fn from(stop: ReadStop) -> Self {
+        match stop {
+            ReadStop::Storage(record) => record.into(),
+            ReadStop::Kernel(stop) => stop.into(),
+        }
+    }
+}
+
 /// `package` emitted and read back through the strict reader against
-/// `packages`.
+/// `packages`, under the request's `cancel`.
 pub(crate) fn read_package<'p>(
     package: &'p CheckedPackage,
     packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package_base::V2ReadLimits,
+    cancel: &Cancel,
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
-    read_package_with_temporal_selections(package, packages, emit, limits, &[])
+    read_package_with_temporal_selections(package, packages, emit, limits, &[], cancel)
 }
 
 /// Read the source package under its checked acquisition's clock selections.
@@ -3011,8 +3086,9 @@ pub(crate) fn read_package_with_temporal_selections<'p>(
     emit: EmitLimits,
     limits: fsl_package_base::V2ReadLimits,
     selections: &[fsl_package_base::TemporalClockSelection],
+    cancel: &Cancel,
 ) -> Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted> {
-    read_package_with_graph(package, packages, emit, limits, selections).0
+    read_package_with_graph(package, packages, emit, limits, selections, cancel).0
 }
 
 /// Read the source acquisition once, retaining its canonical graph if only
@@ -3024,6 +3100,7 @@ pub(crate) fn read_package_with_graph<'p>(
     emit: EmitLimits,
     limits: fsl_package_base::V2ReadLimits,
     selections: &[fsl_package_base::TemporalClockSelection],
+    cancel: &Cancel,
 ) -> (
     Result<fsl_package::AdmittedPackageRead<'p>, NotAdmitted>,
     Option<fsl_package_base::EmissionGraph>,
@@ -3031,7 +3108,7 @@ pub(crate) fn read_package_with_graph<'p>(
     let Ok(identity) = LibraryName::new(package.checked().package_name()) else {
         return (Err(NotAdmitted::Other(None)), None);
     };
-    let emission = match emit_selected_for_analysis(package, selections, emit) {
+    let emission = match emit_selected_for_analysis(package, selections, emit, cancel) {
         fsl_package_base::AnalysisEmission::Complete(emission) => std::sync::Arc::new(emission),
         fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
             return (
@@ -3039,11 +3116,21 @@ pub(crate) fn read_package_with_graph<'p>(
                 Some(graph),
             );
         }
+        fsl_package_base::AnalysisEmission::Refused(fsl_package_base::EmitRefusal::Cancelled {
+            cause,
+        }) => {
+            return (
+                Err(NotAdmitted::Stopped(ReadStop::new(Stop::Cancelled {
+                    cause,
+                }))),
+                None,
+            );
+        }
         fsl_package_base::AnalysisEmission::Refused(refusal) => {
             return (Err(NotAdmitted::Other(Some(Box::new(refusal)))), None);
         }
     };
-    let read = fsl_package::read_evaluation_emission(
+    let read = fsl_package::read_evaluation_emission_under(
         package,
         &emission,
         identity,
@@ -3051,6 +3138,7 @@ pub(crate) fn read_package_with_graph<'p>(
         limits,
         emit,
         fsl_package::SourceWitnessSupplier::new(&emission),
+        cancel,
     )
     .map_err(|refusal| {
         let typed = fsl_package::PackageAdmissionRefusal::of_import_view(&refusal, None);
@@ -3074,7 +3162,7 @@ pub(crate) fn read_package_with_graph<'p>(
             },
             |typed| match typed.reader_failure.as_deref() {
                 Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
-                    NotAdmitted::Stopped(stop.clone())
+                    NotAdmitted::Stopped(ReadStop::new(stop.clone()))
                 }
                 Some(_) | None => NotAdmitted::Refused(typed),
             },
@@ -3115,6 +3203,15 @@ type Group<'g, 'w> = (
     &'g WorkPackage<'w>,
     Vec<(RequestIndex, &'g ProviderWork<'w>)>,
 );
+
+/// What stopped the items whose package emission `stop` ended: the route's
+/// record of it, or the stop itself when it has no record.
+fn emission_stop(exec: &EvalContext<'_>, stop: Stop) -> ReadStop {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => ReadStop::Storage(*record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => ReadStop::Kernel(stop),
+    }
+}
 
 /// Send one FSpec FR-331 request to each external provider that `items`
 /// route to, after routing and negotiation (FR-635), and return each item's
@@ -3205,44 +3302,48 @@ pub(crate) fn settle_items(
             WorkPackage::Checked(package) => {
                 let (bytes, read) = match first.shared {
                     Some(shared) => (PackageBytes::of(shared.emitted), shared.read.admitted()),
-                    None => match read_package(package, first.packages, first.emit, first.read) {
-                        Ok(read) => {
-                            owned = read;
-                            (
-                                PackageBytes::of(owned.emission().package()),
-                                owned.admitted(),
-                            )
-                        }
-                        Err(failure) => {
-                            // A read the caller's bounds or storage stopped is
-                            // its items' incomplete result, not a package that
-                            // did not emit.
-                            let stop = match failure {
-                                NotAdmitted::Stopped(stop) => Some(stop),
-                                NotAdmitted::Other(Some(refusal)) => match *refusal {
-                                    fsl_package_base::EmitRefusal::Stopped(stop) => Some(*stop),
-                                    fsl_package_base::EmitRefusal::Cancelled { cause } => {
-                                        Some(filament_exact::Stop::Cancelled { cause })
-                                    }
-                                    _ => None,
-                                },
-                                NotAdmitted::Other(None) | NotAdmitted::Refused(_) => None,
-                            };
-                            for index in indices {
-                                let refusal = match &stop {
-                                    None => Refusal::NotEmitted,
-                                    Some(stop) => Refusal::Incomplete(
-                                        exec.portable_stop(stop.clone(), None).map_or(
-                                            fsl_replay::IncompleteCause::ResourceExhausted,
-                                            |record| crate::analyze::stop_cause(&record),
-                                        ),
-                                    ),
-                                };
-                                settled.insert(index, Err(refusal));
+                    None => {
+                        match read_package(package, first.packages, first.emit, first.read, cancel)
+                        {
+                            Ok(read) => {
+                                owned = read;
+                                (
+                                    PackageBytes::of(owned.emission().package()),
+                                    owned.admitted(),
+                                )
                             }
-                            continue;
+                            Err(failure) => {
+                                // A read or an emission the caller's bounds,
+                                // storage or cancel stopped is its items'
+                                // incomplete result, not a package that did
+                                // not emit.
+                                let stop = match failure {
+                                    NotAdmitted::Stopped(stop) => Some(stop),
+                                    NotAdmitted::Other(Some(refusal)) => match *refusal {
+                                        fsl_package_base::EmitRefusal::Stopped(stop) => {
+                                            Some(emission_stop(exec, *stop))
+                                        }
+                                        fsl_package_base::EmitRefusal::Cancelled { cause } => {
+                                            Some(emission_stop(
+                                                exec,
+                                                filament_exact::Stop::Cancelled { cause },
+                                            ))
+                                        }
+                                        _ => None,
+                                    },
+                                    NotAdmitted::Other(None) | NotAdmitted::Refused(_) => None,
+                                };
+                                for index in indices {
+                                    let refusal =
+                                        stop.clone().map_or(Refusal::NotEmitted, |stop| {
+                                            Refusal::Incomplete(stop.into_incomplete())
+                                        });
+                                    settled.insert(index, Err(refusal));
+                                }
+                                continue;
+                            }
                         }
-                    },
+                    }
                 };
                 (
                     bytes,

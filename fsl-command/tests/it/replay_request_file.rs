@@ -915,6 +915,40 @@ fn a_replay_outcome_carries_and_renders_its_results() {
     assert_eq!(document["result"]["results"], rows, "{document}");
 }
 
+/// A replay request's `evaluation.deadline_ms` entry is its deadline: zero
+/// stops the run at intake, and a later one lets it finish.
+#[test]
+#[trace("TC-721", "FR-255-AC-24", "FSpec-FR-323-AC-8")]
+fn the_requests_deadline_stage_limit_bounds_the_replay() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{run, RunRequest};
+    let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
+    for (bound, expected) in [("0", Some(CancelCause::Deadline)), ("600000", None)] {
+        let mut body: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        body["request"]["stage_limits"] = json!({"evaluation.deadline_ms": bound});
+        std::fs::write(&path, body.to_string()).unwrap();
+        let cancel = Cancel::new();
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
+        request.cancel = Some(&cancel);
+        let result = run(&mut request);
+        assert_eq!(cancel.cause(), expected, "{bound}");
+        match result {
+            Ok(result) => {
+                assert_eq!(expected, None);
+                assert_eq!(result.exit_code, 0, "{}", result.value);
+            }
+            Err(error) => {
+                assert_eq!(error.category().exit_code(), 22);
+                assert_eq!(error.value().unwrap()["cause"], "deadline");
+            }
+        }
+    }
+}
+
 #[test]
 #[trace("FR-287-AC-15", "FR-276-AC-7")]
 fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs() {

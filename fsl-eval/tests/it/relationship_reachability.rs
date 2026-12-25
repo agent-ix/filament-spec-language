@@ -16,8 +16,8 @@ use filament_checked::model::domain_package::OperationEffect;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    EffectiveId, FieldValue, LimitKind, ObjectReference, Outcome, Presence, SemanticStop, Stop,
-    Value,
+    EffectiveId, FieldValue, LimitKind, Needed, ObjectReference, Outcome, Presence, SemanticStop,
+    Stop, Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -479,14 +479,26 @@ impl Orders {
         environment: &ObjectEnvironment,
         bounds: &filament_exact::Bounds,
     ) -> Evaluation {
+        self.try_run(clause, start, goal, environment, bounds)
+            .expect("the evaluation does not fault")
+    }
+
+    /// As [`Self::run`], with the failure of a call no clause started.
+    fn try_run(
+        &self,
+        clause: &str,
+        start: &ObjectReference,
+        goal: &ObjectReference,
+        environment: &ObjectEnvironment,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<Evaluation, filament_eval::CallFailure> {
         let observations = if clause.starts_with("Post") {
             self.observations(clause, start, goal, Some(environment), Some(environment))
         } else {
             self.observations(clause, start, goal, Some(environment), None)
         };
         let mut ctx = route::root(bounds);
-        let report = self
-            .package
+        self.package
             .evaluate_clause(
                 &QualifiedName::unqualified(
                     clause,
@@ -497,8 +509,7 @@ impl Orders {
                 &observations,
                 &mut ctx,
             )
-            .expect("the evaluation does not fault");
-        report.evaluation
+            .map(|report| report.evaluation)
     }
 
     /// The invariant `clause` of `self_object` over `environment` as its
@@ -807,11 +818,31 @@ fn row_10_the_inverse_role_walks_the_sources() {
 }
 
 /// `evaluation` is the kernel stop `expected`.
-fn assert_stopped(evaluation: Evaluation, expected: &filament_exact::Stop) {
-    let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = evaluation.outcome else {
-        panic!("expected a stopped outcome, got {:?}", evaluation.outcome);
-    };
-    assert_eq!(&stop, expected);
+/// A clause called under a handle that already carries `expected` is not
+/// evaluated: the call fails with that cause (FR-276-AC-3, FR-401-AC-10).
+fn assert_cancelled(
+    result: Result<Evaluation, filament_eval::CallFailure>,
+    expected: filament_exact::CancelCause,
+) {
+    assert!(
+        matches!(&result, Err(filament_eval::CallFailure::Cancelled(cause)) if *cause == expected),
+        "{result:?}"
+    );
+}
+
+/// `row_1` under a handle that already carries `cause`.
+fn cancelled_row_1(
+    orders: &Orders,
+    environment: &ObjectEnvironment,
+    cause: filament_exact::CancelCause,
+) -> Result<Evaluation, filament_eval::CallFailure> {
+    orders.try_run(
+        "PreNext",
+        &orders.order("o1"),
+        &orders.order("o3"),
+        environment,
+        &route::cancelled(cause),
+    )
 }
 
 fn row_1(
@@ -827,19 +858,40 @@ fn row_1(
     )
 }
 
-/// Route bounds with `value_occurrences` lowered to `occurrences`.
-fn occurrences(occurrences: u64) -> filament_exact::Bounds {
-    route::bounds_of(filament_exact::ValueLimits {
-        value_occurrences: occurrences,
-        ..route::LIMITS
-    })
+/// Row 1 under a live-occurrence bound of `live_occurrences`.
+fn row_1_under(
+    orders: &Orders,
+    environment: &ObjectEnvironment,
+    live_occurrences: u64,
+) -> Evaluation {
+    let (start, goal) = (orders.order("o1"), orders.order("o3"));
+    let observations = orders.observations("PreNext", &start, &goal, Some(environment), None);
+    let bounds = route::bounds();
+    fsl_eval::value::evaluate_clause_with_session_limits(
+        &orders.package,
+        &QualifiedName::unqualified(
+            "PreNext",
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+        &observations,
+        filament_eval::SessionLimits {
+            live_occurrences,
+            held: 0,
+            held_frames: 0,
+        },
+        &mut route::root(&bounds),
+    )
+    .expect("the evaluation does not fault")
+    .evaluation
 }
 
 /// TC-1048 row 11: row 1 completes on a live handle and a handle cancelled
 /// before the walk stops it with that cause.
 ///
 /// Rows 11 and 12 are partial evidence for FR-049-AC-7 and NFR-009-AC-2: they
-/// cover cancellation and the kernel's `value_occurrences` limit only.
+/// cover cancellation and the session's live-occurrence bound only.
 #[trace(
     "TC-1048",
     "FR-365-AC-9",
@@ -854,19 +906,11 @@ fn row_11_a_live_walk_completes_and_a_cancelled_one_stops_with_its_cause() {
     let orders = Orders::base();
     let environment = chain(&orders);
     assert!(boolean(row_1(&orders, &environment, &route::bounds())));
-    assert_stopped(
-        row_1(
-            &orders,
-            &environment,
-            &route::cancelled(filament_exact::CancelCause::Requested),
-        ),
-        &filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Requested,
-        },
-    );
+    let cause = filament_exact::CancelCause::Requested;
+    assert_cancelled(cancelled_row_1(&orders, &environment, cause), cause);
 }
 
-/// TC-1048 row 12: value-occurrence bounds 2 and 1 over row 1.
+/// TC-1048 row 12: live-occurrence bounds 2 and 1 over row 1.
 #[trace(
     "TC-1048",
     "FR-365-AC-9",
@@ -877,20 +921,24 @@ fn row_11_a_live_walk_completes_and_a_cancelled_one_stops_with_its_cause() {
     "FSpec-FR-152-AC-11"
 )]
 #[test]
-fn row_12_value_occurrences_complete_at_two_and_stop_below() {
+fn row_12_live_occurrences_complete_at_two_and_stop_below() {
     let orders = Orders::base();
     let environment = chain(&orders);
-    assert!(boolean(row_1(&orders, &environment, &occurrences(2))));
-    let evaluation = row_1(&orders, &environment, &occurrences(1));
+    assert!(boolean(row_1_under(&orders, &environment, 2)));
+    let evaluation = row_1_under(&orders, &environment, 1);
     let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
         limit,
         bound,
-        ..
+        needed,
     })) = evaluation.outcome
     else {
         panic!("one occurrence stops the walk: {:?}", evaluation.outcome);
     };
-    assert_eq!((limit, bound), (LimitKind::ValueOccurrences, 1));
+    assert_eq!((limit, bound), (LimitKind::LiveOccurrences, 1));
+    assert!(
+        matches!(needed, Needed::Exact(2) | Needed::AtLeast(2)),
+        "{needed:?}"
+    );
 }
 
 /// TC-1048 row 15: repeated runs start fresh and change nothing, a cancelled
@@ -901,18 +949,13 @@ fn row_15_repeated_runs_are_equal_and_leave_the_observation_unchanged() {
     let orders = Orders::base();
     let environment = chain(&orders);
     let before = format!("{environment:?}");
-    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
     let live = route::bounds();
-    let seen: Vec<String> = [&live, &live, &cancelled, &live]
-        .into_iter()
-        .map(|bounds| crate::support::family_text(&row_1(&orders, &environment, bounds).outcome))
-        .collect();
-    assert_eq!(seen[0], seen[1]);
-    assert_eq!(
-        seen[0], seen[3],
-        "the cancelled run changes no later result"
-    );
-    assert_ne!(seen[2], seen[0], "the cancelled run stops");
+    let run = || crate::support::family_text(&row_1(&orders, &environment, &live).outcome);
+    let first = run();
+    assert_eq!(first, run());
+    let cause = filament_exact::CancelCause::Requested;
+    assert_cancelled(cancelled_row_1(&orders, &environment, cause), cause);
+    assert_eq!(first, run(), "the cancelled run changes no later result");
     assert_eq!(
         format!("{environment:?}"),
         before,
@@ -1413,7 +1456,10 @@ fn a_bounded_population_refuses_for_a_clause_that_never_evaluates_a_reaches() {
 
 /// The chain `o1 -> o2 -> ... -> o{objects}` of `Order/next` links, and
 /// `reaches(o1, o{objects})` over it under `bounds`.
-fn reach_far_end(objects: usize, bounds: &filament_exact::Bounds) -> Evaluation {
+fn reach_far_end(
+    objects: usize,
+    bounds: &filament_exact::Bounds,
+) -> Result<Evaluation, filament_eval::CallFailure> {
     let orders = Orders::base();
     let names: Vec<String> = (1..=objects).map(|index| format!("o{index}")).collect();
     let held: Vec<ObjectReference> = names.iter().map(|name| orders.order(name)).collect();
@@ -1426,7 +1472,13 @@ fn reach_far_end(objects: usize, bounds: &filament_exact::Bounds) -> Evaluation 
         vec![Orders::extent(next(), true, pairs)],
         vec![orders.q()],
     );
-    orders.reaches(&held[0], &held[objects - 1], &environment, bounds)
+    orders.try_run(
+        "PreNext",
+        &held[0],
+        &held[objects - 1],
+        &environment,
+        bounds,
+    )
 }
 
 /// TC-137: a 10,000-object graph chain completes on a 512 KiB stack, and a
@@ -1438,16 +1490,10 @@ fn a_ten_thousand_object_chain_reaches_its_far_end_on_a_512_kib_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || {
-            assert!(boolean(reach_far_end(OBJECTS, &route::bounds())));
-            assert_stopped(
-                reach_far_end(
-                    OBJECTS,
-                    &route::cancelled(filament_exact::CancelCause::Deadline),
-                ),
-                &filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Deadline,
-                },
-            );
+            let live = reach_far_end(OBJECTS, &route::bounds());
+            assert!(boolean(live.expect("the evaluation does not fault")));
+            let cause = filament_exact::CancelCause::Deadline;
+            assert_cancelled(reach_far_end(OBJECTS, &route::cancelled(cause)), cause);
         })
         .expect("spawn a 512 KiB thread")
         .join()

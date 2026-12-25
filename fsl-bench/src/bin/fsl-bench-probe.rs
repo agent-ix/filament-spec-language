@@ -317,7 +317,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
                 }
             }
         }
-        PackageAxis::Read => match fsl_package::read_evaluation_emission(
+        PackageAxis::Read => match fsl_package::read_evaluation_emission_under(
             checked_package,
             &fixture.emission,
             read_identity,
@@ -325,6 +325,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
             read_limits,
             emit_limits,
             witness_supplier,
+            &filament_exact::Cancel::new(),
         ) {
             Ok(_) => true,
             Err(error) => {

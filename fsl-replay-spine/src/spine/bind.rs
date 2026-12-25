@@ -61,15 +61,22 @@ pub struct ScalarOccurrence {
 /// evidence and passes the admitted [`CheckedPackageV2`] to
 /// [`bind_scalar_operands`]. `imports` is the I2 reader's ceilings for the
 /// dependency closure ([`super::SpineLimits::imports`]) and `emit` the
-/// ceiling its emissions run under ([`super::SpineLimits::package`]). A refusal is an
-/// internal failure: the documents were admitted at I1 and the closure was
-/// linked at S4.
+/// ceiling its emissions run under ([`super::SpineLimits::package`]). `cancel`
+/// is the request's handle.
+///
+/// # Errors
+///
+/// What stopped the closure's reads: the limit a denied charge of
+/// `i2.read_storage_bytes` reached, or the request's cancellation. Any other
+/// refusal is an internal failure: the documents were admitted at I1 and the
+/// closure was linked at S4.
 pub fn admission_evidence<W: super::SourceWriter>(
     models: &AdmittedModels,
     checked: &CheckedUnit,
     emitted: &EmittedUnit,
     imports: fsl_package_base::V2ReadLimits,
     emit: fsl_package_base::EmitLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<CheckedPackageEvidence, Box<RunRefusal>> {
     let mut evidence = emitted.evidence().clone();
     for (identity, document) in models.packages().iter() {
@@ -85,9 +92,26 @@ pub fn admission_evidence<W: super::SourceWriter>(
         imports,
         &emissions,
         &mut evidence,
+        cancel,
     )
-    .map_err(|_| fault("dependency-closure-reads-back"))?;
+    .map_err(|refusal| match refusal.stop() {
+        Some(stop) => read_stop(stop.clone()),
+        None => fault("dependency-closure-reads-back"),
+    })?;
     Ok(evidence)
+}
+
+/// The run refusal for what stopped a strict read on its own storage owner.
+#[implements("FR-255-AC-16")]
+fn read_stop(stop: filament_exact::Stop) -> Box<RunRefusal> {
+    use fsl_foundation::{diagnostic::LimitExceeded, Setting};
+    if let Some(limit) = LimitExceeded::of_storage_stop(Setting::I2ReadStorageBytes, &stop) {
+        return Box::new(RunRefusal::Compile(Box::new(super::CompileRefusal::Limit(limit))));
+    }
+    Box::new(match stop {
+        filament_exact::Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
+        stop => RunRefusal::KernelStop(stop),
+    })
 }
 
 /// What [`bind_scalar_operands`] settled.

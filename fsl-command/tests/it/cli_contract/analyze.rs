@@ -473,12 +473,53 @@ fn an_item_over_budget_is_incomplete_and_outranks_a_violation() {
     assert_eq!(results(&outcome.document), ["refuted", "incomplete"]);
 }
 
-/// (SIGINT/SIGTERM): a handle cancelled before the call settles every
-/// item `incomplete`, exit 22.
+/// A handle that already carries its cause when the call starts settles every
+/// item of the decoded request `incomplete` with that cause, exit 22, and
+/// reports no run diagnostic in its place.
+#[trace("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21")]
 #[test]
 fn a_cancelled_run_settles_every_item_incomplete() {
     let items = json!([{"claim": "WithinCapacity"}, {"claim": "NeverFull"}]);
     let (_case, path) = counter(SOURCE.as_bytes(), &request(items));
+    for (cause, source) in [
+        (filament_exact::CancelCause::Requested, "requested"),
+        (filament_exact::CancelCause::Deadline, "deadline"),
+    ] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let outcome = analyze_under(
+            &path,
+            RunLimits::default(),
+            &ProviderOptions::default(),
+            &cancel,
+        );
+        assert_eq!(outcome.exit, 22, "{}", outcome.document);
+        super::assert_outcome_schema(&outcome.document);
+        assert_eq!(results(&outcome.document), ["incomplete", "incomplete"]);
+        for (item, claim) in outcome.document["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .zip(["WithinCapacity", "NeverFull"])
+        {
+            assert_eq!(item["claim_name"], claim, "{item}");
+            assert_eq!(
+                item["record"]["cause"],
+                json!({"kind": "cancelled", "source": source}),
+                "{item}"
+            );
+        }
+    }
+}
+
+/// A malformed request decodes to no item, so a cancelled handle settles none:
+/// the document is the refusal, with empty `items` and one run diagnostic.
+#[trace("FR-620-AC-21", "FR-624-AC-1")]
+#[test]
+fn a_cancelled_malformed_request_settles_no_item() {
+    let mut malformed = request(json!([{"claim": "WithinCapacity"}]));
+    malformed["unknown_member"] = json!(1);
+    let (_case, path) = counter(SOURCE.as_bytes(), &malformed);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let outcome = analyze_under(
@@ -487,9 +528,19 @@ fn a_cancelled_run_settles_every_item_incomplete() {
         &ProviderOptions::default(),
         &cancel,
     );
-    assert_eq!(outcome.exit, 22, "{}", outcome.document);
-    super::assert_outcome_schema(&outcome.document);
-    assert_eq!(results(&outcome.document), ["incomplete", "incomplete"]);
+    assert_eq!(outcome.exit, 20, "{}", outcome.document);
+    assert_eq!(
+        outcome.document["items"].as_array().map(Vec::len),
+        Some(0),
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["diagnostics"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        outcome.document
+    );
 }
 
 /// FR-621-AC-10: a claim the program lacks settles as one `invalid-request`
@@ -1931,13 +1982,10 @@ mod persisted_analyze {
     }
     #[test]
     #[trace("FR-620-AC-21", "FR-621-AC-35", "FR-621-AC-36")]
-    fn pre_cancelled_analyze_deadline_preempts_read_refusal_before_execution() {
-        use fsl_replay_base::test_support::prelude::FixtureContext;
-
+    fn an_analyze_deadline_at_boundary_entry_preempts_the_read_refusal_and_execution() {
         let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
         for path in paths {
-            let fixture = FixtureContext::new().with_deadline();
-            let cancel = fixture.bounds().cancel();
+            let cancel = Cancel::new();
             let calls = Arc::new(AtomicUsize::new(0));
             let stopped = command::with_analyze_execution(
                 &path,
@@ -1946,8 +1994,9 @@ mod persisted_analyze {
                 &mut crate::negotiation::Fr290,
                 vec![engine(&calls)],
                 &ProviderOptions::default(),
-                cancel,
+                &cancel,
                 |execution| {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
                     let (reader, compute) = execution.into_parts();
                     assert!(
                         matches!(

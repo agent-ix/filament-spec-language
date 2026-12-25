@@ -11697,13 +11697,23 @@ mod deep_chain_tests {
                     .iter()
                     .map(|identity| (identity, probability_fixture_integer(1)))
                     .collect();
+                // The ordering's probability is 1/3000!, a denominator of about
+                // 30,000 bits, so the check's scalar and storage bounds are
+                // wide enough for the edge limit to be the one reached.
+                let limits = ProbabilityDocumentLimits {
+                    scalar_bits: 40_000,
+                    storage_bytes: 256_000_000,
+                    ..crate::probability_certificate::document::tests::limits()
+                };
+                let bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+                let check = ProbabilityCheck::start(&bounds);
                 let mut out = Vec::new();
                 let result = weighted_orderings(
                     &tied,
                     &probability_fixture_integer(1),
                     &mut out,
                     1,
-                    unbounded_probability_check(),
+                    &check,
                 );
                 assert!(matches!(
                     result,

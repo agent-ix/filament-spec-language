@@ -18,7 +18,7 @@ use crate::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
     UnavailabilityCause,
 };
-use crate::result::terminal_data::IncompleteCause;
+use crate::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use crate::result::CauseCodecError;
 use crate::shared_wire::node_id_text::{node_text, read_node_text, NodeTextError};
 
@@ -183,11 +183,19 @@ impl UnsupportedDiagnostic {
     }
 }
 
-/// The `limit-reached` cause of a run a limit stopped: the limit, the value
-/// in force and the request member that raises it.
+/// What stopped a run before its method completed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ProtocolIncompleteCause {
+    /// FSpec FR-331's cause of a run a model limit stopped.
+    LimitReached {
+        /// The limit's name.
+        limit: String,
+        /// The value in force.
+        value: u64,
+        /// The request member that raises it.
+        setting: String,
+    },
     /// The common bound, deadline or cancellation stop.
     Stopped {
         /// FR-286's sole typed stop record.
@@ -367,7 +375,7 @@ pub enum ProtocolSettlementEntry {
         /// The diagnostic.
         diagnostic: UnsupportedDiagnostic,
     },
-    /// `incomplete`, with its `limit-reached` cause.
+    /// `incomplete`, with its cause.
     Incomplete {
         /// The cause.
         cause: ProtocolIncompleteCause,
@@ -422,8 +430,15 @@ impl ProtocolSettlementEntry {
                     return Err(ProtocolRecordError::NotProtocolSettlement);
                 };
                 Self::Incomplete {
-                    cause: ProtocolIncompleteCause::Stopped {
-                        stop: (**stop).clone(),
+                    cause: match ModelCheckLimit::reached(stop) {
+                        Some((limit, value)) => ProtocolIncompleteCause::LimitReached {
+                            limit: limit.as_str().to_owned(),
+                            value,
+                            setting: limit.setting().to_owned(),
+                        },
+                        None => ProtocolIncompleteCause::Stopped {
+                            stop: (**stop).clone(),
+                        },
                     },
                 }
             }

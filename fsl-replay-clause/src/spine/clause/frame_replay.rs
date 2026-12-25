@@ -12,6 +12,7 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
+use super::CarriedStop;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
@@ -41,7 +42,7 @@ use fsl_replay_base::witness::{
 use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_engine::compile_entry::recompile;
+use fsl_replay_certificate_check::execute::recompile::recompile_under_published_limits;
 use fsl_replay_engine::execute::{check_envelope_target, wrong_target};
 use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
 
@@ -174,7 +175,12 @@ pub(crate) fn replay_frame(
         request.value_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, packages, &limits, ctx.route())?;
+    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
+        &request,
+        packages,
+        &limits,
+        ctx.route(),
+    )?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

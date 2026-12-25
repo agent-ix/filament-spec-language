@@ -20,6 +20,7 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_engine_probabilistic::exact_probabilistic::{ItemExec, Q};
 use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::value_json;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::ScheduledIdentity;
 use fsl_eval::simulation::ExplorationLimits;
@@ -7073,14 +7074,125 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     ));
 }
 
-/// FNV-1a over the complete `Debug` text of a build, with its length: any
-/// change to a state, key, edge, label, probability, reward, initial list,
-/// decided list or omitted-edge completion changes it. The expected values
-/// were taken from the build before untimed EN-5 stored its nodes and edges
-/// in `model_check`'s retained graph, so these tests hold the product
-/// byte-for-byte (FR-196, QSL-4179).
+/// One value in its FR-181 typed canonical JSON. `Debug` of a kernel value
+/// names only its kind.
+fn value_line(out: &mut String, value: &Value) {
+    let json = value_json(value).expect("every product fixture value has a canonical form");
+    out.push_str(&json.to_string());
+    out.push(';');
+}
+
+/// A scheduled identity with its non-random arguments.
+fn identity_line(out: &mut String, identity: &ScheduledIdentity) {
+    out.push_str(&identity.operation);
+    out.push_str(&format!("{:?}(", identity.receiver));
+    for argument in &identity.arguments {
+        value_line(out, argument);
+    }
+    out.push(')');
+}
+
+/// The arguments of the identities a choice names.
+fn choice_lines(out: &mut String, choice: &ProductAction) {
+    match choice {
+        ProductAction::Identity(identity) | ProductAction::WorkloadResolve { identity, .. } => {
+            identity_line(out, identity);
+        }
+        ProductAction::PostState(key) => key_lines(out, key),
+        ProductAction::FreeDelays(rows) => {
+            for row in rows.iter() {
+                for (identity, _) in &row.given {
+                    identity_line(out, identity);
+                }
+                for (identity, _) in &row.free {
+                    identity_line(out, identity);
+                }
+            }
+        }
+        ProductAction::Reset
+        | ProductAction::TerminalStutter
+        | ProductAction::UnitDelay
+        | ProductAction::EnterIdleDelay
+        | ProductAction::EnterIdleTail
+        | ProductAction::IdleDelay
+        | ProductAction::IdleObserve => {}
+    }
+}
+
+/// The values a key's pending draw holds.
+fn key_lines(out: &mut String, key: &ProbKey) {
+    if let Some(pending) = &key.pending {
+        identity_line(out, &pending.identity);
+        for value in pending.random.iter() {
+            value_line(out, value);
+        }
+    }
+}
+
+/// Every action argument, drawn value and reward of a product, in product
+/// order.
+fn product_lines(out: &mut String, product: &ProbProduct) {
+    for key in &product.states {
+        key_lines(out, key);
+    }
+    for edge in &product.edges {
+        choice_lines(out, &edge.choice);
+        if let Some(action) = &edge.action {
+            identity_line(out, action);
+        }
+        out.push('[');
+        for value in edge.draw.iter().flat_map(|draw| draw.iter()) {
+            value_line(out, value);
+        }
+        out.push(']');
+        for (name, value) in edge.rewards.iter() {
+            out.push_str(&format!("{name:?}="));
+            value_line(out, value);
+        }
+        out.push('\n');
+    }
+}
+
+/// The values of a build that its `Debug` text leaves out.
+fn value_lines(build: &ProbBuild) -> String {
+    let mut out = String::new();
+    match build {
+        ProbBuild::Built(product) | ProbBuild::ActivationFrontier { product, .. } => {
+            product_lines(&mut out, product);
+        }
+        ProbBuild::Partial {
+            product,
+            lower_product,
+        } => {
+            product_lines(&mut out, product);
+            product_lines(&mut out, lower_product);
+        }
+        ProbBuild::Undefined(path) => {
+            for step in &path.steps {
+                if let Some(choice) = &step.choice {
+                    choice_lines(&mut out, choice);
+                }
+                if let Some(action) = &step.action {
+                    identity_line(&mut out, action);
+                }
+                out.push('[');
+                for value in step.draw.iter().flat_map(|draw| draw.iter()) {
+                    value_line(&mut out, value);
+                }
+                out.push_str("]\n");
+            }
+            key_lines(&mut out, &path.key);
+        }
+    }
+    out
+}
+
+/// FNV-1a over a build's `Debug` text followed by its values, with the total
+/// length: any change to a state, key, edge, label, probability, action
+/// argument, draw, reward, initial list, decided list or omitted-edge
+/// completion changes it. These tests hold the product byte-for-byte (FR-196).
 fn digest(build: &ProbBuild) -> (u64, usize) {
-    let text = format!("{build:?}");
+    let text = format!("{build:?}{}", value_lines(build));
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });

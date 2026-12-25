@@ -14,7 +14,23 @@ use ix_trace_rs::implements;
 #[implements("FR-286-AC-5")]
 #[must_use]
 pub const fn is_interruption(record: &StopRecord) -> bool {
-    matches!(record.cause.class(), StopClass::Interrupted)
+    interruption(record).is_some()
+}
+
+/// The cancel cause of a stop that interrupted the run, or `None` for a
+/// bound.
+#[implements("FR-286-AC-5")]
+#[must_use]
+pub const fn interruption(record: &StopRecord) -> Option<filament_exact::CancelCause> {
+    match record.cause {
+        StopCause::Deadline => Some(filament_exact::CancelCause::Deadline),
+        StopCause::Cancelled => Some(filament_exact::CancelCause::Requested),
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => None,
+    }
 }
 
 /// The `stage_limit_exceeded` catalog pair of the limit `record` reached: the

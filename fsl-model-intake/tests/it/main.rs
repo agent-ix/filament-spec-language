@@ -16,7 +16,7 @@ fn neutral_package_input(
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("model-unit source parses");
-    let compiled = fsl_model_intake::compile_model_unit_with_causes(
+    let compiled = bounded::compile_model_unit_with_causes(
         &parsed,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
@@ -36,7 +36,16 @@ fn neutral_package_input(
 #[path = "../../../fsl-semantics/tests/support/reward_evaluator.rs"]
 mod reward_evaluator;
 
+#[path = "../../../fsl-semantics/tests/support/kernel.rs"]
+#[allow(dead_code, reason = "this binary uses part of the shared support")]
+mod kernel;
+
+#[path = "../../../fsl-semantics/tests/support/model_operations_fixtures.rs"]
+#[allow(dead_code, reason = "this binary uses part of the shared support")]
+mod model_operations;
+
 mod abstraction_rust_syntax;
+mod bounded;
 mod intake_boundary;
 mod model_unit_clock_reference;
 mod model_unit_identity;
@@ -45,7 +54,3 @@ mod model_unit_input;
 mod semantic_ir_schema;
 mod source_locus;
 mod synthesis_plan_value;
-
-#[allow(dead_code, reason = "shared pure semantics fixture builders")]
-#[path = "../../../fsl-semantics/tests/it/model_operations.rs"]
-mod model_operations;

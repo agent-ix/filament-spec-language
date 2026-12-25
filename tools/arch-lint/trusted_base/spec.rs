@@ -170,6 +170,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "#### Shared task-transition data (B-15)",
             "B-15 shared task-transition data type items",
         ),
+        (
+            "B-17",
+            "#### Route context types (B-17)",
+            "B-17 route context type items",
+        ),
     ] {
         let types = policy
             .base
@@ -210,6 +215,11 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
             "B-16",
             "#### Temporal profile vocabulary (B-16)",
             "B-16 temporal profile vocabulary",
+        ),
+        (
+            "B-17",
+            "#### Route context and stop operations (B-17)",
+            "B-17 route context and stop operations",
         ),
     ] {
         let items = policy

@@ -1570,17 +1570,18 @@ impl SourceCheckedGraph {
                         Ok(RustField::new(&identity.text))
                     })
                     .transpose()?;
-                let object_node =
-                    self.checked
-                        .object_nodes()
-                        .get(&key)
-                        .cloned()
-                        .ok_or_else(|| {
-                            Box::new(AbstractionRefusal::MissingDeclaration {
-                                key: abstraction_key.clone(),
-                                package: key.package.clone(),
-                            })
-                        })?;
+                // A name of another kind has no object node and no member to
+                // view; the check refuses its kind (FSpec FR-450 rule 2).
+                let Some(object_node) = self.checked.object_nodes().get(&key).cloned() else {
+                    return Ok(AuthoredBinding::Object {
+                        key,
+                        value: ObjectBinding {
+                            rust_type: RustPath::new(&form.rust_type.text),
+                            identity,
+                            fields,
+                        },
+                    });
+                };
                 let member_types = self
                     .source_value_members(&object_node)
                     .or_else(|| {

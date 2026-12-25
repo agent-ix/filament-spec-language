@@ -630,17 +630,63 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
     Some(format!("ix://{}/{}", key.package(), path.join("/")))
 }
 
-impl ClauseDisposition {
+/// The carried stop of a [`ClauseDisposition`], recorded through the route
+/// context that ran it. A trait outside the facade, so no `fsl_replay` public
+/// item names the evaluator context (FR-100-AC-8).
+pub trait CarriedStop {
     /// Consume a carried stop and record it through the route context.
     /// Other dispositions are released normally and return `None`.
+    fn into_stop(
+        self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>>;
+
+    /// Move a carried stop out as its portable record: a cancellation, or a
+    /// value, storage or deadline stop, the run carried as its refusal.
+    /// `None` for any other disposition, which is left in place.
+    fn take_stop(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>>;
+}
+
+impl CarriedStop for ClauseDisposition {
     #[implements("FR-356-AC-14")]
-    pub fn into_stop(
+    fn into_stop(
         mut self,
         ctx: &EvalContext<'_>,
     ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
         self.take_stop(ctx)
     }
 
+    fn take_stop(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
+        let Self::ArgumentRefusal(refusal) = self else {
+            return None;
+        };
+        if !matches!(
+            refusal.as_ref(),
+            RunRefusal::Cancelled(_) | RunRefusal::Stopped(_)
+        ) {
+            return None;
+        }
+        let taken = core::mem::replace(
+            refusal.as_mut(),
+            RunRefusal::Fault(InternalFault::new("clause", "taken-disposition")),
+        );
+        Some(match taken {
+            RunRefusal::Stopped(record) => Ok(record),
+            RunRefusal::Cancelled(cause) => ctx
+                .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+                .map_err(|not_a_stop| Box::new(RunRefusal::KernelStop(not_a_stop.0))),
+            refusal => Err(Box::new(refusal)),
+        })
+    }
+}
+
+impl ClauseDisposition {
     /// Return the original allocation of a direct admission refusal, or
     /// return the unchanged disposition when it is a different result.
     #[implements("FR-356-AC-14")]
@@ -713,35 +759,6 @@ impl ClauseDisposition {
             }
             _ => None,
         }
-    }
-
-    /// Move a carried stop out as its portable record: a cancellation, or a
-    /// value, storage or deadline stop, the run carried as its refusal.
-    /// `None` for any other disposition, which is left in place.
-    pub fn take_stop(
-        &mut self,
-        ctx: &EvalContext<'_>,
-    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
-        let Self::ArgumentRefusal(refusal) = self else {
-            return None;
-        };
-        if !matches!(
-            refusal.as_ref(),
-            RunRefusal::Cancelled(_) | RunRefusal::Stopped(_)
-        ) {
-            return None;
-        }
-        let taken = core::mem::replace(
-            refusal.as_mut(),
-            RunRefusal::Fault(InternalFault::new("clause", "taken-disposition")),
-        );
-        Some(match taken {
-            RunRefusal::Stopped(record) => Ok(record),
-            RunRefusal::Cancelled(cause) => ctx
-                .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
-                .map_err(|not_a_stop| Box::new(RunRefusal::KernelStop(not_a_stop.0))),
-            refusal => Err(Box::new(refusal)),
-        })
     }
 
     /// Move an evaluation fault out before discarding this disposition.
@@ -1625,6 +1642,12 @@ fn run_clause_reading(
     Ok(report)
 }
 
+/// The bounds a compile runs under: the published value limits and the caller's
+/// cancel.
+fn published_bounds(cancel: &Cancel) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel)
+}
+
 /// Ordinary unit and library locations retain their compiled source documents.
 fn compiled_sources(checked: &front_end::CheckedUnit) -> Vec<Source> {
     let mut sources = Vec::with_capacity(1 + checked.libraries().len());
@@ -1694,12 +1717,19 @@ fn run_compiling(
         }
     }
 
-    // The route root: the request's value limits and the caller's cancel
-    // bound every stage, and one evaluation context carries them.
+    // Two route roots under the caller's cancel: the compile runs under the
+    // published value limits, and the request's value limits bound admission
+    // and evaluation (FR-098-AC-9). Both draw on one storage allowance.
     let cancel = cancel_override.unwrap_or(&request.cancel);
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let compile_bounds = published_bounds(cancel);
+    let compile_ctx = fsl_replay_spine::route::route_ctx_with_owner(
+        &compile_bounds,
+        ctx.builder().clone(),
+        cancel,
+    );
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(
@@ -1720,8 +1750,8 @@ fn run_compiling(
             &parsed,
             &request.packages,
             request.limits.model,
-            &bounds,
-            ctx.builder(),
+            &compile_bounds,
+            compile_ctx.builder(),
         )?
         .into_value();
         let by_name = temporal_selections.is_empty();
@@ -1740,8 +1770,8 @@ fn run_compiling(
                     &models,
                     &request.dependencies,
                     request.limits,
-                    &bounds,
-                    ctx.builder(),
+                    &compile_bounds,
+                    compile_ctx.builder(),
                 )
             },
             function_modes,
@@ -1829,23 +1859,17 @@ fn run_compiling(
             &emitted,
             request.limits.imports,
             request.limits.package.emit(),
+            ctx.bounds().cancel(),
         ) {
             Ok(evidence) => evidence,
-            Err(_) => {
-                return Ok(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "checked-package-admission-evidence-is-retained",
-                    ),
-                )));
-            }
+            Err(refusal) => return Ok(report(checked_admission::evidence_failure(*refusal))),
         };
         match checked_admission::read(
             emitted.package().bytes(),
             &evidence,
             request.limits.imports,
             emitted.emission().artifact_identity(),
-            &ctx,
+            &compile_ctx,
         ) {
             Ok(package) => Some(package),
             Err(disposition) => return Ok(report(*disposition)),
@@ -2313,8 +2337,9 @@ fn compile_clause_program(
     needs_temporal: bool,
     cancel: &Cancel,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
-    // The shared compile's route root: the first request's value limits.
-    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
+    // The shared compile's route root: the published value limits. Each
+    // item's own limits bound its admission and evaluation.
+    let bounds = published_bounds(cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     compile_program_parts(
         ProgramSource {
@@ -2514,7 +2539,7 @@ fn run_compiled_value_invariants(
     // cause, and the item never evaluates over the checked graph instead.
     let identity = fsl_semantics::library::LibraryName::new(package.checked().package_name())
         .map_err(|_| ValueInvariantsBatchFailure::PackageName)?;
-    let read = fsl_package::read_evaluation_emission(
+    let read = fsl_package::read_evaluation_emission_under(
         package,
         compiled.program.emitted.shared_emission(),
         identity,
@@ -2522,35 +2547,40 @@ fn run_compiled_value_invariants(
         compiled.read,
         compiled.emit,
         fsl_package::SourceWitnessSupplier::new(compiled.program.emitted.shared_emission()),
+        &request.cancel,
     )
     .map_err(|refusal| ValueInvariantsBatchFailure::Read(Box::new(refusal)))?;
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &request.cancel);
-    let (_, storage) = compiled.read.execution_resources(&request.cancel);
-    let supply = fsl_package::source_supply(&read, &bounds, &storage)
+    let join = compiled.read.native_join_owner();
+    let supply = fsl_package::source_supply(&read, &bounds, &join)
         .map_err(ValueInvariantsBatchFailure::Supply)?;
     let bare = supply
-        .bare(&read, &bounds, &storage)
+        .bare(&read, &bounds, &join)
         .map_err(ValueInvariantsBatchFailure::Join)?;
+    let model =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     run_bare_value_invariants(
         &bare,
         &compiled.packages,
         compiled.model_limits,
         request,
         &bounds,
-        &storage,
+        model.builder(),
+        &join,
         &mut output_owner,
     )
 }
 
 /// FR-652, FR-940: run a value-invariant selection over a package's admitted
-/// facts. The caller's bounds and storage owner govern package model
-/// reconstruction. The request governs invariant evaluation.
+/// facts. The caller's `bounds` and `storage` govern package model
+/// reconstruction, `join` the read of the package's invariant table
+/// (FR-255-AC-66), and the request the invariant evaluation.
 ///
 /// # Errors
 ///
 /// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
 /// route does not read; otherwise as [`run_value_invariants`].
-#[implements("FR-940-AC-68", "FR-940-AC-67")]
+#[implements("FR-940-AC-68", "FR-940-AC-67", "FR-255-AC-66")]
 #[allow(
     clippy::too_many_arguments,
     reason = "The package and original execution owners are separate inputs."
@@ -2562,6 +2592,7 @@ pub fn run_bare_value_invariants(
     request: ValueInvariantsBatchRequest,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
+    join: &filament_exact::StorageBudget,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantsBatchOutcome, ValueInvariantsBatchFailure> {
     let model = fsl_eval::simulation::model::PackageModelInput::of_state_objects_bounded(
@@ -2586,6 +2617,7 @@ pub fn run_bare_value_invariants(
                 model.refinement_world(),
                 observations,
                 ctx,
+                join,
                 output_owner,
             )
             .map_err(|failure| match failure {
@@ -2813,14 +2845,12 @@ fn compile_program_parts(
             &emitted,
             limits.imports,
             limits.package.emit(),
+            ctx.bounds().cancel(),
         ) {
             Ok(evidence) => evidence,
-            Err(_) => {
-                return Err(Box::new(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "checked-package-admission-evidence-is-retained",
-                    ),
+            Err(refusal) => {
+                return Err(Box::new(report(checked_admission::evidence_failure(
+                    *refusal,
                 ))));
             }
         };

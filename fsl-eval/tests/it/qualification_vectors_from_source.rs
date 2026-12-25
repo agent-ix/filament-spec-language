@@ -2060,9 +2060,7 @@ fn division_domain_rows(vector: &QualificationVector) -> Option<Vec<SourceCase>>
         "DIV-15" => {
             assert!(vector.expected.starts_with("`10 div 3` returns `3`"));
             assert!(vector.expected.contains("`10 rem 7` returns `3`"));
-            assert!(vector
-                .expected
-                .contains("no `integer-division.result-retain` charge"));
+            assert!(vector.expected.contains("with no remainder exposed"));
             let domain = "Int[1, 10]";
             let refused = kernel(function(
                 domain,

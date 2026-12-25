@@ -311,8 +311,8 @@ fn compiled_package_without_source(amount: i64) -> tempfile::TempDir {
     directory
 }
 
-/// A pre-cancelled request stops before another package selection can replace
-/// its original cause.
+/// A pre-cancelled run stops at its first input, before it admits the package,
+/// with the typed cancelled failure and the handle's own cause.
 #[trace("FR-940-AC-65", "FR-940-AC-68", "FR-940-AC-67")]
 #[test]
 fn a_pre_cancelled_request_stops_the_package_request_as_cancelled() {
@@ -333,15 +333,18 @@ fn a_pre_cancelled_request_stops_the_package_request_as_cancelled() {
         let before = fsl_command::command::package_admissions();
         let refusal = run_package_items(path, tripping, request)
             .expect_err("a pre-cancelled handle stops the request");
-        assert_eq!(fsl_command::command::package_admissions() - before, 1);
+        assert_eq!(fsl_command::command::package_admissions() - before, 0);
         assert_eq!(
-            tripping.tripped(),
+            tripping.cause(),
             Some(filament_exact::CancelCause::Requested)
         );
-        assert!(
-            matches!(&refusal.cause, fsl_command::command::RunCause::SpineRun(stop)
-            if matches!(**stop, fsl_replay::spine::RunRefusal::Cancelled(filament_exact::CancelCause::Requested)))
-        );
+        assert!(matches!(
+            &refusal.cause,
+            fsl_command::command::RunCause::InputCancelled {
+                cause: filament_exact::CancelCause::Requested,
+                ..
+            }
+        ));
         assert_eq!(refusal.category().exit_code(), 22);
         let outcome = refusal.outcome_document();
         assert_eq!(outcome.last_stage(), None);
@@ -355,7 +358,7 @@ fn a_pre_cancelled_request_stops_the_package_request_as_cancelled() {
         assert_eq!(document["diagnostics"][0]["cause"], "requested");
         let error = refusal.value().unwrap();
         assert_eq!(error["format"], "native-run-result/2");
-        assert_eq!(error["stage"], "request");
+        assert_eq!(error["stage"], "intake");
         assert_eq!(error["code"], "cancelled");
         assert_eq!(error["cause"], "requested");
         assert!(error.get("items").is_none() && error.get("result").is_none());

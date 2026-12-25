@@ -38,7 +38,7 @@ impl PackageAuthentication {
 /// Why no [`PackageAuthentication`] was built.
 #[derive(Debug)]
 pub enum AuthenticationFailure {
-    /// The caller's handle stopped the emitter.
+    /// The caller's handle stopped the emitter or a dependency's read.
     Cancelled(CancelCause),
     /// Emission refused for want of the `TemporalClockSelection` of a
     /// clock-bearing temporal declaration.
@@ -166,9 +166,10 @@ pub fn authenticate_emission(
         limits.imports,
         limits.package.emit(),
         &mut evidence,
+        cancel,
     )
     .map_err(closure_failure)?;
-    let (bounds, storage) = limits.imports.execution_resources(cancel);
+    let (bounds, storage) = limits.imports.read_resources(cancel);
     let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
         &evidence,
@@ -178,6 +179,20 @@ pub fn authenticate_emission(
     )
     .map_err(read_back_failure)?;
     Ok(PackageAuthentication { emission, admitted })
+}
+
+/// What stopped a strict read under its own `i2.read_storage_bytes` owner: never
+/// a defect of the documents.
+fn closure_stop(stop: Stop) -> AuthenticationFailure {
+    if let Some(limit) =
+        LimitExceeded::of_storage_stop(fsl_foundation::Setting::I2ReadStorageBytes, &stop)
+    {
+        return AuthenticationFailure::Limit(limit);
+    }
+    match stop {
+        Stop::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),
+        stop => AuthenticationFailure::Stopped(stop),
+    }
 }
 
 /// The failure a refused emission is when the caller's ceiling or handle
@@ -209,7 +224,7 @@ fn closure_failure(refusal: ImportViewRefusal) -> AuthenticationFailure {
             StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
                 AuthenticationFailure::Limit(limit)
             }
-            StageFailure::Stopped(stop) => AuthenticationFailure::Stopped(stop),
+            StageFailure::Stopped(stop) => closure_stop(stop),
             StageFailure::Cancelled(cause) => AuthenticationFailure::Cancelled(cause),
             StageFailure::Fault(fault) => AuthenticationFailure::Fault(fault),
             StageFailure::Refused(_) | StageFailure::RefusedWithPayload(..) => documents(),
@@ -230,9 +245,7 @@ fn read_back_failure(refusal: PackageAdmissionRefusal) -> AuthenticationFailure 
         return AuthenticationFailure::Limit(*limit);
     }
     match refusal.reader_failure.as_deref() {
-        Some(PackageAdmissionReaderFailure::Stopped(stop)) => {
-            AuthenticationFailure::Stopped(stop.clone())
-        }
+        Some(PackageAdmissionReaderFailure::Stopped(stop)) => closure_stop(stop.clone()),
         _ => AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::StrictRead),
     }
 }

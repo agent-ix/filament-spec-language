@@ -1428,7 +1428,8 @@ mod tests {
                     &source,
                     &mut budget
                 ),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
             ));
             assert_eq!(*budget.storage, spent);
         }

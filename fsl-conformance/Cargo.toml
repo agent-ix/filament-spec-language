@@ -41,7 +41,7 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" 
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-conformance = { path = ".", features = ["test-support"] }
 fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
-filament-verification-contracts = { git = "https://github.com/agent-ix/filament-verification-contracts", rev = "c869730ecc89fcc46516b235e24153883a1f10a9" }
+filament-verification-contracts = { git = "https://github.com/agent-ix/filament-verification-contracts", rev = "9c0833fb634d0ba74550cde581837ce07df80cfc" }
 fsl-command = { path = "../fsl-command" }
 tempfile = "3.27.0"
 fsl-cst = { path = "../fsl-cst" }

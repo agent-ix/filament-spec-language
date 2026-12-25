@@ -193,19 +193,14 @@ fn run_item<'a>(
                     HybridSubject::Source {
                         package, spelling, ..
                     } => {
-                        let Some(bytes) = emitted_bytes(package, *spelling) else {
-                            return Ok(broken());
-                        };
-                        let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
-                            return Ok(broken());
-                        };
-                        let Ok(graph) =
-                            WireGraph::of_package_value(&document, exec.bounds(), exec.builder())
-                        else {
-                            return Ok(broken());
-                        };
-                        emitted = bytes;
-                        source_wire = graph;
+                        (emitted, source_wire) =
+                            match emitted_graph(package, *spelling, &exec, cancel) {
+                                Ok(read) => read,
+                                Err(Some(cause)) => {
+                                    return Ok(EngineReport::Refused(Refusal::Incomplete(cause)));
+                                }
+                                Err(None) => return Ok(broken()),
+                            };
                         (&emitted[..], &source_wire)
                     }
                     HybridSubject::Package { bytes, wire, .. } => (*bytes, *wire),
@@ -588,21 +583,45 @@ fn package_locus(
     }
 }
 
+/// The package emitted for this request and its wire graph. A stop while either
+/// is made is the item's incomplete cause; `None` is an FSL fault.
+fn emitted_graph(
+    package: &CheckedPackage,
+    spelling: Spelling<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
+    cancel: &filament_exact::Cancel,
+) -> Result<(Vec<u8>, WireGraph), Option<fsl_replay::IncompleteCause>> {
+    let bytes = emitted_bytes(package, spelling, cancel).map_err(|refusal| match refusal {
+        crate::provider::NotAdmitted::Stopped(stop) => Some(stop.into_incomplete()),
+        _ => None,
+    })?;
+    let graph = WireGraph::read_package_bytes_bounded(&bytes, exec.bounds(), exec.builder())
+        .map_err(|refusal| match refusal {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                Some(crate::provider::incomplete_stop(stop))
+            }
+            _ => None,
+        })?;
+    Ok((bytes, graph))
+}
+
 /// The v2 bytes of the package emitted for this request, whose node ids spell
 /// a `Locus`.
-fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec<u8>> {
+fn emitted_bytes(
+    package: &CheckedPackage,
+    spelling: Spelling<'_>,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, crate::provider::NotAdmitted> {
     match spelling.shared {
-        Some(shared) => Some(shared.emitted.bytes().to_vec()),
-        None => {
-            let bytes = crate::provider::admitted_bytes(
-                package,
-                spelling.packages,
-                spelling.emit,
-                spelling.read,
-            )
-            .ok()?;
-            Some(bytes.bytes().to_vec())
-        }
+        Some(shared) => Ok(shared.emitted.bytes().to_vec()),
+        None => crate::provider::admitted_bytes(
+            package,
+            spelling.packages,
+            spelling.emit,
+            spelling.read,
+            cancel,
+        )
+        .map(|emitted| emitted.bytes().to_vec()),
     }
 }
 

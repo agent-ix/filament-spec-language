@@ -610,7 +610,7 @@ fn emitted_100000_member_cycle() -> (Emission, String) {
 
     let emission = emit_checked_with_limits(
         &CheckedPackage::link(graph),
-        crate::EmitLimits::new(4_300_000_000),
+        large_ceiling().with_output_bytes(4_300_000_000),
     )
     .expect("package emits within its measured output limit");
     assert!(emission.omitted().is_empty());
@@ -648,7 +648,9 @@ fn a_100000_member_function_protocol_cycle_reads_back_at_i2() {
         .with_nodes(500_000)
         .with_edges(1_000_000)
         .with_occurrences(500_000)
-        .with_work(50_000_000_000);
+        .with_work(50_000_000_000)
+        .with_storage(LARGE_STORAGE)
+        .with_read_storage_bytes(LARGE_STORAGE);
     let read = read_v2(
         emission.package().bytes(),
         library(),
@@ -719,7 +721,10 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
     let default_read = read_v2(
         emission.package().bytes(),
         library(),
-        V2ReadLimits::fixture().with_artifact_bytes(usize::MAX),
+        V2ReadLimits::fixture()
+            .with_artifact_bytes(usize::MAX)
+            .with_storage(LARGE_STORAGE)
+            .with_read_storage_bytes(LARGE_STORAGE),
         &evidence,
     );
     let Read::Limit(limit) = default_read else {
@@ -733,7 +738,9 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
     let raised = V2ReadLimits::fixture()
         .with_artifact_bytes(usize::MAX)
         .with_nodes(100_000)
-        .with_work(1 << 30);
+        .with_work(1 << 30)
+        .with_storage(LARGE_STORAGE)
+        .with_read_storage_bytes(LARGE_STORAGE);
     let raised_read = read_v2(emission.package().bytes(), library(), raised, &evidence);
     assert!(
         matches!(raised_read, Read::Verified { .. }),

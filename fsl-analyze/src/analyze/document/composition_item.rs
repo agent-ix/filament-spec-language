@@ -490,6 +490,7 @@ impl CompositionFront for Context<'_> {
             self.binding.packages,
             self.limits.subject.emit,
             self.limits.read,
+            self.exec.bounds().cancel(),
         ) {
             Ok(read) => crate::analyze::DocumentGraphs::of_bytes(
                 read.emission().package().bytes(),
@@ -499,7 +500,7 @@ impl CompositionFront for Context<'_> {
             )
             .map_err(|error| match error {
                 fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                    Unavailable::Stopped(stop)
+                    Unavailable::Stopped(stop.into())
                 }
                 fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
                     Unavailable::Emission(GraphUnavailable::Unreadable(error.to_string()))
@@ -508,7 +509,9 @@ impl CompositionFront for Context<'_> {
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }
-            Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(Unavailable::Stopped(stop)),
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
+                Err(Unavailable::Stopped(stop.into()))
+            }
             Err(crate::provider::NotAdmitted::Other(refusal)) => Err(Unavailable::Emission(
                 GraphUnavailable::of_not_admitted(refusal),
             )),
@@ -1082,8 +1085,9 @@ fn premise_item<F: CompositionFront>(
 pub(super) enum Unavailable {
     /// The strict reader refused the package the run emitted for it.
     Refused(fsl_package::PackageAdmissionRefusal),
-    /// The host refused memory the reader had already admitted.
-    Stopped(filament_exact::Stop),
+    /// A bound or the caller's cancel stopped the strict read or the read of
+    /// the graph.
+    Stopped(fsl_eval::simulation::ExpansionFailure),
     /// The package emitted no complete admitted bytes, or they hold no
     /// readable graph.
     Emission(GraphUnavailable),
@@ -1117,7 +1121,7 @@ fn unavailable(index: RequestIndex, name: &str, failure: &Unavailable) -> Box<Re
             CatalogCode::new(refusal.code.as_str(), refusal.catalog_cause()),
         ),
         Unavailable::Stopped(stop) => {
-            return Box::new(ResolvedItem::SelectionStopped(stop.clone().into(), None));
+            return Box::new(ResolvedItem::SelectionStopped(stop.clone(), None));
         }
         Unavailable::Emission(GraphUnavailable::EmitRefused(refusal)) => {
             TerminalRecord::disposition_declined(
@@ -1260,7 +1264,7 @@ fn restate<F: CompositionFront>(
         )
         .map_err(|error| match error {
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
-                unavailable(index, &facts.name, &Unavailable::Stopped(stop))
+                unavailable(index, &facts.name, &Unavailable::Stopped(stop.into()))
             }
             _ => match component_key_out_of_range_pointer(graph, key) {
                 // FSpec FR-272: `malformed_wire` carries no cause.

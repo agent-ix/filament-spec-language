@@ -9,9 +9,9 @@
 //! number that can exceed 2^53 is a decimal string, since the
 //! one encoder, `filament-canonical`'s, refuses a larger JSON number. The reader
 //! mints no declaration identity (ADR-013 O-04, O-05): a record or tuple
-//! declaration, a declared unit and an object type each resolve by lookup
-//! among the identities the checked package admitted, and a name the package
-//! does not hold refuses.
+//! declaration, a declared unit, each term of a compound unit and an object
+//! type each resolve by lookup among the identities the checked package
+//! admitted, and a name the package does not hold refuses.
 //!
 //! One encoder and one reader serve a value of any depth. A form that holds
 //! another value or type is written from an explicit heap stack through
@@ -38,6 +38,7 @@ use filament_exact::{
     Timestamp, UnitDomain, UnitId, Uuid, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
+use filament_semantic_value::quantity::QuantityUnit;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -303,15 +304,27 @@ impl<'a> ValueWireContext<'a> {
         Err(ValueWireError::Unresolved(member))
     }
 
-    /// A declared unit resolves among the package's units; a compound unit
-    /// is its digest.
+    /// A declared unit resolves among the package's units, and every term of
+    /// a compound unit among the package's canonical root units.
     fn unit(&self, unit: &UnitWire) -> Result<UnitId, ValueWireError> {
         let parsed = spelled(
             crate::identity_text::unit_from_text(&unit.identity, &self.limits),
             "unit",
         )?;
         match (unit.domain, parsed) {
-            (UnitDomainWire::Compound, UnitSpelling::Compound(id)) => Ok(id),
+            (UnitDomainWire::Compound, UnitSpelling::Compound(id)) => {
+                for (node, _) in id.compound_terms().into_iter().flatten() {
+                    self.limits.bounds.poll()?;
+                    let root = matches!(
+                        self.types.units().get(UnitId::Declared(node.clone())),
+                        Some(QuantityUnit::Declared(unit)) if unit.root() == *node
+                    );
+                    if !root {
+                        return Err(ValueWireError::Unresolved("unit"));
+                    }
+                }
+                Ok(id)
+            }
             (UnitDomainWire::Declared, UnitSpelling::Declared(key)) => {
                 for id in self.types.units().ids() {
                     self.limits.bounds.poll()?;

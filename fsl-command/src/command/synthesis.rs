@@ -1493,15 +1493,15 @@ pub(super) fn run_bytes(
     }
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
-    let (bounds, storage) = (request_context.bounds(), request_context.builder());
+    // One join allowance for the witness construction and the supply join.
+    let join = read_limits.native_join_owner();
+    let (bounds, storage) = (request_context.bounds(), &join);
     let identities =
         fsl_package::identity_rows(emission, &admitted, bounds, storage).map_err(|failure| {
             match failure {
-                fsl_package::IdentityFileRefusal::Stopped(stop) => {
-                    super::RunCause::NativeStop(stop)
-                }
+                fsl_package::IdentityFileRefusal::Stopped(stop) => super::native_join_stop(stop),
                 fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
-                    Ok(stop) => super::RunCause::NativeStop(stop),
+                    Ok(stop) => super::native_join_stop(stop),
                     Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
                 },
                 failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
@@ -1510,7 +1510,7 @@ pub(super) fn run_bytes(
     let equality =
         fsl_package::equality_witness(emission, &admitted, bounds, storage).map_err(|failure| {
             match failure.into_stop() {
-                Ok(stop) => super::RunCause::NativeStop(stop),
+                Ok(stop) => super::native_join_stop(stop),
                 Err(failure) => {
                     refused("/request/synthesis", format!("equality rows: {failure:?}"))
                 }
@@ -1527,7 +1527,7 @@ pub(super) fn run_bytes(
             storage,
         )
         .map_err(|failure| match failure.into_stop() {
-            Ok(stop) => super::RunCause::NativeStop(stop),
+            Ok(stop) => super::native_join_stop(stop),
             Err(failure) => refused(
                 "/request/synthesis",
                 format!("package admission: {failure:?}"),

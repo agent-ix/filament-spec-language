@@ -2003,6 +2003,7 @@ fn projection_reader_refuses_an_active_identity_in_a_finite_tree() {
         crate::V2ReadLimits::fixture(),
         BTreeMap::new(),
         SourceWitnessSupplier::new(&emission),
+        &filament_exact::Cancel::new(),
     );
     assert!(matches!(
         result,
