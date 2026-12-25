@@ -410,10 +410,10 @@ pub struct WitnessBinding {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum DecodeRefusal {
     /// No transcript entry names this parameter.
-    #[error("no witness entry for parameter {0:?}")]
+    #[error("no witness entry for parameter {0}")]
     Missing(NodeKey),
     /// More than one transcript entry names this parameter.
-    #[error("more than one witness entry for parameter {0:?}")]
+    #[error("more than one witness entry for parameter {0}")]
     Duplicate(NodeKey),
     /// A transcript entry names no binding's parameter.
     #[error("witness entry {0:?} names no bound parameter")]
@@ -424,7 +424,7 @@ pub enum DecodeRefusal {
     /// A transcript entry's text is not a value of its binding's type. It
     /// names the parameter and the fault, never the entry's content
     /// (FR-073).
-    #[error("witness entry for parameter {parameter:?} is not a {value_type:?} value: {fault:?}")]
+    #[error("witness entry for parameter {parameter} is not a {value_type:?} value: {fault:?}")]
     Malformed {
         /// The parameter the entry names.
         parameter: NodeKey,

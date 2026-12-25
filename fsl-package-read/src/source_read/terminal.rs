@@ -327,7 +327,7 @@ pub fn resolve_terminals(
         *ordinal += 1;
     }
     if let Some(orphan) = nodes.iter().find(|node| !claimed.contains(&node.node)) {
-        return Err(disagrees(&format!("{:?}", orphan.node)));
+        return Err(disagrees(&orphan.node.to_string()));
     }
     Ok(resolved)
 }

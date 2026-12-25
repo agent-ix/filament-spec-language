@@ -82,7 +82,7 @@ pub enum ModelTraceRefusal {
     NotDigitisable(crate::NotDigitisable),
     /// The counterexample names an authored clause, and the recompiled
     /// package holds no temporal clause node (FR-337).
-    #[error("stale_dependency/content-mismatch: the recompiled package holds no temporal clause node {clause_node:?}")]
+    #[error("stale_dependency/content-mismatch: the recompiled package holds no temporal clause node {clause_node}")]
     UnknownTemporalClause {
         /// The envelope's clause node.
         clause_node: NodeKey,
@@ -90,7 +90,7 @@ pub enum ModelTraceRefusal {
     /// The counterexample names an authored clause whose package form reads
     /// a fact the package route does not read yet (FR-940): the replay over
     /// the package bytes refuses it typed, naming the fact and its node.
-    #[error("unsupported_construct/not-yet-implemented: the package form of temporal clause {clause_node:?} does not read its {fact} at {node:?} yet")]
+    #[error("unsupported_construct/not-yet-implemented: the package form of temporal clause {clause_node} does not read its {fact} at {node:?} yet")]
     PendingClauseForm {
         /// The envelope's clause node.
         clause_node: NodeKey,
@@ -206,7 +206,7 @@ pub enum ModelTraceRefusal {
     /// has: a deadlock-freedom or race-freedom payload under any identity
     /// but its derived item's, or an authored clause's payload under a
     /// derived item's.
-    #[error("stale_dependency/content-mismatch: the envelope names clause {clause_node} at {occurrence_key:?}; the payload's item is {expected_node} at {expected_key:?}")]
+    #[error("stale_dependency/content-mismatch: the envelope names clause {clause_node} at {occurrence_key_text}; the payload's item is {expected_node} at {expected_key_text}", occurrence_key_text = fsl_foundation::identity_text::occurrence_for_message(.occurrence_key), expected_key_text = fsl_foundation::identity_text::occurrence_for_message(.expected_key))]
     ItemIdentity {
         /// The envelope's clause node.
         clause_node: NodeKey,

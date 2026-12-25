@@ -1208,7 +1208,7 @@ pub enum ModelBasedTestError {
     #[error(transparent)]
     RequestRefused(Box<ModelBasedTestRefusal>),
     /// Original package temporal preparation failed before the trace oracle.
-    #[error("package temporal clause {node:?}: {failure}")]
+    #[error("package temporal clause {node}: {failure}")]
     PackageClause {
         /// The selected clause's original identity.
         node: NodeKey,
@@ -1216,7 +1216,7 @@ pub enum ModelBasedTestError {
         failure: Box<super::PendingClauseForm>,
     },
     /// The selected temporal atom's original consuming-use projection refused.
-    #[error("package temporal projection {node:?}: {failure}")]
+    #[error("package temporal projection {node}: {failure}")]
     PackageProjection {
         /// The selected clause's original identity.
         node: NodeKey,
@@ -1224,7 +1224,7 @@ pub enum ModelBasedTestError {
         failure: Box<fsl_package_read::BareUseProjectionRefusal>,
     },
     /// Original selected value-world preparation stopped.
-    #[error("package value clause {node:?}: {failure}")]
+    #[error("package value clause {node}: {failure}")]
     PackageValueInput {
         /// The selected function's original identity.
         node: NodeKey,
@@ -1293,7 +1293,7 @@ pub enum ModelBasedTestError {
     #[error("max_value_bits does not bound a generation root")]
     UnknownValueBits,
     /// The native generator cannot enumerate this class S root.
-    #[error("size-bounded generation is unavailable for {node:?} at {path:?}")]
+    #[error("size-bounded generation is unavailable for {node} at {path:?}")]
     UnsupportedValueBound {
         /// Declaring node of the unavailable generation root.
         node: NodeKey,

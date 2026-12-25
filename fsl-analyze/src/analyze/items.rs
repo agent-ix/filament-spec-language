@@ -1636,8 +1636,7 @@ pub enum DerivedItemMismatch {
     /// node of its obligation identity (FSpec FR-368, ADR-013 O-09): the
     /// run answers another subject's item.
     #[error(
-        "stale_dependency/content-mismatch: no model_root of the run's package anchors request item {index:?} at {occurrence:?}"
-    )]
+        "stale_dependency/content-mismatch: no model_root of the run's package anchors request item {index:?} at {occurrence_text}", occurrence_text = fsl_foundation::identity_text::occurrence_for_message(.occurrence))]
     OtherAnchor {
         /// The request item's index.
         index: RequestIndex,

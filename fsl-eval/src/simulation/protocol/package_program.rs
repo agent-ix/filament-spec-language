@@ -408,7 +408,7 @@ pub enum PackageProgramRefusal {
     #[error("the package has no evaluator identity for node {0:?}")]
     MissingIdentity(filament_contract_model::CheckedNodeId),
     /// A binder's exact type could not be read from the admitted package.
-    #[error("package parameter type projection failed at {node:?}: {failure:?}")]
+    #[error("package parameter type projection failed at {node}: {failure:?}")]
     ParameterType {
         /// The package whose admitted binder is being read.
         package: String,
@@ -418,7 +418,7 @@ pub enum PackageProgramRefusal {
         failure: Box<fsl_package_read::BareSelectionFailure>,
     },
     /// The evaluator cannot expose the admitted binders of a selected slot.
-    #[error("the package has no admitted binder inventory for slot {node:?}.{member}")]
+    #[error("the package has no admitted binder inventory for slot {node}.{member}")]
     MissingSlotBinders {
         /// The admitted identity of the node that owns the slot.
         node: NodeKey,

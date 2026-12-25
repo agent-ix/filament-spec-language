@@ -381,7 +381,7 @@ pub enum AdmittedLookupRefusal {
     /// The declaration id names a declaration of the looked-up kind that a
     /// dependency of this package admitted, not this package. Its keys are
     /// that package's.
-    #[error("foreign_declaration: declaration {declaration:?} is admitted by dependency package {package}")]
+    #[error("foreign_declaration: declaration {declaration} is admitted by dependency package {package}")]
     Foreign {
         /// The declaration id looked up.
         declaration: NodeKey,
@@ -396,7 +396,7 @@ pub enum AdmittedLookupRefusal {
     /// [`AdmittedContext::dimension_declaration`] refuse so; the enum
     /// lookups never do, so an id that is a unit is `Unknown` to
     /// [`AdmittedContext::enum_declaration`].
-    #[error("wrong_kind: node {declaration:?} is admitted by this package but is not a declaration of the looked-up kind")]
+    #[error("wrong_kind: node {declaration} is admitted by this package but is not a declaration of the looked-up kind")]
     WrongKind {
         /// The declaration id looked up.
         declaration: NodeKey,

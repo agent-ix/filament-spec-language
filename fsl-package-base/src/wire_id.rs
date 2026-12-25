@@ -130,14 +130,14 @@ pub enum WireIdError {
     },
     /// An operand of the key is not a node of the document's graph, so the
     /// key has no wire form there.
-    #[error("operand {operand:?} of the key is not a node of the graph")]
+    #[error("operand {operand} of the key is not a node of the graph")]
     OperandNotInGraph {
         /// The operand key.
         operand: NodeKey,
     },
     /// The path holds an operand where a declared, string-only path is
     /// required (a `dependency_reference` `node`).
-    #[error("the path of {key:?} holds an operand where only strings are admitted")]
+    #[error("the path of {key} holds an operand where only strings are admitted")]
     NotDeclared {
         /// The key whose path holds an operand.
         key: NodeKey,

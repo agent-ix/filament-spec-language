@@ -55,7 +55,7 @@ impl HyperRoot {
 /// occurrence of a `claim`/`hyperproperty` node of the package (FR-488
 /// "Outputs").
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("hyper root {root:?} names no hyper clause of the package")]
+#[error("hyper root {root_text} names no hyper clause of the package", root_text = fsl_foundation::identity_text::occurrence_for_message(.root))]
 pub struct HyperRootUnresolved {
     /// The looked-up triple.
     pub root: OccurrenceKey,

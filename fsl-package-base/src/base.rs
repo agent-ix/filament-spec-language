@@ -489,7 +489,7 @@ pub enum EmitRefusal {
     /// An equality producer identity row has no unique emitted application
     /// occurrence to which it can be attached.
     #[error(
-        "equality producer identity for application {application:?} has no unique emitted occurrence"
+        "equality producer identity for application {application} has no unique emitted occurrence"
     )]
     MissingEqualityIdentityContext {
         /// The exact checked application key retained by FSL lowering.
@@ -574,7 +574,7 @@ pub enum EmitRefusal {
     /// A dispatch producer decision has no unique emitted call occurrence or
     /// one of its exact model/function identities is not in the emitted graph.
     #[error(
-        "dispatch producer decision for application {application:?} has no complete emitted identity context"
+        "dispatch producer decision for application {application} has no complete emitted identity context"
     )]
     MissingDispatchIdentityContext {
         /// The exact checked application key retained by FSL lowering.
@@ -583,7 +583,7 @@ pub enum EmitRefusal {
     /// A term of an emitted protocol slot expression has no single emitted
     /// application, recorded occurrence or slot site name to write its
     /// FR-383 `protocol_locations` row from.
-    #[error("protocol slot term {application:?} has no complete emitted location context")]
+    #[error("protocol slot term {application} has no complete emitted location context")]
     MissingProtocolLocationContext {
         /// The checked application key lowered at the term.
         application: NodeKey,

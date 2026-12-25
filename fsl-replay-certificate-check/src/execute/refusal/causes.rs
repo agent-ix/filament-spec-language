@@ -47,7 +47,7 @@ pub enum DependencySelectionsCause {
 pub enum ClauseIdentityMismatch {
     /// The clause's `state`/`state_clause` node.
     #[error(
-        "the envelope names clause node {envelope:?} but the package recompiles it as {recompiled:?}"
+        "the envelope names clause node {envelope} but the package recompiles it as {recompiled}"
     )]
     Node {
         /// The envelope's clause node.
@@ -57,8 +57,7 @@ pub enum ClauseIdentityMismatch {
     },
     /// The clause declaration's `claim` occurrence.
     #[error(
-        "the envelope names occurrence {envelope:?} but the package recompiles it as {recompiled:?}"
-    )]
+        "the envelope names occurrence {envelope_text} but the package recompiles it as {recompiled_text}", envelope_text = fsl_foundation::identity_text::occurrence_for_message(.envelope), recompiled_text = fsl_foundation::identity_text::occurrence_for_message(.recompiled))]
     Occurrence {
         /// The envelope's occurrence key.
         envelope: OccurrenceKey,
@@ -75,7 +74,7 @@ pub enum FrameIdentityMismatch {
     /// The envelope's `clause_node`, which for a frame packet is the
     /// payload's frame node.
     #[error(
-        "the envelope names clause node {envelope:?} but its payload names frame node {payload:?}"
+        "the envelope names clause node {envelope} but its payload names frame node {payload}"
     )]
     EnvelopeFrame {
         /// The envelope's clause node.
@@ -85,7 +84,7 @@ pub enum FrameIdentityMismatch {
     },
     /// The envelope's `occurrence_key`, which for a frame packet is the
     /// payload's frame occurrence.
-    #[error("the envelope names occurrence {envelope:?} but its payload names frame occurrence {payload:?}")]
+    #[error("the envelope names occurrence {envelope_text} but its payload names frame occurrence {payload_text}", envelope_text = fsl_foundation::identity_text::occurrence_for_message(.envelope), payload_text = fsl_foundation::identity_text::occurrence_for_message(.payload))]
     EnvelopeOccurrence {
         /// The envelope's occurrence key.
         envelope: OccurrenceKey,
@@ -94,7 +93,7 @@ pub enum FrameIdentityMismatch {
     },
     /// The operation's `state`/`operation_anchor` node.
     #[error(
-        "the payload names anchor node {payload:?} but the package recompiles it as {recompiled:?}"
+        "the payload names anchor node {payload} but the package recompiles it as {recompiled}"
     )]
     Anchor {
         /// The payload's anchor node.
@@ -104,7 +103,7 @@ pub enum FrameIdentityMismatch {
     },
     /// The operation's `state`/`frame` node.
     #[error(
-        "the payload names frame node {payload:?} but the package recompiles it as {recompiled:?}"
+        "the payload names frame node {payload} but the package recompiles it as {recompiled}"
     )]
     Frame {
         /// The payload's frame node.
@@ -113,7 +112,7 @@ pub enum FrameIdentityMismatch {
         recompiled: NodeKey,
     },
     /// The frame node's `generated` occurrence.
-    #[error("the payload names frame occurrence {payload:?} but the package recompiles it as {recompiled:?}")]
+    #[error("the payload names frame occurrence {payload_text} but the package recompiles it as {recompiled_text}", payload_text = fsl_foundation::identity_text::occurrence_for_message(.payload), recompiled_text = fsl_foundation::identity_text::occurrence_for_message(.recompiled))]
     Occurrence {
         /// The payload's occurrence key.
         payload: OccurrenceKey,
@@ -127,7 +126,7 @@ pub enum FrameIdentityMismatch {
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum ScalarIdentityMismatch {
     /// The claim's scalar node is no node of the recompiled package.
-    #[error("the claim names scalar node {node:?} but package {package} holds no such node")]
+    #[error("the claim names scalar node {node} but package {package} holds no such node")]
     Node {
         /// The claim's scalar node.
         node: NodeKey,
@@ -137,7 +136,7 @@ pub enum ScalarIdentityMismatch {
     /// The claim's scalar node is no node of the body of the function the
     /// request selects as the enclosing function.
     #[error(
-        "scalar node {node:?} is not in the body of function {function} of package {package}",
+        "scalar node {node} is not in the body of function {function} of package {package}",
         function = .function.render_dotted()
     )]
     Function {
@@ -162,7 +161,7 @@ pub enum ScalarIdentityMismatch {
     #[error("the claim's obligation preimage cannot be encoded: {0}")]
     Encoding(IdentityEncodeError),
     /// The claim's occurrence key is no occurrence of the scalar node.
-    #[error("scalar node {node:?} has no occurrence {occurrence:?}")]
+    #[error("scalar node {node} has no occurrence {occurrence:?}")]
     Occurrence {
         /// The claim's scalar node.
         node: NodeKey,
@@ -171,7 +170,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// The claim names a different number of operands than the node applies
     /// its operator to.
-    #[error("the claim names {claimed} operands but scalar node {node:?} has {found} arguments")]
+    #[error("the claim names {claimed} operands but scalar node {node} has {found} arguments")]
     OperandCount {
         /// The claim's scalar node.
         node: NodeKey,
@@ -181,7 +180,7 @@ pub enum ScalarIdentityMismatch {
         found: usize,
     },
     /// A `GraphChild` operand is not the node's child at its position.
-    #[error("operand {position} of scalar node {node:?} is claimed to be {claimed:?} but is {}", found.as_ref().map_or_else(|| "no node reference".to_owned(), |found| format!("{found:?}")))]
+    #[error("operand {position} of scalar node {node} is claimed to be {claimed} but is {}", found.as_ref().map_or_else(|| "no node reference".to_owned(), |found| found.to_string()))]
     OperandChild {
         /// The claim's scalar node.
         node: NodeKey,
@@ -195,7 +194,7 @@ pub enum ScalarIdentityMismatch {
     /// An `InlineLiteral` operand is not an inline integer literal of the
     /// node at its position.
     #[error(
-        "operand {position} of scalar node {node:?} is claimed to be an inline literal but is not"
+        "operand {position} of scalar node {node} is claimed to be an inline literal but is not"
     )]
     NotInlineLiteral {
         /// The claim's scalar node.
@@ -205,7 +204,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// An `InlineLiteral` operand's value or singleton range is not the
     /// literal's.
-    #[error("operand {position} of scalar node {node:?} is the inline literal {found}, not the claimed value and singleton range")]
+    #[error("operand {position} of scalar node {node} is the inline literal {found}, not the claimed value and singleton range")]
     LiteralValue {
         /// The claim's scalar node.
         node: NodeKey,
@@ -216,7 +215,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// The claim's scalar node is not an application of the claim's
     /// operator.
-    #[error("scalar node {node:?} of package {package} is no {operator:?} application")]
+    #[error("scalar node {node} of package {package} is no {operator:?} application")]
     Operator {
         /// The claim's scalar node.
         node: NodeKey,
@@ -227,7 +226,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// FR-358: the claimed node is not an application of the claimed
     /// equality operator.
-    #[error("scalar node {node:?} of package {package} is no {operator:?} equality application")]
+    #[error("scalar node {node} of package {package} is no {operator:?} equality application")]
     Equality {
         /// The claim's node.
         node: NodeKey,
@@ -238,7 +237,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// FR-358: an operand of the claimed equality is neither a parameter
     /// reference nor a literal.
-    #[error("operand {position} of scalar node {node:?} of package {package} is neither a parameter nor a literal")]
+    #[error("operand {position} of scalar node {node} of package {package} is neither a parameter nor a literal")]
     Operand {
         /// The claim's node.
         node: NodeKey,

@@ -54,10 +54,10 @@ pub enum InvalidProvenance {
     },
     /// A source-map entry names no region (FR-322: every occurrence maps to
     /// one or more regions).
-    #[error("occurrence {0:?} names no source region")]
+    #[error("occurrence {key_text} names no source region", key_text = crate::identity_text::occurrence_for_message(.0))]
     NoRegion(OccurrenceKey),
     /// Two source-map entries name the same occurrence key.
-    #[error("occurrence {0:?} is mapped twice")]
+    #[error("occurrence {key_text} is mapped twice", key_text = crate::identity_text::occurrence_for_message(.0))]
     DuplicateOccurrence(OccurrenceKey),
 }
 
@@ -242,11 +242,11 @@ pub fn occurrence_key(location: &Location) -> OccurrenceKey {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnresolvedOccurrence {
     /// The package maps no occurrence of the tag's node.
-    #[error("the package names no node {0:?}")]
+    #[error("the package names no node {0}")]
     UnknownNode(NodeKey),
     /// The package maps the tag's node, but not at the tag's role and
     /// ordinal.
-    #[error("the package maps no occurrence {0:?}")]
+    #[error("the package maps no occurrence {key_text}", key_text = crate::identity_text::occurrence_for_message(.0))]
     UnknownOccurrence(OccurrenceKey),
 }
 
