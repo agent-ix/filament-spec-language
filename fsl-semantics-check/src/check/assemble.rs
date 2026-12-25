@@ -843,9 +843,12 @@ impl AssemblyCause {
             Self::Stopped(Stop::Physical(PhysicalStop::Capacity { .. })) => {
                 "reservation-size-overflow"
             }
-            Self::Stopped(
-                Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }),
-            ) => "insufficient-next-charge",
+            Self::Stopped(Stop::ValueLimit { limit, .. }) => {
+                super::refusal::value_limit_cause(*limit)
+            }
+            Self::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => {
+                "insufficient-next-charge"
+            }
             Self::Stopped(Stop::Cancelled { .. }) => "cancelled",
             Self::Stopped(Stop::Semantic(_)) => "established-invariant-broken",
             Self::Handle(_) | Self::NominalAdmission(_) | Self::DimensionClassProjection(_) => {

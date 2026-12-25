@@ -36,11 +36,13 @@ impl<T: Display> Display for Quoted<T> {
 #[cfg(test)]
 mod tests {
     use super::quoted;
+    use alloc::string::ToString;
+    use std::path::Path;
 
     #[test]
     fn quoted_text_escapes_strings_and_paths_without_debug_syntax() {
         assert_eq!(quoted("a \"b\"\n").to_string(), "\"a \\\"b\\\"\\n\"");
-        let path = std::path::Path::new("folder/name");
+        let path = Path::new("folder/name");
         assert_eq!(quoted(path.display()).to_string(), "\"folder/name\"");
         assert!(!quoted("a").to_string().contains("{ "));
     }
