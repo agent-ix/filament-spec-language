@@ -20,6 +20,8 @@ pub(crate) use preparation::caller::{
     preparation_finish, AdmissionStopped, PreparationCaller, ReaderProvision,
 };
 pub(crate) use preparation::compare_node_ids;
+use preparation::id_order::{is_flat, table_value, NodeOrders};
+use preparation::local_scope::LocalScope;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
 pub(crate) mod native_index;
@@ -738,7 +740,8 @@ impl ReaderProtocolProjection {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), crate::BareSelectionFailure> {
-        match preparation::body::locate(self, admitted, bounds, storage, None) {
+        match preparation::body::locate(self, admitted, &BodyRows::default(), bounds, storage, None)
+        {
             Ok(()) => Ok(()),
             Err(BuildError::Fault(original)) => Err(crate::SlotSelectionFailure::Fault(original).into()),
             Err(BuildError::Stopped(stop)) => {
@@ -755,12 +758,19 @@ impl ReaderProtocolProjection {
     #[implements("FSpec-FR-322-AC-678", "FR-390-AC-41")]
     fn locate_function_bodies_using(
         &mut self,
-        admitted: &CheckedPackageV2,
+        index: &WireIndex<'_>,
         caller: Option<MapFunding<'_>>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), BuildError> {
-        preparation::body::locate(self, admitted, bounds, storage, caller)
+        preparation::body::locate(
+            self,
+            index.admitted,
+            &index.body_rows,
+            bounds,
+            storage,
+            caller,
+        )
     }
 
     #[implements("FR-226-AC-13")]
@@ -830,32 +840,35 @@ impl ReaderProtocolProjection {
                 .storage(std::mem::size_of::<T>())
                 .map_err(|_| BuildError::Preparation)?;
             caller
-                .allocation(values.try_reserve_exact(1))
+                .allocation(values.try_reserve(1))
                 .map_err(|_| BuildError::Preparation)?;
             values.push(value);
             Ok(())
         }
         let mut found = Vec::new();
         let mut pending = Vec::new();
-        let mut seen = Vec::new();
+        // Whether each node was reached outside a `pre`, and under one.
+        let mut seen: Vec<[bool; 2]> = Vec::new();
+        caller
+            .storage(
+                self.nodes
+                    .len()
+                    .saturating_mul(std::mem::size_of::<[bool; 2]>()),
+            )
+            .map_err(|_| BuildError::Preparation)?;
+        caller
+            .allocation(seen.try_reserve_exact(self.nodes.len()))
+            .map_err(|_| BuildError::Preparation)?;
+        seen.resize(self.nodes.len(), [false; 2]);
         push(&mut pending, (self.root, false), caller)?;
         while let Some((index, under_pre)) = pending.pop() {
             caller.work(1).map_err(|_| BuildError::Preparation)?;
-            let mut duplicate = false;
-            for &held in &seen {
-                caller.work(1).map_err(|_| BuildError::Preparation)?;
-                if held == (index, under_pre) {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if duplicate {
-                continue;
-            }
-            push(&mut seen, (index, under_pre), caller)?;
             let Some(node) = self.nodes.get(index) else {
                 continue;
             };
+            if std::mem::replace(&mut seen[index][usize::from(under_pre)], true) {
+                continue;
+            }
             if under_pre && node.location.is_some() {
                 push(&mut found, index, caller)?;
             }
@@ -1717,7 +1730,9 @@ pub struct WireIndex<'wire> {
     nodes: BTreeMap<&'wire CheckedNodeId, &'wire CheckedSemanticNodeV2>,
     ids: std::collections::HashMap<NodeKey, &'wire CheckedNodeId>,
     native: Option<&'wire dyn native_index::NativeLookup>,
-    native_ids: Vec<(NodeKey, &'wire CheckedNodeId)>,
+    native_ids: native_index::KeyedIds<'wire>,
+    /// The order of the package's body rows, shared by its projections.
+    body_rows: BodyRows,
     graph: std::borrow::Cow<'wire, WireGraph>,
     identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
     /// Source-object identities joined to this package for source-operation
@@ -1801,7 +1816,7 @@ impl<'wire> WireIndex<'wire> {
         let mut ids = std::collections::HashMap::new();
         let native_ids = match native {
             Some(native) => native.entries(admitted, &graph)?,
-            None => Vec::new(),
+            None => native_index::KeyedIds::default(),
         };
         // Native projection rows are resolved on demand by TypeReader. Building
         // this full table here would scan the graph once for every projection,
@@ -1842,6 +1857,7 @@ impl<'wire> WireIndex<'wire> {
             ids,
             native,
             native_ids,
+            body_rows: BodyRows::default(),
             graph,
             identities,
             source_object_ids: None,
@@ -1901,15 +1917,10 @@ impl<'wire> WireIndex<'wire> {
         let decision = match funding {
             None => self.equality.get(id),
             Some(caller) => {
-                let mut selected = None;
-                for (candidate, decision) in self.equality.iter() {
-                    caller.work(1)?;
-                    if caller.compare(candidate, id)?.is_eq() {
-                        selected = Some(decision);
-                        break;
-                    }
-                }
-                selected
+                caller.work(1)?;
+                table_value(&self.equality, id, |candidate| {
+                    caller.compare(candidate, id).map(|order| order.is_eq())
+                })?
             }
         };
         match decision {
@@ -1935,10 +1946,11 @@ impl<'wire> WireIndex<'wire> {
         &self,
         root: &CheckedNodeId,
         caller: &mut dyn crate::introduced_binders::BinderBudget,
+        nodes: &NodeOrders,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<EqualityWitnessRefusal>, crate::wire_id::WireGraphPreparationError> {
-        preparation::equality::refusal_with(self, root, caller, bounds, storage)
+        preparation::equality::refusal_with(self, root, caller, nodes, bounds, storage)
     }
 
     /// The type a print walk gives node `id` when its exact type is not
@@ -2087,7 +2099,7 @@ impl<'wire> WireIndex<'wire> {
         let funding = preparation
             .map(MapFunding::Diagnostic)
             .or_else(|| self.native.map(MapFunding::Native));
-        let mut locals = NodeMap::new(funding);
+        let mut locals = LocalScope::default();
         let mut local_keys = BTreeMap::new();
         for (slot, binder) in request.binders.iter().enumerate() {
             let id = self
@@ -2097,7 +2109,7 @@ impl<'wire> WireIndex<'wire> {
                 Some(caller) => caller.copy_id(id).map_err(BuildError::from)?,
                 None => id.clone(),
             };
-            locals.insert(0, id, slot, funding)?;
+            locals.insert(id, slot, funding)?;
             let key = match preparation {
                 Some(caller) => {
                     caller
@@ -2141,7 +2153,7 @@ impl<'wire> WireIndex<'wire> {
                 owner: 0,
                 id,
                 context: Context::Root,
-                locals: std::rc::Rc::new(locals),
+                locals,
             })?
         };
         let mut projection = ReaderProtocolProjection {
@@ -2157,9 +2169,14 @@ impl<'wire> WireIndex<'wire> {
             prepared_pre_reads: None,
             prepared_owner: None,
         };
-        projection.locate_function_bodies_using(self.admitted, funding, self.bounds, self.storage)?;
+        projection.locate_function_bodies_using(self, funding, self.bounds, self.storage)?;
         for dependency in &self.dependencies {
-            projection.locate_function_bodies_using(dependency.admitted, funding, self.bounds, self.storage)?;
+            projection.locate_function_bodies_using(
+                dependency,
+                funding,
+                self.bounds,
+                self.storage,
+            )?;
         }
         Ok(projection)
     }
@@ -2231,9 +2248,14 @@ impl<'wire> WireIndex<'wire> {
             prepared_pre_reads: None,
             prepared_owner: None,
         };
-        projection.locate_function_bodies_using(self.admitted, funding, self.bounds, self.storage)?;
+        projection.locate_function_bodies_using(self, funding, self.bounds, self.storage)?;
         for dependency in &self.dependencies {
-            projection.locate_function_bodies_using(dependency.admitted, funding, self.bounds, self.storage)?;
+            projection.locate_function_bodies_using(
+                dependency,
+                funding,
+                self.bounds,
+                self.storage,
+            )?;
         }
         Ok(projection)
     }
@@ -2501,7 +2523,7 @@ impl<'wire> BareWalker<'wire> {
                 .map_err(Error::from)?;
             index
                 .dependencies
-                .try_reserve_exact(1)
+                .try_reserve(1)
                 .map_err(Error::Allocation)?;
             index.dependencies.push(dependency);
         }
@@ -2573,7 +2595,7 @@ impl<'wire> BareWalker<'wire> {
                 .storage(std::mem::size_of::<NodeKey>())
                 .map_err(|_| BuildError::Preparation)?;
             caller
-                .allocation(owned.try_reserve_exact(1))
+                .allocation(owned.try_reserve(1))
                 .map_err(|_| BuildError::Preparation)?;
             owned.push(key);
         }
@@ -2730,7 +2752,7 @@ impl<'wire> BareWalker<'wire> {
                         .storage(std::mem::size_of::<(CheckedNodeId, usize)>())
                         .map_err(|_| BuildError::Preparation)?;
                     caller
-                        .allocation(visits.try_reserve_exact(1))
+                        .allocation(visits.try_reserve(1))
                         .map_err(|_| BuildError::Preparation)?;
                     visits.push((application, rows.len()));
                 }
@@ -2739,7 +2761,7 @@ impl<'wire> BareWalker<'wire> {
                     .storage(std::mem::size_of::<(&str, ReaderVisitCounts)>())
                     .map_err(|_| BuildError::Preparation)?;
                 caller
-                    .allocation(counts.try_reserve_exact(1))
+                    .allocation(counts.try_reserve(1))
                     .map_err(|_| BuildError::Preparation)?;
                 counts.push((origin, ReaderVisitCounts::Caller(visits)));
             }
@@ -3158,7 +3180,7 @@ impl<'wire> BareWalker<'wire> {
                     .storage(std::mem::size_of::<(CheckedNodeId, usize)>())
                     .map_err(|_| BuildError::Preparation)?;
                 caller
-                    .allocation(visits.try_reserve_exact(1))
+                    .allocation(visits.try_reserve(1))
                     .map_err(|_| BuildError::Preparation)?;
                 visits.insert(low, (id, 1));
             }
@@ -3295,12 +3317,7 @@ impl<'wire> BareWalker<'wire> {
     /// and storage owner.
     fn locate(&self, projection: &mut ReaderProtocolProjection) -> Result<(), WalkFailure> {
         projection
-            .locate_function_bodies_using(
-                self.index.admitted,
-                None,
-                self.index.bounds,
-                self.index.storage,
-            )
+            .locate_function_bodies_using(&self.index, None, self.index.bounds, self.index.storage)
             .map_err(WalkFailure::key)
     }
 }
@@ -3427,7 +3444,7 @@ struct NodeRequest {
     owner: usize,
     id: CheckedNodeId,
     context: Context,
-    locals: std::rc::Rc<NodeMap<usize>>,
+    locals: LocalScope,
 }
 
 /// A child's finished projection, kept by the node that asked for it.
@@ -3538,7 +3555,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .storage(std::mem::size_of::<T>())
                 .map_err(BuildError::from)?;
             caller
-                .allocation(list.try_reserve_exact(1))
+                .allocation(list.try_reserve(1))
                 .map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             let width = std::mem::size_of::<T>();
@@ -3554,7 +3571,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     })?;
                 native.permit(bytes).map_err(BuildError::from)?;
                 native
-                    .allocation(list.try_reserve_exact(1))
+                    .allocation(list.try_reserve(1))
                     .map_err(BuildError::from)?;
             }
         }
@@ -3796,19 +3813,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .map_err(BuildError::from),
                 None => Ok(self.index.node(id)),
             },
-            Some(caller) => {
-                for node in &self.index.admitted.resolved_graph().nodes {
-                    caller.work(1).map_err(BuildError::from)?;
-                    if caller
-                        .compare_ids(&node.node_id, id)
-                        .map_err(BuildError::from)?
-                        .is_eq()
-                    {
-                        return Ok(Some(node));
-                    }
-                }
-                Ok(None)
-            }
+            Some(caller) => caller
+                .node(self.index.admitted, id)
+                .map_err(BuildError::from),
         }
     }
 
@@ -3839,6 +3846,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             });
         }
         let index = self.index;
+        caller.work(1)?;
+        if is_flat(declared) {
+            return Ok(index
+                .identities
+                .model_union_row(declared)
+                .map(UnionMembers::Model));
+        }
         for row in index.identities.model_union_rows() {
             caller.work(1)?;
             if caller.compare(&row.structural_node, declared)?.is_eq() {
@@ -4062,7 +4076,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .storage(std::mem::size_of::<ReaderFunction>())
                     .map_err(BuildError::from)?;
                 caller
-                    .allocation(self.functions.try_reserve_exact(1))
+                    .allocation(self.functions.try_reserve(1))
                     .map_err(BuildError::from)?;
             } else if let Some(native) = self.index.native {
                 native
@@ -4079,7 +4093,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     )
                     .map_err(BuildError::from)?;
                 native
-                    .allocation(self.functions.try_reserve_exact(1))
+                    .allocation(self.functions.try_reserve(1))
                     .map_err(BuildError::from)?;
             }
             self.functions.push(function);
@@ -4097,13 +4111,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             let CheckedTerm::Reference { target: body } = body else {
                 return Err(fault("reader-function-body-has-checked-identity").into());
             };
-            let mut locals = NodeMap::new(self.map_funding());
+            let mut locals = LocalScope::default();
             for (slot, parameter) in parameters.iter().enumerate() {
                 self.work(1)?;
                 let CheckedTerm::Reference { target } = parameter else {
                     return Err(fault("reader-function-parameter-has-checked-identity").into());
                 };
-                locals.insert(0, self.copy_id(target)?, slot, self.map_funding())?;
+                locals.insert(self.copy_id(target)?, slot, self.map_funding())?;
             }
             let body = self.copy_id(body)?;
             self.storage(256 + 8)?;
@@ -4111,7 +4125,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 owner: *owner,
                 id: body,
                 context: Context::Function(index),
-                locals: std::rc::Rc::new(locals),
+                locals,
             })?;
             self.functions[index].body = body;
             let result_type = self.copy_type(
@@ -4172,7 +4186,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .storage(std::mem::size_of::<ReaderProjectedNode>())
                 .map_err(BuildError::from)?;
             caller
-                .allocation(self.nodes.try_reserve_exact(1))
+                .allocation(self.nodes.try_reserve(1))
                 .map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
             native
@@ -4189,7 +4203,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 )
                 .map_err(BuildError::from)?;
             native
-                .allocation(self.nodes.try_reserve_exact(1))
+                .allocation(self.nodes.try_reserve(1))
                 .map_err(BuildError::from)?;
         }
         let index = self.nodes.len();
@@ -4230,7 +4244,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         &mut self,
         id: &CheckedNodeId,
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<usize, BuildError> {
         let ordinal = self.ordinal;
         self.ordinal = ordinal
@@ -4249,14 +4263,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             self.set_slots(context, self.slots(context).max(slots));
             return Ok(index);
         }
-        let locals = locals.copy(self.map_funding())?;
         let id = self.copy_id(id)?;
         self.storage(256 + 8)?;
         let request = NodeRequest {
             owner: self.owner,
             id,
             context,
-            locals: std::rc::Rc::new(locals),
+            locals: locals.clone(),
         };
         let mut suspended = Vec::new();
         self.room(&mut suspended)?;
@@ -4275,11 +4288,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         parent: &CheckedNodeId,
         terms: impl Iterator<Item = &'a CheckedTerm> + Clone,
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<Vec<usize>, BuildError> {
         let mut ordinal = self.ordinal;
         let mut missing = Vec::new();
-        let mut shared = None;
         for term in terms.clone() {
             let CheckedTerm::Reference { target } = term else {
                 continue;
@@ -4292,14 +4304,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .as_ref()
                 .is_some_and(|frame| frame.finished.contains_key(&ordinal));
             if !known {
-                let locals = match &mut shared {
-                    Some(retained) => retained,
-                    empty => {
-                        let copied = locals.copy(self.map_funding())?;
-                        self.storage(256 + 8)?;
-                        empty.insert(std::rc::Rc::new(copied))
-                    }
-                };
                 let target = self.copy_id(target)?;
                 self.work(1)?;
                 self.storage(8)?;
@@ -4307,7 +4311,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     owner: self.owner,
                     id: target,
                     context,
-                    locals: std::rc::Rc::clone(locals),
+                    locals: locals.clone(),
                 };
                 self.room(&mut missing)?;
                 missing.push((ordinal, request));
@@ -4445,9 +4449,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         &mut self,
         id: &CheckedNodeId,
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<usize, BuildError> {
-        if let Some(slot) = locals.get(0, id, self.map_funding())?.copied() {
+        if let Some(slot) = locals.get(id, self.map_funding())? {
             let value_type = self.value_type(id)?;
             return self.push(ReaderProjectedNode::leaf(NodeKind::Local(slot), value_type));
         }
@@ -4629,7 +4633,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 )
             }
             CheckedTerm::Reference { target } => {
-                if let Some(slot) = locals.get(0, target, self.map_funding())?.copied() {
+                if let Some(slot) = locals.get(target, self.map_funding())? {
                     (NodeKind::Local(slot), Vec::new(), None)
                 } else {
                     return self.project_node(target, context, locals);
@@ -4772,7 +4776,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         node: &CheckedSemanticNodeV2,
         members: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         // A sealed member can only be interpreted against the original
         // union declaration carried by the selected type projection.
@@ -4825,7 +4829,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         use operation::{Comparison, Family, Operation as Op};
         let identity = operation
@@ -4852,12 +4856,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
                     return Err(fault("reader-let-binder-has-name").into());
                 };
-                let slot = self.next_slot(context, locals)?;
+                let slot = self.next_slot(context, locals);
                 let binder = self.binder_of(id, name.as_ref(), body, slot, context)?;
                 let value = self.project_argument(id, value, context, locals)?;
-                let mut body_locals = locals.copy(self.map_funding())?;
+                let mut body_locals = locals.clone();
                 if let Some(binder) = binder {
-                    body_locals.insert(0, binder, slot, self.map_funding())?;
+                    body_locals.insert(binder, slot, self.map_funding())?;
                 }
                 let body = self.project_argument(id, body, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
@@ -5214,13 +5218,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 else {
                     return Err(fault("reader-seq-has-two-bounds-and-binder").into());
                 };
-                let slot = self.next_slot(context, locals)?;
+                let slot = self.next_slot(context, locals);
                 let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
                 let low = self.project_argument(id, low_term, context, locals)?;
                 let high = self.project_argument(id, high_term, context, locals)?;
-                let mut body_locals = locals.copy(self.map_funding())?;
+                let mut body_locals = locals.clone();
                 if let Some(binder) = binder {
-                    body_locals.insert(0, binder, slot, self.map_funding())?;
+                    body_locals.insert(binder, slot, self.map_funding())?;
                 }
                 let body = self.project_argument(id, value, context, &body_locals)?;
                 self.grow_frame(context, slot.saturating_add(1));
@@ -5475,7 +5479,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         id: &CheckedNodeId,
         arguments: Option<&[CheckedTerm]>,
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<Vec<usize>, BuildError> {
         let arguments = arguments.ok_or_else(|| fault("reader-application-has-operands"))?;
         self.project_terms(id, arguments.iter(), context, locals)
@@ -5490,7 +5494,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         family: &operation::Family,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         // The admitted equality decision applies the authored conversion
         // plan to its operand, so a quantity equality reads the conversion's
@@ -5547,7 +5551,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         id: &CheckedNodeId,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let scrutinee_term = arguments
             .first()
@@ -5577,8 +5581,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .get(function)
                 .map_or(0, |function| function.slots),
         };
-        let next = locals.max_slot(self.map_funding())?;
-        let next = match next {
+        let next = match locals.max_slot() {
             Some(slot) => slot
                 .checked_add(1)
                 .ok_or_else(|| fault("reader-frame-slot-fits"))?,
@@ -5605,7 +5608,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             else {
                 return Err(fault("reader-union-case-arm-has-binders-and-body").into());
             };
-            let mut arm_locals = locals.copy(self.map_funding())?;
+            let mut arm_locals = locals.clone();
             let mut arm_slots = Vec::new();
             let mut arm_names = Vec::new();
             for binder in binders {
@@ -5624,7 +5627,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 arm_names.push(name);
                 self.room(&mut arm_slots)?;
                 arm_slots.push(next_slot);
-                arm_locals.insert(0, self.copy_id(target)?, next_slot, self.map_funding())?;
+                arm_locals.insert(self.copy_id(target)?, next_slot, self.map_funding())?;
                 next_slot = next_slot
                     .checked_add(1)
                     .ok_or_else(|| fault("reader-union-case-slot-index-fits"))?;
@@ -5666,7 +5669,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     }
 
     #[implements("FR-226-AC-13")]
-    fn next_slot(&self, context: Context, locals: &NodeMap<usize>) -> Result<usize, BuildError> {
+    fn next_slot(&self, context: Context, locals: &LocalScope) -> usize {
         let first_free = match context {
             Context::Root => self.root_slots,
             Context::Function(function) => self
@@ -5674,10 +5677,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 .get(function)
                 .map_or(0, |function| function.slots),
         };
-        let after_active_locals = locals
-            .max_slot(self.map_funding())?
-            .map_or(0, |slot| slot.saturating_add(1));
-        Ok(first_free.max(after_active_locals))
+        let after_active_locals = locals.max_slot().map_or(0, |slot| slot.saturating_add(1));
+        first_free.max(after_active_locals)
     }
 
     /// The binder a `let` or a collection query introduces, recovered from
@@ -5822,7 +5823,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         use filament_checked::node::StepIdentityMember;
         let admitted = operation
@@ -5858,7 +5859,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let admitted = operation
             .read()
@@ -5905,7 +5906,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         parent: &CheckedNodeId,
         argument: &CheckedTerm,
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<usize, BuildError> {
         match argument {
             CheckedTerm::Reference { target } => self.project_node(target, context, locals),
@@ -6458,7 +6459,7 @@ impl<'projection> TypeReader<'projection> {
                 .storage(std::mem::size_of::<T>())
                 .map_err(|_| TypeError::Preparation)?;
             caller
-                .allocation(values.try_reserve_exact(1))
+                .allocation(values.try_reserve(1))
                 .map_err(|_| TypeError::Preparation)?;
         }
         Ok(())
@@ -6479,27 +6480,24 @@ impl<'projection> TypeReader<'projection> {
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn source_identity(&self, id: &CheckedNodeId) -> Option<&filament_exact::EffectiveId> {
         let identities = self.source_object_ids?;
-        if self.native_preparation.is_some() {
-            for (candidate, identity) in identities {
-                self.work(1).ok()?;
-                if self.same_id(candidate, id)? {
-                    return Some(identity);
-                }
-            }
-            return None;
+        if self.native_preparation.is_none() && self.preparation.is_none() {
+            return identities.get(id);
         }
-        match self.preparation {
-            None => identities.get(id),
-            Some(_) => {
-                for (candidate, identity) in identities {
-                    self.work(1).ok()?;
-                    if self.same_id(candidate, id)? {
-                        return Some(identity);
-                    }
-                }
-                None
-            }
-        }
+        self.funded_value(identities, id)
+    }
+    /// The value `table` holds for `id`, under the borrowed preparation.
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
+    fn funded_value<'t, V>(
+        &self,
+        table: &'t BTreeMap<CheckedNodeId, V>,
+        id: &CheckedNodeId,
+    ) -> Option<&'t V> {
+        self.work(1).ok()?;
+        table_value(table, id, |candidate| {
+            self.same_id(candidate, id).ok_or(TypeError::Preparation)
+        })
+        .ok()
+        .flatten()
     }
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn effective_copy(
@@ -6552,15 +6550,7 @@ impl<'projection> TypeReader<'projection> {
         }
         match self.preparation {
             None => self.nodes?.get(id).copied(),
-            Some(caller) => {
-                for node in &self.admitted.resolved_graph().nodes {
-                    caller.work(1).ok()?;
-                    if caller.compare_ids(&node.node_id, id).ok()?.is_eq() {
-                        return Some(node);
-                    }
-                }
-                None
-            }
+            Some(caller) => caller.node(self.admitted, id).ok().flatten(),
         }
     }
 
@@ -6594,13 +6584,7 @@ impl<'projection> TypeReader<'projection> {
                     )
                     .ok()?;
                 }
-                for (candidate, projection) in self.projections {
-                    self.work(1).ok()?;
-                    if self.same_id(candidate, id)? {
-                        return Some(projection);
-                    }
-                }
-                None
+                self.funded_value(self.projections, id)
             }
             None => self.projections.get(id),
             Some(caller) => match self.projection_rows {
@@ -6619,15 +6603,7 @@ impl<'projection> TypeReader<'projection> {
                     )
                     .ok()?
                 }
-                None => {
-                    for (candidate, projection) in self.projections {
-                        caller.work(1).ok()?;
-                        if caller.compare_ids(candidate, id).ok()?.is_eq() {
-                            return Some(projection);
-                        }
-                    }
-                    None
-                }
+                None => self.funded_value(self.projections, id),
             },
         }
     }
@@ -8642,6 +8618,9 @@ fn print_effective_id(
 fn reader_body_walk_node(kind: Option<CheckedNodeKind>) -> bool {
     kind.is_some_and(CheckedNodeKind::is_body_walk_node)
 }
+
+#[cfg(test)]
+mod growth_tests;
 
 #[cfg(test)]
 mod order_tests {

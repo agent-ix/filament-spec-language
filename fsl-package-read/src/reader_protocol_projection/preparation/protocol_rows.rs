@@ -39,7 +39,7 @@ impl Admission<'_> {
                 .storage(std::mem::size_of::<T>())
                 .map_err(BuildError::from)?;
             caller
-                .allocation(values.try_reserve_exact(1))
+                .allocation(values.try_reserve(1))
                 .map_err(BuildError::from)?;
         }
         values.push(value);

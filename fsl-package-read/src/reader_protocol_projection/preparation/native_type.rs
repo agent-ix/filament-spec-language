@@ -13,6 +13,7 @@ use ix_trace_rs::implements;
 use fsl_semantics::model::state::StateModel;
 
 use super::super::TypeError;
+use super::id_order::NodeOrders;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::{WireGraph, WireGraphPreparationError};
 
@@ -20,20 +21,12 @@ use crate::wire_id::{WireGraph, WireGraphPreparationError};
 /// diagnostic custody capability is implied by this native input capability.
 pub(crate) trait NativeTypeProvision {
     fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError>;
-    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    /// The node `id` names in `package`.
     fn node<'p>(
         &self,
         package: &'p CheckedPackageV2,
         id: &CheckedNodeId,
-    ) -> Result<Option<&'p filament_contract_model::CheckedSemanticNodeV2>, TypeError> {
-        for node in &package.resolved_graph().nodes {
-            self.work(1)?;
-            if self.compare_ids(&node.node_id, id)?.is_eq() {
-                return Ok(Some(node));
-            }
-        }
-        Ok(None)
-    }
+    ) -> Result<Option<&'p filament_contract_model::CheckedSemanticNodeV2>, TypeError>;
 
     fn work(&self, units: usize) -> Result<(), TypeError>;
     fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError>;
@@ -133,6 +126,7 @@ impl std::ops::Deref for NativeFailure<'_> {
 pub(crate) struct NativeTypePreparation<'a> {
     input: NativeInput<'a>,
     failure: NativeFailure<'a>,
+    nodes: NodeOrders,
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -149,6 +143,7 @@ impl<'a> NativeTypePreparation<'a> {
         Self {
             input: NativeInput::Owned(RefCell::new(input)),
             failure: NativeFailure::Owned(RefCell::new(None)),
+            nodes: NodeOrders::default(),
         }
     }
 
@@ -160,6 +155,7 @@ impl<'a> NativeTypePreparation<'a> {
         Self {
             input: NativeInput::Borrowed(input),
             failure: NativeFailure::Borrowed(failure),
+            nodes: NodeOrders::default(),
         }
     }
 
@@ -416,6 +412,14 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
 impl NativeTypeProvision for NativeTypePreparation<'_> {
     fn work_at(&self, _units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
         self.apply(|input| input.at_locus(locus, |input| input.poll()).map_err(Into::into))
+    }
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn node<'p>(
+        &self,
+        package: &'p CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'p filament_contract_model::CheckedSemanticNodeV2>, TypeError> {
+        self.apply(|input| self.nodes.node(package, id, input))
     }
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     fn model_type_identity(

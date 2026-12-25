@@ -19,6 +19,7 @@ pub(crate) fn with_input<T>(
     let caller = PreparationCaller {
         preparation: RefCell::new(InputPreparation::new(bounds, storage, locus)),
         failure: RefCell::new(None),
+        nodes: NodeOrders::default(),
     };
     preparation_finish(&caller, project(&caller))
 }

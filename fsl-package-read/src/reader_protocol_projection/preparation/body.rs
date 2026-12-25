@@ -4,14 +4,15 @@
 use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
-    CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId, CheckedOccurrence,
-    CheckedPackageV2, CheckedTraversalBudget,
+    CheckedBodyLocationsWithBudget, CheckedBodySemanticLocation, CheckedKeyOrdinal, CheckedNodeId,
+    CheckedOccurrence, CheckedPackageV2, CheckedTraversalBudget,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 use super::super::{fault, BuildError, Location, NodeKind, Origin, ReaderProtocolProjection};
 use super::caller::ReaderProvision;
+use super::id_order::IdOrder;
 use super::map_funding::MapFunding;
 use super::{LocationAdmission, LocationError};
 
@@ -56,6 +57,17 @@ impl Admission<'_> {
         }
         values.push(value);
         Ok(())
+    }
+    /// `len` counters at zero.
+    #[implements("FR-226-AC-13")]
+    fn counters(&self, len: usize) -> Result<Vec<usize>, BuildError> {
+        let mut counters = Vec::new();
+        if let Some(caller) = self.caller {
+            caller.storage(len.saturating_mul(std::mem::size_of::<usize>()))?;
+            caller.allocation(counters.try_reserve_exact(len))?;
+        }
+        counters.resize(len, 0);
+        Ok(counters)
     }
     #[implements("FR-226-AC-13")]
     fn same(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
@@ -113,38 +125,33 @@ impl Admission<'_> {
             }),
         }
     }
+
+    /// The captured root of one function's body.
+    #[implements("FR-226-AC-13")]
+    fn root(&self, origin: &CheckedBodyLocationOrigin) -> Result<Location, BuildError> {
+        let CheckedBodyLocationOrigin::FunctionBody { name, index, .. } = origin;
+        let index = usize::try_from(*index).map_err(|_| fault("body-index-fits"))?;
+        Ok(Location::root(Origin::Body {
+            function: self.text(name)?,
+            index,
+        }))
+    }
+
+    /// The location of the cursor's row `view` below `root`. `built` holds the
+    /// previous row's chain, one entry per path step. The row writes its path
+    /// as the steps it adds to a prefix of the previous row's, so only those
+    /// steps are read, built and charged, and the rows of one body share one
+    /// parent chain.
     #[implements("FR-226-AC-13")]
     fn location(
         &self,
-        origin: &CheckedBodyLocationOrigin,
-        path: &[CheckedKeyOrdinal],
+        root: &Location,
+        view: &CheckedBodyLocationRead<'_>,
+        built: &mut Vec<Location>,
     ) -> Result<Location, BuildError> {
-        self.location_sharing(origin, path, &mut Vec::new())
-    }
-    /// [`Self::location`], sharing with `built` (the previous location's
-    /// chain, one entry per path step) every leading step the two paths have
-    /// in common, so consecutive cursor rows hold one parent chain instead of
-    /// a copy each. The charges are those of building the whole path.
-    #[implements("FR-226-AC-13")]
-    fn location_sharing(
-        &self,
-        origin: &CheckedBodyLocationOrigin,
-        path: &[CheckedKeyOrdinal],
-        built: &mut Vec<(usize, Location)>,
-    ) -> Result<Location, BuildError> {
-        let CheckedBodyLocationOrigin::FunctionBody { name, index, .. } = origin;
-        let index = usize::try_from(*index).map_err(|_| fault("body-index-fits"))?;
-        let root = Location::root(Origin::Body {
-            function: self.text(name)?,
-            index,
-        });
-        if built
-            .first()
-            .is_some_and(|(_, first)| first.origin != root.origin)
-        {
-            built.clear();
-        }
-        for (step, ordinal) in path.iter().enumerate() {
+        let added = &view.row.location.down;
+        built.truncate(view.path.len().saturating_sub(added.len()));
+        for ordinal in added {
             self.work(1)?;
             let index = match ordinal {
                 CheckedKeyOrdinal::Safe(value) => usize::try_from(*value).ok(),
@@ -154,24 +161,11 @@ impl Admission<'_> {
                 }
             }
             .ok_or_else(|| fault("body-location-coordinates-fit"))?;
-            let parent = match step.checked_sub(1) {
-                Some(above) => &built[above].1,
-                None => &root,
-            };
-            if built.get(step).is_some_and(|(held, _)| *held == index) {
-                self.with_location_admission(|admission| admission.charge_child(parent))?;
-            } else {
-                let child =
-                    self.with_location_admission(|admission| admission.child(parent, index))?;
-                built.truncate(step);
-                self.push(built, (index, child))?;
-            }
+            let parent = built.last().unwrap_or(root);
+            let child = self.with_location_admission(|admission| admission.child(parent, index))?;
+            self.push(built, child)?;
         }
-        built.truncate(path.len());
-        match built.last() {
-            Some((_, location)) => self.location_copy(location),
-            None => Ok(root),
-        }
+        self.location_copy(built.last().unwrap_or(root))
     }
 }
 
@@ -231,14 +225,52 @@ struct Captured {
     occurrence: CheckedOccurrence,
 }
 
+/// The body rows of one package, ordered by their function. It is built when
+/// a projection with functions first reads the package and serves every later
+/// projection of it.
+#[derive(Default)]
+pub(in crate::reader_protocol_projection) struct BodyRows(std::cell::OnceCell<IdOrder>);
+
+impl BodyRows {
+    /// The origin the rows of `function` hold. An admitted package gives all
+    /// rows of one function the same name and body index.
+    #[implements("FR-226-AC-13", "FR-752-AC-26")]
+    fn origin<'p>(
+        &self,
+        rows: &'p [CheckedBodySemanticLocation],
+        function: &CheckedNodeId,
+        caller: Option<MapFunding<'_>>,
+    ) -> Result<Option<&'p CheckedBodyLocationOrigin>, BuildError> {
+        let mut funding = caller;
+        let function_at = |row: usize| {
+            let CheckedBodyLocationOrigin::FunctionBody { function, .. } =
+                &rows[row].location.origin;
+            function
+        };
+        let order = match self.0.get() {
+            Some(order) => order,
+            None => {
+                let order = IdOrder::new(rows.len(), function_at, &mut funding)?;
+                self.0.get_or_init(|| order)
+            }
+        };
+        let mut places = order.group(function, function_at, &mut funding)?;
+        Ok(places
+            .next_back()
+            .map(|place| &rows[order.row(place)].location.origin))
+    }
+}
+
 /// The original function/body/application pairing, using the original lending
 /// reader in both modes. All captured rows of one function are reconstructed
-/// before its projected application nodes receive any location.
+/// before its projected application nodes receive any location. `body_rows`
+/// is the order of `package`'s own rows.
 #[implements("FR-226-AC-13")]
 #[implements("FR-752-AC-26")]
 pub(in crate::reader_protocol_projection) fn locate(
     projection: &mut ReaderProtocolProjection,
     package: &CheckedPackageV2,
+    body_rows: &BodyRows,
     bounds: &Bounds,
     storage: &StorageBudget,
     caller: Option<MapFunding<'_>>,
@@ -251,72 +283,22 @@ pub(in crate::reader_protocol_projection) fn locate(
         bounds,
         storage,
     };
-    // The original policy validates all captured origins, including a
-    // function this particular projection does not call. Keep that check
-    // independent of reachability while borrowing its original rows.
-    for (position, row) in data.body_locations.iter().enumerate() {
-        let CheckedBodyLocationOrigin::FunctionBody {
-            function,
-            name,
-            index,
-        } = &row.location.origin;
-        for previous in &data.body_locations[..position] {
-            let CheckedBodyLocationOrigin::FunctionBody {
-                function: owner,
-                name: before,
-                index: prior,
-            } = &previous.location.origin;
-            if admission.same(function, owner)? {
-                admission.work(name.len())?;
-                admission.work(before.len())?;
-                if name != before || index != prior {
-                    return Err(fault("function-body-origin-is-consistent").into());
-                }
-            }
-        }
-    }
     let mut located = Vec::new();
     let mut functions_with_rows = Vec::new();
     for function_index in 0..projection.functions.len() {
         let function = &projection.functions[function_index];
         admission.work(1)?;
-        let mut root: Option<&CheckedBodyLocationOrigin> = None;
-        for row in &data.body_locations {
-            admission.work(1)?;
-            let CheckedBodyLocationOrigin::FunctionBody {
-                function: owner,
-                name,
-                index,
-            } = &row.location.origin;
-            if !admission.same(owner, &function.node)? {
-                continue;
-            }
-            if let Some(CheckedBodyLocationOrigin::FunctionBody {
-                name: previous,
-                index: before,
-                ..
-            }) = root
-            {
-                admission.work(previous.len())?;
-                admission.work(name.len())?;
-                if previous != name || before != index {
-                    return Err(fault("function-body-origin-is-consistent").into());
-                }
-            }
-            root = Some(&row.location.origin);
-        }
-        let Some(root) = root else {
+        let Some(origin) = body_rows.origin(&data.body_locations, &function.node, caller)? else {
             continue;
         };
         admission.push(&mut functions_with_rows, function_index)?;
-        let body_root = admission.location(root, &[])?;
+        let body_root = admission.root(origin)?;
         let mut cursor = Cursor::new(package, &function.node, &admission)?;
         let mut captured = Vec::new();
         let mut built = Vec::new();
         while let Some(view) = cursor.next(&admission)? {
             admission.work(1)?;
-            let location =
-                admission.location_sharing(&view.row.location.origin, view.path, &mut built)?;
+            let location = admission.location(&body_root, &view, &mut built)?;
             let application = admission.copy_id(&view.row.application)?;
             admission.push(
                 &mut captured,
@@ -327,7 +309,12 @@ pub(in crate::reader_protocol_projection) fn locate(
                 },
             )?;
         }
-        let mut seen = super::node_map::NodeMap::new(caller);
+        let mut funding = caller;
+        let application_at = |row: usize| &captured[row].application;
+        let by_application = IdOrder::new(captured.len(), application_at, &mut funding)?;
+        // The visits of each captured application so far, at the first place
+        // of its rows in `by_application`.
+        let mut visits = admission.counters(captured.len())?;
         let order = super::super::walk_following_using(
             &projection.nodes,
             function.body,
@@ -340,23 +327,15 @@ pub(in crate::reader_protocol_projection) fn locate(
                 continue;
             };
             for application in node.terms() {
-                let visit = seen.get(0, application, caller)?.copied().unwrap_or(0_u64);
-                let id = admission.copy_id(application)?;
-                let next = visit
-                    .checked_add(1)
-                    .ok_or_else(|| admission.wire(WireGraphPreparationError::SizeOverflow))?;
-                seen.insert(0, id, next, caller)?;
-                let mut rank = 0;
-                let mut selected = None;
-                for row in &captured {
-                    if admission.same(&row.application, application)? {
-                        if rank == visit {
-                            selected = Some(row);
-                            break;
-                        }
-                        rank += 1;
+                let places = by_application.group(application, application_at, &mut funding)?;
+                let selected = match visits.get_mut(places.start) {
+                    Some(visit) if !places.is_empty() => {
+                        let place = places.start.saturating_add(*visit);
+                        *visit = visit.saturating_add(1);
+                        (place < places.end).then(|| &captured[by_application.row(place)])
                     }
-                }
+                    _ => None,
+                };
                 if match node.term.as_ref() {
                     Some(term) => admission.same(term, application)?,
                     None => false,

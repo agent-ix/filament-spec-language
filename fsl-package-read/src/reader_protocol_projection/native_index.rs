@@ -96,8 +96,52 @@ fn reserve_native_rows_with<T, E>(
     allocate(values, count)
 }
 
+use super::preparation::id_order::NodeOrders;
 use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTypeProvision};
 use std::cell::RefCell;
+
+/// Raw IDs beside their structural keys, in row order, read by key through
+/// the key's cached hash.
+#[derive(Default)]
+pub(crate) struct KeyedIds<'p> {
+    entries: Vec<(NodeKey, &'p CheckedNodeId)>,
+    /// The hash and the row of each entry, ascending.
+    by_hash: Vec<(u64, usize)>,
+}
+
+impl<'p> KeyedIds<'p> {
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
+    pub(crate) fn new(
+        entries: Vec<(NodeKey, &'p CheckedNodeId)>,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Self, InputPreparationFailure> {
+        let bytes = entries
+            .len()
+            .saturating_mul(std::mem::size_of::<(u64, usize)>());
+        preparation.reserve_bytes(bytes as u128)?;
+        let mut by_hash = Vec::new();
+        by_hash
+            .try_reserve_exact(entries.len())
+            .map_err(WireGraphPreparationError::Allocation)?;
+        for (row, (key, _)) in entries.iter().enumerate() {
+            preparation.poll()?;
+            by_hash.push((crate::bare::population_key_fingerprint(key), row));
+        }
+        by_hash.sort_unstable();
+        Ok(Self { entries, by_hash })
+    }
+
+    /// The rows whose key has the hash of `key`, last row first.
+    fn candidates(&self, key: &NodeKey) -> impl Iterator<Item = &(NodeKey, &'p CheckedNodeId)> {
+        let hash = crate::bare::population_key_fingerprint(key);
+        let end = self.by_hash.partition_point(|(held, _)| *held <= hash);
+        self.by_hash[..end]
+            .iter()
+            .rev()
+            .take_while(move |(held, _)| *held == hash)
+            .map(move |(_, row)| &self.entries[*row])
+    }
+}
 
 pub(crate) trait NativeLookup: NativeTypeProvision {
     /// The invocation's value bounds and cancellation handle.
@@ -130,7 +174,7 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
         &self,
         admitted: &'p CheckedPackageV2,
         graph: &WireGraph,
-    ) -> Result<Vec<(NodeKey, &'p CheckedNodeId)>, InputPreparationFailure>;
+    ) -> Result<KeyedIds<'p>, InputPreparationFailure>;
     fn graph(&self, admitted: &CheckedPackageV2) -> Result<WireGraph, InputPreparationFailure>;
     fn dependency_room<'p>(
         &self,
@@ -141,11 +185,7 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
         admitted: &'p CheckedPackageV2,
         id: &CheckedNodeId,
     ) -> Option<&'p CheckedSemanticNodeV2>;
-    fn id<'p>(
-        &self,
-        entries: &[(NodeKey, &'p CheckedNodeId)],
-        key: &NodeKey,
-    ) -> Option<&'p CheckedNodeId>;
+    fn id<'p>(&self, entries: &KeyedIds<'p>, key: &NodeKey) -> Option<&'p CheckedNodeId>;
     fn function_named<'p>(
         &self,
         admitted: &'p CheckedPackageV2,
@@ -154,10 +194,12 @@ pub(crate) trait NativeLookup: NativeTypeProvision {
 }
 
 /// A synchronous loan of the existing invocation, including its first failure.
-/// It owns no index, allowance, semantic result or retained-backing ledger.
+/// It owns no allowance, semantic result or retained-backing ledger. It keeps
+/// the node order of each package it has looked a node up in.
 pub(crate) struct LookupPreparation<'ctx, 'input, 'budget> {
     preparation: &'ctx RefCell<&'input mut InputPreparation<'budget>>,
     failure: RefCell<Option<InputPreparationFailure>>,
+    nodes: NodeOrders,
 }
 
 impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
@@ -166,6 +208,7 @@ impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
         Self {
             preparation,
             failure: RefCell::new(None),
+            nodes: NodeOrders::default(),
         }
     }
 
@@ -346,10 +389,9 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         &self,
         admitted: &'p CheckedPackageV2,
         graph: &WireGraph,
-    ) -> Result<Vec<(NodeKey, &'p CheckedNodeId)>, InputPreparationFailure> {
+    ) -> Result<KeyedIds<'p>, InputPreparationFailure> {
         // Keep each original raw-ID association and validate every original
-        // scoped key as before. A linear index needs no duplicate hash table
-        // or speculative all-entry comparisons during insertion.
+        // scoped key as before.
         let mut preparation = self.preparation.borrow_mut();
         let mut entries = Vec::new();
         for node in &admitted.resolved_graph().nodes {
@@ -359,7 +401,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             preparation.reserve_bytes(0)?;
             entries.push((key, &node.node_id));
         }
-        Ok(entries)
+        KeyedIds::new(entries, &mut preparation)
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
@@ -389,17 +431,10 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     ) -> Option<&'p CheckedSemanticNodeV2> {
         self.types()
             .apply(|preparation| {
-                let mut selected = None;
-                // The old raw-ID map kept the last original row for a duplicate.
+                preparation.poll()?;
+                // The last original row of a duplicate id is the node.
                 // Canonical equivalence alone never establishes raw membership.
-                for node in &admitted.resolved_graph().nodes {
-                    preparation.poll()?;
-                    if crate::wire_id::compare_node_ids_native(&node.node_id, id, preparation)?
-                        .is_eq()
-                    {
-                        selected = Some(node);
-                    }
-                }
+                let selected = self.nodes.node(admitted, id, preparation)?;
                 if selected.is_some() {
                     preparation.reserve_bytes(0)?;
                 }
@@ -410,16 +445,13 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
-    fn id<'p>(
-        &self,
-        entries: &[(NodeKey, &'p CheckedNodeId)],
-        key: &NodeKey,
-    ) -> Option<&'p CheckedNodeId> {
+    fn id<'p>(&self, entries: &KeyedIds<'p>, key: &NodeKey) -> Option<&'p CheckedNodeId> {
         self.types()
             .apply(|preparation| {
-                // Original insertion order and reverse search preserve the old
-                // inverse map's last-row choice, including equal canonical keys.
-                for (original, id) in entries.iter().rev() {
+                preparation.poll()?;
+                // Equal canonical keys have one hash and are met last row
+                // first, so the last association of a key is its id.
+                for (original, id) in entries.candidates(key) {
                     preparation.poll()?;
                     let same =
                         crate::wire_id::compare_node_keys_native(original, key, preparation)?

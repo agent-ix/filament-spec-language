@@ -141,7 +141,7 @@ impl ReaderBuilder<'_, '_> {
         operation: &CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let children = self.project_arguments(id, Some(arguments), context, locals)?;
         let unary = || match children.as_slice() {

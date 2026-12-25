@@ -3,7 +3,7 @@
 
 use super::operation::Collection;
 use super::{
-    fault, BuildError, CheckedLiteral, CheckedNodeId, CheckedTerm, Context, NodeKind, NodeMap,
+    fault, BuildError, CheckedLiteral, CheckedNodeId, CheckedTerm, Context, LocalScope, NodeKind,
     ReaderBuilder, ReaderProjectedNode, ValueType, Visit,
 };
 use filament_exact::{CardinalityBound, CollectionType};
@@ -21,7 +21,7 @@ impl ReaderBuilder<'_, '_> {
         kind: Collection,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<Projected, BuildError> {
         let visit = match kind {
             Collection::Sequence | Collection::Set | Collection::Bag | Collection::OrderedSet => {
@@ -56,12 +56,12 @@ impl ReaderBuilder<'_, '_> {
         let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
             return Err(fault("reader-collection-query-binder-has-name").into());
         };
-        let slot = self.next_slot(context, locals)?;
+        let slot = self.next_slot(context, locals);
         let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
         let source = self.project_argument(id, source_term, context, locals)?;
-        let mut body_locals = locals.copy(self.map_funding())?;
+        let mut body_locals = locals.clone();
         if let Some(binder) = binder {
-            body_locals.insert(0, binder, slot, self.map_funding())?;
+            body_locals.insert(binder, slot, self.map_funding())?;
         }
         let body = self.project_argument(id, value, context, &body_locals)?;
         let children = self.copy_indices(&[source, body])?;
@@ -140,7 +140,7 @@ impl ReaderBuilder<'_, '_> {
         kind: Collection,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<Projected, BuildError> {
         let [source, CheckedTerm::Binding {
             name: outer, value, ..
@@ -162,18 +162,18 @@ impl ReaderBuilder<'_, '_> {
             _ => return Err(fault("reader-fold-has-one-identity-and-reduce-none").into()),
         };
         let source = self.project_argument(id, source, context, locals)?;
-        let accumulator = self.next_slot(context, locals)?;
+        let accumulator = self.next_slot(context, locals);
         let binder = accumulator
             .checked_add(1)
             .ok_or_else(|| fault("reader-fold-binder-fits"))?;
-        let mut scope = locals.copy(self.map_funding())?;
+        let mut scope = locals.clone();
         // The single-binder cache is keyed by application, so look up each name separately.
         for (name, slot) in [(outer, accumulator), (inner, binder)] {
             let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
                 return Err(fault("reader-fold-uses-named-bindings").into());
             };
             if let Some(node) = self.binder_node(name.as_ref(), step, slot, context)? {
-                scope.insert(0, node, slot, self.map_funding())?;
+                scope.insert(node, slot, self.map_funding())?;
             }
         }
         self.grow_frame(

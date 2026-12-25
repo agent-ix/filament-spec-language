@@ -3,7 +3,7 @@
 
 use super::{
     fault, operation, print_effective_id, projection_reference, reference_target, BuildError,
-    Context, NodeMap, ReaderBuilder, UnsupportedReason,
+    Context, LocalScope, ReaderBuilder, UnsupportedReason,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind, RecordField};
 use filament_contract_model::{
@@ -25,7 +25,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         operation: &filament_contract_model::CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let operand_term = arguments
             .first()
