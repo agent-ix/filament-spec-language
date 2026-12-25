@@ -1027,9 +1027,8 @@ pub(crate) fn try_assemble_units(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected =
-        kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
-            .expect("each unit's model selection admits");
+    let selected = kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
+        .expect("each unit's model selection admits");
     kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
