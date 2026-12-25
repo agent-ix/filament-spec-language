@@ -1425,9 +1425,14 @@ fn native_run_live_occurrence_limit_stops_deep_recursion() {
             "setting": "evaluation.live_occurrences"
         })
     );
+    // Each storage owner has its own limit (NFR-130-AC-1): a million live
+    // frames also need more than the default builder and pending bytes.
     let (code, document, stderr) = run_recursion(
         1_000_000,
-        json!({"evaluation": {"live_occurrences": 4_000_000}}),
+        json!({
+            "evaluation": {"live_occurrences": 4_000_000},
+            "bounds": {"builder_bytes": 4_294_967_296_u64, "pending_bytes": 4_294_967_296_u64},
+        }),
     );
     assert_eq!(code, Some(0), "{document} {stderr}");
     assert_eq!(
