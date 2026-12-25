@@ -10,7 +10,7 @@ use crate::bounded::{
 use crate::kernel::{self, admit_unit, assemble, built, read_domain_package};
 use crate::{neutral_package_input, reward_evaluator, TEST_PACKAGE_NAME};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_semantics::check::PackageDeclarations;
+use fsl_semantics::check::{PackageDeclarations, SourceCheckedGraph};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::intake::{admit, ModelPackageInput};
@@ -1289,8 +1289,8 @@ population orders: Order;
             total.field().value_type()
         );
     };
-    assert_eq!(bounds.lower().to_string(), "0");
-    assert_eq!(bounds.upper().to_string(), "3");
+    assert_eq!(kernel::integer_text(bounds.lower()), "0");
+    assert_eq!(kernel::integer_text(bounds.upper()), "3");
 }
 
 /// Inline ranges use the existing constrained-field alias identity and reach
@@ -1300,7 +1300,7 @@ population orders: Order;
 fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_exact::{Integer, Value, ValueType};
-    let mut admitted_types = Vec::new();
+    let mut graphs = Vec::new();
     for (declaration, field_type) in [("", "Int[-2,3]"), ("type Amount = Int[-2,3];\n", "Amount")] {
         let source = format!("language \"ix:native\" edition \"1-draft\";\ndomain \"example/shop\";\n{declaration}object Order {{ total: {field_type}; }}\npopulation orders: Order;\n");
         let parsed = fsl_forms::cst::parse(
@@ -1363,23 +1363,15 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
                 &reward_evaluator::ZeroRewardEvaluator,
             )
             .unwrap();
-        let types = graph.scope().types();
-        let order = types
-            .object_types()
-            .find(|object| object.name() == "M::Order")
-            .unwrap();
-        let total = types
-            .attributes(order.key())
-            .unwrap()
-            .iter()
-            .find(|attribute| attribute.field().name() == "total")
-            .unwrap();
-        let value_type = total.field().value_type();
+        let value_type = order_total_type(&graph);
         let ValueType::Int(bounds) = value_type else {
             panic!("the actual admitted field must stay bounded: {value_type:?}");
         };
         assert_eq!(
-            (bounds.lower().to_string(), bounds.upper().to_string()),
+            (
+                kernel::integer_text(bounds.lower()),
+                kernel::integer_text(bounds.upper())
+            ),
             ("-2".to_owned(), "3".to_owned())
         );
         for (value, expected) in [(-3_i64, false), (-2, true), (3, true), (4, false)] {
@@ -1393,9 +1385,25 @@ fn inline_integer_fields_retain_exact_admitted_bounds_and_origins() {
                 "admission of {value} under {field_type}"
             );
         }
-        admitted_types.push(value_type.clone());
+        graphs.push(graph);
     }
-    assert_eq!(admitted_types[0], admitted_types[1]);
+    assert_eq!(order_total_type(&graphs[0]), order_total_type(&graphs[1]));
+}
+
+/// The admitted type of `M::Order`'s `total` field.
+fn order_total_type(graph: &SourceCheckedGraph) -> &filament_exact::ValueType {
+    let types = graph.scope().types();
+    let order = types
+        .object_types()
+        .find(|object| object.name() == "M::Order")
+        .unwrap();
+    let total = types
+        .attributes(order.key())
+        .unwrap()
+        .iter()
+        .find(|attribute| attribute.field().name() == "total")
+        .unwrap();
+    total.field().value_type()
 }
 
 /// Invalid intervals reuse the scalar reader's refusals at the authored
