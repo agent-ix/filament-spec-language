@@ -29,7 +29,7 @@ struct RankedClaim<'a> {
 }
 
 #[implements("FR-940-AC-67")]
-pub(crate) fn prepared_rows<'a>(
+pub(super) fn prepared_rows<'a>(
     admitted: &'a CheckedPackageV2,
     input: &mut InputPreparation<'_>,
 ) -> PreparationResult<Vec<ClauseRow<'a>>> {
@@ -116,11 +116,12 @@ fn ordered_rows<'a>(
                 }
                 path_end += 1;
             }
-            // Retain root paths even when another declaration shares their
-            // suffix; the caller must refuse that ambiguity, not silently
-            // remove the root claim from the operation footprint.
-            if admitted.node_kind_with_budget(&own.row.declaration, input, LOCUS)?
-                == Some(CheckedNodeKind::State(StateForm::StateClause))
+            // The existing bare-name rule refuses an ambiguous suffix even
+            // when one of the competing declarations is at the root.
+            if (first.qualified_name.len() > 1
+                || (path_start == suffix_start && path_end == suffix_end))
+                && admitted.node_kind_with_budget(&own.row.declaration, input, LOCUS)?
+                    == Some(CheckedNodeKind::State(StateForm::StateClause))
             {
                 room_at(&mut selected, input, LOCUS)?;
                 selected.push((own.index, own.row));

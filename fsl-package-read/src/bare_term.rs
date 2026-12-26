@@ -51,7 +51,7 @@ use crate::reader_protocol_projection::{
 
 #[path = "bare_term_aggregate.rs"]
 mod aggregate;
-pub(crate) mod clause_inventory;
+mod clause_inventory;
 mod declaration;
 pub(crate) use declaration::{declaration_index, declaration_index_with};
 mod frame;
@@ -1683,8 +1683,7 @@ impl BarePackage<'_> {
     /// # Errors
     ///
     /// [`BareSelectionFailure`]: a witness refusal, or `MalformedNode` for a
-    /// clause node whose body, `self` parameter or anchor does not read; an
-    /// ambiguous bare claim name is refused rather than omitted.
+    /// clause node whose body, `self` parameter or anchor does not read.
     #[ix_trace_rs::string_edge]
     #[implements("FR-940-AC-77")]
     pub fn state_clause_declarations(
@@ -1707,9 +1706,6 @@ impl BarePackage<'_> {
         use filament_checked::model::observation::Observation;
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
         let package = self.package();
-        if prepared.is_none() {
-            self.reject_ambiguous_state_clause_names()?;
-        }
         let (_supply, identities) = self.witness()?;
         let (prepared, prepared_rows) = match prepared {
             Some((types, rows)) => (Some(types), Some(rows)),
@@ -1914,34 +1910,6 @@ impl BarePackage<'_> {
             });
         }
         Ok(declarations)
-    }
-
-    pub(super) fn reject_ambiguous_state_clause_names(
-        &self,
-    ) -> Result<(), BareSelectionFailure> {
-        use filament_contract_model::{CheckedNodeKind, StateForm};
-
-        let package = self.package();
-        let rows = package.claim_names().unwrap_or_default();
-        for row in rows {
-            if package.node_kind(&row.declaration)
-                != Some(CheckedNodeKind::State(StateForm::StateClause))
-            {
-                continue;
-            }
-            let name = row
-                .qualified_name
-                .iter()
-                .map(AsRef::as_ref)
-                .collect::<Vec<&str>>()
-                .join("::");
-            if crate::analysis_view::own_claim_row(rows, &name).is_none() {
-                return Err(BareSelectionFailure::AmbiguousClaimName {
-                    name: row.name.to_string(),
-                });
-            }
-        }
-        Ok(())
     }
 }
 
