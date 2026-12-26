@@ -68,7 +68,9 @@ Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, an
    confirm each is `Unverifiable`. Check each of the FR-314-AC-21 named
    rewrites with a valid instance and a false instance; additionally check
    `arith-leq-norm` with a declared Int bound, a different bound on the
-   incremented side, a compound bound, and a Real bound. Check another
+   incremented side, a compound bound, and a Real bound. Also check that an
+   active anchor shadowing either global Int operand as Real leaves the
+   rewrite undecided at its command. Check another
    arithmetic rewrite over Real, and `bool-double-not-elim` with an Int-sorted
    argument. Check `evaluate` with exact
    integer-literal `+`, `-` and `*` expressions, a false equality and an
