@@ -483,7 +483,7 @@ fn has_induction_query(clause: &CheckedTemporalClause) -> bool {
     match clause.property_form() {
         None | Some(PropertyForm::Liveness) => false,
         Some(PropertyForm::BoundedMltl) => {
-            matches!(clause.activation(), Activation::Each { .. })
+            matches!(clause.activation(), Activation::Each { guarded: false })
                 && matches!(
                     super::automaton::shape::closure_shape(clause),
                     Some((BoundedKind::Eventually, _, _))
