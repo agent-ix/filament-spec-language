@@ -2560,6 +2560,7 @@ fn replay_request<'a>(
                 .iter()
                 .map(FixtureCheckedCopy::fixture_copy)
                 .collect(),
+            expansions: Default::default(),
             reference_budget: subject.reference_budget.clone(),
         },
         claim: claim.clone(),

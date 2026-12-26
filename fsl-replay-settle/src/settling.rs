@@ -277,6 +277,7 @@ pub(crate) fn copy_subject<'a>(
             limits: subject.limits,
             proof_bounds,
             reference_budget: subject.reference_budget.clone(),
+            expansions: subject.expansions.clone(),
         },
     )
 }

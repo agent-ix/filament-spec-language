@@ -2627,6 +2627,7 @@ mod tests {
                     },
                     limits: limits.subject,
                     proof_bounds: Vec::new(),
+                    expansions: Default::default(),
                     reference_budget: None,
                 },
                 protocol: "unentered".to_owned(),

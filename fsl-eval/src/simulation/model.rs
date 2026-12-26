@@ -20,7 +20,9 @@ pub(super) use admission_failure::fault;
 use admission_failure::refused;
 mod behaviours;
 mod claim_expansions;
-pub use claim_expansions::ExpansionReader;
+#[cfg(feature = "test-support")]
+pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
+pub use claim_expansions::{CheckerExpansions, ExpansionReader};
 mod clock_domain;
 mod clock_size;
 pub use clock_domain::ClockDomainRefusal;

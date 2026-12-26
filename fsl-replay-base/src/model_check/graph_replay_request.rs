@@ -78,6 +78,7 @@ impl<'r, 'p> GraphRunRequest<'r, 'p> {
             limits: self.limits,
             proof_bounds,
             reference_budget: self.reference_budget.cloned(),
+            expansions: Default::default(),
         })
     }
 }

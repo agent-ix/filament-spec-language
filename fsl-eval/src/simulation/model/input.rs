@@ -342,7 +342,7 @@ pub struct ModelCheckInput<'a> {
     pub(crate) session_limits: filament_eval::SessionLimits,
     /// The expansions the claims of one request keep for each other, shared by
     /// every clone of this input; `None` where each system expands alone.
-    pub(super) claim_expansions: Option<std::sync::Arc<super::claim_expansions::ClaimExpansions>>,
+    pub(super) claim_expansions: Option<super::claim_expansions::ClaimExpansions<'a>>,
     #[cfg(feature = "engine-probe")]
     pub(super) work_observer: Option<std::sync::Arc<dyn super::probe::ModelWorkObserver>>,
 }
@@ -395,14 +395,6 @@ impl<'a> ModelCheckInput<'a> {
     #[must_use]
     pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
         self.session_limits = limits;
-        self
-    }
-
-    /// Let the systems built from this input and its clones keep their
-    /// expansions for each other: see [`super::ModelSystem::sharing_expansions`].
-    #[must_use]
-    pub fn with_claim_expansions(mut self) -> Self {
-        self.claim_expansions = Some(std::sync::Arc::default());
         self
     }
 
@@ -1611,6 +1603,8 @@ pub struct PackageModelInput<'p> {
     reference_budget: Option<ReferenceBudget>,
     original_reference_budget: Option<ReferenceBudget>,
     reference_rebound: bool,
+    /// The expansions the claims of one package run keep for each other.
+    claim_expansions: Option<super::claim_expansions::ClaimExpansions<'p>>,
 }
 
 impl<'p> PackageModelInput<'p> {
@@ -1762,6 +1756,22 @@ impl<'p> PackageModelInput<'p> {
             Some(_) => self.reference_rebound = true,
         }
         self.reference_budget = Some(binding);
+        self
+    }
+
+    /// Let every input read from this owner share the expansions of a package
+    /// run over `packages` and `snapshots`: see
+    /// [`super::ModelSystem::sharing_expansions`].
+    #[must_use]
+    #[implements("FR-126-AC-36")]
+    pub fn with_claim_expansions(
+        mut self,
+        packages: &'p fsl_semantics::model::intake::ModelPackageInput,
+        snapshots: &'p fsl_semantics::model::observation::DocumentProvision,
+    ) -> Self {
+        self.claim_expansions = Some(super::claim_expansions::ClaimExpansions::new(
+            packages, snapshots,
+        ));
         self
     }
 
@@ -2399,6 +2409,7 @@ impl<'p> PackageModelInput<'p> {
             reference_budget: None,
             original_reference_budget: None,
             reference_rebound: false,
+            claim_expansions: None,
             clock_declarations,
             value_worlds: std::sync::Mutex::new(Vec::new()),
             value_parameters: std::sync::Mutex::new(Vec::new()),
@@ -2993,7 +3004,7 @@ impl<'p> PackageModelInput<'p> {
             package_owner: Some(self),
             cache: fsl_foundation::cache::default_cache_owner(),
             session_limits: filament_eval::SessionLimits::default(),
-            claim_expansions: None,
+            claim_expansions: self.claim_expansions.clone(),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }

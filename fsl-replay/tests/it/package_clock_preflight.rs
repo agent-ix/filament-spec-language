@@ -209,6 +209,7 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                 },
                 limits: simulation.limits,
                 proof_bounds: Vec::new(),
+                expansions: Default::default(),
                 reference_budget: None,
             };
             validate_settlement_clocks(&subject, CheckItem::Clause { claim: &claim }, &[],

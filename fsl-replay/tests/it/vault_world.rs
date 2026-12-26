@@ -767,6 +767,7 @@ impl World {
             proof_bounds,
         } = self.subject();
         fsl_replay::CheckedSubject {
+            expansions: Default::default(),
             reference_budget: None,
             package: fsl_replay::SubjectPackage::Source {
                 package: &self.package,

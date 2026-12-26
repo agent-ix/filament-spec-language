@@ -351,6 +351,7 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
                 limits: certificate_simulation.limits,
                 proof_bounds: self.certificate_proof_bounds,
                 reference_budget: None,
+                expansions: Default::default(),
             },
             package_provision: Ok(None),
             item: fsl_replay::CheckItem::DeadlockFreedom,

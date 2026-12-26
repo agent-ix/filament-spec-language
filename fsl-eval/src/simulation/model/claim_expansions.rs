@@ -9,15 +9,18 @@
 //! wrong successor cannot reach it.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use filament_exact::{length_amount, IntegerInterval, StorageBudget, StorageLease, ValueLimits};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::model::observation::{DocumentRef, SelectedAnchor};
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, SelectedAnchor};
 use ix_trace_rs::implements;
 
-use super::{ModelExpansion, ModelFinding, ModelSimState, ModelSystem, SubjectRunLimits};
+use super::{
+    ModelCheckInput, ModelExpansion, ModelFinding, ModelSimState, ModelSystem, SubjectRunLimits,
+};
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::{StateKey, StateKeyError, StateKeyMap};
@@ -35,19 +38,28 @@ pub enum ExpansionReader {
     CertificateChecker,
 }
 
-/// The expansions one request keeps, one set for each [`ExpansionReader`].
-#[derive(Default)]
-pub(super) struct ClaimExpansions {
-    engine: OnceLock<Kept>,
-    checker: OnceLock<Kept>,
+/// The expansions one request keeps, one set for each [`ExpansionReader`]. The
+/// request's documents are borrowed for as long as any holder of the set, so
+/// their addresses stand for them.
+#[derive(Clone)]
+pub(super) struct ClaimExpansions<'a> {
+    packages: &'a ModelPackageInput,
+    snapshots: &'a DocumentProvision,
+    /// `None` for a set handed to a certificate checker alone.
+    engine: Option<Arc<ReaderExpansions>>,
+    checker: Arc<ReaderExpansions>,
 }
 
-/// Everything besides the package that an expansion of a state reads. Two
-/// systems with equal subjects expand a state alike.
+/// A request's expansions as its certificate checkers hold them: those of
+/// earlier checkers, with no way to an engine's. The default holds none, and
+/// each checker then expands alone.
+#[derive(Clone, Default)]
+pub struct CheckerExpansions<'a>(Option<ClaimExpansions<'a>>);
+
+/// Everything besides the package and the request's documents that an expansion
+/// of a state reads. Two systems with equal subjects expand a state alike.
 #[derive(PartialEq)]
 struct ExpansionSubject {
-    packages: usize,
-    snapshots: usize,
     initial: Vec<DocumentRef>,
     universes: Vec<super::PopulationUniverse>,
     limits: SubjectRunLimits,
@@ -55,6 +67,12 @@ struct ExpansionSubject {
     values: ValueLimits,
     identity: IdentityLimits,
     proof_ranges: Arc<BTreeMap<DomainKey, IntegerInterval>>,
+}
+
+/// The expansions of one [`ExpansionReader`], by subject.
+struct ReaderExpansions {
+    cache: StorageBudget,
+    subjects: Mutex<Vec<Arc<Kept>>>,
 }
 
 struct Kept {
@@ -72,28 +90,125 @@ struct KeptStates {
 
 /// One system's use of its request's kept expansions.
 pub(super) struct SharedExpansions {
-    claims: Arc<ClaimExpansions>,
+    kept: Arc<Kept>,
+    #[cfg(feature = "test-support")]
     reader: ExpansionReader,
 }
 
-impl ClaimExpansions {
-    fn slot(&self, reader: ExpansionReader) -> &OnceLock<Kept> {
-        match reader {
-            ExpansionReader::Engine => &self.engine,
-            ExpansionReader::CertificateChecker => &self.checker,
+/// How many expansions the sharing systems of this thread generated and how
+/// many they read from an earlier claim's.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ExpansionCounts {
+    /// Expansions the engines generated.
+    pub engine_generated: u64,
+    /// Expansions an engine read from an earlier engine.
+    pub engine_read: u64,
+    /// Expansions the certificate checkers generated.
+    pub checker_generated: u64,
+    /// Expansions a certificate checker read from an earlier checker.
+    pub checker_read: u64,
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static COUNTS: std::cell::Cell<ExpansionCounts> =
+        const { std::cell::Cell::new(ExpansionCounts {
+            engine_generated: 0,
+            engine_read: 0,
+            checker_generated: 0,
+            checker_read: 0,
+        }) };
+}
+
+/// This thread's counts since the last call.
+#[cfg(feature = "test-support")]
+pub fn take_expansion_counts() -> ExpansionCounts {
+    COUNTS.take()
+}
+
+impl SharedExpansions {
+    #[cfg(feature = "test-support")]
+    fn count(&self, read: bool) {
+        let mut counts = COUNTS.get();
+        *match (self.reader, read) {
+            (ExpansionReader::Engine, false) => &mut counts.engine_generated,
+            (ExpansionReader::Engine, true) => &mut counts.engine_read,
+            (ExpansionReader::CertificateChecker, false) => &mut counts.checker_generated,
+            (ExpansionReader::CertificateChecker, true) => &mut counts.checker_read,
+        } += 1;
+        COUNTS.set(counts);
+    }
+}
+
+impl<'a> ClaimExpansions<'a> {
+    pub(super) fn new(packages: &'a ModelPackageInput, snapshots: &'a DocumentProvision) -> Self {
+        Self {
+            packages,
+            snapshots,
+            engine: Some(Arc::default()),
+            checker: Arc::default(),
         }
+    }
+
+    fn of(&self, reader: ExpansionReader) -> Option<&Arc<ReaderExpansions>> {
+        match reader {
+            ExpansionReader::Engine => self.engine.as_ref(),
+            ExpansionReader::CertificateChecker => Some(&self.checker),
+        }
+    }
+}
+
+impl<'a> ModelCheckInput<'a> {
+    /// Let the systems built from this input and its clones over `packages` and
+    /// `snapshots` keep their expansions for each other: see
+    /// [`ModelSystem::sharing_expansions`].
+    #[must_use]
+    #[implements("FR-126-AC-36")]
+    pub fn with_claim_expansions(
+        mut self,
+        packages: &'a ModelPackageInput,
+        snapshots: &'a DocumentProvision,
+    ) -> Self {
+        self.claim_expansions = Some(ClaimExpansions::new(packages, snapshots));
+        self
+    }
+
+    /// The part of this input's shared expansions a certificate checker holds.
+    #[must_use]
+    #[implements("FR-169-AC-20")]
+    pub fn checker_expansions(&self) -> CheckerExpansions<'a> {
+        CheckerExpansions(self.claim_expansions.clone().map(|claims| ClaimExpansions {
+            engine: None,
+            ..claims
+        }))
+    }
+
+    /// This input, which a checker built from its own package, sharing the
+    /// expansions of the request's other checkers.
+    #[must_use]
+    #[implements("FR-169-AC-20")]
+    pub fn with_checker_expansions(mut self, expansions: CheckerExpansions<'a>) -> Self {
+        self.claim_expansions = expansions.0;
+        self
     }
 }
 
 impl ModelSystem<'_> {
     /// This system reading and adding to the expansions its request keeps for
-    /// `reader`. A system over another subject than the first of that reader,
-    /// or one whose expansions are charged or observed one by one, keeps
-    /// expanding on its own.
+    /// `reader` and this system's subject. A system over other documents than
+    /// the request's, or one whose expansions are charged or observed one by
+    /// one, keeps expanding on its own.
     #[must_use]
     #[implements("FR-126-AC-36")]
     pub fn sharing_expansions(mut self, reader: ExpansionReader, ctx: &EvalContext<'_>) -> Self {
-        let Some(claims) = self.input.claim_expansions.clone() else {
+        let Some(claims) = self.input.claim_expansions.as_ref().filter(|claims| {
+            std::ptr::eq(claims.packages, self.worker_request.packages)
+                && std::ptr::eq(claims.snapshots, self.worker_request.snapshots)
+        }) else {
+            return self;
+        };
+        let Some(expansions) = claims.of(reader).map(Arc::clone) else {
             return self;
         };
         #[cfg(feature = "engine-probe")]
@@ -108,8 +223,6 @@ impl ModelSystem<'_> {
             return self;
         }
         let subject = ExpansionSubject {
-            packages: std::ptr::from_ref(self.worker_request.packages).addr(),
-            snapshots: std::ptr::from_ref(self.worker_request.snapshots).addr(),
             initial: self.worker_request.initial.clone(),
             universes: self.worker_request.universes.clone(),
             limits: self.worker_request.limits,
@@ -118,23 +231,11 @@ impl ModelSystem<'_> {
             identity: self.identity,
             proof_ranges: Arc::clone(&self.proof_integer_ranges),
         };
-        let slot = claims.slot(reader);
-        if let Some(kept) = slot.get() {
-            if kept.subject != subject {
-                return self;
-            }
-        } else {
-            let kept = Kept {
-                subject,
-                cache: StorageBudget::new(filament_exact::StorageClass::Cache, KEPT_BYTES),
-                states: Mutex::default(),
-            };
-            // Another system set the slot first: this one expands alone.
-            if slot.set(kept).is_err() {
-                return self;
-            }
-        }
-        self.shared_expansions = Some(SharedExpansions { claims, reader });
+        self.shared_expansions = Some(SharedExpansions {
+            kept: expansions.kept_for(subject),
+            #[cfg(feature = "test-support")]
+            reader,
+        });
         self
     }
 
@@ -151,11 +252,7 @@ impl ModelSystem<'_> {
         ctx: &mut EvalContext<'_>,
         expand: impl FnOnce(&mut EvalContext<'_>) -> Result<ModelExpansion, ExpansionFailure>,
     ) -> Result<ModelExpansion, ExpansionFailure> {
-        let Some(kept) = self
-            .shared_expansions
-            .as_ref()
-            .and_then(|shared| shared.claims.slot(shared.reader).get())
-        else {
+        let Some(shared) = &self.shared_expansions else {
             return expand(ctx);
         };
         let key = match self.canonical_state_key_ref(state, ctx) {
@@ -164,13 +261,43 @@ impl ModelSystem<'_> {
             Err(StateKeyError::Stopped(stop)) => return Err(ExpansionFailure::Stopped(stop)),
             Err(StateKeyError::NotAStop(stop)) => return Err(ExpansionFailure::from_stop(stop.0)),
         };
-        if let Some(found) = kept.find(key, state.anchor()) {
+        if let Some(found) = shared.kept.find(key, state.anchor()) {
             ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            #[cfg(feature = "test-support")]
+            shared.count(true);
             return Ok(ModelExpansion::clone(&found));
         }
+        #[cfg(feature = "test-support")]
+        shared.count(false);
         let expanded = expand(ctx)?;
-        kept.keep(key, state.anchor(), &expanded);
+        shared.kept.keep(key, state.anchor(), &expanded);
         Ok(expanded)
+    }
+}
+
+impl Default for ReaderExpansions {
+    fn default() -> Self {
+        Self {
+            cache: StorageBudget::new(filament_exact::StorageClass::Cache, KEPT_BYTES),
+            subjects: Mutex::default(),
+        }
+    }
+}
+
+impl ReaderExpansions {
+    /// The expansions of `subject`, none yet when it is the first over it.
+    fn kept_for(&self, subject: ExpansionSubject) -> Arc<Kept> {
+        let mut subjects = self.subjects.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(kept) = subjects.iter().find(|kept| kept.subject == subject) {
+            return Arc::clone(kept);
+        }
+        let kept = Arc::new(Kept {
+            subject,
+            cache: self.cache.clone(),
+            states: Mutex::default(),
+        });
+        subjects.push(Arc::clone(&kept));
+        kept
     }
 }
 
@@ -290,7 +417,13 @@ mod tests {
         let world = counter();
         let plain = world.system();
         let input = plain.input().clone();
-        let shared = input.clone().with_claim_expansions();
+        let request = &plain.worker_request;
+        let shared = input
+            .clone()
+            .with_claim_expansions(request.packages, request.snapshots);
+        let checked = input
+            .clone()
+            .with_checker_expansions(shared.checker_expansions());
         let system = |input, reader, max_candidates| {
             let system = world
                 .admit_input(input, max_candidates)
@@ -305,9 +438,12 @@ mod tests {
         assert_eq!(keys.len(), 4);
         for (input, reader, max_candidates, generates) in [
             (&shared, engine, 100, false),
-            (&shared, checker, 100, true),
-            (&shared, checker, 100, false),
+            (&checked, checker, 100, true),
+            (&checked, checker, 100, false),
+            (&checked, engine, 100, true),
             (&shared, engine, 101, true),
+            (&shared, engine, 101, false),
+            (&shared, engine, 100, false),
             (&input, engine, 100, true),
         ] {
             let found = expands(&system(input.clone(), reader, max_candidates), &plain);

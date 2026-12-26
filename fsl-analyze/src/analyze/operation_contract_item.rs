@@ -420,6 +420,7 @@ fn complete_item(
             limits: subject.limits,
             proof_bounds: Vec::new(),
             reference_budget,
+            expansions: Default::default(),
         },
         claim: request.claim.claim,
         abstract_initial,
