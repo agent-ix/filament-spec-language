@@ -3642,7 +3642,24 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 }
             }
             Task::CheckSequenceLiteralBound(node, location) => {
-                let NodeKind::Literal(literal) = node.kind() else {
+                // Checked integer literals can be wrapped in a direct Coerce
+                // node. Inspect only that admitted wrapper so the bound is
+                // enforced before evaluating the coercion (and before any
+                // later bound expression), while retaining the Seq child's
+                // source location.
+                let literal_node = match node.kind() {
+                    NodeKind::Literal(_) => node,
+                    NodeKind::Coerce(operand, _) => {
+                        let operand = node.at(*operand);
+                        if matches!(operand.kind(), NodeKind::Literal(_)) {
+                            operand
+                        } else {
+                            return Ok(());
+                        }
+                    }
+                    _ => return Ok(()),
+                };
+                let NodeKind::Literal(literal) = literal_node.kind() else {
                     return Ok(());
                 };
                 let Value::Integer(integer) = N::literal(literal) else {
