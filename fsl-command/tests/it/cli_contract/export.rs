@@ -4,7 +4,7 @@
 //! an assembled export, a below-floor refusal, an exhausted output budget,
 //! output protection, limit refusals, and odd input.
 
-use fsl_command::command::RequestOverrides;
+use fsl_command::command::{ExportSelection, RequestOverrides};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -167,7 +167,7 @@ temporal Bounded using t over (c: Counter::Counter) clock "model-steps" on origi
 
 fn export_boolean_parameter(profile: &str, extension: &str) -> String {
     let case = Case::new();
-    let mut request = counter_request(
+    let request = counter_request(
         &case,
         BOOLEAN_PARAMETER_COUNTER.as_bytes(),
         json!({"profile": profile, "obligations": ["Bounded"], "initial": "start.json"}),
@@ -187,17 +187,21 @@ fn export_boolean_parameter(profile: &str, extension: &str) -> String {
     }]);
     case.json("counter.json", &model);
     let filename = format!("counter.{extension}");
-    request["request"]["export"]["output"] = json!({"file": filename});
-    let outcome = plain(&case.json("export.json", &request));
+    let target = case.path(&filename);
+    let path = case.json("export.json", &request);
+    let outcome = selected_export(
+        &path,
+        &RequestOverrides {
+            output: Some(&target),
+            ..RequestOverrides::default()
+        },
+    );
     let document = outcome.expect("export", "success", 0);
     let export = &document["result"]["export"];
     assert_eq!(export["status"], "assembled", "{document}");
     assert_eq!(export["mapping_profile_id"], profile);
     let text = export["target_text"].as_str().unwrap();
-    assert_eq!(
-        std::fs::read(case.path(&filename)).unwrap(),
-        text.as_bytes()
-    );
+    assert_eq!(std::fs::read(target).unwrap(), text.as_bytes());
     let records = export["records"].as_array().unwrap();
     assert_eq!(records.len(), 1, "{records:?}");
     let record = &records[0];
@@ -219,6 +223,18 @@ fn export_boolean_parameter(profile: &str, extension: &str) -> String {
         );
     }
     text.to_owned()
+}
+
+fn selected_export(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> super::Outcome {
+    use fsl_command::command::{run, RunRequest};
+    match run(&mut RunRequest {
+        export: Some(ExportSelection::Ordinary),
+        overrides: *overrides,
+        ..RunRequest::new(path, &mut crate::negotiation::Fr290)
+    }) {
+        Ok(result) => super::Outcome::from_document(&result.outcome.unwrap(), result.exit_code),
+        Err(error) => super::Outcome::refusal(&error),
+    }
 }
 
 #[test]
