@@ -92,7 +92,7 @@ Tag tests `#[trace("TC-3008", "FR-249-AC-7")]` to
   work-4 fixed priority, equals that EN-7 label, and its replay is reproduced.
   Each of the other three ordinary-default `BReduced` EN-6 requests returns
   an independently accepted proof agreeing with EN-7, or typed `incomplete`
-  / `limit-reached` naming `max_check_work`, value 100000 and setting
+  / `limit-reached` naming `max_check_work`, value 10000000 and setting
   `zone_check.max_check_work`, with no accepted certificate. A work stop
   asserts no EN-6 proof agreement. There is no default wall-time deadline.
   The original work-4 fixed-priority refutation in step 3 remains a valid
