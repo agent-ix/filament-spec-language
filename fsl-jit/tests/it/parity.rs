@@ -7,6 +7,40 @@ use ix_trace_rs::trace;
 use fsl_jit::Jit;
 use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
+use crate::common::{interpreted, jitted, package_with_mode, prepare, ROOMY};
+
+#[trace("FR-563-AC-23", "FR-093-AC-67")]
+#[test]
+fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {
+    let package = package_with_mode(
+        "function bounded using v(): Int[0, 3] pure { convert<Int[0, 3]>(7) }\n\
+         function fractional using v(): Integer pure { convert<Integer>(rational(1, 2)) }",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let prepared = prepare(&package, &["bounded", "fractional"]);
+    for function in ["bounded", "fractional"] {
+        let expected = interpreted(&package, function, &[], ROOMY);
+        let actual = jitted(&prepared, &package, function, &[], ROOMY);
+        assert_eq!(actual.result, expected.result, "{function}");
+    }
+}
+
+#[trace("FR-563-AC-23", "FR-109-AC-14")]
+#[test]
+fn kernel_checked_sum_seed_refusal_points_to_the_summand() {
+    let package = package_with_mode(
+        "type Pos = Int[1, 9];\n\
+         type Total = Int[0, 3];\n\
+         function amounts using v(): Sequence<Pos>[2, 2] pure { sequence[9, 9] }\n\
+         function total using v(): Total pure { sum<Total>(n in amounts(): n) }",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let prepared = prepare(&package, &["total"]);
+    let expected = interpreted(&package, "total", &[], ROOMY);
+    let actual = jitted(&prepared, &package, "total", &[], ROOMY);
+    assert_eq!(actual.result, expected.result);
+}
+
 /// Smoke test, deliberately untagged (TC-1386 verifies the runner itself, in
 /// `fsl-conformance`): the first 200 admitted units at the default seed show no
 /// finding. It stops before unit 555, so it is not the gate.

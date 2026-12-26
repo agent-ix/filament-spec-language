@@ -108,13 +108,13 @@ fn tail_mutual_recursion_uses_small_native_stack() {
 
 #[trace("FR-1056-AC-2")]
 #[test]
-fn long_acyclic_call_chain_keeps_its_native_calls() {
+fn long_acyclic_call_chain_uses_bounded_native_stack() {
     std::thread::Builder::new()
-        .stack_size(8 * 1024 * 1024)
+        .stack_size(512 * 1024)
         .spawn(|| {
             let mut declarations = String::new();
-            for index in (0..256).rev() {
-                let body = if index == 255 {
+            for index in (0..15_000).rev() {
+                let body = if index == 14_999 {
                     "0".to_owned()
                 } else {
                     format!("chain_{}(n)", index + 1)
