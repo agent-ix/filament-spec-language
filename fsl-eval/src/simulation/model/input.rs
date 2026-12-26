@@ -340,6 +340,9 @@ pub struct ModelCheckInput<'a> {
     cache: filament_exact::StorageBudget,
     /// The request's live-evaluation ceiling for model-check state clauses.
     pub(crate) session_limits: filament_eval::SessionLimits,
+    /// The expansions the claims of one request keep for each other, shared by
+    /// every clone of this input; `None` where each system expands alone.
+    pub(super) claim_expansions: Option<std::sync::Arc<super::claim_expansions::ClaimExpansions>>,
     #[cfg(feature = "engine-probe")]
     pub(super) work_observer: Option<std::sync::Arc<dyn super::probe::ModelWorkObserver>>,
 }
@@ -392,6 +395,14 @@ impl<'a> ModelCheckInput<'a> {
     #[must_use]
     pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
         self.session_limits = limits;
+        self
+    }
+
+    /// Let the systems built from this input and its clones keep their
+    /// expansions for each other: see [`super::ModelSystem::sharing_expansions`].
+    #[must_use]
+    pub fn with_claim_expansions(mut self) -> Self {
+        self.claim_expansions = Some(std::sync::Arc::default());
         self
     }
 
@@ -551,6 +562,7 @@ impl<'a> ModelCheckInput<'a> {
             package_owner: None,
             cache: fsl_foundation::cache::default_cache_owner(),
             session_limits: filament_eval::SessionLimits::default(),
+            claim_expansions: None,
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }
@@ -2981,6 +2993,7 @@ impl<'p> PackageModelInput<'p> {
             package_owner: Some(self),
             cache: fsl_foundation::cache::default_cache_owner(),
             session_limits: filament_eval::SessionLimits::default(),
+            claim_expansions: None,
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }

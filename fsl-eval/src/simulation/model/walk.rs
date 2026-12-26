@@ -1921,7 +1921,9 @@ pub(super) fn expand_state(
     };
     match enforcement {
         Some(_) => run(ctx),
-        None => system.remembering_bound(state, None, false, ctx, run),
+        None => system.expansion_kept(state, ctx, |ctx| {
+            system.remembering_bound(state, None, false, ctx, run)
+        }),
     }
 }
 

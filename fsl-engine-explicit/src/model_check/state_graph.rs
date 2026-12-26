@@ -41,7 +41,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
+    check_model_bounds, ExpansionReader, ModelSystem, NoClaimInstances, PredicateReading,
 };
 use fsl_eval::simulation::{ExpansionFailure, Permutation, StateKey, SymmetryGroup};
 use fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete;
@@ -822,7 +822,8 @@ pub fn check_state_graph_with_accounting(
             }
             None => return Err(ModelCheckRefusal::Admission(Box::new(failure))),
         },
-    };
+    }
+    .sharing_expansions(ExpansionReader::Engine, ctx);
     check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
     if let Some(name) = &request.reductions.constraint {

@@ -732,7 +732,8 @@ impl<'a> RunInput<'a> {
     pub fn source(package: &'a fsl_package::CheckedPackage) -> Self {
         Self {
             package,
-            model: fsl_eval::simulation::model::ModelCheckInput::source(package),
+            model: fsl_eval::simulation::model::ModelCheckInput::source(package)
+                .with_claim_expansions(),
             invocation: None,
             source_observation: None,
         }

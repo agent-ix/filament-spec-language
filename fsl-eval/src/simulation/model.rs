@@ -19,6 +19,8 @@ mod application;
 pub(super) use admission_failure::fault;
 use admission_failure::refused;
 mod behaviours;
+mod claim_expansions;
+pub use claim_expansions::ExpansionReader;
 mod clock_domain;
 mod clock_size;
 pub use clock_domain::ClockDomainRefusal;
@@ -1682,6 +1684,8 @@ pub struct ModelSystem<'a> {
     identity: IdentityLimits,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
+    /// The expansions this system shares with the request's other claims.
+    shared_expansions: Option<claim_expansions::SharedExpansions>,
     /// One cumulative owner across every sampled and rebuilt trace of this request.
     output_admission: std::sync::Mutex<OutputAdmission>,
     worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
@@ -1778,7 +1782,7 @@ pub struct ModelSystem<'a> {
     tester_quantities: std::sync::atomic::AtomicBool,
     /// EN-1's explicit integer-range proof bounds, keyed by the same root
     /// identity FR-331 uses for the subject's unbounded extent.
-    proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
+    proof_integer_ranges: Arc<BTreeMap<DomainKey, IntegerInterval>>,
     /// FR-752: value-bound cuts observed while building this run's successors.
     value_bound_cuts: std::sync::Mutex<Vec<ModelBasedValueBoundCut>>,
     /// The transitions whose application was cut, in the order met, while a
@@ -2386,7 +2390,7 @@ impl<'a> ModelSystem<'a> {
             };
             ranges.insert(proof.domain().clone(), range.checked_copy(bounds, storage)?);
         }
-        self.proof_integer_ranges = ranges;
+        self.proof_integer_ranges = Arc::new(ranges);
         Ok(self)
     }
 
@@ -3530,6 +3534,7 @@ impl<'a> ModelSystem<'a> {
         )?;
         let system = Self {
             identity: input.operation_identity_limits(),
+            shared_expansions: None,
             output_admission: std::sync::Mutex::new(OutputAdmission::new(output_admission_limits(
                 &worker_request.limits.emit,
             ))),
@@ -3577,7 +3582,7 @@ impl<'a> ModelSystem<'a> {
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
             tester_quantities: std::sync::atomic::AtomicBool::new(false),
-            proof_integer_ranges: BTreeMap::new(),
+            proof_integer_ranges: Arc::default(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             cut_capture: std::sync::Mutex::new(None),
             canonical: encode::Canonicalizer::default(),
