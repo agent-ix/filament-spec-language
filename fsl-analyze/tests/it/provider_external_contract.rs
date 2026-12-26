@@ -402,32 +402,78 @@ impl ExternalProvider for ScalarUnsatProvider {
 }
 
 #[test]
-#[trace("FR-1065-AC-3", "FR-1065-AC-10", "FSpec-FR-483-AC-2")]
+#[trace("FR-1065-AC-3", "FR-1065-AC-10", "FSpec-FR-483-AC-2", "FSpec-FR-483-AC-4")]
 fn scalar_unsat_distinguishes_unreached_from_reached_division() {
     const DEAD: &str = "function q using v(b: Int[0,3]): Integer pure {
         let a: Integer = 10 in if b > 5 then a div b else 0 }";
     const REACHED: &str = "function q using v(b: Int[1,2]): Integer pure {
         let a: Integer = 10 in a div b }";
+    const UNBOUNDED_DEAD: &str = "function q using v(b: Integer): Integer pure {
+        let a: Integer = 10 in if b > 0 and b < 0 then a div b else 0 }";
+    const LARGE_REACHED: &str = "function q using v(b: Integer): Integer pure {
+        let a: Integer = 10 in if b > 1267650600228229401496703205377 then a div b else 0 }";
+    enum Expected {
+        Proved,
+        Vacuous,
+        Inconclusive,
+        MaxCases,
+    }
     let engine = engines_for(
-        Box::new(ScalarUnsatProvider), false, ProviderOrigin::Process,
+        Box::new(ScalarUnsatProvider),
+        false,
+        ProviderOrigin::Linked,
         fsl_route::ProviderParty::ThirdParty,
     );
-    for (declaration, vacuous) in [(REACHED, false), (DEAD, true)] {
+    let mut mismatches = Vec::new();
+    for (declaration, expected) in [
+        (REACHED, Expected::Proved),
+        (DEAD, Expected::Vacuous),
+        (DIV14_HOLDING, Expected::Proved),
+        (LARGE_REACHED, Expected::Proved),
+        (UNBOUNDED_DEAD, Expected::Inconclusive),
+        (REACHED, Expected::MaxCases),
+    ] {
         let fixture = Fixture::new(declaration);
-        let (_, served) = both_entries_under(
-            &fixture, &engine, false, CertificationPolicy::AdmitAny,
-            vec![fixture.item(&engine, ExtentClassification::Unbounded {
+        let mut item = fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
                 finite_bound_available: false,
-            })],
+            },
+        );
+        if matches!(expected, Expected::MaxCases) {
+            item.item.options.max_cases = Some(std::num::NonZeroU64::MIN);
+        }
+        let (_, served) = both_entries_under(
+            &fixture,
+            &engine,
+            false,
+            CertificationPolicy::AdmitAny,
+            vec![item],
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
         );
         let actual = served.records[0].value();
-        if vacuous {
-            assert!(matches!(actual, TerminalValue::Inconclusive(InconclusiveCause::KaniVacuousProof)), "{actual:?}");
-        } else {
-            assert!(matches!(actual, TerminalValue::Proved { .. }), "{actual:?}");
+        let correct = match expected {
+            Expected::Proved => matches!(actual, TerminalValue::Proved { .. }),
+            Expected::Vacuous => matches!(
+                actual,
+                TerminalValue::Inconclusive(InconclusiveCause::KaniVacuousProof)
+            ),
+            Expected::Inconclusive => matches!(
+                actual,
+                TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+            ),
+            Expected::MaxCases => matches!(
+                actual,
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if **stop == fsl_replay_base::result::terminal_data::ModelCheckLimit::ValueCheckMaxCases
+                        .stop_record(1, None)
+            ),
+        };
+        if !correct {
+            mismatches.push((declaration, format!("{actual:?}")));
         }
     }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
 }
 
 impl ExternalProvider for ScalarQueryRefusalProvider {
