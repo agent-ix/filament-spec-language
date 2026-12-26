@@ -129,11 +129,19 @@ fn long_acyclic_call_chain_uses_bounded_native_stack() {
 #[trace("FR-560-AC-9")]
 #[test]
 fn checked_expression_depth_does_not_grow_the_preparation_stack() {
+    use std::fmt::Write;
+
     for depth in [10_000, 100_000] {
-        let declaration = format!(
-            "function deep using v(x: Int[0, 1]): Integer pure {{ x{} }}",
-            " + 1".repeat(depth)
-        );
+        let mut declaration = "function deep using v(x: Int[0, 1]): Int[0, 1] pure { ".to_owned();
+        // A deep binding chain exercises lowering depth directly. It keeps
+        // the fixture's exact arithmetic and generated machine code small.
+        let mut previous = "x".to_owned();
+        for index in 0..depth {
+            let binding = format!("binding_{index}");
+            write!(declaration, "let {binding} = {previous} in ").unwrap();
+            previous = binding;
+        }
+        write!(declaration, "{previous} }}").unwrap();
         let package = package_of(&declaration);
         std::thread::scope(|scope| {
             std::thread::Builder::new()
