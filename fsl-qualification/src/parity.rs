@@ -2810,7 +2810,7 @@ impl ProgramGenerator {
                 "function {name} using v({}): Int[-30, 30] pure {{ {expression} }}\n",
                 parameters.join(", ")
             ));
-            let arguments = (0..4)
+            let arguments: Vec<Vec<Value>> = (0..4)
                 .map(|tuple| {
                     (0..arity)
                         .map(|parameter| {
