@@ -434,15 +434,32 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
             form: "test-state-clause-inventory",
         },
     );
-    let inventory = crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut preparation)
-        .expect("the foreign fixture's claim-name inventory is structurally valid");
-    assert!(
-        inventory.rows.iter().any(|(_, row)| {
-            row.qualified_name.len() == 1 && row.qualified_name[0].as_ref() == "P"
-        }),
-        "the bare P row must reach state_clause_declarations' ambiguity refusal"
+    let package_graph = admitted.resolved_graph();
+    let graph = crate::wire_id::WireGraph::try_with_operand_rows_native(
+        package_graph.nodes.iter().map(|node| &node.node_id),
+        &package_graph.operand_rows,
+        &mut preparation,
+    )
+    .expect("the fixture package has a valid native graph");
+    let state = fsl_semantics::model::state::StateModel::from_views(
+        Vec::new(),
+        filament_semantic_value::declaration::TypeEnvironment::default(),
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    assert_eq!(inventory.ambiguous_state_clause_name, Some("P"));
+    let result = crate::BarePackage::new(&admitted).state_clause_declarations_in_model(
+        &state,
+        &graph,
+        &mut preparation,
+    );
+    assert!(
+        matches!(
+            result,
+            Err(crate::bare_term::ImportedClauseFailure::Selection(
+                crate::BareSelectionFailure::AmbiguousClaimName { ref name }
+            )) if name == "P"
+        ),
+        "the prepared reader must refuse the ambiguous bare P name: {result:?}"
+    );
 
     let cancelled = filament_exact::Cancel::new();
     cancelled.cancel(filament_exact::CancelCause::Requested);
@@ -457,18 +474,17 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
         },
     );
     assert!(matches!(
-        crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut cancelled_preparation),
-        Err(crate::input_preparation::InputPreparationFailure::Stop(
-            filament_exact::Stop::Cancelled { .. }
+        crate::BarePackage::new(&admitted).state_clause_declarations_in_model(
+            &state,
+            &graph,
+            &mut cancelled_preparation,
+        ),
+        Err(crate::bare_term::ImportedClauseFailure::Preparation(
+            crate::input_preparation::InputPreparationFailure::Stop(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                }
+            )
         ))
     ));
-
-    let result = crate::BarePackage::new(&admitted).state_clause_declarations(&bounds, &storage);
-    assert!(
-        matches!(
-            result,
-            Err(crate::BareSelectionFailure::AmbiguousClaimName { ref name }) if name == "P"
-        ),
-        "state_clause_declarations must refuse the ambiguous bare P name: {result:?}"
-    );
 }
