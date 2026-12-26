@@ -550,7 +550,6 @@ impl KernelState<'_, '_> {
         match &op.kind {
             ShimOp::Frame(FrameOp::FrameEnter) => return self.enter_frame(a),
             ShimOp::Frame(FrameOp::FrameLeave) => return self.leave_frame(a),
-            ShimOp::Frame(FrameOp::ContinuationReturn) => return self.return_to_continuation(a).map(|_| 0),
             ShimOp::Frame(FrameOp::ContinuationRelease) => return self.release_continuation(a),
             _ => {}
         }
@@ -1460,7 +1459,6 @@ impl KernelState<'_, '_> {
             }
             ShimOp::Frame(FrameOp::FrameEnter)
             | ShimOp::Frame(FrameOp::FrameLeave)
-            | ShimOp::Frame(FrameOp::ContinuationReturn)
             | ShimOp::Frame(FrameOp::ContinuationRelease) => Err(Halt::Fault("jit-frame-operation-is-handled")),
         }
     }

@@ -33,8 +33,6 @@ pub(crate) enum FrameOp {
         slot: usize,
     },
     ContinuationRelease,
-    /// Leave the frames opened above a continuation's depth, keeping it.
-    ContinuationReturn,
     FrameLeave,
 }
 

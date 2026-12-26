@@ -457,7 +457,48 @@ impl<'g> Lower<'g, '_, '_> {
             } => {
                 self.computation(node, [Some(node.at(*left)), Some(node.at(*right))]);
             }
-            _ => return Err(outside(node, "operator")),
+            NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
+                return Err(outside(node, "call"))
+            }
+            NodeKind::NamedPopulation { .. } => return Err(outside(node, "population")),
+            NodeKind::Case { .. } => return Err(outside(node, "case")),
+            NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(..)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Attribute { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::Present(..)
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::Value(..)
+            | NodeKind::OptionSome(..)
+            | NodeKind::Map { .. }
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::BytesLength(..)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Lookup { .. }
+            | NodeKind::Pre(..)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
+            | NodeKind::UnionValue { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Seq { .. } => return Err(outside(node, "operator")),
+            #[cfg(seam_probe)]
+            NodeKind::__SeamProbe => return Err(outside(node, "seam-probe")),
         }
         Ok(())
     }
