@@ -3884,6 +3884,19 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             (None, Some((_, hit))) => return Ok(hit_verdict(hit)),
             (None, None) => {}
         }
+        // A pass that ended incomplete explored part of the graph, so without
+        // a finding neither a proof nor a bound follows from it.
+        let ending = std::mem::replace(&mut run.ending, Ending::Complete);
+        for ending in [Some(ending), dead.stopped].into_iter().flatten() {
+            if let Ending::Incomplete(cause) = ending {
+                return Ok(InstanceVerdict::NotProved(Some(
+                    ModelCheckOutcome::Incomplete {
+                        cause,
+                        stats: RunStats::default(),
+                    },
+                )));
+            }
+        }
         let horizon = run.dead_cut
             || run.graph.states().iter().any(|state| {
                 state
