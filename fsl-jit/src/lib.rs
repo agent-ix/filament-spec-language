@@ -19,10 +19,11 @@
 
 #[allow(unsafe_code)]
 mod exec;
+mod emit_plan;
 mod invariant;
 mod kernel;
 mod prepared;
-mod translate;
+mod shim;
 
 pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};

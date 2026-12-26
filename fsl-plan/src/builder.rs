@@ -2,6 +2,7 @@
 //! Allocate typed slots and close blocks in lowering order.
 
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::PrepareFailure;
 
 use crate::{Block, BlockId, Function, Instr, Rep, SlotId, Terminator};
@@ -77,6 +78,7 @@ impl Builder {
         self,
         params: Vec<Option<SlotId>>,
         result: Rep,
+        location: ExpressionLocation,
     ) -> Result<Function, PrepareFailure> {
         let blocks = self
             .blocks
@@ -92,6 +94,7 @@ impl Builder {
             })
             .collect::<Result<Vec<_>, PrepareFailure>>()?;
         Ok(Function {
+            location,
             params,
             slots: self.slots,
             blocks,

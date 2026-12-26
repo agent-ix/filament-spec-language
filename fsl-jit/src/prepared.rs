@@ -30,7 +30,7 @@ use fsl_plan::analysis::analysis;
 use fsl_plan::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
-use crate::translate::{register_kind, type_of, Compiler, Failure, Op, RegisterKind};
+use crate::shim::{register_kind, Op, RegisterKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 
@@ -197,87 +197,74 @@ impl Jit {
         let mut translated = Vec::new();
         let mut translated_clauses = Vec::new();
         let graph = package.checker_record();
-        {
-            let mut compiler = Compiler::new(
-                machine.module(),
-                &shim,
-                graph,
-                coverage(),
-                &mut ops,
-                &mut meter,
-            );
-            let mut seen = std::collections::BTreeSet::new();
-            let mut function_count = 0;
-            while graph.function_identity_at(function_count).is_some() {
-                function_count += 1;
-            }
-            let mut clause_index = 0;
-            for selection in entries {
-                if selection.kind() == EntryKind::Expression {
-                    unsupported.push((
-                        selection.clone(),
-                        UnsupportedEntry {
-                            backend: ExecutionBackendChoice::Jit,
-                            cause: UnsupportedCause::Untranslatable {
-                                construct: UntranslatableConstruct::ExpressionForm(
-                                    "standalone-expression-entry".into(),
-                                ),
-                                location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
-                            },
+        let indices: BTreeMap<_, _> = (0..)
+            .map_while(|index| graph.function_identity_at(index).map(|key| (key, index)))
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut roots = Vec::new();
+        let mut requests = Vec::new();
+        for selection in entries {
+            if selection.kind() == EntryKind::Expression {
+                unsupported.push((
+                    selection.clone(),
+                    UnsupportedEntry {
+                        backend: ExecutionBackendChoice::Jit,
+                        cause: UnsupportedCause::Untranslatable {
+                            construct: UntranslatableConstruct::ExpressionForm(
+                                "standalone-expression-entry".into(),
+                            ),
+                            location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
                         },
-                    ));
-                    continue;
-                }
-                let Some(name) = selection.name() else {
+                    },
+                ));
+                continue;
+            }
+            let Some(name) = selection.name() else {
+                continue;
+            };
+            if !seen.insert((selection.kind() == EntryKind::Clause, name.clone())) {
+                continue;
+            }
+            let name_string = name.render_double_colon();
+            if selection.kind() == EntryKind::Clause {
+                let Some(clause) = graph.checked().state_clause(&name_string) else {
                     continue;
                 };
-                if !seen.insert((selection.kind() == EntryKind::Clause, name.clone())) {
-                    continue;
-                }
-                let name_string = name.render_double_colon();
-                if selection.kind() == EntryKind::Clause {
-                    // The interpreter refuses an unknown clause at the call;
-                    // so does this backend.
-                    let Some(clause) = graph.checked().state_clause(&name_string) else {
-                        continue;
-                    };
-                    let body = clause.body().root();
-                    let index = function_count.saturating_add(clause_index);
-                    clause_index = clause_index.saturating_add(1);
-                    let parameters = clause
-                        .parameters()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, (_, value_type))| {
-                            if position == 0 {
-                                None
-                            } else {
-                                type_of(value_type)
-                            }
-                        })
-                        .collect::<Vec<_>>();
-                    match compiler.clause_entry(index, &parameters, body) {
-                        Ok(entry) => translated_clauses.push((name.clone(), entry)),
-                        Err(Failure::Unsupported(outside)) => {
-                            unsupported.push((selection.clone(), untranslatable(outside)));
-                        }
-                        Err(Failure::Prepare(failure)) => return Err(failure),
-                    }
-                    continue;
-                }
+                let params = clause.parameters().iter().enumerate().map(|(position, (_, ty))| {
+                    if position == 0 { None } else { fsl_plan::Rep::for_type(ty) }
+                }).collect();
+                roots.push(fsl_plan::Root::Body { params, body: clause.body().root() });
+                requests.push((selection, name.clone(), None));
+            } else {
                 let Some(callable) = graph.checked().functions().callable(&name_string) else {
                     continue;
                 };
-                let Some(index) = compiler.index_of(callable.identity()) else {
-                    return Err(fault("jit-callable-without-index"));
-                };
-                match compiler.entry(index) {
-                    Ok(entry) => translated.push((name.clone(), index, entry)),
-                    Err(Failure::Unsupported(outside)) => {
-                        unsupported.push((selection.clone(), untranslatable(outside)));
-                    }
-                    Err(Failure::Prepare(failure)) => return Err(failure),
+                let index = *indices.get(callable.identity())
+                    .ok_or_else(|| fault("jit-callable-without-index"))?;
+                roots.push(fsl_plan::Root::Function(index));
+                requests.push((selection, name.clone(), Some(index)));
+            }
+        }
+        let lowered = fsl_plan::lower(graph, &roots, coverage(), &mut meter)?;
+        let mut functions = Vec::new();
+        let mut requested = Vec::new();
+        for ((selection, name, index), result) in requests.into_iter().zip(lowered.roots) {
+            match result {
+                Ok(id) => {
+                    functions.push(id);
+                    requested.push((name, index));
                 }
+                Err(outside) => unsupported.push((selection.clone(), untranslatable(outside))),
+            }
+        }
+        let emitted = crate::emit_plan::emit(
+            machine.module(), &shim, lowered.plan, &functions, &mut ops, &mut meter,
+        )?;
+        for ((name, index), entry) in requested.into_iter().zip(emitted) {
+            if let Some(index) = index {
+                translated.push((name, index, entry));
+            } else {
+                translated_clauses.push((name, entry));
             }
         }
         match machine.finalize() {

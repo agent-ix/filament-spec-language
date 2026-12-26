@@ -171,7 +171,9 @@ impl<'g> Lower<'g, '_, '_> {
         }
         let value = self.convert(body, value, result)?;
         self.builder.end(Terminator::Return(value))?;
-        Ok(self.builder.finish(params, result)?)
+        Ok(self
+            .builder
+            .finish(params, result, body.location().clone())?)
     }
 
     fn pop(&mut self) -> Result<SlotId, BodyFailure> {

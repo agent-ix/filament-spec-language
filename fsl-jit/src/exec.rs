@@ -36,7 +36,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
-use crate::translate::Op;
+use crate::shim::Op;
 
 /// Why the backend stopped a run.
 pub(crate) enum Halt {
@@ -491,7 +491,7 @@ impl Entry {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
-    use crate::translate::{FrameOp, ShimOp};
+    use crate::shim::{FrameOp, ShimOp};
     use fsl_plan::Repr;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};

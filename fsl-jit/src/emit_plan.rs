@@ -1,0 +1,650 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Emit one Cranelift function per plan function, including its resume entries.
+
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, SigRef, Type, Value,
+};
+use cranelift_codegen::isa::CallConv;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
+use cranelift_jit::JITModule;
+use cranelift_module::{FuncId, Linkage, Module};
+use filament_semantic_value::location::ExpressionLocation;
+use fsl_eval::execution::{PrepareFailure, PrepareSteps};
+use fsl_plan::{
+    CallKind, Edge, Function, FunctionId, Instr, Machine, Operation, Plan, Rep, Repr, SlotId,
+    Terminator,
+};
+use ix_trace_rs::implements;
+
+use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
+use crate::prepared::fault;
+use crate::shim::{FrameOp, Op, ShimOp, Translated};
+
+type Failed = PrepareFailure;
+
+/// Emit a lowered plan and its callable wrappers.
+#[implements("FR-1056-AC-2")]
+pub(crate) fn emit<'g>(
+    module: &mut JITModule,
+    shim: &Shim,
+    plan: Plan<'g>,
+    entries: &[FunctionId],
+    ops: &mut Vec<Op<'g>>,
+    meter: &mut PrepareSteps<'_>,
+) -> Result<Vec<Translated>, Failed> {
+    let Plan {
+        functions,
+        identities,
+        ops: kernel,
+    } = plan;
+    let pointer = module.target_config().pointer_type();
+    let mut signature = module.make_signature();
+    signature.call_conv = CallConv::Tail;
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.extend([AbiParam::new(types::I64); 4]);
+    signature.returns.push(AbiParam::new(types::I64));
+    let ids = functions
+        .iter()
+        .map(|_| {
+            module
+                .declare_anonymous_function(&signature)
+                .map_err(|_| fault("jit-declare-plan-function"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let base = ops.len();
+    ops.extend(kernel.into_iter().map(|operation| Operation {
+        kind: ShimOp::Kernel(operation.kind),
+        operands: operation.operands,
+        location: operation.location,
+        sites: operation.sites,
+    }));
+    for (index, function) in functions.iter().enumerate() {
+        let mut context = module.make_context();
+        context.func.signature.clone_from(&signature);
+        let targets = context.func.dfg.signatures.push(signature.clone());
+        let mut builder_context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        let &[ctx, data, resume, parent, record] = builder.block_params(entry) else {
+            return Err(fault("jit-plan-function-signature"));
+        };
+        let exit = builder.create_block();
+        let current = ids[index];
+        Emit {
+            builder,
+            module,
+            pointer,
+            function,
+            current,
+            functions: &functions,
+            identities: &identities,
+            ids: &ids,
+            targets,
+            shim: shim.id(),
+            ctx,
+            data,
+            resume,
+            parent,
+            record,
+            exit,
+            base,
+            ops,
+            blocks: Vec::new(),
+            slots: Vec::new(),
+            return_function: None,
+            return_record: None,
+        }
+        .body()?;
+        module
+            .define_function(current, &mut context)
+            .map_err(|_| fault("jit-define-plan-function"))?;
+        visit_code(&context, meter)?;
+    }
+    entries
+        .iter()
+        .map(|id| {
+            let Some((callee, function)) = ids.get(id.0).zip(functions.get(id.0)) else {
+                return Err(fault("jit-plan-entry-function"));
+            };
+            wrapper(module, *callee, function.result, meter)
+        })
+        .collect()
+}
+
+fn visit_code(
+    context: &cranelift_codegen::Context,
+    meter: &mut PrepareSteps<'_>,
+) -> Result<(), Failed> {
+    let code = context
+        .compiled_code()
+        .ok_or_else(|| fault("jit-plan-code-present"))?;
+    let bytes = u64::try_from(code.code_buffer().len()).map_err(|_| fault("jit-plan-code-size"))?;
+    meter.visit_block(bytes)
+}
+
+fn wrapper(
+    module: &mut JITModule,
+    callee: FuncId,
+    rep: Rep,
+    meter: &mut PrepareSteps<'_>,
+) -> Result<Translated, Failed> {
+    let target = module.target_config();
+    let pointer = target.pointer_type();
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer));
+    signature.returns.push(AbiParam::new(types::I32));
+    let recorded = Signature::of(&signature, pointer);
+    let id = module
+        .declare_anonymous_function(&signature)
+        .map_err(|_| fault("jit-declare-entry"))?;
+    let mut context = module.make_context();
+    context.func.signature = signature;
+    let mut builder_context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+    let entry = builder.create_block();
+    builder.append_block_params_for_function_params(entry);
+    builder.switch_to_block(entry);
+    let frame = builder.block_params(entry)[0];
+    let flags = MemFlagsData::trusted();
+    let arguments = builder.ins().load(pointer, flags, frame, ARGUMENTS_OFFSET);
+    let arguments = wide(&mut builder, pointer, arguments);
+    let function = module.declare_func_in_func(callee, builder.func);
+    let zero = builder.ins().iconst(types::I64, 0);
+    let call = builder
+        .ins()
+        .call(function, &[frame, arguments, zero, zero, zero]);
+    let result = builder.inst_results(call)[0];
+    builder.ins().store(flags, result, frame, RESULT_OFFSET);
+    let failed = builder.ins().load(types::I64, flags, frame, FAILED_OFFSET);
+    let status = builder.ins().ireduce(types::I32, failed);
+    builder.ins().return_(&[status]);
+    builder.seal_all_blocks();
+    builder.finalize(target);
+    module
+        .define_function(id, &mut context)
+        .map_err(|_| fault("jit-define-entry"))?;
+    visit_code(&context, meter)?;
+    Ok(Translated {
+        id,
+        result_is_boolean: rep == Rep::Boolean,
+        result_is_integer: matches!(rep, Rep::Int { .. }),
+        signature: recorded,
+    })
+}
+
+struct Emit<'b, 'm, 'g> {
+    builder: FunctionBuilder<'b>,
+    module: &'m mut JITModule,
+    function: &'m Function,
+    functions: &'m [Function],
+    identities: &'m [Option<filament_exact::NodeKey>],
+    ids: &'m [FuncId],
+    current: FuncId,
+    targets: SigRef,
+    shim: FuncId,
+    pointer: Type,
+    ctx: Value,
+    data: Value,
+    resume: Value,
+    parent: Value,
+    record: Value,
+    exit: Block,
+    base: usize,
+    ops: &'m mut Vec<Op<'g>>,
+    slots: Vec<Variable>,
+    blocks: Vec<Block>,
+    return_function: Option<Variable>,
+    return_record: Option<Variable>,
+}
+
+impl Emit<'_, '_, '_> {
+    fn body(mut self) -> Result<(), Failed> {
+        let function = self.function;
+        self.return_function = Some(self.builder.declare_var(types::I64));
+        self.return_record = Some(self.builder.declare_var(types::I64));
+        self.slots.extend(
+            function
+                .slots
+                .iter()
+                .map(|_| self.builder.declare_var(types::I64)),
+        );
+        for block in &function.blocks {
+            let label = self.builder.create_block();
+            self.blocks.push(label);
+            for _ in &block.params {
+                self.builder.append_block_param(label, types::I64);
+            }
+        }
+        let mut dispatch = Switch::new();
+        let start = self.builder.create_block();
+        dispatch.set_entry(0, start);
+        let live = function.live_in();
+        let mut resumes = Vec::new();
+        for block in &function.blocks {
+            if let Terminator::Call {
+                resume,
+                kind: CallKind::Activation,
+                ..
+            } = block.end
+            {
+                let label = self.builder.create_block();
+                dispatch.set_entry(resume.0 as u128 + 1, label);
+                resumes.push((resume, label));
+            }
+        }
+        dispatch.emit(&mut self.builder, self.resume, self.exit);
+        self.builder.switch_to_block(start);
+        self.set_return(self.parent, self.record)?;
+        let address = narrow(&mut self.builder, self.pointer, self.data);
+        for (index, slot) in function.params.iter().enumerate() {
+            if let Some(slot) = slot {
+                let offset = index
+                    .checked_mul(8)
+                    .and_then(|n| i32::try_from(n).ok())
+                    .ok_or_else(|| fault("jit-plan-argument-offset"))?;
+                let value =
+                    self.builder
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), address, offset);
+                self.define(*slot, value)?;
+            }
+        }
+        let entry = *self
+            .blocks
+            .first()
+            .ok_or_else(|| fault("jit-plan-entry-block"))?;
+        self.builder.ins().jump(entry, &[]);
+        for (resume, label) in resumes {
+            self.builder.switch_to_block(label);
+            let parent = self.load(self.record, 1)?;
+            let parent_record = self.load(self.record, 2)?;
+            self.set_return(parent, parent_record)?;
+            for (index, slot) in live[resume.0].iter().copied().enumerate() {
+                let value = self.load(self.record, index + 3)?;
+                self.define(slot, value)?;
+            }
+            let zero = self.zero();
+            self.frame(
+                &function.location,
+                FrameOp::ContinuationRelease,
+                self.record,
+                zero,
+                Repr::Handle,
+            )?;
+            self.builder
+                .ins()
+                .jump(self.blocks[resume.0], &[self.data.into()]);
+        }
+        for (index, block) in function.blocks.iter().enumerate() {
+            let label = self.blocks[index];
+            self.builder.switch_to_block(label);
+            for (index, slot) in block.params.iter().copied().enumerate() {
+                self.define(slot, self.builder.block_params(label)[index])?;
+            }
+            for instruction in &block.instrs {
+                self.instruction(instruction)?;
+            }
+            self.terminate(&block.end, &live)?;
+        }
+        self.builder.switch_to_block(self.exit);
+        let zero = self.zero();
+        self.builder.ins().return_(&[zero]);
+        self.builder.seal_all_blocks();
+        self.builder.finalize(self.module.target_config());
+        Ok(())
+    }
+
+    fn instruction(&mut self, instruction: &Instr) -> Result<(), Failed> {
+        let (dst, value) = match instruction {
+            Instr::Const { dst, word } => (*dst, self.builder.ins().iconst(types::I64, *word)),
+            Instr::HasItem { dst, item } => {
+                let item = self.value(*item)?;
+                let available = self.builder.ins().icmp_imm_s(
+                    cranelift_codegen::ir::condcodes::IntCC::SignedGreaterThanOrEqual,
+                    item,
+                    0,
+                );
+                (*dst, self.builder.ins().uextend(types::I64, available))
+            }
+            Instr::Kernel { dst, op, args } => {
+                let [a, b] = self.args(*args)?;
+                (*dst, self.shim(self.base + op.0, a, b)?)
+            }
+            Instr::Native {
+                dst,
+                check,
+                machine,
+                args,
+            } => {
+                let [a, b] = self.args(*args)?;
+                self.shim(self.base + check.0, a, b)?;
+                let value = match machine {
+                    Machine::Add => self.builder.ins().iadd(a, b),
+                    Machine::Subtract => self.builder.ins().isub(a, b),
+                    Machine::Multiply => self.builder.ins().imul(a, b),
+                    Machine::Negate => self.builder.ins().ineg(a),
+                    Machine::Modulo => {
+                        let remainder = self.builder.ins().srem(a, b);
+                        let negative = self.builder.ins().icmp_imm_s(
+                            cranelift_codegen::ir::condcodes::IntCC::SignedLessThan,
+                            remainder,
+                            0,
+                        );
+                        let adjusted = self.builder.ins().iadd(remainder, b);
+                        self.builder.ins().select(negative, adjusted, remainder)
+                    }
+                };
+                (*dst, value)
+            }
+        };
+        self.define(dst, value)
+    }
+
+    fn terminate(
+        &mut self,
+        end: &Terminator,
+        live: &[std::collections::BTreeSet<SlotId>],
+    ) -> Result<(), Failed> {
+        match end {
+            Terminator::Return(slot) => self.return_value(*slot)?,
+            Terminator::Jump(edge) => {
+                let (label, arguments) = self.edge(edge)?;
+                self.builder.ins().jump(label, &arguments);
+            }
+            Terminator::Branch {
+                on,
+                then,
+                otherwise,
+            } => {
+                let condition = self.value(*on)?;
+                let (then, yes) = self.edge(then)?;
+                let (otherwise, no) = self.edge(otherwise)?;
+                self.builder
+                    .ins()
+                    .brif(condition, then, &yes, otherwise, &no);
+            }
+            Terminator::Call {
+                callee,
+                args,
+                resume,
+                kind,
+                location,
+            } => {
+                let (frame, arguments) = self.call_arguments(*callee, args, location)?;
+                let zero = self.zero();
+                let native = self
+                    .module
+                    .declare_func_in_func(self.ids[callee.0], self.builder.func);
+                if *kind == CallKind::Activation {
+                    let record = self.frame(
+                        location,
+                        FrameOp::ContinuationStart,
+                        zero,
+                        zero,
+                        Repr::Handle,
+                    )?;
+                    let tag = self.builder.ins().iconst(
+                        types::I64,
+                        i64::try_from(resume.0 + 1).map_err(|_| fault("jit-plan-resume-index"))?,
+                    );
+                    let [parent, parent_record] = self.get_return()?;
+                    for (slot, value) in [tag, parent, parent_record].into_iter().enumerate() {
+                        self.frame(
+                            location,
+                            FrameOp::ContinuationStore { slot },
+                            record,
+                            value,
+                            Repr::Handle,
+                        )?;
+                    }
+                    for (index, slot) in live[resume.0].iter().copied().enumerate() {
+                        let value = self.value(slot)?;
+                        self.frame(
+                            location,
+                            FrameOp::ContinuationStore { slot: index + 3 },
+                            record,
+                            value,
+                            Repr::Handle,
+                        )?;
+                    }
+                    self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
+                    let own_id = self
+                        .module
+                        .declare_func_in_func(self.current, self.builder.func);
+                    let own = self.builder.ins().func_addr(self.pointer, own_id);
+                    let own = wide(&mut self.builder, self.pointer, own);
+                    self.builder
+                        .ins()
+                        .return_call(native, &[self.ctx, arguments, zero, own, record]);
+                } else {
+                    self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
+                    let call = self
+                        .builder
+                        .ins()
+                        .call(native, &[self.ctx, arguments, zero, zero, zero]);
+                    let result = self.builder.inst_results(call)[0];
+                    self.leave_on_failure();
+                    self.frame(location, FrameOp::FrameLeave, frame, zero, Repr::Handle)?;
+                    self.builder
+                        .ins()
+                        .jump(self.blocks[resume.0], &[result.into()]);
+                }
+            }
+            Terminator::TailCall {
+                callee,
+                args,
+                location,
+            } => {
+                let (frame, arguments) = self.call_arguments(*callee, args, location)?;
+                let zero = self.zero();
+                let [parent, record] = self.get_return()?;
+                self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
+                let callee = self
+                    .module
+                    .declare_func_in_func(self.ids[callee.0], self.builder.func);
+                self.builder
+                    .ins()
+                    .return_call(callee, &[self.ctx, arguments, zero, parent, record]);
+            }
+        }
+        Ok(())
+    }
+
+    fn call_arguments(
+        &mut self,
+        callee: FunctionId,
+        arguments: &[SlotId],
+        location: &ExpressionLocation,
+    ) -> Result<(Value, Value), Failed> {
+        let identity = self.identities[callee.0]
+            .as_ref()
+            .ok_or_else(|| fault("jit-plan-callee-identity"))?;
+        let function = &self.functions[callee.0];
+        let zero = self.zero();
+        let frame = self.frame(
+            location,
+            FrameOp::FrameStart {
+                callee: identity.clone(),
+            },
+            zero,
+            zero,
+            Repr::Handle,
+        )?;
+        for (&argument, target) in arguments.iter().zip(&function.params) {
+            let rep = self.function.slots[argument.0];
+            let target = target.map_or(Rep::Handle, |slot| function.slots[slot.0]);
+            let value = self.value(argument)?;
+            self.frame(
+                location,
+                FrameOp::FrameArgument {
+                    boolean: rep == Rep::Boolean,
+                    integer: matches!(rep, Rep::Int { .. }),
+                    target_boolean: target == Rep::Boolean,
+                    target_integer: matches!(target, Rep::Int { .. }),
+                    count_occurrence: true,
+                },
+                frame,
+                value,
+                if rep == Rep::Handle {
+                    Repr::Handle
+                } else {
+                    Repr::Register
+                },
+            )?;
+        }
+        let arguments = self.frame(location, FrameOp::FrameAddress, frame, zero, Repr::Handle)?;
+        Ok((frame, arguments))
+    }
+
+    fn return_value(&mut self, slot: SlotId) -> Result<(), Failed> {
+        let value = self.value(slot)?;
+        let [parent, record] = self.get_return()?;
+        let native = self.builder.create_block();
+        let resume = self.builder.create_block();
+        self.builder.ins().brif(parent, resume, &[], native, &[]);
+        self.builder.switch_to_block(native);
+        self.builder.ins().return_(&[value]);
+        self.builder.switch_to_block(resume);
+        let tag = self.load(record, 0)?;
+        let parent = narrow(&mut self.builder, self.pointer, parent);
+        let zero = self.zero();
+        self.builder.ins().return_call_indirect(
+            self.targets,
+            parent,
+            &[self.ctx, value, tag, zero, record],
+        );
+        Ok(())
+    }
+
+    fn edge(&mut self, edge: &Edge) -> Result<(Block, Vec<BlockArg>), Failed> {
+        let args = edge
+            .args
+            .iter()
+            .map(|slot| self.value(*slot).map(Into::into))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((self.blocks[edge.to.0], args))
+    }
+
+    fn define(&mut self, slot: SlotId, value: Value) -> Result<(), Failed> {
+        let slot = self
+            .slots
+            .get(slot.0)
+            .ok_or_else(|| fault("jit-plan-slot-index"))?;
+        self.builder.def_var(*slot, value);
+        Ok(())
+    }
+
+    fn args(&mut self, args: [Option<SlotId>; 2]) -> Result<[Value; 2], Failed> {
+        let a = if let Some(slot) = args[0] {
+            self.value(slot)?
+        } else {
+            self.zero()
+        };
+        let b = if let Some(slot) = args[1] {
+            self.value(slot)?
+        } else {
+            self.zero()
+        };
+        Ok([a, b])
+    }
+
+    fn value(&mut self, slot: SlotId) -> Result<Value, Failed> {
+        let slot = self
+            .slots
+            .get(slot.0)
+            .ok_or_else(|| fault("jit-plan-slot-index"))?;
+        Ok(self.builder.use_var(*slot))
+    }
+
+    fn zero(&mut self) -> Value {
+        self.builder.ins().iconst(types::I64, 0)
+    }
+
+    fn return_vars(&self) -> Result<[Variable; 2], Failed> {
+        let (Some(function), Some(record)) = (self.return_function, self.return_record) else {
+            return Err(fault("jit-plan-return-variables"));
+        };
+        Ok([function, record])
+    }
+
+    fn set_return(&mut self, function: Value, record: Value) -> Result<(), Failed> {
+        let [func_var, record_var] = self.return_vars()?;
+        self.builder.def_var(func_var, function);
+        self.builder.def_var(record_var, record);
+        Ok(())
+    }
+
+    fn get_return(&mut self) -> Result<[Value; 2], Failed> {
+        let vars = self.return_vars()?;
+        Ok(vars.map(|var| self.builder.use_var(var)))
+    }
+
+    fn load(&mut self, data: Value, slot: usize) -> Result<Value, Failed> {
+        let zero = self.zero();
+        self.frame(
+            &self.function.location,
+            FrameOp::ContinuationLoad { slot },
+            data,
+            zero,
+            Repr::Handle,
+        )
+    }
+
+    fn frame(
+        &mut self,
+        location: &ExpressionLocation,
+        kind: FrameOp,
+        a: Value,
+        b: Value,
+        second: Repr,
+    ) -> Result<Value, Failed> {
+        let id = self.ops.len();
+        self.ops.push(Operation {
+            kind: ShimOp::Frame(kind),
+            operands: [Repr::Handle, second],
+            location: location.clone(),
+            sites: [None, None],
+        });
+        self.shim(id, a, b)
+    }
+
+    fn shim(&mut self, id: usize, a: Value, b: Value) -> Result<Value, Failed> {
+        let index = i64::try_from(id).map_err(|_| fault("jit-plan-op-index"))?;
+        let function = self
+            .module
+            .declare_func_in_func(self.shim, self.builder.func);
+        let index = self.builder.ins().iconst(types::I64, index);
+        let call = self.builder.ins().call(function, &[self.ctx, index, a, b]);
+        let value = self.builder.inst_results(call)[0];
+        self.leave_on_failure();
+        Ok(value)
+    }
+
+    fn leave_on_failure(&mut self) {
+        let failed =
+            self.builder
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), self.ctx, FAILED_OFFSET);
+        let next = self.builder.create_block();
+        self.builder.ins().brif(failed, self.exit, &[], next, &[]);
+        self.builder.switch_to_block(next);
+    }
+}
+
+fn narrow(builder: &mut FunctionBuilder<'_>, pointer: Type, value: Value) -> Value {
+    if pointer == types::I64 {
+        value
+    } else {
+        builder.ins().ireduce(pointer, value)
+    }
+}
+
+fn wide(builder: &mut FunctionBuilder<'_>, pointer: Type, value: Value) -> Value {
+    if pointer == types::I64 {
+        value
+    } else {
+        builder.ins().uextend(types::I64, value)
+    }
+}

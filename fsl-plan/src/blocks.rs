@@ -76,6 +76,8 @@ impl Rep {
 
 /// A plan function with one representation at each parameter and result.
 pub struct Function {
+    /// The checked body location for backend entry and return bookkeeping.
+    pub location: ExpressionLocation,
     /// Slots for function parameters. A missing slot is an unused parameter.
     pub params: Vec<Option<SlotId>>,
     /// Each slot's representation.
@@ -299,6 +301,10 @@ mod tests {
         let result = SlotId(2);
         let comparison = SlotId(3);
         let function = Function {
+            location: ExpressionLocation::at(
+                filament_semantic_value::location::ExpressionOwner::Expression,
+                &[],
+            ),
             params: vec![Some(saved), Some(argument)],
             slots: vec![Rep::Boolean; 4],
             blocks: vec![

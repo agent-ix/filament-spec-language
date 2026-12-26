@@ -27,7 +27,7 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 
 use fsl_plan::analysis::analysis;
 use crate::invariant::JitInvariant;
-use crate::translate::{divide, FrameOp, Op, ShimOp};
+use crate::shim::{divide, FrameOp, Op, ShimOp};
 use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
