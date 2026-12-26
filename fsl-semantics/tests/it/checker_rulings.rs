@@ -97,6 +97,48 @@ fn checks(
     result.unwrap_or_else(|refusals| panic!("{what} checks: {refusals:?}"))
 }
 
+/// FSpec FR-144-AC-36 to AC-40: reject a same-spelled collection binding and
+/// literal when both interpretations type-check, while retaining each unique
+/// interpretation.
+#[trace(
+    "FSpec-TC-1320",
+    "FSpec-FR-144-AC-36",
+    "FSpec-FR-144-AC-37",
+    "FSpec-FR-144-AC-38",
+    "FSpec-FR-144-AC-39",
+    "FSpec-FR-144-AC-40"
+)]
+#[test]
+fn collection_literal_and_index_spelling_collisions_use_type_ambiguity() {
+    for function in [
+        "function set_collision using v(set: Sequence<Set<Integer>>[1,1]): Set<Integer> pure { set[0] }",
+        "function bag_collision using v(bag: Sequence<Bag<Integer>>[1,1]): Bag<Integer> pure { bag[0] }",
+        "function ordered_set_collision using v(orderedSet: Sequence<OrderedSet<Integer>>[1,1]): OrderedSet<Integer> pure { orderedSet[0] }",
+    ] {
+        assert_one_refusal(
+            check_source(false, function),
+            function,
+            Code::IllTyped,
+            "ambiguous-literal",
+        );
+    }
+
+    checks(
+        check_source(
+            false,
+            "function single_index using v(set: Sequence<Integer>[1,1]): Integer pure { set[0] }",
+        ),
+        "the unique index interpretation",
+    );
+    for function in [
+        "function set_literal using v(): Set<Integer> pure { set[1] }",
+        "function bag_literal using v(): Bag<Integer> pure { bag[1] }",
+        "function ordered_set_literal using v(): OrderedSet<Integer> pure { orderedSet[1] }",
+    ] {
+        checks(check_source(false, function), function);
+    }
+}
+
 // ----- FR-092-AC-31: recursion groups are always keyed -----
 
 const TWO_GROUPS: &str = "\
