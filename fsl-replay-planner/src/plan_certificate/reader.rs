@@ -3345,7 +3345,7 @@ impl std::ops::Deref for PlanHandle<'_> {
 #[cfg(test)]
 mod reference_copy_tests {
     use super::*;
-    use filament_exact::NodeKey;
+    use filament_exact::{NodeKey, PathSegment};
     use fsl_replay_base::test_support::{
         fixture_bounds, fixture_object_reference, fixture_storage,
     };
@@ -3361,7 +3361,13 @@ mod reference_copy_tests {
         });
         let object_type = EffectiveId::from_chain(keys, bounds, storage);
         let object_type = object_type.ok().flatten().expect("the chain builds");
-        let root = NodeKey::construct("p".to_owned(), Vec::new(), 0, bounds, storage)
+        let root = NodeKey::construct(
+            "p".to_owned(),
+            vec![PathSegment::Text("root".to_owned())],
+            0,
+            bounds,
+            storage,
+        )
             .expect("the root type builds");
         let universe = UniverseId::construct(root, bounds, storage).expect("the universe builds");
         let reference = fixture_object_reference(universe, object_type, "object");
