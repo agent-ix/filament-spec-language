@@ -96,10 +96,14 @@ and one provider answer per routed item, which FR-290 and FR-281 settle.
   Temporal and refinement request items SHALL project the established
   FR-368 members. A two-run selection SHALL retain the checked clause and
   alias bindings on the native target and project only its existing FR-331
-  item members. FSL SHALL settle the solver evidence only against the
-  owning selected target, through FR-314's checking and the existing native
-  replay. An explicitly selected solver outside its declared capability or
-  exact obligation form SHALL produce the named unsupported result.
+  item members. FSL SHALL settle solver evidence against the selected
+  checked target under its owning requirement: FR-1065 for scalar items,
+  FR-314 for applicable temporal and refinement certificates, and FR-182
+  with FR-183 for HP-2 two-run checks and replay. Existing native replay
+  checks counterexamples. Proofs retain their governing uncertified status
+  when no applicable checker verifies them. An explicitly selected solver
+  outside its declared capability or exact obligation form SHALL produce
+  the named unsupported result.
 - The request's package bytes SHALL be the admitted bytes (FR-940). A
   request's `package` decodes with the v2 reader to the package the run
   analysed.
