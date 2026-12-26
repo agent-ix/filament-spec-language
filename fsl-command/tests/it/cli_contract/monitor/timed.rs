@@ -151,7 +151,8 @@ fn timed_record_defects_and_order_refusals_do_not_consume_observations() {
         &finite_path,
         &lines(&[json!({"through": "1"}), json!({"end": true})]),
     );
-    let (events, summary) = finite.completed(0);
+    // The stream's only record is refused, so it judged nothing.
+    let (events, summary) = finite.completed(20);
     assert_eq!(events[0]["disposition"]["cause"], "invalid-request");
     assert_eq!(events[0]["disposition"]["member"], "through");
     assert_eq!(summary["refused"], 1);
