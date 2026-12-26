@@ -2359,6 +2359,7 @@ pub(crate) fn post_targets(
     super::post_targets::targets(
         ReaderNode::root(clause.projection()),
         binds_result,
+        &frame,
         |node| {
             let frame = copy_frame(ctx, &frame)?;
             Machine::with_world(

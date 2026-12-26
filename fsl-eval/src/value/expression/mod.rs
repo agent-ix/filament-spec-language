@@ -5138,6 +5138,7 @@ pub(crate) fn source_post_targets(
     post_targets::targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),
+        &frame,
         |node| {
             let frame = bare::copy_frame(&*ctx, &frame)?;
             Machine::with_pre(

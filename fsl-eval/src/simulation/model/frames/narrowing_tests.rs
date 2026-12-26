@@ -28,13 +28,12 @@ use fsl_semantics::model::intake::meaning;
 
 const PACKAGE: &str = "test/rover";
 
-/// The operation finishes at the same state for both frames. A type-wide
-/// frame puts ten binary domains on each of the two objects. Target-field
-/// equality at the start of the postcondition ends the defined prefix,
-/// including the following receiver assignments.
-#[trace("FR-120-AC-13")]
+/// A type-wide frame puts ten binary domains on each of two objects.
+/// Solving the argument's fields keeps the receiver equations in the
+/// defined prefix and the application builds only its one successor.
+#[trace("TC-2411", "FR-120-AC-44")]
 #[test]
-fn two_object_wide_frame_reaches_the_candidate_limit() {
+fn two_object_wide_frame_solves_both_objects() {
     const LIMIT: u64 = 2_048;
     let apply = |world: &World| {
         let system = world.system();
@@ -57,21 +56,36 @@ fn two_object_wide_frame_reaches_the_candidate_limit() {
                 &mut budget,
                 ctx,
             );
-            (applications, budget.used())
+            let successors = applications.map(|applications| {
+                assert!(applications.findings.is_empty());
+                keyed_applications(&system, &applications)
+            });
+            (successors, budget.used())
         })
     };
-    let (receiver, used) = apply(&two_object_world(true));
+    let (receiver, used) = apply(&two_object_world(true, PostForm::Direct));
     let receiver = receiver.expect("the receiver-only frame fits");
-    assert_eq!(used, 4 + 1_024);
-    assert_eq!(receiver.successors.len(), 1);
-    assert!(receiver.findings.is_empty());
+    assert_eq!(used, 4 + 1);
+    assert_eq!(receiver.len(), 1);
 
-    let (wide, used) = apply(&two_object_world(false));
-    assert!(matches!(wide, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates)));
-    assert_eq!(used, LIMIT);
+    let (wide, used) = apply(&two_object_world(false, PostForm::Direct));
+    assert_eq!(wide.expect("the wide frame fits"), receiver);
+    assert_eq!(used, 4 + 1);
+
+    for post in [PostForm::Hidden, PostForm::Aliased] {
+        let (wide, used) = apply(&two_object_world(false, post));
+        assert!(matches!(wide, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates)));
+        assert_eq!(used, LIMIT);
+    }
 }
 
-fn two_object_world(receiver_only: bool) -> World {
+enum PostForm {
+    Direct,
+    Hidden,
+    Aliased,
+}
+
+fn two_object_world(receiver_only: bool, form: PostForm) -> World {
     const FIELDS: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
     let flag = format!("ix://{PACKAGE}/Flag");
     let fields = |role: &str| {
@@ -85,7 +99,18 @@ fn two_object_world(receiver_only: bool) -> World {
     };
     let keep = FIELDS.map(|field| format!("target.{field} = pre(target.{field})"));
     let update = FIELDS.map(|field| format!("self.{field} = M::Flag::On"));
-    let post = [keep, update].concat().join(" and ");
+    let mut post = [keep, update].concat().join(" and ");
+    if matches!(form, PostForm::Hidden) {
+        post = format!("({post}) = true");
+    }
+    // Roles distinguish the only enabled application. With matching roles,
+    // the parameter and receiver bind the same object, so the equations
+    // target the same frame slots and enumeration must be used.
+    let target_role = if matches!(form, PostForm::Aliased) {
+        "Off"
+    } else {
+        "On"
+    };
     let model = Model {
         package: PACKAGE,
         object: "Node",
@@ -103,7 +128,7 @@ fn two_object_world(receiver_only: bool) -> World {
             modifies: FIELDS.to_vec(),
         }],
         body: format!(
-            "pre Pair using v on M::Node::step {{ self.role = M::Flag::Off and target.role = M::Flag::On }}\n\
+            "pre Pair using v on M::Node::step {{ self.role = M::Flag::Off and target.role = M::Flag::{target_role} }}\n\
              post Step using v on M::Node::step {{ {post} }}"
         ),
         initial: fields("Off"),
@@ -120,14 +145,17 @@ fn two_object_world(receiver_only: bool) -> World {
             let frame = &mut types[0]["operations"][0]["frame"];
             frame["modifies_receiver"] = std::mem::replace(&mut frame["modifies"], json!([]));
         }
+        let variants = ["Off", "On"].map(|name| {
+            json!({
+                "identity": format!("{flag}/{name}"), "name": name, "origin": origin
+            })
+        });
         types.push(json!({
             "identity": flag, "displayName": "Flag",
             "kind": {"module": PACKAGE, "name": "variant_type"},
             "roles": [], "origin": origin, "constraints": [], "extensions": [],
             "unknownPolicy": "reject",
-            "variants": ["Off", "On"].map(|name| json!({
-                "identity": format!("{flag}/{name}"), "name": name, "origin": origin
-            }))
+            "variants": variants
         }));
     })
 }
