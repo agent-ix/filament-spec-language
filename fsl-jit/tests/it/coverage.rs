@@ -30,6 +30,9 @@ fn the_published_coverage_lists_the_value_floor() {
         "record",
         "collection",
         "population",
+        "forall",
+        "exists",
+        "reaches",
     ] {
         assert!(coverage.expression_forms.contains(form), "{form}");
     }
@@ -102,6 +105,20 @@ fn the_published_coverage_lists_the_value_floor() {
             operator,
             operand_types: operands,
             result_type,
+        }));
+    }
+    for (operator, operands) in [
+        ("query-forall", vec![CoverageValueType::Collection]),
+        ("query-exists", vec![CoverageValueType::Collection]),
+        (
+            "reaches",
+            vec![CoverageValueType::Reference, CoverageValueType::Reference],
+        ),
+    ] {
+        assert!(coverage.operations.contains(&CoverageOperation {
+            operator: CoverageOperator::Other(operator.to_owned()),
+            operand_types: operands,
+            result_type: CoverageValueType::Boolean,
         }));
     }
 }
@@ -366,6 +383,52 @@ fn jit_executes_map_filter_count_sum_and_fold() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(3_i64)
     ));
+}
+
+#[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-5")]
+#[test]
+fn forall_and_exists_match_the_interpreter_on_empty_and_early_deciding_sequences() {
+    let package = package_of(
+        "function every using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { forall(x in s: x < 3) }\n\
+         function some using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { exists(x in s: x = 2) }\n",
+    );
+    let prepared = prepare(&package, &["every", "some"]);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+
+    let sequence_type = filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Sequence,
+        ValueType::Int(crate::common::interval(0, 3)),
+        Some(
+            filament_exact::CardinalityBound::new(0, 4).expect("the sequence bound includes empty"),
+        ),
+    );
+    for values in [vec![], vec![0, 1], vec![3, 0], vec![0, 2, 3]] {
+        let Outcome::Completed(input @ Value::Collection(_)) = crate::common::admitted_form(
+            &sequence_type,
+            values
+                .iter()
+                .map(|value| Value::Integer(Integer::from(i64::from(*value))))
+                .collect(),
+        ) else {
+            panic!("the sequence input is admitted");
+        };
+        for function in ["every", "some"] {
+            let arguments = std::slice::from_ref(&input);
+            let expected = interpreted(&package, function, arguments, crate::common::ROOMY);
+            let actual = crate::common::jitted(
+                &prepared,
+                &package,
+                function,
+                arguments,
+                crate::common::ROOMY,
+            );
+            assert_eq!(actual.result, expected.result, "{function} over {values:?}");
+        }
+    }
 }
 
 /// Fold absorption reads a bounded integer step from its native register.

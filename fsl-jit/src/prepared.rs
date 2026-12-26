@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
@@ -230,8 +232,13 @@ impl Jit {
                 let Some(clause) = graph.checked().state_clause(&name_string) else {
                     continue;
                 };
+                let carries_reaches_self = contains_reaches(clause.body().root());
                 let params = clause.parameters().iter().enumerate().map(|(position, (_, ty))| {
-                    if position == 0 { None } else { fsl_plan::Rep::for_type(ty) }
+                    if position == 0 && !carries_reaches_self {
+                        None
+                    } else {
+                        fsl_plan::Rep::for_type(ty)
+                    }
                 }).collect();
                 roots.push(fsl_plan::Root::Body { params, body: clause.body().root() });
                 requests.push((selection, name.clone(), None));
@@ -308,6 +315,7 @@ impl Jit {
             let Some(clause) = graph.checked().state_clause(&name.render_double_colon()) else {
                 return Err(fault("jit-clause-vanished"));
             };
+            let carries_reaches_self = contains_reaches(clause.body().root());
             compiled_clauses.insert(
                 name,
                 Compiled {
@@ -317,7 +325,7 @@ impl Jit {
                         .iter()
                         .enumerate()
                         .map(|(position, (_, value_type))| {
-                            if position == 0 {
+                            if position == 0 && !carries_reaches_self {
                                 None
                             } else {
                                 register_kind(value_type)
@@ -355,6 +363,18 @@ impl Jit {
     ) -> Result<PreparedJit<'p>, PrepareFailure> {
         self.prepare_using(package, entries, limits, cancel, provider)
     }
+}
+
+/// Whether a checked clause body needs its implicit self reference as a value.
+fn contains_reaches(root: CheckedNode<'_>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Reaches { .. }) {
+            return true;
+        }
+        pending.extend(node.children_iter());
+    }
+    false
 }
 
 impl ExecutionBackend for Jit {

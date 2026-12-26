@@ -10,7 +10,7 @@ use filament_exact::{
     ArithmeticOperator, CollectionKind, CollectionType, DecimalType, IntegerInterval,
     NativeIntegerPlan, NodeKey, OrderingOperator, RationalDomain, Value, ValueType,
 };
-use filament_semantic_value::declaration::{CheckedEquality, EqualityOperand};
+use filament_semantic_value::declaration::{CheckedEquality, EqualityOperand, FieldRef};
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::value::collections::Shape as IterationShape;
 
@@ -160,6 +160,8 @@ pub enum KernelOp<'g> {
         right_integer: bool,
     },
     Not,
+    /// Test whether a target reference is reachable from a source along a model field edge.
+    Reaches(&'g FieldRef),
     /// A connective whose left operand did not decide it: its operands are
     /// the left word and the right word.
     Connective(Connective),

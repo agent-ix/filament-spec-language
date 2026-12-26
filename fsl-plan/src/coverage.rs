@@ -25,6 +25,9 @@ pub fn coverage() -> &'static BackendCoverage {
             "collection",
             "population",
             "allinstances",
+            "forall",
+            "exists",
+            "reaches",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -245,6 +248,18 @@ pub fn coverage() -> &'static BackendCoverage {
             Op::Other("query-count".to_owned()),
             vec![collection.clone()],
             integer.clone(),
+        );
+        for visit in ["forall", "exists"] {
+            add(
+                Op::Other(format!("query-{visit}")),
+                vec![collection.clone()],
+                boolean.clone(),
+            );
+        }
+        add(
+            Op::Other("reaches".to_owned()),
+            vec![reference.clone(), reference.clone()],
+            boolean.clone(),
         );
         for result in [integer.clone(), rational.clone(), decimal.clone()] {
             add(

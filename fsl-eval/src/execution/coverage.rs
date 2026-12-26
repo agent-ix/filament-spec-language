@@ -571,6 +571,7 @@ fn operation_of(
             CoverageOperator::Other("population-objects".to_owned())
         }
         NodeKind::ConvertText(..) => CoverageOperator::Other("convert-text".to_owned()),
+        NodeKind::Reaches { .. } => CoverageOperator::Other("reaches".to_owned()),
         // `ConvertScalar` is an internal equality-plan adapter. The parent
         // Equality node publishes and checks the user-visible operation.
         NodeKind::ConvertScalar(..) => return Ok(None),
@@ -591,7 +592,6 @@ fn operation_of(
         | NodeKind::Attribute { .. }
         | NodeKind::Navigate { .. }
         | NodeKind::Field { .. }
-        | NodeKind::Reaches { .. }
         | NodeKind::ReachesEnd { .. }
         | NodeKind::Case { .. } => return Ok(None),
         other => CoverageOperator::Other(variant_name(other)),
