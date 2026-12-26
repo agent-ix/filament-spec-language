@@ -382,7 +382,7 @@ pub use timed::{
     TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart,
     DEFAULT_MAX_CLOCKS,
 };
-pub(crate) use timed::{quiescent_end, tick_actions, workload_weight};
+pub(crate) use timed::{quiescent_end, tick_actions, tie_groups, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};
 
 /// A non-empty, canonically ordered set of admitted claim instances.

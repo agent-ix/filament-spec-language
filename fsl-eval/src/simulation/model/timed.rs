@@ -126,7 +126,7 @@ pub use race::{
     timed_race_outcomes, TimedAdvance, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop,
     TimedSample, TimedSampleStop, TimedSchedulerChoice,
 };
-pub(crate) use race::{tick_actions, workload_weight};
+pub(crate) use race::{tick_actions, tie_groups, workload_weight};
 
 /// One clock of the subject: a clock field of one object of its universe.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -31,6 +31,7 @@ pub(crate) const BOOLEAN: &str = "ix://filament/native/Boolean";
 
 /// One operation: its name, its parameters as `(name, type reference)` and
 /// the fields its frame lets it write.
+#[derive(Clone)]
 pub(crate) struct Operation {
     pub(crate) name: &'static str,
     pub(crate) parameters: Vec<(&'static str, String)>,

@@ -5283,6 +5283,47 @@ fn race_world(rewards: &str) -> crate::timed_world::World {
     )
 }
 
+/// FSpec FR-420-AC-8: `a` and `b` tie at 1 ms, and `b` has weight 0, so `a`
+/// is taken with no tie draw; the sampled witness replays.
+#[trace("TC-709", "FR-254-AC-10", "FSpec-FR-420-AC-8")]
+#[test]
+fn a_timed_tie_with_a_weight_zero_operation_samples_and_replays() {
+    let world = timed_world_with(
+        &[("a", &["phase"]), ("b", &["phase"])],
+        "pre A using v on M::Call::a { self.phase = 0 and self.x >= 1 ms }\n\
+         post Ad using v on M::Call::a { self.phase = 1 }\n\
+         pre B using v on M::Call::b { self.phase = 0 and self.x >= 1 ms }\n\
+         post Bd using v on M::Call::b { self.phase = 2 }\n\
+         time invariant Start when { self.phase = 0 } { self.x <= 3 ms }\n\
+         delay M::Call::a ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::b ~ discrete { 1 ms: 1 };\n\
+         workload Even on M { weight Call::a = 1; weight Call::b = 0; }\n\
+         probabilistic Early using ev on M over (c: M::Call) under Even on origin\n\
+             with alpha 0.01, beta 0.01, indifference 0.05\n\
+             { probability <= 0.4 [ eventually[0 ms, 3 ms] holds(c.phase = 1) ] }\n",
+    );
+    let verdict = one_witness(&world, "Early", 8, 7);
+    assert_eq!(verdict.decision, Decision::Rejected);
+    let witness = &verdict.witnesses[0];
+    let step = &witness.steps[0];
+    let TransitionId::Operation(taken) = &step.transition else {
+        panic!("an operation step");
+    };
+    assert!(taken.operation().contains("Call/a"), "{taken:?}");
+    assert!(
+        step.draws
+            .iter()
+            .all(|draw| !matches!(draw.value, DrawValue::Item { .. })),
+        "{:?}",
+        step.draws
+    );
+    assert_eq!(
+        (replay_recorded(&world, "Early", &verdict.provenance, witness))
+            .expect("the sampled witness is readable"),
+        SampledWitnessReplay::Reproduced
+    );
+}
+
 /// `claim`'s verdict over `world` with one witness, seed 7 and grid `q`.
 fn one_witness(
     world: &crate::timed_world::World,

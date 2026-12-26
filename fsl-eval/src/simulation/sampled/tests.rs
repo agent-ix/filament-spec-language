@@ -8,7 +8,10 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::trace;
 
 use super::world::{self, field, initial, World};
-use super::{sample_counted, Draw, DrawValue, SampleStop, SampledBehaviour, Sampling};
+use super::{
+    replay_record, sample_counted, Draw, DrawValue, SampleStop, SampledBehaviour, SampledRecord,
+    SampledReplay, Sampling,
+};
 use crate::simulation::choice::{DrawPreimage, TotalAboveDrawRange};
 use crate::simulation::key::plain_digest;
 use crate::simulation::model::probabilistic::same_values;
@@ -336,6 +339,71 @@ fn a_weight_zero_operation_takes_no_part_in_a_sample() {
             .expect("the sampled step is one of FR-187's");
         assert_eq!(matched.probability, *step.probability);
         state = matched.post;
+    }
+}
+
+/// `Link` with a third operation `send_c` when `third`, under the weights
+/// `weights` of `send_a`, `send_b` and `send_c`.
+fn weighted_link(weights: [u8; 3], third: bool) -> World {
+    let mut model = world::link();
+    let from = "weight Msg::send_a = 1; weight Msg::send_b = 1;";
+    assert!(model.body.contains(from));
+    let [a, b, c] = weights;
+    let mut to = format!("weight Msg::send_a = {a}; weight Msg::send_b = {b};");
+    if third {
+        let mut operation = model.operations[0].clone();
+        operation.name = "send_c";
+        model.operations.push(operation);
+        to.push_str(&format!(" weight Msg::send_c = {c};"));
+        model.body.push_str(
+            "pre Ready_send_c using v on M::Msg::send_c { \
+                not self.delivered and self.attempts < 2 }\n\
+             post Sent_send_c using v on M::Msg::send_c { \
+                self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost) }\n\
+             random Msg::send_c(lost) ~ { true: 1, false: 1 };\n",
+        );
+    }
+    model.body = model.body.replace(from, &to);
+    World::new(&model)
+}
+
+/// FR-193: a sample taken beside a weight-0 operation replays from its own
+/// record, the replay drawing among the operations the sampler drew among.
+#[trace("TC-623", "FR-187-AC-3")]
+#[test]
+fn a_sample_beside_a_weight_zero_operation_replays() {
+    for (weights, third) in [([0, 1, 0], false), ([1, 1, 0], true)] {
+        let world = weighted_link(weights, third);
+        for seed in 0..8 {
+            let (result, _) = sample(&world, "Even", &sampler(), (seed, 0, 6), &Cancel::new());
+            let behaviour = result.expect("Link samples");
+            let system = world.system();
+            let start = initial(&system);
+            let replayed = crate::simulation::test_route::with_ctx(|ctx| {
+                let numbers = crate::temporal::Numbers::of(ctx);
+                let mut path = numbers.one().expect("one");
+                for step in &behaviour.steps {
+                    path = numbers.mul(&path, &step.probability).expect("multiplies");
+                }
+                replay_record(
+                    &system,
+                    world.workload("Even"),
+                    &start,
+                    &sampler(),
+                    seed,
+                    SampledRecord {
+                        trace: 0,
+                        steps: &behaviour.steps,
+                        path_probability: &path,
+                    },
+                    ctx,
+                )
+            });
+            assert!(
+                matches!(replayed, Ok(SampledReplay::Reproduced(_))),
+                "{weights:?} seed {seed}: {replayed:?}"
+            );
+        }
     }
 }
 
