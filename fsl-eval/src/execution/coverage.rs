@@ -2,6 +2,7 @@
 //! FR-560: check a function body's checked constructs against backend coverage.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use filament_checked::node::{
     Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
@@ -280,39 +281,39 @@ fn first_unlisted_type(
     storage: &StorageBudget,
 ) -> Result<Option<ValueType>, Stop> {
     let mut visited = std::collections::BTreeSet::<filament_exact::NodeKey>::new();
-    let mut pending = vec![value_type.clone()];
+    let mut pending = vec![value_type];
     while let Some(value_type) = pending.pop() {
         bounds.poll()?;
         if !coverage.contains(&coverage_type(graph, &value_type, bounds, storage)?) {
-            return Ok(Some(value_type.clone()));
+            return Ok(Some(owned_value_type(value_type)));
         }
         match &value_type {
-            ValueType::Collection(collection) => pending.push(collection.element().clone()),
+            ValueType::Collection(collection) => pending.push(collection.element()),
             ValueType::Composite(key) => {
                 if !visited.insert(key.clone()) {
                     continue;
                 }
                 let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
                 else {
-                    return Ok(Some(value_type.clone()));
+                    return Ok(Some(owned_value_type(value_type)));
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
                         for field in fields.iter().rev() {
                             bounds.poll()?;
-                            pending.push(field.value_type().clone());
+                            pending.push(field.value_type());
                         }
                     }
                     CompositeShape::Tuple(elements) => {
                         for element in elements.iter().rev() {
-                            pending.push(element.clone());
+                            pending.push(element);
                         }
                     }
                     CompositeShape::Union(members) => {
                         for member in members.iter().rev() {
                             for position in member.positions().iter().rev() {
                                 bounds.poll()?;
-                                pending.push(position.clone());
+                                pending.push(position);
                             }
                         }
                     }
@@ -322,6 +323,31 @@ fn first_unlisted_type(
         }
     }
     Ok(None)
+}
+
+fn owned_value_type(value_type: &ValueType) -> ValueType {
+    match value_type {
+        ValueType::Boolean => ValueType::Boolean,
+        ValueType::Integer => ValueType::Integer,
+        ValueType::Int(domain) => ValueType::Int(domain.clone()),
+        ValueType::Rational(domain) => ValueType::Rational(domain.clone()),
+        ValueType::Decimal(domain) => ValueType::Decimal(domain.clone()),
+        ValueType::Float(kind) => ValueType::Float(kind.clone()),
+        ValueType::Quantity(unit) => ValueType::Quantity(unit.clone()),
+        ValueType::CarriedQuantity(carrier) => ValueType::CarriedQuantity(Arc::clone(carrier)),
+        ValueType::Text(domain) => ValueType::Text(domain.clone()),
+        ValueType::String => ValueType::String,
+        ValueType::Uuid => ValueType::Uuid,
+        ValueType::Timestamp => ValueType::Timestamp,
+        ValueType::Enum(shape) => ValueType::Enum(shape.clone()),
+        ValueType::Option(inner) => ValueType::Option(Arc::clone(inner)),
+        ValueType::Composite(key) => ValueType::Composite(key.clone()),
+        ValueType::Collection(collection) => ValueType::Collection(Arc::clone(collection)),
+        ValueType::Map(map) => ValueType::Map(Arc::clone(map)),
+        ValueType::BoundedQuantity(quantity) => ValueType::BoundedQuantity(Arc::clone(quantity)),
+        ValueType::Reference(id) => ValueType::Reference(id.clone()),
+        ValueType::Population(maximum) => ValueType::Population(*maximum),
+    }
 }
 
 fn coverage_type(
