@@ -115,7 +115,7 @@ fn a_read_or_emit_ceiling_names_its_setting() {
 
 /// A run that admitted none of the records it was given has judged nothing:
 /// it does not exit 0.
-#[trace("FR-644-AC-6")]
+#[trace("FR-644-AC-38")]
 #[test]
 fn a_stream_whose_every_record_is_refused_does_not_succeed() {
     let (exit, document) = run_values(1, None, &["x", "y"]);
@@ -125,7 +125,7 @@ fn a_stream_whose_every_record_is_refused_does_not_succeed() {
 
 /// A caller's `value.*` setting bounds the values the monitor reads: an
 /// integer wider than the bound is refused at its record.
-#[trace("FR-255-AC-32", "FR-644-AC-6")]
+#[trace("FR-255-AC-32")]
 #[test]
 fn a_value_setting_bounds_the_monitored_records() {
     let (exit, document) = run_values(1, Some((Setting::ValueIntegerBits, 8)), &["4096"]);
@@ -160,4 +160,34 @@ fn a_record_after_the_last_progress_assertion_is_read() {
         &[record(true), progress, record(false)],
     );
     assert_eq!(exit, 10, "{document}");
+}
+
+/// A checkpoint record is no observation: a checkpointed stream whose every
+/// observation was refused has still judged nothing.
+#[trace("FR-644-AC-38")]
+#[test]
+fn a_checkpoint_does_not_make_an_all_refused_stream_succeed() {
+    const PROFILE: &str = "filament.temporal.event-position.false-extension/v1";
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile e = \"{PROFILE}\";\n\
+         record R {{ ok: Boolean; }}\n\
+         temporal Ok using e over (r: R) clock \"c\" on each (a: R) {{ always[0,0] holds(r.ok) }}\n"
+    );
+    let bad = json!({"observation": {"sample": {"ok": {"integer": "1"}}}}).to_string();
+    let (exit, document) = crate::monitor_verdicts::stream(
+        &source,
+        "Ok",
+        json!({"c": {"kind": "event_position", "sequence_authority": "c"}}),
+        json!({"kind": "progressed", "lower_boundary": "authoritative-origin",
+            "binding": {"profile": PROFILE, "clock": "c",
+                "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
+        &[
+            bad.clone(),
+            json!({"checkpoint": "saved.json"}).to_string(),
+            bad,
+        ],
+    );
+    assert_eq!(document["refused"], 2, "{document}");
+    assert_eq!(exit, 20, "{document}");
 }

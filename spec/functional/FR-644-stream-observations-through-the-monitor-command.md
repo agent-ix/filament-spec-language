@@ -353,7 +353,9 @@ admitted package does not hold; no source-route assessment is attempted.
   decide everything, which outranks a decided violation. A violation beside
   an `unknown` or incomplete item therefore exits 22. A stream that refused
   at least one record and took none has judged nothing: FR-285's refusal
-  code is counted beside the others, so it never exits 0.
+  code is counted beside the others, so it never exits 0. An observation, a
+  progress record and a `through` record are records taken; a checkpoint and
+  the end record are not.
 
 ## Behavior
 
@@ -526,6 +528,7 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-35 | A protocol request is refused at open, before any record, with the command-error envelope, exit 20 and no event, when its emission is refused by its `clocks` selections (FSpec FR-331 `package-not-emitted`) or when it names a protocol the admitted package does not hold; no source-route assessment is attempted. | Test |
 | FR-644-AC-36 | A protocol request without `assessed_root`, or whose `assessed_root` lacks `observation`, `subject` or a required object-subject member, streams its rows and settles its summary `declined` `invalid-input` with `invalid_runtime_input`/`missing-member` naming that member, as FR-896-AC-12 settles the finite item; a request without `recording` is refused `invalid-request` before any record. | Test |
 | FR-644-AC-37 | A deadline expiring during open or resume produces no session, event or verdict. A deadline expiring while a record is admitted returns the summary of the prior admitted prefix with the direct deadline cancellation cause; batch-file records have the same per-record bound, and neither the protocol nor provider-routed request may opt out. | Test |
+| FR-644-AC-38 | A stream whose every observation is refused exits 20, with a checkpoint record among them or without. | Test |
 
 ## Dependencies
 

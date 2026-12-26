@@ -466,15 +466,15 @@ mod schema_tests {
     }
 }
 
-/// The code of the most severe category according to the shared catalog.
-/// The exit code of a stream that refused every record it was given: it
-/// judged nothing, so it does not succeed.
-#[implements("FR-644-AC-6")]
+/// The exit code of a stream that refused a record and took none: it judged
+/// nothing, so it does not succeed.
+#[implements("FR-644-AC-38")]
 fn nothing_admitted(refused: u64, admitted: u64) -> Option<u8> {
     (refused > 0 && admitted == 0)
         .then(|| filament_semantic_value::catalog::Category::Refusal.exit_code())
 }
 
+/// The code of the most severe category according to the shared catalog.
 fn severity_exit(codes: impl Iterator<Item = u8>) -> u8 {
     Category::most_severe(codes).unwrap_or(0)
 }
@@ -1279,7 +1279,6 @@ fn stream(
                         }
                         outcome => outcome?,
                     }
-                    admitted += 1;
                     return Ok(true);
                 }
                 Record::Progress(progress) => {
@@ -1422,11 +1421,7 @@ fn stream(
     Ok(MonitorSummary {
         value,
         outcome: lifecycle,
-        exit_code: severity_exit(
-            codes
-                .into_iter()
-                .chain(nothing_admitted(refused, admitted)),
-        ),
+        exit_code: severity_exit(codes.into_iter().chain(nothing_admitted(refused, admitted))),
     })
 }
 
