@@ -1865,9 +1865,7 @@ mod expansion_error_tests {
         )
         .expect("the builder storage stop is representable");
         let error = build_issue_error(
-            ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
-                record,
-            )),
+            ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)),
             &check,
         );
         assert!(matches!(
