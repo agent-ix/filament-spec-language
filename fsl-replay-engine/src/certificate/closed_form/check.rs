@@ -103,7 +103,12 @@ fn check_task_set(
     let checked = recompiled.checked.package();
     let schedule = match check::CheckedSchedule::from_checked(checked, claim, ctx) {
         Ok(schedule) => schedule?,
-        Err(stop) => return Ok(ClosedFormCheck::Kernel(stop)),
+        Err(stop) => {
+            return Ok(match ctx.portable_stop(stop, None) {
+                Ok(record) => ClosedFormCheck::Stopped(record),
+                Err(not_a_stop) => ClosedFormCheck::Kernel(not_a_stop.0),
+            });
+        }
     };
     Ok(schedule.recompute(&result.outcome, ctx))
 }

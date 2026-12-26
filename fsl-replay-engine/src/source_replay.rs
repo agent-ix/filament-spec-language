@@ -531,15 +531,20 @@ pub fn check_probability_certificate(
 impl<T: AsRef<Compilation>> SourceRequest<'_, T> {
     /// Compile in the producer. Keep refusals in the same envelope so the
     /// checker applies its original cancellation and refusal precedence.
+    #[implements("FR-098-AC-9")]
     fn compile(self) -> SourceResult<T> {
         let (request, limits) = self.subject.as_ref();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            self.bounds.cancel(),
+        );
         let compiled = recompile_with_temporal_selections_and_counter::<UseEmissionBudget, _>(
             request,
             self.packages,
             limits,
             self.selections,
             &mut NoopParseCallCounter,
-            &fsl_replay_spine::route::route_exec(self.bounds),
+            &fsl_replay_spine::route::route_exec(&bounds),
         );
         SourceResult {
             compiled,
