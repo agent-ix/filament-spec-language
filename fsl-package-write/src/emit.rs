@@ -12250,7 +12250,10 @@ fn claim_name_rows(
                 .and_then(|entries| entries.first().copied())
                 .and_then(|entry| entry.regions.first())
                 .map(|region| {
-                    (region.source == source_artifact(graph.source()))
+                    (region.source == source_artifact(graph.source())
+                        || graph
+                            .mapped_original_source()
+                            .is_some_and(|original| region.source == source_artifact(original)))
                         .then(|| graph.mapped_body_region(span))
                         .flatten()
                         .map_or_else(
@@ -12403,7 +12406,11 @@ fn declaration_region(
         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     // An embedded body's span resolves under the original document only when
     // the occurrence is owned by the primary body.
-    if source.source == source_artifact(graph.source()) {
+    if source.source == source_artifact(graph.source())
+        || graph
+            .mapped_original_source()
+            .is_some_and(|original| source.source == source_artifact(original))
+    {
         if let Some(mapped) = graph.mapped_body_region(span) {
             return Ok(CheckedSourceRegion {
                 source: source_artifact(mapped.source()),

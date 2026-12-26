@@ -14,6 +14,9 @@ fn package_regions_follow_secondary_unit_owners_beside_an_embedded_primary() {
                   profile inf = \"filament.temporal.infinite-trace/v1\";\n";
     let primary = format!(
         "{header}\
+         profile m = \"filament.model.complete/v1\";\n\
+         model A = \"example/owner-abstract\";\n\
+         pre PrimaryClaim using m on A::Lifecycle::tick {{ true }}\n\
          predicate Holds(x: Integer): Boolean {{ true }}\n\
          predicate IsBase(x: Integer): Boolean {{ x = 0 }}\n\
          predicate Extends(a: Integer, b: Integer): Boolean {{ b = a + 1 }}\n\
@@ -22,7 +25,6 @@ fn package_regions_follow_secondary_unit_owners_beside_an_embedded_primary() {
     let owner = format!(
         "{header}\
          profile t = \"filament.temporal.complete/v1\";\n\
-         model A = \"example/owner-abstract\";\n\
          model C = \"example/owner-concrete\";\n\
          dimension Time; unit ms : Time = rational(1, 1);\n\
          object O {{ n: Int[0,9]; }}\n\
@@ -89,6 +91,7 @@ fn package_regions_follow_secondary_unit_owners_beside_an_embedded_primary() {
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let document = wire(&emission);
     let secondary_source = json!({"authority":"agent-ix", "identity":"b-owner"});
+    let wrapper_source = json!({"authority":"agent-ix", "identity":"a-wrapper"});
 
     let [claim] = document["schedulability_claims"].as_array().unwrap().as_slice() else {
         panic!("one schedulability claim is emitted");
@@ -131,6 +134,39 @@ fn package_regions_follow_secondary_unit_owners_beside_an_embedded_primary() {
         .find(|row| row["name"] == "OwnerClaim")
         .expect("the schedulability declaration name is emitted");
     assert_eq!(claim_name["declaration_region"]["source"], secondary_source);
+    let claim_start = claim_name["declaration_region"]["start"].as_u64().unwrap() as usize;
+    let claim_end = claim_name["declaration_region"]["end"].as_u64().unwrap() as usize;
+    assert_eq!(&owner[claim_start..claim_end], "schedulable OwnerClaim on Tasks under fixed_priority;");
+
+    let primary_name = document["claim_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "PrimaryClaim")
+        .expect("the embedded-primary declaration name is emitted");
+    assert_eq!(primary_name["declaration_region"]["source"], wrapper_source);
+    let primary_start = primary_name["declaration_region"]["start"].as_u64().unwrap() as usize;
+    let primary_end = primary_name["declaration_region"]["end"].as_u64().unwrap() as usize;
+    let primary_declaration = "pre PrimaryClaim using m on A::Lifecycle::tick { true }";
+    assert_eq!(primary_end - primary_start, primary_declaration.len());
+    assert_eq!(
+        &format!("{opening}{primary}```\n")[primary_start..primary_end],
+        primary_declaration
+    );
+
+    let refinement_name = document["claim_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "R")
+        .expect("the secondary refinement declaration name is emitted");
+    assert_eq!(refinement_name["declaration_region"]["source"], secondary_source);
+    let refinement_start = refinement_name["declaration_region"]["start"].as_u64().unwrap() as usize;
+    let refinement_end = refinement_name["declaration_region"]["end"].as_u64().unwrap() as usize;
+    assert_eq!(
+        &owner[refinement_start..refinement_end],
+        "refinement R using inf abstract A concrete C {}"
+    );
 }
 
 /// FR-901-AC-1 (TC-2540): every row form FSpec FR-322 "Refinement row
