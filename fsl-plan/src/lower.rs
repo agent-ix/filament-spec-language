@@ -14,7 +14,8 @@ use ix_trace_rs::implements;
 use crate::analysis::analysis;
 use crate::builder::fault;
 use crate::{
-    lower_body, BodyFailure, CallGraph, CallTarget, Function, FunctionId, Plan, Rep, Terminator,
+    lower_body, BodyFailure, CallGraph, CallTarget, Function, FunctionId, Instr, KernelOp, OpId,
+    Operation, Plan, Rep, Terminator,
 };
 
 /// One requested entry, in caller order.
@@ -169,6 +170,7 @@ pub fn lower<'g>(
     for function in &mut functions {
         remap_calls(function, &indices)?;
     }
+    let ops = compact_ops(&mut functions, ops)?;
     let roots = roots
         .iter()
         .zip(root_bodies)
@@ -191,6 +193,39 @@ pub fn lower<'g>(
         },
         roots,
     })
+}
+
+fn compact_ops<'g>(
+    functions: &mut [Function],
+    ops: Vec<Operation<KernelOp<'g>>>,
+) -> Result<Vec<Operation<KernelOp<'g>>>, PrepareFailure> {
+    let mut ops = ops.into_iter().map(Some).collect::<Vec<_>>();
+    let mut remapped = vec![None; ops.len()];
+    let mut retained = Vec::new();
+    for function in functions {
+        for block in &mut function.blocks {
+            for instruction in &mut block.instrs {
+                let slot = match instruction {
+                    Instr::Kernel { op, .. } | Instr::Native { check: op, .. } => op,
+                    Instr::Const { .. } | Instr::HasItem { .. } => continue,
+                };
+                let old = slot.0;
+                let id = if let Some(id) = remapped[old] {
+                    id
+                } else {
+                    let id = OpId(retained.len());
+                    let operation = ops[old]
+                        .take()
+                        .ok_or_else(|| fault("plan-operation-present"))?;
+                    retained.push(operation);
+                    remapped[old] = Some(id);
+                    id
+                };
+                *slot = id;
+            }
+        }
+    }
+    Ok(retained)
 }
 
 fn scan<'g>(
