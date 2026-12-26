@@ -846,12 +846,10 @@ pub struct SmtRunLimits {
 }
 ```
 
-- `max_solver_steps` SHALL bound each query to that many solver steps, as
-  the solver counts its own deterministic resource steps (cvc5's resource
-  units under `--rlimit-per`, Z3's `rlimit`), and a report of it SHALL state
-  the count as the solver counts it and SHALL NOT convert it to time. It is
-  deterministic, so it is part of the request identity
-  (FSpec FR-331).
+- `max_solver_steps` SHALL bound each cvc5 query to that many deterministic
+  resource steps under `--rlimit-per`. A report SHALL state that limit in
+  cvc5 units. Z3 runs under the shared wall-clock time limit. The deterministic
+  setting remains part of the request identity (FSpec FR-331).
 - `max_solver_time` SHALL bound each query to that many whole seconds of
   wall-clock time, independent of the backend's own wall-clock limit and of
   FSpec FR-331's `deadline_ms`. It is a wall-clock setting: the request
@@ -863,14 +861,17 @@ pub struct SmtRunLimits {
   it reached one of these limits, CG SHALL report the stop as
   the corresponding FR-126 typed stop internally, and serialize it in the
   common `StopRecord` with the cause, setting (`smt.max_solver_steps` or
-  `smt.max_solver_time`), configured bound and needed amount. It settles V-7,
+  `smt.max_solver_time`), configured bound and an observed needed amount when
+  available. A solver's `unknown` without authenticated named-stop evidence
+  retains the solver's undecided cause. A named stop settles V-7,
   `failed`, execution `resource-incomplete`, never
   `InductionNotClosed`, `BoundReached` or `TimedOut` (ADR-018 V-6, V-7).
   Raising the named setting lets the same query run further.
 - **Stop order.** A solver stop of a single-subject item and of an HP-2
   item SHALL settle by the first of FR-182's stop rules that applies:
-  cancellation (`Cancelled{source}`), then the backend's own wall-clock
-  limit (`TimedOut`), then these two request limits (a common `StopRecord`), then the
+  cancellation (`Cancelled{source}`, including the caller deadline), then
+  the backend's own wall-clock limit (`TimedOut`, including the enforced
+  provider `deadline_ms` overrun), then these two request limits (a common `StopRecord`), then the
   solver's own undecided answer, an internal resource stop that no request
   limit names included (`InductionNotClosed{depth}`). A stop under
   `max_solver_time` is rule 3, not rule 2: the backend's own wall clock is
