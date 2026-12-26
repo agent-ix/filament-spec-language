@@ -2765,17 +2765,13 @@ impl ProgramGenerator {
             ),
             5 => (
                 format!("function {typed_name} using v(): Pair pure {{ Pair{{x: 1}} }}\n"),
-                (0..4)
-                    .map(|_| ParityArgumentTuple::Owned(Vec::new()))
-                    .collect(),
+                (0..4).map(|_| Vec::new()).collect(),
             ),
             _ => (
                 format!(
                     "function {typed_name} using v(): Sequence<Int[0, 1]>[0, 2] pure {{ sequence[0, 1] }}\n"
                 ),
-                (0..4)
-                    .map(|_| ParityArgumentTuple::Owned(Vec::new()))
-                    .collect(),
+                (0..4).map(|_| Vec::new()).collect(),
             ),
         };
         source.push_str(&typed_declaration);
