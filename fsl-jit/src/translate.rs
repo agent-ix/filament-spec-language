@@ -137,6 +137,8 @@ pub(crate) enum OpKind<'g> {
     /// Convert an equality operand using the checked equality's conversion.
     ConvertScalar {
         operand: &'g EqualityOperand,
+        source_type: &'g ValueType,
+        target_type: &'g ValueType,
         source_boolean: bool,
         source_integer: bool,
         integer_result: bool,
@@ -160,6 +162,7 @@ pub(crate) enum OpKind<'g> {
     IterationAbsorb {
         shape: IterationShape,
         value_type: &'g ValueType,
+        summand: Option<ExpressionLocation>,
         result_boolean: bool,
         result_integer: bool,
     },
@@ -2080,6 +2083,10 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 OpKind::IterationAbsorb {
                     shape,
                     value_type: node.value_type(),
+                    summand: match node.kind() {
+                        NodeKind::Query { body, .. } => Some(node.at(*body).location().clone()),
+                        _ => None,
+                    },
                     result_boolean: result_ty == Ty::Boolean,
                     result_integer: matches!(result_ty, Ty::Int(..)),
                 },
@@ -2323,6 +2330,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 OpKind::IterationAbsorb {
                     shape,
                     value_type,
+                    summand: Some(body.location().clone()),
                     result_boolean: body_ty == Ty::Boolean,
                     result_integer: matches!(body_ty, Ty::Int(..)),
                 },
@@ -4359,7 +4367,8 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 ))
             }
             NodeKind::ConvertScalar(operand, source) => {
-                let (source, source_ty) = self.emit(node.at(*source), depth + 1)?;
+                let source_node = node.at(*source);
+                let (source, source_ty) = self.emit(source_node, depth + 1)?;
                 if source_ty == Ty::Boolean {
                     return Err(self.unsupported(node));
                 }
@@ -4372,6 +4381,8 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     node,
                     OpKind::ConvertScalar {
                         operand,
+                        source_type: source_node.value_type(),
+                        target_type: node.value_type(),
                         source_boolean: source_ty == Ty::Boolean,
                         source_integer: matches!(source_ty, Ty::Int(..)),
                         integer_result: matches!(result_ty, Ty::Int(..)),
@@ -4532,6 +4543,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     OpKind::IterationAbsorb {
                         shape,
                         value_type: node.value_type(),
+                        summand: Some(node.at(*body).location().clone()),
                         result_boolean: body_ty == Ty::Boolean,
                         result_integer: matches!(body_ty, Ty::Int(..)),
                     },
@@ -4797,6 +4809,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     OpKind::IterationAbsorb {
                         shape,
                         value_type: node.value_type(),
+                        summand: None,
                         result_boolean: step_ty == Ty::Boolean,
                         result_integer: matches!(step_ty, Ty::Int(..)),
                     },

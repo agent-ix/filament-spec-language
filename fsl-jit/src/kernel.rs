@@ -16,12 +16,14 @@ use filament_exact::{
     Needed, NodeKey, OrderedOperands, Outcome, PhysicalStop, Rational, RationalArithmetic, Refusal,
     SemanticStop, Stop, StorageBox, Undefined, Value, ValueType,
 };
-use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
+use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
+use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 
 use crate::analysis::analysis;
 use crate::invariant::JitInvariant;
@@ -60,6 +62,10 @@ fn spelled(integer: &Integer) -> String {
 pub(crate) enum Halt {
     /// The kernel's own stop, passed up unchanged with the node's location.
     Stop(Stop),
+    /// A typed kernel stop at a child of this operation.
+    LocatedStop(Stop, ExpressionLocation),
+    /// A refusal from an evaluation family.
+    FamilyRefused(Box<dyn CatalogCoded>),
     /// A collection operation could not evaluate an unavailable source value.
     FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.
@@ -401,8 +407,8 @@ impl<'a, 'e> KernelState<'a, 'e> {
     /// stop.
     pub(crate) fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
-            Halt::Stop(stop) => stop,
-            Halt::FamilyIncomplete(_) | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+            Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
+            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
                 requested: Needed::Unrepresentable,
             }),
         })
@@ -726,9 +732,6 @@ impl KernelState<'_, '_> {
             } => {
                 let environment =
                     environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
-                if !environment.population_complete(&PopulationKey::from_declaration(population)) {
-                    return Err(Halt::Fault("jit-named-population-is-complete"));
-                }
                 let mut covered = false;
                 for member in members.iter() {
                     if types.conforms(target, member, bounds, exec.builder())? {
@@ -741,8 +744,16 @@ impl KernelState<'_, '_> {
                         "jit-all-instances-target-has-declared-coverage",
                     ));
                 }
+                let key = PopulationKey::from_declaration(population);
+                if !environment.population_complete(&key) {
+                    let listed = environment.population_completeness().contains_key(&key);
+                    return Err(Halt::FamilyRefused(Box::new(NamedPopulationIncomplete {
+                        population: key,
+                        listed,
+                    })));
+                }
                 let listed = environment
-                    .population_members(&PopulationKey::from_declaration(population))
+                    .population_members(&key)
                     .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
                 let mut selected = Vec::new();
                 for reference in listed {
@@ -941,20 +952,27 @@ impl KernelState<'_, '_> {
             }
             OpKind::ConvertScalar {
                 operand,
+                source_type,
+                target_type,
                 source_boolean,
                 source_integer,
                 integer_result,
             } => {
                 let source =
                     scalar_operand(op, values, (a, 0), (*source_boolean, *source_integer))?;
-                let converted = operand_value(
+                let converted = convert_exact_scalar(
                     types,
                     operand,
                     source.get(),
+                    source_type,
+                    target_type,
                     &UnitScope::new(types.units()),
-                    bounds,
-                    exec.builder(),
-                )?;
+                    exec,
+                )
+                .map_err(|error| match error {
+                    ScalarConversionStop::Kernel(stop) => Halt::Stop(stop),
+                    ScalarConversionStop::Nonintegral(cause) => Halt::FamilyRefused(Box::new(cause)),
+                })?;
                 if *integer_result && !matches!(converted.as_value(), Value::Integer(_)) {
                     return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
                 }
@@ -1043,6 +1061,7 @@ impl KernelState<'_, '_> {
             OpKind::IterationAbsorb {
                 shape,
                 value_type,
+                summand,
                 result_boolean,
                 result_integer,
             } => {
@@ -1066,6 +1085,13 @@ impl KernelState<'_, '_> {
                             Ok((value, loss)) => {
                                 decimal_loss = loss;
                                 Ok(value)
+                            }
+                            Err(fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain) => {
+                                let location = summand.as_ref().ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
+                                Err(Halt::LocatedStop(
+                                    Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
+                                    location.clone(),
+                                ))
                             }
                             Err(error) => Err(iteration_halt(error)),
                         }

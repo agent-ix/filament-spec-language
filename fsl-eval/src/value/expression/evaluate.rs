@@ -86,7 +86,8 @@ use filament_exact::{FloatType, Rational};
 use filament_exact::{Outcome, PhysicalStop, Refusal, Undefined};
 use filament_semantic_value::catalog::{render_identity, CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::declaration::{
-    operand_value, CompositeShape, EqualityOperator, FieldDeclaration, FieldRef, TypeEnvironment,
+    operand_value, CompositeShape, EqualityOperand, EqualityOperator, FieldDeclaration, FieldRef,
+    OperandValue, TypeEnvironment,
 };
 use filament_semantic_value::enumeration::{compare_enum, EnumMemberIndex};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -164,6 +165,50 @@ fn standalone_refusal<T>(
         }),
         _ => return Ok(None),
     }))
+}
+
+/// Why an already checked exact scalar conversion stopped.
+pub enum ScalarConversionStop {
+    /// A typed exact kernel stop.
+    Kernel(Stop),
+    /// Fractional narrowing to the unbounded Integer type has no target interval.
+    Nonintegral(NonintegralNarrowing),
+}
+
+impl From<Stop> for ScalarConversionStop {
+    fn from(stop: Stop) -> Self {
+        Self::Kernel(stop)
+    }
+}
+
+/// Evaluate a standalone scalar conversion for an already read operand.
+///
+/// # Errors
+/// Returns the original kernel stop or the typed standalone narrowing refusal.
+#[implements("FR-093-AC-67", "FR-563-AC-23")]
+pub fn convert_exact_scalar<'a>(
+    types: &TypeEnvironment,
+    operand: &EqualityOperand,
+    value: &'a Value,
+    source_type: &ValueType,
+    target_type: &ValueType,
+    units: &UnitScope<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<OperandValue<'a>, ScalarConversionStop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    if matches!(target_type, ValueType::Integer)
+        && source_type.admits(value, bounds, storage)?
+        && matches!(value, Value::Rational(value) if !value.is_integer())
+    {
+        return Err(ScalarConversionStop::Nonintegral(NonintegralNarrowing));
+    }
+    let converted = operand_value(types, operand, value, units, bounds, storage);
+    if let Some(stop) =
+        standalone_refusal(&converted, source_type, target_type, units, bounds, storage)?
+    {
+        return Err(stop.into());
+    }
+    converted.map_err(Into::into)
 }
 
 #[cfg(kani)]
@@ -5818,38 +5863,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             };
             return Ok(Value::Quantity(Quantity::new(magnitude, unit_id)));
         }
-        if matches!(target_type, ValueType::Integer)
-            && source_type.admits(&value, self.ctx.bounds(), self.ctx.builder())?
-            && matches!(&value, Value::Rational(value) if !value.is_integer())
-        {
-            // Integer has no finite domain to put in an IntegerOutOfDomain
-            // payload. Preserve the unmet conversion obligation in the refusal.
-            return Err(Halt::Family(FamilyResult::Refused(Box::new(
-                super::causes::NonintegralNarrowing,
-            ))));
-        }
-        let converted = operand_value(
+        let converted = convert_exact_scalar(
             self.world.types(),
             operand,
             &value,
-            &self.units,
-            self.ctx.bounds(),
-            self.ctx.builder(),
-        );
-        let (bounds, storage) = (self.ctx.bounds(), self.ctx.builder());
-        if let Some(replacement) = standalone_refusal(
-            &converted,
             source_type,
             target_type,
             &self.units,
-            bounds,
-            storage,
-        )? {
-            return Err(replacement.into());
-        }
-        let converted = match converted? {
-            filament_semantic_value::declaration::OperandValue::Owned(converted) => converted,
-            filament_semantic_value::declaration::OperandValue::Borrowed(_) => value,
+            self.ctx,
+        );
+        let converted = match converted {
+            Ok(OperandValue::Owned(converted)) => converted,
+            Ok(OperandValue::Borrowed(_)) => value,
+            Err(ScalarConversionStop::Kernel(stop)) => return Err(stop.into()),
+            Err(ScalarConversionStop::Nonintegral(cause)) => {
+                return Err(Halt::Family(FamilyResult::Refused(Box::new(cause))));
+            }
         };
         match (target_type, converted) {
             (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {

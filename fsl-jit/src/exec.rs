@@ -43,6 +43,12 @@ pub(crate) enum Halt {
     /// A kernel stop, at the node that made the call, with the execution's
     /// frame stack and step when it arose.
     Stop(Stop, ExpressionLocation, Box<StopRecord>),
+    /// A semantic refusal owned by an evaluation family.
+    FamilyRefused(
+        Box<dyn filament_semantic_value::catalog::CatalogCoded>,
+        ExpressionLocation,
+        Box<StopRecord>,
+    ),
     /// A semantic incomplete result from a collection operation.
     FamilyIncomplete(
         Box<UnavailableObservation>,
@@ -215,6 +221,18 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         Err(KernelHalt::Stop(stop)) => {
             let record = frame.state.stop_record(Some(&stop));
             frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::LocatedStop(stop, location)) => {
+            let record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyRefused(cause)) => {
+            let record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyRefused(cause, op.location.clone(), record));
             frame.failed = 1;
             0
         }

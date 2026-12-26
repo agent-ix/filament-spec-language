@@ -786,6 +786,15 @@ pub(super) fn finish_evaluation(
         (Status::Stopped, Some(Halt::Stop(stop, location, record))) => {
             stopped(stop, Some(location), record, peak_live_occurrences)
         }
+        (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => {
+            Ok(Evaluation {
+                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
+                location: Some(location),
+                losses,
+                stop: Some(record),
+                peak_live_occurrences,
+            })
+        }
         (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location, record))) => {
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
