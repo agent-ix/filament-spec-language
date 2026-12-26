@@ -59,7 +59,9 @@ pub(super) fn looks_like_model_unit(context: &ParserContext, bytes: &[u8]) -> bo
     let Ok(text) = std::str::from_utf8(bytes) else {
         return false;
     };
-    if !text.trim_start().starts_with("language") {
+    // A JSON domain package is no model unit and is not parsed as FSL. A
+    // unit may open with comments, so the header is read from the tokens.
+    if text.trim_start().starts_with('{') {
         return false;
     }
     let Ok(parsed) = context.parse_with_defaults(
@@ -76,7 +78,8 @@ pub(super) fn looks_like_model_unit(context: &ParserContext, bytes: &[u8]) -> bo
         .filter(|token| token.class() == cst::TokenClass::Token)
         .map(|token| token.spelling())
         .collect::<Vec<_>>();
-    tokens.get(5).is_some_and(|token| *token == b"domain")
+    tokens.first().is_some_and(|token| *token == b"language")
+        && tokens.get(5).is_some_and(|token| *token == b"domain")
 }
 
 /// Whether source bytes are an admitted FSL model unit with a `domain` identity.
@@ -334,6 +337,20 @@ pub fn compile_model_unit_with_causes(
             CompleteCause::MalformedDeclaration,
             span,
             "the domain identity is reserved by FR-154",
+        )]
+        .into());
+    }
+    if !is_package_identity(&identity) {
+        let span = tokens
+            .get(cursor.saturating_sub(2))
+            .map_or(Span { start: 0, end: 0 }, |token| token.span);
+        return Err(vec![diagnostic(
+            parsed,
+            CompleteCode::InvalidModelBinding,
+            CompleteCause::MalformedDeclaration,
+            span,
+            "a domain is <owner>/<name>, each starting with a lowercase letter or digit and \
+             holding lowercase letters, digits, `.`, `_` and `-`",
         )]
         .into());
     }
@@ -1347,6 +1364,25 @@ fn read_identity(tokens: &[Token], cursor: &mut usize) -> Option<String> {
     Some(identity)
 }
 
+/// Whether `identity` has the semantic IR `packageIdentity` form
+/// `<owner>/<name>`, which admission of the compiled document requires.
+#[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-17")]
+fn is_package_identity(identity: &str) -> bool {
+    let part = |part: &str| {
+        let mut bytes = part.bytes();
+        bytes
+            .next()
+            .is_some_and(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            && bytes.all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+            })
+    };
+    identity
+        .split_once('/')
+        .is_some_and(|(owner, name)| part(owner) && part(name))
+}
+
 /// Keep the generic member reader within FR-710's per-declaration grammar.
 #[ix_trace_rs::string_edge]
 fn validate_declaration_inheritance_syntax(
@@ -1787,7 +1823,7 @@ fn read_object(
     while tokens.get(index)?.text != "}" {
         let member_start = tokens.get(index)?.span.start;
         match tokens.get(index)?.text.as_str() {
-            "relationship" => {
+            "relationship" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
                 let start = index;
                 index += 1;
                 let relationship_name_span = tokens.get(index)?.span;
@@ -1854,13 +1890,15 @@ fn read_object(
                 member_names.extend(operation.member_names);
                 index = operation.next;
             }
-            "occurs" => {
+            "occurs" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
                 index = skip_statement(tokens, index)?;
             }
-            "states" | "transition" | "step" => {
+            "states" | "transition" | "step"
+                if tokens.get(index + 1).is_some_and(|next| next.text != ":") =>
+            {
                 index = skip_statement(tokens, index)?;
             }
-            "invariant" => {
+            "invariant" if tokens.get(index + 1).is_some_and(|next| next.text != ":") => {
                 let clause_name = tokens.get(index + 1)?;
                 member_names.push((clause_name.text.clone(), clause_name.span));
                 let (clause, next) =

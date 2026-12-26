@@ -3520,6 +3520,19 @@ pub enum CheckCause {
         /// the refusal's location.
         span: Option<Span>,
     },
+    /// `missing_declaration` / `missing-name` for a domain clause that names
+    /// a variant case without its owner's self alias (FSpec FR-470), located
+    /// at the first segment.
+    UnaliasedDomainCase {
+        /// The first segment as written.
+        qualifier: String,
+        /// The variant type the name reaches for.
+        variant: String,
+        /// The case as written.
+        case: String,
+        /// The owner's self alias, `None` when no namespace lists it.
+        namespace: Option<String>,
+    },
     /// `missing_declaration` / `missing-name` for `self` written where no
     /// state clause binds it (FR-104): a typed cause, not a `MissingName`
     /// whose text is `"self"`.
@@ -4638,6 +4651,7 @@ impl CheckCause {
             | Self::MissingQualifiedName(_)
             | Self::UnresolvedUnitName { .. }
             | Self::MissingSegment { .. }
+            | Self::UnaliasedDomainCase { .. }
             | Self::MissingSelf => Code::MissingDeclaration,
             Self::ExecutionPointBinding(_) => Code::InvalidModelBinding,
             Self::ClockReadingCall(_) => Code::InvalidTimedModel,
@@ -4756,6 +4770,7 @@ impl CheckCause {
             | Self::MissingQualifiedName(_)
             | Self::UnresolvedUnitName { .. }
             | Self::MissingSegment { .. }
+            | Self::UnaliasedDomainCase { .. }
             | Self::MissingSelf => Some("missing-name"),
             Self::ExecutionPointBinding(_) => Some("malformed-declaration"),
             Self::ClockReadingCall(_) => Some("clock-read-outside-constraint"),

@@ -99,6 +99,7 @@ CheckCause::OperandTypeMismatch{operator operator_left operator_right (leaf),lef
 CheckCause::UnknownField{owner owner_left owner_right (leaf),field field_left field_right (leaf),span span_left span_right (leaf),},
 CheckCause::UnresolvedUnitName{name name_left name_right (leaf),packages packages_left packages_right (leaf),},
 CheckCause::MissingSegment{name name_left name_right (leaf),offset offset_left offset_right (leaf),span span_left span_right (leaf),},
+CheckCause::UnaliasedDomainCase{qualifier qualifier_left qualifier_right (leaf),variant variant_left variant_right (leaf),case case_left case_right (leaf),namespace namespace_left namespace_right (leaf),},
 CheckCause::AmbiguousName{name name_left name_right (leaf),loci loci_left loci_right (leaf),},
 CheckCause::PopulationFormNotChecked{what what_left what_right (leaf),},
 CheckCause::StepReadTargetKind{node_kind node_kind_left node_kind_right (leaf),},

@@ -256,6 +256,20 @@ impl ModelSpellings {
             .is_some_and(|(_, alias)| alias == qualifier)
     }
 
+    /// The owner's self alias (FSpec FR-470).
+    pub(crate) fn self_alias(&self, owner: &DeclarationKey) -> Option<&str> {
+        self.owner_namespace(owner).map(|(_, alias)| alias)
+    }
+
+    /// Whether the owner's package declares a variant type named `member`.
+    pub(crate) fn declares_variant(&self, owner: &DeclarationKey, member: &str) -> bool {
+        self.package_positions
+            .get(&owner.package)
+            .and_then(|position| self.packages.get(*position))
+            .and_then(|package| package.names.get(member))
+            .is_some_and(|name| name.variant.is_some())
+    }
+
     fn owner_namespace(&self, owner: &DeclarationKey) -> Option<(&Package, &str)> {
         let package = self
             .packages

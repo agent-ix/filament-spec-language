@@ -12,7 +12,7 @@ relationships:
 
 Verify that a model unit compiles to a domain package document that FSpec
 FR-154 admits, covering the smallest model, relationships and every
-declaration form. Scope: FR-710-AC-1 to FR-710-AC-3.
+declaration form. Scope: FR-710-AC-1 to FR-710-AC-3 and FR-710-AC-17 to FR-710-AC-20.
 
 ## Test Procedure
 
@@ -43,6 +43,9 @@ domain "example/shop";
 object Order { id: Int[0,9]; }
 type OrderId = Int[0,99];
 ```
+5. Compile the AC-17 to AC-20 units: the refused `domain` strings, a unit
+   opening with comments, the `N::E::case` and `E::case` clause spellings,
+   and reserved words as member names used by a consuming unit.
 
 ## Expected Results
 

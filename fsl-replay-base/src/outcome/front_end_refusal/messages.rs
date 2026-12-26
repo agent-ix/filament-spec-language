@@ -429,9 +429,11 @@ pub(super) fn checked_diagnostic(
 /// disjoint cause kinds, so a stage leaves the message untouched for the rest.
 fn check_message_one(first: &SemanticCheckRefusal) -> String {
     let cause = match first.type_invariant_cause() {
-        Some(missing @ (CheckCause::MissingName(_) | CheckCause::MissingQualifiedName(_))) => {
-            missing
-        }
+        Some(
+            missing @ (CheckCause::MissingName(_)
+            | CheckCause::MissingQualifiedName(_)
+            | CheckCause::UnaliasedDomainCase { .. }),
+        ) => missing,
         _ => first.cause.as_ref(),
     };
     let message = check_message_head(first);
@@ -549,6 +551,24 @@ fn check_message_general(message: String, cause: &CheckCause) -> String {
         }
         CheckCause::MissingQualifiedName(name) => {
             message = format!("{message}: `{}`", name.name);
+        }
+        CheckCause::UnaliasedDomainCase {
+            qualifier,
+            variant,
+            case,
+            namespace,
+        } => {
+            message = match namespace {
+                Some(namespace) => format!(
+                    "{message}: `{qualifier}`: a domain clause writes this case \
+                     `{namespace}::{variant}::{case}`"
+                ),
+                None => format!(
+                    "{message}: `{qualifier}`: a domain clause writes this case \
+                     `N::{variant}::{case}`, where `N` is a namespace whose `members` \
+                     list the clause's type, and no namespace lists it"
+                ),
+            };
         }
         CheckCause::MissingSegment { name, offset, .. } => {
             message = format!(

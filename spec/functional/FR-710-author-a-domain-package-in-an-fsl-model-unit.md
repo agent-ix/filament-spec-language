@@ -81,6 +81,27 @@ model-unit words are `abstract`, `allocate`, `connection`, `consumes`, `emits`, 
 its declaration or clause begins, and an ordinary identifier everywhere else,
 including inside model-unit bodies.
 
+The name of a field, relationship or operation of an object, event, machine,
+process, store or interface is a `member-name`: any identifier spelling, a
+reserved word of the shared grammar included (`role`, `release`, `send`,
+`clock`), since no reserved syntax can stand there and a use of the name
+follows `.` or `::`. Every other declared name, a record field and an enum
+case included, is an `ident`.
+
+The `domain` string is the package identity the compiled document declares and
+SHALL have the semantic IR `packageIdentity` form `<owner>/<name>`: two parts
+separated by one `/`, each a lowercase letter or digit followed by lowercase
+letters, digits, `.`, `_` or `-`. Any other string refuses
+`invalid_model_binding`/`malformed-declaration` at the string. Comments and
+white space before the header do not change what the source is.
+
+Clause text in a model unit resolves names as FSpec FR-470 states for a
+domain package's own clauses. A case of an `enum` or `union` is therefore
+written `N::E::case`, where `N` is a `namespace` of the unit whose `members`
+list the declaring type. `E::case`, `case` alone and any spelling through the
+domain string or an importer's model alias do not resolve, and a unit with no
+namespace listing the type cannot name a case in that type's clauses.
+
 ```ebnf
 model-unit       = header, 'domain', string, ';', { domain-decl }, EOF ;
 domain-decl      = domain-object | record-decl | enum-decl | tuple-decl
@@ -95,17 +116,17 @@ domain-object    = [ 'abstract' ], 'object', ident,
                    '{', { object-body }, '}' ;
 object-body      = domain-field | relationship | domain-operation
                  | invariant ;
-domain-field     = ident, ':', type-ref, [ '?' ], [ multiplicity ],
-                   [ 'subsets', ident ], [ 'redefines', ident, '::', ident ],
+domain-field     = member-name, ':', type-ref, [ '?' ], [ multiplicity ],
+                   [ 'subsets', ident ], [ 'redefines', ident, '::', member-name ],
                    ';' ;
 multiplicity     = '[', uint, ',', ( uint | '*' ), ']',
                    [ 'ordered' ], [ 'unique' ] ;
-relationship     = 'relationship', ident, ':', ident, multiplicity,
+relationship     = 'relationship', member-name, ':', ident, multiplicity,
                    [ 'inverse', ident, multiplicity ], ';' ;
-domain-operation = 'operation', ident,
+domain-operation = 'operation', member-name,
                    '(', [ parameter, { ',', parameter } ], ')',
                    [ ':', type-ref ],
-                   [ 'redefines', ident, '::', ident ],
+                   [ 'redefines', ident, '::', member-name ],
                    { frame-clause },
                    ( ';' | '{', { contract }, '}' ) ;
 contract         = ( 'pre' | 'post' ), ident, block, ';' ;
@@ -425,6 +446,10 @@ checked package (FR-810).
 | FR-710-AC-14 | A `native-run/1` request selecting the AC-1 model unit with file `sub/../shop.fsl`, where `sub` exists and the file resolves inside the request directory, returns the same successful call result as `shop.fsl` and the compiled `semantic-ir/2.0.0` document. Invoking that request from different process working directories gives equal results. Fixed source bytes and labels at the same-file locators `models/shop.fsl` and `sub/../models/shop.fsl` give equal compiled bytes with origin path `models/shop.fsl`, retaining both offered display paths. With those bytes and labels at `other/shop.fsl`, only the origin and source-span path members differ. `models/./shop.fsl` and a backslash spelling normalize to `models/shop.fsl`; `../x.fsl` and an absolute local operand take the filename fallback, preserving root/leading-parent status until that step, and are read exactly as the request layer permits. Every case retains the offered authority, identity, exact source bytes and raw authored display path. | Test |
 | FR-710-AC-15 | A model unit declaring `object Order { total: Integer; operation set(n: Int[0,9]) modifies self.total; operation get(): Int[0,9]; } population orders: Order;` compiles to an admitted document whose parameter and result name generated integer definitions `ix://<domain>/OrderSetParameterN` and `ix://<domain>/OrderGetResult`, each retaining inclusive bounds `[0,9]`, the offered source identity and the inline `Int[0,9]` span, including on each constraint. Repeated compilation gives equal bytes. Through `native-run/1`, a unit precondition on `set` with argument `4` succeeds; argument `10` refuses at admission with `invalid_runtime_input`/`invalid-value` under FR-106 check 10. The compiled `semantic-ir/2.0.0` route gives equal results. An authored declaration colliding with either generated identity refuses `ambiguous_declaration`/`ambiguous-name` at the inline type span, with no document. | Test |
 | FR-710-AC-16 | A model unit declaring `object Order { total: Integer; invariant Bounded { self.total >= 0 }; } population orders: Order;` is supplied to a unit that declares no state clause `Bounded`. Through `native-run/1`, a named clause selection `Bounded` refuses at `select`, exit `20`, with `missing_declaration`/`missing-name` and a message explaining that only unit state clauses are selected by name and directing callers to put `{"value_invariants":{"snapshot":"current"}}` in `items.selections`. That selection over the same model and snapshot reports `ix://<domain>/Order/Bounded` and the object's runtime path: `success`, exit `0`, for `total` `1`, and `violation`, exit `10`, for `total` `-1`. | Test |
+| FR-710-AC-17 | `domain "acme/shop/orders";`, `domain "shop";`, `domain "Acme/shop";` and `domain "acme/";` each refuse `invalid_model_binding`/`malformed-declaration` at the string, with no document, naming the form `<owner>/<name>`; `check` over the model unit itself gives the same refusal. | Test (TC-1942) |
+| FR-710-AC-18 | A model unit that opens with a line comment or blank lines before `language` is a model unit: supplied as `native-model-unit/1` it compiles, and its document equals that of the unit without the comment up to the source spans. | Test (TC-1942) |
+| FR-710-AC-19 | With `enum E { A, B }`, `object O { e: E; operation f() modifies self.e { pre p { self.e = N::E::A }; } }` and `namespace N { members O; }`, the unit is admitted and the clause checks. With `self.e = E::A` in that unit, and in the unit with no `namespace`, the clause refuses `missing_declaration`/`missing-name` at the first segment, and the message gives the spelling `N::E::A`. | Test (TC-1942) |
+| FR-710-AC-20 | A model unit declaring a field `role` and operations `release`, `send` and `clock` is admitted, and a consuming unit reads `self.role` and names `M::Order::release` in a state clause. | Test (TC-1942) |
 
 ## Dependencies
 

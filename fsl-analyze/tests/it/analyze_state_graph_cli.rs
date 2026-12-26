@@ -324,3 +324,53 @@ fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
     assert!(item["record"].get("accounting").is_none(), "{item}");
     assert!(item["record"].get("record").is_none(), "{item}");
 }
+
+/// Claims whose predicates read the `counters` population by name, in each
+/// predicate position and as both a quantifier domain and an operand.
+const POPULATION_CLAIMS: &str =
+    "possible ReachThree using v { exists(x in M::counters : x.value = 3) }\n\
+    always possible StillReachThree using v \
+    from (forall(x in allInstances<M::Counter>(M::counters) : x.value <= 3)) \
+    { forall(x in M::counters : x.value = 3) }\n\
+    unique path OnePath using v from (forall(x in M::counters : x.value = 0)) \
+    to (forall(x in M::counters : x.value = 3));\n";
+
+/// FR-391-AC-12: a state-graph predicate names a population, and the claim
+/// settles over it.
+#[trace("TC-1076", "FR-391-AC-12")]
+#[test]
+fn a_state_graph_predicate_names_a_population() {
+    let items = json!([{"claim": "ReachThree"}, {"claim": "StillReachThree"},
+        {"claim": "OnePath"}]);
+    let source = analyze(&counter_request(
+        &Workspace::new("sg-population"),
+        POPULATION_CLAIMS,
+        items,
+    ));
+    for index in 0..3 {
+        assert_eq!(label(&source.item(index)), "proved", "{}", source.document());
+    }
+}
+
+/// FR-391-AC-12: a name that is no population, and a population read as a
+/// value, keep the population position's refusals.
+#[trace("TC-1076", "FR-391-AC-12")]
+#[test]
+fn a_state_graph_predicate_refuses_a_population_it_cannot_read() {
+    for (predicate, code) in [
+        ("exists(x in M::nothing : true)", "missing_declaration"),
+        ("M::counters = M::counters", "ill_typed"),
+    ] {
+        let run = analyze(&counter_request(
+            &Workspace::new("sg-population-refused"),
+            &format!("possible P using v {{ {predicate} }}\n"),
+            json!([{"claim": "P"}]),
+        ));
+        assert_eq!(
+            run.document()["diagnostics"][0]["code"],
+            code,
+            "{}",
+            run.document()
+        );
+    }
+}

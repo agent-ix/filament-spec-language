@@ -472,13 +472,13 @@ fn source_and_types(g: &mut Grammar) {
     g.insert(
         P::DomainField,
         s(vec![
-            ident(),
+            member(),
             x(":"),
             r(P::TypeReference),
             opt(x("?")),
             opt(r(P::DomainMultiplicity)),
             opt(s(vec![contextual("subsets"), ident()])),
-            opt(s(vec![x("redefines"), ident(), x("::"), ident()])),
+            opt(s(vec![x("redefines"), ident(), x("::"), member()])),
             x(";"),
         ]),
     );
@@ -486,7 +486,7 @@ fn source_and_types(g: &mut Grammar) {
         P::DomainRelationship,
         s(vec![
             x("relationship"),
-            ident(),
+            member(),
             x(":"),
             ident(),
             r(P::DomainMultiplicity),
@@ -527,12 +527,12 @@ fn source_and_types(g: &mut Grammar) {
         P::DomainOperation,
         s(vec![
             contextual("operation"),
-            ident(),
+            member(),
             x("("),
             opt(list(|| r(P::Parameter))),
             x(")"),
             opt(s(vec![x(":"), r(P::TypeReference)])),
-            opt(s(vec![x("redefines"), ident(), x("::"), ident()])),
+            opt(s(vec![x("redefines"), ident(), x("::"), member()])),
             star(r(P::FrameClause)),
             c(vec![
                 x(";"),
@@ -1249,8 +1249,8 @@ fn source_and_types(g: &mut Grammar) {
     g.insert(
         P::FieldTarget,
         c(vec![
-            s(vec![x("self"), x("."), ident()]),
-            s(vec![ident(), opt(s(vec![x("."), ident()]))]),
+            s(vec![x("self"), x("."), member()]),
+            s(vec![ident(), opt(s(vec![x("."), member()]))]),
         ]),
     );
     g.insert(P::DeleteTarget, c(vec![x("self"), ident()]));

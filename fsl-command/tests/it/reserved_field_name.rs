@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A model unit whose object names a field with a reserved word is refused
+//! A model unit whose record names a field with a reserved word is refused
 //! naming the model file, the line and column, and the word.
 
 use fsl_command::command::{self, CheckInputs};
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"t/a\";\n\
-    object Limit {\n\
+    record Limit { n: Integer;\n\
       value: Integer;\n\
     }\n\
     population limits: Limit;\n";
