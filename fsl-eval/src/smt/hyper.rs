@@ -820,7 +820,7 @@ impl<'q> Product<'q, '_> {
             self.assert_monitor(table, &mut script)?;
         }
         if matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
-            self.assert_distinct(&mut script)?;
+            self.assert_distinct(&mut script, &joint)?;
             for position in 0..depth {
                 let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
                 for disjunct in self.disjuncts_at(position, &facts, &joint)? {
@@ -917,7 +917,16 @@ impl<'q> Product<'q, '_> {
     /// assertion per pair `(j, k)`, `j < k`, `(not (and Q1 ... Qn))` with the
     /// field equalities of copy `k` with copy `j` of each trace variable in
     /// quantifier order, then the monitor states'.
-    fn assert_distinct(&self, script: &mut Script) -> Result<(), SmtEncodingRefusal> {
+    ///
+    /// An undefined `match` is a failure of the step into a position, not of
+    /// the state it reaches, so the last step may return to an earlier state
+    /// when its `match` is undefined: each pair ending at `depth` reads
+    /// `(or (not (and ...)) U1 ... Um)` over those joint disjuncts.
+    fn assert_distinct(
+        &self,
+        script: &mut Script,
+        joint: &[Vec<Term>],
+    ) -> Result<(), SmtEncodingRefusal> {
         let depth = self.kind.depth();
         self.check_pairs(depth)?;
         for left in 0..=depth {
@@ -932,7 +941,11 @@ impl<'q> Product<'q, '_> {
                 if self.monitor().is_some() {
                     agreements.push(monitor_constant(right).equal(monitor_constant(left)));
                 }
-                script.assert(&Term::all(agreements).not(), self.bounds, self.storage)?;
+                let mut distinct = vec![Term::all(agreements).not()];
+                if right == depth {
+                    distinct.extend(self.undefined_steps_into(depth, joint)?);
+                }
+                script.assert(&Term::any(distinct), self.bounds, self.storage)?;
                 self.check_size(script)?;
             }
         }
@@ -986,17 +999,29 @@ impl<'q> Product<'q, '_> {
                 self.storage,
             )?);
         }
+        disjuncts.extend(self.undefined_steps_into(position, joint)?);
+        Ok(disjuncts)
+    }
+
+    /// The joint disjuncts with an undefined `match` of the step into
+    /// `position`; none into position 0.
+    fn undefined_steps_into(
+        &self,
+        position: u64,
+        joint: &[Vec<Term>],
+    ) -> Result<Vec<Term>, SmtEncodingRefusal> {
+        let mut failures = Vec::new();
         if let Some(step) = position.checked_sub(1) {
             let terms = joint
                 .get(usize::try_from(step).unwrap_or(usize::MAX))
                 .ok_or_else(|| FAULT("a joint step before each position"))?;
             for (term, tuple) in terms.iter().zip(&self.kept) {
                 if tuple.undefined {
-                    disjuncts.push(term.checked_copy(self.bounds, self.storage)?);
+                    failures.push(term.checked_copy(self.bounds, self.storage)?);
                 }
             }
         }
-        Ok(disjuncts)
+        Ok(failures)
     }
 
     /// The state predicate `operand` over the atoms' values.

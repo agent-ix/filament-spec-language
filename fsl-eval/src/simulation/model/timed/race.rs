@@ -11,7 +11,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use super::window_start::{AtOrigin, WindowStart};
-use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
+use super::{DelayInterval, GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::model::ModelKeyError;
@@ -698,16 +698,15 @@ struct Candidate {
     delay_probability: StorageBox<Rational>,
     /// The delay draw's choice index, or `None` where it drew nothing.
     choice: Option<u32>,
-    /// The tie-break draws that placed it, filled in tie order.
-    ties: Vec<Draw>,
 }
 
 /// Sample and take the race at `state` (FR-253 SD-3, FR-254 SS-2).
 ///
 /// Delays draw independently at consecutive choice indices. The workload
-/// orders ties by weighted operation, then uniformly among that operation's
+/// orders ties one pick at a time among the identities still enabled, by the
+/// shares of [`tie_groups`]: the operation, then uniformly among its
 /// identities, without replacement.
-#[implements("FR-254-AC-10")]
+#[implements("FR-254-AC-10", "FSpec-FR-420-AC-8")]
 pub fn sample_timed_race(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
@@ -779,7 +778,6 @@ pub fn sample_timed_race(
             delay,
             delay_probability: probability,
             choice: drew,
-            ties: Vec::new(),
         };
         stochastic_draws.push(TimedRaceDraw {
             transition: candidate.step.transition().clone(),
@@ -818,6 +816,10 @@ pub fn sample_timed_race(
         });
     }
     let delay_mass = candidates_probability(&candidates, ctx)?;
+    let ready: Vec<String> = candidates
+        .iter()
+        .map(|candidate| candidate.step.operation().to_owned())
+        .collect();
     // Every racer's delay draw, in the order the draws were made: the race's
     // first step consumed them all, the losers' included (FSpec FR-410).
     let mut pending: Vec<Draw> = Vec::with_capacity(candidates.len());
@@ -845,58 +847,43 @@ pub fn sample_timed_race(
         .into_iter()
         .filter(|candidate| candidate.delay == delay)
         .collect();
-    let mut ordered = Vec::new();
-    let mut tie_factors = Vec::new();
+    let delayed = system
+        .delay(state, &delay, ctx)
+        .map_err(TimedRaceStop::Timed)?
+        .ok_or(TimedRaceStop::TieDisabled)?;
+    let mut current = state.clone();
+    let mut steps: Vec<TimedRaceStep> = Vec::new();
     while !tied.is_empty() {
-        let mut operations: Vec<(String, Vec<usize>)> = Vec::new();
-        let mut weights: Vec<Rational> = Vec::new();
-        for (index, candidate) in tied.iter().enumerate() {
-            let operation = candidate.step.operation().to_owned();
-            let known = operations.iter_mut().find(|(text, _)| text == &operation);
-            if let Some((_, identities)) = known {
-                identities.push(index);
-                continue;
-            }
-            weights.push(workload_weight(system, workload, &operation, ctx)?);
-            operations.push((operation, vec![index]));
+        let first = steps.is_empty();
+        let enabled = system
+            .steps(if first { &delayed } else { &current }, ctx)
+            .map_err(TimedRaceStop::Timed)?;
+        let eligible: Vec<(usize, &str)> = tied
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| {
+                enabled
+                    .iter()
+                    .any(|(step, _)| step.transition() == candidate.step.transition())
+            })
+            .map(|(index, candidate)| (index, candidate.step.operation()))
+            .collect();
+        if eligible.is_empty() {
+            break;
+        }
+        let weigh = |operation: &str| workload_weight(system, workload, operation, ctx);
+        let groups = tie_groups(weigh, &ready, &eligible, ctx)?;
+        let mut weights = Vec::with_capacity(groups.len());
+        let mut total = Numbers::of(ctx).zero()?;
+        for group in &groups {
+            total = Numbers::of(ctx).add(&total, &group.share)?;
+            weights.push(Numbers::of(ctx).copy(&group.share)?);
         }
         let point = ChoicePoint { choice, ..at };
         let selected = choose(&weights, point, ctx)?;
-        let (Some((_, identities)), Some(operation_weight)) =
-            (operations.get(selected.index), weights.get(selected.index))
-        else {
-            return Err(TimedRaceStop::DrawRange);
-        };
-        let mut operation_total = Numbers::of(ctx).zero()?;
-        for weight in &weights {
-            operation_total = Numbers::of(ctx).add(&operation_total, weight)?;
-        }
-        let op_probability = quotient(operation_weight, &operation_total, ctx)?;
-        let identity_index = if identities.len() == 1 {
-            0
-        } else {
-            let mut identity_weights = Vec::with_capacity(identities.len());
-            for _ in identities {
-                identity_weights.push(Numbers::of(ctx).one()?);
-            }
-            let point = ChoicePoint {
-                choice: choice
-                    .checked_add(u32::from(selected.consumed))
-                    .ok_or(TimedRaceStop::DrawRange)?,
-                ..at
-            };
-            choose(&identity_weights, point, ctx)?.index
-        };
-        let index = *identities
-            .get(identity_index)
-            .ok_or(TimedRaceStop::DrawRange)?;
-        let count = u64::try_from(identities.len()).map_err(|_| TimedRaceStop::DrawRange)?;
-        let count = Numbers::of(ctx).count(count)?;
-        tie_factors.push(quotient(&op_probability, &count, ctx)?);
-        let identities = identities.len();
-        let mut candidate = tied.remove(index);
+        let group = groups.get(selected.index).ok_or(TimedRaceStop::DrawRange)?;
         if selected.consumed {
-            candidate.ties.push(Draw {
+            pending.push(Draw {
                 choice: Some(choice),
                 value: DrawValue::Item {
                     selected: u32::try_from(selected.index)
@@ -905,46 +892,41 @@ pub fn sample_timed_race(
             });
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
         }
-        if identities > 1 {
-            candidate.ties.push(Draw {
+        let identity_index = if group.members.len() == 1 {
+            0
+        } else {
+            let mut identity_weights = Vec::with_capacity(group.members.len());
+            for _ in &group.members {
+                identity_weights.push(Numbers::of(ctx).one()?);
+            }
+            let point = ChoicePoint { choice, ..at };
+            let identity = choose(&identity_weights, point, ctx)?.index;
+            pending.push(Draw {
                 choice: Some(choice),
                 value: DrawValue::Item {
-                    selected: u32::try_from(identity_index)
-                        .map_err(|_| TimedRaceStop::DrawRange)?,
+                    selected: u32::try_from(identity).map_err(|_| TimedRaceStop::DrawRange)?,
                 },
             });
             choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
-        }
-        ordered.push(candidate);
-    }
-    for candidate in &mut ordered {
-        pending.append(&mut candidate.ties);
-    }
-    let mut current = state.clone();
-    let mut steps = Vec::new();
-    for (index, (candidate, tie_factor)) in ordered.into_iter().zip(&tie_factors).enumerate() {
-        let first = index == 0;
-        let after_delay = if first {
-            system
-                .delay(&current, &delay, ctx)
-                .map_err(TimedRaceStop::Timed)?
-        } else {
-            Some(current.clone())
-        }
-        .ok_or(TimedRaceStop::TieDisabled)?;
-        let reached = system
-            .steps(&after_delay, ctx)
-            .map_err(TimedRaceStop::Timed)?
+            identity
+        };
+        let index = *group
+            .members
+            .get(identity_index)
+            .ok_or(TimedRaceStop::DrawRange)?;
+        let count = u64::try_from(group.members.len()).map_err(|_| TimedRaceStop::DrawRange)?;
+        let count = Numbers::of(ctx).count(count)?;
+        let op_probability = quotient(&group.share, &total, ctx)?;
+        let tie_factor = quotient(&op_probability, &count, ctx)?;
+        let candidate = tied.remove(index);
+        let (guarded, reached) = enabled
             .into_iter()
             .find(|(step, _)| step.transition() == candidate.step.transition())
-            .map(|(_, next)| next);
-        let Some(reached) = reached else {
-            continue;
-        };
+            .ok_or(TimedRaceStop::TieDisabled)?;
         let factor = if first {
-            Numbers::of(ctx).mul(&delay_mass, tie_factor)?
+            Numbers::of(ctx).mul(&delay_mass, &tie_factor)?
         } else {
-            Numbers::of(ctx).copy(tie_factor)?
+            Numbers::of(ctx).copy(&tie_factor)?
         };
         let step_delay = if first {
             delay.clone()
@@ -952,15 +934,18 @@ pub fn sample_timed_race(
             boxed(Numbers::of(ctx).zero()?, ctx)?
         };
         steps.push(TimedRaceStep {
-            transition: candidate.step.transition().clone(),
+            transition: guarded.transition().clone(),
             delay: step_delay,
             state: reached.clone(),
             probability: boxed(factor, ctx)?,
-            // The race's draws go on the first step it takes.
-            draws: std::mem::take(&mut pending),
-            guarded: candidate.step,
+            draws: Vec::new(),
+            guarded,
         });
         current = reached;
+    }
+    // The race's draws go on the first step it takes.
+    if let Some(step) = steps.first_mut() {
+        step.draws = pending;
     }
     let mut probability = Numbers::of(ctx).one()?;
     for step in &steps {
@@ -973,6 +958,333 @@ pub fn sample_timed_race(
         idle: false,
         scheduler_choice: None,
     })
+}
+
+/// The most tied steps [`timed_race_outcomes`] lists the orders of.
+const LISTED_TIE: usize = 4;
+
+/// What one racing identity's delay can be.
+enum Support {
+    /// The listed points its law draws in its window.
+    Points(Vec<Rational>),
+    /// A continuous law: above `low`, and without end where `high` is `None`.
+    Span {
+        low: Rational,
+        high: Option<Rational>,
+    },
+}
+
+/// Every timed state one race from `state` can end in, with a positive
+/// chance under the racing delay laws and the workload's tie order (FSpec
+/// FR-420 "The race"): what a sampled timed chain can do next, with no
+/// outcome it cannot take. A terminal or time-locked state ends in none.
+///
+/// `None` where the outcomes are not finite to list: a free delay, a
+/// continuous law over a model with clocks or in a bounded window, or more
+/// than [`LISTED_TIE`] steps tied.
+///
+/// # Errors
+///
+/// As [`sample_timed_race`] reads windows, weights and steps.
+#[implements("FR-190-AC-5", "FSpec-FR-420-AC-8")]
+pub fn timed_race_outcomes(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    workload: &Workload,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<Vec<TimedState>>, TimedRaceStop> {
+    let windows = system
+        .scheduled_windows(state, ctx)
+        .map_err(TimedRaceStop::Timed)?;
+    let mut racing: Vec<(GuardedStep, Support)> = Vec::new();
+    for window in windows {
+        let Some(law) = system.delay_law(&window) else {
+            return Ok(None);
+        };
+        let numbers = Numbers::of(ctx);
+        let zero = numbers.zero()?;
+        let support = match law {
+            DelayDistribution::Discrete(listed) => {
+                let mut points = Vec::new();
+                for (delay, weight) in listed {
+                    let mut admitted = false;
+                    for interval in &window.intervals {
+                        admitted = admitted || interval.contains(delay, ctx)?;
+                    }
+                    if admitted && numbers.order(weight, &zero)? == Ordering::Greater {
+                        points.push(numbers.copy(delay)?);
+                    }
+                }
+                // A window with no listed delay holds no mass: it never fires.
+                if points.is_empty() {
+                    continue;
+                }
+                Support::Points(points)
+            }
+            // A clock reads the delay drawn, so a continuous law over one
+            // reaches no finite set of states.
+            _ if !system.places().is_empty() => return Ok(None),
+            DelayDistribution::Uniform => return Ok(None),
+            DelayDistribution::UniformRange { lower, upper } => {
+                if !whole(&window.intervals, &numbers)? {
+                    return Ok(None);
+                }
+                if numbers.order(lower, upper)? == Ordering::Equal {
+                    Support::Points(vec![numbers.copy(lower)?])
+                } else {
+                    Support::Span {
+                        low: numbers.copy(lower)?,
+                        high: Some(numbers.copy(upper)?),
+                    }
+                }
+            }
+            DelayDistribution::Exponential { .. } => {
+                if !whole(&window.intervals, &numbers)? {
+                    return Ok(None);
+                }
+                Support::Span {
+                    low: zero,
+                    high: None,
+                }
+            }
+        };
+        racing.push((window.transition, support));
+    }
+    let ready: Vec<String> = racing
+        .iter()
+        .map(|(step, _)| step.operation().to_owned())
+        .collect();
+    let mut ended = Vec::new();
+    // A continuous delay is the least alone, where every other identity can
+    // draw a greater one.
+    for (index, (step, support)) in racing.iter().enumerate() {
+        let Support::Span { low, .. } = support else {
+            continue;
+        };
+        let numbers = Numbers::of(ctx);
+        let mut wins = true;
+        for (other, (_, support)) in racing.iter().enumerate() {
+            if other != index && !exceeds(support, low, &numbers)? {
+                wins = false;
+            }
+        }
+        if wins {
+            // Only a model with no clock gets here, so the delay changes
+            // nothing the state holds.
+            let after = system
+                .steps(state, ctx)
+                .map_err(TimedRaceStop::Timed)?
+                .into_iter()
+                .find(|(taken, _)| taken.transition() == step.transition());
+            ended.extend(after.map(|(_, next)| next));
+        }
+    }
+    // A listed delay is the least for the identities that draw it, each
+    // other identity drawing a greater one.
+    for (_, support) in &racing {
+        let Support::Points(points) = support else {
+            continue;
+        };
+        for delay in points {
+            let numbers = Numbers::of(ctx);
+            let mut must = Vec::new();
+            let mut may = Vec::new();
+            let mut possible = true;
+            for (index, (_, support)) in racing.iter().enumerate() {
+                let later = exceeds(support, delay, &numbers)?;
+                let mut at = false;
+                if let Support::Points(points) = support {
+                    for point in points {
+                        at = at || numbers.order(point, delay)? == Ordering::Equal;
+                    }
+                }
+                match (at, later) {
+                    (true, true) => may.push(index),
+                    (true, false) => must.push(index),
+                    (false, true) => {}
+                    (false, false) => possible = false,
+                }
+            }
+            if !possible {
+                continue;
+            }
+            if must.len().saturating_add(may.len()) > LISTED_TIE {
+                return Ok(None);
+            }
+            for chosen in 0..(1_u32 << may.len()) {
+                let mut tied = must.clone();
+                tied.extend(
+                    may.iter()
+                        .enumerate()
+                        .filter(|(bit, _)| chosen & (1 << bit) != 0)
+                        .map(|(_, index)| *index),
+                );
+                if tied.is_empty() {
+                    continue;
+                }
+                let Some(delayed) = system
+                    .delay(state, delay, ctx)
+                    .map_err(TimedRaceStop::Timed)?
+                else {
+                    continue;
+                };
+                tie_outcomes(
+                    system,
+                    workload,
+                    &ready,
+                    &racing,
+                    (&delayed, tied),
+                    &mut ended,
+                    ctx,
+                )?;
+            }
+        }
+    }
+    Ok(Some(ended))
+}
+
+/// Whether `intervals` is every delay from 0 on.
+fn whole(intervals: &[DelayInterval], numbers: &Numbers<'_>) -> Result<bool, Stop> {
+    let [interval] = intervals else {
+        return Ok(false);
+    };
+    Ok(interval.upper().is_none()
+        && numbers.order(interval.lower().0, &numbers.zero()?)? == Ordering::Equal)
+}
+
+/// Whether `support` can draw a delay above `delay`.
+fn exceeds(support: &Support, delay: &Rational, numbers: &Numbers<'_>) -> Result<bool, Stop> {
+    match support {
+        Support::Points(points) => {
+            for point in points {
+                if numbers.order(point, delay)? == Ordering::Greater {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Support::Span { high: None, .. } => Ok(true),
+        Support::Span {
+            high: Some(high), ..
+        } => Ok(numbers.order(high, delay)? == Ordering::Greater),
+    }
+}
+
+/// Every state the tie of `unpicked` can end in from `current`, pick by pick
+/// as [`sample_timed_race`] takes it.
+#[implements("FSpec-FR-420-AC-8")]
+fn tie_outcomes(
+    system: &TimedSystem<'_, '_>,
+    workload: &Workload,
+    ready: &[String],
+    racing: &[(GuardedStep, Support)],
+    (current, unpicked): (&TimedState, Vec<usize>),
+    ended: &mut Vec<TimedState>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(), TimedRaceStop> {
+    if unpicked.is_empty() {
+        ended.push(current.clone());
+        return Ok(());
+    }
+    let enabled = system.steps(current, ctx).map_err(TimedRaceStop::Timed)?;
+    let mut eligible = Vec::new();
+    for &index in &unpicked {
+        let (step, _) = racing.get(index).ok_or(TimedRaceStop::TieDisabled)?;
+        if enabled
+            .iter()
+            .any(|(taken, _)| taken.transition() == step.transition())
+        {
+            eligible.push((index, step.operation()));
+        }
+    }
+    if eligible.is_empty() {
+        ended.push(current.clone());
+        return Ok(());
+    }
+    let weigh = |operation: &str| workload_weight(system, workload, operation, ctx);
+    let groups = tie_groups(weigh, ready, &eligible, ctx)?;
+    for group in groups {
+        for index in group.members {
+            let (step, _) = racing.get(index).ok_or(TimedRaceStop::TieDisabled)?;
+            let (_, reached) = enabled
+                .iter()
+                .find(|(taken, _)| taken.transition() == step.transition())
+                .ok_or(TimedRaceStop::TieDisabled)?;
+            let rest = unpicked
+                .iter()
+                .copied()
+                .filter(|other| *other != index)
+                .collect();
+            tie_outcomes(system, workload, ready, racing, (reached, rest), ended, ctx)?;
+        }
+    }
+    Ok(())
+}
+
+/// The tied identities of one operation that a pick can take.
+pub(crate) struct TieGroup {
+    /// Their shares summed, `w(o) / N_o` each.
+    pub(crate) share: Rational,
+    /// Their places in the tie, in racing order.
+    pub(crate) members: Vec<usize>,
+}
+
+/// One pick of a same-instant tie (FSpec FR-420 "Original identity shares in
+/// a tie", FR-420-AC-8): among `eligible`, the unpicked tied identities still
+/// enabled, each as its place and operation, an identity of operation `o` has
+/// share `w(o) / N_o`, `N_o` counting the operation's original racing
+/// identities in `ready`, including racers due after the minimum. A
+/// weight-0 identity takes no part while an
+/// eligible one has a positive weight; when none has, each counts as weight
+/// 1. The groups are in the order their operations race.
+#[implements("FR-254-AC-10", "FSpec-FR-420-AC-8")]
+pub(crate) fn tie_groups(
+    mut weight_of: impl FnMut(&str) -> Result<Rational, TimedRaceStop>,
+    ready: &[String],
+    eligible: &[(usize, &str)],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<TieGroup>, TimedRaceStop> {
+    let numbers = Numbers::of(ctx);
+    let zero = numbers.zero()?;
+    let mut operations: Vec<(&str, Rational, Vec<usize>)> = Vec::new();
+    for &(place, operation) in eligible {
+        match operations
+            .iter_mut()
+            .find(|(text, _, _)| *text == operation)
+        {
+            Some((_, _, members)) => members.push(place),
+            None => {
+                let weight = weight_of(operation)?;
+                operations.push((operation, weight, vec![place]));
+            }
+        }
+    }
+    let mut positive = false;
+    for (_, weight, _) in &operations {
+        positive = positive || numbers.order(weight, &zero)? == Ordering::Greater;
+    }
+    let mut groups = Vec::with_capacity(operations.len());
+    for (operation, weight, members) in operations {
+        let weight = if !positive {
+            numbers.one()?
+        } else if numbers.order(&weight, &zero)? == Ordering::Greater {
+            weight
+        } else {
+            continue;
+        };
+        let count = |held: usize| {
+            numbers
+                .count(u64::try_from(held).map_err(|_| TimedRaceStop::DrawRange)?)
+                .map_err(TimedRaceStop::from)
+        };
+        let original = ready.iter().filter(|text| *text == operation).count();
+        let weighed = numbers.mul(&weight, &count(members.len())?)?;
+        let share = numbers
+            .div(&weighed, &count(original)?)?
+            .ok_or(TimedRaceStop::TieDisabled)?;
+        groups.push(TieGroup { share, members });
+    }
+    Ok(groups)
 }
 
 struct Chosen {
@@ -1044,4 +1356,52 @@ fn quotient(
     Numbers::of(ctx)
         .div(numerator, denominator)?
         .ok_or(TimedRaceStop::MissingWeight)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// FSpec FR-420-AC-8 (TC-2118): original Ready holds `A0`, `A1` of `A`
+    /// and `B0` of `B`, both weights 0. The first pick is `1/4, 1/4, 1/2`;
+    /// after `A0` fires, `A1` and `B0` are `1/3, 2/3`, against the original
+    /// denominators. A positive eligible identity excludes the zero ones.
+    #[trace("TC-708", "FSpec-FR-420-AC-8")]
+    #[test]
+    fn a_tie_shares_by_the_original_ready_counts() {
+        let ready = ["A", "A", "B", "C"].map(str::to_owned);
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let numbers = Numbers::of(ctx);
+            let shares = |eligible: &[(usize, &str)], positive: &str| {
+                let weigh = |operation: &str| {
+                    Ok(if operation == positive {
+                        numbers.one()?
+                    } else {
+                        numbers.zero()?
+                    })
+                };
+                tie_groups(weigh, &ready, eligible, ctx)
+                    .expect("shared")
+                    .into_iter()
+                    .map(|group| (group.members, group.share))
+                    .collect::<Vec<_>>()
+            };
+            let one = numbers.one().expect("one");
+            let half = numbers
+                .div(&one, &numbers.count(2).expect("two"))
+                .expect("divides")
+                .expect("nonzero");
+            let copy = |value: &Rational| numbers.copy(value).expect("copies");
+            assert_eq!(
+                shares(&[(0, "A"), (1, "A"), (2, "B")], "C"),
+                [(vec![0, 1], copy(&one)), (vec![2], copy(&one))]
+            );
+            assert_eq!(
+                shares(&[(1, "A"), (2, "B")], "none"),
+                [(vec![1], copy(&half)), (vec![2], copy(&one))]
+            );
+            assert_eq!(shares(&[(1, "A"), (2, "B")], "A"), [(vec![1], copy(&half))]);
+        });
+    }
 }

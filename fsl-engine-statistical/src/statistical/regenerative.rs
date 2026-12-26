@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-408's regenerative method (FR-190; ADR-024 ST-7): the ratio
 //! estimator over closed regeneration cycles and its Chow–Robbins
-//! half-width `z · √(S² + 1/n) / (L̄ · √n)`, rounded up.
+//! half-width `z · √(S² + max(1, L̄²)/n) / (L̄ · √n)`, rounded up.
 //!
 //! The sums `Σ Y`, `Σ L`, `Σ Y²`, `Σ Y·L` and `Σ L²` are kept exactly, so
 //! `S² = Σ (Y_k − Â·L_k)² / (n − 1)` follows from them after each cycle
@@ -79,7 +79,7 @@ impl Cycles {
     }
 
     /// The estimate and the half-width's upper bound, using `z_upper` for
-    /// `z`, the upper square-root bound of `S² + 1/n`, the exact `L̄` and
+    /// `z`, the upper square-root bound of `S² + max(1, L̄²)/n`, the exact `L̄` and
     /// the lower bound of `√n`. `None` while there is no estimate or fewer
     /// than two cycles, which have no sample variance.
     #[cfg(test)]
@@ -127,10 +127,19 @@ impl Cycles {
             &n.mul(&n.mul(&estimate, &estimate)?, &self.ll)?,
         )?;
         let variance = quotient(&squares, &n.sub(&count, &one)?, n)?;
-        let spread = n.add(&variance, &quotient(&one, &count, n)?)?;
         let mean_weight = quotient(&self.l, &count, n)?;
+        // The floor that keeps a degenerate sample's interval open is in the
+        // units of `Y - A·L`, so it grows with the mean cycle weight: a long
+        // cycle gets no narrower an interval than a one-position cycle.
+        let mean_square = n.mul(&mean_weight, &mean_weight)?;
+        let scale = if n.gt(&mean_square, &one)? {
+            mean_square
+        } else {
+            n.int(1)?
+        };
+        let spread = n.add(&variance, &quotient(&scale, &count, n)?)?;
         if let Some(limit) = limit {
-            // z²·(S² + 1/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
+            // z²·(S² + max(1, L̄²)/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
             let numerator = n.mul(&n.mul(z_upper, z_upper)?, &spread)?;
             let denominator = n.mul(
                 &n.mul(
@@ -204,7 +213,8 @@ mod tests {
         let inner = n
             .add(
                 &quotient(&squares, &n.int(4).expect("4"), &n).expect("variance"),
-                &ratio(1, 5, &n),
+                // The floor is L̄² / n: (9/5)² / 5.
+                &ratio(81, 125, &n),
             )
             .expect("spread");
         let root = sqrt(&inner, &n).expect("root").upper;

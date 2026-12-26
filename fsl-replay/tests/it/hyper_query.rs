@@ -244,6 +244,24 @@ fn an_undefined_match_is_kept_and_is_a_definedness_failure() {
     assert!(!operands(&negated).contains(&steps[1]), "{negated}");
 }
 
+/// An edge whose `match` is undefined is a violation of the step it takes,
+/// whatever state it reaches: `step(0)` from a state with `l = 0` returns to
+/// that state, and the step query must still admit it. Distinctness of the
+/// last joint state covers state violations only.
+#[trace("TC-1120", "FR-315-AC-8", "FR-315-AC-9")]
+#[test]
+fn an_undefined_match_on_a_repeated_state_stays_in_the_step_query() {
+    let text = script(&divided(), SmtQueryKind::InductionStep { depth: 1 });
+    let pins: String = ["a.v.h", "a.v.l", "b.v.h", "b.v.l"]
+        .iter()
+        .map(|field| format!("(assert (= s0.{field} 0))\n(assert (= s1.{field} 0))\n"))
+        .collect();
+    assert!(
+        satisfiable(&text.replace("(check-sat)", &format!("{pins}(check-sat)"))),
+        "{text}"
+    );
+}
+
 /// FR-315-AC-11: over the secure vault the base and step queries are
 /// unsatisfiable; over a vault whose post clause is `self.l = self.h` the base
 /// query is satisfiable.

@@ -1510,6 +1510,13 @@ fn protocol_closure_traces(
                         ModelCheckLimit::MaxTransitions.stop_record(transition_limit, None),
                     )));
                 }
+                if expansion.findings.iter().any(|finding| {
+                    matches!(finding, ModelFinding::ProtocolExpressionUndetermined { .. })
+                }) {
+                    return Err(Box::new(StepVerdict::Undetermined(
+                        Undetermined::UndecidedSuccessor,
+                    )));
+                }
                 let finding = expansion.findings.iter().find_map(|finding| {
                     let ModelFinding::ContractUndetermined {
                         transition, clause, ..
@@ -2648,7 +2655,7 @@ pub fn check_protocol_state_relations(
         if expansion
             .findings
             .iter()
-            .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            .any(ModelFinding::leaves_successors_undecided)
         {
             return Ok(ProtocolStateRelation::Undetermined { expanded });
         }

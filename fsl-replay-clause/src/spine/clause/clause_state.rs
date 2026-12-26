@@ -1852,6 +1852,32 @@ impl<'a> ClauseState<'a> {
             if self.open.kind == ClauseTraceKind::Timestamped && !self.seen.is_empty() {
                 return self.provisional_advance(assertion, asserting_progress, ctx);
             }
+            // FR-643 "Settling": an event-position verdict needs no
+            // watermark, so a position past the last assertion is read now.
+            if self.open.kind == ClauseTraceKind::Progressed
+                && !self.seen.is_empty()
+                && self.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+            {
+                let Some(mut report) = self.open_scope(assertion, ctx)? else {
+                    return Ok(Advance {
+                        report: Arc::clone(&self.report),
+                        decided: None,
+                        breaches: Vec::new(),
+                        finished: false,
+                    });
+                };
+                // The open reading asserts its own completeness: the ledger
+                // stays the one the caller's assertions built.
+                report.ledger.clone_from(&self.ledger);
+                let report = Arc::new(report);
+                self.report = Arc::clone(&report);
+                return Ok(Advance {
+                    decided: Some(Arc::clone(&report)),
+                    report,
+                    breaches: Vec::new(),
+                    finished: false,
+                });
+            }
             return Ok(Advance {
                 report: Arc::clone(&self.report),
                 decided: None,

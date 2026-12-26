@@ -886,10 +886,16 @@ fn recomputed_half_widths(cycles: &[(Rational, Rational)], z: &Rational) -> Vec<
                 &mul(&mul(&estimate, &estimate), &ll),
             );
             let variance = div(&squares, &sub(&n, &int(1)))?;
-            let root = sqrt(&add(&variance, &div(&int(1), &n)?))
+            let mean = div(&l, &n)?;
+            let squared = mul(&mean, &mean);
+            let floor = if gt(&squared, &int(1)) {
+                squared
+            } else {
+                int(1)
+            };
+            let root = sqrt(&add(&variance, &div(&floor, &n)?))
                 .expect("the recomputed variance has a square root")
                 .upper;
-            let mean = div(&l, &n)?;
             div(
                 &mul(z, &root),
                 &mul(
@@ -983,6 +989,10 @@ impl RegenerationWalk for IdenticalWalk {
             returned: true,
         })
     }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
+    }
 }
 
 impl ClaimSampler for Identical {
@@ -995,6 +1005,71 @@ impl ClaimSampler for Identical {
     fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> IdenticalWalk {
         IdenticalWalk
     }
+}
+
+/// A walk whose every cycle is 1000 positions where `P` holds.
+struct LongCycles;
+
+struct LongCycleWalk {
+    position: u64,
+}
+
+impl RegenerationWalk for LongCycleWalk {
+    fn step(&mut self) -> Result<WalkStep, SampleHalt> {
+        self.position += 1;
+        Ok(WalkStep::Position {
+            holds: true,
+            weight: Weight::unit(&num())?,
+            returned: self.position % 1000 == 0,
+        })
+    }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
+    }
+}
+
+impl ClaimSampler for LongCycles {
+    type Walk = LongCycleWalk;
+
+    fn read(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> Result<Sample, SampleHalt> {
+        Err(SampleHalt::NotMarkov(Box::new(not_markov())))
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> LongCycleWalk {
+        LongCycleWalk { position: 0 }
+    }
+}
+
+/// The floor of a degenerate sample's interval does not shrink with the
+/// cycle length: `n` clean cycles of any length give the half-width `z / n`,
+/// so 100 clean cycles of 1000 positions do not settle an indifference of
+/// 0.001.
+#[trace("TC-625", "FR-190-AC-6")]
+#[test]
+fn long_clean_cycles_do_not_decide_before_the_cycle_count_allows() {
+    let claim = claim(
+        ClaimForm::LongRunFraction,
+        Comparison::AtLeast,
+        ratio(995, 1000),
+        ratio(1, 1000),
+    );
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let verdict = completed(run(
+        request(
+            &claim,
+            &tests,
+            StatisticalMethod::Regenerative { min_cycles: 100 },
+            &sampler,
+        ),
+        &mut LongCycles,
+    ));
+    assert!(
+        verdict.basis.samples >= 2327,
+        "{} cycles",
+        verdict.basis.samples
+    );
 }
 
 /// FR-190-AC-2: a start state no step re-enters stops `ResourceExhausted`
@@ -1475,6 +1550,10 @@ impl RegenerationWalk for UndefinedWalk {
             steps: Vec::new(),
             timed: false,
         })
+    }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
     }
 }
 

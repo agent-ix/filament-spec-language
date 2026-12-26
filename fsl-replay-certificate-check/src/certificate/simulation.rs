@@ -823,7 +823,7 @@ impl Run<'_, '_, '_> {
         };
         if findings
             .iter()
-            .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            .any(ModelFinding::leaves_successors_undecided)
         {
             return Err(Self::reject(CertificateRule::BadState, at, None, None));
         }

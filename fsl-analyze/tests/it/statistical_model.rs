@@ -253,6 +253,10 @@ impl RegenerationWalk for UnusedWalk {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         panic!("the SPRT tests do not request a regenerative walk")
     }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
+    }
 }
 
 struct CandidateStopSampler;
@@ -3233,6 +3237,36 @@ fn fractions_are_decided_over_the_models_behaviours() {
     }
 }
 
+/// A chain that leaves its start state for good has no long-run fraction the
+/// cycles back to that state can estimate: here `healthy` holds until the
+/// first fault, one tick in a thousand, and never again, so its long-run
+/// fraction is 0, while about nine runs in ten close 100 clean cycles first.
+#[trace("TC-625", "FR-190-AC-4")]
+#[test]
+fn a_long_run_claim_over_a_chain_that_leaves_its_start_is_not_accepted() {
+    let claim = "probabilistic Up using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         { long_run_fraction holds(n.healthy) >= 0.9 }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = (pre(self.healthy) and not fault)",
+        "true: 1, false: 999",
+        false,
+        claim,
+    ));
+    let outcome = run(
+        &world,
+        "Up",
+        StatisticalMethod::Regenerative { min_cycles: 100 },
+        StatisticalLimits::default(),
+        DEFAULT_MAX_WITNESSES,
+    )
+    .expect("the request is checked");
+    assert!(
+        matches!(outcome, StatisticalOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
+}
+
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.
 fn interchangeable() -> Vec<SymmetryDeclaration> {
     vec![SymmetryDeclaration {
@@ -4964,6 +4998,49 @@ fn a_law_with_no_mass_before_an_excluded_end_does_not_race() {
     }
 }
 
+/// Only `a(false)` can race at its given delay. The later guard of `a(true)`
+/// gives it a nonempty window with no mass, so it contributes no Ready
+/// share. The tie between `a(false)` and `b` gives each probability 1/2.
+#[trace("FSpec-FR-420-AC-8", "FR-193-AC-7")]
+#[test]
+fn a_no_mass_identity_does_not_dilute_its_operations_tie_share() {
+    let mut document: serde_json::Value = serde_json::from_slice(&crate::timed_world::document(
+        &["x"],
+        &[("a", &["phase"]), ("b", &["phase"])],
+    ))
+    .expect("the timed fixture document is JSON");
+    document["types"][1]["operations"][0]["params"] =
+        json!([crate::timed_world::boolean_parameter("a", "which")]);
+    let world = crate::timed_world::world(
+        &serde_json::to_vec(&document).expect("the parameterized document serializes"),
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &format!(
+            "{}\n\
+             pre A using v on M::Call::a {{ self.phase = 0 and (not which or self.x >= 2 ms) }}\n\
+             post Ad using v on M::Call::a {{ self.phase = 1 }}\n\
+             pre B using v on M::Call::b {{ self.phase = 0 }}\n\
+             post Bd using v on M::Call::b {{ self.phase = 2 }}\n\
+             delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+             workload Even on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+             {}",
+            crate::timed_world::DENSE,
+            window_claim("probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 1)]")
+        ),
+    );
+    let run = tie_run(&world, 0);
+    let [step] = &run.steps[..] else {
+        panic!("the first pick disables the other operation: {:?}", run.steps);
+    };
+    let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
+    assert_eq!(indices, [None, None, Some(0)]);
+    assert_eq!(step.probability.as_ref(), &ratio(1, 2));
+    assert!(matches!(
+        tie_replay(&world, 0, &run.steps, &run.end),
+        Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+    ));
+}
+
 /// `send` and `reply` are each enabled at `x = 1 ms` and at `x = 3 ms` only,
 /// and the first to fire disables the other.
 fn two_point_world(law: &str, claim: &str, indifference: &str) -> crate::timed_world::World {
@@ -5247,6 +5324,47 @@ fn race_world(rewards: &str) -> crate::timed_world::World {
                  {{ probability <= 0.4 [ eventually[0 ms, 3 ms] holds(c.phase = 1) ] }}\n"
         ),
     )
+}
+
+/// FSpec FR-420-AC-8: `a` and `b` tie at 1 ms, and `b` has weight 0, so `a`
+/// is taken with no tie draw; the sampled witness replays.
+#[trace("TC-709", "FR-254-AC-10", "FSpec-FR-420-AC-8")]
+#[test]
+fn a_timed_tie_with_a_weight_zero_operation_samples_and_replays() {
+    let world = timed_world_with(
+        &[("a", &["phase"]), ("b", &["phase"])],
+        "pre A using v on M::Call::a { self.phase = 0 and self.x >= 1 ms }\n\
+         post Ad using v on M::Call::a { self.phase = 1 }\n\
+         pre B using v on M::Call::b { self.phase = 0 and self.x >= 1 ms }\n\
+         post Bd using v on M::Call::b { self.phase = 2 }\n\
+         time invariant Start when { self.phase = 0 } { self.x <= 3 ms }\n\
+         delay M::Call::a ~ discrete { 1 ms: 1 };\n\
+         delay M::Call::b ~ discrete { 1 ms: 1 };\n\
+         workload Even on M { weight Call::a = 1; weight Call::b = 0; }\n\
+         probabilistic Early using ev on M over (c: M::Call) under Even on origin\n\
+             with alpha 0.01, beta 0.01, indifference 0.05\n\
+             { probability <= 0.4 [ eventually[0 ms, 3 ms] holds(c.phase = 1) ] }\n",
+    );
+    let verdict = one_witness(&world, "Early", 8, 7);
+    assert_eq!(verdict.decision, Decision::Rejected);
+    let witness = &verdict.witnesses[0];
+    let step = &witness.steps[0];
+    let TransitionId::Operation(taken) = &step.transition else {
+        panic!("an operation step");
+    };
+    assert!(taken.operation().contains("Call/a"), "{taken:?}");
+    assert!(
+        step.draws
+            .iter()
+            .all(|draw| !matches!(draw.value, DrawValue::Item { .. })),
+        "{:?}",
+        step.draws
+    );
+    assert_eq!(
+        (replay_recorded(&world, "Early", &verdict.provenance, witness))
+            .expect("the sampled witness is readable"),
+        SampledWitnessReplay::Reproduced
+    );
 }
 
 /// `claim`'s verdict over `world` with one witness, seed 7 and grid `q`.
@@ -5921,32 +6039,102 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     };
 }
 
-/// FR-254 "Replay of draws" (TC-709 step 7): a three-way tie whose second
-/// pick is disabled by the first (`a` and `c` both leave `phase` 0). The
-/// race's five draws (three one-point delays and the two tie-breaks) are all
-/// on its first taken step, none is dropped, the later taken step records
-/// none, and the run replays `Reproduced`.
-#[trace("TC-709", "FR-193-AC-7")]
+/// After `a` or `c` wins the first pick, it disables the other and leaves
+/// `b` as the only eligible identity. The first step records all three
+/// delays and the first pick's draw. The second pick takes no draw.
+#[trace("TC-709", "FR-193-AC-7", "FSpec-FR-420-AC-8")]
 #[test]
-fn a_disabled_middle_tied_pick_drops_no_race_draw() {
+fn a_disabled_tied_identity_takes_no_tie_break_draw() {
     let world = tie_world(true);
-    // The first pick is `a` or `c` (items 0 or 2 of `[a, b, c]`) and the
-    // second the other of them (item 0 or 1 of the two left): the middle pick
-    // is not taken and `b` is.
     let (trace, run) = (0_u64..64)
         .map(|trace| (trace, tie_run(&world, trace)))
         .find(|(_, run)| {
-            let picks = run.steps.first().map(|step| tie_picks(&step.draws));
-            matches!(picks.as_deref(), Some([0, 1] | [2, 0]))
+            run.steps
+                .first()
+                .is_some_and(|step| matches!(tie_picks(&step.draws).first(), Some(0 | 2)))
         })
-        .expect("some trace disables its middle pick");
+        .expect("some trace picks a or c first");
     let [first, second] = &run.steps[..] else {
         panic!("two of the three tied steps are taken: {:?}", run.steps);
     };
-    assert_eq!(first.draws.len(), 5, "{:?}", first.draws);
     let indices: Vec<_> = first.draws.iter().map(|draw| draw.choice).collect();
-    assert_eq!(indices, [None, None, None, Some(0), Some(1)]);
+    assert_eq!(indices, [None, None, None, Some(0)]);
+    assert_eq!(first.probability.as_ref(), &ratio(1, 3));
+    assert_eq!(second.probability.as_ref(), &ratio(1, 1));
     assert_eq!(second.draws, []);
+    assert!(matches!(
+        tie_replay(&world, trace, &run.steps, &run.end),
+        Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+    ));
+}
+
+/// When `a` fires first, it disables positive `c`, exposing the zero-weight
+/// fallback between `b` and `d`. If `b` fires next, it re-enables `c`,
+/// which must then fire before the still-eligible `d` at the same instant.
+#[trace("FSpec-FR-420-AC-8", "FSpec-TC-2118", "FR-193-AC-7")]
+#[test]
+fn a_reenabled_positive_identity_precedes_an_eligible_zero_identity() {
+    let world = timed_world_with(
+        &[
+            ("a", &["phase"]),
+            ("b", &["phase", "inflight"]),
+            ("c", &["phase"]),
+            ("d", &["late"]),
+        ],
+        &format!(
+            "pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+             post Ad using v on M::Call::a {{ self.phase = 1 }}\n\
+             pre B using v on M::Call::b {{ not self.inflight }}\n\
+             post Bd using v on M::Call::b {{ self.inflight and \
+                 self.phase = (if pre(self.phase) = 1 then 2 else pre(self.phase)) }}\n\
+             pre C using v on M::Call::c {{ self.phase = 0 or self.phase = 2 }}\n\
+             post Cd using v on M::Call::c {{ self.phase = 3 }}\n\
+             pre D using v on M::Call::d {{ not self.late }}\n\
+             post Dd using v on M::Call::d {{ self.late }}\n\
+             delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::d ~ discrete {{ 1 ms: 1 }};\n\
+             workload Even on M {{ weight Call::a = 1; weight Call::b = 0; \
+                 weight Call::c = 1; weight Call::d = 0; }}\n\
+             {}",
+            window_claim("probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 3)]")
+        ),
+    );
+    let (trace, run) = (0..64)
+        .map(|trace| (trace, tie_run(&world, trace)))
+        .find(|(_, run)| tie_picks(&run.steps[0].draws).starts_with(&[0, 0]))
+        .expect("a trace chooses a and then b");
+    let [a, b, c, d] = &run.steps[..] else {
+        panic!("the four identities fire in one tie: {:?}", run.steps);
+    };
+    for (step, operation) in [(a, "Call/a"), (b, "Call/b"), (c, "Call/c"), (d, "Call/d")] {
+        let TransitionId::Operation(taken) = &step.transition else {
+            panic!("an operation step");
+        };
+        assert!(taken.operation().contains(operation), "{taken:?}");
+    }
+    assert_eq!(a.delay.as_deref(), Some(&ratio(1, 1)));
+    assert_eq!(b.delay.as_deref(), Some(&ratio(0, 1)));
+    assert_eq!(c.delay.as_deref(), Some(&ratio(0, 1)));
+    assert_eq!(d.delay.as_deref(), Some(&ratio(0, 1)));
+    assert_eq!(a.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(b.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(c.probability.as_ref(), &ratio(1, 1));
+    assert_eq!(d.probability.as_ref(), &ratio(1, 1));
+    assert_eq!(tie_picks(&a.draws), [0, 0]);
+    let system = world.system();
+    let root = TestRoot::new();
+    for position in &run.run.positions()[1..] {
+        let step = position.step().expect("the step entering this position");
+        let step_post = system
+            .state_key(step.post(), Default::default(), &root.exec())
+            .expect("the step's discrete post-state has a key");
+        let position_state = system
+            .state_key(position.state().discrete(), Default::default(), &root.exec())
+            .expect("the position's discrete state has a key");
+        assert_eq!(step_post.1, position_state.1);
+    }
     assert!(matches!(
         tie_replay(&world, trace, &run.steps, &run.end),
         Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
@@ -7629,4 +7817,174 @@ mod time_window_exact {
             "{record:#?}"
         );
     }
+}
+
+/// A `Node` that may fail: `tick` fails a healthy node with one chance in a
+/// thousand, `idle` leaves a node as it is, and `back` has weight `back`.
+fn faulty_node(back: u32, claim: &str) -> prob_world::Model {
+    let mut model = prob_world::health(
+        "self.healthy = (pre(self.healthy) and not fault)",
+        "true: 1, false: 999",
+        false,
+        claim,
+    );
+    for name in ["idle", "back"] {
+        model.operations.push(prob_world::Operation {
+            name,
+            parameters: vec![],
+            modifies: vec!["healthy"],
+            deletes: false,
+        });
+    }
+    model.body = model.body.replace(
+        "workload Steady on M { weight Node::tick = 1; }",
+        &format!(
+            "pre Ticks using v on M::Node::tick {{ self.healthy }}\n\
+             pre Idles using v on M::Node::idle {{ not self.healthy }}\n\
+             post Idled using v on M::Node::idle {{ self.healthy = pre(self.healthy) }}\n\
+             pre Backs using v on M::Node::back {{ not self.healthy }}\n\
+             post Backed using v on M::Node::back {{ self.healthy }}\n\
+             workload Steady on M {{ weight Node::tick = 1; weight Node::idle = 1; \
+             weight Node::back = {back}; }}"
+        ),
+    );
+    model
+}
+
+fn long_run_outcome(model: &prob_world::Model) -> StatisticalOutcome {
+    run(
+        &World::new(model),
+        "Up",
+        StatisticalMethod::Regenerative { min_cycles: 100 },
+        StatisticalLimits::default(),
+        DEFAULT_MAX_WITNESSES,
+    )
+    .expect("the request is checked")
+}
+
+const UP_CLAIM: &str = "probabilistic Up using ev on M over (n: M::Node) under Steady on origin \
+     with alpha 0.01, beta 0.01, indifference 0.01 \
+     { long_run_fraction holds(n.healthy) >= 0.9 }";
+
+/// A return the workload never takes is no return: the weight-0 step back
+/// leaves the start transient, so the claim is not accepted.
+#[trace("FR-190-AC-4")]
+#[test]
+fn a_zero_weight_way_back_does_not_make_the_start_recurrent() {
+    let outcome = long_run_outcome(&faulty_node(0, UP_CLAIM));
+    assert!(
+        matches!(outcome, StatisticalOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// A way out the workload never takes does not make the start transient.
+#[trace("FR-190-AC-4")]
+#[test]
+fn a_zero_weight_way_out_leaves_the_start_recurrent() {
+    let mut model = faulty_node(1, UP_CLAIM);
+    // `tick` never fails, and `idle` is the one way out of the healthy node,
+    // with weight 0 and no way back.
+    for (from, to) in [
+        ("true: 1, false: 999", "false: 1"),
+        (
+            "weight Node::tick = 1; weight Node::idle = 1",
+            "weight Node::tick = 1; weight Node::idle = 0",
+        ),
+        (
+            "pre Idles using v on M::Node::idle { not self.healthy }",
+            "pre Idles using v on M::Node::idle { self.healthy }",
+        ),
+        (
+            "post Idled using v on M::Node::idle { self.healthy = pre(self.healthy) }",
+            "post Idled using v on M::Node::idle { not self.healthy }",
+        ),
+        (
+            "pre Backs using v on M::Node::back { not self.healthy }",
+            "pre Backs using v on M::Node::back { false }",
+        ),
+    ] {
+        assert!(model.body.contains(from), "{from}");
+        model.body = model.body.replace(from, to);
+    }
+    let outcome = long_run_outcome(&model);
+    assert!(
+        matches!(outcome, StatisticalOutcome::Completed(_)),
+        "{outcome:?}"
+    );
+}
+
+fn timed_long_run(declarations: &str, operations: &[(&str, &[&str])]) -> StatisticalOutcome {
+    let world = timed_world_with(operations, declarations);
+    run_timed_method(
+        &world,
+        "Up",
+        StatisticalMethod::Regenerative { min_cycles: 100 },
+        7,
+        fsl_replay::statistical::TimedSampling::default(),
+        1,
+    )
+    .expect("the run ends with an outcome")
+}
+
+/// A timeout that always loses its race to the heartbeat is never taken, so
+/// the absorbing state behind it does not make the start transient.
+#[trace("FR-190-AC-5")]
+#[test]
+fn a_timed_step_that_never_wins_its_race_is_not_taken() {
+    let outcome = timed_long_run(
+        &format!(
+            "pre Beat using v on M::Call::beat {{ self.phase = 0 }}\n\
+             post Beaten using v on M::Call::beat {{ self.phase = 0 and self.x = 0 ms }}\n\
+             delay M::Call::beat ~ discrete {{ 1 ms: 1 }};\n\
+             pre Out using v on M::Call::expire {{ self.phase = 0 }}\n\
+             post Outed using v on M::Call::expire {{ self.phase = 1 }}\n\
+             delay M::Call::expire ~ discrete {{ 5 ms: 1 }};\n\
+             workload Even on M {{ weight Call::beat = 1; weight Call::expire = 1; }}\n\
+             probabilistic Up using ev on M over (c: M::Call) under Even on origin \
+             {UP_DOWN_CONFIDENCE} {{ long_run_fraction holds(c.phase = 0) >= rational(1, 2) }}\n"
+        ),
+        &[("beat", &["phase", "x"]), ("expire", &["phase"])],
+    );
+    assert!(
+        matches!(&outcome, StatisticalOutcome::Completed(verdict) if verdict.decision == Decision::Accepted),
+        "{outcome:?}"
+    );
+}
+
+/// A dead state whose `idle` always beats `revive` never returns, so a claim
+/// over the chain that enters it is not accepted.
+#[trace("FR-190-AC-5")]
+#[test]
+fn a_timed_way_back_that_never_wins_its_race_does_not_return() {
+    let outcome = timed_long_run(
+        &format!(
+            "pre Ok using v on M::Call::tick {{ self.phase = 0 }}\n\
+             post Okd using v on M::Call::tick {{ self.phase = 0 and self.x = 0 ms }}\n\
+             delay M::Call::tick ~ discrete {{ 2 ms: 1 }};\n\
+             pre Fail using v on M::Call::fail {{ self.phase = 0 }}\n\
+             post Failed using v on M::Call::fail {{ self.phase = 1 and self.x = 0 ms }}\n\
+             delay M::Call::fail ~ discrete {{ 1 ms: 1, 3 ms: 999 }};\n\
+             pre Idle using v on M::Call::idle {{ self.phase = 1 }}\n\
+             post Idled using v on M::Call::idle {{ self.phase = 1 and self.x = 0 ms }}\n\
+             delay M::Call::idle ~ discrete {{ 1 ms: 1 }};\n\
+             pre Revive using v on M::Call::revive {{ self.phase = 1 }}\n\
+             post Revived using v on M::Call::revive {{ self.phase = 0 and self.x = 0 ms }}\n\
+             delay M::Call::revive ~ discrete {{ 5 ms: 1 }};\n\
+             workload Even on M {{ weight Call::tick = 1; weight Call::fail = 1; \
+             weight Call::idle = 1; weight Call::revive = 1; }}\n\
+             probabilistic Up using ev on M over (c: M::Call) under Even on origin \
+             {UP_DOWN_CONFIDENCE} {{ long_run_fraction holds(c.phase = 0) >= rational(1, 2) }}\n"
+        ),
+        &[
+            ("tick", &["phase", "x"]),
+            ("fail", &["phase", "x"]),
+            ("idle", &["phase", "x"]),
+            ("revive", &["phase", "x"]),
+        ],
+    );
+    assert!(
+        matches!(outcome, StatisticalOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
 }

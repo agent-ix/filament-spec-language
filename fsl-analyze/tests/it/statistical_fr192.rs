@@ -79,6 +79,10 @@ impl RegenerationWalk for UnusedWalk {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         panic!("the sampled-method case does not request a regeneration walk")
     }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
+    }
 }
 
 struct FixedSample {
@@ -254,6 +258,10 @@ impl RegenerationWalk for CycleWalk {
                 .expect("the unit weight fits"),
             returned: true,
         })
+    }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
     }
 }
 

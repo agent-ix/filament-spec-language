@@ -1711,3 +1711,76 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         "a refinement the package does not declare was accepted: {outcome:?}"
     );
 }
+
+/// [`protocol_world`] with `constraint` on the receive node: the send is
+/// taken, and the receive is where the two differ.
+fn protocol_world_receiving(constraint: &str) -> World {
+    let source = r#"profile p = "filament.protocol.finite-global/v1";
+record Notice { flag: Boolean; }
+protocol Transfer using p over (c: Impl::Counter) on origin {
+role sender on Impl::Counter;
+role reader on Impl::Counter;
+channel Mail from sender to reader carries Notice
+    ordering unordered delivery exactly-once-premise capacity 2 overflow reject;
+run sequence Main {
+send Sent via Mail as (sent: Notice) { true };
+receive Read via Mail of Sent as (seen: Notice) { CONSTRAINT };
+}
+finish Done as (done: Boolean) { true };
+}
+refinement TransferRefinesCounter using inf abstract Spec concrete Impl {
+population Spec::counters from Impl::counters;
+object Spec::Counter from Impl::Counter { value = self.value; }
+step Impl::Transfer::Sent -> stutter;
+step Impl::Transfer::Read -> stutter;
+step Impl::Transfer::Done -> stutter;
+}"#;
+    World::with(
+        Variant {
+            concrete_value: 0,
+            ..Variant::CAS
+        },
+        &source.replace("CONSTRAINT", constraint),
+    )
+}
+
+/// A certificate that ends the behaviour at a state whose next protocol step
+/// could not be decided is rejected: the state is not terminal, its
+/// successors are unknown.
+#[test]
+#[trace("FR-149-AC-13", "FR-149-AC-14")]
+fn a_protocol_certificate_stopping_at_an_undecided_node_is_rejected() {
+    let holding = protocol_world_receiving("true");
+    let mut proof = protocol_certificate(&holding);
+    let undecided = protocol_world_receiving("6 mod c.value >= 0");
+    let safety = protocol_outcome(&undecided);
+    assert!(
+        !matches!(safety, SafetyOutcome::Holds { .. }),
+        "the engine does not hold past an undecided node: {safety:?}"
+    );
+
+    // The forged proof keeps the sends and makes each state after one a
+    // terminal state, which is what a successor list without the undecided
+    // receive looks like.
+    let initial = usize::try_from(proof.initial[0]).unwrap();
+    let sent = proof.successors[initial]
+        .iter()
+        .map(|edge| usize::try_from(edge.post).unwrap())
+        .collect::<Vec<_>>();
+    for &position in &sent {
+        proof.successors[position] = vec![CertifiedEdge {
+            transition: None,
+            post: u64::try_from(position).unwrap(),
+            taken: Taken::Stutter,
+        }];
+    }
+    let kept = sent.iter().copied().max().unwrap() + 1;
+    proof.positions.truncate(kept);
+    proof.successors.truncate(kept);
+    assert_rejected_at(
+        check_protocol(&undecided, &proof),
+        CertificateRule::BadState,
+        u64::try_from(*sent.iter().min().unwrap()).unwrap(),
+        None,
+    );
+}

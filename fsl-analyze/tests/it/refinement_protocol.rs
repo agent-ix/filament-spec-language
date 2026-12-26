@@ -4613,3 +4613,88 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
         outcome.safety
     );
 }
+
+/// The twice protocol behind an event whose predicate is undecided at the
+/// initial state: the protocol's first successors are unknown.
+fn gated(lost_update: bool, predicate: &str) -> String {
+    cas_twice(false, lost_update).replace(
+        "attempt a1 by w",
+        &format!("event Gate by w as (g: Boolean) {{ {predicate} }};\n         attempt a1 by w"),
+    )
+}
+
+fn gated_world(lost_update: bool, predicate: &str) -> World {
+    World::with_internals(
+        Variant {
+            peek: false,
+            ..if lost_update {
+                Variant::LOST_UPDATE
+            } else {
+                Variant::CAS
+            }
+        },
+        &gated(lost_update, predicate),
+        serde_json::json!([{"refinement":"CasTwice",
+            "internal":["Spec::Twice::Done","Spec::Twice::Gate"]}]),
+    )
+}
+
+fn gated_safety(world: &World) -> SafetyOutcome {
+    check_refinement(
+        RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: Some(protocol_binding(world)),
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the abstract protocol subject is admitted")
+    .safety
+}
+
+/// The engine does not judge a refinement from the partial enabled set of an
+/// undecided abstract step.
+#[trace("TC-553", "FR-149-AC-14")]
+#[test]
+fn an_undecided_abstract_protocol_step_proves_nothing() {
+    for lost_update in [false, true] {
+        let world = gated_world(lost_update, "6 mod c.value >= 0");
+        let safety = gated_safety(&world);
+        assert!(
+            matches!(safety, SafetyOutcome::Undecided { .. }),
+            "{safety:?}"
+        );
+    }
+}
+
+/// Replay does not reproduce a counterexample past an abstract step it cannot
+/// decide.
+#[trace("TC-553", "FR-149-AC-14")]
+#[test]
+fn replay_past_an_undecided_abstract_protocol_step_is_inconclusive() {
+    let decided = gated_world(true, "true");
+    let SafetyOutcome::Violated { counterexample, .. } = gated_safety(&decided) else {
+        panic!("the lost update is refuted");
+    };
+    let undecided = gated_world(true, "6 mod c.value >= 0");
+    let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let settled = replay_refinement_trace(&replay_request(&undecided), &counterexample, &mut exec)
+        .expect("the replay runs");
+    assert!(
+        !matches!(settled, RefinementTraceSettlement::Reproduced { .. }),
+        "{settled:?}"
+    );
+}

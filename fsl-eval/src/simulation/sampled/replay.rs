@@ -25,7 +25,7 @@ use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRef
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{order_key, same_value, same_values, sorted_by_key};
 use crate::simulation::model::{
-    Action, ModelSimState, ModelSystem, NotMarkov, TimedStop, TransitionId,
+    draw_weights, Action, ModelSimState, ModelSystem, NotMarkov, TimedStop, TransitionId,
 };
 use crate::simulation::sample::is_pinned_sampler;
 use crate::temporal::Numbers;
@@ -331,6 +331,7 @@ pub(crate) struct CheckedStep {
 /// uniformly, each random parameter by its support's weights) is checked
 /// against the next recorded draw as it is made, and no recorded draw may be
 /// left over. The step's other members are not compared here.
+#[implements("FR-187-AC-5", "FR-193-AC-2")]
 pub(crate) fn drawn_step(
     system: &ModelSystem<'_>,
     workload: &Workload,
@@ -372,6 +373,14 @@ pub(crate) fn drawn_step(
             operations.push((text, enabled));
         }
     }
+    // FR-187: an operation of weight 0 takes no part while another has a
+    // positive one, as the sampler draws.
+    let drawn = draw_weights(weights.iter(), ctx)?;
+    let (operations, weights): (Vec<_>, Vec<_>) = operations
+        .into_iter()
+        .zip(drawn)
+        .filter_map(|(operation, weight)| Some((operation, weight?)))
+        .unzip();
     let total = super::total_weight(&weights, &numbers)?;
     let selected = draws.choose(&weights, ctx)?;
     let ((operation, enabled), weight) = operations

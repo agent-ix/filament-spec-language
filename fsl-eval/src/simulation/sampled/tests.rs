@@ -8,7 +8,10 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::trace;
 
 use super::world::{self, field, initial, World};
-use super::{sample_counted, Draw, DrawValue, SampleStop, SampledBehaviour, Sampling};
+use super::{
+    replay_record, sample_counted, Draw, DrawValue, SampleStop, SampledBehaviour, SampledRecord,
+    SampledReplay, Sampling,
+};
 use crate::simulation::choice::{DrawPreimage, TotalAboveDrawRange};
 use crate::simulation::key::plain_digest;
 use crate::simulation::model::probabilistic::same_values;
@@ -35,7 +38,8 @@ fn sample(
 ) -> (Result<SampledBehaviour, SampleStop>, u64) {
     let system = world.system();
     let start = initial(&system);
-    let bounds = filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
+    let bounds =
+        filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
     let mut ctx = crate::simulation::test_route::root(&bounds);
     sample_counted(
         &system,
@@ -299,6 +303,114 @@ fn a_terminal_state_continues_on_stutter_steps() {
         crate::simulation::test_route::with_ctx(|ctx| crate::temporal::Numbers::of(ctx).one())
             .expect("one fits the test limits")
     );
+}
+
+/// FR-187: beside a positive weight an operation of weight 0 takes no part.
+/// `Link` with weights `(0, 1)` samples, and each step is one of the weighted
+/// steps, which hold no step of the weight-0 `send_a`.
+#[trace("TC-623", "FR-187-AC-3")]
+#[test]
+fn a_weight_zero_operation_takes_no_part_in_a_sample() {
+    let mut model = world::link();
+    let from = "weight Msg::send_a = 1; weight Msg::send_b = 1;";
+    assert!(model.body.contains(from));
+    model.body = model
+        .body
+        .replace(from, "weight Msg::send_a = 0; weight Msg::send_b = 1;");
+    let world = World::new(&model);
+    let (result, _) = sample(&world, "Even", &sampler(), (7, 0, 6), &Cancel::new());
+    let behaviour = result.expect("Link samples");
+    assert_eq!(behaviour.steps.len(), 5);
+
+    let system = world.system();
+    let mut state = initial(&system);
+    for step in &behaviour.steps {
+        let weighted = crate::simulation::test_route::with_ctx(|ctx| {
+            system.weighted_steps(&state, world.workload("Even"), ctx)
+        })
+        .expect("expands")
+        .expect("Markov");
+        let matched = weighted
+            .into_iter()
+            .find(|candidate| {
+                candidate.transition == step.transition
+                    && state_key(&system, &candidate.post) == step.post_state
+            })
+            .expect("the sampled step is one of FR-187's");
+        assert_eq!(matched.probability, *step.probability);
+        state = matched.post;
+    }
+}
+
+/// `Link` with a third operation `send_c` when `third`, under the weights
+/// `weights` of `send_a`, `send_b` and `send_c`.
+fn weighted_link(weights: [u8; 3], third: bool) -> World {
+    let mut model = world::link();
+    let from = "weight Msg::send_a = 1; weight Msg::send_b = 1;";
+    assert!(model.body.contains(from));
+    let [a, b, c] = weights;
+    let mut to = format!("weight Msg::send_a = {a}; weight Msg::send_b = {b};");
+    if third {
+        let mut operation = model.operations[0].clone();
+        operation.name = "send_c";
+        model.operations.push(operation);
+        to.push_str(&format!(" weight Msg::send_c = {c};"));
+        model.body.push_str(
+            "pre Ready_send_c using v on M::Msg::send_c { \
+                not self.delivered and self.attempts < 2 }\n\
+             post Sent_send_c using v on M::Msg::send_c { \
+                self.attempts - pre(self.attempts) = 1 and self.delivered = (not lost) }\n\
+             random Msg::send_c(lost) ~ { true: 1, false: 1 };\n",
+        );
+    }
+    model.body = model.body.replace(from, &to);
+    World::new(&model)
+}
+
+/// FR-193: a sample taken beside a weight-0 operation replays from its own
+/// record, the replay drawing among the operations the sampler drew among.
+#[trace("TC-623", "FR-187-AC-5", "FR-193-AC-2")]
+#[test]
+fn a_sample_beside_a_weight_zero_operation_replays() {
+    let mut mismatches = Vec::new();
+    for (weights, third) in [
+        ([0, 1, 0], false),
+        ([1, 1, 0], true),
+        ([0, 0, 0], false),
+    ] {
+        let world = weighted_link(weights, third);
+        for seed in 0..8 {
+            let (result, _) = sample(&world, "Even", &sampler(), (seed, 0, 6), &Cancel::new());
+            let behaviour = result.expect("Link samples");
+            let system = world.system();
+            let start = initial(&system);
+            let replayed = crate::simulation::test_route::with_ctx(|ctx| {
+                let numbers = crate::temporal::Numbers::of(ctx);
+                let mut path = numbers.one().expect("one");
+                for step in &behaviour.steps {
+                    path = numbers.mul(&path, &step.probability).expect("multiplies");
+                }
+                replay_record(
+                    &system,
+                    world.workload("Even"),
+                    &start,
+                    &sampler(),
+                    seed,
+                    SampledRecord {
+                        trace: 0,
+                        steps: &behaviour.steps,
+                        path_probability: &path,
+                    },
+                    ctx,
+                )
+            });
+            if !matches!(replayed, Ok(SampledReplay::Reproduced(_))) {
+                mismatches.push((weights, seed, replayed));
+                break;
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
 }
 
 /// A cancelled handle stops the sample before its first step.

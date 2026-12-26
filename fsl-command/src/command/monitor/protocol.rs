@@ -437,6 +437,8 @@ fn prefix_stop(refusal: &RecordingRefusal) -> Option<&filament_exact::Stop> {
 struct Counts {
     read: u64,
     refused: u64,
+    /// Records the monitor took, its end record not counted.
+    admitted: u64,
     stopped: Option<filament_exact::CancelCause>,
 }
 
@@ -455,6 +457,7 @@ fn stream(
     let mut emit = |value: Value| sink(&MonitorEvent { value });
     let mut read = 0_u64;
     let mut refused = 0_u64;
+    let mut admitted = 0_u64;
     let mut stopped = None;
     let mut records = records.enumerate();
     loop {
@@ -527,6 +530,7 @@ fn stream(
             ) {
                 Ok(events) => {
                     read = read.saturating_add(1);
+                    admitted = admitted.saturating_add(1);
                     // FR-895-AC-69: the retention limit settles the stream; the
                     // command reads no later record.
                     let settled = events
@@ -599,6 +603,7 @@ fn stream(
     Ok(Counts {
         read,
         refused,
+        admitted,
         stopped,
     })
 }
@@ -637,6 +642,9 @@ fn written(summary: &ProtocolSummary<'_>, name: &str, counts: &Counts) -> Monito
             Some(fsl_replay::OutcomeStage::S6a),
             category,
         ),
-        exit_code: category.exit_code(),
+        exit_code: super::severity_exit(
+            std::iter::once(category.exit_code())
+                .chain(super::nothing_admitted(counts.refused, counts.admitted)),
+        ),
     }
 }

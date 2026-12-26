@@ -138,6 +138,10 @@ impl RegenerationWalk for NoWalk {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         Err(SampleHalt::NotMarkov(Box::new(not_markov())))
     }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
+    }
 }
 
 /// ADR-024 §7.2's `Service` latency: per attempt `d ~ {1: 90, 3: 7, 12: 3}`
@@ -331,6 +335,10 @@ impl RegenerationWalk for AvailWalk {
             weight: Weight::new(weight, &num()).expect("a non-negative weight"),
             returned,
         })
+    }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
     }
 }
 
