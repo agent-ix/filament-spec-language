@@ -379,8 +379,6 @@ pub struct MonitorSession<'a> {
 fn over_limit(limits: &MonitorLimits, state: &ClauseState<'_>) -> Option<(&'static str, u64)> {
     if state.retained() > limits.retained_positions {
         Some(("monitor.retained_positions", limits.retained_positions))
-    } else if !state.has_identity_window() && state.cited() > limits.retained_identities {
-        Some(("monitor.retained_identities", limits.retained_identities))
     } else {
         None
     }
@@ -1745,7 +1743,7 @@ impl<'a> MonitorSession<'a> {
                 Some((SettleTrigger::Limit, None))
             } else {
                 // FR-643 "Retained state": a clause whose state would hold
-                // more values or identities than its limit settles
+                // more values than its limit settles
                 // `incomplete`, and its state is dropped.
                 match over_limit(&self.limits, state) {
                     Some((setting, value)) => {
@@ -2624,10 +2622,6 @@ impl<'a> MonitorSession<'a> {
                         Some("monitor.retained_positions") => (
                             "monitor.retained_positions",
                             session.limits.retained_positions,
-                        ),
-                        Some("monitor.retained_identities") => (
-                            "monitor.retained_identities",
-                            session.limits.retained_identities,
                         ),
                         _ => return Err(state_mismatch()),
                     };

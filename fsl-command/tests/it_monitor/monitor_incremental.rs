@@ -188,6 +188,63 @@ mod long_session;
 mod timed;
 
 #[test]
+#[trace("FR-643-AC-11", "FSpec-FR-364-AC-30")]
+fn finite_event_and_fixed_samples_keep_breaches_after_quiet_eviction_and_resume() {
+    let source = format!(
+        "{UNIT}\n\
+        temporal FiniteEvent using e over (r: Reading) clock \"events\" on each (q: Reading) {{ holds(r.level < 2) }}\n\
+        temporal FiniteFixed using f over (r: Reading) clock \"samples\" on each (q: Reading) {{ holds(r.level < 2) }}"
+    );
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let request = |name| MonitorOpen {
+        clauses: clauses(&[name]),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    for name in ["FiniteEvent", "FiniteFixed"] {
+        let mut session = MonitorSession::open(world.unit.package(), request(name), &limits, &cancel).unwrap();
+        let mut breaches = Vec::new();
+        for at in 0..12 {
+            let reading = text(if [8, 10].contains(&at) { 2 } else { 0 });
+            let step = session.step(sample(&reading), &cancel)
+                .unwrap_or_else(|failure| panic!("{name} step {at}: {failure:?}"));
+            for (_, status) in &step.statuses {
+                assert_ne!(status.record().category.exit_code(), 22, "{name} at {at}");
+                if status.record().category.exit_code() == 10
+                    && step.changed.iter().any(|changed| changed == name)
+                {
+                    let settled = status.settlement().unwrap();
+                    let position = settled.reading.as_ref().unwrap().position.unwrap();
+                    breaches.push(position);
+                }
+            }
+            if at == 7 || at == 9 {
+                let saved = session.checkpoint().unwrap();
+                let state: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+                let live: serde_json::Value =
+                    serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
+                assert!(live["identity_window"]["base"].as_u64().unwrap() > 0, "{name}: {live}");
+                session = MonitorSession::resume(world.unit.package(), &saved, request(name), &limits, &cancel)
+                    .unwrap_or_else(|failure| panic!("{name} resume {at}: {failure:?}"));
+                assert!(session.checkpoint().unwrap().as_bytes() == saved.as_bytes(), "{name} at {at}");
+            }
+        }
+        assert_eq!(breaches, [8, 10], "{name}");
+    }
+}
+
+#[test]
 #[trace("FR-643-AC-22", "FSpec-FR-114-AC-9")]
 fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
     use filament_semantic_value::catalog::Category;

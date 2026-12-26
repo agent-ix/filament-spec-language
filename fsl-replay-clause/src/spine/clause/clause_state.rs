@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::package_authentication::PackageAuthentication;
-use super::temporal::with_subject_counterexample;
+use super::temporal::with_subject_counterexample_from;
 use super::temporal::{
     clause_trace_binding, run_package_temporal_over, streamed_sample_report, AdmissionMark,
     CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds,
@@ -1155,6 +1155,11 @@ impl<'a> ClauseState<'a> {
             && self.node.clause().profile() == TemporalProfile::FixedSampleFalseExtension
     }
 
+    fn finite_record_tape(&self) -> bool {
+        self.open.kind == ClauseTraceKind::Finite
+            && (self.reading == Reading::Subject || self.lettered())
+    }
+
     /// The identity the state keeps for the position `index` the caller names
     /// `reference`: its index, keeping the sample's text while it is held, for
     /// an indexed state.
@@ -1253,7 +1258,7 @@ impl<'a> ClauseState<'a> {
             absent: Vec::new(),
         });
         let unwind = |state: &mut Self, refusal: ClauseRefusal| {
-            if state.identity_limit.is_some() {
+            if state.identity_limit.is_some() && !state.lettered() {
                 state.streamed_identities.pop_back();
             } else {
                 state.seen.pop();
@@ -1271,7 +1276,13 @@ impl<'a> ClauseState<'a> {
             Ok(report) => report,
             Err(refusal) => return unwind(self, refusal),
         };
-        let decided = cancelled(ctx).and_then(|()| self.decided(&report, None, ctx));
+        let decided = cancelled(ctx).and_then(|()| {
+            if self.stream_following {
+                Ok(None)
+            } else {
+                self.decided(&report, None, ctx)
+            }
+        });
         let decided = match decided {
             Ok(decided) => decided,
             Err(refusal) => return unwind(self, refusal),
@@ -1550,6 +1561,16 @@ impl<'a> ClauseState<'a> {
                 result,
                 Ok(TemporalOutcomeView::Owned(TemporalOutcome::Holds))
             );
+        if self.stream_following
+            && matches!(
+                result,
+                Ok(TemporalOutcomeView::Owned(
+                    TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_)
+                ))
+            )
+        {
+            return pending_report();
+        }
         let mut report = subject_report(
             self.node,
             result,
@@ -1565,17 +1586,15 @@ impl<'a> ClauseState<'a> {
                 TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. }
             )
         ) {
-            let trace = TraceInput::Finite(
-                self.seen
-                    .iter()
-                    .map(|position| position.reference.clone())
-                    .collect(),
-            );
-            with_subject_counterexample(
+            let trace = TraceInput::Finite(self.retained_evidence(0)
+                .map(|position| position.reference.clone()).collect());
+            let prefix = self.monitor_prefix(self.first_undefined.as_ref().map(|value| value.position.index()));
+            with_subject_counterexample_from(
                 self.node,
                 &trace,
                 &mut report,
                 self.first_undefined.clone(),
+                prefix,
             );
         }
         report
@@ -2106,7 +2125,7 @@ impl<'a> ClauseState<'a> {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
         let following = self.timed.borrow().reads_breaches();
-        let decided = if following {
+        let decided = if following || self.stream_following {
             None
         } else {
             self.decided(&report, assertion, ctx)?
@@ -3027,6 +3046,10 @@ impl<'a> ClauseState<'a> {
             }
             self.identity_limit = Some(limit);
         }
+        if self.finite_record_tape() {
+            self.identity_limit = Some(limit);
+            self.monitor_progress = Some(limit);
+        }
         if self.reading == Reading::Snapshot
             && self.open.kind == ClauseTraceKind::Finite
             && self.stream.is_some()
@@ -3051,18 +3074,14 @@ impl<'a> ClauseState<'a> {
         }
     }
 
-    /// Whether the identity setting slides rather than stops this reading.
-    pub fn has_identity_window(&self) -> bool {
-        self.identity_limit.is_some() || self.monitor_progress.is_some()
-    }
-
     /// The monitor has retained the first report and resumes the live reader.
     pub fn resume_later_breaches(&mut self) {
         if self.identity_limit.is_some()
-            && matches!(self.reading, Reading::Streamed | Reading::Snapshot)
+            && matches!(self.reading, Reading::Streamed | Reading::Snapshot | Reading::Subject)
             && self.open.kind == ClauseTraceKind::Finite
         {
             self.stream_following = true;
+            self.progress_checkpoint = None;
         }
         if self.identity_limit.is_some() && self.open.kind.carries_progress() {
             self.progress_following = true;
@@ -3078,7 +3097,7 @@ impl<'a> ClauseState<'a> {
     }
 
     fn push_streamed_identity(&mut self, seen: Seen) {
-        if self.identity_limit.is_some() && self.reading == Reading::Streamed {
+        if self.identity_limit.is_some() && self.reading == Reading::Streamed && !self.lettered() {
             self.streamed_identities.push_back(seen);
         } else {
             self.seen.push(seen);
@@ -3119,6 +3138,16 @@ impl<'a> ClauseState<'a> {
     /// Forget evicted identities after a monitor has committed the whole call.
     #[implements("FSpec-FR-364-AC-30")]
     pub fn evict_identities(&mut self) {
+        if self.identity_limit.is_some() && self.finite_record_tape() {
+            let live_floor = self.values.keys().next().copied().unwrap_or(u64::MAX);
+            let floor = usize::try_from(live_floor).unwrap_or(usize::MAX);
+            if self.stream_following {
+                self.evict_progress_positions(floor);
+            } else if self.evidence_base() > self.identity_base {
+                self.evict_quiet_progress(floor);
+            }
+            return;
+        }
         if self.identity_limit.is_some()
             && self.reading == Reading::Snapshot
             && self.open.kind == ClauseTraceKind::Finite
@@ -3252,10 +3281,12 @@ impl<'a> ClauseState<'a> {
         }
         self.seen.drain(..drop);
         self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
-        self.texts.retain(|index, _| *index >= base);
+        let stopped = self.stop.as_ref().map(|(at, _)| *at);
+        self.texts.retain(|index, _| *index >= base || Some(*index) == stopped);
         self.objects.bytes.retain(|index, _| *index >= base);
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             match listing {
+                Some(TraceInput::Finite(trace)) => { trace.drain(..drop.min(trace.len())); }
                 Some(TraceInput::Progressed { trace, .. }) => { trace.drain(..drop.min(trace.len())); }
                 Some(TraceInput::Timestamped { observations, .. }) => { observations.drain(..drop.min(observations.len())); }
                 _ => {}
@@ -3315,6 +3346,7 @@ impl<'a> ClauseState<'a> {
         let skip = if self.open.kind == ClauseTraceKind::Timed
             || self.open.kind.carries_progress()
             || self.reading == Reading::Snapshot
+            || self.finite_record_tape()
         {
             0
         } else {
@@ -3402,13 +3434,14 @@ impl<'a> ClauseState<'a> {
             let base = if self.open.kind == ClauseTraceKind::Timed
                 || self.open.kind.carries_progress()
                 || self.reading == Reading::Snapshot
+                || self.finite_record_tape()
             {
                 self.identity_base
             } else {
                 self.evidence_base()
             };
             document["identity_window"] = json!({"base": base, "limit": limit});
-            if self.reading == Reading::Streamed {
+            if self.reading == Reading::Streamed && !self.lettered() {
                 document["evaluated"]["seen"] = json!(positions.len());
             }
         }
@@ -3538,8 +3571,8 @@ impl<'a> ClauseState<'a> {
             }
             state.identity_base = base;
         }
-        if request.kind.carries_progress() && state.identity_base > 0 {
-            if monitor_window.is_none() {
+        if (request.kind.carries_progress() || state.finite_record_tape()) && state.identity_base > 0 {
+            if request.kind.carries_progress() && monitor_window.is_none() {
                 return Err(mismatch());
             }
             state.progress_origin = Some(progress_origin.and_then(Json::as_u64).ok_or_else(mismatch)?);
@@ -3814,7 +3847,7 @@ impl<'a> ClauseState<'a> {
         for index in indices("values")? {
             let position = state
                 .seen
-                .get(usize::try_from(index).map_err(|_| mismatch())?)
+                .get(usize::try_from(index.checked_sub(state.identity_base).ok_or_else(mismatch)?).map_err(|_| mismatch())?)
                 .ok_or_else(mismatch)?;
             let value = admit(index, &position.reference, ctx)?;
             state.values.insert(index, value);
@@ -3845,7 +3878,7 @@ impl<'a> ClauseState<'a> {
             state.window.get_mut().restore_progress(main);
             state.open_window.get_mut().restore_progress(open);
             state.progress_checkpoint = Some(summaries);
-        } else if state.progress_origin.is_some() {
+        } else if state.progress_origin.is_some() && request.kind.carries_progress() {
             if state.reading == Reading::Snapshot {
                 state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
             }
@@ -3938,7 +3971,7 @@ impl<'a> ClauseState<'a> {
                 .map_err(refusal::stream)?
                 .ok_or_else(mismatch)?;
             if stream.len() != state.position_count()
-                || state.identity_base != state.evidence_base()
+                || (!state.lettered() && state.identity_base != state.evidence_base())
             {
                 return Err(mismatch());
             }

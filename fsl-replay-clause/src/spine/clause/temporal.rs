@@ -1895,6 +1895,16 @@ pub(crate) fn with_subject_counterexample(
     report: &mut ClauseRunReport,
     first_undefined: Option<FirstUndefined>,
 ) {
+    with_subject_counterexample_from(node, trace, report, first_undefined, Default::default());
+}
+
+pub(crate) fn with_subject_counterexample_from(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    trace: &TraceInput,
+    report: &mut ClauseRunReport,
+    first_undefined: Option<FirstUndefined>,
+    monitor: fsl_replay_engine::observed_counterexample::MonitorPrefix,
+) {
     let needs = match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }) => true,
         ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) => {
@@ -1908,11 +1918,12 @@ pub(crate) fn with_subject_counterexample(
             ClauseDisposition::Temporal(verdict) => Some(verdict),
             _ => None,
         };
-        match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+        match fsl_replay_engine::observed_counterexample::with_monitor_counterexample(
             node.clause(),
             trace,
             verdict,
             first_undefined,
+            monitor,
         ) {
             Ok(Some(built)) => report.counterexample = Some(built.into()),
             Ok(None) => {
