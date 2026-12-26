@@ -2,7 +2,6 @@
 //! FR-560: check a function body's checked constructs against backend coverage.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use filament_checked::node::{
     Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, Visit,
@@ -285,7 +284,7 @@ fn first_unlisted_type(
     while let Some(value_type) = pending.pop() {
         bounds.poll()?;
         if !coverage.contains(&coverage_type(graph, &value_type, bounds, storage)?) {
-            return Ok(Some(owned_value_type(value_type)));
+            return Ok(Some(value_type.checked_copy(bounds, storage)?));
         }
         match &value_type {
             ValueType::Collection(collection) => pending.push(collection.element()),
@@ -295,7 +294,7 @@ fn first_unlisted_type(
                 }
                 let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
                 else {
-                    return Ok(Some(owned_value_type(value_type)));
+                    return Ok(Some(value_type.checked_copy(bounds, storage)?));
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
@@ -323,31 +322,6 @@ fn first_unlisted_type(
         }
     }
     Ok(None)
-}
-
-fn owned_value_type(value_type: &ValueType) -> ValueType {
-    match value_type {
-        ValueType::Boolean => ValueType::Boolean,
-        ValueType::Integer => ValueType::Integer,
-        ValueType::Int(domain) => ValueType::Int(domain.clone()),
-        ValueType::Rational(domain) => ValueType::Rational(domain.clone()),
-        ValueType::Decimal(domain) => ValueType::Decimal(domain.clone()),
-        ValueType::Float(kind) => ValueType::Float(kind.clone()),
-        ValueType::Quantity(unit) => ValueType::Quantity(unit.clone()),
-        ValueType::CarriedQuantity(carrier) => ValueType::CarriedQuantity(Arc::clone(carrier)),
-        ValueType::Text(domain) => ValueType::Text(domain.clone()),
-        ValueType::String => ValueType::String,
-        ValueType::Uuid => ValueType::Uuid,
-        ValueType::Timestamp => ValueType::Timestamp,
-        ValueType::Enum(shape) => ValueType::Enum(shape.clone()),
-        ValueType::Option(inner) => ValueType::Option(Arc::clone(inner)),
-        ValueType::Composite(key) => ValueType::Composite(key.clone()),
-        ValueType::Collection(collection) => ValueType::Collection(Arc::clone(collection)),
-        ValueType::Map(map) => ValueType::Map(Arc::clone(map)),
-        ValueType::BoundedQuantity(quantity) => ValueType::BoundedQuantity(Arc::clone(quantity)),
-        ValueType::Reference(id) => ValueType::Reference(id.clone()),
-        ValueType::Population(maximum) => ValueType::Population(*maximum),
-    }
 }
 
 fn coverage_type(
