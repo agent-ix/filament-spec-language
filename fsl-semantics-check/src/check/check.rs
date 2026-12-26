@@ -8048,7 +8048,7 @@ impl Typer<'_> {
 
 /// Whether a well-typed step is in the FR-145 set-and-bag catalog: arithmetic
 /// and Boolean operators, or scalar min/max over an ordered accumulator.
-#[implements("NFR-141-AC-6")]
+#[implements("NFR-141-AC-6", "FR-701-AC-3")]
 fn catalogued_step(
     body: &BodyBuilder,
     step: &NodeDraft,
@@ -8073,18 +8073,25 @@ fn catalogued_step(
             return false;
         };
         let is_accumulator = |operand: &NodeDraft| matches!(operand.kind, NodeKind::Local(slot) if slot == accumulator);
-        let other_node = if is_accumulator(left_node) {
-            right_node
+        let other_id = if is_accumulator(left_node) {
+            *right
         } else if is_accumulator(right_node) {
-            left_node
+            *left
         } else {
             return false;
         };
-        let NodeKind::Local(other_slot) = &other_node.kind else {
+        let Some(other_node) = body.get(other_id) else {
             return false;
         };
+        if other_node.value_type != *value_type
+            || !is_free_of_accumulator(body, other_id, accumulator)
+        {
+            return false;
+        }
         let branch_is_accumulator = |operand: &NodeDraft| is_accumulator(operand);
-        let branch_is_other = |operand: &NodeDraft| matches!(operand.kind, NodeKind::Local(slot) if slot == *other_slot);
+        let branch_is_other = |operand: &NodeDraft| {
+            operand.value_type == other_node.value_type && operand.location == other_node.location
+        };
         if !((branch_is_accumulator(then) && branch_is_other(otherwise))
             || (branch_is_other(then) && branch_is_accumulator(otherwise)))
         {
@@ -8119,11 +8126,16 @@ fn catalogued_step(
         return false;
     }
     // Every node of the operand is in the body and none is the accumulator.
-    struct FreeOfAccumulator<'b, F: Fn(&NodeDraft) -> bool> {
+    is_free_of_accumulator(body, other, accumulator)
+}
+
+/// Whether `root` and every node below it avoid the bound accumulator slot.
+fn is_free_of_accumulator(body: &BodyBuilder, root: NodeId, accumulator: Slot) -> bool {
+    struct FreeOfAccumulator<'b> {
         body: &'b BodyBuilder,
-        is_accumulator: F,
+        accumulator: Slot,
     }
-    impl<F: Fn(&NodeDraft) -> bool> filament_walk::Walk for FreeOfAccumulator<'_, F> {
+    impl filament_walk::Walk for FreeOfAccumulator<'_> {
         type Node = NodeId;
         type Frame = ();
         type Stop = ();
@@ -8134,7 +8146,9 @@ fn catalogued_step(
             children: &mut filament_walk::Children<'_, NodeId>,
         ) -> ControlFlow<(), ()> {
             match self.body.get(id) {
-                Some(node) if !(self.is_accumulator)(node) => {
+                Some(node)
+                    if !matches!(node.kind, NodeKind::Local(slot) if slot == self.accumulator) =>
+                {
                     children.extend(filament_checked::node::NodeChildIds::new(&node.kind));
                     ControlFlow::Continue(())
                 }
@@ -8147,11 +8161,8 @@ fn catalogued_step(
         }
     }
     filament_walk::walk(
-        &mut FreeOfAccumulator {
-            body,
-            is_accumulator,
-        },
-        other,
+        &mut FreeOfAccumulator { body, accumulator },
+        root,
     )
     .is_continue()
 }
