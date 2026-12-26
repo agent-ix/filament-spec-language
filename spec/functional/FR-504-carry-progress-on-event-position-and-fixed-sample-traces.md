@@ -139,6 +139,19 @@ replaces the other.
 - When a request supplies `Progressed` for any of them, the evaluator SHALL
   refuse it at stage `admit`, `invalid_runtime_input`/`invalid-value`.
 
+### Observed-position root
+
+For the observed-position root defined by FR-326, the watermark SHALL remain
+a premise and SHALL supply no position. The actual false atom decides the
+root at activation 0 with its absolute position in the decision support.
+An all-true open scope is pending with deadline `NextEvent`; an all-true
+incomplete closed scope is indeterminate with reason `IncompleteInput`.
+A complete closed scope over a nonempty all-true trace completes true
+with basis `closed-scope` and support from the admitted observations.
+Its closure supplies no additional atom readings. The result identity and
+progress ledger use the same checked clause, clock, observation identities,
+and admitted progress as the other event-position readings.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -152,6 +165,7 @@ replaces the other.
 | FR-504-AC-7 | A `Finite` trace with no `progress` gives the outcomes of FR-327-AC-1 unchanged. A fixed-sample `Progressed` request over two positions with `watermark` 0, one over two positions with `Complete { through: 0 }`, and a `Progressed` request over a `Lasso`, a `Model` or an infinite-trace clause are each refused at stage `admit`, `invalid_runtime_input`/`invalid-value`. | Test (TC-1299) |
 | FR-504-AC-8 | With a ledger, a fixed-sample request at `W` 3 followed by one at `W` 1 is refused `Watermark` (FR-502); an event-position request at `W` 3 followed by `W` 9 is accepted and its `Pending` outcome is unchanged. | Test (TC-1296, TC-1299) |
 | FR-504-AC-9 | Fixed-sample, one position at index 0 with `p` true, `eventually[0,0] holds(p)` `on each`, scope `Closed`, `W` 3, `Complete { through: 3 }`: the outcome is `Completed(true)`, because the silent samples at indices 1 to 3 anchor no activation; an evaluator that anchored an activation at a silent sample would find `p` false there and return `Completed(false)`. With a second real position at index 1 with `p` false, the outcome is `Completed(false)` at position 1, the real position. | Test (TC-1299) |
+| FR-504-AC-10 | The event-position observed-position root over an all-true record trace remains `Pending` with deadline `NextEvent` under open progress and a later watermark. It is `Indeterminate` under incomplete closed progress and completes true under complete closed progress, with decision support only at actual observations. A false reading at position 1 decides the origin activation under open progress, with the actual atom at position 1 as support. | Test |
 
 ## Dependencies
 
