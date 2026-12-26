@@ -218,7 +218,7 @@ fn compare(
                 DivisionMember::Remainder
             };
             let range = range
-                .checked_copy(&bounds, ctx.builder())
+                .checked_copy(ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::stop_refusal(ctx, stop))?;
             divide(
                 *profile,
@@ -232,7 +232,7 @@ fn compare(
         }
         ScalarOperation::Modulo { left, right } => {
             let range = range
-                .checked_copy(&bounds, ctx.builder())
+                .checked_copy(ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::stop_refusal(ctx, stop))?;
             modulo(
                 &left.exact(),
