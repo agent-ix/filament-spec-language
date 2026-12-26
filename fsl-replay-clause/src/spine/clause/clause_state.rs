@@ -1862,6 +1862,8 @@ impl<'a> ClauseState<'a> {
                     return Ok(Advance {
                         report: Arc::clone(&self.report),
                         decided: None,
+                        breaches: Vec::new(),
+                        finished: false,
                     });
                 };
                 // The open reading asserts its own completeness: the ledger
@@ -1872,6 +1874,8 @@ impl<'a> ClauseState<'a> {
                 return Ok(Advance {
                     decided: Some(Arc::clone(&report)),
                     report,
+                    breaches: Vec::new(),
+                    finished: false,
                 });
             }
             return Ok(Advance {
