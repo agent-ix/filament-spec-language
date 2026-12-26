@@ -65,9 +65,9 @@ pub(super) fn claim_binding_with_meter(
     match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
         Ok(binding) => Ok(binding),
         Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
-            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
-                bounded::document_error(meter.stop_record_error(record)),
-            ),
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Err(bounded::document_error(meter.stop_record_error(record)))
+            }
             stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
             )),
@@ -788,7 +788,15 @@ fn replay_probabilistic_witness_impl(
     }
     let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
-        let bindings = claim_bindings(system, claim, meter.bounds(), meter.storage())?;
+        let bindings =
+            claim_bindings(system, claim, meter.bounds(), meter.storage()).map_err(|error| {
+                match error {
+                    ExactProbabilityGraphError::NativeConstruction(
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record),
+                    ) => ProbabilityWitnessError::from(meter.stop_record_error(record)),
+                    other => ProbabilityWitnessError::Graph(other),
+                }
+            })?;
         let reference = match witness.binding.as_ref() {
             Some(reference)
                 if bindings
@@ -864,6 +872,12 @@ fn replay_probabilistic_witness_impl(
             if let Some(error) = key_error.borrow_mut().take() {
                 return error;
             }
+            let error = match error {
+                ExactProbabilityGraphError::NativeConstruction(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record),
+                ) => return ProbabilityWitnessError::from(meter.stop_record_error(record)),
+                other => other,
+            };
             issue.map_or(ProbabilityWitnessError::Graph(error), |issue| match issue {
                 ExactProbBuildIssue::Expansion(stop) => {
                     let rational_bits = stop.limit()
@@ -901,7 +915,15 @@ fn replay_probabilistic_witness_impl(
         if !fair_unbounded_eventual {
             topological_order(&graph, cancel)?;
         }
-        let initials = system.try_initial(&mut meter.ctx_mut())?;
+        let initials =
+            system
+                .try_initial(&mut meter.ctx_mut())
+                .map_err(|failure| match failure {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        ProbabilityWitnessError::from(meter.stop_record_error(record))
+                    }
+                    failure => ExactProbabilityGraphError::NativeConstruction(failure).into(),
+                })?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
         }
