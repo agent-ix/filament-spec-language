@@ -10,6 +10,8 @@
 //! settlement and its replay.
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
+use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use filament_checked::model::capability::Capability;
@@ -204,7 +206,8 @@ fn selection_bound(_limits: &AnalyzeLimits) -> u64 {
     super::DEFAULT_CLAUSE_MAX_CANDIDATES
 }
 
-/// Unsupported subjects retain their ordinary admission path. A stopped
+/// Unsupported subjects retain their ordinary admission path. A scan that
+/// ran out of a resource or faulted answers nothing. A stopped
 /// enumeration cannot establish either presence or absence of an obligation.
 #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn race_candidate(
@@ -219,7 +222,48 @@ fn race_candidate(
             .then_some(max_candidates);
             Err((ExpansionFailure::Stopped(record), bound))
         }
-        Err(_) => Ok(false),
+        Err(ProtocolRefusal::Encoding(EncodingRefusal::Limit(limit))) => {
+            let record = fsl_replay::ModelCheckLimit::IdentityInputBytes
+                .stop_record(limit.configured_bound(), None);
+            Err((ExpansionFailure::Stopped(record), None))
+        }
+        Err(ProtocolRefusal::Encoding(EncodingRefusal::Allocation { requested })) => {
+            Err((ExpansionFailure::allocation(requested), None))
+        }
+        Err(
+            refusal @ (ProtocolRefusal::Allocation { .. }
+            | ProtocolRefusal::Fault(_)
+            | ProtocolRefusal::CatalogFault(_)),
+        ) => Err((refusal.into(), None)),
+        Err(
+            ProtocolRefusal::Encoding(EncodingRefusal::NoEncoding(_))
+            | ProtocolRefusal::PackageNodeFootprint { .. }
+            | ProtocolRefusal::PackageParameterType { .. }
+            | ProtocolRefusal::UnknownProtocol { .. }
+            | ProtocolRefusal::RoleMapping { .. }
+            | ProtocolRefusal::Capacity(_)
+            | ProtocolRefusal::OverBinding { .. }
+            | ProtocolRefusal::RolePopulation { .. }
+            | ProtocolRefusal::Memory(_)
+            | ProtocolRefusal::WeakAccessShape(_)
+            | ProtocolRefusal::Unsupported(_)
+            | ProtocolRefusal::NodeFootprint { .. },
+        ) => Ok(false),
+    }
+}
+
+/// A model the race scan could not admit. A stop, a spent allocation or a
+/// fault says nothing about its accesses; any other refusal leaves the subject
+/// to its ordinary admission path.
+#[implements("FR-224-AC-7", "FR-224-AC-8")]
+fn unadmitted_model(failure: AdmissionFailure) -> Result<(), ExpansionFailure> {
+    match failure {
+        AdmissionFailure::Stopped(stop) => Err(stop.into()),
+        AdmissionFailure::Recorded(record) => Err(record.into()),
+        AdmissionFailure::Fault(fault) => Err(ExpansionFailure::fault(fault.catalog_code())),
+        failure @ (AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => failure
+            .allocation_requested()
+            .map_or(Ok(()), |bytes| Err(ExpansionFailure::allocation(bytes))),
     }
 }
 
@@ -248,11 +292,16 @@ pub(super) fn has_non_atomic_access(
         return Ok(false);
     };
     let bound = selection_bound(limits);
-    let Ok(model) = ModelSystem::new(
+    let model = match ModelSystem::new(
         simulation(&ModelCheckInput::source(package), binding, limits, bound),
         exec,
-    ) else {
-        return Ok(false);
+    ) {
+        Ok(model) => model,
+        Err(failure) => {
+            return unadmitted_model(failure)
+                .map(|()| false)
+                .map_err(|failure| (failure, None));
+        }
     };
     let scan = classify_accesses(
         &model,
@@ -292,13 +341,7 @@ pub(super) fn package_race_candidate<'a>(
     };
     let model = match ModelSystem::new(selected.model.simulation.clone(), exec) {
         Ok(model) => model,
-        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            return Err(stop.into());
-        }
-        Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) => {
-            return Err(record.into());
-        }
-        Err(_) => return Ok(None),
+        Err(failure) => return unadmitted_model(failure).map(|()| None),
     };
     let input = &selected.model.simulation.input;
     let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol)
@@ -623,4 +666,68 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
         || claim.clone(),
         |node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
     )
+}
+
+#[cfg(test)]
+mod race_candidate_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-224-AC-7")]
+    #[test]
+    fn a_model_the_scan_cannot_admit_for_want_of_memory_or_by_fault_is_not_no_candidate() {
+        let record = || {
+            Box::new(fsl_semantics::model::observation::allocation_failed_record(
+                64,
+            ))
+        };
+        for failure in [
+            AdmissionFailure::Refused(record()),
+            AdmissionFailure::Incomplete(record()),
+        ] {
+            assert_eq!(
+                unadmitted_model(failure),
+                Err(ExpansionFailure::allocation(64))
+            );
+        }
+        let fault = fsl_semantics::model::observation::observation_admission("test-invariant");
+        assert!(matches!(
+            unadmitted_model(fault),
+            Err(ExpansionFailure::Fault(_))
+        ));
+    }
+
+    #[trace("FR-224-AC-7")]
+    #[test]
+    fn a_scan_that_ran_out_of_a_resource_never_reports_no_candidate() {
+        for refusal in [
+            ProtocolRefusal::Allocation {
+                requested_bytes: 64,
+            },
+            ProtocolRefusal::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: 64,
+            }),
+        ] {
+            let found = race_candidate(8, Err(refusal));
+            assert!(
+                matches!(
+                    found,
+                    Err((
+                        ExpansionFailure::Allocation {
+                            requested_bytes: 64
+                        },
+                        None
+                    ))
+                ),
+                "{found:?}"
+            );
+        }
+        let unknown = race_candidate(
+            8,
+            Err(ProtocolRefusal::UnknownProtocol {
+                protocol: "P".to_owned(),
+            }),
+        );
+        assert!(matches!(unknown, Ok(false)), "{unknown:?}");
+    }
 }

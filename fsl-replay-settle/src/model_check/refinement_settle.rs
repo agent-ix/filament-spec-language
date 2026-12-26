@@ -495,6 +495,12 @@ fn settle_liveness(
                 None,
             ));
         }
+        ModelCheckOutcome::Incomplete { cause, stats } => {
+            match super::settle::share_incomplete_cause(cause, ctx) {
+                Ok(cause) => ModelCheckOutcome::Incomplete { cause, stats },
+                Err((_, stop)) => return Err(super::settle::settlement_stop(ctx, stop)),
+            }
+        }
         outcome => outcome,
     };
     let mut counterexample_reproduced = false;
@@ -557,9 +563,7 @@ fn settle_liveness(
                 }
             }
         }),
-        ModelCheckOutcome::Incomplete { cause, .. } => {
-            row_stopped_run(super::settle::copy_incomplete_cause(cause), None)
-        }
+        ModelCheckOutcome::Incomplete { cause, .. } => super::settle::copied_incomplete_row(cause),
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
             row_inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }

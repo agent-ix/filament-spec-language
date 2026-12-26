@@ -47,7 +47,8 @@ use fsl_eval::model_subject::{ModelInstance, ModelSubject};
 use fsl_eval::simulation::model::{
     advance_timed, step_rewards, ModelSimState, ModelSimulationRequest, ModelSystem,
     NoClaimInstances, PredicateReading, TimedAdvance, TimedRaceStep, TimedRaceStop,
-    TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
+    TimedSampleStop, TimedState, TimedStop, TimedSubjectRefusal, TimedSystem, TransitionId,
+    UndefinedContract,
 };
 use fsl_eval::simulation::{
     ExpansionFailure, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
@@ -76,6 +77,7 @@ use fsl_replay_base::statistical::vocabulary::{
 use fsl_replay_base::statistical::witness::vocabulary::{
     RecordedReading, WitnessReadStop, WitnessReader, WitnessReading,
 };
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use super::claim::{
@@ -491,9 +493,9 @@ fn check_statistical_inner<'b>(
                         let mut worker_ctx =
                             EvalContext::route_root(bounds, storage, STORAGE_SETTINGS);
                         let system =
-                            ModelSystem::new_probability_worker(simulation, &mut worker_ctx).ok();
-                        let mut shared = system.as_ref().and_then(|system| {
-                            open_worker(
+                            ModelSystem::new_probability_worker(simulation, &mut worker_ctx);
+                        let mut shared = match &system {
+                            Ok(system) => open_worker(
                                 system,
                                 claim,
                                 reading.into_reading(),
@@ -504,8 +506,9 @@ fn check_statistical_inner<'b>(
                                 bindings,
                                 sample_truths,
                             )
-                            .ok()
-                        });
+                            .map_err(WorkerSetupFailure::Open),
+                            Err(failure) => Err(WorkerSetupFailure::Admission(failure)),
+                        };
                         while let Ok(command) = worker_receiver.recv() {
                             let WorkerCommand::Sample {
                                 index,
@@ -522,8 +525,8 @@ fn check_statistical_inner<'b>(
                                 }
                             };
                             let result = match shared.as_mut() {
-                                Some(shared) => shared.sample(&test, seed, trace, &mut evaluating),
-                                None => Err(broken()),
+                                Ok(shared) => shared.sample(&test, seed, trace, &mut evaluating),
+                                Err(failure) => Err(failure.halt()),
                             };
                             let result = match (result, worker_cancel.cause()) {
                                 (Err(_), Some(cause)) => Err(SampleHalt::Cancelled(cause)),
@@ -595,6 +598,62 @@ fn check_statistical_inner<'b>(
     Ok(outcome)
 }
 
+/// The timed system of a timed claim's subject, `None` for an untimed claim.
+/// The run and each of its workers open it here, so both read the timed model
+/// of the subject's own package.
+#[implements("FR-191-AC-8")]
+fn open_timed<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<TimedSystem<'s, 'a>>, StatisticalRefusal> {
+    if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
+        != Some(TemporalProfile::Timed)
+    {
+        return Ok(None);
+    }
+    TimedSystem::for_subject(system, claim.subject(), ctx)
+        .map(Some)
+        .map_err(|refusal| match refusal {
+            TimedSubjectRefusal::Construction(stop) => StatisticalRefusal::NativeConstruction(stop),
+            TimedSubjectRefusal::Cancelled(cause) => setup_kernel_stop(Stop::Cancelled { cause }),
+            _ => crate::statistical::internal_refusal("timed-claim-subject-is-admitted"),
+        })
+}
+
+/// Why a worker could not open its sampler. Each of its samples halts with
+/// this cause.
+enum WorkerSetupFailure<'f> {
+    Admission(&'f AdmissionFailure),
+    Open(StatisticalRefusal),
+}
+
+impl WorkerSetupFailure<'_> {
+    /// A stop or a spent resource stays itself. The run admitted the same
+    /// subject, so any other refusal breaks an invariant.
+    #[implements("FR-191-AC-8")]
+    fn halt(&self) -> SampleHalt {
+        match self {
+            Self::Admission(AdmissionFailure::Stopped(stop)) => SampleHalt::from(stop.clone()),
+            Self::Admission(AdmissionFailure::Recorded(record)) => record_halt(record),
+            Self::Admission(failure) => {
+                failure.allocation_requested().map_or_else(broken, |bytes| {
+                    SampleHalt::Expansion(ExpansionFailure::allocation(bytes))
+                })
+            }
+            Self::Open(StatisticalRefusal::NativeConstruction(stop)) => {
+                SampleHalt::from(stop.clone())
+            }
+            Self::Open(StatisticalRefusal::GeneratorMismatch { supplied }) => {
+                SampleHalt::GeneratorMismatch {
+                    supplied: supplied.clone(),
+                }
+            }
+            Self::Open(_) => broken(),
+        }
+    }
+}
+
 /// The sampler state over an admitted `system`, and the claim's tests in
 /// subject order: one per (initial state, `over` binding) pair.
 #[implements("FR-191-AC-8")]
@@ -619,18 +678,7 @@ fn open<'s, 'a, 'c>(
         .probabilistic
         .workload(name)
         .ok_or_else(|| crate::statistical::internal_refusal("claim-workload-is-declared"))?;
-    let timed_system =
-        if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
-            == Some(TemporalProfile::Timed)
-        {
-            Some(
-                TimedSystem::for_subject(system, claim.subject(), &ctx).map_err(|_| {
-                    crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
-                })?,
-            )
-        } else {
-            None
-        };
+    let timed_system = open_timed(system, claim, &ctx)?;
     let mut ctx = ctx;
     let bindings = bindings(system, claim, n)?;
     let initial = system
@@ -700,18 +748,7 @@ fn open_worker<'s, 'a, 'c>(
         .probabilistic
         .workload(name)
         .ok_or_else(|| crate::statistical::internal_refusal("claim-workload-is-declared"))?;
-    let timed_system =
-        if fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
-            == Some(TemporalProfile::Timed)
-        {
-            Some(
-                TimedSystem::new(system, &claim.subject().alias, &ctx).map_err(|_| {
-                    crate::statistical::internal_refusal("timed-claim-subject-is-admitted")
-                })?,
-            )
-        } else {
-            None
-        };
+    let timed_system = open_timed(system, claim, &ctx)?;
     let generator =
         ProbabilisticSampler::new(system, workload, sampler).map_err(|stop| match stop {
             SampleStop::GeneratorMismatch { supplied } => {
@@ -3044,5 +3081,35 @@ mod cache_tests {
             .get(&key, &Cancel::new())
             .expect("uncancelled lookup")
             .is_none());
+    }
+}
+
+#[cfg(test)]
+mod worker_setup_tests {
+    use super::*;
+    use filament_exact::{Needed, PhysicalStop, StorageClass};
+    use ix_trace_rs::trace;
+
+    #[trace("FR-191-AC-8")]
+    #[test]
+    fn a_worker_that_could_not_open_reports_that_cause() {
+        let stopped = AdmissionFailure::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 4,
+            requested: Needed::Exact(5),
+        }));
+        assert!(matches!(
+            WorkerSetupFailure::Admission(&stopped).halt(),
+            SampleHalt::Expansion(ExpansionFailure::Stopped(_))
+        ));
+        let opened = WorkerSetupFailure::Open(StatisticalRefusal::NativeConstruction(
+            ExpansionFailure::allocation(64),
+        ));
+        assert!(matches!(
+            opened.halt(),
+            SampleHalt::Expansion(ExpansionFailure::Allocation {
+                requested_bytes: 64
+            })
+        ));
     }
 }

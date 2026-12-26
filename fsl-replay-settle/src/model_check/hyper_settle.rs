@@ -609,6 +609,22 @@ fn settle_hyper_check_with(
         &mut EvalContext<'_>,
     ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<SettledHyperCheck, Box<(HyperOutcome, HyperSettleRefusal)>> {
+    let outcome = match outcome {
+        HyperOutcome::Incomplete { cause, stats } => {
+            match super::settle::share_incomplete_cause(cause, ctx) {
+                Ok(cause) => HyperOutcome::Incomplete { cause, stats },
+                Err((cause, stop)) => {
+                    return Err(Box::new((
+                        HyperOutcome::Incomplete { cause, stats },
+                        HyperSettleRefusal::Settlement(Box::new(super::settle::settlement_stop(
+                            ctx, stop,
+                        ))),
+                    )))
+                }
+            }
+        }
+        outcome => outcome,
+    };
     let mut counterexample = None;
     let mut depth = None;
     let mut covers = None;
@@ -619,9 +635,7 @@ fn settle_hyper_check_with(
     let row = (|| -> Result<Row, HyperSettleRefusal> {
         let original = outcome.as_ref().expect("the unsettled outcome is present");
         Ok(match original {
-            HyperOutcome::Incomplete { cause, .. } => {
-                row_incomplete(super::settle::copy_incomplete_cause(cause))
-            }
+            HyperOutcome::Incomplete { cause, .. } => super::settle::copied_incomplete_row(cause),
             HyperOutcome::HoldsReduced { reductions, .. }
                 if reductions.iter().any(|reduction| {
                     matches!(

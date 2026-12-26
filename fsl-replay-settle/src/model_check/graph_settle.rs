@@ -725,7 +725,7 @@ fn settle_shared_state_graph(
         StateGraphOutcome::NoDecision {
             end: RunEnd::Incomplete(cause),
             ..
-        } => row_stopped_run(super::settle::copy_incomplete_cause(cause), None),
+        } => super::settle::copied_incomplete_row(cause),
         StateGraphOutcome::NoDecision {
             end: RunEnd::IncompleteShared { cause },
             ..

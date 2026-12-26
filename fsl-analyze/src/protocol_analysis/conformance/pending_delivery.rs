@@ -43,6 +43,7 @@ pub(super) enum PendingFinishError {
     Invariant,
     Expansion(ExpansionFailure),
     Initial(Box<ProtocolRefusal>),
+    Admission(Box<AdmissionFailure>),
     Key(EncodingRefusal),
     Storage(SpillStorageError),
     Stopped(fsl_foundation::stop_record::StopRecord),
@@ -80,6 +81,7 @@ impl PendingFinishError {
             Self::Initial(refusal) => {
                 crate::analyze::items::model_refusal(ModelCheckRefusal::Protocol(*refusal), exec)
             }
+            Self::Admission(failure) => crate::analyze::items::admission(&failure),
             Self::Key(refusal) => {
                 crate::analyze::items::model_refusal(ModelCheckRefusal::Encoding(refusal), exec)
             }
@@ -109,14 +111,7 @@ pub(super) fn pending_finish_counterexample(
     let live = live_instance_bound(max_live_instances);
     let model = match ModelSystem::new(subject.model.simulation.clone(), exec) {
         Ok(model) => model,
-        Err(AdmissionFailure::Stopped(stop)) => {
-            return Err(match exec.portable_stop(stop, None) {
-                Ok(record) => PendingFinishError::Stopped(*record),
-                Err(refusal) => PendingFinishError::KernelFailure(refusal),
-            })
-        }
-        Err(AdmissionFailure::Recorded(record)) => return Err(PendingFinishError::Stopped(record)),
-        Err(_) => return Ok(PendingFinish::Absent),
+        Err(failure) => return Err(unadmitted_model(failure, exec)),
     };
     let message_bound =
         max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
@@ -154,13 +149,48 @@ pub(super) fn pending_finish_counterexample(
     }
 }
 
-/// The protocol system to scan. A system the subject cannot build has no
-/// pending-delivery state; a stop while building it stays that stop.
+/// Why the scan could not admit its model. The model check admitted the same
+/// model, so no failure here says the subject has no system to scan.
+#[implements("FR-896-AC-13")]
+fn unadmitted_model(failure: AdmissionFailure, exec: &EvalContext<'_>) -> PendingFinishError {
+    match failure {
+        AdmissionFailure::Stopped(stop) => match exec.portable_stop(stop, None) {
+            Ok(record) => PendingFinishError::Stopped(*record),
+            Err(refusal) => PendingFinishError::KernelFailure(refusal),
+        },
+        AdmissionFailure::Recorded(record) => PendingFinishError::Stopped(record),
+        failure @ (AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_)) => PendingFinishError::Admission(Box::new(failure)),
+    }
+}
+
+/// The protocol system to scan. A subject that has no such system has no
+/// pending-delivery state; a stop, a spent resource or a fault while building
+/// it says nothing about the states, and stays itself.
 fn scan_system<S>(built: Result<S, ProtocolRefusal>) -> Result<Option<S>, PendingFinishError> {
     match built {
         Ok(system) => Ok(Some(system)),
         Err(ProtocolRefusal::Stopped(stop)) => Err(PendingFinishError::Stopped(stop)),
-        Err(_) => Ok(None),
+        Err(
+            refusal @ (ProtocolRefusal::Encoding(_)
+            | ProtocolRefusal::Allocation { .. }
+            | ProtocolRefusal::Fault(_)
+            | ProtocolRefusal::CatalogFault(_)),
+        ) => Err(PendingFinishError::Initial(Box::new(refusal))),
+        Err(
+            ProtocolRefusal::PackageNodeFootprint { .. }
+            | ProtocolRefusal::PackageParameterType { .. }
+            | ProtocolRefusal::UnknownProtocol { .. }
+            | ProtocolRefusal::RoleMapping { .. }
+            | ProtocolRefusal::Capacity(_)
+            | ProtocolRefusal::OverBinding { .. }
+            | ProtocolRefusal::RolePopulation { .. }
+            | ProtocolRefusal::Memory(_)
+            | ProtocolRefusal::WeakAccessShape(_)
+            | ProtocolRefusal::Unsupported(_)
+            | ProtocolRefusal::NodeFootprint { .. },
+        ) => Ok(None),
     }
 }
 
@@ -529,6 +559,53 @@ mod tests {
     use super::super::clone_protocol_subject;
     use super::*;
     use crate::counter::CounterStarts as _;
+
+    #[trace("FR-896-AC-13")]
+    #[test]
+    fn a_model_the_scan_cannot_admit_refuses_a_holding_verdict() {
+        let root = crate::test_context::TestRoot::new();
+        let record = || {
+            Box::new(fsl_semantics::model::observation::allocation_failed_record(
+                64,
+            ))
+        };
+        for failure in [
+            AdmissionFailure::Refused(record()),
+            AdmissionFailure::Incomplete(record()),
+        ] {
+            let holding = fsl_replay::ModelCheckOutcome::BoundReached {
+                depth: 1,
+                stats: Default::default(),
+            };
+            let search = Err(unadmitted_model(failure, &root.exec()));
+            let refusal = join_pending_finish(holding, search).expect_err("no holding verdict");
+            assert!(matches!(
+                *refusal,
+                crate::analyze::Refusal::Allocation { requested: 64, .. }
+            ));
+        }
+    }
+
+    #[trace("FR-896-AC-13")]
+    #[test]
+    fn a_refused_scan_system_is_not_a_subject_without_one() {
+        for refusal in [
+            ProtocolRefusal::Allocation {
+                requested_bytes: 64,
+            },
+            ProtocolRefusal::Encoding(EncodingRefusal::Allocation { requested: 64 }),
+        ] {
+            let scanned = scan_system::<()>(Err(refusal.clone()));
+            assert!(
+                matches!(&scanned, Err(PendingFinishError::Initial(held)) if **held == refusal),
+                "{scanned:?}"
+            );
+        }
+        let absent = scan_system::<()>(Err(ProtocolRefusal::UnknownProtocol {
+            protocol: "P".to_owned(),
+        }));
+        assert!(matches!(absent, Ok(None)), "{absent:?}");
+    }
 
     fn capture() -> AccountingCapture {
         super::super::ItemAccounting::new(

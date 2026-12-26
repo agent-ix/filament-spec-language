@@ -211,6 +211,17 @@ fn closed_stop_row(
     }
 }
 
+/// The row of a closed judgement that returned no truth: a stop settles
+/// incomplete; every other refusal is returned as itself, so a checker fault
+/// or refused input never reads as a spent resource.
+#[implements("FR-127-AC-3")]
+fn unjudged_row(refusal: ProductClosureRefusal) -> Result<Row, ProductClosureRefusal> {
+    match refusal {
+        ProductClosureRefusal::Stopped(cause) => Ok(row_stopped_run(cause, None)),
+        refusal => Err(refusal),
+    }
+}
+
 /// Bounded copies of `items` as witness paths: the list is reserved before it
 /// grows and each path is copied under `ctx`'s bounds and builder storage.
 fn witness_paths<T>(
@@ -595,7 +606,7 @@ fn settle_existential_read(
         ExistentialOutcome::NoDecision {
             end: RunEnd::Incomplete(cause),
             ..
-        } => row_stopped_run(super::settle::copy_incomplete_cause(&cause), None),
+        } => row_stopped_run(cause, None),
         ExistentialOutcome::NoDecision {
             end: RunEnd::IncompleteShared { cause },
             ..
@@ -835,11 +846,7 @@ fn settle_closed(
                                 SettlementBasis::DecisiveWitness,
                             )
                         }
-                        Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
-                            return Err(refusal)
-                        }
-                        Err(ProductClosureRefusal::Stopped(cause)) => row_stopped_run(cause, None),
-                        Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
+                        Err(refusal) => unjudged_row(refusal)?,
                         _ => row_failed(),
                     }
                 }
@@ -860,11 +867,7 @@ fn settle_closed(
                             row_refuted(SettlementBasis::ClosedScope)
                         }
                         Ok(true) => row_failed(),
-                        Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
-                            return Err(refusal)
-                        }
-                        Err(ProductClosureRefusal::Stopped(cause)) => row_stopped_run(cause, None),
-                        Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
+                        Err(refusal) => unjudged_row(refusal)?,
                     }
                 }
                 // `settle_existential` diverts only the two closed outcomes here.
@@ -901,6 +904,30 @@ mod source_refusal_tests {
     use super::*;
     use fsl_replay_base::model_check::state_graph::{LassoWitness, ModelLasso, ModelPath};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-127-AC-3")]
+    fn a_checker_fault_in_the_closed_judgement_is_not_a_spent_resource() {
+        for refusal in [
+            ProductClosureRefusal::Recompute("HP-5-closed-judgement"),
+            ProductClosureRefusal::Input("HP-5-letters"),
+        ] {
+            assert!(matches!(
+                unjudged_row(refusal),
+                Err(ProductClosureRefusal::Recompute(_) | ProductClosureRefusal::Input(_))
+            ));
+        }
+        let stopped = unjudged_row(ProductClosureRefusal::Stopped(
+            IncompleteCause::ResourceExhausted,
+        ));
+        assert!(matches!(
+            stopped,
+            Ok(Row {
+                value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+                ..
+            })
+        ));
+    }
 
     #[test]
     #[trace("FR-181-AC-8")]
