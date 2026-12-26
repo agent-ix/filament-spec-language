@@ -377,7 +377,7 @@ enum Frame<'e, 'r> {
     SlotPresence(&'e str, bool, Location),
     Attribute(Box<AttributeFrame<'e>>),
     Application(Box<ApplicationFrame<'e, 'r>>),
-    MinMax(Box<MinMaxFrame<'e>>),
+    MinMax(Box<MinMaxFrame<'e, 'r>>),
     Record(Box<RecordFrame<'e, 'r>>),
     Collection(Box<CollectionFrame<'e>>),
     Map(Box<MapFrame<'e>>),
@@ -401,11 +401,12 @@ struct IfFrame<'e, 'r> {
 }
 
 /// A scalar `min(left, right)` or `max(left, right)` awaiting its operands.
-struct MinMaxFrame<'e> {
+struct MinMaxFrame<'e, 'r> {
     minimum: bool,
     second: ExprRef<'e>,
     location: Location,
     first: Option<NodeDraft>,
+    value_hint: Option<Want<'r>>,
 }
 
 #[allow(
@@ -3400,10 +3401,11 @@ impl<'a> Typer<'a> {
                     second: expression.at(*second),
                     location: location.clone(),
                     first: None,
+                    value_hint: hint.clone(),
                 })));
                 return Ok(Step::Descend(Goal::Infer(
                     expression.at(*first),
-                    None,
+                    hint,
                     location.child(0),
                 )));
             }
@@ -4816,7 +4818,7 @@ impl<'a> Typer<'a> {
 
     fn accept_min_max<'e, 'r>(
         &mut self,
-        mut frame: Box<MinMaxFrame<'e>>,
+        mut frame: Box<MinMaxFrame<'e, 'r>>,
         typed: NodeDraft,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
@@ -4824,8 +4826,13 @@ impl<'a> Typer<'a> {
             frame.first = Some(typed);
             let second = frame.second;
             let location = frame.location.child(1);
+            let value_hint = frame.value_hint.clone();
             frames.push(Frame::MinMax(frame));
-            return Ok(Step::Descend(Goal::Infer(second, None, location)));
+            return Ok(Step::Descend(Goal::Infer(
+                second,
+                value_hint,
+                location,
+            )));
         };
         if first.value_type != typed.value_type {
             return Err(mismatch(&typed.location));
