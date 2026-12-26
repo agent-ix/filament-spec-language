@@ -830,8 +830,8 @@ has a candidate set that is the product of their domains (two `Int[0, 99]`
 fields give 10^4 candidates per application), though a postcondition such as
 `self.a = pre(self.b)` allows exactly one value of `a`. The generator SHALL
 solve an eligible assignment instead of enumerating the field's domain.
-Eligibility is decided from the checked clauses alone and the solved value
-is a deterministic function of the pre-state and the arguments, so every
+Eligibility is decided from the checked clauses and the application bindings,
+and the solved value is a deterministic function of the pre-state and the arguments, so every
 generator reaches the same count for the same application. The rules below
 keep every result the enumeration would give:
 
@@ -860,11 +860,24 @@ keep every result the enumeration would give:
   defined on every candidate (FR-851 "Defined prefix"); and every other conjunct, an equation or bound
   outside its clause's defined prefix included, is kept and evaluated on each
   generated candidate, so it never makes the application ineligible. No two
-  equations may assign the same field: two such equations make the
+  equations may assign the same object field slot: two such equations make the
   application ineligible (of a guarded conjunct, only the equations of a `C`
   that is read count). An operation whose clauses name
   `result` makes the application ineligible; it is enumerated as before. A field no clause assigns keeps its enumerated
   domain.
+- *Object arguments.* An equation `p.f = e` (or its reverse) is also
+  eligible when `p` is a direct reference-valued operation parameter bound
+  to a live object, `f` resolves to a required field of that object, and its
+  type is Boolean, enumeration, bounded integer, object reference, or an
+  option of one of those types. A clock reference is excluded. The same
+  pre-state, argument and literal restriction applies to `e`. The field
+  read is defined while the object's identity and field presence are fixed.
+  If the argument or field cannot be resolved this way, the generator
+  preserves enumeration wherever that read prevents a defined prefix.
+  A read-only field may extend the defined prefix; it adds no frame slot.
+  The generator resolves receiver and argument reads to the actual object
+  and field declaration before deciding whether two equations address one
+  slot, including when a parameter aliases the receiver or another parameter.
 - *Value.* The generator evaluates `e` once per application through
   `evaluate_clause` under the model's caller bounds. Only `Completed(v)`
   solves the assignment. A `Refused` decimal-out-of-domain outcome (`e`'s value
@@ -1061,6 +1074,7 @@ identity text of operation `op`.
 | FR-120-AC-41 | Each scheduled identity in a probabilistic counterexample's witness scheduler writes `operation` as one string by the same rule: the node URI of its operation declaration, and the name identity `"tick"` as `tick`. | Test (TC-471) |
 | FR-120-AC-42 | Over original source and strict-package states, temporary and emitted key entries produce identical original key bytes. Only final emitted chunks reserve measured bytes against the actual caller's storage limit before growth and append; temporary sort keys and restoration comparison use their owner storage limits. The existing General/probability storage-byte limit applies to temporary output, while ordinary no-quota physical permission adds no result-count counter. A latched caller denial/cancellation or genuine native allocator failure preserves its original typed cause and admitted prefix before later cancellation, publishes no partial key, and retains the allocator request separately from malformed input. Malformed, limit, latched unsupported and other non-admission outcomes, as well as success, retain their original post-action cancellation precedence. | Test |
 | FR-120-AC-43 | Over a `Battery` with a `Decimal` field `soc` of type `Decimal[0, 1, scale 2]` and an operation `charge()` whose frame is `modifies soc` and whose clause is `post A { self.soc = pre(self.soc) + 0.25 }`, from `soc` 0.50 the application has one successor (`soc` 0.75); from `soc` 0.90 the value 1.15 cannot be formed in the field's type, so the application has no successor and no finding, and the expansion does not stop. The o2 plan of FSpec FR-810-AC-2 is unchanged. | Test (TC-1418) |
+| FR-120-AC-44 | Given two objects of one type with ten binary enumeration fields, an operation with one live object argument fixes the argument's ten fields to their pre-values followed by equations assigning the receiver's ten fields. Both the type-wide and receiver-only frames give the same single successor, with no finding and one candidate after the four argument vectors. The wide frame with its equations hidden generates candidates until the candidate limit. | Test (TC-2411) |
 
 ## Dependencies
 

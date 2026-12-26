@@ -68,7 +68,8 @@ The application's successor candidates.
   the operation's arguments and literals: not `self.g` outside `pre(...)`,
   not `result`, and not another field's post value.
 - A conjunct is an *equation* on `f` under FR-120's solved-assignment rule
-  when it is `self.f = e` with `e` of that same form. A boolean field
+  when it is `self.f = e` or FR-120's direct object argument equation
+  `p.f = e`, with `e` of that same form. A boolean field
   conjunct `self.b` or `not self.b` is the equation `self.b = true` or
   `self.b = false`.
 - A conjunct is *guarded* when it is `G implies C`, `G or C` or `C or G` and
@@ -91,7 +92,9 @@ The application's successor candidates.
 - A conjunct is *defined on every candidate* when it is one of:
   - an equation or a bound whose `e` evaluated to `Completed(v)` for the
     application, since `e` reads only the pre-state, the arguments and
-    literals and so has that value on every candidate;
+    literals and so has that value on every candidate. For an argument
+    field equation the binding must also resolve to the live, required
+    field specified by FR-120;
   - a boolean field literal `self.b` or `not self.b`;
   - a literal `true` or `false`;
   - a guarded conjunct whose `G` evaluated to `Completed` and skips `C`;
