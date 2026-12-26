@@ -529,7 +529,7 @@ mod tests {
         on_small_stack(|| {
             let mut root = None;
             for index in 0..1_000_000_u64 {
-                root = Some(node(at("p", index), index, index, root, None));
+                root = Some(node(at("p", index), (index, None), index, root, None));
             }
             let shared = root.as_ref().and_then(|top| top.left.clone());
             drop(root);
