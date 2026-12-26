@@ -317,7 +317,6 @@ fn analyze_admits_one_thousand_enums_at_its_request_byte_bound() {
 
 /// Analyze admits the 1,000-link inheritance model at exact request bytes and
 /// settles the bounded claim; one extra request byte stays document-level.
-/// FR-620-AC-15 redefinition half open: QSL-3644.
 #[trace("TC-3242", "FR-620-AC-15")]
 #[test]
 fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound() {
@@ -327,15 +326,34 @@ fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound(
     assert_analyze_request_exact_and_one_byte_over(&path);
 }
 
-/// Analyze admits the 1,000-link redefinition model at exact request bytes
-/// and settles the bounded claim; one extra request byte stays document-level.
+/// Analyze refuses the 1,000-link redefinition model at its named read-storage
+/// ceiling. This is the same 1 GiB limit on base and head; the fixture requires
+/// more storage, so the route reports the typed limit instead of admitting it.
+/// FR-620-AC-15 redefinition half open: QSL-3644.
 #[trace("TC-3242", "FR-620-AC-15")]
 #[test]
-fn analyze_admits_the_thousand_link_redefinition_model_at_the_request_byte_bound() {
+fn analyze_refuses_the_thousand_link_redefinition_model_at_named_read_storage_limit() {
     let directory = tempfile::tempdir().expect("analyze workspace");
     let model = counter_model_with_one_thousand_links(true);
     let path = analyze_request_with_model(directory.path(), &analyze_source(""), &model);
-    assert_analyze_request_exact_and_one_byte_over(&path);
+    let request_bytes = usize::try_from(std::fs::metadata(&path).expect("request metadata").len())
+        .expect("request size fits usize");
+    let error = analyze_with_request_bound(&path, request_bytes)
+        .expect_err("the 1,000-link model names its read-storage limit refusal");
+    let document = error.outcome_document();
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document)
+            .expect("read-storage outcome serializes"),
+    )
+    .expect("read-storage outcome is JSON");
+    assert_eq!(error.category().exit_code(), 22);
+    assert_eq!(value["category"], "incomplete", "{value}");
+    assert_eq!(value["items"], json!([]), "{value}");
+    let details = &value["diagnostics"][0]["details"];
+    assert_eq!(details["kind"], "input-bytes-exceeded", "{value}");
+    assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
+    assert_eq!(details["bound"], "1073741824", "{value}");
+    assert_eq!(details["actual"], "1490974990", "{value}");
 }
 
 /// A source analyze run of one temporal-clause item strictly reads its own

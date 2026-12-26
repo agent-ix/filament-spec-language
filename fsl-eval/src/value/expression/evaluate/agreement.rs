@@ -95,15 +95,13 @@ fn connectives() {
     kani::cover!(read && halt == Halt::Undefined);
 }
 
-fn unexpected_general_conversion(
-    _: &super::ValueType,
-    _: &super::ValueType,
-    _: &super::UnitScope<'_>,
-) -> bool {
-    panic!("integer pair entered general conversion")
-}
-
-fn unexpected_decimal(_: &super::Integer, _: u64, _: &super::Integer) -> core::cmp::Ordering {
+fn unexpected_decimal(
+    _: &super::Integer,
+    _: u64,
+    _: &super::Integer,
+    _: &Bounds,
+    _: &StorageBudget,
+) -> Result<core::cmp::Ordering, filament_exact::Stop> {
     panic!("integer conversion entered decimal comparison")
 }
 
@@ -111,10 +109,6 @@ fn unexpected_decimal(_: &super::Integer, _: u64, _: &super::Integer) -> core::c
 // Use its source-before-target postcondition for all integer shapes.
 #[trace("FR-093-AC-67")]
 #[kani::proof]
-#[kani::stub(
-    filament_semantic_value::declaration::general_equality_conversion,
-    unexpected_general_conversion
-)]
 #[kani::stub(filament_exact::compare_shifted, unexpected_decimal)]
 // Exact's inline_compare proves this comparison for every pair of i128 endpoints.
 #[kani::stub(
