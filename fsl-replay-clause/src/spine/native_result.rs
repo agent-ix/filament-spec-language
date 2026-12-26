@@ -494,9 +494,21 @@ impl ClauseDispositionWire for Disposition {
                             fields.insert("construct_name", name);
                         }
                         if let Some(location) = payload.location {
-                            // The wire's own location form, as compact JSON.
-                            if let Ok(text) = serde_json::to_string(&CallLocation::from(location)) {
-                                fields.insert("location", text);
+                            let wire_location = match location {
+                                filament_eval::UntranslatableLocation::Expression(location) => {
+                                    serde_json::to_string(&CallLocation::from(location)).ok()
+                                }
+                                filament_eval::UntranslatableLocation::FunctionParameter {
+                                    function,
+                                    slot,
+                                } => Some(serde_json::json!({
+                                    "kind": "function-parameter",
+                                    "function": format!("{function:?}"),
+                                    "slot": slot,
+                                }).to_string()),
+                            };
+                            if let Some(value) = wire_location {
+                                fields.insert("location", value);
                             }
                         }
                         record = record.fields(fields);

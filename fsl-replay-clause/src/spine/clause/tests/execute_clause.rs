@@ -330,9 +330,9 @@ impl ExecutionBackend for Refuses {
                                 construct: UntranslatableConstruct::ExpressionForm(
                                     "let".to_owned(),
                                 ),
-                                location: filament_semantic_value::location::ExpressionLocation::root(
+                                location: filament_eval::UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::root(
                                     filament_semantic_value::location::ExpressionOwner::Expression,
-                                ),
+                                )),
                             },
                         },
                     )

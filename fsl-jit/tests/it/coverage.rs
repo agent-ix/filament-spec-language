@@ -4,7 +4,7 @@
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
-    UntranslatableConstruct,
+    UntranslatableConstruct, UntranslatableLocation,
 };
 use filament_exact::{Cancel, Integer, Outcome, Value, ValueType};
 use fsl_eval::execution::coverage::{first_outside, CoverageLocation};
@@ -164,7 +164,11 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         vec!["mixedIdentity".to_owned(), "mixedCase".to_owned()]
     );
     let (_, unsupported) = &prepared.unsupported()[0];
-    let UnsupportedCause::Untranslatable { construct, .. } = &unsupported.cause else {
+    let UnsupportedCause::Untranslatable {
+        construct,
+        location: unsupported_location,
+    } = &unsupported.cause
+    else {
         panic!(
             "expected a type coverage refusal, got {:?}",
             unsupported.cause
@@ -174,6 +178,18 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         *construct,
         UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
     );
+    let mixed_identity = package
+        .checked()
+        .functions()
+        .callable("mixedIdentity")
+        .expect("mixedIdentity is checked")
+        .identity()
+        .clone();
+    assert!(matches!(
+        unsupported_location,
+        UntranslatableLocation::FunctionParameter { function, slot: 0 }
+            if function == &mixed_identity
+    ));
     let location_bounds = crate::common::bounds(crate::common::ROOMY);
     let location_storage = crate::common::fixture_storage();
     let outside = first_outside(
@@ -187,8 +203,8 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     .expect("the union parameter is outside coverage");
     assert!(matches!(
         outside.location,
-        CoverageLocation::FunctionParameter { function, slot: 0, .. }
-            if function == "mixedIdentity"
+        CoverageLocation::FunctionParameter { function, slot: 0 }
+            if function == mixed_identity
     ));
     let mixed_case = prepared
         .unsupported()
@@ -199,13 +215,29 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
                 .is_some_and(|name| name.render_double_colon() == "mixedCase")
         })
         .expect("the union parameter remains first with case");
-    let UnsupportedCause::Untranslatable { construct, .. } = &mixed_case.1.cause else {
+    let UnsupportedCause::Untranslatable {
+        construct,
+        location: unsupported_location,
+    } = &mixed_case.1.cause
+    else {
         panic!("expected the unlisted union member type");
     };
     assert_eq!(
         *construct,
         UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
     );
+    let mixed_case_identity = package
+        .checked()
+        .functions()
+        .callable("mixedCase")
+        .expect("mixedCase is checked")
+        .identity()
+        .clone();
+    assert!(matches!(
+        unsupported_location,
+        UntranslatableLocation::FunctionParameter { function, slot: 0 }
+            if function == &mixed_case_identity
+    ));
     let outside = first_outside(
         &package,
         "mixedCase",
@@ -217,8 +249,8 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     .expect("the case parameter is outside coverage");
     assert!(matches!(
         outside.location,
-        CoverageLocation::FunctionParameter { function, slot: 0, .. }
-            if function == "mixedCase"
+        CoverageLocation::FunctionParameter { function, slot: 0 }
+            if function == mixed_case_identity
     ));
 
     let number = compared_call(&package, &prepared, "makeNumber", &[int(7)]);

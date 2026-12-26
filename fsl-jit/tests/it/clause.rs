@@ -7,7 +7,9 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
-use filament_eval::{FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct};
+use filament_eval::{
+    FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct, UntranslatableLocation,
+};
 use filament_exact::{
     Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence,
     SemanticStop, Stop, UniverseId, Value,
@@ -28,9 +30,8 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
-    OperationMemberRecord, OperationParameterRecord, PopulationRecord,
-    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
-    ScalarValueDomain, ValueTypeRef,
+    OperationMemberRecord, OperationParameterRecord, PopulationRecord, RelationshipDirection,
+    RelationshipEnd, RelationshipRecord, ScalarTypeRecord, ScalarValueDomain, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::intake::SelectedModels;
@@ -649,12 +650,12 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
     .expect("the JIT preserves the authored bound refusal");
     match (&expected.evaluation.outcome, &actual.outcome) {
         (
-            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
-                SemanticStop::Refused(expected),
-            ))),
-            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
-                SemanticStop::Refused(actual),
-            ))),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                expected,
+            )))),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                actual,
+            )))),
         ) => {
             assert_eq!(actual, expected);
         }
@@ -740,10 +741,13 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
             binding_bounds.cancel(),
         )
     });
-    assert!(matches!(
-        actual,
-        Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
-    ), "JIT binding failure: {actual:?}");
+    assert!(
+        matches!(
+            actual,
+            Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
+        ),
+        "JIT binding failure: {actual:?}"
+    );
 }
 
 #[trace("FR-560-AC-1", "FR-560-AC-5", "TC-1381")]
@@ -1002,7 +1006,10 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
         panic!("expected Untranslatable, got {:?}", entry.cause);
     };
     assert_eq!(*construct, UntranslatableConstruct::Operation(expected_key));
-    assert_eq!(*location, expected_location);
+    assert_eq!(
+        *location,
+        UntranslatableLocation::Expression(expected_location)
+    );
 }
 
 #[trace("TC-1381")]

@@ -92,10 +92,10 @@ impl PreparedEntries for RunFieldPrepared {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_eval::UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                ),
+                )),
             },
         }))
     }
@@ -850,7 +850,7 @@ fn an_untranslatable_entry_is_listed_and_the_others_run() {
     let unit = checked();
     let cause = UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::ExpressionForm("let".to_owned()),
-        location: location(),
+        location: filament_eval::UntranslatableLocation::Expression(location()),
     };
     let mut jit = Stub::new();
     jit.unsupported = vec![(name("id"), copy_unsupported_cause(&cause))];
@@ -1282,7 +1282,12 @@ fn the_first_untranslatable_construct_of_each_entry_is_named() {
     }
     let payload = listed[2].1.payload();
     assert_eq!(payload.construct, Some("operation"));
-    assert_eq!(payload.location, Some(&locations[2]));
+    assert_eq!(
+        payload.location,
+        Some(&filament_eval::UntranslatableLocation::Expression(
+            locations[2].clone()
+        ))
+    );
 }
 
 /// FR-279, FR-255: the caller's code-byte prepare limit on the `Call` reaches
@@ -1596,7 +1601,7 @@ fn an_entry_the_chosen_backend_lists_unsupported_is_returned() {
     let unit = checked();
     let cause = UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::ExpressionForm("let".to_owned()),
-        location: location(),
+        location: filament_eval::UntranslatableLocation::Expression(location()),
     };
     let mut jit = Stub::new();
     jit.unsupported = vec![(name("seven"), copy_unsupported_cause(&cause))];

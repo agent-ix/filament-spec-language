@@ -11625,13 +11625,13 @@ mod tests {
         assert_eq!(missing["details"], json!({"backend":"jit"}));
         let entry = unsupported(UnsupportedCause::Untranslatable {
             construct: UntranslatableConstruct::ExpressionForm("only".into()),
-            location: ExpressionLocation::at(
+            location: filament_eval::UntranslatableLocation::Expression(ExpressionLocation::at(
                 ExpressionOwner::Body {
                     function: "select".into(),
                     index: 3,
                 },
                 &[1, 0],
-            ),
+            )),
         });
         assert_eq!(entry["code"], "unimplemented_capability");
         assert_eq!(entry["cause"], "untranslatable-entry");

@@ -3,7 +3,7 @@
 
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
-    UntranslatableConstruct,
+    UntranslatableConstruct, UntranslatableLocation,
 };
 use filament_exact::{DecimalType, Integer, NodeKey, PathSegment, RoundingMode, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -127,7 +127,7 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
             backend: ExecutionBackendChoice::Jit,
             cause: UnsupportedCause::Untranslatable {
                 construct,
-                location: source_location.clone(),
+                location: UntranslatableLocation::Expression(source_location.clone()),
             },
         };
         assert_eq!(entry.catalog_code().code(), "unimplemented_capability");
@@ -140,7 +140,10 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         if expected_kind != "operation" {
             assert_eq!(payload.construct_name.as_deref(), Some(expected_name));
         }
-        assert_eq!(payload.location, Some(&source_location));
+        assert_eq!(
+            payload.location,
+            Some(&UntranslatableLocation::Expression(source_location.clone()))
+        );
 
         let document = refusal_document(entry);
         let refusal = &document["disposition"]["refusal"];

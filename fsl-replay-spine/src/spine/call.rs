@@ -835,8 +835,19 @@ impl RunRefusal {
                     filament_eval::UnsupportedCause::Untranslatable { location, .. } => {
                         details["construct"] = json!(payload.construct);
                         details["construct_name"] = json!(untranslatable_construct_name(entry));
-                        details["location"] =
-                            fsl_replay_base::result::expression_location_json(location);
+                        details["location"] = match location {
+                            filament_eval::UntranslatableLocation::Expression(location) => {
+                                fsl_replay_base::result::expression_location_json(location)
+                            }
+                            filament_eval::UntranslatableLocation::FunctionParameter {
+                                function,
+                                slot,
+                            } => json!({
+                                "kind": "function-parameter",
+                                "function": format!("{function:?}"),
+                                "slot": slot,
+                            }),
+                        };
                     }
                     filament_eval::UnsupportedCause::EnvironmentRefused(
                         filament_eval::EnvironmentRefusal::ExecutableMemoryRefused,
