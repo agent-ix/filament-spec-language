@@ -299,8 +299,7 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let (bounds, storage) = V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
     let mut checked = 0;
     for case in vectors["reader_cases"].as_array().unwrap() {
         if case["expected"] != "admitted" {
@@ -407,6 +406,7 @@ fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
 /// inventory must preserve the ambiguous root claim for refusal instead of
 /// silently dropping it.
 #[test]
+#[trace("FR-940-AC-87")]
 fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
     const FOREIGN_FIXTURE: &str = "fixtures/positive-clause-operations.json";
     let (_fspec, directory, _) = super::fspec_v2_fixtures();
@@ -434,14 +434,35 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
             form: "test-state-clause-inventory",
         },
     );
-    let rows = crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut preparation)
+    let inventory = crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut preparation)
         .expect("the foreign fixture's claim-name inventory is structurally valid");
     assert!(
-        rows.iter().any(|(_, row)| {
+        inventory.rows.iter().any(|(_, row)| {
             row.qualified_name.len() == 1 && row.qualified_name[0].as_ref() == "P"
         }),
         "the bare P row must reach state_clause_declarations' ambiguity refusal"
     );
+    assert_eq!(inventory.ambiguous_state_clause_name, Some("P"));
+
+    let cancelled = filament_exact::Cancel::new();
+    cancelled.cancel(filament_exact::CancelCause::Requested);
+    let (cancelled_bounds, cancelled_storage) =
+        V2ReadLimits::fixture().execution_resources(&cancelled);
+    let mut cancelled_preparation = crate::input_preparation::InputPreparation::new(
+        &cancelled_bounds,
+        &cancelled_storage,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "test-state-clause-inventory-cancelled",
+        },
+    );
+    assert!(matches!(
+        crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut cancelled_preparation),
+        Err(crate::input_preparation::InputPreparationFailure::Stop(
+            filament_exact::Stop::Cancelled { .. }
+        ))
+    ));
+
     let result = crate::BarePackage::new(&admitted).state_clause_declarations(&bounds, &storage);
     assert!(
         matches!(

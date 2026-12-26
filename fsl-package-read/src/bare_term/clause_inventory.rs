@@ -14,6 +14,11 @@ use crate::reader_protocol_projection::native_index::room_at;
 
 pub(super) type ClauseRow<'a> = (usize, &'a ClaimNameRow);
 
+pub(crate) struct PreparedRows<'a> {
+    pub(crate) rows: Vec<ClauseRow<'a>>,
+    pub(crate) ambiguous_state_clause_name: Option<&'a str>,
+}
+
 const LOCUS: NativeJoinLocus = NativeJoinLocus {
     source: NativeJoinLocusSource::Package,
     form: "model-state-clause-claim-inventory",
@@ -32,7 +37,7 @@ struct RankedClaim<'a> {
 pub(crate) fn prepared_rows<'a>(
     admitted: &'a CheckedPackageV2,
     input: &mut InputPreparation<'_>,
-) -> PreparationResult<Vec<ClauseRow<'a>>> {
+) -> PreparationResult<PreparedRows<'a>> {
     input.at_locus(LOCUS, |input| ordered_rows(admitted, input))
 }
 
@@ -40,7 +45,7 @@ pub(crate) fn prepared_rows<'a>(
 fn ordered_rows<'a>(
     admitted: &'a CheckedPackageV2,
     input: &mut InputPreparation<'_>,
-) -> PreparationResult<Vec<ClauseRow<'a>>> {
+) -> PreparationResult<PreparedRows<'a>> {
     let all = admitted.claim_names().unwrap_or_default();
     let mut indexed = Vec::new();
     let mut regions = Vec::new();
@@ -86,6 +91,7 @@ fn ordered_rows<'a>(
         }
     })?;
     let mut selected = Vec::new();
+    let mut ambiguous_state_clause_name = None;
     let mut suffix_start = 0;
     while let Some(first) = indexed.get(suffix_start) {
         let mut suffix_end = suffix_start + 1;
@@ -95,6 +101,8 @@ fn ordered_rows<'a>(
             }
             suffix_end += 1;
         }
+        let mut bare_state_clause = None;
+        let mut has_qualified_competitor = false;
         let mut path_start = suffix_start;
         while path_start < suffix_end {
             let first = indexed[path_start].row;
@@ -122,10 +130,20 @@ fn ordered_rows<'a>(
             if admitted.node_kind_with_budget(&own.row.declaration, input, LOCUS)?
                 == Some(CheckedNodeKind::State(StateForm::StateClause))
             {
+                if own.row.qualified_name.len() == 1 {
+                    bare_state_clause = Some(own);
+                }
                 room_at(&mut selected, input, LOCUS)?;
                 selected.push((own.index, own.row));
             }
+            if own.row.qualified_name.len() != 1 {
+                has_qualified_competitor = true;
+            }
             path_start = path_end;
+        }
+        if let Some(bare) = bare_state_clause.filter(|_| has_qualified_competitor) {
+            input.poll()?;
+            ambiguous_state_clause_name = Some(bare.row.name.as_ref());
         }
         suffix_start = suffix_end;
     }
@@ -141,7 +159,10 @@ fn ordered_rows<'a>(
             }))
         },
     )?;
-    Ok(selected)
+    Ok(PreparedRows {
+        rows: selected,
+        ambiguous_state_clause_name,
+    })
 }
 
 fn claim_order(row: &ClaimNameRow) -> (bool, &filament_contract_model::CheckedOccurrence) {
