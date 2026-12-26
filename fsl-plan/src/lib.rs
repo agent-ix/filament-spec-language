@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Target-independent decisions for lowering checked FSL functions.
+
+pub mod analysis;
+mod blocks;
+mod body;
+mod builder;
+mod calls;
+mod coverage;
+mod lower;
+mod operation;
+
+pub use blocks::{
+    Block, BlockId, Edge, Function, FunctionId, Instr, Machine, OpId, Rep, SlotId, Terminator,
+};
+pub use body::{lower_body, BodyFailure, CallTarget};
+pub use calls::{CallGraph, CallKind};
+pub use coverage::coverage;
+pub use lower::{lower, Lowered, Root};
+pub use operation::{KernelOp, NativeArithmetic, Operation, Repr};
+
+/// A closed set of lowered functions with one operation table for all of them.
+pub struct Plan<'g> {
+    /// Functions in function identifier order.
+    pub functions: Vec<Function>,
+    /// Callee identities in function order. Clause bodies have no identity.
+    pub identities: Vec<Option<filament_exact::NodeKey>>,
+    /// Kernel operations in operation identifier order.
+    pub ops: Vec<Operation<KernelOp<'g>>>,
+}

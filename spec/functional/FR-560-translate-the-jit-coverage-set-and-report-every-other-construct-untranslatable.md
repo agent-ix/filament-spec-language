@@ -38,6 +38,12 @@ named operand types. A construct "lies in the coverage" when its form, the
 value type of every operand and result it has, and its operation are each
 listed.
 
+Preparation SHALL lower each reachable function or selected state clause
+once into typed blocks with explicit control flow, kernel operations,
+result representation and call kind. The Cranelift emitter SHALL consume
+that plan. Lowering SHALL use a work list and charge each checked node
+it lowers to the prepare step bound.
+
 ### The coverage floor
 
 The coverage SHALL list at least:
@@ -174,6 +180,7 @@ A checked package and the selected entries (FR-294).
 | FR-560-AC-6 | With a test executable-memory provider that denies every request (standing in for a `PROT_EXEC` refusal), `prepare` over three selected entries returns `Ok`, `unsupported` lists all three with `UnsupportedCause::EnvironmentRefused(ExecutableMemoryRefused)`, `PrepareFailure` is not returned, `call` on each returns `CallFailure::Unsupported` with that entry, and the exit code of the resulting outcome is 21; with the provider allowing the request, the same entries are translated. | Test (TC-1381) |
 | FR-560-AC-7 | A selected state clause using self and quantifiers returns the same complete ClauseEvaluation as the interpreter through evaluate_clause. FR-265's derivation yields the same settlement basis and witness over its AllBelow, SomeAtLeast, GuardedAll and authored-comparison fixtures, including occurrence keys, stop index, deciding value, comparison operands, trail and receiver path; evaluate is the Evaluation projection of that one evaluation. A deliberately changed detail record fails the clause parity comparison. | Test |
 | FR-560-AC-8 | An entry whose parameter is a union over floor types, with and without case, is translated; coverage lists that union and the form name. A union containing an unlisted member type retains ValueType with the first offending construct's Location. Name reads in add(a: Integer, b: Integer): Integer remain translated. | Test |
+| FR-560-AC-9 | Preparation visits checked expression nodes without growing the caller stack with expression depth. On a 512 KiB caller stack an admitted function at expression depths 10,000 and 100,000 translates and matches the interpreter, or preparation returns a typed caller limit. Expression depth itself is not an unsupported construct. | Test |
 
 ## Dependencies
 

@@ -494,7 +494,8 @@ checker and tool. The replay crates are classed file by file. `fsl-semantics`,
 | `fsl-engine-zone` | A2 | producer | Zone search and schedulability engines. |
 | `fsl-analyze` | A | producer | The `analyze` operation; re-exports the engine crates above. |
 | `fsl-hybrid-reference` | H | producer | The first-party reference hybrid provider. |
-| `fsl-jit` | X | producer | Partial Boolean and integer Cranelift backend for the execution seam. |
+| `fsl-plan` | X | producer | Typed blocks, operations and call groups lowered from checked function and clause bodies. |
+| `fsl-jit` | X | producer | Cranelift backend that emits from the lowering plan and runs the exact kernel through the execution seam. |
 | `fsl-inspect` | P | producer | Typed, bounded package and result views as JSON, text or DOT. |
 | `fsl-export` | command | producer | TLA+ and Lean export. |
 | `fsl-command` | command | producer | Request-file intake and command orchestration behind the `fsl` verbs. |

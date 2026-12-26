@@ -1,0 +1,846 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Lower a checked expression without using the host stack.
+
+use std::collections::HashMap;
+
+use filament_checked::node::{Arithmetic, Connective, NodeKind, Slot};
+use filament_checked::CheckedNode;
+use filament_eval::UntranslatableConstruct;
+use filament_exact::{
+    NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, Value, ValueType,
+};
+use fsl_eval::execution::coverage::OutsideCoverage;
+use fsl_eval::execution::{PrepareFailure, PrepareSteps};
+use ix_trace_rs::implements;
+
+use crate::analysis::analysis;
+use crate::builder::{fault, Builder};
+use crate::{
+    BlockId, CallKind, Edge, Function, FunctionId, Instr, KernelOp, Machine, NativeArithmetic,
+    OpId, Operation, Rep, Repr, SlotId, Terminator,
+};
+
+mod collection;
+use collection::CollectionWork;
+
+/// A refusal to lower one body, or a stop of the shared prepare operation.
+pub enum BodyFailure {
+    /// The body uses a construct outside the plan's coverage.
+    Outside(OutsideCoverage),
+    /// A caller limit, cancellation or invariant failure stopped preparation.
+    Prepare(PrepareFailure),
+}
+
+impl From<PrepareFailure> for BodyFailure {
+    fn from(failure: PrepareFailure) -> Self {
+        Self::Prepare(failure)
+    }
+}
+
+/// The call target selected for this body's checked call site.
+#[derive(Clone, Copy)]
+pub struct CallTarget {
+    /// The plan function which will own the callee body.
+    pub function: FunctionId,
+    /// Representation returned by that function.
+    pub result: Rep,
+    /// Whether this call uses native frames or a saved activation.
+    pub kind: CallKind,
+}
+
+/// Lower a checked body with parameters already assigned their representations.
+///
+/// # Errors
+/// Returns the checked location of an outside construct or the shared
+/// preparation failure. Stops discard operations generated for this body.
+#[implements("FR-560-AC-9")]
+pub fn lower_body<'g>(
+    body: CheckedNode<'g>,
+    params: &[Option<Rep>],
+    result: Rep,
+    call_target: &dyn Fn(usize) -> Option<CallTarget>,
+    ops: &mut Vec<Operation<KernelOp<'g>>>,
+    meter: &mut PrepareSteps<'_>,
+) -> Result<Function, BodyFailure> {
+    let mut builder = Builder::new();
+    let params = params
+        .iter()
+        .map(|rep| rep.map(|rep| builder.allocate(rep)))
+        .collect::<Vec<_>>();
+    let locals = params
+        .iter()
+        .enumerate()
+        .filter_map(|(index, slot)| slot.map(|slot| (index, slot)))
+        .collect();
+    let checkpoint = ops.len();
+    let lowered = Lower {
+        builder,
+        locals,
+        ops,
+        meter,
+        call_target,
+        work: Vec::new(),
+        values: Vec::new(),
+    }
+    .run(body, params, result);
+    if lowered.is_err() {
+        ops.truncate(checkpoint);
+    }
+    lowered
+}
+
+enum Work<'g> {
+    Visit(CheckedNode<'g>),
+    Bind {
+        local: Slot,
+        body: CheckedNode<'g>,
+    },
+    Restore {
+        local: Slot,
+        old: Option<SlotId>,
+    },
+    Select {
+        owner: CheckedNode<'g>,
+        yes: CheckedNode<'g>,
+        no: CheckedNode<'g>,
+    },
+    SelectOtherwise {
+        owner: CheckedNode<'g>,
+        body: CheckedNode<'g>,
+        block: BlockId,
+    },
+    SelectJoin {
+        owner: CheckedNode<'g>,
+        first_block: BlockId,
+        first_value: SlotId,
+    },
+    ShortCircuit {
+        owner: CheckedNode<'g>,
+        connective: Connective,
+        right: CheckedNode<'g>,
+    },
+    ShortCircuitJoin {
+        owner: CheckedNode<'g>,
+        connective: Connective,
+        left: SlotId,
+        merge: BlockId,
+        output: SlotId,
+    },
+    Apply {
+        owner: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        operands: [Option<CheckedNode<'g>>; 2],
+        result: Rep,
+    },
+    Call {
+        owner: CheckedNode<'g>,
+        target: CallTarget,
+        arity: usize,
+    },
+    Compute {
+        node: CheckedNode<'g>,
+        operands: [Option<CheckedNode<'g>>; 2],
+    },
+    Collection(CollectionWork<'g>),
+}
+
+struct Lower<'g, 'm, 'limits> {
+    builder: Builder,
+    locals: HashMap<Slot, SlotId>,
+    ops: &'m mut Vec<Operation<KernelOp<'g>>>,
+    meter: &'m mut PrepareSteps<'limits>,
+    call_target: &'m dyn Fn(usize) -> Option<CallTarget>,
+    work: Vec<Work<'g>>,
+    values: Vec<SlotId>,
+}
+
+impl<'g> Lower<'g, '_, '_> {
+    fn run(
+        mut self,
+        body: CheckedNode<'g>,
+        params: Vec<Option<SlotId>>,
+        result: Rep,
+    ) -> Result<Function, BodyFailure> {
+        self.work.push(Work::Visit(body));
+        while let Some(work) = self.work.pop() {
+            self.step(work)?;
+        }
+        let value = self.pop()?;
+        if !self.values.is_empty() {
+            return Err(fault("plan-body-has-one-result").into());
+        }
+        let value = self.convert(body, value, result)?;
+        self.builder.end(Terminator::Return(value))?;
+        Ok(self
+            .builder
+            .finish(params, result, body.location().clone())?)
+    }
+
+    fn pop(&mut self) -> Result<SlotId, BodyFailure> {
+        self.values
+            .pop()
+            .ok_or_else(|| fault("plan-value-stack").into())
+    }
+
+    fn step(&mut self, work: Work<'g>) -> Result<(), BodyFailure> {
+        match work {
+            Work::Visit(node) => self.visit(node)?,
+            Work::Bind { local, body } => {
+                let value = self.pop()?;
+                let old = self.locals.insert(local, value);
+                self.work.push(Work::Restore { local, old });
+                self.work.push(Work::Visit(body));
+            }
+            Work::Restore { local, old } => {
+                if let Some(old) = old {
+                    self.locals.insert(local, old);
+                } else {
+                    self.locals.remove(&local);
+                }
+            }
+            Work::Select { owner, yes, no } => {
+                let on = self.pop()?;
+                self.require_boolean(owner, on)?;
+                let then = self.builder.block();
+                let otherwise = self.builder.block();
+                self.branch(on, then, otherwise)?;
+                self.builder.switch(then);
+                self.work.push(Work::SelectOtherwise {
+                    owner,
+                    body: no,
+                    block: otherwise,
+                });
+                self.work.push(Work::Visit(yes));
+            }
+            Work::SelectOtherwise { owner, body, block } => {
+                let first_value = self.pop()?;
+                self.work.push(Work::SelectJoin {
+                    owner,
+                    first_block: self.builder.current(),
+                    first_value,
+                });
+                self.builder.switch(block);
+                self.work.push(Work::Visit(body));
+            }
+            Work::SelectJoin {
+                owner,
+                first_block,
+                first_value,
+            } => {
+                let second_value = self.pop()?;
+                self.merge(
+                    owner,
+                    (first_block, first_value),
+                    (self.builder.current(), second_value),
+                )?;
+            }
+            Work::ShortCircuit {
+                owner,
+                connective,
+                right,
+            } => self.short_circuit(owner, connective, right)?,
+            Work::ShortCircuitJoin {
+                owner,
+                connective,
+                left,
+                merge,
+                output,
+            } => {
+                let right = self.pop()?;
+                self.require_boolean(owner, right)?;
+                let value = self.kernel(
+                    owner,
+                    KernelOp::Connective(connective),
+                    [Some(left), Some(right)],
+                    Rep::Boolean,
+                );
+                self.jump(merge, vec![value])?;
+                self.builder.switch(merge);
+                self.values.push(output);
+            }
+            Work::Apply {
+                owner,
+                kind,
+                operands,
+                result,
+            } => {
+                let b = operands[1].map(|_| self.pop()).transpose()?;
+                let a = operands[0].map(|_| self.pop()).transpose()?;
+                let args = [a, b];
+                let value =
+                    if let (KernelOp::Arithmetic(operator), [Some(a), Some(b)]) = (&kind, args) {
+                        if let Some((machine, plan, rep)) =
+                            native_arithmetic(*operator, self.builder.rep(a), self.builder.rep(b))
+                        {
+                            let check = self.operation(
+                                owner,
+                                KernelOp::CheckNative(NativeArithmetic { plan, unary: false }),
+                                args,
+                                operands,
+                            );
+                            let dst = self.builder.allocate(rep);
+                            self.builder.push(Instr::Native {
+                                dst,
+                                check,
+                                machine,
+                                args,
+                            });
+                            dst
+                        } else {
+                            self.located_kernel(owner, kind, args, operands, result)
+                        }
+                    } else {
+                        self.located_kernel(owner, kind, args, operands, result)
+                    };
+                self.values.push(value);
+            }
+            Work::Call {
+                owner,
+                target,
+                arity,
+            } => {
+                let first = self
+                    .values
+                    .len()
+                    .checked_sub(arity)
+                    .ok_or_else(|| fault("plan-call-has-arguments"))?;
+                let args = self.values.split_off(first);
+                let resume = self.builder.block();
+                let result = self.builder.param(resume, target.result);
+                self.builder.end(Terminator::Call {
+                    callee: target.function,
+                    args,
+                    resume,
+                    kind: target.kind,
+                    location: owner.location().clone(),
+                })?;
+                self.builder.switch(resume);
+                self.values.push(result);
+            }
+            Work::Compute { node, operands } => {
+                let b = operands[1].map(|_| self.pop()).transpose()?;
+                let a = operands[0].map(|_| self.pop()).transpose()?;
+                let value = self.compute(node, [a, b], operands)?;
+                self.values.push(value);
+            }
+            Work::Collection(work) => self.collection(work)?,
+        }
+        Ok(())
+    }
+
+    fn visit(&mut self, node: CheckedNode<'g>) -> Result<(), BodyFailure> {
+        self.meter.visit_node()?;
+        match node.kind() {
+            NodeKind::Literal(literal) => {
+                let value = match &literal.0 {
+                    Value::Boolean(flag) => self.constant(i64::from(*flag), Rep::Boolean),
+                    Value::Integer(integer) if matches!(node.value_type(), ValueType::Int(_)) => {
+                        if let Some(word) = analysis().to_i64(integer) {
+                            self.constant(
+                                word,
+                                Rep::Int {
+                                    low: word,
+                                    high: word,
+                                },
+                            )
+                        } else {
+                            self.kernel(node, KernelOp::Literal(&literal.0), [None; 2], Rep::Handle)
+                        }
+                    }
+                    value => self.kernel(node, KernelOp::Literal(value), [None; 2], Rep::Handle),
+                };
+                self.values.push(value);
+            }
+            NodeKind::Local(local) => {
+                self.values.push(
+                    *self
+                        .locals
+                        .get(local)
+                        .ok_or_else(|| outside(node, "name"))?,
+                );
+            }
+            NodeKind::Let {
+                slot, value, body, ..
+            } => {
+                self.work.push(Work::Bind {
+                    local: *slot,
+                    body: node.at(*body),
+                });
+                self.work.push(Work::Visit(node.at(*value)));
+            }
+            NodeKind::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                self.work.push(Work::Select {
+                    owner: node,
+                    yes: node.at(*then),
+                    no: node.at(*otherwise),
+                });
+                self.work.push(Work::Visit(node.at(*condition)));
+            }
+            NodeKind::Connective(connective, _, left, right) => {
+                self.work.push(Work::ShortCircuit {
+                    owner: node,
+                    connective: *connective,
+                    right: node.at(*right),
+                });
+                self.work.push(Work::Visit(node.at(*left)));
+            }
+            NodeKind::Call {
+                function,
+                arguments,
+            } => {
+                let target = (self.call_target)(*function).ok_or_else(|| outside(node, "call"))?;
+                self.work.push(Work::Call {
+                    owner: node,
+                    target,
+                    arity: arguments.len(),
+                });
+                for &argument in arguments.iter().rev() {
+                    self.work.push(Work::Visit(node.at(argument)));
+                }
+            }
+            NodeKind::Record { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::PopulationObjects { .. } => self.collection_node(node)?,
+            NodeKind::Not(operand) => self.apply(
+                node,
+                KernelOp::Not,
+                [Some(node.at(*operand)), None],
+                Rep::Boolean,
+            ),
+            NodeKind::Arithmetic(
+                operator @ (Arithmetic::Add | Arithmetic::Subtract | Arithmetic::Multiply),
+                left,
+                right,
+            ) => {
+                self.apply(
+                    node,
+                    KernelOp::Arithmetic(*operator),
+                    [Some(node.at(*left)), Some(node.at(*right))],
+                    Rep::Handle,
+                );
+            }
+            NodeKind::Coerce(a, _)
+            | NodeKind::Negate(a)
+            | NodeKind::RationalNegate(a, _)
+            | NodeKind::DecimalNegate(a, _)
+            | NodeKind::ConvertDecimal(a, _)
+            | NodeKind::ConvertText(_, a)
+            | NodeKind::ConvertScalar(_, a)
+            | NodeKind::ConvertCollection { operand: a, .. }
+            | NodeKind::Flatten(a)
+            | NodeKind::Size(a)
+            | NodeKind::DropFirst(a)
+            | NodeKind::Field { operand: a, .. }
+            | NodeKind::TupleProject { operand: a, .. } => {
+                self.computation(node, [Some(node.at(*a)), None]);
+            }
+            NodeKind::Rational { left, right, .. }
+            | NodeKind::Decimal { left, right, .. }
+            | NodeKind::Divide { left, right, .. }
+            | NodeKind::IntegerDivision { left, right, .. }
+            | NodeKind::Order(_, _, left, right)
+            | NodeKind::Equality(_, _, left, right)
+            | NodeKind::Contains(left, right)
+            | NodeKind::RemoveOne(left, right)
+            | NodeKind::Index {
+                collection: left,
+                index: right,
+                ..
+            } => {
+                self.computation(node, [Some(node.at(*left)), Some(node.at(*right))]);
+            }
+            NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
+                return Err(outside(node, "call"))
+            }
+            NodeKind::NamedPopulation { .. } => return Err(outside(node, "population")),
+            NodeKind::Case { .. } => return Err(outside(node, "case")),
+            NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(..)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Attribute { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::Present(..)
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::Value(..)
+            | NodeKind::OptionSome(..)
+            | NodeKind::Map { .. }
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::BytesLength(..)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::Lookup { .. }
+            | NodeKind::Pre(..)
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::StepRead { .. }
+            | NodeKind::StepIdentityProject { .. }
+            | NodeKind::UnionValue { .. }
+            | NodeKind::History { .. }
+            | NodeKind::Seq { .. } => return Err(outside(node, "operator")),
+            #[cfg(seam_probe)]
+            NodeKind::__SeamProbe => return Err(outside(node, "seam-probe")),
+        }
+        Ok(())
+    }
+
+    fn computation(&mut self, node: CheckedNode<'g>, operands: [Option<CheckedNode<'g>>; 2]) {
+        self.work.push(Work::Compute { node, operands });
+        for operand in operands.into_iter().rev().flatten() {
+            self.work.push(Work::Visit(operand));
+        }
+    }
+
+    fn compute(
+        &mut self,
+        node: CheckedNode<'g>,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+    ) -> Result<SlotId, BodyFailure> {
+        let [a, b] = args.map(|argument| argument.map(|slot| self.builder.rep(slot)));
+        let integer = |rep| matches!(rep, Some(Rep::Int { .. }));
+        let boolean = |rep| rep == Some(Rep::Boolean);
+        let checked = Rep::for_type(node.value_type()).ok_or_else(|| outside(node, "operator"))?;
+        let carried = if checked == Rep::Boolean {
+            checked
+        } else {
+            Rep::Handle
+        };
+        let operation = match node.kind() {
+            NodeKind::Coerce(_, domain) => KernelOp::Coerce(domain),
+            NodeKind::Negate(_) => KernelOp::Negate,
+            NodeKind::Rational {
+                operator, domain, ..
+            } => KernelOp::Rational {
+                operator: *operator,
+                domain,
+            },
+            NodeKind::RationalNegate(_, domain) => KernelOp::RationalNegate(domain),
+            NodeKind::Decimal {
+                operator, target, ..
+            } => KernelOp::Decimal {
+                operator: *operator,
+                target,
+            },
+            NodeKind::DecimalNegate(_, target) => KernelOp::DecimalNegate(target),
+            NodeKind::Divide { domain, .. } => KernelOp::ExactDivide(domain),
+            NodeKind::IntegerDivision {
+                operator,
+                selection,
+                ..
+            } => KernelOp::Divide {
+                operator: *operator,
+                selection: *selection,
+            },
+            NodeKind::Order(operator, kind, _, _) => KernelOp::Order {
+                operator: *operator,
+                kind: *kind,
+            },
+            NodeKind::Equality(_, checked, _, _) => KernelOp::Equality {
+                checked,
+                left_boolean: boolean(a),
+                left_integer: integer(a),
+                right_boolean: boolean(b),
+                right_integer: integer(b),
+            },
+            NodeKind::ConvertDecimal(_, target) => KernelOp::ConvertDecimal { target },
+            NodeKind::ConvertText(target, _) => KernelOp::ConvertText { target },
+            NodeKind::ConvertScalar(operand, input) => KernelOp::ConvertScalar {
+                operand,
+                source_type: node.at(*input).value_type(),
+                target_type: node.value_type(),
+                source_boolean: boolean(a),
+                source_integer: integer(a),
+                integer_result: matches!(checked, Rep::Int { .. }),
+            },
+            NodeKind::ConvertCollection { target, .. } => KernelOp::ConvertCollection { target },
+            NodeKind::Size(_) => KernelOp::Size,
+            NodeKind::Flatten(_) => KernelOp::Flatten {
+                result_type: node.value_type(),
+            },
+            NodeKind::DropFirst(_) => KernelOp::DropFirst,
+            NodeKind::Field {
+                field, optional, ..
+            } => KernelOp::Field {
+                field: field.clone(),
+                optional: *optional,
+                value_type: node.value_type(),
+            },
+            NodeKind::TupleProject {
+                declaration,
+                position,
+                ..
+            } => KernelOp::TupleProject {
+                declaration: declaration.clone(),
+                position: *position,
+            },
+            NodeKind::Index {
+                kind:
+                    filament_checked::node::IndexedKind::Sequence
+                    | filament_checked::node::IndexedKind::OrderedSet,
+                ..
+            } => KernelOp::Index,
+            NodeKind::Contains(..) => KernelOp::Contains {
+                item_boolean: boolean(b),
+                item_integer: integer(b),
+            },
+            NodeKind::RemoveOne(..) => KernelOp::RemoveOne {
+                item_boolean: boolean(b),
+                item_integer: integer(b),
+            },
+            _ => return Err(outside(node, "operator")),
+        };
+        Ok(self.located_kernel(node, operation, args, readings, carried))
+    }
+
+    fn apply(
+        &mut self,
+        owner: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        operands: [Option<CheckedNode<'g>>; 2],
+        result: Rep,
+    ) {
+        self.work.push(Work::Apply {
+            owner,
+            kind,
+            operands,
+            result,
+        });
+        for operand in operands.into_iter().rev().flatten() {
+            self.work.push(Work::Visit(operand));
+        }
+    }
+
+    fn short_circuit(
+        &mut self,
+        owner: CheckedNode<'g>,
+        connective: Connective,
+        right: CheckedNode<'g>,
+    ) -> Result<(), BodyFailure> {
+        let left = self.pop()?;
+        self.require_boolean(owner, left)?;
+        let skip = self.builder.block();
+        let take = self.builder.block();
+        let merge = self.builder.block();
+        let output = self.builder.param(merge, Rep::Boolean);
+        let (then, otherwise) = if connective == Connective::Or {
+            (skip, take)
+        } else {
+            (take, skip)
+        };
+        self.branch(left, then, otherwise)?;
+        self.builder.switch(skip);
+        let known = self.constant(i64::from(connective != Connective::And), Rep::Boolean);
+        self.jump(merge, vec![known])?;
+        self.builder.switch(take);
+        self.work.push(Work::ShortCircuitJoin {
+            owner,
+            connective,
+            left,
+            merge,
+            output,
+        });
+        self.work.push(Work::Visit(right));
+        Ok(())
+    }
+
+    fn merge(
+        &mut self,
+        owner: CheckedNode<'g>,
+        first: (BlockId, SlotId),
+        second: (BlockId, SlotId),
+    ) -> Result<(), BodyFailure> {
+        let rep = match (self.builder.rep(first.1), self.builder.rep(second.1)) {
+            (Rep::Boolean, Rep::Boolean) => Rep::Boolean,
+            (Rep::Boolean, _) | (_, Rep::Boolean) => return Err(outside(owner, "if")),
+            (Rep::Int { low: a, high: b }, Rep::Int { low: c, high: d }) => Rep::Int {
+                low: a.min(c),
+                high: b.max(d),
+            },
+            _ => Rep::Handle,
+        };
+        let merge = self.builder.block();
+        let output = self.builder.param(merge, rep);
+        for (block, value) in [first, second] {
+            self.builder.switch(block);
+            let value = self.convert(owner, value, rep)?;
+            self.jump(merge, vec![value])?;
+        }
+        self.builder.switch(merge);
+        self.values.push(output);
+        Ok(())
+    }
+
+    fn convert(
+        &mut self,
+        node: CheckedNode<'g>,
+        value: SlotId,
+        target: Rep,
+    ) -> Result<SlotId, BodyFailure> {
+        let operation = match (self.builder.rep(value), target) {
+            (Rep::Boolean, Rep::Boolean)
+            | (Rep::Int { .. }, Rep::Int { .. })
+            | (Rep::Handle, Rep::Handle) => return Ok(value),
+            (Rep::Int { .. }, Rep::Handle) => KernelOp::MaterializeInteger,
+            (Rep::Handle, Rep::Int { .. }) => KernelOp::UnboxInteger,
+            _ => return Err(outside(node, "operator")),
+        };
+        Ok(self.kernel(node, operation, [Some(value), None], target))
+    }
+
+    fn require_boolean(&self, node: CheckedNode<'g>, value: SlotId) -> Result<(), BodyFailure> {
+        if self.builder.rep(value) == Rep::Boolean {
+            Ok(())
+        } else {
+            Err(outside(node, "operator"))
+        }
+    }
+
+    fn constant(&mut self, word: i64, rep: Rep) -> SlotId {
+        let dst = self.builder.allocate(rep);
+        self.builder.push(Instr::Const { dst, word });
+        dst
+    }
+
+    fn kernel(
+        &mut self,
+        node: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        args: [Option<SlotId>; 2],
+        rep: Rep,
+    ) -> SlotId {
+        self.located_kernel(node, kind, args, [None; 2], rep)
+    }
+
+    fn located_kernel(
+        &mut self,
+        node: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+        rep: Rep,
+    ) -> SlotId {
+        let op = self.operation(node, kind, args, readings);
+        let dst = self.builder.allocate(rep);
+        self.builder.push(Instr::Kernel { dst, op, args });
+        dst
+    }
+
+    fn operation(
+        &mut self,
+        node: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+    ) -> OpId {
+        let op = OpId(self.ops.len());
+        let operands = args.map(|slot| match slot.map(|slot| self.builder.rep(slot)) {
+            Some(Rep::Boolean | Rep::Int { .. }) => Repr::Register,
+            Some(Rep::Handle) | None => Repr::Handle,
+        });
+        let sites = std::array::from_fn(|i| {
+            let reading = readings[i]?;
+            (matches!(self.builder.rep(args[i]?), Rep::Int { .. })
+                && matches!(reading.kind(), NodeKind::Local(_) | NodeKind::Literal(_)))
+            .then(|| reading.location().clone())
+        });
+        self.ops.push(Operation {
+            kind,
+            operands,
+            location: node.location().clone(),
+            sites,
+        });
+        op
+    }
+
+    fn jump(&mut self, to: BlockId, args: Vec<SlotId>) -> Result<(), PrepareFailure> {
+        self.builder.end(Terminator::Jump(Edge { to, args }))
+    }
+
+    fn branch(
+        &mut self,
+        on: SlotId,
+        then: BlockId,
+        otherwise: BlockId,
+    ) -> Result<(), PrepareFailure> {
+        self.builder.end(Terminator::Branch {
+            on,
+            then: Edge {
+                to: then,
+                args: Vec::new(),
+            },
+            otherwise: Edge {
+                to: otherwise,
+                args: Vec::new(),
+            },
+        })
+    }
+}
+
+fn native_arithmetic(
+    operator: Arithmetic,
+    left: Rep,
+    right: Rep,
+) -> Option<(Machine, NativeIntegerPlan, Rep)> {
+    let (Rep::Int { low: al, high: ah }, Rep::Int { low: bl, high: bh }) = (left, right) else {
+        return None;
+    };
+    let [al, ah, bl, bh] = [al, ah, bl, bh].map(i128::from);
+    let left = NativeIntegerInterval::new(al, ah).ok()?;
+    let right = NativeIntegerInterval::new(bl, bh).ok()?;
+    let (machine, op, low, high) = match operator {
+        Arithmetic::Add => (
+            Machine::Add,
+            NativeIntegerOperation::Add { left, right },
+            al + bl,
+            ah + bh,
+        ),
+        Arithmetic::Subtract => (
+            Machine::Subtract,
+            NativeIntegerOperation::Subtract { left, right },
+            al - bh,
+            ah - bl,
+        ),
+        Arithmetic::Multiply => {
+            let products = [al * bl, al * bh, ah * bl, ah * bh];
+            (
+                Machine::Multiply,
+                NativeIntegerOperation::Multiply { left, right },
+                products.into_iter().min()?,
+                products.into_iter().max()?,
+            )
+        }
+    };
+    let rep = Rep::Int {
+        low: i64::try_from(low).ok()?,
+        high: i64::try_from(high).ok()?,
+    };
+    let plan = NativeIntegerPlan::new(op, None).ok()?;
+    Some((machine, plan, rep))
+}
+
+fn outside(node: CheckedNode<'_>, form: &str) -> BodyFailure {
+    BodyFailure::Outside(OutsideCoverage {
+        construct: UntranslatableConstruct::ExpressionForm(form.to_owned()),
+        location: node.location().clone(),
+    })
+}

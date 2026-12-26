@@ -6,7 +6,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
-use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
+use filament_eval::{FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
     Cancel, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence, UniverseId, Value,
 };
@@ -182,7 +182,17 @@ fn jit_complete_single_member_population_count() {
     compare_clause("count(pump in M::pumps where true) = 1");
 }
 
+#[trace("FR-563-AC-23", "FR-046-AC-6")]
+#[test]
+fn jit_named_all_instances_retains_population_completeness_refusal() {
+    compare_population_clause("size(allInstances<M::Pump>(M::pumps)) = 1", false);
+}
+
 fn compare_clause(body: &str) {
+    compare_population_clause(body, true);
+}
+
+fn compare_population_clause(body: &str, complete: bool) {
     let (package, source) = orders_package_with_clause_source(body);
     let package = Arc::new(package);
     let clause = package
@@ -265,7 +275,7 @@ fn compare_clause(body: &str) {
     .unwrap_or_else(|stop| panic!("bounded observation fixture: {stop:?}"));
     let population = fsl_semantics::model::key::PopulationKey::from_declaration(&key("pumps"));
     let current = observations.current.as_mut().unwrap();
-    current.populations.insert(population.clone(), true);
+    current.populations.insert(population.clone(), complete);
     current.environment = ObjectEnvironment::default()
         .with_population_sizes([(population.clone(), 1)].into())
         .with_population_completeness(current.populations.clone())
@@ -286,13 +296,23 @@ fn compare_clause(body: &str) {
         )
     })
     .expect("the JIT evaluates the clause");
-    assert!(matches!(
-        (&actual.outcome, &expected.evaluation.outcome),
+    match (&actual.outcome, &expected.evaluation.outcome) {
+        (
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(actual)),
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(expected)),
+        ) if !complete => {
+            assert_eq!(actual.catalog_code(), expected.catalog_code());
+            assert_eq!(actual.catalog_code().cause(), "incomplete-scope");
+            assert_eq!(actual.catalog_fields(), expected.catalog_fields());
+        }
+        (actual, expected) => assert!(matches!(
+        (actual, expected),
         (
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))),
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(expected)))
         ) if *actual && actual == expected
-    ));
+    )),
+    }
     assert_eq!(actual.location, expected.evaluation.location);
     assert_eq!(actual.losses, expected.evaluation.losses);
 

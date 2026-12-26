@@ -17,16 +17,15 @@
 //! Generated code reaches the kernel only through the shims of `exec`.
 //! The crate denies unsafe code outside the isolated executable-memory module.
 
-mod analysis;
-mod coverage;
 #[allow(unsafe_code)]
 mod exec;
+mod emit_plan;
 mod invariant;
 mod kernel;
 mod prepared;
-mod translate;
+mod shim;
 
-pub use coverage::coverage;
+pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
 
 #[cfg(feature = "test-support")]

@@ -14,6 +14,7 @@
 pub mod collections;
 pub mod composite;
 mod expression;
+pub use expression::{convert_exact_scalar, ScalarConversionStop};
 pub mod stop;
 
 use filament_exact::{

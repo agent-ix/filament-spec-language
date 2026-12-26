@@ -14,18 +14,21 @@ use filament_exact::{
     ArithmeticOperator, BooleanConnective, Bounds, Decimal, DecimalOperation, DecimalResult,
     FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger, NativeIntegerOperands,
     Needed, NodeKey, OrderedOperands, Outcome, PhysicalStop, Rational, RationalArithmetic, Refusal,
-    SemanticStop, Stop, StorageBox, Undefined, Value, ValueType,
+    SemanticStop, Stop, StorageBox, StorageLease, Undefined, Value, ValueType,
 };
-use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
+use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
+use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 
-use crate::analysis::analysis;
+use fsl_plan::analysis::analysis;
 use crate::invariant::JitInvariant;
-use crate::translate::{divide, NativeArithmetic, Op, OpKind, Repr};
+use crate::shim::{divide, FrameOp, Op, ShimOp};
+use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
@@ -60,6 +63,10 @@ fn spelled(integer: &Integer) -> String {
 pub(crate) enum Halt {
     /// The kernel's own stop, passed up unchanged with the node's location.
     Stop(Stop),
+    /// A typed kernel stop at a child of this operation.
+    LocatedStop(Stop, ExpressionLocation),
+    /// A refusal from an evaluation family.
+    FamilyRefused(Box<dyn CatalogCoded>),
     /// A collection operation could not evaluate an unavailable source value.
     FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.
@@ -301,11 +308,7 @@ pub(crate) struct KernelState<'a, 'e> {
     call_slots: Vec<Vec<i64>>,
     /// The calls entered and not yet left: the frame and its occurrences.
     call_frames: Vec<(usize, u64)>,
-    #[expect(
-        clippy::vec_box,
-        reason = "continuation addresses escape to generated code and remain stable as the vector grows"
-    )]
-    continuations: Vec<Box<ContinuationRecord>>,
+    continuations: Vec<ContinuationRecord>,
     live_occurrences: u64,
     live_occurrence_limit: u64,
     /// The most value occurrences live at once.
@@ -318,6 +321,15 @@ pub(crate) struct KernelState<'a, 'e> {
 struct ContinuationRecord {
     base_call_depth: usize,
     slots: Vec<i64>,
+    _lease: StorageLease,
+}
+
+fn continuation_capacity() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity { requested: Needed::Unrepresentable })
+}
+
+fn continuation_allocation(requested_bytes: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation { requested_bytes })
 }
 
 impl<'a, 'e> KernelState<'a, 'e> {
@@ -401,8 +413,8 @@ impl<'a, 'e> KernelState<'a, 'e> {
     /// stop.
     pub(crate) fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
-            Halt::Stop(stop) => stop,
-            Halt::FamilyIncomplete(_) | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+            Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
+            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
                 requested: Needed::Unrepresentable,
             }),
         })
@@ -541,10 +553,9 @@ impl KernelState<'_, '_> {
     )]
     pub(crate) fn run(&mut self, op: &Op<'_>, a: i64, b: i64) -> Result<i64, Halt> {
         match &op.kind {
-            OpKind::FrameEnter => return self.enter_frame(a),
-            OpKind::FrameLeave => return self.leave_frame(a),
-            OpKind::ContinuationReturn => return self.return_to_continuation(a).map(|_| 0),
-            OpKind::ContinuationRelease => return self.release_continuation(a),
+            ShimOp::Frame(FrameOp::FrameEnter) => return self.enter_frame(a),
+            ShimOp::Frame(FrameOp::FrameLeave) => return self.leave_frame(a),
+            ShimOp::Frame(FrameOp::ContinuationRelease) => return self.release_continuation(a),
             _ => {}
         }
         let Self {
@@ -567,7 +578,7 @@ impl KernelState<'_, '_> {
         let bounds: &Bounds = exec.bounds();
         let (types, graph, environment) = (*types, *graph, *environment);
         match &op.kind {
-            OpKind::CheckNative(NativeArithmetic { plan, unary }) => {
+            ShimOp::Kernel(OpKind::CheckNative(NativeArithmetic { plan, unary })) => {
                 let operands = if *unary {
                     NativeIntegerOperands::Unary {
                         operand: NativeInteger::new(i128::from(a)),
@@ -588,31 +599,31 @@ impl KernelState<'_, '_> {
                 ))?;
                 Ok(0)
             }
-            OpKind::Literal(value) => store(values, exec, value),
-            OpKind::MaterializeInteger => {
+            ShimOp::Kernel(OpKind::Literal(value)) => store(values, exec, value),
+            ShimOp::Kernel(OpKind::MaterializeInteger) => {
                 let operand = integer_operand(op, values, a, 0)?;
                 store(values, exec, operand.get())
             }
-            OpKind::UnboxInteger => match &*held(values, a)? {
+            ShimOp::Kernel(OpKind::UnboxInteger) => match &*held(values, a)? {
                 Value::Integer(integer) => analysis()
                     .to_i64(integer)
                     .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
                 _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
             },
-            OpKind::FrameStart { callee } => {
+            ShimOp::Frame(FrameOp::FrameStart { callee }) => {
                 let index = call_argument_occurrences.len();
                 call_callees.push(callee.clone());
                 call_argument_occurrences.push(Vec::new());
                 call_slots.push(Vec::new());
                 Ok(i64::try_from(index).unwrap_or(i64::MAX))
             }
-            OpKind::FrameArgument {
+            ShimOp::Frame(FrameOp::FrameArgument {
                 boolean,
                 integer: is_integer,
                 target_boolean,
                 target_integer,
                 count_occurrence,
-            } => {
+            }) => {
                 let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
                 let argument = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?;
                 let slot = if *target_boolean {
@@ -651,7 +662,7 @@ impl KernelState<'_, '_> {
                     .push(slot);
                 Ok(0)
             }
-            OpKind::FrameAddress => {
+            ShimOp::Frame(FrameOp::FrameAddress) => {
                 let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
                 let slots = call_slots
                     .get_mut(index)
@@ -659,52 +670,47 @@ impl KernelState<'_, '_> {
                 Ok(i64::try_from(slots.as_mut_ptr() as usize)
                     .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
             }
-            OpKind::ContinuationStart => {
-                let mut continuation = Box::new(ContinuationRecord {
+            ShimOp::Frame(FrameOp::ContinuationStart) => {
+                let count = usize::try_from(a).map_err(|_| continuation_capacity())?;
+                let slot_bytes = count.checked_mul(std::mem::size_of::<i64>())
+                    .ok_or_else(continuation_capacity)?;
+                let record_bytes = std::mem::size_of::<ContinuationRecord>();
+                let bytes = slot_bytes.checked_add(record_bytes)
+                    .and_then(|bytes| u64::try_from(bytes).ok())
+                    .ok_or_else(continuation_capacity)?;
+                let lease = exec.builder().reserve(bytes)?;
+                let index = i64::try_from(continuations.len()).map_err(|_| continuation_capacity())?;
+                let total = continuations.len().checked_add(1)
+                    .and_then(|count| count.checked_mul(record_bytes))
+                    .ok_or_else(continuation_capacity)?;
+                continuations.try_reserve(1).map_err(|_| continuation_allocation(total))?;
+                let mut slots = Vec::new();
+                slots.try_reserve_exact(count).map_err(|_| continuation_allocation(slot_bytes))?;
+                slots.resize(count, 0);
+                continuations.push(ContinuationRecord {
                     base_call_depth: call_frames.len(),
-                    slots: Vec::new(),
+                    slots,
+                    _lease: lease,
                 });
-                let address = continuation.as_mut() as *mut ContinuationRecord as usize;
-                let address =
-                    i64::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-                continuations.push(continuation);
-                Ok(address)
+                Ok(index)
             }
-            OpKind::ContinuationStore { slot } => {
-                let address =
-                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-                let continuation = continuations
-                    .iter_mut()
-                    .rfind(|continuation| {
-                        continuation.as_ref() as *const ContinuationRecord as usize == address
-                    })
-                    .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-                let slots = &mut continuation.slots;
-                if slots.len() <= *slot {
-                    slots.resize(slot + 1, 0);
-                }
-                slots[*slot] = b;
+            ShimOp::Frame(FrameOp::ContinuationStore { slot }) => {
+                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+                let slot = continuations.get_mut(index).and_then(|record| record.slots.get_mut(*slot))
+                    .ok_or(Halt::Fault("jit-continuation-slot-present"))?;
+                *slot = b;
                 Ok(0)
             }
-            OpKind::ContinuationLoad { slot } => {
-                let address =
-                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-                let continuation = continuations
-                    .iter()
-                    .rfind(|continuation| {
-                        continuation.as_ref() as *const ContinuationRecord as usize == address
-                    })
-                    .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-                continuation
-                    .slots
-                    .get(*slot)
+            ShimOp::Frame(FrameOp::ContinuationLoad { slot }) => {
+                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+                continuations.get(index).and_then(|record| record.slots.get(*slot))
                     .copied()
                     .ok_or(Halt::Fault("jit-continuation-slot-present"))
             }
-            OpKind::PopulationObjects {
+            ShimOp::Kernel(OpKind::PopulationObjects {
                 population,
                 value_type,
-            } => {
+            }) => {
                 let environment =
                     environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
                 let members = environment
@@ -717,18 +723,15 @@ impl KernelState<'_, '_> {
                 let formed = completed(form(result_type, elements, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
-            OpKind::NamedAllInstances {
+            ShimOp::Kernel(OpKind::NamedAllInstances {
                 population,
                 members,
                 kind,
                 target,
                 bound,
-            } => {
+            }) => {
                 let environment =
                     environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
-                if !environment.population_complete(&PopulationKey::from_declaration(population)) {
-                    return Err(Halt::Fault("jit-named-population-is-complete"));
-                }
                 let mut covered = false;
                 for member in members.iter() {
                     if types.conforms(target, member, bounds, exec.builder())? {
@@ -741,8 +744,16 @@ impl KernelState<'_, '_> {
                         "jit-all-instances-target-has-declared-coverage",
                     ));
                 }
+                let key = PopulationKey::from_declaration(population);
+                if !environment.population_complete(&key) {
+                    let listed = environment.population_completeness().contains_key(&key);
+                    return Err(Halt::FamilyRefused(Box::new(NamedPopulationIncomplete {
+                        population: key,
+                        listed,
+                    })));
+                }
                 let listed = environment
-                    .population_members(&PopulationKey::from_declaration(population))
+                    .population_members(&key)
                     .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
                 let mut selected = Vec::new();
                 for reference in listed {
@@ -759,16 +770,16 @@ impl KernelState<'_, '_> {
                 let formed = completed(form(&result_type, selected, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
-            OpKind::BuildStart => {
+            ShimOp::Kernel(OpKind::BuildStart) => {
                 let index = i64::try_from(builders.len())
                     .map_err(|_| Halt::Fault("jit-builder-handle-overflow"))?;
                 builders.push(Vec::new());
                 Ok(index)
             }
-            OpKind::BuildValue {
+            ShimOp::Kernel(OpKind::BuildValue {
                 boolean,
                 integer: is_integer,
-            } => {
+            }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -778,7 +789,7 @@ impl KernelState<'_, '_> {
                 builders[index].push(value);
                 Ok(a)
             }
-            OpKind::BuildRecord { declaration, slots } => {
+            ShimOp::Kernel(OpKind::BuildRecord { declaration, slots }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -787,7 +798,7 @@ impl KernelState<'_, '_> {
                 let built = construct_record(types, declaration, slots, arguments, exec)?;
                 store(values, exec, &built)
             }
-            OpKind::BuildTuple { declaration } => {
+            ShimOp::Kernel(OpKind::BuildTuple { declaration }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -796,7 +807,7 @@ impl KernelState<'_, '_> {
                 let built = construct_tuple(types, declaration, arguments, exec)?;
                 store(values, exec, &built)
             }
-            OpKind::BuildCollection { collection_type } => {
+            ShimOp::Kernel(OpKind::BuildCollection { collection_type }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -805,7 +816,7 @@ impl KernelState<'_, '_> {
                 let formed = completed(form(collection_type, arguments, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
-            OpKind::Arithmetic(operator) => {
+            ShimOp::Kernel(OpKind::Arithmetic(operator)) => {
                 let left = integer_operand(op, values, a, 0)?;
                 let right = integer_operand(op, values, b, 1)?;
                 let (left, right) = (left.integer()?, right.integer()?);
@@ -828,7 +839,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Integer(result))
             }
-            OpKind::Rational { operator, domain } => {
+            ShimOp::Kernel(OpKind::Rational { operator, domain }) => {
                 let (left, right) = (held(values, a)?, held(values, b)?);
                 let (left, right) = (rational(&left)?, rational(&right)?);
                 let operation = match operator {
@@ -845,7 +856,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Rational(result))
             }
-            OpKind::RationalNegate(domain) => {
+            ShimOp::Kernel(OpKind::RationalNegate(domain)) => {
                 let operand = held(values, a)?;
                 let result = completed(evaluate_rational_arithmetic(
                     RationalArithmetic::Negate(rational(&operand)?),
@@ -855,7 +866,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Rational(result))
             }
-            OpKind::Decimal { operator, target } => {
+            ShimOp::Kernel(OpKind::Decimal { operator, target }) => {
                 let (left, right) = (held(values, a)?, held(values, b)?);
                 let (left, right) = (decimal(&left)?, decimal(&right)?);
                 let operation = match operator {
@@ -872,7 +883,7 @@ impl KernelState<'_, '_> {
                 )?;
                 store(values, exec, &result)
             }
-            OpKind::DecimalNegate(target) => {
+            ShimOp::Kernel(OpKind::DecimalNegate(target)) => {
                 let operand = held(values, a)?;
                 let result = decimal_value(
                     evaluate_decimal(
@@ -887,7 +898,7 @@ impl KernelState<'_, '_> {
                 )?;
                 store(values, exec, &result)
             }
-            OpKind::ConvertDecimal { target } => {
+            ShimOp::Kernel(OpKind::ConvertDecimal { target }) => {
                 let source = held(values, a)?;
                 let result = match &*source {
                     Value::Decimal(source) => decimal_value(
@@ -920,7 +931,7 @@ impl KernelState<'_, '_> {
                 };
                 store(values, exec, &result)
             }
-            OpKind::ConvertText { target } => {
+            ShimOp::Kernel(OpKind::ConvertText { target }) => {
                 let source = match op.operands[0] {
                     Repr::Register => Operand::Built(Value::Integer(Integer::from(a))),
                     Repr::Handle => Operand::Held(held(values, a)?),
@@ -939,35 +950,42 @@ impl KernelState<'_, '_> {
                     store(values, exec, &converted)
                 }
             }
-            OpKind::ConvertScalar {
+            ShimOp::Kernel(OpKind::ConvertScalar {
                 operand,
+                source_type,
+                target_type,
                 source_boolean,
                 source_integer,
                 integer_result,
-            } => {
+            }) => {
                 let source =
                     scalar_operand(op, values, (a, 0), (*source_boolean, *source_integer))?;
-                let converted = operand_value(
+                let converted = convert_exact_scalar(
                     types,
                     operand,
                     source.get(),
+                    source_type,
+                    target_type,
                     &UnitScope::new(types.units()),
-                    bounds,
-                    exec.builder(),
-                )?;
+                    exec,
+                )
+                .map_err(|error| match error {
+                    ScalarConversionStop::Kernel(stop) => Halt::Stop(stop),
+                    ScalarConversionStop::Nonintegral(cause) => Halt::FamilyRefused(Box::new(cause)),
+                })?;
                 if *integer_result && !matches!(converted.as_value(), Value::Integer(_)) {
                     return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
                 }
                 store(values, exec, converted.as_value())
             }
-            OpKind::IterationStart {
+            ShimOp::Kernel(OpKind::IterationStart {
                 shape,
                 value_type,
                 reduce,
                 has_identity,
                 identity_boolean,
                 identity_integer,
-            } => {
+            }) => {
                 let source = held(values, a)?;
                 let Value::Collection(source) = &*source else {
                     return Err(Halt::Fault("jit-iteration-source-is-collection"));
@@ -988,10 +1006,10 @@ impl KernelState<'_, '_> {
                 iterations.push(Some(state));
                 Ok(index)
             }
-            OpKind::IterationNext {
+            ShimOp::Kernel(OpKind::IterationNext {
                 element_boolean,
                 element_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let state = iterations[index]
                     .as_mut()
@@ -1015,10 +1033,10 @@ impl KernelState<'_, '_> {
                     }
                 }
             }
-            OpKind::IterationAccumulator {
+            ShimOp::Kernel(OpKind::IterationAccumulator {
                 boolean,
                 integer: is_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let accumulator = iterations[index]
                     .as_ref()
@@ -1040,12 +1058,13 @@ impl KernelState<'_, '_> {
                     store(values, exec, accumulator)
                 }
             }
-            OpKind::IterationAbsorb {
+            ShimOp::Kernel(OpKind::IterationAbsorb {
                 shape,
                 value_type,
+                summand: summand_site,
                 result_boolean,
                 result_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let result =
                     scalar_operand(op, values, (b, 1), (*result_boolean, *result_integer))?
@@ -1067,6 +1086,15 @@ impl KernelState<'_, '_> {
                                 decimal_loss = loss;
                                 Ok(value)
                             }
+                            Err(fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain) => {
+                                let location = summand_site
+                                    .as_ref()
+                                    .ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
+                                Err(Halt::LocatedStop(
+                                    Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
+                                    location.clone(),
+                                ))
+                            }
                             Err(error) => Err(iteration_halt(error)),
                         }
                     } else {
@@ -1084,12 +1112,12 @@ impl KernelState<'_, '_> {
                 }
                 Ok(0)
             }
-            OpKind::IterationFinish {
+            ShimOp::Kernel(OpKind::IterationFinish {
                 shape,
                 value_type,
                 result_boolean,
                 result_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let state = iterations[index]
                     .take()
@@ -1110,11 +1138,11 @@ impl KernelState<'_, '_> {
                     store(values, exec, &finished.value)
                 }
             }
-            OpKind::Field {
+            ShimOp::Kernel(OpKind::Field {
                 field,
                 optional,
                 value_type,
-            } => {
+            }) => {
                 let record = held(values, a)?.checked_copy(bounds, exec.builder())?;
                 let read = fsl_eval::value::composite::read_field(
                     types,
@@ -1134,10 +1162,10 @@ impl KernelState<'_, '_> {
                     value => store(values, exec, &value),
                 }
             }
-            OpKind::Contains {
+            ShimOp::Kernel(OpKind::Contains {
                 item_boolean,
                 item_integer,
-            } => {
+            }) => {
                 let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
@@ -1149,10 +1177,10 @@ impl KernelState<'_, '_> {
                     _ => Err(Halt::Fault("jit-contains-result-is-boolean")),
                 }
             }
-            OpKind::TupleProject {
+            ShimOp::Kernel(OpKind::TupleProject {
                 declaration,
                 position,
-            } => {
+            }) => {
                 let tuple = held(values, a)?;
                 let Value::Composite(tuple) = &*tuple else {
                     return Err(Halt::Fault("jit-tuple-project-composite-is-covered"));
@@ -1168,7 +1196,7 @@ impl KernelState<'_, '_> {
                     value => store(values, exec, value),
                 }
             }
-            OpKind::Index => {
+            ShimOp::Kernel(OpKind::Index) => {
                 let position = integer_operand(op, values, b, 1)?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
@@ -1193,7 +1221,7 @@ impl KernelState<'_, '_> {
                     value => store(values, exec, value),
                 }
             }
-            OpKind::DropFirst => {
+            ShimOp::Kernel(OpKind::DropFirst) => {
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
@@ -1202,10 +1230,10 @@ impl KernelState<'_, '_> {
                     .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
                 store(values, exec, &completed(result)?)
             }
-            OpKind::RemoveOne {
+            ShimOp::Kernel(OpKind::RemoveOne {
                 item_boolean,
                 item_integer,
-            } => {
+            }) => {
                 let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
@@ -1227,7 +1255,7 @@ impl KernelState<'_, '_> {
                     }
                 }
             }
-            OpKind::Flatten { result_type } => {
+            ShimOp::Kernel(OpKind::Flatten { result_type }) => {
                 let outer = held(values, a)?;
                 let Value::Collection(outer) = &*outer else {
                     return Err(Halt::Fault("jit-flatten-collection-is-covered"));
@@ -1241,7 +1269,7 @@ impl KernelState<'_, '_> {
                     })?;
                 store(values, exec, &result)
             }
-            OpKind::ConvertCollection { target } => {
+            ShimOp::Kernel(OpKind::ConvertCollection { target }) => {
                 let source = held(values, a)?;
                 let Value::Collection(source) = &*source else {
                     return Err(Halt::Fault("jit-convert-collection-source-is-covered"));
@@ -1250,7 +1278,7 @@ impl KernelState<'_, '_> {
                     fsl_eval::value::collections::convert(target, source, false, exec)?;
                 store(values, exec, &result)
             }
-            OpKind::Size => {
+            ShimOp::Kernel(OpKind::Size) => {
                 let operand = held(values, a)?;
                 let size = match &*operand {
                     Value::Text(text) => {
@@ -1267,7 +1295,7 @@ impl KernelState<'_, '_> {
                 };
                 store(values, exec, &size)
             }
-            OpKind::Negate => {
+            ShimOp::Kernel(OpKind::Negate) => {
                 let operand = integer_operand(op, values, a, 0)?;
                 let result = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Negate(operand.integer()?),
@@ -1277,10 +1305,10 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Integer(result))
             }
-            OpKind::Divide {
+            ShimOp::Kernel(OpKind::Divide {
                 operator,
                 selection,
-            } => {
+            }) => {
                 let left = integer_operand(op, values, a, 0)?;
                 let right = integer_operand(op, values, b, 1)?;
                 let outcome = divide(
@@ -1293,7 +1321,7 @@ impl KernelState<'_, '_> {
                 .ok_or(Halt::Fault("jit-division-selection-missing"))?;
                 store(values, exec, &Value::Integer(completed(outcome)?))
             }
-            OpKind::ExactDivide(domain) => {
+            ShimOp::Kernel(OpKind::ExactDivide(domain)) => {
                 let left = integer_operand(op, values, a, 0)?;
                 let right = integer_operand(op, values, b, 1)?;
                 let left =
@@ -1312,7 +1340,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Rational(result))
             }
-            OpKind::Order { operator, kind } => {
+            ShimOp::Kernel(OpKind::Order { operator, kind }) => {
                 let storage = exec.builder();
                 let outcome = match kind {
                     OrderedKind::Integers => {
@@ -1372,13 +1400,13 @@ impl KernelState<'_, '_> {
                 };
                 Ok(i64::from(completed(outcome)?))
             }
-            OpKind::Equality {
+            ShimOp::Kernel(OpKind::Equality {
                 checked,
                 left_boolean,
                 left_integer,
                 right_boolean,
                 right_integer,
-            } => {
+            }) => {
                 let left = scalar_operand(op, values, (a, 0), (*left_boolean, *left_integer))
                     .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
                 let right = scalar_operand(op, values, (b, 1), (*right_boolean, *right_integer))
@@ -1392,11 +1420,11 @@ impl KernelState<'_, '_> {
                 ))?;
                 Ok(i64::from(holds))
             }
-            OpKind::Not => {
+            ShimOp::Kernel(OpKind::Not) => {
                 let result = completed(evaluate_boolean(BooleanConnective::Not(a != 0), bounds))?;
                 Ok(i64::from(result))
             }
-            OpKind::Connective(connective) => {
+            ShimOp::Kernel(OpKind::Connective(connective)) => {
                 let (left, right) = (a != 0, b != 0);
                 let decided = match connective {
                     Connective::And => BooleanConnective::And(left, right),
@@ -1405,7 +1433,7 @@ impl KernelState<'_, '_> {
                 };
                 Ok(i64::from(completed(evaluate_boolean(decided, bounds))?))
             }
-            OpKind::Coerce(target) => {
+            ShimOp::Kernel(OpKind::Coerce(target)) => {
                 let operand = integer_operand(op, values, a, 0)?;
                 let contained = target
                     .try_contains_bounded(
@@ -1429,10 +1457,9 @@ impl KernelState<'_, '_> {
                     ))))
                 }
             }
-            OpKind::FrameEnter
-            | OpKind::FrameLeave
-            | OpKind::ContinuationReturn
-            | OpKind::ContinuationRelease => Err(Halt::Fault("jit-frame-operation-is-handled")),
+            ShimOp::Frame(FrameOp::FrameEnter)
+            | ShimOp::Frame(FrameOp::FrameLeave)
+            | ShimOp::Frame(FrameOp::ContinuationRelease) => Err(Halt::Fault("jit-frame-operation-is-handled")),
         }
     }
 
@@ -1446,33 +1473,21 @@ impl KernelState<'_, '_> {
         Ok(0)
     }
 
-    /// Release every activation entered since the continuation at `address`
-    /// was saved, and return the record's position.
+    /// Release the latest continuation and the activations it owns.
     #[implements("FR-1056-AC-3")]
-    fn return_to_continuation(&mut self, address: i64) -> Result<usize, Halt> {
-        let address =
-            usize::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-        let position = self
-            .continuations
-            .iter()
-            .rposition(|continuation| {
-                continuation.as_ref() as *const ContinuationRecord as usize == address
-            })
-            .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-        let base_call_depth = self.continuations[position].base_call_depth;
+    fn release_continuation(&mut self, index: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(index).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+        if self.continuations.len().checked_sub(1) != Some(index) {
+            return Err(Halt::Fault("jit-continuation-is-innermost"));
+        }
+        let base_call_depth = self.continuations[index].base_call_depth;
         if base_call_depth > self.call_frames.len() {
             return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
         }
         while self.call_frames.len() > base_call_depth {
             self.leave_innermost()?;
         }
-        Ok(position)
-    }
-
-    #[implements("FR-1056-AC-3")]
-    fn release_continuation(&mut self, address: i64) -> Result<i64, Halt> {
-        let position = self.return_to_continuation(address)?;
-        self.continuations.remove(position);
+        self.continuations.pop();
         Ok(0)
     }
 }
