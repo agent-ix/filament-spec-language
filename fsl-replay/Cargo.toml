@@ -99,7 +99,7 @@ fsl-replay-clause = { workspace = true, features = ["test-support"] }
 fsl-replay-settle = { workspace = true, features = ["test-support"] }
 # Expose this crate's shared fixture builder to integration-test targets.
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "a431b6ddfe73d68a98b6f69a16b707fe3c4f1752" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "ff3cd8910d0317cb7135b3f6679c29a3c4f30729" }
 # QSL-2063: the shared property-test policy.
 fsl-bench = { path = "../fsl-bench", features = ["property-generators", "test-support"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
