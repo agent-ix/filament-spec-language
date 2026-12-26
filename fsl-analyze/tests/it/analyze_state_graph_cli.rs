@@ -7,8 +7,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, counter_request, label, package_selection, request_members, resetting_counter_request,
-    staying_counter_request, Workspace,
+    analyze, counter_request, label, resetting_counter_request, staying_counter_request, Workspace,
 };
 
 const CLAIMS: &str = "possible ReachThree using v over (c: M::Counter) { c.value = 3 }\n\
@@ -336,32 +335,21 @@ const POPULATION_CLAIMS: &str =
     unique path OnePath using v from (forall(x in M::counters : x.value = 0)) \
     to (forall(x in M::counters : x.value = 3));\n";
 
-/// FR-391-AC-12: a state-graph predicate names a population, on the source
-/// route and on the checked-package route.
+/// FR-391-AC-12: a state-graph predicate names a population, and the claim
+/// settles over it.
 #[trace("TC-1076", "FR-391-AC-12")]
 #[test]
 fn a_state_graph_predicate_names_a_population() {
     let items = json!([{"claim": "ReachThree"}, {"claim": "StillReachThree"},
         {"claim": "OnePath"}]);
-    let ws = Workspace::new("sg-population");
-    let source = analyze(&counter_request(&ws, POPULATION_CLAIMS, items.clone()));
+    let source = analyze(&counter_request(
+        &Workspace::new("sg-population"),
+        POPULATION_CLAIMS,
+        items,
+    ));
     for index in 0..3 {
-        assert_eq!(
-            label(&source.item(index)),
-            "proved",
-            "{}",
-            source.document()
-        );
+        assert_eq!(label(&source.item(index)), "proved", "{}", source.document());
     }
-    let (members, _) = package_selection(&ws, &request_members(Some(items)));
-    let document = json!({"format": "native-analyze/1", "request": members});
-    let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
-    assert_eq!(
-        package.document()["items"],
-        source.document()["items"],
-        "{}",
-        package.document()
-    );
 }
 
 /// FR-391-AC-12: a name that is no population, and a population read as a

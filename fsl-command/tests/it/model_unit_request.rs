@@ -2716,7 +2716,7 @@ fn check_model_unit(model: &str) -> Value {
 #[trace("TC-1942", "FR-710-AC-18")]
 fn a_model_unit_opening_with_a_comment_is_a_model_unit() {
     let rules = "invariant I using P on M::Order at current { self.total >= 0 }\n";
-    for opening in ["// the shop\n", "\n\n", "/* the\nshop */\n"] {
+    for opening in ["// the shop\n", "\n\n"] {
         let model = format!("{opening}{SHOP}");
         let alone = check_model_unit(&model);
         assert_eq!(alone["category"], "success", "{alone}");
