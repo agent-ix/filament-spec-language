@@ -70,6 +70,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+#[implements("FSpec-FR-833-AC-7")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[allow(clippy::too_many_arguments)]
@@ -293,10 +294,21 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         backend_options: &backend_options,
         exec,
     };
-    let (extent, candidates) = match route.select() {
+    let (extent, mut candidates) = match route.select() {
         Ok(result) => result,
         Err(refused) => return refused.with_settlement_kind(kind),
     };
+    if kind == Capability::TemporalSatisfaction
+        && selection.prove_pointer_index.is_some()
+        && selection.recording.is_none()
+        && checked_record_temporal_clause(package, name)
+        && matches!(&candidates, CandidateOutcome::Candidates(set) if !set.candidates().is_empty())
+    {
+        candidates = CandidateOutcome::Candidates(fsl_route::CandidateSet::none(
+            kind,
+            named.as_ref(),
+        ));
+    }
     let resolved = FinishState {
         package,
         subject,
@@ -321,6 +333,23 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     }
     .finish(extent, candidates);
     induction::source(package, registry, resolved).with_settlement_kind(kind)
+}
+
+/// Whether a checked temporal claim is over a record value rather than a
+/// model reference. Record traces need an admitted recording for `prove`;
+/// without one, there is no input on which a backend can establish the claim.
+fn checked_record_temporal_clause(package: &CheckedPackage, name: &str) -> bool {
+    package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|clause| clause.clause().name() == name)
+        .is_some_and(|clause| {
+            matches!(
+                clause.clause().over().1,
+                filament_exact::ValueType::Composite(_)
+            )
+        })
 }
 
 #[implements("FR-940-AC-54")]
