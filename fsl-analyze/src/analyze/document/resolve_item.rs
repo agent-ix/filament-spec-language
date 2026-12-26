@@ -175,6 +175,16 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             }
         }
     };
+    if kind == Capability::TemporalSatisfaction
+        && selection.prove_pointer_index.is_some()
+        && selection.recording.is_none()
+        && checked_record_temporal_clause(package, name)
+    {
+        return selection.settlement(
+            unsupported_prove_record_without_recording(index, name),
+            Some(kind),
+        );
+    }
     // A `composition` request cannot be serialized as a typed composition
     // item when its name resolves to an ordinary claim. Settle that
     // inapplicable kind before constructing the typed request echo.
@@ -321,6 +331,40 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     }
     .finish(extent, candidates);
     induction::source(package, registry, resolved).with_settlement_kind(kind)
+}
+
+/// Whether a checked temporal claim is over a record value rather than a
+/// model reference. Record traces need an admitted recording for `prove`;
+/// without one, there is no input on which a backend can establish the claim.
+fn checked_record_temporal_clause(package: &CheckedPackage, name: &str) -> bool {
+    package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|clause| clause.clause().name() == name)
+        .is_some_and(|clause| {
+            matches!(
+                clause.clause().over().1,
+                filament_exact::ValueType::Composite(_)
+            )
+        })
+}
+
+/// Settle a record claim before candidate dispatch when no recording was
+/// supplied. This preserves the resolved claim occurrence and temporal kind.
+#[implements("FSpec-FR-833-AC-7")]
+fn unsupported_prove_record_without_recording(index: RequestIndex, name: &str) -> ResolvedItem {
+    let mut detail = Map::new();
+    detail.insert("requires".to_owned(), json!("a model or a recording"));
+    ResolvedItem::Settled {
+        claim_name: Some(name.to_owned()),
+        scoped: false,
+        record: Box::new(TerminalRecord::disposition_unsupported(
+            index,
+            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+            detail,
+        )),
+    }
 }
 
 #[implements("FR-940-AC-54")]

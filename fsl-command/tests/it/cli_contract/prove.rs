@@ -1215,3 +1215,46 @@ fn prove_known_backend_without_a_candidate_is_unsupported() {
     assert!(item["request"]["claim"]["node"].is_object());
     assert!(item["request"]["claim"]["occurrence"].is_object());
 }
+
+#[test]
+#[trace("FSpec-FR-833-AC-7", "FSpec-FR-833-AC-20", "FR-330-AC-17")]
+fn prove_record_temporal_claim_without_a_model_or_recording_is_unsupported() {
+    let case = Case::new();
+    case.write(
+        "brake-at-18.fsl",
+        br#"language "ix:native" edition "1-draft";
+profile inf = "filament.temporal.infinite-trace/v1";
+record Reading { rpm: Int[0, 65535]; brake: Boolean; }
+temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
+  always holds(r.rpm >= 18 implies r.brake)
+}
+"#,
+    );
+    let path = case.json(
+        "prove.json",
+        &json!({"format":"native-prove/1","request":{
+            "models":[],
+            "program":{"source":{"file":"brake-at-18.fsl","authority":"a","identity":"b",
+                "document":"B","formal_revision":1}},
+            "items":[{"claim":"BrakeAt18"}]
+        }}),
+    );
+
+    let result = command::prove(&path, &mut crate::negotiation::Fr290, &Cancel::new())
+        .expect("a record claim without model input must settle as unsupported");
+    assert_eq!(result.exit_code, 21, "{}", result.outcome.as_json());
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["category"], "unsupported");
+    assert!(item.get("result").is_none());
+    assert_eq!(item["request"]["kind"], "temporal-satisfaction");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"],
+        "unsupported_projection"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"],
+        "unsupported-requested-capability"
+    );
+    assert!(item["request"]["claim"]["node"].is_object());
+    assert!(item["request"]["claim"]["occurrence"].is_object());
+}
