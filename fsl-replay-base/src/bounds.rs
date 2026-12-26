@@ -14,11 +14,10 @@
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::{Setting, SettingLimits};
 
-/// The published default of `replay.input_bytes`: 1 MiB, well above any
-/// legitimate proof result, witness, replay request or replay result, and
-/// small enough that an adversarial or malformed oversized input is cheap to
-/// reject before any further parsing.
-pub const DEFAULT_REPLAY_INPUT_BYTES: u64 = 1 << 20;
+/// The published default of `replay.input_bytes`: 16 MiB, the default of
+/// `emit.output_bytes`, since a replay's input includes the emitted package it
+/// reads (FR-255).
+pub const DEFAULT_REPLAY_INPUT_BYTES: u64 = 1 << 24;
 
 /// The default bound as a byte count, for tests that build an encoding one
 /// byte over it.
