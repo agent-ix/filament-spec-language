@@ -502,12 +502,17 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
         .expect("the sequence clause identity is admitted");
 
         let mut pending = vec![clause.body().root()];
-        let (low_location, high_location) = loop {
+        let (seq_location, low_kind, low_location, high_kind, high_location) = loop {
             let node = pending.pop().expect("the clause contains seq");
             if let NodeKind::Seq { low, high, .. } = node.kind() {
+                let low_node = node.at(*low);
+                let high_node = node.at(*high);
                 break (
-                    node.at(*low).location().clone(),
-                    node.at(*high).location().clone(),
+                    node.location().clone(),
+                    format!("{:?}", low_node.kind()),
+                    low_node.location().clone(),
+                    format!("{:?}", high_node.kind()),
+                    high_node.location().clone(),
                 );
             }
             pending.extend(node.children());
@@ -553,7 +558,15 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
         assert_eq!(expected_limit, actual_limit);
         assert_eq!(expected_bound, actual_bound);
         assert_eq!(expected_needed, actual_needed);
-        assert_eq!(actual.location, expected.evaluation.location);
+        assert_eq!(
+            actual.location,
+            expected.evaluation.location,
+            "{clause_name}: Seq location {seq_location:?}; low kind/location {low_kind}/{low_location:?}; high kind/location {high_kind}/{high_location:?}; interpreter outcome/location {:?}/{:?}; JIT outcome/location {:?}/{:?}",
+            expected.evaluation.outcome,
+            expected.evaluation.location,
+            actual.outcome,
+            actual.location,
+        );
         assert_eq!(actual.location.as_ref(), Some(&expected_location));
     }
 }
