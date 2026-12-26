@@ -590,10 +590,13 @@ fuzz-format_idempotent:
 proofs:
 	@cargo run --locked --package xtask -- proofs
 
-# Compile fsl-eval's proof harnesses without launching the solver.
-.PHONY: proofs-compile-fsl-eval
+# Type-check the proof harnesses without generating solver input.
+.PHONY: proofs-compile-fsl-eval proofs-compile-fsl-replay-certificate-check
 proofs-compile-fsl-eval:
-	@cargo kani -p fsl-eval --lib --only-codegen --output-format terse -j 4
+	@cargo kani -p fsl-eval --lib -Z unstable-options --no-codegen --output-format terse -j 4
+
+proofs-compile-fsl-replay-certificate-check:
+	@cargo kani -p fsl-replay-certificate-check --lib -Z unstable-options --no-codegen --output-format terse -j 4
 
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
