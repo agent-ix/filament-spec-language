@@ -318,6 +318,12 @@ fn settle(
             if !failed[caller] {
                 return Ok(None);
             }
+            // Reachability has already established that this member reaches
+            // a direct refusal. A single dependency identifies the site
+            // without walking the same long cycle once for every member.
+            if let (None, [(_, site)]) = (&body.failure, body.calls.as_slice()) {
+                return Ok(Some(call_outside(graph, *site)?));
+            }
             let mut seen = HashSet::from([caller]);
             let mut search = Vec::new();
             for &(callee, site) in &body.calls {
@@ -327,14 +333,7 @@ fn settle(
                         continue;
                     }
                     if bodies[index].failure.is_some() {
-                        let key = graph
-                            .checked()
-                            .node_key(site)
-                            .ok_or_else(|| fault("plan-call-site-has-key"))?;
-                        return Ok(Some(OutsideCoverage {
-                            construct: UntranslatableConstruct::Operation(key.clone()),
-                            location: site.location().clone(),
-                        }));
+                        return Ok(Some(call_outside(graph, site)?));
                     }
                     search.extend(bodies[index].calls.iter().map(|(callee, _)| ids[callee]));
                 }
@@ -342,6 +341,20 @@ fn settle(
             body.failure.as_ref().map(copy_outside).transpose()
         })
         .collect()
+}
+
+fn call_outside(
+    graph: &SourceCheckedGraph,
+    site: CheckedNode<'_>,
+) -> Result<OutsideCoverage, PrepareFailure> {
+    let key = graph
+        .checked()
+        .node_key(site)
+        .ok_or_else(|| fault("plan-call-site-has-key"))?;
+    Ok(OutsideCoverage {
+        construct: UntranslatableConstruct::Operation(key.clone()),
+        location: site.location().clone(),
+    })
 }
 
 fn remap_calls(
