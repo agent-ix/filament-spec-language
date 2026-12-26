@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_exact::ValueType;
 use filament_semantic_value::location::ExpressionLocation;
+use ix_trace_rs::implements;
 
 use crate::CallKind;
 
@@ -38,6 +40,38 @@ pub enum Rep {
     },
     /// An exact-value handle in the execution's table.
     Handle,
+}
+
+impl Rep {
+    /// Select the backend representation for a checked type.
+    #[must_use]
+    #[implements("FR-560-AC-2")]
+    pub fn for_type(value_type: &ValueType) -> Option<Self> {
+        match value_type {
+            ValueType::Boolean => Some(Self::Boolean),
+            ValueType::Int(interval) => {
+                let analysis = crate::analysis::analysis();
+                Some(
+                    match (
+                        analysis.to_i64(interval.lower()),
+                        analysis.to_i64(interval.upper()),
+                    ) {
+                        (Some(low), Some(high)) => Self::Int { low, high },
+                        _ => Self::Handle,
+                    },
+                )
+            }
+            ValueType::Integer
+            | ValueType::Rational(_)
+            | ValueType::Decimal(_)
+            | ValueType::Text(_)
+            | ValueType::Reference(_)
+            | ValueType::Composite(_)
+            | ValueType::Collection(_)
+            | ValueType::Option(_) => Some(Self::Handle),
+            _ => None,
+        }
+    }
 }
 
 /// A plan function with one representation at each parameter and result.

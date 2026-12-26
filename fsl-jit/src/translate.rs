@@ -33,7 +33,7 @@ use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use fsl_plan::analysis::analysis;
-use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
+use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Rep, Repr};
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use crate::prepared::fault;
 use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage as Outside};
@@ -197,33 +197,11 @@ fn untranslated(node: CheckedNode<'_>) -> Outside {
 /// The register representation and any proven machine-width interval.
 #[implements("FR-560-AC-2")]
 pub(crate) fn type_of(value_type: &ValueType) -> Option<Ty> {
-    match value_type {
-        ValueType::Boolean => Some(Ty::Boolean),
-        ValueType::Integer => Some(Ty::Opaque),
-        ValueType::Int(interval) => {
-            let bound = |value: &Integer| {
-                analysis().to_i128(value).unwrap_or(if value.is_negative() {
-                    i128::MIN
-                } else {
-                    i128::MAX
-                })
-            };
-            let (lo, hi) = (bound(interval.lower()), bound(interval.upper()));
-            Some(if fits_i64((lo, hi)) {
-                Ty::Int(lo, hi)
-            } else {
-                Ty::Opaque
-            })
-        }
-        ValueType::Rational(_)
-        | ValueType::Decimal(_)
-        | ValueType::Text(_)
-        | ValueType::Reference(_)
-        | ValueType::Composite(_)
-        | ValueType::Collection(_)
-        | ValueType::Option(_) => Some(Ty::Opaque),
-        _ => None,
-    }
+    Some(match Rep::for_type(value_type)? {
+        Rep::Boolean => Ty::Boolean,
+        Rep::Int { low, high } => Ty::Int(i128::from(low), i128::from(high)),
+        Rep::Handle => Ty::Opaque,
+    })
 }
 
 /// A parameter's Boolean word or exact-value handle representation.
