@@ -170,6 +170,7 @@ pub(super) fn recording_read_details(
             | fsl_replay::OutcomeReadError::Diagnostics(_),
         )
         | Read::Item(_)
+        | Read::InductionCertificate(_)
         | Read::Identity(_)
         | Read::SourceTarget(_)
         | Read::PackageTarget(_)
@@ -402,6 +403,7 @@ pub(super) fn finish_recording_acquisition_headers(
             | Read::NativePrefix(_)
             | Read::Record(_)
             | Read::Item(_)
+            | Read::InductionCertificate(_)
             | Read::Assignments(_)
             | Read::Request(_)
             | Read::Canonical(_)

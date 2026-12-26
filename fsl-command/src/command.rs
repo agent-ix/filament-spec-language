@@ -2017,7 +2017,11 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
                 }),
         },
-        Read::Json(_) | Read::Context(_) | Read::Item(_) | Read::Identity(_) => Code::InvalidResult,
+        Read::Json(_)
+        | Read::Context(_)
+        | Read::Item(_)
+        | Read::Identity(_)
+        | Read::InductionCertificate(_) => Code::InvalidResult,
     }
 }
 
@@ -2121,6 +2125,7 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
         | Read::Json(_)
         | Read::Context(_)
         | Read::Item(_)
+        | Read::InductionCertificate(_)
         | Read::Identity(_) => Some("invalid-value"),
         Read::SourceTarget(error)
             if let fsl_replay::value_check::ValueCheckSelection::Stopped(stop) = error.as_ref() =>
