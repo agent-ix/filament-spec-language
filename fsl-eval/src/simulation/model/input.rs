@@ -811,6 +811,7 @@ impl<'a> ModelCheckInput<'a> {
                         | fsl_package_read::BareSelectionFailure::Equality(_)
                         | fsl_package_read::BareSelectionFailure::NativeJoin(_)
                         | fsl_package_read::BareSelectionFailure::Slot(_)
+                        | fsl_package_read::BareSelectionFailure::AmbiguousClaimName { .. }
                         | fsl_package_read::BareSelectionFailure::Unsupported(_)
                         | fsl_package_read::BareSelectionFailure::FunctionParameterType {
                             ..

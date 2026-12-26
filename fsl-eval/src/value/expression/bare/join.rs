@@ -119,6 +119,7 @@ fn selection_fault(failure: fsl_package_read::BareSelectionFailure) -> InternalF
             "join-parameters-are-checked-booleans"
         }
         BareSelectionFailure::FunctionResultType { .. } => "join-result-is-a-checked-boolean",
+        BareSelectionFailure::AmbiguousClaimName { .. } => "join-function-body-is-admitted",
     };
     InternalFault::new("protocol-join", invariant)
 }
