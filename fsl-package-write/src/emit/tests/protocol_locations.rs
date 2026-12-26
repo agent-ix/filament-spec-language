@@ -1286,7 +1286,7 @@ fn a_call_of_5000_operands_projects_each_operand_once() {
 /// TC-902 step 1 (FR-356-AC-5) for view creation: nested `let`s 2,000 deep
 /// project on a 512 KiB stack, each `let` in the body of the one outside it
 /// on the next frame slot, and the frame holds them all.
-#[trace("TC-902", "FR-356-AC-5")]
+#[trace("TC-902", "FR-356-AC-5", "FR-255-AC-15")]
 #[test]
 fn nested_lets_2000_deep_project_on_the_next_frame_slots_on_a_small_stack() {
     const LETS: usize = 2_000;
@@ -1310,8 +1310,7 @@ fn nested_lets_2000_deep_project_on_the_next_frame_slots_on_a_small_stack() {
                 &source,
                 V2ReadLimits::fixture()
                     .with_work(1 << 30)
-                    .with_storage(LARGE_STORAGE)
-                    .with_read_storage_bytes(LARGE_STORAGE),
+                    .with_storage(LARGE_STORAGE),
                 |_| {},
                 |slots| {
                     let slots = slots.expect("the admitted nested lets are projected");

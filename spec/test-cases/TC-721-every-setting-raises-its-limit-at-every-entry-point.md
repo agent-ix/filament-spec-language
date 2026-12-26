@@ -100,7 +100,7 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   limits equal them.
 - Step 4: with explicit limits the fixture reads under them; with the outer
   configuration takes FR-255’s published table defaults: `i2.work_units=16777216` and
-  `i2.native_join_storage=16777216` and `i2.read_storage_bytes=16777216`; a
+  `i2.native_join_storage=16777216` and `i2.read_storage_bytes=268435456`; a
   limits value with no storage value is not constructible.
 - Step 5: every override changes only its matching field.
 - Step 6: zero and `u64::MAX` are accepted for each setting; zero storage

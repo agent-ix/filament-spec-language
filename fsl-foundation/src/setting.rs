@@ -33,7 +33,7 @@ pub const DEFAULT_OUTPUT_PROJECTED_NODES: u64 = 1_048_576;
 /// The published checked-package byte ceiling of every package read (FR-255).
 pub const DEFAULT_I2_INPUT_BYTES: u64 = 16_777_216;
 /// The published strict I2 read heap-byte allowance (FR-255).
-pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 16_777_216;
+pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 268_435_456;
 
 /// How a setting's counter accumulates: what a denied charge's count is.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -701,7 +701,7 @@ mod tests {
             ("i2.diagnostics", Some(10000)),
             ("i2.steps", Some(16777216)),
             ("i2.native_join_storage", Some(16777216)),
-            ("i2.read_storage_bytes", Some(16777216)),
+            ("i2.read_storage_bytes", Some(268435456)),
             ("emit.output_bytes", Some(16777216)),
             ("output.projected_nodes", Some(1048576)),
             ("emit.use_location_steps", Some(16777216)),

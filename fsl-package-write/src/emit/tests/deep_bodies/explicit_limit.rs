@@ -456,6 +456,7 @@ struct EmitHeap {
 struct ReadHeap {
     peak: u64,
     wire: u64,
+    retained_storage: u64,
 }
 
 fn emit_heap(family: Family, count: usize) -> EmitHeap {
@@ -564,6 +565,7 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
             ReadHeap {
                 peak: measured.bytes_max / u64::try_from(count).unwrap(),
                 wire: u64::try_from(wire.bytes().len()).unwrap() / u64::try_from(count).unwrap(),
+                retained_storage: storage.live(),
             }
         })
         .unwrap()
@@ -647,8 +649,10 @@ fn deep_chain_strict_read_heap_per_step_is_bounded_with_fsl_objects_live() {
     let cases = [
         (Family::Sum, 2_500),
         (Family::Sum, 5_000),
+        (Family::Sum, 10_000),
         (Family::Lets, 2_500),
         (Family::Lets, 5_000),
+        (Family::Lets, 2_000),
     ];
     let measurements = cases.map(|(family, count)| {
         (
@@ -662,7 +666,7 @@ fn deep_chain_strict_read_heap_per_step_is_bounded_with_fsl_objects_live() {
     }
     for (family, _count, measured) in measurements {
         assert!(
-            measured.peak > 0 && measured.wire > 0,
+            measured.peak > 0 && measured.wire > 0 && measured.retained_storage > 0,
             "{family:?}: the allocation counter observed the strict read {measured:?}"
         );
         assert!(
