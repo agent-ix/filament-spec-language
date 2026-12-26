@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source and strict package protocol record enumeration under a candidate bound.
 
-use super::{route, subject, system, with_payload, Fixture};
+use super::{route, subject, system, with_payload, Fixture, OTHER_POPULATION, TYPE};
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::{ExpansionFailure, SubjectSystem, TransitionSystem};
@@ -11,12 +11,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 const RECORDS: &str = r#"
-profile whole = "filament.value.integer-division.truncating/v1";
 record Seed { part: M::WorkIndex; }
 record Payload { part: M::WorkIndex; workItems: M::WorkIndex; ok: Boolean; free: Boolean; }
-function smallQuotient using v(n: M::WorkIndex, denominator: M::WorkIndex): Boolean pure {
-    n div denominator = 0
-}
 "#;
 
 fn bound_model_code(domain: &mut Json) {
@@ -50,6 +46,13 @@ fn bound_model_code(domain: &mut Json) {
         "identity": INDEX, "displayName": "WorkIndex", "kind": kind,
         "roles": [], "origin": origin(INDEX), "extensions": [],
         "unknownPolicy": "reject", "scalar": "integer", "constraints": constraints,
+    }));
+    domain["populations"].as_array_mut().unwrap().push(json!({
+        "identity": OTHER_POPULATION,
+        "displayName": "otherGadgets",
+        "kind": {"module": "acme/orders", "name": "population"},
+        "members": [TYPE], "extent": "closed",
+        "origin": origin(OTHER_POPULATION),
     }));
 }
 
@@ -219,12 +222,10 @@ fn narrowed_protocol_records_are_charged_before_the_residual_constraint() {
 #[test]
 #[trace("FR-206-AC-15")]
 fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
+    let partial =
+        "(if r.part = 0 then lookup<M::Gadget>(M::otherGadgets, input) absent undefined = input else true)";
     for send in [true, false] {
-        let unsafe_first = fixture(
-            send,
-            "smallQuotient(r.workItems, r.part) and r.part = seed.part",
-            64,
-        );
+        let unsafe_first = fixture(send, &format!("{partial} and r.part = seed.part"), 64);
         let before =
             expand_target(&system(&unsafe_first)).expect("enumerate past the possible fault");
         assert_eq!(before.undecided.len(), 16);
@@ -233,12 +234,8 @@ fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
             before
         );
 
-        let safe_first = fixture(
-            send,
-            "r.part = seed.part and smallQuotient(r.workItems, r.part)",
-            16,
-        );
-        let after = expand_target(&system(&safe_first)).expect("exclude zero before division");
+        let safe_first = fixture(send, &format!("r.part = seed.part and {partial}"), 16);
+        let after = expand_target(&system(&safe_first)).expect("exclude zero before lookup");
         assert!(after.undecided.is_empty());
         assert_eq!(after.successors, before.successors);
         assert_eq!(

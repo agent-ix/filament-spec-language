@@ -28,6 +28,7 @@ use std::collections::BTreeMap;
 const DOMAIN: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
 const TYPE: &str = "ix://acme/orders/Gadget";
 const POPULATION: &str = "ix://acme/orders/gadgets";
+const OTHER_POPULATION: &str = "ix://acme/orders/otherGadgets";
 
 mod record_narrowing;
 
@@ -36,6 +37,7 @@ struct Fixture {
     packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: DocumentRef,
+    other_population: bool,
     max_candidates: u64,
 }
 
@@ -77,6 +79,11 @@ fn with_payload(
             "generatorVersion": "1.0.0", "inputIdentities": [POPULATION]}}
     }]);
     customize(&mut domain);
+    let other_population = domain["populations"]
+        .as_array()
+        .expect("populations")
+        .iter()
+        .any(|row| row["identity"] == OTHER_POPULATION);
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
     let packages = fsl_model_intake::package_input(
         [domain.as_slice()],
@@ -140,17 +147,23 @@ fn with_payload(
         .unwrap_or_else(|refusals| panic!("protocol checks: {refusals:?}\n{source}")),
     );
 
+    let mut populations = vec![json!({
+        "population": POPULATION, "complete": true,
+        "objects": [{"key": "g1", "type": TYPE, "fields": {"code": {"integer": "1"}}}]
+    })];
+    if other_population {
+        populations.push(json!({
+            "population": OTHER_POPULATION, "complete": true,
+            "objects": [{"key": "g2", "type": TYPE, "fields": {"code": {"integer": "2"}}}]
+        }));
+    }
     let bytes = serde_json::to_vec(&json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": "test", "identity": "protocol-delivery-s0"},
         "observation": "current",
         "model": {"identity": "acme/orders"},
         "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{
-            "population": POPULATION,
-            "complete": true,
-            "objects": [{"key": "g1", "type": TYPE, "fields": {"code": {"integer": "1"}}}]
-        }]
+        "populations": populations,
     }))
     .expect("snapshot serializes");
     let identity = document_reference(&bytes).expect("snapshot identifies itself");
@@ -164,6 +177,7 @@ fn with_payload(
         packages,
         snapshots,
         initial,
+        other_population,
         max_candidates: 1_000_000,
     }
 }
@@ -180,19 +194,28 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
 }
 
 fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
-    let universe = PopulationUniverse {
+    let mut universes = vec![PopulationUniverse {
         population: filament_checked::key::DeclarationKey {
             package: "acme/orders".to_owned(),
             node: POPULATION.to_owned(),
         },
         keys: vec!["g1".to_owned()],
-    };
+    }];
+    if fixture.other_population {
+        universes.push(PopulationUniverse {
+            population: filament_checked::key::DeclarationKey {
+                package: "acme/orders".to_owned(),
+                node: OTHER_POPULATION.to_owned(),
+            },
+            keys: vec!["g2".to_owned()],
+        });
+    }
     let request = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(&fixture.package),
         packages: &fixture.packages,
         snapshots: &fixture.snapshots,
         initial: vec![fixture.initial.clone()],
-        universes: vec![universe],
+        universes,
         limits: fsl_eval::simulation::model::SubjectRunLimits {
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
