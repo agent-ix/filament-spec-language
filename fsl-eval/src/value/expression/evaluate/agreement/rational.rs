@@ -7,7 +7,7 @@ use super::super::{
 use super::{bounds, context, storage};
 use filament_exact::{
     kani_decimal::coefficient, ArithmeticOperator, Bounds, Integer, IntegerInterval, Outcome,
-    Rational, RationalArithmetic, RationalDomain, Refusal, StorageBudget, Undefined,
+    Rational, RationalArithmetic, RationalDomain, Refusal, StorageBox, StorageBudget, Undefined,
 };
 use ix_trace_rs::trace;
 use std::{cell::Cell, mem::ManuallyDrop};
@@ -77,7 +77,7 @@ fn observe(
     op: RationalArithmetic<'_>,
     domain: Option<&RationalDomain>,
     bounds: &Bounds,
-    _: &StorageBudget,
+    storage: &StorageBudget,
 ) -> Outcome<Rational> {
     let call = EXPECTED.take().unwrap();
     assert!(std::ptr::eq(call.bounds, bounds));
@@ -99,11 +99,14 @@ fn observe(
     match call.reply {
         0 => Outcome::Completed(Rational::kani_positive_pair(call.answer.0, call.answer.1)),
         1 => Outcome::Stopped(refused(Refusal::RationalOutOfDomain {
-            target: Box::new(
+            target: StorageBox::admitted(
                 target
-                    .checked_copy(bounds, &storage())
+                    .checked_copy(bounds, storage)
                     .expect("the proof's storage is unlimited"),
-            ),
+                bounds,
+                storage,
+            )
+            .expect("the proof's storage is unlimited"),
         })),
         _ => Outcome::Stopped(undefined(Undefined::DivisionByZero)),
     }
