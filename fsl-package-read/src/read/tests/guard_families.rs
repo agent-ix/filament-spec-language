@@ -412,7 +412,6 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
     const FOREIGN_FIXTURE: &str = "fixtures/positive-clause-operations.json";
     let (_fspec, directory, _) = super::fspec_v2_fixtures();
     let mut envelope = super::read_fixture(&directory.join("positive-clause-operations.json"));
-    let mut declarations = Vec::new();
     for (existing, qualified) in [
         ("NotAboveThree", vec!["P"]),
         ("AtMostTwo", vec!["A", "P"]),
@@ -423,19 +422,8 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
             .iter_mut()
             .find(|row| row["name"] == existing)
             .unwrap_or_else(|| panic!("fixture has state clause {existing}"));
-        let declaration = row["declaration"].clone();
         row["name"] = json!("P");
         row["qualified_name"] = json!(qualified);
-        declarations.push((declaration, qualified));
-    }
-    for (declaration, qualified) in declarations {
-        let node = envelope["semantic_graph"]["nodes"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|node| node["node_id"] == declaration)
-            .expect("claim name refers to a graph node");
-        node["declaration"]["qualified_name"] = json!(qualified);
     }
     let admitted = super::admitted_fixture(FOREIGN_FIXTURE, &envelope);
     let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
