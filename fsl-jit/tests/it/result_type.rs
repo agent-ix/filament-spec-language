@@ -249,11 +249,13 @@ fn tail_calls_between_result_representations_return_the_callers_one() {
 #[test]
 fn a_fold_step_calling_another_recursive_group_visits_every_element() {
     matches_the_interpreter(
-        "function other using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else other(n - 1) + 1 }\n\
+        "type Total = Integer;\n\
+         function vals using v(n: Int[0, 4]): Sequence<Int[0, 4]>[2, 2] pure { sequence[n, 1] }\n\
+         function other using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else other(n - 1) + 1 }\n\
          function tail using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else tail(n - 1) }\n\
-         function summed using v(n: Int[0, 4]): Integer pure { fold<Integer>(acc, x in sequence[n, 1]: acc + other(x), identity: 0) + 1 }\n\
-         function tailed using v(n: Int[0, 4]): Integer pure { fold<Integer>(acc, x in sequence[n, 1]: acc + tail(x) + tail(x), identity: 0) + 1 }\n\
-         function outer using v(n: Int[0, 4]): Integer pure decreases(n) { if n = 0 then 0 else fold<Integer>(acc, x in sequence[n, 1]: acc + other(x), identity: 0) + outer(n - 1) }\n",
+         function summed using v(n: Int[0, 4]): Integer pure { fold<Total>(acc, x in vals(n): acc + other(x), identity: 0) + 1 }\n\
+         function tailed using v(n: Int[0, 4]): Integer pure { fold<Total>(acc, x in vals(n): acc + tail(x) + tail(x), identity: 0) + 1 }\n\
+         function outer using v(n: Int[0, 4]): Integer pure decreases(n) { if n = 0 then 0 else fold<Total>(acc, x in vals(n): acc + other(x), identity: 0) + outer(n - 1) }\n",
         &["summed", "tailed", "outer"],
         &[0, 1, 2, 3, 4],
     );
@@ -263,9 +265,11 @@ fn a_fold_step_calling_another_recursive_group_visits_every_element() {
 #[test]
 fn a_fold_nested_in_a_fold_resumes_its_recursive_calls() {
     matches_the_interpreter(
-        "function nest using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Integer>(a, x in sequence[1, 2]: a + fold<Integer>(b, y in sequence[x, n]: b + y + nest(n - 1), identity: 0), identity: 0) }\n\
-         function after using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Integer>(a, x in sequence[1, 2]: fold<Integer>(b, y in sequence[x, n]: b + after(n - 1), identity: a) + after(n - 1) + n, identity: 0) }\n",
-        &["nest", "after"],
+        "type Total = Integer;\n\
+         function vals using v(n: Int[0, 4]): Sequence<Int[0, 4]>[2, 2] pure { sequence[n, 1] }\n\
+         function nest using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Total>(a, x in vals(n): a + fold<Total>(b, y in vals(x): b + y + nest(n - 1), identity: 0), identity: 0) }\n\
+         function trailing using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Total>(a, x in vals(n): fold<Total>(b, y in vals(x): b + trailing(n - 1), identity: a) + trailing(n - 1) + n, identity: 0) }\n",
+        &["nest", "trailing"],
         &[0, 1, 2, 3],
     );
 }
@@ -281,5 +285,16 @@ fn a_returned_call_leaves_the_occurrence_count() {
          function step_cond using v(n: Int[0, 4]): Integer pure decreases(n) { (if n = 0 then 2 else fold<Total>(acc, x in vals(n): if step_cond(n - 1) > 4 then 1 else x, identity: 0)) + 3 }\n",
         &["two_mod", "pair_int", "step_cond"],
         &[0, 1, 2, 3, 4],
+    );
+}
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn a_negated_recursive_call_feeds_the_enclosing_expression() {
+    matches_the_interpreter(
+        "function negated using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else -negated(n - 1) + 5 }\n\
+         function flipped using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 3 else -flipped(n - 1) }\n",
+        &["negated", "flipped"],
+        &[0, 1, 2, 3],
     );
 }
