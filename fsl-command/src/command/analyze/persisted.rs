@@ -111,6 +111,9 @@ pub enum AnalyzeReadError {
     /// The package target's original selection refusal.
     #[error("native package target selection was refused: {0:?}")]
     PackageTarget(Box<fsl_replay::value_check::PackageSelection>),
+    /// The contextual checker refused the carried authored induction evidence.
+    #[error(transparent)]
+    InductionCertificate(Box<fsl_analyze::provider::InductionEvidenceRefusal>),
     /// The original native evaluation invariant failure.
     #[error("native value replay failed: {0:?}")]
     Evaluation(filament_semantic_value::catalog::InternalFault),

@@ -3,8 +3,8 @@
 
 use super::{Candidate, InductionSelection, InductionSelectionRefusal, ProviderRequest};
 use crate::provider::{
-    decode_parameter_model, PackageBytes, ProviderAnswer, ProviderLimits, ProviderPluginInput,
-    ProviderVerdict, ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
+    decode_parameter_model, PackageBytes, ProviderAnswer, ProviderPluginInput, ProviderVerdict,
+    ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_contract_model::CheckedNodeId;
@@ -12,6 +12,10 @@ use filament_exact::{length_amount, Stop, StorageLease};
 use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::RequestIndex;
+use fsl_foundation::{
+    setting::Setting,
+    stop_record::{StopNeeded, StopUnit},
+};
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::value_check::ValueTarget;
@@ -20,6 +24,7 @@ use fsl_replay::{
     CertificateRejection, RefutedQuery, SmtEncodingLimits, SmtProofCheck, SolverStatus,
 };
 pub use fsl_replay::{InductionEncodingRefusal, InductionQueries, InductionQueryPart};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -107,6 +112,9 @@ pub enum InductionEvidenceRefusal {
     /// Canonical package or role identity was unavailable.
     #[error("induction scope identity unavailable")]
     Scope,
+    /// The supplied certificate differs from the independently rebuilt scope.
+    #[error("authored induction certificate scope differs at {0}")]
+    ScopeMismatch(&'static str),
     /// The route's unchanged stop.
     #[error("induction evidence stopped: {0:?}")]
     Stopped(Stop),
@@ -208,7 +216,10 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         {
             return Err(Refusal::Association);
         }
-        let limits = induction_check_limits(request.limits());
+        let limits = request
+            .induction_check
+            .get(&self.request_index())
+            .ok_or(Refusal::Association)?;
         let raw_bytes = [
             base.invocation().query_bytes().len(),
             step.invocation().query_bytes().len(),
@@ -220,7 +231,10 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         .try_fold(0u64, u64::checked_add)
         .ok_or(Refusal::Size)?;
         if raw_bytes > limits.max_certificate_bytes {
-            return Err(Refusal::Size);
+            return Err(certificate_byte_limit(
+                limits.max_certificate_bytes,
+                raw_bytes,
+            ));
         }
         let held = exec.builder().reserve(raw_bytes)?;
         let certificate = AuthoredInductionSmtCertificate {
@@ -234,7 +248,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             },
         };
         let expected = self.encode(&SmtEncodingLimits::default(), owner, exec)?;
-        check(&expected, &certificate, &limits, exec)?;
+        check(&expected, &certificate, limits, exec)?;
         let scope = AuthoredInductionScope::new(
             self.target(),
             self.original_index(),
@@ -444,13 +458,31 @@ impl ProviderRequest<'_> {
 
 // The bounded result reader and the linked route use the same check budget.
 #[doc(hidden)]
-pub fn induction_check_limits(limits: ProviderLimits) -> CertificateCheckLimits {
+pub fn induction_check_limits(bounds: &crate::analyze::EngineBounds) -> CertificateCheckLimits {
+    let defaults = CertificateCheckLimits::default();
     CertificateCheckLimits {
-        max_certificate_bytes: limits
-            .max_total_bytes
-            .min(CertificateCheckLimits::default().max_certificate_bytes),
-        ..CertificateCheckLimits::default()
+        max_certificate_bytes: bounds
+            .get(Setting::CertificateCheckMaxCertificateBytes)
+            .unwrap_or(defaults.max_certificate_bytes),
+        max_certificate_edges: bounds
+            .get(Setting::CertificateCheckMaxCertificateEdges)
+            .unwrap_or(defaults.max_certificate_edges),
+        ..defaults
     }
+}
+
+fn certificate_byte_limit(bound: u64, bytes: u64) -> InductionEvidenceRefusal {
+    InductionEvidenceRefusal::Unverified(SmtProofCheck::Stopped(
+        fsl_replay::IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::CertificateMaxBytes.stop_record(
+                bound,
+                Some(StopNeeded {
+                    amount: filament_exact::Needed::Exact(bytes),
+                    unit: StopUnit::Count,
+                }),
+            )),
+        },
+    ))
 }
 
 fn check(
@@ -511,6 +543,31 @@ pub struct AuthoredInductionScope {
 }
 
 impl AuthoredInductionScope {
+    /// Bind the source route's retained emission and original dependency closure.
+    ///
+    /// # Errors
+    /// The original checked roles and every linked package must be available.
+    pub fn from_source(
+        target: &ValueTarget<'_>,
+        index: RequestIndex,
+        package: &fsl_package::CheckedPackage,
+        emission: &fsl_package::Emission,
+        emit: fsl_package_base::EmitLimits,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, InductionEvidenceRefusal> {
+        let dependencies = crate::analyze::dependency_packages(package, emit)
+            .ok_or(InductionEvidenceRefusal::Scope)?;
+        Self::new(
+            target,
+            index,
+            PackageBytes::of(emission.package()),
+            dependencies
+                .iter()
+                .map(|dep| (dep.identity.as_str(), dep.package.as_slice())),
+            exec,
+        )
+    }
+
     /// Rebuild the exact checked input and occurrence binding under the caller.
     ///
     /// # Errors
@@ -589,6 +646,24 @@ impl AuthoredInductionScope {
             "ordinal": self.ordinal,
         })
     }
+
+    fn differing_member(&self, other: &Self) -> Option<&'static str> {
+        [
+            (self.input == other.input, "input"),
+            (self.dependencies == other.dependencies, "dependencies"),
+            (self.request_index == other.request_index, "request_index"),
+            (self.induction == other.induction, "induction"),
+            (self.claim == other.claim, "claim"),
+            (self.property == other.property, "property"),
+            (self.base == other.base, "base"),
+            (self.step == other.step, "step"),
+            (self.order == other.order, "order"),
+            (self.role == other.role, "role"),
+            (self.ordinal == other.ordinal, "ordinal"),
+        ]
+        .into_iter()
+        .find_map(|(equal, member)| (!equal).then_some(member))
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -659,21 +734,26 @@ impl AuthoredInductionDocument {
         owner: &mut OutputAdmission,
         exec: &mut EvalContext<'_>,
     ) -> Result<(), InductionEvidenceRefusal> {
-        if self.format != FORMAT || self.encoding != ENCODING || self.scope != *scope {
-            return Err(InductionEvidenceRefusal::Scope);
+        if self.format != FORMAT || self.encoding != ENCODING {
+            return Err(InductionEvidenceRefusal::Response);
         }
-        let bytes = [
+        if let Some(member) = self.scope.differing_member(scope) {
+            return Err(InductionEvidenceRefusal::ScopeMismatch(member));
+        }
+        let lengths = [
             &self.base.query,
             &self.step.query,
             &self.base.proof,
             &self.step.proof,
         ]
-        .into_iter()
-        .map(|text| length_amount(text.len()))
-        .try_fold(0u64, u64::checked_add)
-        .ok_or(InductionEvidenceRefusal::Size)?;
-        if bytes > limits.max_certificate_bytes.saturating_mul(2) {
-            return Err(InductionEvidenceRefusal::Size);
+        .map(|text| length_amount(text.len()));
+        let bytes = lengths
+            .into_iter()
+            .map(|len| len / 4 * 3 + len % 4 * 3 / 4)
+            .try_fold(0u64, u64::checked_add)
+            .ok_or(InductionEvidenceRefusal::Size)?;
+        if bytes > limits.max_certificate_bytes {
+            return Err(certificate_byte_limit(limits.max_certificate_bytes, bytes));
         }
         let _held = exec.builder().reserve(bytes)?;
         exec.bounds().poll()?;

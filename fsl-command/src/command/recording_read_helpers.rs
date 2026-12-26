@@ -31,6 +31,7 @@ fn recording_read_native_prefix(
         | AnalyzeReadError::Identity(_)
         | AnalyzeReadError::SourceTarget(_)
         | AnalyzeReadError::PackageTarget(_)
+        | AnalyzeReadError::InductionCertificate(_)
         | AnalyzeReadError::Evaluation(_) => None,
     }
 }

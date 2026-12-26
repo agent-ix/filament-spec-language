@@ -2,11 +2,14 @@
 //! Checked source, package and offline authored induction contracts.
 
 use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_analyze::provider::{
-    InductionEncodingRefusal, InductionInvocation, InductionInvocationEvidence, InductionQueryPart,
+    InductionEncodingRefusal, InductionEvidenceRefusal, InductionInvocation,
+    InductionInvocationEvidence, InductionQueryPart,
 };
 use fsl_eval::context::EvalContext;
-use fsl_replay::{SmtEncodingLimits, SolverStatus};
+use fsl_foundation::Setting;
+use fsl_replay::{IncompleteCause, SmtEncodingLimits, SmtProofCheck, SolverStatus};
 use std::io::Write;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -77,7 +80,10 @@ fn proof(path: &Path, query: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Debug)]
-struct Certified(PathBuf);
+struct Certified {
+    solver: PathBuf,
+    limit: Option<(Setting, u64)>,
+}
 
 impl ExternalProvider for Certified {
     fn settle(
@@ -103,7 +109,7 @@ impl ExternalProvider for Certified {
                 let invocation = selected
                     .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
                     .unwrap();
-                let response = proof(&self.0, invocation.query_bytes());
+                let response = proof(&self.solver, invocation.query_bytes());
                 ProofRun {
                     invocation,
                     response,
@@ -114,17 +120,28 @@ impl ExternalProvider for Certified {
             assert!(selected
                 .certified_answer(&queries, &step, &base, output, &mut exec)
                 .is_err());
-            answers.push(
-                selected
-                    .certified_answer(&queries, &base, &step, output, &mut exec)
-                    .unwrap_or_else(|error| {
-                        panic!(
-                            "{error:?}\nBase:\n{}\nStep:\n{}",
-                            String::from_utf8_lossy(base.invocation.query_bytes()),
-                            String::from_utf8_lossy(step.invocation.query_bytes()),
-                        )
-                    }),
-            );
+            let checked = selected.certified_answer(&queries, &base, &step, output, &mut exec);
+            let answer = if let Some((setting, bound)) = self.limit {
+                let refusal = checked.expect_err("the caller bound must deny proof credit");
+                let InductionEvidenceRefusal::Unverified(SmtProofCheck::Stopped(
+                    IncompleteCause::Stopped { stop },
+                )) = &refusal
+                else {
+                    panic!("expected the original checker bound, got {refusal:?}");
+                };
+                assert_eq!(stop.setting, Some(setting.name()));
+                assert_eq!(stop.bound, Some(bound));
+                selected.evidence_refusal_answer(refusal, &exec).unwrap()
+            } else {
+                checked.unwrap_or_else(|error| {
+                    panic!(
+                        "{error:?}\nBase:\n{}\nStep:\n{}",
+                        String::from_utf8_lossy(base.invocation.query_bytes()),
+                        String::from_utf8_lossy(step.invocation.query_bytes()),
+                    )
+                })
+            };
+            answers.push(answer);
         }
         Ok(answers)
     }
@@ -242,12 +259,63 @@ fn check_certificate(item: &Value) {
     );
 }
 
+fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path) {
+    for setting in [
+        Setting::CertificateCheckMaxCertificateBytes,
+        Setting::CertificateCheckMaxCertificateEdges,
+    ] {
+        let bound = 1;
+        let mut limits = CommandLimits::analyze();
+        limits.set(setting, bound).unwrap();
+        command::with_analyze_execution(
+            &case.json("analyze.json", input),
+            RunLimits::default(),
+            &limits,
+            &mut crate::negotiation::Fr290,
+            vec![induction_engine(Box::new(Certified {
+                solver: solver.to_owned(),
+                limit: Some((setting, bound)),
+            }))],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let meaning = execution.canonical_request(LIMITS.bytes).unwrap();
+                let (reader, compute) = execution.into_parts();
+                let live = compute.execute().unwrap();
+                let item = &live.value.as_value()["items"][0];
+                assert_eq!(item["record"]["result"], "incomplete", "{item}");
+                assert!(item.get("certificate").is_none());
+
+                // Bind this read to its actual request and substitute only
+                // the result previously proved under a larger check budget.
+                let mut altered = stored.clone();
+                altered["meaning"] = json!(meaning);
+                let checked = reader.read(&serde_json::to_vec(&altered).unwrap(), LIMITS);
+                let Err(command::AnalyzeReadError::ReplayStopped(
+                    fsl_replay_base::outcome::Stop::Stopped(stop),
+                )) = checked
+                else {
+                    panic!("persisted proof did not preserve the checker bound");
+                };
+                assert_eq!(stop.setting, Some(setting.name()));
+                assert_eq!(stop.bound, Some(bound));
+            },
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 #[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
 #[trace("FR-1064-AC-12", "FR-621-AC-48")]
 fn checked_induction_round_trips_from_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
-    let engine = || induction_engine(Box::new(Certified(solver.clone())));
+    let engine = || {
+        induction_engine(Box::new(Certified {
+            solver: solver.clone(),
+            limit: None,
+        }))
+    };
     let (case, inputs) = paths_for_source(
         POSITIVE,
         json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]),
@@ -256,7 +324,7 @@ fn checked_induction_round_trips_from_source_and_package() {
     for input in inputs {
         let document = prove(&case, &input, vec![engine()]);
         check_certificate(&document["items"][0]);
-        command::with_analyze_execution(
+        let stored = command::with_analyze_execution(
             &case.json("analyze.json", &input),
             RunLimits::default(),
             &CommandLimits::analyze(),
@@ -301,8 +369,30 @@ fn checked_induction_round_trips_from_source_and_package() {
                     certificate["document"]["base"]["query"] = queries[1].clone()
                 });
                 reject(&|certificate| certificate["document"]["step"]["proof"] = "aG9sZQ".into());
+
+                let mut altered = stored.clone();
+                let proof =
+                    &mut altered["outcome"]["items"][0]["certificate"]["document"]["step"]["proof"];
+                let mut commands =
+                    String::from_utf8(URL_SAFE_NO_PAD.decode(proof.as_str().unwrap()).unwrap())
+                        .unwrap();
+                let rule = commands.find(":rule ").unwrap() + ":rule ".len();
+                let end = commands[rule..]
+                    .find(|character: char| character.is_ascii_whitespace() || character == ')')
+                    .unwrap();
+                commands.replace_range(rule..rule + end, "authored_unapproved_rule");
+                *proof = URL_SAFE_NO_PAD.encode(commands).into();
+                assert!(matches!(
+                    reader.read(&serde_json::to_vec(&altered).unwrap(), LIMITS),
+                    Err(command::AnalyzeReadError::InductionCertificate(refusal))
+                        if matches!(*refusal, InductionEvidenceRefusal::Unverified(
+                            SmtProofCheck::Unverifiable { .. }
+                        ))
+                ));
+                stored
             },
         )
         .unwrap();
+        check_caller_limits(&case, &input, &stored, &solver);
     }
 }

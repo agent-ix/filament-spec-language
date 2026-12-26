@@ -595,6 +595,8 @@ pub struct ProviderRequest<'r> {
     targets: Vec<ProviderTarget<'r>>,
     /// Caller's explicit case ceiling for each value item, by local index.
     value_max_cases: BTreeMap<RequestIndex, std::num::NonZeroU64>,
+    /// Original native checker ceilings for selected induction items.
+    induction_check: BTreeMap<RequestIndex, fsl_replay::CertificateCheckLimits>,
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
     limits: ProviderLimits,
@@ -2797,6 +2799,7 @@ pub(crate) struct ProviderWork<'a> {
     emit: EmitLimits,
     read: fsl_package_base::V2ReadLimits,
     value_max_cases: Option<std::num::NonZeroU64>,
+    induction_check: fsl_replay::CertificateCheckLimits,
     selection: ProviderSelection<'a>,
 }
 
@@ -2860,7 +2863,7 @@ pub fn provider_item<'a>(
     backend: &BackendId,
     input: ProviderItemInput<'a>,
 ) -> AnalyzeItem<'a> {
-    provider_item_over(index, backend, input, None, None)
+    provider_item_over(index, backend, input, None, None, Default::default())
 }
 
 /// [`provider_item`] over the run's one strict read of its package, when the
@@ -2871,6 +2874,7 @@ pub(crate) fn provider_item_over<'a>(
     input: ProviderItemInput<'a>,
     shared: Option<Shared<'a>>,
     value_max_cases: Option<std::num::NonZeroU64>,
+    induction_check: fsl_replay::CertificateCheckLimits,
 ) -> AnalyzeItem<'a> {
     let family = claim_family(input.package, ItemKind::Formula, input.claim);
     AnalyzeItem::new_with_provider(
@@ -2886,6 +2890,7 @@ pub(crate) fn provider_item_over<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases,
+            induction_check,
             selection: ProviderSelection::Value(input.selection.map(Box::new), input.value),
         },
     )
@@ -2915,6 +2920,7 @@ pub(crate) fn package_provider_item<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases: input.max_cases,
+            induction_check: input.induction_check,
             selection: ProviderSelection::Value(Ok(Box::new(input.target)), input.value),
         },
     )
@@ -2943,6 +2949,7 @@ pub(crate) fn package_composition_provider_item<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases: None,
+            induction_check: Default::default(),
             selection: ProviderSelection::Composition(
                 input.target,
                 Some(PackageCompositionScope {
@@ -2979,6 +2986,7 @@ pub(crate) struct PackageProviderInput<'a> {
     /// The value limits a reported counterexample is replayed under.
     pub(crate) value: filament_exact::ValueLimits,
     pub(crate) max_cases: Option<std::num::NonZeroU64>,
+    pub(crate) induction_check: fsl_replay::CertificateCheckLimits,
 }
 
 /// An `operation-contract` item at `claim` for an external provider. The
@@ -3017,6 +3025,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             emit,
             read,
             value_max_cases: None,
+            induction_check: Default::default(),
             selection: ProviderSelection::Contract(
                 selection.map(Box::new),
                 universe_selectors,
@@ -3056,6 +3065,7 @@ pub(crate) fn composition_provider_item_over<'a>(
             emit,
             read,
             value_max_cases: None,
+            induction_check: Default::default(),
             selection: ProviderSelection::Composition(target, None),
         },
     )
@@ -3368,6 +3378,7 @@ pub(crate) fn settle_items(
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut value_max_cases = BTreeMap::new();
+        let mut induction_check = BTreeMap::new();
         let mut indices = Vec::new();
         for (index, work) in &members {
             match (&work.routed, work.selection.target()) {
@@ -3386,6 +3397,7 @@ pub(crate) fn settle_items(
                     if matches!(&target, ProviderTarget::Value(value) if value.induction().is_some())
                     {
                         local.restrict_to_induction(|id| engines.get(id).map(Engine::descriptor));
+                        induction_check.insert(local.index(), work.induction_check);
                     }
                     if let Some(limit) = work.value_max_cases {
                         value_max_cases.insert(local.index(), limit);
@@ -3606,6 +3618,7 @@ pub(crate) fn settle_items(
             items: routed,
             targets,
             value_max_cases,
+            induction_check,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits,

@@ -48,7 +48,7 @@ pub(super) fn verify_certificate(
             InductionEvidenceRefusal::Unverified(fsl_replay::SmtProofCheck::Stopped(
                 fsl_replay::IncompleteCause::Stopped { stop },
             )) => replay_stop(fsl_replay_base::outcome::Stop::Stopped(stop)),
-            _ => AnalyzeReadError::Context("/items/certificate/document"),
+            refusal => AnalyzeReadError::InductionCertificate(Box::new(refusal)),
         }
     }
 
@@ -65,25 +65,12 @@ pub(super) fn verify_certificate(
                 .ok_or(AnalyzeReadError::Context(
                     "/items/certificate/document/scope",
                 ))?;
-            let dependencies = package
-                .dependencies()
-                .keys()
-                .map(|identity| {
-                    fsl_package::dependency_emission(package, identity)
-                        .map(|emission| (identity.as_str(), emission))
-                        .ok_or(AnalyzeReadError::Context(
-                            "/items/certificate/document/scope/dependencies",
-                        ))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            AuthoredInductionScope::from_input(
+            AuthoredInductionScope::from_source(
                 target,
                 index,
-                emission.package().name(),
-                emission.package().bytes(),
-                dependencies
-                    .iter()
-                    .map(|(name, emission)| (*name, emission.package().bytes())),
+                package,
+                emission,
+                inputs.limits.subject.emit,
                 ctx,
             )
         }
@@ -109,7 +96,7 @@ pub(super) fn verify_certificate(
         .verify(
             &scope,
             target,
-            &induction_check_limits(inputs.provider_options.provider_limits),
+            &induction_check_limits(&inputs.limits.engines),
             owner,
             ctx,
         )
