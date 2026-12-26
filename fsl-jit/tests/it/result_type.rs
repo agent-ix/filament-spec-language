@@ -205,3 +205,81 @@ fn a_resumed_bounded_result_reaches_its_caller_as_a_number() {
         }
     }
 }
+
+/// Every selected function returns the interpreter's value, at its occurrence
+/// peak, for each `n` in `depths`.
+fn matches_the_interpreter(declarations: &str, functions: &[&str], depths: &[i64]) {
+    let package = package_of(declarations);
+    let mut wrong = Vec::new();
+    for function in functions {
+        let prepared = prepare(&package, &[function]);
+        assert!(
+            unsupported_names(&prepared).is_empty(),
+            "{function} is supported"
+        );
+        for depth in depths {
+            let arguments = [int(*depth)];
+            let expected = interpreted(&package, function, &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
+            if actual.result != expected.result {
+                wrong.push(format!(
+                    "{function}({depth}): jit {:?}, interpreter {:?}",
+                    actual.result, expected.result
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn tail_calls_between_result_representations_return_the_callers_one() {
+    matches_the_interpreter(
+        "function wide using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else narrow(n - 1) }\n\
+         function narrow using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then 2 else wide(n - 1) mod 7 }\n\
+         function product using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 2 else product(n - 1) * factor(n - 1) }\n\
+         function factor using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then 3 else product(n - 1) mod 7 }\n",
+        &["wide", "narrow", "product", "factor"],
+        &[0, 1, 2, 3, 4],
+    );
+}
+
+#[trace("FR-1056-AC-2")]
+#[test]
+fn a_fold_step_calling_another_recursive_group_visits_every_element() {
+    matches_the_interpreter(
+        "function other using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else other(n - 1) + 1 }\n\
+         function tail using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else tail(n - 1) }\n\
+         function summed using v(n: Int[0, 4]): Integer pure { fold<Integer>(acc, x in sequence[n, 1]: acc + other(x), identity: 0) + 1 }\n\
+         function tailed using v(n: Int[0, 4]): Integer pure { fold<Integer>(acc, x in sequence[n, 1]: acc + tail(x) + tail(x), identity: 0) + 1 }\n\
+         function outer using v(n: Int[0, 4]): Integer pure decreases(n) { if n = 0 then 0 else fold<Integer>(acc, x in sequence[n, 1]: acc + other(x), identity: 0) + outer(n - 1) }\n",
+        &["summed", "tailed", "outer"],
+        &[0, 1, 2, 3, 4],
+    );
+}
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn a_fold_nested_in_a_fold_resumes_its_recursive_calls() {
+    matches_the_interpreter(
+        "function nest using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Integer>(a, x in sequence[1, 2]: a + fold<Integer>(b, y in sequence[x, n]: b + y + nest(n - 1), identity: 0), identity: 0) }\n\
+         function after using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Integer>(a, x in sequence[1, 2]: fold<Integer>(b, y in sequence[x, n]: b + after(n - 1), identity: a) + after(n - 1) + n, identity: 0) }\n",
+        &["nest", "after"],
+        &[0, 1, 2, 3],
+    );
+}
+
+#[trace("FR-1056-AC-3")]
+#[test]
+fn a_returned_call_leaves_the_occurrence_count() {
+    matches_the_interpreter(
+        "type Total = Int[0, 20];\n\
+         function vals using v(n: Int[0, 4]): Sequence<Int[0, 4]>[1, 1] pure { sequence[n] }\n\
+         function two_mod using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { (if n = 0 then 3 else two_mod(n - 1) + two_mod(n - 1)) mod 7 }\n\
+         function pair_int using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { ((if n = 0 then 3 else pair_int(n - 1)) + (if n = 0 then 4 else pair_int(n - 1))) mod 5 }\n\
+         function step_cond using v(n: Int[0, 4]): Integer pure decreases(n) { (if n = 0 then 2 else fold<Total>(acc, x in vals(n): if step_cond(n - 1) > 4 then 1 else x, identity: 0)) + 3 }\n",
+        &["two_mod", "pair_int", "step_cond"],
+        &[0, 1, 2, 3, 4],
+    );
+}
