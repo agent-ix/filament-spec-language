@@ -592,6 +592,7 @@ pub fn recompile_with_temporal_selections_and_counter<W: SourceWriter, C: ParseC
 }
 
 #[implements("FR-121-AC-42", "FR-121-AC-43", "FR-121-AC-45")]
+#[implements("FR-357-AC-21")]
 fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     request: &RecompileInput<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -714,6 +715,20 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     } else {
         RecompileClocks::Explicit(temporal_selections)
     };
+    crate::execute::recompile::poll(exec)?;
+    let mut division_definitions = request.package().integer_division_definitions().peekable();
+    let integer_division = if division_definitions.peek().is_some() {
+        Some(
+            fsl_semantics::check::admit_integer_division_with(
+                division_definitions,
+                None,
+                &mut |_| crate::execute::recompile::poll(exec),
+            )?
+            .map_err(|_| ReplayRequestRefusal::AdmissionMismatch)?,
+        )
+    } else {
+        None
+    };
     let (compiled, evidence) = run_spine_units::<W, _>(
         SpineUnitRun {
             units: &units,
@@ -721,6 +736,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
             packages,
             dependencies: &dependencies,
             clocks,
+            integer_division,
             limits: limits.spine,
             refinement_internals: request.refinement_internals(),
             check_mode: request.package().check_mode(),
@@ -1091,6 +1107,7 @@ struct SpineUnitRun<'a> {
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &'a DependencyInput,
     clocks: RecompileClocks<'a>,
+    integer_division: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
     limits: SpineLimits,
     refinement_internals: Option<&'a [filament_contract_model::CheckedRefinementInternal]>,
     check_mode: filament_semantic_value::checking::CheckMode,
@@ -1148,6 +1165,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         packages,
         dependencies,
         clocks,
+        integer_division,
         limits,
         refinement_internals,
         check_mode,
@@ -1237,6 +1255,7 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         &admitted,
         spine::UnitCheckOptions {
             temporal_selections: &check_selections,
+            integer_division,
             clocks: match clocks {
                 RecompileClocks::Explicit(_) => None,
                 RecompileClocks::ByName(clocks) => Some(clocks),

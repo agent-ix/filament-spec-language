@@ -2778,7 +2778,7 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
 fn parity_unit() -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
-         profile d = \"filament.value.integer-division.floor/v1\";\n\
+         {PARITY_DIVISION_HEADER}\
          function inc using v(x: Int[0, 9]): Integer pure {{ x + 1 }}\n\
          function inv using v(x: Int[1, 9]): Rational[0, 1; 1, 9] pure {{ 1 / x }}\n\
          function dec using v(x: Int[0, 9]): Integer pure {{ x - 1 }}\n\
@@ -2790,6 +2790,8 @@ fn parity_unit() -> String {
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     )
 }
+
+const PARITY_DIVISION_HEADER: &str = "profile d = \"filament.value.integer-division.floor/v1\";\n";
 
 /// A request replaying `function` of [`parity_unit`] with `source`, built
 /// from its parameter 0's node id.
@@ -3533,6 +3535,113 @@ mod operator_arm {
             matches!(report.result(), OperatorParityResult::Refused(refusal)
                 if matches!(refusal.as_ref(), ReplayRefusal::ScalarIdentity(mismatch)
                     if matches!(mismatch.as_ref(), crate::execute::ScalarIdentityMismatch::Operator { .. }))),
+            "{report:?}"
+        );
+    }
+
+    #[trace("TC-904", "FR-357-AC-21")]
+    #[test]
+    fn tc_904_division_parity_reuses_the_original_external_law() {
+        use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
+        use fsl_semantics::{
+            check::admit_integer_division, model::intake::ModelPackageInput, value::DefinitionRole,
+        };
+
+        let floor = DefinitionRole::IntegerDivisionFloor;
+        let admitted = admit_integer_division(&[floor.reference()], None).unwrap();
+        let source = parity_unit().replace(PARITY_DIVISION_HEADER, "");
+        let fixture = FixtureContext::new();
+        let compiled = crate::compile_entry::compile_package(
+            CompileRequest {
+                integer_division: Some(&admitted),
+                ..CompileRequest::new(
+                    CompileUnit {
+                        source: SourceIdentity::new(AUTHORITY, IDENTITY),
+                        package_name: "fixture".to_owned(),
+                        path: IDENTITY,
+                        bytes: source.as_bytes(),
+                    },
+                    &ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    Default::default(),
+                    ReplayLimits::default(),
+                )
+            },
+            &fixture.exec(),
+        )
+        .expect("the external law is admitted by the original compilation");
+        let package = compiled.package().bytes();
+        let claim = || {
+            claim(
+                ScalarOperation::Divide {
+                    left: signed_operand(-7),
+                    right: signed_operand(2),
+                    profile: filament_exact::DivisionProfile::Floor,
+                },
+                completed(-4),
+            )
+        };
+        let check = |document: &[u8], source: &str| {
+            let claim = claim();
+            let mut wire = wire_for("quotient", &claim);
+            wire.package = fsl_replay_base::request::package::ReplayPackage::read(document, 1 << 30)
+                .expect("a complete replay package document");
+            wire.byte_provision[0].2 = source.as_bytes().to_vec();
+            replay_operator_parity_with_input(wire, claim, ReplayLimits::default())
+        };
+        let report = check(package, &source);
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        let original: serde_json::Value = serde_json::from_slice(package).unwrap();
+        fn selections(document: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+            document["lock"]["definition_selections"]
+                .as_array_mut()
+                .unwrap()
+        }
+        let division_index = original["lock"]["definition_selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|row| row["identity"] == floor.identity())
+            .expect("the original lock retains the selected law");
+        let truncating = serde_json::to_value(DefinitionRole::IntegerDivisionTruncating.reference())
+            .unwrap();
+        let mut conflict = original.clone();
+        selections(&mut conflict).push(truncating.clone());
+        let mut wrong_owner = original.clone();
+        selections(&mut wrong_owner)[division_index]["authority"] = "foreign".into();
+        for document in [conflict, wrong_owner] {
+            let report = check(&serde_json::to_vec(&document).unwrap(), &source);
+            assert!(
+                matches!(report.result(), OperatorParityResult::Refused(refusal)
+                    if matches!(refusal.as_ref(), ReplayRefusal::Request(
+                        ReplayRequestRefusal::AdmissionMismatch))),
+                "{report:?}"
+            );
+        }
+
+        let mut missing = original.clone();
+        let misplaced = selections(&mut missing).remove(division_index);
+        let mut wrong_scope = missing.clone();
+        wrong_scope["lock"]["profile_selections"] =
+            serde_json::json!([{ "role": "integer_division", "definition": misplaced }]);
+        for document in [missing, wrong_scope] {
+            let report = check(&serde_json::to_vec(&document).unwrap(), &source);
+            assert!(
+                matches!(report.result(), OperatorParityResult::Refused(refusal)
+                    if matches!(refusal.as_ref(), ReplayRefusal::Recompile { refusal, .. }
+                        if refusal.cause() == Some("missing-selection"))),
+                "{report:?}"
+            );
+        }
+
+        let mut conflicted_header = original;
+        selections(&mut conflicted_header)[division_index] = truncating;
+        let report = check(&serde_json::to_vec(&conflicted_header).unwrap(), &parity_unit());
+        assert!(
+            matches!(report.result(), OperatorParityResult::Refused(refusal)
+                if matches!(refusal.as_ref(), ReplayRefusal::Recompile { refusal, .. }
+                    if refusal.cause() == Some("conflicting-definition"))),
             "{report:?}"
         );
     }
