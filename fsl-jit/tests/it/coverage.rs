@@ -184,6 +184,11 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         br#"{"vectors":[]}"#,
     )
     .expect("the empty parity corpus writes");
+    let parity_number = compared_call(&package, &prepared, "makeNumber", &[int(7)]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(parity_number)) = parity_number.outcome else {
+        panic!("the parity number union member is constructed");
+    };
+    let parity_number: Arc<[Value]> = vec![parity_number].into();
     let parity_source = b"union Choice { Number(Int[0, 9]), Flag(Boolean) };".to_vec();
     let source_files = vec![SourceFile {
         path: "union.native".to_owned(),
@@ -199,7 +204,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             source_files: source_files.clone(),
             package: Arc::clone(&package),
             function: "identity".to_owned(),
-            arguments: vec![vec![number.clone()]],
+            arguments: vec![Arc::clone(&parity_number)],
         },
         ParityFunctionCase {
             id: "union-parameter-with-case".to_owned(),
@@ -207,7 +212,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             source_files: source_files.clone(),
             package: Arc::clone(&package),
             function: "inspect".to_owned(),
-            arguments: vec![vec![number.clone()]],
+            arguments: vec![Arc::clone(&parity_number)],
         },
         ParityFunctionCase {
             id: "seq-without-arguments".to_owned(),
@@ -215,7 +220,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             source_files,
             package,
             function: "sequence".to_owned(),
-            arguments: vec![vec![]],
+            arguments: vec![Vec::<Value>::new().into()],
         },
     ]);
     let jit = Jit;

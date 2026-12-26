@@ -109,7 +109,7 @@ pub struct ParityFunctionCase {
     /// The selected function name.
     pub function: String,
     /// Argument tuples compared for the selected function.
-    pub arguments: Vec<Vec<Value>>,
+    pub arguments: Vec<Arc<[Value]>>,
 }
 
 /// The value limits parity calls run under by default, and under which
@@ -494,7 +494,29 @@ pub(crate) fn run_selected_with_reference(
 
 struct ParityFunction {
     name: String,
-    arguments: Vec<Vec<Value>>,
+    arguments: Vec<ParityArgumentTuple>,
+}
+
+#[derive(Debug)]
+enum ParityArgumentTuple {
+    Owned(Vec<Value>),
+    Shared(Arc<[Value]>),
+}
+
+impl ParityArgumentTuple {
+    fn as_slice(&self) -> &[Value] {
+        match self {
+            Self::Owned(values) => values,
+            Self::Shared(values) => values,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> Option<&mut [Value]> {
+        match self {
+            Self::Owned(values) => Some(values),
+            Self::Shared(_) => None,
+        }
+    }
 }
 
 struct ParityClause {
@@ -592,7 +614,12 @@ fn run_with_reference(
         environment: ObjectEnvironment::default(),
         functions: vec![ParityFunction {
             name: function.function.clone(),
-            arguments: function.arguments.clone(),
+            arguments: function
+                .arguments
+                .iter()
+                .cloned()
+                .map(ParityArgumentTuple::Shared)
+                .collect(),
         }],
         clauses: Vec::new(),
     }));
@@ -844,7 +871,10 @@ fn record_unprepared_unit(
     storage: &StorageBudget,
 ) -> Result<(), ParityRefusal> {
     for function in &unit.functions {
-        let source_arguments = function.arguments.first().map_or(&[][..], Vec::as_slice);
+        let source_arguments = function
+            .arguments
+            .first()
+            .map_or(&[][..], ParityArgumentTuple::as_slice);
         for report in reports.iter_mut() {
             record_finding(
                 report,
@@ -1039,10 +1069,12 @@ fn compare_unit(
                 let first = unit.functions.first();
                 let first_clause = unit.clauses.first();
                 let arguments = match first.and_then(|function| function.arguments.first()) {
-                    Some(arguments) => {
-                        copy_values(arguments, coverage_ctx.bounds(), coverage_ctx.builder())
-                            .map_err(ParityRefusal::Stopped)?
-                    }
+                    Some(arguments) => copy_values(
+                        arguments.as_slice(),
+                        coverage_ctx.bounds(),
+                        coverage_ctx.builder(),
+                    )
+                    .map_err(ParityRefusal::Stopped)?,
                     None => match first_clause {
                         Some(clause) => clause_arguments(
                             &clause.observations,
@@ -1349,7 +1381,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             let fault_arguments = function
                 .arguments
                 .get(*fault_argument_index)
-                .map_or(&[][..], Vec::as_slice);
+                .map_or(&[][..], ParityArgumentTuple::as_slice);
             record_finding(
                 report,
                 limits.max_reported,
@@ -1370,6 +1402,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             continue;
         }
         for arguments in &function.arguments {
+            let arguments = arguments.as_slice();
             check_cancel(cancel)?;
             if unsupported {
                 continue;
@@ -2144,6 +2177,9 @@ fn materialize_composite_arguments(
             continue;
         };
         for (tuple_index, tuple) in function.arguments.iter_mut().enumerate() {
+            let Some(tuple) = tuple.as_mut_slice() else {
+                continue;
+            };
             for (position, argument) in tuple.iter_mut().enumerate() {
                 let Some((_, value_type)) = signature.parameters().get(position) else {
                     continue;
@@ -2785,7 +2821,13 @@ impl ProgramGenerator {
                         .collect()
                 })
                 .collect();
-            functions.push(ParityFunction { name, arguments });
+            functions.push(ParityFunction {
+                name,
+                arguments: arguments
+                    .into_iter()
+                    .map(ParityArgumentTuple::Owned)
+                    .collect(),
+            });
         }
         Ok((source.into_bytes(), functions))
     }
@@ -3087,9 +3129,12 @@ mod generator_tests {
                     "four tuples for {}",
                     function.name
                 );
-                let arity = function.arguments[0].len();
+                let arity = function.arguments[0].as_slice().len();
                 assert!(arity <= 4, "at most four parameters for {}", function.name);
-                assert!(function.arguments.iter().all(|tuple| tuple.len() == arity));
+                assert!(function
+                    .arguments
+                    .iter()
+                    .all(|tuple| tuple.as_slice().len() == arity));
             }
             assert!(source.matches("function ").count() <= 8);
             for (index, function) in functions.iter().enumerate() {
@@ -3157,8 +3202,12 @@ mod generator_tests {
                 types[6] += 1;
             }
             for function in &functions {
-                for (position, first) in
-                    function.arguments.first().into_iter().flatten().enumerate()
+                for (position, first) in function
+                    .arguments
+                    .first()
+                    .into_iter()
+                    .flat_map(|tuple| tuple.as_slice().iter())
+                    .enumerate()
                 {
                     if let Value::Integer(first) = first {
                         let Some(Value::Integer(last)) = function
