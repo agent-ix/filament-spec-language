@@ -518,8 +518,8 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
             pending.extend(node.children());
         };
         let expected_location = match offending_bound {
-            "low" => low_location,
-            _ => high_location,
+            "low" => low_location.clone(),
+            _ => high_location.clone(),
         };
         let expected = crate::common::with_ctx(&bounds, None, |ctx| {
             package.evaluate_clause(&crate::common::name(clause_name), &input, ctx)
