@@ -125,6 +125,7 @@ impl Generated {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
+             law integer.division = euclidean;\n\
              {helper}function generated using v(a: Int[-31, 31], b: Int[1, 31]): Integer pure {{ {expression} }}\n"
         );
         Self {
@@ -293,5 +294,12 @@ mod tests {
     #[test]
     fn seeded_wrong_backend_is_detected() {
         mutant_is_detected(b"120\n");
+    }
+
+    #[test]
+    fn every_selector_agrees() {
+        for selector in 0..8 {
+            fuzz(&[17, 3, selector]);
+        }
     }
 }
