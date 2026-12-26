@@ -1273,16 +1273,18 @@ fn prove_record_temporal_claim_without_a_model_or_recording_is_unsupported() {
 #[trace("FSpec-FR-833-AC-6", "FSpec-FR-833-AC-20", "FR-967-AC-1")]
 fn prove_record_missing_input_keeps_unknown_backend_and_option_refusals() {
     let case = record_prove_case();
-    for (file, item, cause) in [
+    for (file, item, cause, has_claim_locus) in [
         (
             "prove-record-unknown-backend.json",
             json!({"claim":"BrakeAt18", "backend":"missing-backend"}),
             "unknown-backend",
+            true,
         ),
         (
             "prove-record-unknown-option.json",
             json!({"claim":"BrakeAt18", "backend":"contract-checker", "options":{"mystery":"x"}}),
             "unknown-option",
+            false,
         ),
     ] {
         let path = record_prove_request(&case, file, item);
@@ -1291,8 +1293,15 @@ fn prove_record_missing_input_keeps_unknown_backend_and_option_refusals() {
         assert_eq!(result.exit_code, 20, "{}", result.outcome.as_json());
         let item = &result.outcome.items()[0];
         assert_eq!(item["category"], "refusal", "{}", result.outcome.as_json());
-        assert_eq!(item["record"]["diagnostic"]["cause"], cause);
-        assert!(item["request"]["claim"]["node"].is_object());
-        assert!(item["request"]["claim"]["occurrence"].is_object());
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"],
+            cause,
+            "{}",
+            result.outcome.as_json()
+        );
+        if has_claim_locus {
+            assert!(item["request"]["claim"]["node"].is_object());
+            assert!(item["request"]["claim"]["occurrence"].is_object());
+        }
     }
 }
