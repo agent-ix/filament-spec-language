@@ -179,7 +179,7 @@ impl ExternalProvider for CheckProjection {
 #[trace("FR-1064-AC-12")]
 fn induction_refusals_name_the_domain_or_predecessor() {
     let sequence = "
-predicate P using values(n: Sequence<Integer>): Boolean { true }
+predicate P using values(n: Sequence<Integer>): Boolean { 1 = 1 }
 predicate B using values(b: Sequence<Integer>): Boolean { true }
 predicate S using values(x: Sequence<Integer>, y: Sequence<Integer>): Boolean { false }
 function O using values(x: Sequence<Integer>): Integer pure { 0 }
@@ -203,15 +203,13 @@ induction SequenceRank of P { base B; step S; order O; }
         ),
     ];
     for (source, refusal, name) in cases {
-        let (case, inputs) = paths_for_source(
-            &source,
-            json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]),
-        );
+        let (case, inputs) =
+            paths_for_source(&source, json!([{"claim":"P","kind":"value-validity"}]));
         for input in inputs {
             let engine = induction_engine(Box::new(CheckProjection(Some(refusal.clone()))));
             let document = prove(&case, &input, vec![engine]);
             let item = &document["items"][0];
-            assert_eq!(item["record"]["result"], "unsupported", "{item}");
+            assert_eq!(item["record"]["result"], "unsupported", "{name}: {item}");
             assert_eq!(item["record"]["diagnostic"]["detail"]["form"], name);
         }
     }

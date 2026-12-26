@@ -960,11 +960,12 @@ impl<'a> AnalyzeReadContext<'a> {
                 continue;
             }
             let index = record.request_index();
-            let expected = self
+            let (expected, claim_name) = self
                 .selection
                 .requests()
                 .iter()
-                .find(|expected| {
+                .zip(self.selection.claim_names())
+                .find(|(expected, _)| {
                     expected["request_index"].as_u64() == u64::try_from(index.get()).ok()
                 })
                 .ok_or(AnalyzeReadError::Context("/items/certificate/request"))?;
@@ -980,6 +981,14 @@ impl<'a> AnalyzeReadContext<'a> {
                 return Err(AnalyzeReadError::Context("/items/certificate/provider"));
             }
             let read: ReadItem = serde_json::from_value(item.clone())?;
+            let graph = self.inputs.wire_graph(&self.selection, &ctx)?;
+            if Some(read.request_index) != expected["request_index"].as_u64()
+                || read.claim_name.as_ref() != Some(claim_name)
+                || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
+                    != *expected
+            {
+                return Err(AnalyzeReadError::Context("/items/certificate/request"));
+            }
             let target = self.value_target(&read, expected, &ctx)?;
             let certificate = read
                 .certificate

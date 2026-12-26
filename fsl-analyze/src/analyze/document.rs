@@ -6032,6 +6032,33 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     ledger: &'a SettledLedger,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    with_admitted_source_and_checkpoint(
+        run,
+        registry,
+        negotiate,
+        owner,
+        fsl_replay::Operation::Analyze,
+        checkpoint,
+        ledger,
+        visit,
+    )
+}
+
+/// Retain the original checked source selection and emission for the command's
+/// contextual outcome read. Both Analyze and Prove use the same admission.
+#[doc(hidden)]
+#[implements("FR-621-AC-48")]
+#[allow(clippy::too_many_arguments)]
+pub fn with_admitted_source_and_checkpoint<'a, R>(
+    run: AnalyzeRun<'a>,
+    registry: &'a Registry,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
+    operation: fsl_replay::Operation,
+    checkpoint: super::ItemCheckpoint<'a>,
+    ledger: &'a SettledLedger,
+    visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
+) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
     let cancel = owner.bounds().cancel().clone();
@@ -6040,7 +6067,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
         negotiate,
         owner,
         Vec::new(),
-        fsl_replay::Operation::Analyze,
+        operation,
         checkpoint,
         ledger,
         |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
