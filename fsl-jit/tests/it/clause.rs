@@ -472,7 +472,17 @@ fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
 fn seq_checks_bounds_at_the_source_child_in_order() {
     let (package, _) = reach_package();
     let package = Arc::new(package);
-    let prepared = crate::common::prepare(&package, &["SeqHighLimit", "SeqLowBeforeHigh"]);
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[
+                EntrySelection::clause(crate::common::name("SeqHighLimit")),
+                EntrySelection::clause(crate::common::name("SeqLowBeforeHigh")),
+            ],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the sequence clauses prepare");
     let mut limits = crate::common::ROOMY;
     limits.integer_bits = 1;
     let bounds = crate::common::bounds(limits);
