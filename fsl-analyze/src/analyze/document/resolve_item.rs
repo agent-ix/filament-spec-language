@@ -70,6 +70,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FR-507-AC-1")]
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
+#[implements("FSpec-FR-833-AC-7")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 #[allow(clippy::too_many_arguments)]
@@ -175,16 +176,6 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             }
         }
     };
-    if kind == Capability::TemporalSatisfaction
-        && selection.prove_pointer_index.is_some()
-        && selection.recording.is_none()
-        && checked_record_temporal_clause(package, name)
-    {
-        return selection.settlement(
-            unsupported_prove_record_without_recording(index, name),
-            Some(kind),
-        );
-    }
     // A `composition` request cannot be serialized as a typed composition
     // item when its name resolves to an ordinary claim. Settle that
     // inapplicable kind before constructing the typed request echo.
@@ -303,10 +294,21 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         backend_options: &backend_options,
         exec,
     };
-    let (extent, candidates) = match route.select() {
+    let (extent, mut candidates) = match route.select() {
         Ok(result) => result,
         Err(refused) => return refused.with_settlement_kind(kind),
     };
+    if kind == Capability::TemporalSatisfaction
+        && selection.prove_pointer_index.is_some()
+        && selection.recording.is_none()
+        && checked_record_temporal_clause(package, name)
+        && matches!(&candidates, CandidateOutcome::Candidates(set) if !set.candidates().is_empty())
+    {
+        candidates = CandidateOutcome::Candidates(fsl_route::CandidateSet::none(
+            kind,
+            named.as_ref(),
+        ));
+    }
     let resolved = FinishState {
         package,
         subject,
@@ -348,23 +350,6 @@ fn checked_record_temporal_clause(package: &CheckedPackage, name: &str) -> bool 
                 filament_exact::ValueType::Composite(_)
             )
         })
-}
-
-/// Settle a record claim before candidate dispatch when no recording was
-/// supplied. This preserves the resolved claim occurrence and temporal kind.
-#[implements("FSpec-FR-833-AC-7")]
-fn unsupported_prove_record_without_recording(index: RequestIndex, name: &str) -> ResolvedItem {
-    let mut detail = Map::new();
-    detail.insert("requires".to_owned(), json!("a model or a recording"));
-    ResolvedItem::Settled {
-        claim_name: Some(name.to_owned()),
-        scoped: false,
-        record: Box::new(TerminalRecord::disposition_unsupported(
-            index,
-            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-            detail,
-        )),
-    }
 }
 
 #[implements("FR-940-AC-54")]

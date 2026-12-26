@@ -1216,9 +1216,7 @@ fn prove_known_backend_without_a_candidate_is_unsupported() {
     assert!(item["request"]["claim"]["occurrence"].is_object());
 }
 
-#[test]
-#[trace("FSpec-FR-833-AC-7", "FSpec-FR-833-AC-20", "FR-330-AC-17")]
-fn prove_record_temporal_claim_without_a_model_or_recording_is_unsupported() {
+fn record_prove_case() -> Case {
     let case = Case::new();
     case.write(
         "brake-at-18.fsl",
@@ -1230,15 +1228,26 @@ temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
 }
 "#,
     );
-    let path = case.json(
-        "prove.json",
+    case
+}
+
+fn record_prove_request(case: &Case, file: &str, item: Value) -> std::path::PathBuf {
+    case.json(
+        file,
         &json!({"format":"native-prove/1","request":{
             "models":[],
             "program":{"source":{"file":"brake-at-18.fsl","authority":"a","identity":"b",
                 "document":"B","formal_revision":1}},
-            "items":[{"claim":"BrakeAt18"}]
+            "items":[item]
         }}),
-    );
+    )
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-7", "FSpec-FR-833-AC-20")]
+fn prove_record_temporal_claim_without_a_model_or_recording_is_unsupported() {
+    let case = record_prove_case();
+    let path = record_prove_request(&case, "prove.json", json!({"claim":"BrakeAt18"}));
 
     let result = command::prove(&path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("a record claim without model input must settle as unsupported");
@@ -1255,6 +1264,35 @@ temporal BrakeAt18 using inf over (r: Reading) clock "readings" on origin {
         item["record"]["diagnostic"]["cause"],
         "unsupported-requested-capability"
     );
+    assert_eq!(item["request"]["candidates"]["backends"], json!([]));
     assert!(item["request"]["claim"]["node"].is_object());
     assert!(item["request"]["claim"]["occurrence"].is_object());
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-6", "FSpec-FR-833-AC-20", "FR-967-AC-1")]
+fn prove_record_missing_input_keeps_unknown_backend_and_option_refusals() {
+    let case = record_prove_case();
+    for (file, item, cause) in [
+        (
+            "prove-record-unknown-backend.json",
+            json!({"claim":"BrakeAt18", "backend":"missing-backend"}),
+            "unknown-backend",
+        ),
+        (
+            "prove-record-unknown-option.json",
+            json!({"claim":"BrakeAt18", "backend":"contract-checker", "options":{"mystery":"x"}}),
+            "unknown-option",
+        ),
+    ] {
+        let path = record_prove_request(&case, file, item);
+        let result = command::prove(&path, &mut crate::negotiation::Fr290, &Cancel::new())
+            .expect("invalid backend selections settle on the item");
+        assert_eq!(result.exit_code, 20, "{}", result.outcome.as_json());
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["category"], "refusal", "{}", result.outcome.as_json());
+        assert_eq!(item["record"]["diagnostic"]["cause"], cause);
+        assert!(item["request"]["claim"]["node"].is_object());
+        assert!(item["request"]["claim"]["occurrence"].is_object());
+    }
 }
