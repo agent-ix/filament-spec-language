@@ -247,7 +247,9 @@ fn a_stream_intake_stop_names_no_option() {
     .err()
     .expect("the program passes the one-byte ceiling");
     assert_eq!(error.category().exit_code(), 22);
-    let text = serde_json::to_string(&error.outcome_document()).unwrap();
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+        .expect("the outcome document encodes");
+    let text = String::from_utf8(bytes).expect("the outcome document is UTF-8");
     assert!(text.contains("dependent_bytes limit 1 exceeded"), "{text}");
     assert!(!text.contains("--"), "{text}");
 }

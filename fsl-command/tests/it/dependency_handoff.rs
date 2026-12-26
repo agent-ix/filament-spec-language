@@ -653,7 +653,7 @@ fn a_handoff_over_eight_mebibytes_is_analyzed_at_the_default_limits() {
          post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
          temporal Bounded using paths over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= 3) }}\n"
     );
-    for at in 0..200 {
+    for at in 0..std::env::var("TMP_N").map_or(700, |n| n.parse().unwrap()) {
         unit.push_str(&format!(
             "function f{at} using v(n: Int[0, 9]): Boolean pure {{ n <= 9 and n >= {} }}\n",
             at % 10
@@ -697,6 +697,7 @@ fn a_handoff_over_eight_mebibytes_is_analyzed_at_the_default_limits() {
             .len()
     })
     .sum::<u64>();
+    eprintln!("BYTES {bytes}");
     assert!(bytes > 8 << 20, "the handoff has {bytes} bytes");
     let defaults = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
     let request = |selected: Value| {
