@@ -100,9 +100,9 @@ const THREE: [&str; 3] = [
     "{\"observation\":\"s2\"}",
 ];
 
-/// The record-0 event and the summary clause of the first snapshot alone: the
-/// pending `eventually[0,2]` over position 0, violated so far.
-fn first_position() -> (Value, Value) {
+/// The events and summary clause for a first snapshot followed by one
+/// refused input, then the false-extension finish.
+fn first_position() -> (Value, Value, Value) {
     let disposition = json!({"category":"violation","stage":"evaluate",
         "temporal":{"counterexample":{"fairness":[],"initial_state":null,
             "interval":{"lower":"0","upper":"2"},"kind":"formula","loop":[],
@@ -114,8 +114,13 @@ fn first_position() -> (Value, Value) {
         "position":0,"record":0,"settled":false});
     let clause = json!({"basis":"closed-scope","category":"violation","clause":"Reach",
         "disposition":disposition,"settled":false,
+        "breaches":1,"breaches_complete":true,
         "settlement":{"step":"1","trigger":"finish"}});
-    (event, clause)
+    let finish = json!({"basis":"closed-scope","category":"violation","clause":"Reach",
+        "disposition":disposition,"format":"filament.monitor-event/1",
+        "position":0,"record":2,"settled":true,
+        "settlement":{"step":"1","trigger":"finish"}});
+    (event, finish, clause)
 }
 
 fn refusal_event(
@@ -140,13 +145,13 @@ fn refusal_event(
 #[test]
 #[trace("FR-350-AC-35")]
 fn a_valid_second_snapshot_failing_admission_refuses_at_its_position_and_record() {
-    let (first_event, clause) = first_position();
+    let (first_event, finish, clause) = first_position();
     let expected = json!({
         "events":[first_event, refusal_event(1, 1, "wrong_snapshot", "wrong-observation", Value::Null,
-            "trace position 1: admission refused: wrong_snapshot/wrong-observation")],
+            "trace position 1: admission refused: wrong_snapshot/wrong-observation"), finish],
         "format":"filament.monitor-run/1",
         "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
-            "records":2,"refused":1}});
+            "records":2,"refused":1,"checked":1,"violations":1,"gaps":1}});
     assert_eq!(batch("pre", "c1", &TWO), expected);
 }
 
@@ -170,14 +175,14 @@ fn an_admitted_second_snapshot_is_not_refused() {
 #[test]
 #[trace("FR-350-AC-35")]
 fn a_complete_empty_second_population_refuses_the_bound_object_at_its_position() {
-    let (first_event, clause) = first_position();
+    let (first_event, finish, clause) = first_position();
     let expected = json!({
         "events":[first_event, refusal_event(1, 1, "invalid_runtime_input", "wrong-role-mapping",
             json!({"object":"c1","population":"ix://test/counter/counters"}),
-            "trace position 1: admission refused: invalid_runtime_input/wrong-role-mapping (object=c1, population=ix://test/counter/counters)")],
+            "trace position 1: admission refused: invalid_runtime_input/wrong-role-mapping (object=c1, population=ix://test/counter/counters)"), finish],
         "format":"filament.monitor-run/1",
         "summary":{"clauses":[clause],"format":"filament.monitor-summary/1",
-            "records":2,"refused":1}});
+            "records":2,"refused":1,"checked":1,"violations":1,"gaps":1}});
     let document = batch_with_empty_second_population("current", "current", "c1", &TWO, true);
     assert_eq!(document, expected);
 }

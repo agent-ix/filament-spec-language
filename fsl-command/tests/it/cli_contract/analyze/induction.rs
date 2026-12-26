@@ -391,3 +391,4 @@ fn structural_induction_proves_without_claiming_certification() {
 
 mod domains;
 mod enumeration;
+mod smt;

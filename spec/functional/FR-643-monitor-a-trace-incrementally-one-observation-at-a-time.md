@@ -112,10 +112,9 @@ and `lower_boundary` are the members FR-641 gives that kind. `MonitorLimits` add
 observation values one clause's evaluation state holds at once (FR-820
 `retained()`): a bound on the admitted values the session holds, not a
 count of positions seen. It also adds `retained_identities` (setting
-`monitor.retained_identities`, published default 1,048,576), the most
-position identities one unsettled clause keeps for the counterexample it may
-still report (FR-820 `cited()`). Together the two bound every part of the
-session's state that grows with the trace. `assert_through` is the `Timed`
+`monitor.retained_identities`, published default 4,096), the length of the
+sliding position-identity window for observed counterexamples and covered
+progress. `assert_through` is the `Timed`
 kind's completeness assertion: FR-642's `through`, the stamp up to which the
 recording is complete.
 
@@ -193,7 +192,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   ledger when the kind carries progress, and each settled clause's
   `Settlement`.
 - `MonitorState`: the checkpoint, bytes in the closed JSON form
-  `filament.monitor-state/3`: the package identity, the content the session
+  `filament.monitor-state/4`: the package identity, the content the session
   reads (`integrity`: a SHA-256 digest of each source's text in the order the
   package was checked from them, and of each domain package's canonical bytes,
   ADR-013 §2), the timestamp cover and temporal clock selections (`reading`),
@@ -204,7 +203,9 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   unsettled clause and of each settled clause still read for later breaches
   (which hold the admitted values it retains and the FR-993 content
   fingerprints of its covered samples), and the ledger in
-  `filament.progress-ledger/1` form (FR-641).
+  `filament.progress-ledger/1` form (FR-641). The checkpoint preserves the
+  absolute position of the carried suffix and the progress ledger's expiry
+  boundary, together with the cumulative counts used by FR-644.
 
 ## Behavior
 
@@ -290,8 +291,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   - `step`: `s`, the counted call at which the clause settled ("Counted
     calls"), a decimal string;
   - `trigger`: `decided` (its profile's evaluator decided it, "Settling"),
-    `limit` (it settled `incomplete` on `retained_positions` or
-    `retained_identities`, "Retained state") or `finish` (it settled at
+    `limit` (it settled `incomplete` on a clause limit, "Retained state")
+    or `finish` (it settled at
     `finish`);
   - `basis`: for `decided`, the FSpec FR-243 basis of the deciding reading:
     the basis of FR-820's `decided` report for an event-position or
@@ -328,8 +329,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   session SHALL stop evaluating that clause, except to find its later
   breaches. A later breach never changes the settled report, settlement,
   category or truth.
-- **Later breaches.** The session SHALL report every breach of a `Timed`
-  clause, not only the one that settles it. A breach is:
+- **Later breaches.** For every admitted trace kind, temporal profile and
+  subject reading, the session SHALL report every breach. A breach is:
   - for a clause activated `on each`, an activation whose formula is violated
     (a guarded position counts when its guard holds); its position is the
     activation's;
@@ -341,9 +342,9 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     activation or operand reads it: one breach at that position, however many
     activations it decides.
 
-  Each breach SHALL be reported once, at the first counted call at which it is
-  known, whatever the state of earlier positions: a position whose value is
-  still unknown delays no other. The first is the clause's settlement. Each
+  The monitor SHALL report each breach once, at the first counted call or `finish`
+  whose reading makes it definite. A position whose value is still unknown
+  delays no other. The first breach is the clause's settlement. Each
   later one is a `Settled` status in the step that finds it, with
   - a `Settlement` whose `step` is that call, `trigger` is `decided`,
     `position` is the breach's and `horizon` is the stamp or `through` that
@@ -355,7 +356,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 
   Breaches found by one call SHALL be reported in this order: the one that
   settles the clause when the call settles it, the violated ones by position,
-  the undefined one. In a step that finds later breaches of a clause settled
+  then the undefined positions in position order. A breach decided by
+  `finish` carries trigger `finish`. In a step that finds later breaches of a clause settled
   before, these are the clause's statuses; in every other step the clause has
   the one status "Finality" gives.
   A clause has no later breach, and the session SHALL drop its state, when it
@@ -363,11 +365,10 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   formula is not an `always`, because it has one activation; and once the
   `always` window has ended with every operand in it decided.
   When the state of a clause read for later breaches would exceed
-  `retained_positions` or `retained_identities`, or a call reaches one of the
+  `retained_positions`, or a call reaches one of the
   clause's bounds, the session SHALL report one last `Settled` status with the
   limit report and `trigger` `limit`, and drop the state: breaches after that
   call are not reported. The clause's settled report stays the violation.
-  Clauses of the other trace kinds report the breach that settles them.
 - **Settling.** The session SHALL settle a clause at the first call at which
   its profile's evaluator returns a decided verdict over the observations
   seen, and SHALL NOT settle it at any other call before `finish`:
@@ -437,25 +438,30 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   not let a later record revise; a `Timed` trace is complete up to its
   latest `through` (FR-642). A caller that wants a closed progressed trace
   asserts progress with scope `closed` before finishing.
-- **Retained state.** The two limits SHALL bound the memory of the session.
-  Each clause's evaluation is FR-820's carried `ClauseState`, advanced once
-  per call, and the session SHALL hold an observation's admitted value only
-  while some unsettled clause's state holds it (FR-820 "Summarized
-  positions"), and a position's identity only while some unsettled clause
-  may still cite it (FR-820 "Identities"). A position no unsettled clause
-  reads or cites is dropped. When advancing a clause would make its
-  `retained()` exceed `retained_positions`, that clause SHALL settle
-  `incomplete` with the limit record `{limit: "node count", value, setting:
-  "monitor.retained_positions"}`; when it would make its `cited()` exceed
-  `retained_identities`, that clause SHALL settle `incomplete` with
-  `{limit: "node count", value, setting: "monitor.retained_identities"}`.
-  A settled clause read for later breaches keeps its settled report instead
-  ("Later breaches").
-  In either case the session SHALL drop that clause's `ClauseState`, so
-  neither count grows past its limit, and the other clauses SHALL continue. A pending infinite-trace `always` over
-  an unending stream therefore stops `incomplete` at `retained_identities`
-  positions instead of growing without bound; a caller who needs a longer
-  run raises the setting (FR-255).
+- **Retained state.** Each clause's evaluation is FR-820's carried
+  `ClauseState`, advanced once per call. The session SHALL hold an
+  admitted value only while a clause can still read it (FR-820 "Summarized
+  positions"). When advancing a clause would make its `retained()` exceed
+  `retained_positions`, that clause SHALL settle `incomplete` with the limit
+  record `{limit: "node count", value, setting: "monitor.retained_positions"}`.
+  A settled clause read for later breaches keeps its first report and emits
+  one final limit status. The session drops the clause's live state and the
+  other clauses continue.
+  For a configured window of length `K`, the session SHALL retain the
+  latest `K` identities for each live observed counterexample. The floor is
+  `max(0, n - K)` after `n` observations. Positions, settlements, and
+  watermarks remain absolute. A counterexample that requires an earlier
+  prefix reports the retained suffix and FSpec FR-364's canonical decimal
+  `omitted_prefix` count. The monitor's progress ledger keeps its latest
+  `K` covered identities per binding and refuses a verified old
+  re-delivery under FSpec FR-094.
+- **Counts.** The session SHALL count accepted observations and each
+  definite breach, including breaches decided at finish. It counts each
+  accepted observation with one or more missing valuations as one gap.
+  The streaming ingress may record a refused input as one gap after the
+  refusal is committed. A clause limit that ends breach tracking makes its
+  breach count incomplete. Checkpoint and resume preserve the counts and
+  each clause's completeness flag.
 - **Order.** If an observation's stamp is below the previous one (for `Timed`)
   or at or below the ledger's watermark for its binding (for `Timestamped` and
   `Progressed`), then the session SHALL refuse it with FR-502's contradiction or
@@ -472,7 +478,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   `reason` `monitor-state-mismatch`, a state whose package identity, content
   digests, cover, temporal clock selections, clause
   selections, kind or binding differ from the given package and request, and a
-  state document that is not a closed `filament.monitor-state/3`. A state of an
+  state document that is not a closed `filament.monitor-state/4`. A state of an
   earlier format is refused, never converted.
 - `open` SHALL refuse a clause whose profile does not read `kind` with FR-645's
   `trace-kind-mismatch`, before any observation.
@@ -491,7 +497,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-8 | `finish()` of a `Finite` session over FR-643-AC-1's snapshots equals FR-283's `monitor` over that trace; a `Progressed` session whose latest assertion has scope `open` and execution `closed` returns, for each unsettled clause, `B(n)` under scope `open` and execution `closed`; `MonitorSession::finish` takes no closure argument. | Test (TC-2322) |
 | FR-643-AC-9 | A `Finite` session over 1,000 samples whose `level` cycles 0 to 8, with `retained_positions` 4, keeps the infinite-trace `Below` (`always holds(r.level < 9)`) and `Nine` (`eventually holds(r.level = 9)`) `Pending` to the end with no `incomplete`; `Recent` (at most one 2 in any four consecutive samples, which holds here) settles `success` at step 10, its state holding `min(k, 4)` values after step `k` until then; over levels 2, 0, 2 `Recent` settles `violation` at step 3. The checkpoint after the last sample holds no admitted value. | Test (TC-2322) |
 | FR-643-AC-10 | In a `Timed` session of FR-642's `Ack` (`always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))`): with `req` at 0 and `ack` at 250, `Ack` settles `violation` at position 0 at the `ack` step, the stamp 250 having passed the window `[0, 200]`; with `req` at 0 and no further observation it stays `Pending` until `assert_through(250)`, which settles `violation` at position 0 with `Settlement` `{step: "2", trigger: "decided", basis: "closed-scope", horizon: "250", position: "0", through: "250"}`; with `req` at 0, `ack` at 150 and `assert_through(300)` it stays `Pending`, and `finish` returns `pending` for it, the unbounded `always` reading positions the recording does not hold (FR-642-AC-2). The bounded `Bound` (`always[0 ms, 300 ms] (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))`) over `req` at 0, `ack` at 150 and `assert_through(500)` stays `Pending` until `finish`, which returns `success`. `assert_through(100)` after a stamp 150 refuses `timed-through-before-last-stamp`; `assert_through(250)` after `assert_through(300)` refuses `timed-stamps-decrease`; after `assert_through(300)`, an observation stamped 260, and one stamped 300, each refuse `timed-stamps-decrease`; each refusal leaves the session unchanged, and `assert_through` on a `Finite` session refuses `invalid-request` naming `through`. | Test (TC-2324) |
-| FR-643-AC-11 | A `Finite` session with `retained_identities` 3 over levels 0, 0, 2, 0: `Never` settles `violation` at step 3 citing three positions, and at step 4 `Below` settles `incomplete` naming `monitor.retained_identities`, its state dropped, while `Never` keeps its settled report; a further observation leaves `Below`'s report unchanged. | Test (TC-2324) |
+| FR-643-AC-11 | A `Finite` session with `retained_identities` 3 over levels 0, 0, 2, 0 reports `Never`'s violation at step 3 citing three positions. `Below` stays pending after the window slides and `Never` keeps its settled report. Windows of zero and four identities preserve the absolute positions of breaches decided after their activation. At a window boundary of 7, a breach at 5 decided at observation 10 retains sample identities 7 through 10 and carries `omitted_prefix: "2"`. | Test (TC-2324) |
 | FR-643-AC-12 | In a `Finite` session over the `Recent` clause of AC-5 with levels 0, 1, 0 and `retained_positions` 2, each report has no per-step or cumulative evaluator usage member and every semantic verdict member equals its batch prefix `B(k)` until the third observation, where `Recent` settles `incomplete` with the `monitor.retained_positions` stop and no truth. A finite deadline expired before an advance returns `Cancelled{source: Deadline}` and leaves the session unchanged. | Test (TC-2628) |
 | FR-643-AC-13 | Feed FR-194-AC-17's timestamped observations one at a time, marking the aggregate atom absent with `{position: 18, atom: A}` on observation 18, then assert its closed progress complete through 300000. Each pending report equals the corresponding batch prefix with the same `missing` entries; the final report is `indeterminate` with `MissingValuation { position: 18, atom: A }`, never `invalid-value` or a quantile over the other values. A checkpoint immediately after observation 18, resumed before observation 19 and the progress assertion, gives the same reports and ledger as the uninterrupted session. With no missing entries, the same observations give FR-194-AC-13's violation. | Test |
 | FR-643-AC-14 | At next observation index 1, a missing entry whose position is 0 or 2, or whose atom is not a `holds` or aggregate node admitted by the selected clauses' batch run, refuses `invalid_runtime_input`/`invalid-value` naming `missing`. A nonempty missing slice on a `Finite`, `Progressed` or `Timed` session refuses likewise. Each refusal leaves checkpoint bytes and observation/count-call indices unchanged; the corrected observation is accepted at index 1. An empty slice is accepted wherever the same observation without absences is accepted. | Test |
@@ -499,8 +505,12 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-16 | An event-position `on each` clause `eventually[0,5]` whose activations are all satisfied reports `pending` at every observation step over a `Progressed` trace and settles at no step, the step for progress with scope `closed` included (that step reports the batch report over the records so far). `finish` reports `success` only where the scope is `closed` and the records are complete through the newest position plus 5 (FR-501 "A whole `on each` clause"); finished complete through one position less, or with scope `open`, it reports `pending`. | Test |
 | FR-643-AC-17 | A checkpoint of a clause that calls two helper functions resumes over the same source; after a helper's body changes, the two bodies are swapped, or the clause formula changes, each under unchanged names, resume refuses `monitor-state-mismatch`. A `filament.monitor-state/1` and a `filament.monitor-state/2` document refuse the same way. | Test |
 | FR-643-AC-18 | In a `Timed` session, `always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))` `on origin` over `req` at 0 and 300 and neither at 100, 250, 600 and 700 settles `violation` at stamp 250 with `position` 0 and `horizon` 250, and the step at stamp 600 names the clause as changed with one status, `position` 3 and `horizon` 600; `always holds(s.open_calls <= 5)` reports each violating position; `on each` with the same implication reports each activation that misses its deadline; two requests at 0 and 100 with the next record at 500 give two statuses in one step, positions 0 and 1 in that order. A breach at a position after one whose value is still unknown is reported at the call that finds it, and the earlier one when it is decided. `always[0 ms, 300 ms] holds(r.req = false)` reports the breaches at 100 and 200 and none after 300. An `on each` clause reading an undefined value at one position with several activations open reports one breach there and goes on to report the next violation. After each later breach the settled report, its settlement and the outcome of `finish` are those of the first. | Test |
-| FR-643-AC-19 | A session resumed from a checkpoint taken after a later breach, with an activation open, writes the same checkpoint bytes and reports the same later breaches as the uninterrupted one; a step refused, and a step cancelled, after a breach leaves the checkpoint unchanged and the next breach is still reported once. With `retained_identities` 4, a clause settled `violation` at the third observation and read on reports a status with `trigger` `limit` naming `monitor.retained_identities` at the fifth, no breach after it, and `violation` at `finish`. | Test |
+| FR-643-AC-19 | A session resumed from a checkpoint taken after a later breach, with an activation open, writes the same checkpoint bytes and reports the same later breaches as the uninterrupted one; a step refused, and a step cancelled, after a breach leaves the checkpoint unchanged and the next breach is still reported once. With `retained_identities` 4, a timed clause settled `violation` at the third observation reports a later breach at the sixth observation and retains the first `violation` at `finish`. | Test |
 | FR-643-AC-20 | For a fixed-sample `Progressed` origin clause `eventually[0,3] holds(level = 9)`, observe level 0, assert open incomplete progress at 0, then observe level 9 at position 1. It settles success at that observation with horizon 1 and keeps the asserted watermark 0. Checkpoint/resume and `finish` preserve the settlement. An explicit batch request with watermark 0 still refuses the two-position trace under FR-504-AC-7. | Test |
+| FR-643-AC-21 | A finite clause reports each newly definite activation breach and each position whose undefined value is read. Multiple activations reading an undefined value at the same position produce one status for that undefined value. A finite closed reading reports the activations decided by `finish` in ascending position order, with trigger `finish`. A cancelled finish reports the prior admitted prefix and publishes no finish breaches. The first settled report and settlement remain unchanged. | Test |
+| FR-643-AC-22 | In progressed event-position and fixed-sample readings and a timestamped finite-window reading, definite breaches at positions 2, 5 and 6 are reported once each. A refused progress assertion and a cancelled call preserve the checkpoint. Resuming after the first breach preserves the later events, checkpoint and first report. | Test |
+| FR-643-AC-23 | Resume after 49 observations, two breaches and one reported input refusal. After 51 more observations and one more breach, the cumulative counts are 100 observations, three breaches for the clause, and one gap, as in the uninterrupted session. | Test |
+| FR-643-AC-24 | Compare isolated release runs at 400,000 and 4,000,000 observations with the default identity window. A finite infinite-trace `always`, timed `always (req implies eventually[0 ms, 200 ms] ack)` and its `on each` counterpart, progressed event-position, and timestamped finite-window each report their planted breach positions and no incomplete. For each trace kind, peak memory at 4,000,000 observations is at most 1.2 times the peak at 400,000, and mean time per observation over the last 100,000 is at most 1.5 times that for observations 100,000 through 199,999. Include the progress assertion in each timed measurement where the trace kind carries progress. | Test |
 
 ## Dependencies
 

@@ -443,7 +443,7 @@ its row (FR-315 "Size limits").
 | `monitor.max_activations` | `max_activations` | unbounded temporal monitor instances | `MonitorTarget.max_activations` / plan-root `activation_capacity` (FR-251) | required caller value when `native-monitor/1` has `target`; no default for target preparation | FR-251 |
 | `monitor.max_window_values` | `max_window_values` | window aggregates | the monitor run's max_window_values | 1048576 values | FR-194 |
 | `monitor.retained_positions` | `retained_positions` | monitor evidence retention | the monitor run's retained_positions | 1048576 positions | FR-194, FR-643 |
-| `monitor.retained_identities` | `retained_identities` | monitor evidence retention | the monitor run's retained_identities | 1048576 identities | FR-194, FR-643 |
+| `monitor.retained_identities` | `retained_identities` | monitor evidence retention | the monitor run's retained_identities | 4096 identities | FR-194, FR-643 |
 | `monitor.preparation_work_units` | `work_units` | monitor plan preparation | `MonitorPreparationLimits.work` | required caller-supplied value; no default specified here | FR-194 |
 | `monitor.preparation_storage` | `storage` | monitor plan read storage | `MonitorPreparationLimits.storage` | 268435456 bytes in `fsl monitor` (driver FR-003); other library callers supply their own value | FR-194 |
 | `inspect.max_view_entries` | `max_view_entries` | typed view construction | `fsl_inspect::InspectLimits` max_view_entries | 10000000 entries | FR-297 |

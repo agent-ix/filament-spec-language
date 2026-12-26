@@ -759,7 +759,7 @@ impl<'job, 'ctx> ReplayJob<'job, 'ctx> {
 /// every argument. A pre-call limit (those two, or the occurrence count
 /// against `value_occurrences`) makes no call and settles
 /// `inconclusive`/`NoValue` carrying [`ReplayResult::pre_call_limit`].
-#[implements("FR-100-AC-18")]
+#[implements("FR-100-AC-18", "FSpec-FR-364-AC-31")]
 pub fn replay(job: ReplayJob<'_, '_>) -> Result<ReplayResult, ReplayRefusal> {
     let ReplayJob {
         request,
@@ -775,6 +775,14 @@ pub fn replay(job: ReplayJob<'_, '_>) -> Result<ReplayResult, ReplayRefusal> {
     } = job;
     ctx.poll().map_err(ReplayRefusal::Stopped)?;
     let request = request.map_err(ReplayRefusal::Request)?;
+    if let ReplaySource::ObservedTemporal(envelope) = request.source() {
+        if envelope.family_payload().omitted_prefix.is_some() {
+            return Err(ReplayRefusal::ObservedTemporalInput(LocatedReason::new(
+                "/omitted_prefix",
+                "the monitor's observed evidence has an incomplete prefix",
+            )));
+        }
+    }
     let route_job = RouteJob {
         packages,
         limits,

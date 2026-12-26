@@ -117,6 +117,64 @@ fn corpus(profile: &str, activation: &str, body: &str, len: u32) {
 const ORIGIN: &str = "on origin";
 const EACH: &str = "on each (q: Counter)";
 
+#[test]
+#[trace("FR-820-AC-9", "FSpec-FR-114-AC-6", "FSpec-FR-114-AC-7")]
+fn positional_breach_tracking_carries_the_open_activations_through_finish() {
+    for (profile, activation, body, levels, calls, finished) in [
+        (
+            INFINITE,
+            ORIGIN,
+            "always holds(c.level <= 1)",
+            [0, 2, 2],
+            [vec![], vec![1], vec![2]],
+            vec![],
+        ),
+        (
+            EVENT,
+            ORIGIN,
+            "always[0,3] (holds(c.level = 1) implies eventually[0,1] holds(c.level = 2))",
+            [1, 0, 1],
+            [vec![], vec![0], vec![]],
+            vec![2],
+        ),
+        (
+            EVENT,
+            EACH,
+            "eventually[0,1] holds(c.level = 2)",
+            [1, 0, 1],
+            [vec![], vec![0], vec![1]],
+            vec![2],
+        ),
+    ] {
+        let fixture = fixture(profile, "c: Counter", activation, body);
+        let mut ctx = crate::ctx();
+        let mut stream = ClauseStream::open(&fixture.clause, &mut ctx)
+            .expect("a positional profile")
+            .expect("an unlimited meter");
+        stream.track_breaches();
+        let mut letters = Letters::new(&fixture, counters(&levels));
+        for (index, expected) in calls.into_iter().enumerate() {
+            let at = TemporalPosition::new(index.try_into().expect("small position"));
+            stream
+                .push(&fixture.clause, &mut letters, at, &mut ctx)
+                .expect("admitted observation");
+            assert_eq!(stream.take_breaches(), expected, "{body}, call {index}");
+            let state = stream
+                .to_state()
+                .expect("checkpoint after draining breaches");
+            stream = ClauseStream::from_state(&fixture.clause, &state, &mut ctx)
+                .expect("opening completes")
+                .expect("the tracked state reads back");
+            assert_eq!(stream.to_state().as_deref(), Some(state.as_slice()));
+        }
+        assert_eq!(
+            stream.finish_breaches(&mut ctx).unwrap(),
+            finished,
+            "{body}"
+        );
+    }
+}
+
 /// FR-820-AC-1, "Equality": `eventually` and its dual `always`, bounded,
 /// shifted and open, nested and under `implies`.
 #[test]
@@ -206,7 +264,9 @@ fn a_cancelled_position_preserves_its_stop_and_leaves_the_stream_unchanged() {
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
         .expect("a position profile")
         .expect("the live context opens the stream");
-    let before = stream.to_state().expect("the initial stream has a state form");
+    let before = stream
+        .to_state()
+        .expect("the initial stream has a state form");
     let mut letters = Letters::new(&fixture, counters(&[0]));
     let cancelled = crate::support::route::cancelled(filament_exact::CancelCause::Requested);
     let stopped = stream.push(

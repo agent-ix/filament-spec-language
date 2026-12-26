@@ -83,6 +83,14 @@ pub struct InductionObligation {
     order: Function,
 }
 
+pub(crate) enum InductionBody<'p> {
+    Source(filament_checked::CheckedNode<'p>),
+    Package {
+        projection: fsl_package::ReaderProtocolProjection,
+        root: usize,
+    },
+}
+
 impl InductionObligation {
     /// The selected induction declaration.
     pub fn identity(&self) -> &NodeKey {
@@ -341,6 +349,82 @@ fn unique_declaration<'p>(
 }
 
 impl ValueTarget<'_> {
+    pub(crate) fn induction_bodies(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<[InductionBody<'_>; 4]>, Stop> {
+        let Some(induction) = self.induction() else {
+            return Ok(None);
+        };
+        let roles = [
+            &induction.property,
+            &induction.base,
+            &induction.step,
+            &induction.order,
+        ];
+        let mut bodies = Vec::with_capacity(roles.len());
+        for role in roles {
+            bounds.poll()?;
+            let body = match self.evaluator {
+                Evaluator::Source(package) => {
+                    let graph = package.checker_record().checked();
+                    let Some(function) = graph.functions().function_by_identity(&role.key) else {
+                        return Ok(None);
+                    };
+                    if function.parameters().len() != role.parameters.len()
+                        || function
+                            .parameters()
+                            .iter()
+                            .any(|(_, ty)| ty != &ValueType::Integer)
+                    {
+                        return Ok(None);
+                    }
+                    InductionBody::Source(function.body())
+                }
+                Evaluator::Package(package) => {
+                    let Some(function) = package.value_function(&role.name.render_dotted()) else {
+                        return Ok(None);
+                    };
+                    let projection =
+                        match package.project_value_function(&function, bounds, storage) {
+                            Ok(Some(projection)) => projection,
+                            Err(error) => {
+                                return match error.stop().cloned().or_else(|| match error {
+                                    fsl_package::BareSelectionFailure::Slot(
+                                        fsl_package::SlotSelectionFailure::Stopped(stop),
+                                    ) => Some(stop),
+                                    _ => None,
+                                }) {
+                                    Some(stop) => Err(stop),
+                                    None => Ok(None),
+                                }
+                            }
+                            Ok(None) => return Ok(None),
+                        };
+                    let Some(selected) = projection.selected_function() else {
+                        return Ok(None);
+                    };
+                    if selected.node != &role.key
+                        || selected.parameters.len() != role.parameters.len()
+                        || selected.parameters.iter().zip(&role.parameters).any(
+                            |(selected, parameter)| {
+                                selected.node != parameter.node
+                                    || selected.value_type != ValueType::Integer
+                            },
+                        )
+                    {
+                        return Ok(None);
+                    }
+                    let root = selected.body;
+                    InductionBody::Package { projection, root }
+                }
+            };
+            bodies.push(body);
+        }
+        Ok(bodies.try_into().ok())
+    }
+
     /// Declaration keys that the run-value reader can resolve in this
     /// target's checked world. A union uses its sealed key on the wire.
     ///

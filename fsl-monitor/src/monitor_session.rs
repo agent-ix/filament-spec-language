@@ -21,12 +21,12 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::ProgressLedger;
+use fsl_eval::temporal::{MonitorCoverageBoundary, MonitorPositionOrder, ProgressLedger};
 use fsl_foundation::diagnostic::{Code, EncodingRefusal, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::progress::{
-    ContradictedDimension, LedgerBinding, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction, ProgressValue,
+    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressContradiction, ProgressValue,
 };
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::setting::Setting;
@@ -73,6 +73,13 @@ struct TimedCheckpoint {
     newest: Option<ExactRational>,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct LedgerWindowCheckpoint {
+    order: Vec<MonitorPositionOrder>,
+    boundary: Option<MonitorCoverageBoundary>,
 }
 
 /// The trace kind a session's observations form (FR-641).
@@ -244,7 +251,7 @@ pub struct MonitorStep {
 }
 
 /// A session's checkpoint, bytes in the closed JSON form
-/// `filament.monitor-state/3`.
+/// `filament.monitor-state/4`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MonitorState(Vec<u8>);
 
@@ -270,6 +277,7 @@ struct Slot<'a> {
     /// The statuses of the later breaches the current call found, which its
     /// step hands out.
     later: Vec<(MonitorRecord, MonitorSettlement)>,
+    counts: MonitorClauseCounts,
     /// The state at the call that decided a settled clause, which the
     /// checkpoint writes so a resumed session reports the same `B(s)`.
     decided_state: Option<Vec<u8>>,
@@ -280,6 +288,54 @@ struct Slot<'a> {
     announced: bool,
     /// FR-643 "Usage": the work the session charged the clause.
     usage: MonitorUsage,
+}
+
+/// The breaches published for one temporal clause.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorClauseCounts {
+    /// The number of definite breaches.
+    pub breaches: u64,
+    /// Whether no resource limit has stopped tracking breaches.
+    pub breaches_complete: bool,
+}
+
+impl MonitorClauseCounts {
+    fn record(&mut self, record: &MonitorRecord, settlement: &MonitorSettlement) {
+        if settlement.trigger == SettleTrigger::Limit {
+            self.breaches_complete = false;
+        } else if record.category == filament_semantic_value::catalog::Category::Violation {
+            self.breaches = self.breaches.saturating_add(1);
+        }
+    }
+}
+
+/// Counts carried across a temporal monitor session and resume.
+pub struct MonitorCounts {
+    /// Accepted observations.
+    pub checked: u64,
+    /// Refusals recorded by the ingress and observations with missing data.
+    pub gaps: u64,
+    /// One count per selected clause, in selection order.
+    pub clauses: Vec<MonitorClauseCounts>,
+}
+
+impl MonitorCounts {
+    /// The number of definite breaches across the selected clauses.
+    pub fn violations(&self) -> u64 {
+        self.clauses
+            .iter()
+            .fold(0, |total, clause| total.saturating_add(clause.breaches))
+    }
+
+    /// Add a breach newly decided by the terminal reading.
+    pub fn record_finish(&mut self, clause: usize, status: &ClauseStatus) {
+        if let ClauseStatus::Settled(record, settlement) = status {
+            if let Some(counts) = self.clauses.get_mut(clause) {
+                counts.record(record, settlement);
+            }
+        }
+    }
 }
 
 /// The members one call changes in a slot, as they were before it, kept
@@ -307,6 +363,7 @@ pub struct MonitorSession<'a> {
     ledger: Option<ProgressLedger>,
     /// The number of positions seen.
     seen: u64,
+    gaps: u64,
     /// The newest accepted stamp.
     newest: Option<u64>,
     timed_newest: Option<ExactRational>,
@@ -322,8 +379,6 @@ pub struct MonitorSession<'a> {
 fn over_limit(limits: &MonitorLimits, state: &ClauseState<'_>) -> Option<(&'static str, u64)> {
     if state.retained() > limits.retained_positions {
         Some(("monitor.retained_positions", limits.retained_positions))
-    } else if state.cited() > limits.retained_identities {
-        Some(("monitor.retained_identities", limits.retained_identities))
     } else {
         None
     }
@@ -674,6 +729,11 @@ fn clause_failure(
 
 /// Compare only the native writer's public disposition and basis, including its witness payload.
 fn same_disposition(before: &ClauseRunReport, after: &ClauseRunReport) -> Result<bool, Failure> {
+    // A settled report is shared between calls; its evidence was compared
+    // when it changed and does not need to be serialized on each observation.
+    if std::ptr::eq(before, after) {
+        return Ok(true);
+    }
     fsl_replay::same_clause_run_disposition(before, after, None)
         .map_err(|_| state_fault("clause-disposition-has-its-wire-form"))
 }
@@ -768,6 +828,7 @@ impl<'a> MonitorSession<'a> {
             limits: *limits,
             authentication,
             seen: 0,
+            gaps: 0,
             newest: None,
             timed_newest: None,
             through: None,
@@ -959,9 +1020,11 @@ impl<'a> MonitorSession<'a> {
             .map(|clause| {
                 cancelled(cancel)?;
                 let node = self.node(&clause.name)?;
-                let state =
+                let mut state =
                     ClauseState::open(self.package, node, &self.clause_open(clause), context)
                         .map_err(|refusal| clause_failure(refusal, context))?;
+                state.track_breaches();
+                state.limit_identities(self.limits.retained_identities);
                 Ok(Slot {
                     record: record_of(
                         self.package,
@@ -975,6 +1038,10 @@ impl<'a> MonitorSession<'a> {
                     progress: None,
                     limited: None,
                     later: Vec::new(),
+                    counts: MonitorClauseCounts {
+                        breaches: 0,
+                        breaches_complete: true,
+                    },
                     announced: false,
                     usage: MonitorUsage::default(),
                 })
@@ -1044,6 +1111,59 @@ impl<'a> MonitorSession<'a> {
                 )));
             }
             if stamp <= assertion.watermark {
+                if let Some(ledger) = &self.ledger {
+                    let identity = match observation_in.position {
+                        MonitorPosition::Snapshot(bytes) => document_reference(bytes).map(|document| {
+                            fsl_replay_spine::spine::trace_input::document_identity(&document)
+                        }),
+                        MonitorPosition::Sample(_) => None,
+                    };
+                    let order = observation_in
+                        .order_key
+                        .as_ref()
+                        .map(|key| (key.authority.as_str(), key.key));
+                    let fingerprint = std::cell::OnceCell::new();
+                    for (binding, entry) in ledger.entries() {
+                        let Some(boundary) = entry.expired_position(stamp, |retained, key| {
+                            if order != key.map(|key| (key.authority.as_str(), key.key)) {
+                                return false;
+                            }
+                            match observation_in.position {
+                                MonitorPosition::Snapshot(_) => identity.as_ref() == Some(&retained.identity),
+                                MonitorPosition::Sample(text) => {
+                                    let supplied = fingerprint.get_or_init(|| {
+                                        let absent = observation_in.missing.iter().map(|entry| entry.atom).collect::<Vec<_>>();
+                                        fsl_replay_clause::spine::clause::sample_fingerprint_with(text, &absent).ok()
+                                    });
+                                    supplied.as_ref().is_some_and(|fingerprint| retained.fingerprint.as_ref() == Some(fingerprint))
+                                }
+                            }
+                        }) else {
+                            continue;
+                        };
+                        let identity = identity.unwrap_or_else(|| match observation_in.position {
+                            MonitorPosition::Snapshot(_) => "observation".to_owned(),
+                            MonitorPosition::Sample(_) => "record sample".to_owned(),
+                        });
+                        return Err(StageFailure::Refused(MonitorRefusal::Contradiction(
+                            Box::new(ProgressRefusal::from(ProgressContradiction {
+                                dimension: ContradictedDimension::Completeness,
+                                clock: binding.clock.clone(),
+                                retained: ProgressValue::MonitorBoundary {
+                                    package: binding.package.clone(),
+                                    occurrence: binding.occurrence,
+                                    profile: binding.profile.clone(),
+                                    first_position: boundary.first_position,
+                                },
+                                asserted: ProgressValue::Position(Box::new(ObservedPosition {
+                                    identity,
+                                    stamp,
+                                    fingerprint: None,
+                                })),
+                            })),
+                        )));
+                    }
+                }
                 return Err(StageFailure::Refused(MonitorRefusal::Contradiction(
                     Box::new(ProgressRefusal::from(ProgressContradiction {
                         dimension: ContradictedDimension::Watermark,
@@ -1130,6 +1250,20 @@ impl<'a> MonitorSession<'a> {
         self.step_with_checkpoint(observation, cancel, context, &|| {})
     }
 
+    /// Record a refused input whose diagnostic the streaming ingress publishes.
+    pub fn note_refused_record(&mut self) {
+        self.gaps = self.gaps.saturating_add(1);
+    }
+
+    /// Take a snapshot of counts over the admitted prefix.
+    pub fn counts(&self) -> MonitorCounts {
+        MonitorCounts {
+            checked: self.seen,
+            gaps: self.gaps,
+            clauses: self.slots.iter().map(|slot| slot.counts).collect(),
+        }
+    }
+
     /// Take an observation, sampling the caller's clock before committing it.
     pub fn step_with_checkpoint(
         &mut self,
@@ -1185,7 +1319,11 @@ impl<'a> MonitorSession<'a> {
         };
         self.seen = seen;
         self.newest = Some(self.newest.map_or(stamp, |newest| newest.max(stamp)));
-        self.commit(priors, ledger)
+        let step = self.commit(priors, ledger)?;
+        if !observation.missing.is_empty() {
+            self.gaps = self.gaps.saturating_add(1);
+        }
+        Ok(step)
     }
 
     /// Take a timed completeness boundary without adding an observation.
@@ -1408,7 +1546,8 @@ impl<'a> MonitorSession<'a> {
             &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
     {
-        let step = self.calls + 1;
+        let step = self.calls.checked_add(1)
+            .ok_or_else(|| state_fault("counted-calls-fit-in-u64"))?;
         let last = seen.saturating_sub(1);
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
@@ -1429,73 +1568,74 @@ impl<'a> MonitorSession<'a> {
                 dropped: None,
                 progress: slot.progress.clone(),
             });
+            let reading_ledger = ledger.clone();
+            if let Some(progress) = slot.progress.as_mut() {
+                if let Some(position) = position {
+                    let capacity = self.limits.clause.covered_positions;
+                    if progress.retained() >= capacity {
+                        return Err(StageFailure::Limit(LimitExceeded::new(
+                            Setting::ProgressCoveredPositions,
+                            capacity,
+                            u128::from(progress.retained()) + 1,
+                        )));
+                    }
+                    progress.observe(position);
+                }
+                if let Some(assertion) = assertion.filter(|_| retain_ledger) {
+                    let source = self
+                        .request
+                        .sources
+                        .first()
+                        .ok_or_else(|| state_fault("progress-has-package-source"))?;
+                    let node = Self::node_in(self.package, name)
+                        .ok_or_else(|| state_fault("progress-has-clause"))?;
+                    let binding = LedgerBinding {
+                        package: source.identity().identity.clone(),
+                        clause: node.identity().clone(),
+                        occurrence: node.claim().ordinal(),
+                        clock: node.clause().clock().to_owned(),
+                        profile: node.clause().profile().identity().to_owned(),
+                    };
+                    let fresh = ProgressLedger::new();
+                    let updated = progress
+                        .admit(
+                            ledger.as_ref().unwrap_or(&fresh),
+                            &binding,
+                            assertion,
+                            (self.limits.retained_identities, self.limits.clause.covered_positions),
+                        )
+                        .map_err(|disposition| match &*disposition {
+                            ClauseDisposition::ProgressContradiction(_) => {
+                                StageFailure::Refused(MonitorRefusal::Contradiction(
+                                    (*disposition)
+                                        .into_progress_refusal()
+                                        .expect("matched progress refusal disposition"),
+                                ))
+                            }
+                            ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(
+                                limit,
+                            )) => StageFailure::Limit(LimitExceeded::new(
+                                Setting::ProgressCoveredPositions,
+                                limit.value,
+                                u128::from(limit.value) + 1,
+                            )),
+                            ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
+                                (*disposition)
+                                    .into_evaluation_fault()
+                                    .expect("matched evaluation fault disposition"),
+                            ),
+                            _ => state_fault("progress-admission-has-typed-result"),
+                        })?;
+                    cancelled(cancel)?;
+                    *ledger = Some(updated);
+                }
+            }
             let Some(state) = slot.state.as_mut() else {
                 // FR-643 "Usage": a settled clause charges nothing more.
                 slot.usage = slot.usage.idle();
-                if let Some(progress) = slot.progress.as_mut() {
-                    if let Some(position) = position {
-                        let capacity = self.limits.clause.covered_positions;
-                        if progress.retained() >= capacity {
-                            return Err(StageFailure::Limit(LimitExceeded::new(
-                                Setting::ProgressCoveredPositions,
-                                capacity,
-                                u128::from(progress.retained()) + 1,
-                            )));
-                        }
-                        progress.observe(position);
-                    }
-                    if let Some(assertion) = assertion.filter(|_| retain_ledger) {
-                        let source = self
-                            .request
-                            .sources
-                            .first()
-                            .ok_or_else(|| state_fault("progress-has-package-source"))?;
-                        let node = Self::node_in(self.package, name)
-                            .ok_or_else(|| state_fault("progress-has-clause"))?;
-                        let binding = LedgerBinding {
-                            package: source.identity().identity.clone(),
-                            clause: node.identity().clone(),
-                            occurrence: node.claim().ordinal(),
-                            clock: node.clause().clock().to_owned(),
-                            profile: node.clause().profile().identity().to_owned(),
-                        };
-                        let fresh = ProgressLedger::new();
-                        let updated = progress
-                            .admit(
-                                ledger.as_ref().unwrap_or(&fresh),
-                                &binding,
-                                assertion,
-                                self.limits.clause.covered_positions,
-                            )
-                            .map_err(|disposition| match &*disposition {
-                                ClauseDisposition::ProgressContradiction(_) => {
-                                    StageFailure::Refused(MonitorRefusal::Contradiction(
-                                        (*disposition)
-                                            .into_progress_refusal()
-                                            .expect("matched progress refusal disposition"),
-                                    ))
-                                }
-                                ClauseDisposition::Temporal(
-                                    TemporalVerdict::ProgressLimitReached(limit),
-                                ) => StageFailure::Limit(LimitExceeded::new(
-                                    Setting::ProgressCoveredPositions,
-                                    limit.value,
-                                    u128::from(limit.value) + 1,
-                                )),
-                                ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
-                                    (*disposition)
-                                        .into_evaluation_fault()
-                                        .expect("matched evaluation fault disposition"),
-                                ),
-                                _ => state_fault("progress-admission-has-typed-result"),
-                            })?;
-                        cancelled(cancel)?;
-                        *ledger = Some(updated);
-                    }
-                }
                 continue;
             };
-            state.carry_ledger(ledger.clone());
+            state.carry_ledger(reading_ledger);
             let advanced = call(index, state, cancel, context)
                 .map_err(|refusal| clause_failure(refusal, context))?;
             let snapshot_failed = position.is_some()
@@ -1507,7 +1647,7 @@ impl<'a> MonitorSession<'a> {
             }
             // An observation reports the current prefix but asserts no new
             // watermark. Only the caller's progress assertion is retained.
-            if retain_ledger {
+            if retain_ledger && slot.progress.is_none() {
                 if let Some(updated) = &advanced.report.ledger {
                     *ledger = Some(updated.clone());
                 }
@@ -1527,11 +1667,24 @@ impl<'a> MonitorSession<'a> {
                     }));
                 }
             }
-            // The reading of a timed call that found a breach.
+            let horizon = match (profile, self.request.kind, assertion) {
+                (TemporalProfile::TimestampedEventFiniteWindow, _, Some(a)) => a.watermark,
+                (
+                    TemporalProfile::FixedSampleFalseExtension,
+                    MonitorTraceKind::Progressed,
+                    Some(a),
+                ) => match a.completeness {
+                    ProgressCompleteness::Complete { through } => {
+                        a.watermark.min(through).max(last)
+                    }
+                    ProgressCompleteness::Incomplete => last,
+                },
+                _ => last,
+            };
             let through = self.through.filter(|_| position.is_none());
             let timed_horizon = through.or(self.timed_newest);
-            let timed_reading = |report: &ClauseRunReport| {
-                let mut reading = reading_of(report, last);
+            let breach_reading = |report: &ClauseRunReport| {
+                let mut reading = reading_of(report, horizon);
                 if let Some(horizon) = timed_horizon {
                     reading.horizon = MonitorStamp::Exact(horizon);
                     reading.through = through;
@@ -1544,7 +1697,7 @@ impl<'a> MonitorSession<'a> {
                 let settlement = MonitorSettlement {
                     step,
                     trigger: SettleTrigger::Decided,
-                    reading: Some(timed_reading(report)),
+                    reading: Some(breach_reading(report)),
                 };
                 Ok::<_, Failure>((record, settlement))
             };
@@ -1588,31 +1741,15 @@ impl<'a> MonitorSession<'a> {
             )?;
             // Whether the settled clause is read on for its later breaches.
             let mut follows = false;
-            let horizon = match (profile, self.request.kind, assertion) {
-                (TemporalProfile::TimestampedEventFiniteWindow, _, Some(a)) => a.watermark,
-                (
-                    TemporalProfile::FixedSampleFalseExtension,
-                    MonitorTraceKind::Progressed,
-                    Some(a),
-                ) => match a.completeness {
-                    ProgressCompleteness::Complete { through } => a.watermark.min(through).max(last),
-                    ProgressCompleteness::Incomplete => last,
-                },
-                _ => last,
-            };
             let settled = if let Some(decided) = &advanced.decided {
                 slot.decided_state = Some(
                     state
                         .to_bytes(context)
                         .map_err(|refusal| clause_failure(refusal, context))?,
                 );
-                let mut reading = if self.request.kind == MonitorTraceKind::Timed {
-                    timed_reading(decided)
-                } else {
-                    reading_of(decided, horizon)
-                };
+                let mut reading = breach_reading(decided);
                 let following = state
-                    .follow_breaches(context)
+                    .follow_breaches(&advanced, context)
                     .map_err(|refusal| clause_failure(refusal, context))?;
                 if let Some(breaches) = following {
                     reading.position = breaches.first;
@@ -1631,7 +1768,7 @@ impl<'a> MonitorSession<'a> {
                 Some((SettleTrigger::Limit, None))
             } else {
                 // FR-643 "Retained state": a clause whose state would hold
-                // more values or identities than its limit settles
+                // more values than its limit settles
                 // `incomplete`, and its state is dropped.
                 match over_limit(&self.limits, state) {
                     Some((setting, value)) => {
@@ -1805,6 +1942,9 @@ impl<'a> MonitorSession<'a> {
         self.calls += 1;
         let mut statuses = Vec::with_capacity(self.slots.len());
         for slot in &mut self.slots {
+            if let Some(state) = &mut slot.state {
+                state.evict_identities();
+            }
             slot.announced = true;
             let clause = slot.record.clause.clone();
             let later = std::mem::take(&mut slot.later);
@@ -1814,6 +1954,16 @@ impl<'a> MonitorSession<'a> {
                 .settlement
                 .as_ref()
                 .is_none_or(|settlement| settlement.step == self.calls);
+            if let Some(settlement) = slot
+                .settlement
+                .as_ref()
+                .filter(|settlement| settlement.step == self.calls)
+            {
+                slot.counts.record(&slot.record, settlement);
+            }
+            for (record, settlement) in &later {
+                slot.counts.record(record, settlement);
+            }
             if later.is_empty() || settled_now {
                 statuses.push((clause.clone(), Self::status_of(slot)));
             }
@@ -1901,6 +2051,89 @@ impl<'a> MonitorSession<'a> {
             },
             None,
         ))
+    }
+
+    /// Finish the stream and return breach statuses decided only at its end,
+    /// or the previously admitted prefix when finish is cancelled.
+    ///
+    /// # Errors
+    /// A fault or resource stop of the final reading or report construction.
+    #[implements("FR-643-AC-21", "FSpec-FR-114-AC-7")]
+    pub fn finish_with_breaches(
+        self,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        checkpoint: &dyn Fn(),
+    ) -> Result<
+        (
+            crate::monitor::MonitorOutcome,
+            Option<CancelCause>,
+            MonitorStep,
+        ),
+        Failure,
+    > {
+        let mut step = MonitorStep {
+            statuses: Vec::new(),
+            changed: Vec::new(),
+        };
+        let reading = self.finish_statuses(cancel, context, &mut step);
+        if let Some(cause) = cancel.cause() {
+            step.statuses.clear();
+            step.changed.clear();
+            return self
+                .cancelled(cause)
+                .map(|outcome| (outcome, Some(cause), step));
+        }
+        reading?;
+        let (outcome, stopped) = self.finish_or_cancelled_with_checkpoint(cancel, checkpoint)?;
+        if stopped.is_some() {
+            step.statuses.clear();
+            step.changed.clear();
+        }
+        Ok((outcome, stopped, step))
+    }
+
+    fn finish_statuses(
+        &self,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        step: &mut MonitorStep,
+    ) -> Result<(), Failure> {
+        let settlement = MonitorSettlement {
+            step: self.calls,
+            trigger: SettleTrigger::Finish,
+            reading: None,
+        };
+        for (slot, clause) in self.slots.iter().zip(&self.request.clauses) {
+            cancelled(cancel)?;
+            let Some(state) = &slot.state else {
+                continue;
+            };
+            let reports = state
+                .finish_breaches(context)
+                .map_err(|refusal| clause_failure(refusal, context))?;
+            if reports.is_empty() {
+                if slot.settlement.is_none()
+                    && slot.record.category == filament_semantic_value::catalog::Category::Violation
+                {
+                    step.changed.push(clause.name.clone());
+                    step.statuses.push((
+                        clause.name.clone(),
+                        ClauseStatus::Settled(slot.record.clone(), settlement.clone()),
+                    ));
+                }
+                continue;
+            }
+            step.changed.push(clause.name.clone());
+            for report in reports {
+                let record = record_of(self.package, self.request.sources, &clause.name, report)?;
+                step.statuses.push((
+                    clause.name.clone(),
+                    ClauseStatus::Settled(record, settlement.clone()),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn prepare_finish(
@@ -2150,6 +2383,7 @@ impl<'a> MonitorSession<'a> {
                         _ => Json::Null,
                     },
                     "announced": slot.announced,
+                    "counts": slot.counts,
                 }))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
@@ -2163,6 +2397,7 @@ impl<'a> MonitorSession<'a> {
             "binding": self.binding_identity()?,
             "lower_boundary": self.boundary_identity(),
             "seen": self.seen,
+            "gaps": self.gaps,
             "newest": self.newest,
             "calls": self.calls,
             "assertion": self.assertion.map(assertion_json),
@@ -2176,6 +2411,19 @@ impl<'a> MonitorSession<'a> {
             })
             .map_err(|_| state_fault("timed-state-serializes"))?;
         }
+        if self.request.kind.carries_progress() {
+            let coverage: Vec<_> = self
+                .ledger
+                .iter()
+                .flat_map(ProgressLedger::entries)
+                .map(|(_, entry)| LedgerWindowCheckpoint {
+                    order: entry.monitor_order().collect(),
+                    boundary: entry.monitor_boundary(),
+                })
+                .collect();
+            document["ledger_window"] = serde_json::to_value(coverage)
+                .map_err(|_| state_fault("ledger-window-serializes"))?;
+        }
         serde_json::to_vec(&document)
             .map(MonitorState)
             .map_err(|_| state_fault("state-serializes"))
@@ -2186,7 +2434,7 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// `monitor-state-mismatch` for a state that is not a closed
-    /// `filament.monitor-state/3`, or whose package, clause selections, kind
+    /// `filament.monitor-state/4`, or whose package, clause selections, kind
     /// or binding differ from `package` and `request`.
     #[ix_trace_rs::string_edge]
     #[implements("FR-643-AC-4", "FR-643-AC-15")]
@@ -2203,7 +2451,7 @@ impl<'a> MonitorSession<'a> {
         let document: Json = serde_json::from_slice(&state.0).map_err(|_| state_mismatch())?;
         cancelled(cancel)?;
         let object = document.as_object().ok_or_else(state_mismatch)?;
-        const MEMBERS: [&str; 14] = [
+        const MEMBERS: [&str; 15] = [
             "format",
             "package",
             "integrity",
@@ -2213,6 +2461,7 @@ impl<'a> MonitorSession<'a> {
             "binding",
             "lower_boundary",
             "seen",
+            "gaps",
             "newest",
             "calls",
             "assertion",
@@ -2220,9 +2469,11 @@ impl<'a> MonitorSession<'a> {
             "clauses",
         ];
         let timed = session.request.kind == MonitorTraceKind::Timed;
-        if object.len() != MEMBERS.len() + usize::from(timed)
+        let carries_progress = session.request.kind.carries_progress();
+        if object.len() != MEMBERS.len() + usize::from(timed) + usize::from(carries_progress)
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
+            || carries_progress != object.contains_key("ledger_window")
             || object["format"] != STATE_FORMAT
         {
             return Err(state_mismatch());
@@ -2238,6 +2489,7 @@ impl<'a> MonitorSession<'a> {
             return Err(state_mismatch());
         }
         session.seen = object["seen"].as_u64().ok_or_else(state_mismatch)?;
+        session.gaps = object["gaps"].as_u64().ok_or_else(state_mismatch)?;
         if timed {
             let Object(timing): Object<TimedCheckpoint> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| state_mismatch())?;
@@ -2262,6 +2514,11 @@ impl<'a> MonitorSession<'a> {
             newest => Some(newest.as_u64().ok_or_else(state_mismatch)?),
         };
         session.calls = object["calls"].as_u64().ok_or_else(state_mismatch)?;
+        if session.calls == u64::MAX || session.calls < session.seen
+            || (session.request.kind == MonitorTraceKind::Finite && session.calls != session.seen)
+        {
+            return Err(state_mismatch());
+        }
         session.assertion = match &object["assertion"] {
             Json::Null => None,
             value => Some(assertion_of(value).ok_or_else(state_mismatch)?),
@@ -2277,18 +2534,75 @@ impl<'a> MonitorSession<'a> {
                 .map_err(|_: fsl_replay::shared_wire::LocatedReason| state_mismatch())?,
             );
         }
+        if carries_progress {
+            let coverage: Vec<LedgerWindowCheckpoint> =
+                serde_json::from_value(object["ledger_window"].clone())
+                    .map_err(|_| state_mismatch())?;
+            if coverage.len() != session.ledger.as_ref().map_or(0, ProgressLedger::len) {
+                return Err(state_mismatch());
+            }
+            if let Some(ledger) = session.ledger.as_ref() {
+                let entries = ledger
+                    .entries()
+                    .zip(coverage)
+                    .map(|((binding, entry), window)| {
+                        let opening_seen = session
+                            .request
+                            .ledger
+                            .as_ref()
+                            .and_then(|opening| opening.entry(binding))
+                            .and_then(|entry| {
+                                entry.monitor_positions().map(|(_, ordinal)| ordinal).max()
+                            })
+                            .map_or(0, |last| last.saturating_add(1));
+                        let mut entry = entry
+                            .clone()
+                            .with_monitor_positions(
+                                window.order,
+                                window.boundary,
+                                session.seen.max(opening_seen),
+                            )
+                            .ok_or_else(state_mismatch)?;
+                        entry.limit_monitor_coverage(limits.retained_identities);
+                        Ok::<_, Failure>((binding.clone(), entry))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                session.ledger = Some(ProgressLedger::from_entries(entries));
+            }
+        }
         let clauses = object["clauses"].as_array().ok_or_else(state_mismatch)?;
         if clauses.len() != session.request.clauses.len() {
             return Err(state_mismatch());
         }
         for (index, saved) in clauses.iter().enumerate() {
             cancelled(cancel)?;
+            const SLOT_MEMBERS: &[&str] = &[
+                "state", "decided_state", "progress_state", "settled_step", "trigger",
+                "reading", "limited", "incomplete", "announced", "counts",
+            ];
+            let members = saved.as_object().ok_or_else(state_mismatch)?;
+            if members.len() != SLOT_MEMBERS.len()
+                || SLOT_MEMBERS.iter().any(|member| !members.contains_key(*member))
+            {
+                return Err(state_mismatch());
+            }
             let clause = session.request.clauses[index].clone();
             let node = session.node(&clause.name)?;
             let open = session.clause_open(&clause);
             let step = saved["settled_step"].as_u64();
+            let trigger = saved["trigger"].as_str();
+            if (trigger.is_none() && (!saved["trigger"].is_null() || !saved["settled_step"].is_null()))
+                || (trigger.is_some() && step.is_none_or(|step| step == 0 || step > session.calls))
+            {
+                return Err(state_mismatch());
+            }
             let slot = &mut session.slots[index];
             slot.announced = saved["announced"].as_bool().ok_or_else(state_mismatch)?;
+            slot.counts = serde_json::from_value(saved["counts"].clone())
+                .map_err(|_| state_mismatch())?;
+            if trigger.is_none() && (slot.counts.breaches != 0 || !slot.counts.breaches_complete) {
+                return Err(state_mismatch());
+            }
             let progress_state = saved.get("progress_state").ok_or_else(state_mismatch)?;
             let needs_progress =
                 session.request.kind.carries_progress() && saved["trigger"].as_str().is_some();
@@ -2314,16 +2628,17 @@ impl<'a> MonitorSession<'a> {
             match saved["trigger"].as_str() {
                 None => {
                     let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
-                    let state =
+                    let mut state =
                         ClauseState::from_bytes(package, node, &open, bytes.as_bytes(), context)
                             .map_err(|refusal| clause_failure(refusal, context))?;
-                    if timed
-                        && (state.cited() != session.seen
-                            || state.timed_bounds()
-                                != Some((session.timed_newest, session.through)))
+                    if state.position_count() != session.seen
+                        || timed
+                            && state.timed_bounds() != Some((session.timed_newest, session.through))
                     {
                         return Err(state_mismatch());
                     }
+                    state.limit_identities(session.limits.retained_identities);
+                    state.evict_identities();
                     slot.record = record_of(
                         package,
                         session.request.sources,
@@ -2354,10 +2669,6 @@ impl<'a> MonitorSession<'a> {
                             "monitor.retained_positions",
                             session.limits.retained_positions,
                         ),
-                        Some("monitor.retained_identities") => (
-                            "monitor.retained_identities",
-                            session.limits.retained_identities,
-                        ),
                         _ => return Err(state_mismatch()),
                     };
                     slot.record = record_of(
@@ -2383,7 +2694,7 @@ impl<'a> MonitorSession<'a> {
                     if timed {
                         let (last, through) = decided.timed_bounds().ok_or_else(state_mismatch)?;
                         let horizon = through.or(last).ok_or_else(state_mismatch)?;
-                        if decided.cited() > session.seen
+                        if decided.position_count() > session.seen
                             || reading.horizon != MonitorStamp::Exact(horizon)
                             || reading.through != through
                             || last.is_some_and(|last| {
@@ -2411,8 +2722,8 @@ impl<'a> MonitorSession<'a> {
                     slot.decided_state = Some(bytes.as_bytes().to_vec());
                     slot.state = match &saved["state"] {
                         Json::Null => None,
-                        Json::String(live) if timed => {
-                            let live = ClauseState::from_bytes(
+                        Json::String(live) => {
+                            let mut live = ClauseState::from_bytes(
                                 package,
                                 node,
                                 &open,
@@ -2421,12 +2732,16 @@ impl<'a> MonitorSession<'a> {
                             )
                             .map_err(|refusal| clause_failure(refusal, context))?;
                             if !live.follows_breaches()
-                                || live.cited() != session.seen
-                                || live.timed_bounds()
-                                    != Some((session.timed_newest, session.through))
+                                || live.position_count() != session.seen
+                                || timed
+                                    && live.timed_bounds()
+                                        != Some((session.timed_newest, session.through))
                             {
                                 return Err(state_mismatch());
                             }
+                            live.limit_identities(session.limits.retained_identities);
+                            live.evict_identities();
+                            live.resume_later_breaches();
                             Some(live)
                         }
                         _ => return Err(state_mismatch()),
@@ -2438,6 +2753,12 @@ impl<'a> MonitorSession<'a> {
                     });
                 }
                 Some(_) => return Err(state_mismatch()),
+            }
+            if slot.record.category == filament_semantic_value::catalog::Category::Violation
+                && slot.settlement.is_some()
+                && slot.counts.breaches == 0
+            {
+                return Err(state_mismatch());
             }
             if let Some(progress) = &slot.progress {
                 let source = session.request.sources.first().ok_or_else(state_mismatch)?;

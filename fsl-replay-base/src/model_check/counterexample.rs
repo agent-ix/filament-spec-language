@@ -533,6 +533,11 @@ pub enum ObservedTemporalKind {
 pub struct ObservedTemporalCounterexample {
     /// The finite prefix, in trace-position order.
     pub prefix: Vec<ObservedTemporalStep>,
+    /// The leading positions an incremental monitor omitted from its prefix.
+    pub omitted_prefix: Option<std::num::NonZeroU64>,
+    /// The observed document named by an undefined reading outside the prefix.
+    /// This source reference belongs to the reading, independently of the suffix.
+    pub omitted_undefined_document: Option<DocumentRef>,
     /// The loop's first represented position, or `None` for a finite trace.
     pub loop_start: Option<u64>,
     /// The checked clause's fairness set, in canonical order.

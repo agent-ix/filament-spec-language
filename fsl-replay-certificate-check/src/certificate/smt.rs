@@ -35,9 +35,9 @@ use independent_query::{encode_refinement_query, encode_smt_query};
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_semantic_value::fairness::PropertyForm;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::automaton::BoundedKind;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
@@ -114,6 +114,71 @@ pub struct RefutedQuery {
     pub query: Vec<u8>,
     /// The solver's refutation in the certificate's format.
     pub proof: Vec<u8>,
+}
+
+/// The paired Alethe evidence for authored Integer induction.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthoredInductionSmtCertificate {
+    /// Refutation of the Base, coverage, and rank-floor violation disjunction.
+    pub base: RefutedQuery,
+    /// Refutation of the Step and rank-descent violation disjunction.
+    pub step: RefutedQuery,
+}
+
+/// Check both refutations against bytes independently rebuilt from the
+/// admitted authored induction. This entry does not infer a temporal query
+/// from a depth or accept a provider's claim about what a query represents.
+///
+/// # Errors
+/// A carried query differs or its proof is not a checked refutation.
+#[implements("FR-621-AC-48")]
+pub fn check_authored_induction_smt_proof(
+    expected_base: &[u8],
+    expected_step: &[u8],
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+) -> Result<SmtProofCheck, CertificateRejection> {
+    let budget = Budget {
+        limits: *limits,
+        bytes: Cell::new(0),
+        edges: Cell::new(0),
+        exec: LentRoute::new(exec),
+    };
+    let check = || {
+        let mut parts = Vec::with_capacity(2);
+        for (part, expected, carried) in [
+            (QueryPart::Base, expected_base, &certificate.base),
+            (
+                QueryPart::Step { row: None },
+                expected_step,
+                &certificate.step,
+            ),
+        ] {
+            budget.poll()?;
+            budget.bytes(expected.len())?;
+            budget.bytes(carried.query.len())?;
+            if expected != carried.query {
+                return Err(reject(
+                    CertificateRule::QueryMismatch,
+                    CertificateLocus::Query { part },
+                ));
+            }
+            let query = read_query(expected, &budget.exec)
+                .map_err(|stop| budget.kernel(stop))?
+                .ok_or_else(|| proof_fault("a printed authored induction query reads back"))?;
+            parts.push(Part {
+                part,
+                carried,
+                query: Some(query),
+            });
+        }
+        check_proofs(&parts, &budget)
+    };
+    match check() {
+        Ok(check) | Err(Halt::Check(check)) => Ok(check),
+        Err(Halt::Rejected(rejection)) => Err(rejection),
+    }
 }
 
 /// A refinement's per-step simulation obligations (FSpec FR-468): the

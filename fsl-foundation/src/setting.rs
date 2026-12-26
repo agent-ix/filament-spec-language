@@ -204,7 +204,7 @@ settings! {
     ExpansionMaxCandidates => "expansion.max_candidates", "model-subject expansion", NodeCount, Some(200_000);
     MonitorMaxWindowValues => "monitor.max_window_values", "monitor window aggregates", NodeCount, Some(1_048_576);
     MonitorRetainedPositions => "monitor.retained_positions", "monitor evidence retention", NodeCount, Some(1_048_576);
-    MonitorRetainedIdentities => "monitor.retained_identities", "monitor evidence retention", NodeCount, Some(1_048_576);
+    MonitorRetainedIdentities => "monitor.retained_identities", "monitor evidence retention", NodeCount, Some(4_096);
     MonitorMaxActivations => "monitor.max_activations", "timed monitor plan", NodeCount, None;
     MonitorPreparationSteps => "monitor.preparation_steps", "monitor plan preparation", StepBudget, None;
     MonitorPreparationStorage => "monitor.preparation_storage", "monitor plan read storage", LogicalStorage, None;
@@ -729,7 +729,7 @@ mod tests {
             ("expansion.max_candidates", Some(200000)),
             ("monitor.max_window_values", Some(1048576)),
             ("monitor.retained_positions", Some(1048576)),
-            ("monitor.retained_identities", Some(1048576)),
+            ("monitor.retained_identities", Some(4096)),
             ("monitor.max_activations", None),
             ("monitor.preparation_steps", None),
             ("monitor.preparation_storage", None),

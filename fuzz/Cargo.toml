@@ -114,3 +114,10 @@ path = "fuzz_targets/protocol_source.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "jit_differential"
+path = "fuzz_targets/jit_differential.rs"
+test = false
+doc = false
+bench = false

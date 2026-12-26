@@ -6032,6 +6032,33 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     ledger: &'a SettledLedger,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    with_admitted_source_and_checkpoint(
+        run,
+        registry,
+        negotiate,
+        owner,
+        fsl_replay::Operation::Analyze,
+        checkpoint,
+        ledger,
+        visit,
+    )
+}
+
+/// Retain the original checked source selection and emission for the command's
+/// contextual outcome read. Both Analyze and Prove use the same admission.
+#[doc(hidden)]
+#[implements("FR-621-AC-48")]
+#[allow(clippy::too_many_arguments)]
+pub fn with_admitted_source_and_checkpoint<'a, R>(
+    run: AnalyzeRun<'a>,
+    registry: &'a Registry,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
+    operation: fsl_replay::Operation,
+    checkpoint: super::ItemCheckpoint<'a>,
+    ledger: &'a SettledLedger,
+    visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
+) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
     let cancel = owner.bounds().cancel().clone();
@@ -6040,7 +6067,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
         negotiate,
         owner,
         Vec::new(),
-        fsl_replay::Operation::Analyze,
+        operation,
         checkpoint,
         ledger,
         |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
@@ -8639,7 +8666,22 @@ fn item_document(
             item.insert("identity".to_owned(), identity);
         }
     }
-    if let Some(certificate) = certificate {
+    if let Some(authored) = detail
+        .as_mut()
+        .and_then(|detail| detail.authored_induction.take())
+    {
+        if record.get("result").and_then(Value::as_str) != Some("proved") {
+            return Err(AnalyzeDocumentError::Fault);
+        }
+        let mut member = checker_certificate_member(
+            authored.identity,
+            fsl_replay::CertificateChecker::SmtProof,
+            true,
+        );
+        member["document"] =
+            serde_json::to_value(&authored.document).map_err(|_| AnalyzeDocumentError::Fault)?;
+        item.insert("certificate".to_owned(), member);
+    } else if let Some(certificate) = certificate {
         item.insert("certificate".to_owned(), certificate);
     } else if let (Some(recorded), Some(identity)) = (
         detail

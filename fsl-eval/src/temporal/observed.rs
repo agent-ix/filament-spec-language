@@ -237,123 +237,123 @@ fn enter_activation<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
     at: TemporalPosition,
-    guard: bool,
+    (guard, read_position): (bool, bool),
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
-            match super::letters::enter_position(letters, at, ctx) {
-                Ok(()) => {}
-                Err(LetterStop::Refused) => return Err(TemporalRefusal::ConditionRefused { at }),
-                Err(LetterStop::PopulationRefused { at, refusal }) => {
-                    return Err(TemporalRefusal::PopulationRefused { at, refusal })
-                }
-                Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
-                Err(LetterStop::Incomplete(incomplete)) => {
-                    return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
-                }
-                Err(LetterStop::FamilyIncomplete(cause)) => {
-                    return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
-                }
-                Err(LetterStop::NativeConstruction(outcome)) => {
-                    return Err(TemporalRefusal::NativeConstruction(outcome));
-                }
-                Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
-                Err(LetterStop::Window(refusal)) => return Err(TemporalRefusal::Window(refusal)),
-                Err(LetterStop::WindowLimit(_)) => {
-                    return Err(TemporalRefusal::Fault(InternalFault::new(
-                        "temporal.timed",
-                        "position-has-no-window-aggregate",
-                    )));
-                }
+    if read_position {
+        match super::letters::enter_position(letters, at, ctx) {
+            Ok(()) => {}
+            Err(LetterStop::Refused) => return Err(TemporalRefusal::ConditionRefused { at }),
+            Err(LetterStop::PopulationRefused { at, refusal }) => {
+                return Err(TemporalRefusal::PopulationRefused { at, refusal })
             }
-            if guard {
-                match letters.activation(at, ctx) {
-                    Ok(AtomReading::True) => {}
-                    Ok(AtomReading::False) => return Ok(None),
-                    Ok(AtomReading::Undefined(cause)) => {
-                        letters.note_undefined(ObservedLocus::Activation, at, &cause);
-                        return Ok(Some(Some(TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }))));
-                    }
-                    Err(LetterStop::Refused) => {
-                        return Err(TemporalRefusal::ConditionRefused { at });
-                    }
-                    Err(LetterStop::PopulationRefused { at, refusal }) => {
-                        return Err(TemporalRefusal::PopulationRefused { at, refusal })
-                    }
-                    Err(LetterStop::Incomplete(incomplete)) => {
-                        return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
-                    }
-                    Err(LetterStop::FamilyIncomplete(cause)) => {
-                        return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
-                    }
-                    Err(LetterStop::NativeConstruction(outcome)) => {
-                        return Err(TemporalRefusal::NativeConstruction(outcome))
-                    }
-                    Err(LetterStop::Encoding(error)) => {
-                        return Err(TemporalRefusal::Encoding(error))
-                    }
-                    Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
-                    Err(LetterStop::Window(refusal)) => {
-                        return Err(TemporalRefusal::Window(refusal));
-                    }
-                    Err(LetterStop::WindowLimit(_)) => {
-                        return Err(TemporalRefusal::Fault(InternalFault::new(
-                            "temporal.timed",
-                            "timed-activation-has-no-window-aggregate",
-                        )));
-                    }
-                }
+            Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
+            Err(LetterStop::Incomplete(incomplete)) => {
+                return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
             }
-            if !clause.captures().is_empty() {
-                match letters.captures(at, ctx) {
-                    Ok(CaptureReading::Fixed) => {}
-                    Ok(CaptureReading::Undefined { capture, cause }) => {
-                        letters.note_undefined(ObservedLocus::Capture(capture), at, &cause);
-                        return Ok(Some(Some(TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }))));
-                    }
-                    Err(LetterStop::Refused) => {
-                        return Err(TemporalRefusal::ConditionRefused { at });
-                    }
-                    Err(LetterStop::PopulationRefused { at, refusal }) => {
-                        return Err(TemporalRefusal::PopulationRefused { at, refusal })
-                    }
-                    Err(LetterStop::Incomplete(incomplete)) => {
-                        return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
-                    }
-                    Err(LetterStop::FamilyIncomplete(cause)) => {
-                        return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
-                    }
-                    Err(LetterStop::NativeConstruction(outcome)) => {
-                        return Err(TemporalRefusal::NativeConstruction(outcome))
-                    }
-                    Err(LetterStop::Encoding(error)) => {
-                        return Err(TemporalRefusal::Encoding(error))
-                    }
-                    Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
-                    Err(LetterStop::Window(refusal)) => {
-                        return Err(TemporalRefusal::Window(refusal));
-                    }
-                    Err(LetterStop::WindowLimit(_)) => {
-                        return Err(TemporalRefusal::Fault(InternalFault::new(
-                            "temporal.timed",
-                            "timed-activation-has-no-window-aggregate",
-                        )));
-                    }
-                }
+            Err(LetterStop::FamilyIncomplete(cause)) => {
+                return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
             }
-            if !clause.captures().is_empty() {
-                letters.select_activation(at).map_err(|stop| match stop {
-                    LetterStop::NativeConstruction(outcome) => {
-                        TemporalRefusal::NativeConstruction(outcome)
-                    }
-                    LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
-                    LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
-                    _ => TemporalRefusal::Fault(InternalFault::new(
-                        "temporal.timed",
-                        "timed-activation-selects-captures",
-                    )),
-                })?;
+            Err(LetterStop::NativeConstruction(outcome)) => {
+                return Err(TemporalRefusal::NativeConstruction(outcome));
             }
-            Ok(Some(None))
+            Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
+            Err(LetterStop::Window(refusal)) => return Err(TemporalRefusal::Window(refusal)),
+            Err(LetterStop::WindowLimit(_)) => {
+                return Err(TemporalRefusal::Fault(InternalFault::new(
+                    "temporal.timed",
+                    "position-has-no-window-aggregate",
+                )));
+            }
+        }
+    }
+    if guard {
+        match letters.activation(at, ctx) {
+            Ok(AtomReading::True) => {}
+            Ok(AtomReading::False) => return Ok(None),
+            Ok(AtomReading::Undefined(cause)) => {
+                letters.note_undefined(ObservedLocus::Activation, at, &cause);
+                return Ok(Some(Some(TemporalOutcome::Undefined(
+                    UndefinedEvaluation { at, cause },
+                ))));
+            }
+            Err(LetterStop::Refused) => {
+                return Err(TemporalRefusal::ConditionRefused { at });
+            }
+            Err(LetterStop::PopulationRefused { at, refusal }) => {
+                return Err(TemporalRefusal::PopulationRefused { at, refusal })
+            }
+            Err(LetterStop::Incomplete(incomplete)) => {
+                return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
+            }
+            Err(LetterStop::FamilyIncomplete(cause)) => {
+                return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
+            }
+            Err(LetterStop::NativeConstruction(outcome)) => {
+                return Err(TemporalRefusal::NativeConstruction(outcome))
+            }
+            Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
+            Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
+            Err(LetterStop::Window(refusal)) => {
+                return Err(TemporalRefusal::Window(refusal));
+            }
+            Err(LetterStop::WindowLimit(_)) => {
+                return Err(TemporalRefusal::Fault(InternalFault::new(
+                    "temporal.timed",
+                    "timed-activation-has-no-window-aggregate",
+                )));
+            }
+        }
+    }
+    if !clause.captures().is_empty() {
+        match letters.captures(at, ctx) {
+            Ok(CaptureReading::Fixed) => {}
+            Ok(CaptureReading::Undefined { capture, cause }) => {
+                letters.note_undefined(ObservedLocus::Capture(capture), at, &cause);
+                return Ok(Some(Some(TemporalOutcome::Undefined(
+                    UndefinedEvaluation { at, cause },
+                ))));
+            }
+            Err(LetterStop::Refused) => {
+                return Err(TemporalRefusal::ConditionRefused { at });
+            }
+            Err(LetterStop::PopulationRefused { at, refusal }) => {
+                return Err(TemporalRefusal::PopulationRefused { at, refusal })
+            }
+            Err(LetterStop::Incomplete(incomplete)) => {
+                return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
+            }
+            Err(LetterStop::FamilyIncomplete(cause)) => {
+                return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
+            }
+            Err(LetterStop::NativeConstruction(outcome)) => {
+                return Err(TemporalRefusal::NativeConstruction(outcome))
+            }
+            Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
+            Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
+            Err(LetterStop::Window(refusal)) => {
+                return Err(TemporalRefusal::Window(refusal));
+            }
+            Err(LetterStop::WindowLimit(_)) => {
+                return Err(TemporalRefusal::Fault(InternalFault::new(
+                    "temporal.timed",
+                    "timed-activation-has-no-window-aggregate",
+                )));
+            }
+        }
+    }
+    if !clause.captures().is_empty() {
+        letters.select_activation(at).map_err(|stop| match stop {
+            LetterStop::NativeConstruction(outcome) => TemporalRefusal::NativeConstruction(outcome),
+            LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
+            LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
+            _ => TemporalRefusal::Fault(InternalFault::new(
+                "temporal.timed",
+                "timed-activation-selects-captures",
+            )),
+        })?;
+    }
+    Ok(Some(None))
 }
 
 /// An `on each` clause over a finite timed trace, read by one cursor: at each
@@ -376,7 +376,7 @@ fn step_activations<L: TemporalLetters + NoteUndefined>(
         let activation = activation_at(clause, position);
         carry.each.open.insert(position, activation);
     }
-    let represented = trace.stamps.len();
+    let represented = trace.position_count();
     let mut rest = trace.cut_at(carry.each.cursor);
     let outcome = read_positions(
         clause,
@@ -417,6 +417,22 @@ fn activated_at(
     })
 }
 
+/// A retained timed suffix has already admitted its origin activation.
+fn enter_timed_activation<L: TemporalLetters + NoteUndefined>(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    letters: &mut L,
+    (index, guarded): (usize, bool),
+    ctx: &mut EvalContext<'_>,
+    carry: &super::TimedCarry,
+) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
+    let expired_origin = carry.position_base() > 0 && matches!(clause.activation(), Activation::Origin);
+    if expired_origin && clause.captures().is_empty() {
+        Ok(Some(None))
+    } else {
+        enter_activation(clause, letters, activated_at(clause, index), (guarded, !expired_origin), ctx)
+    }
+}
+
 /// The cursor of [`step_activations`], over the trace cut at it. A carry that
 /// reads for every breach notes each and goes on: its outcome is then the
 /// undefined value the call read, if any.
@@ -451,7 +467,12 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
         // operand while it is in the `always` window.
         let mut started = new;
         if matches!(clause.activation(), Activation::Origin) {
-            let window = match super::timed::always_window(clause.formula(), step, ctx)? {
+            let window = match super::timed::always_window(
+                clause.formula(),
+                step,
+                carry.origin_stamp(),
+                ctx,
+            )? {
                 Ok(window) => window,
                 Err(outcome) => return Ok(outcome),
             };
@@ -463,8 +484,7 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
             let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
             let held = carry.each.open.remove(&index);
             let guard = guarded && held.is_none();
-            let entered = activated_at(clause, index);
-            match enter_activation(clause, &mut *letters, entered, guard, ctx)? {
+            match enter_timed_activation(clause, &mut *letters, (index, guard), ctx, carry)? {
                 None => continue,
                 Some(Some(outcome)) => match carry.note_breach(index, outcome) {
                     None => continue,
@@ -509,8 +529,7 @@ fn read_open<L: TemporalLetters + NoteUndefined>(
     let open: Vec<usize> = carry.each.open.keys().copied().collect();
     for index in open {
         let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-        let entered = activated_at(clause, index);
-        match enter_activation(clause, &mut *letters, entered, false, ctx)? {
+        match enter_timed_activation(clause, &mut *letters, (index, false), ctx, carry)? {
             None => continue,
             Some(Some(outcome)) => return Ok(Some(outcome)),
             Some(None) => {}
@@ -561,65 +580,74 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
         },
     };
     trace.and_then(|mut trace| {
-        let represented = trace.stamps.len();
+        let represented = trace.position_count();
         let result = (|| {
-        let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
-        let every = carry.as_deref().is_some_and(super::TimedCarry::reads_breaches);
-        let each = matches!(clause.activation(), Activation::Each { .. });
-        if (each || every) && trace.steps() {
-            return match carry.as_deref_mut() {
-                Some(carry) => step_activations(clause, &mut trace, letters, guarded, ctx, carry),
-                // A whole recorded trace is stepped position by position
-                // too, so `run` and a monitor read the same positions.
-                None => step_activations(
-                    clause,
-                    &mut trace,
-                    letters,
-                    guarded,
-                    ctx,
-                    &mut super::TimedCarry::default(),
-                ),
-            };
-        }
-        let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
-            (Activation::Origin, _) => vec![0],
-            (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
-                .unwrap_or(usize::MAX))
-                .chain(
-                    (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
-                        .map(|offset| represented.saturating_add(offset)),
-                )
-                .collect(),
-            (Activation::Each { .. }, None) => (0..represented).collect(),
-        };
-        let mut pending = false;
-        for index in activation_positions {
-            let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-            match enter_activation(clause, &mut *letters, at, guarded, ctx)? {
-                None => continue,
-                Some(Some(outcome)) => return Ok(outcome),
-                Some(None) => {}
+            let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
+            let every = carry
+                .as_deref()
+                .is_some_and(super::TimedCarry::reads_breaches);
+            let each = matches!(clause.activation(), Activation::Each { .. });
+            if (each || every) && trace.steps() {
+                return match carry.as_deref_mut() {
+                    Some(carry) => {
+                        step_activations(clause, &mut trace, letters, guarded, ctx, carry)
+                    }
+                    // A whole recorded trace is stepped position by position
+                    // too, so `run` and a monitor read the same positions.
+                    None => step_activations(
+                        clause,
+                        &mut trace,
+                        letters,
+                        guarded,
+                        ctx,
+                        &mut super::TimedCarry::default(),
+                    ),
+                };
             }
-            let outcome = match carry.as_deref_mut() {
-                Some(carry) => {
-                    super::evaluate_timed_at_carried(clause, &trace, at, &mut *letters, ctx, carry)?
+            let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
+                (Activation::Origin, _) => vec![0],
+                (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
+                    .unwrap_or(usize::MAX))
+                    .chain(
+                        (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
+                            .map(|offset| represented.saturating_add(offset)),
+                    )
+                    .collect(),
+                (Activation::Each { .. }, None) => (0..represented).collect(),
+            };
+            let mut pending = false;
+            for index in activation_positions {
+                let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+                match enter_activation(clause, &mut *letters, at, (guarded, true), ctx)? {
+                    None => continue,
+                    Some(Some(outcome)) => return Ok(outcome),
+                    Some(None) => {}
                 }
-                None => super::evaluate_timed_at(clause, &trace, at, &mut *letters, ctx)?,
-            };
-            match outcome {
-                TemporalOutcome::Holds => {}
-                TemporalOutcome::Pending => pending = true,
-                result => return Ok(result),
+                let outcome = match carry.as_deref_mut() {
+                    Some(carry) => super::evaluate_timed_at_carried(
+                        clause,
+                        &trace,
+                        at,
+                        &mut *letters,
+                        ctx,
+                        carry,
+                    )?,
+                    None => super::evaluate_timed_at(clause, &trace, at, &mut *letters, ctx)?,
+                };
+                match outcome {
+                    TemporalOutcome::Holds => {}
+                    TemporalOutcome::Pending => pending = true,
+                    result => return Ok(result),
+                }
             }
-        }
-        // A recorded prefix that is not a lasso says nothing of the
-        // activations later positions start (FR-642).
-        let more = loop_at.is_none() && matches!(clause.activation(), Activation::Each { .. });
-        Ok(if pending || more {
-            TemporalOutcome::Pending
-        } else {
-            TemporalOutcome::Holds
-        })
+            // A recorded prefix that is not a lasso says nothing of the
+            // activations later positions start (FR-642).
+            let more = loop_at.is_none() && matches!(clause.activation(), Activation::Each { .. });
+            Ok(if pending || more {
+                TemporalOutcome::Pending
+            } else {
+                TemporalOutcome::Holds
+            })
         })();
         if let Some(carry) = carry.as_deref_mut() {
             carry.take_back(trace);
@@ -639,20 +667,32 @@ pub fn evaluate_observed_timed(
     loop_start: Option<(u64, Rational)>,
     through: Option<Rational>,
     ctx: &mut EvalContext<'_>,
-    carry: Option<&mut super::TimedCarry>,
+    mut carry: Option<&mut super::TimedCarry>,
 ) -> ObservedRun {
     let held = carry.as_ref().map_or(0, |carry| carry.stamp_count());
     let shape = timed_shape(held + stamps.len(), loop_start.as_ref());
     let mut letters = ObservedLetters::over(package, clause, positions, shape);
     let evaluator_clause = clause.clause();
+    let retain_origin = matches!(evaluator_clause.activation(), Activation::Origin)
+        && !evaluator_clause.captures().is_empty()
+        && carry.as_ref().is_some_and(|carry| carry.reads_breaches());
+    if let Some(carry) = carry.as_deref_mut().filter(|_| retain_origin) {
+        let fixed = carry.take_origin_captures();
+        if !fixed.is_empty() {
+            letters.fixed.insert(0, fixed);
+        }
+    }
     let closed = loop_start.is_some() || through.is_some();
     let result = timed_result(
         evaluator_clause,
         &mut letters,
         (stamps, loop_start, through),
         ctx,
-        carry,
+        carry.as_deref_mut(),
     );
+    if let Some(carry) = carry.filter(|_| retain_origin) {
+        carry.restore_origin_captures(letters.fixed.remove(&0).unwrap_or_default());
+    }
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
@@ -731,6 +771,27 @@ pub fn evaluate_positions(
         positions,
         trace,
         (super::engine::Goal::Clause, false, silent_from),
+        ctx,
+    )
+}
+
+/// Read one activation or origin-always operand with its own captures over
+/// the admitted finite positions. An open bounded reading cannot use false
+/// extension.
+pub fn evaluate_monitor_activation(
+    package: &CheckedPackage,
+    clause: &CheckedTemporalClauseNode,
+    positions: ObservedPositions<'_>,
+    trace: TemporalTrace,
+    (at, open): (TemporalPosition, bool),
+    ctx: &mut EvalContext<'_>,
+) -> ObservedRun {
+    evaluate_observed_goal(
+        package,
+        clause,
+        positions,
+        trace,
+        (super::engine::Goal::Activation { at, open }, false, None),
         ctx,
     )
 }
@@ -1021,13 +1082,89 @@ fn evaluate_window_over(
 #[derive(Clone, Debug, Default)]
 pub struct CarriedWindow {
     state: Option<super::finite_window::WindowState>,
+    resume: Option<super::WindowProgressState>,
     /// The first undefined reading of each earlier evaluation: a summarized
     /// activation is not read again, so the reading an `Undefined` verdict
     /// names may come from an earlier step.
     undefined: Option<FirstUndefined>,
+    monitor: Option<WindowMonitor>,
+}
+
+/// Monitor-only progress of independent activations in a finite-window trace.
+#[derive(Clone, Debug, Default)]
+pub struct WindowMonitor {
+    scan: super::finite_window::MonitorWindows,
+    found: Vec<ObservedWindowBreach>,
+}
+
+/// A definite breach newly found by a finite-window monitor evaluation.
+#[derive(Clone, Debug)]
+pub enum ObservedWindowBreach {
+    /// A false activation at its absolute observation position.
+    Violated(u64),
+    /// An undefined reading at its absolute observation position.
+    Undefined(FirstUndefined),
+}
+
+impl WindowMonitor {
+    /// Whether the current reading can admit no further breach.
+    pub fn finished(&self) -> bool {
+        self.scan.finished()
+    }
+
+    /// The earliest position this scanner can still read for a future breach.
+    pub fn position_base(&self) -> usize {
+        self.scan.position_base()
+    }
+
+    /// Return the breaches the last reading found.
+    pub fn take_breaches(&mut self) -> Vec<ObservedWindowBreach> {
+        std::mem::take(&mut self.found)
+    }
+
+    /// The carried scan without its transient publication queue.
+    pub fn state(&self) -> Result<serde_json::Value, serde_json::Error> {
+        serde_json::to_value(&self.scan)
+    }
+
+    /// Decode the carried scan. The caller validates it against the positions.
+    pub fn from_state(value: serde_json::Value, positions: usize) -> Option<Self> {
+        let scan: super::finite_window::MonitorWindows = serde_json::from_value(value).ok()?;
+        scan.fits(positions).then_some(Self {
+            scan,
+            found: Vec::new(),
+        })
+    }
 }
 
 impl CarriedWindow {
+    /// Return a compact primary reading, if its frozen activations are all quiet.
+    /// An empty cache has no summary.
+    pub fn progress_state(&self) -> Option<Option<super::WindowProgressState>> {
+        if self.undefined.is_some() {
+            return None;
+        }
+        match &self.state {
+            Some(state) => state.progress_state().map(Some),
+            None => Some(self.resume.clone()),
+        }
+    }
+
+    /// Supply the quiet prefix for the next evaluation's retained suffix.
+    pub fn restore_progress(&mut self, saved: Option<super::WindowProgressState>) {
+        self.resume = saved;
+    }
+
+    /// The first observation the finite-window evaluator can still need.
+    pub fn position_base(&self) -> usize {
+        self.state
+            .as_ref()
+            .map_or(0, super::finite_window::WindowState::position_base)
+    }
+    /// Attach or recover the monitor scan for this reading only.
+    pub fn replace_monitor(&mut self, monitor: Option<WindowMonitor>) -> Option<WindowMonitor> {
+        std::mem::replace(&mut self.monitor, monitor)
+    }
     /// The number of positions the carried evaluation holds (identities and
     /// stamps, no value).
     pub fn held(&self) -> usize {
@@ -1080,6 +1217,12 @@ impl CarriedWindow {
                 trace.clause_identity().to_owned(),
                 trace.clock().to_owned(),
             ) {
+                Ok(state) if self.resume.is_some() => {
+                    state.resume_progress(self.resume.take().expect("the carried prefix is present"))
+                }
+                Ok(state) if trace.position_base() > 0 => {
+                    state.resume_suffix(trace.position_base(), trace.origin_stamp())
+                }
                 Ok(state) => state,
                 Err(refusal) => {
                     return ObservedWindowRun {
@@ -1091,11 +1234,19 @@ impl CarriedWindow {
             },
         };
         let observed = trace.observed().min(trace.len());
-        for position in trace.positions().get(state.len()..observed).unwrap_or(&[]) {
+        let available = trace.position_base();
+        for position in trace
+            .positions()
+            .get(state.len().saturating_sub(available)..observed.saturating_sub(available))
+            .unwrap_or(&[])
+        {
             state.admit(position.clone());
         }
         let admitted = state.clone();
-        let silent = trace.positions().get(observed..).unwrap_or(&[]);
+        let silent = trace
+            .positions()
+            .get(observed.saturating_sub(available)..)
+            .unwrap_or(&[]);
         let mut letters = ObservedLetters {
             package,
             clause,
@@ -1136,7 +1287,7 @@ impl CarriedWindow {
                 }
             }
         }
-        let result = state.evaluate(
+        let mut result = state.evaluate(
             &facts,
             silent,
             *trace.progress(),
@@ -1144,6 +1295,49 @@ impl CarriedWindow {
             &mut letters,
             ctx,
         );
+        if result.is_ok() && letters.stopped.is_none() {
+            if let Some(monitor) = &mut self.monitor {
+                use super::finite_window::{WindowBreach, WindowBreachReading};
+                let primary_undefined = letters.undefined.take();
+                match monitor.scan.check(&facts, trace, &mut letters, ctx) {
+                    Ok(WindowBreachReading::Found(found)) => {
+                        for breach in found {
+                            match breach {
+                                WindowBreach::False(at) => {
+                                    monitor.found.push(ObservedWindowBreach::Violated(at));
+                                }
+                                WindowBreach::Undefined(undefined, atom, guard) => {
+                                    let locus = atom
+                                        .map(ObservedLocus::Atom)
+                                        .or_else(|| guard.then_some(ObservedLocus::Activation))
+                                        .or_else(|| {
+                                            letters
+                                                .undefined
+                                                .as_ref()
+                                                .filter(|reading| reading.position == undefined.at)
+                                                .map(|reading| reading.locus.clone())
+                                        });
+                                    if let Some(locus) = locus {
+                                        monitor.found.push(ObservedWindowBreach::Undefined(
+                                            FirstUndefined {
+                                                locus,
+                                                position: undefined.at,
+                                                cause: undefined.cause,
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(WindowBreachReading::Stopped(stopped)) => {
+                        result = Ok(super::finite_window::WindowEvaluationView::Owned(stopped));
+                    }
+                    Err(refusal) => result = Err(refusal),
+                }
+                letters.undefined = primary_undefined;
+            }
+        }
         let stopped = match (letters.stopped, &result) {
             (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
             (stopped, _) => stopped,
@@ -1361,7 +1555,7 @@ impl ObservedLetters<'_> {
                 .and_then(|slot| samples.get(slot))
                 .map(|sample| (&self.empty, Over::Sample(sample))),
             ObservedPositions::Tape { tape, .. } => slot
-                .and_then(|slot| tape.entries().get(slot))
+                .and_then(|slot| tape.entry(u64::try_from(slot).ok()?))
                 .and_then(|entry| match entry {
                     TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _) => {
                         Some((&self.empty, Over::Sample(sample)))
@@ -1642,6 +1836,11 @@ impl TemporalLetters for ObservedLetters<'_> {
         position: TemporalPosition,
         ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
+        if matches!(self.clause.clause().activation(), Activation::Origin)
+            && self.fixed.contains_key(&position.index())
+        {
+            return Ok(CaptureReading::Fixed);
+        }
         if let Some(letter) = self.taped(position) {
             return if letter.captures() {
                 self.fix_taped_captures(position, ctx)
@@ -2027,6 +2226,52 @@ fn push_position(
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     stream.push(clause.clause(), &mut letters, TemporalPosition::new(0), ctx)?;
     Ok(SampleStop::of(letters, index))
+}
+
+/// Recover the undefined read made by the specified timed activation.
+/// The atom may have been read at a later position under that activation's
+/// bindings. An absent atom identifies a guard or a capture initializer.
+///
+/// # Errors
+///
+/// A refusal or stop of the checked condition read.
+pub fn read_timed_undefined(
+    package: &CheckedPackage,
+    clause: &CheckedTemporalClauseNode,
+    positions: ObservedPositions<'_>,
+    len: u64,
+    (activation, at, atom): (u64, u64, Option<usize>),
+    origin_captures: &[Value],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<FirstUndefined>, LetterStop> {
+    let mut letters =
+        ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len });
+    let checked = clause.clause();
+    let activation = TemporalPosition::new(activation);
+    let at = TemporalPosition::new(at);
+    if !origin_captures.is_empty() {
+        letters.fixed.insert(0, copy_values(ctx, origin_captures)?);
+    }
+    if matches!(checked.activation(), Activation::Each { guarded: true }) {
+        match letters.activation(activation, ctx)? {
+            AtomReading::False => return Ok(None),
+            AtomReading::Undefined(_) => return Ok(letters.undefined),
+            AtomReading::True => {}
+        }
+    }
+    if !checked.captures().is_empty() {
+        match letters.captures(activation, ctx)? {
+            CaptureReading::Fixed => letters.select_activation(activation)?,
+            CaptureReading::Undefined { capture, cause } => {
+                letters.note_undefined(ObservedLocus::Capture(capture), activation, &cause);
+                return Ok(letters.undefined);
+            }
+        }
+    }
+    if let Some(atom) = atom.and_then(|index| checked.formula().node_id(index)) {
+        let _ = letters.atom(atom, at, ctx)?;
+    }
+    Ok(letters.undefined)
 }
 
 /// FR-820: read the record sample `sample` at position `index` again for

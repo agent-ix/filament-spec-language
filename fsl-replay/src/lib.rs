@@ -787,9 +787,9 @@ mod result;
 use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
-    pub use fsl_replay_base::result::identity_admission::IdentityAdmission;
     pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
     pub use fsl_replay_base::model_check::graph_evidence;
+    pub use fsl_replay_base::result::identity_admission::IdentityAdmission;
     pub(crate) use fsl_replay_base::shared_wire::diagnostic;
     pub use fsl_replay_base::shared_wire::{
         join_pointer_with, node_id_text, protocol_send_record_wire,
@@ -1070,9 +1070,9 @@ pub use certificate::simulation::{
     SimulationCertificate, SimulationCertificateRequest, SimulationRefusal, UndeterminedStep,
 };
 pub use certificate::smt::{
-    check_refinement_smt_proof, check_smt_proof, ProofFormat, RefinementSmtCertificate,
-    RefinementSmtRequest, RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck,
-    SmtProofOutcome,
+    check_authored_induction_smt_proof, check_refinement_smt_proof, check_smt_proof,
+    AuthoredInductionSmtCertificate, ProofFormat, RefinementSmtCertificate, RefinementSmtRequest,
+    RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
 };
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
@@ -1393,7 +1393,8 @@ pub use monitor_plan::{
 };
 pub use proof_result::refinement_values::RetainedRefinementReplayParity;
 pub use scalar_smt::{
-    encode_scalar_smt_query, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
+    encode_induction_queries, encode_scalar_smt_query, InductionEncodingRefusal, InductionQueries,
+    InductionQueryPart, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
 };
 
 // FR-492: the refinement simulation query, its request and kind, as

@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::{FormulaNode, UnaryTemporal};
+use filament_checked::model::temporal::{Activation, BinaryTemporal, FormulaNode, UnaryTemporal};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -57,7 +57,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::package_authentication::PackageAuthentication;
-use super::temporal::with_subject_counterexample;
+use super::temporal::{
+    run_package_temporal_with_readers, with_subject_counterexample_from, ValueActivations,
+    ValueReaders,
+};
 use super::temporal::{
     clause_trace_binding, run_package_temporal_over, streamed_sample_report, AdmissionMark,
     CarriedAdmission, PackageTemporalRequest, TapeInput, TemporalBounds,
@@ -75,9 +78,9 @@ use fsl_replay_spine::spine::progress::{
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::trace_input::{
-    indexed_sample, sample_index, LateInputs, OverObject, TimedObservation, TimestampedCover,
-    TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
-    TraceInput,
+    indexed_sample, sample_index, sample_position, LateInputs, OverObject, TimedObservation,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
+    TimestampedWindow, TraceInput,
 };
 
 /// The format member of [`ClauseState::to_bytes`].
@@ -87,12 +90,33 @@ pub const CLAUSE_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::C
 #[serde(deny_unknown_fields)]
 struct TimedCheckpoint<Stamps> {
     stamps: Stamps,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<ExactRational>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    searching: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    primary: Option<TimedPrimary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
     /// The activations still open of a clause read for later breaches (FR-643
     /// "Later breaches"); `null` for any other.
     #[serde(deserialize_with = "Option::deserialize")]
     open: Option<Vec<usize>>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum TimedPrimary {
+    False { at: u64 },
+    Undefined {
+        at: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        activation: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        atom: Option<usize>,
+    },
 }
 
 /// The kind of trace a carried clause state reads (FR-641).
@@ -318,6 +342,10 @@ pub struct ClauseState<'a> {
     reading: Reading,
     seen: Vec<Seen>,
     timed_stamps: Vec<ExactRational>,
+    /// The trace origin after the timed reader has forgotten its first stamp.
+    timed_origin: Option<ExactRational>,
+    timed_searching: bool,
+    timed_primary: Option<TimedPrimary>,
     through: Option<ExactRational>,
     tape: fsl_replay_spine::spine_eval_api::SpineEvalLetterTape,
     /// The samples held by value, by position.
@@ -345,6 +373,27 @@ pub struct ClauseState<'a> {
     undefined_atom: Option<usize>,
     /// The first undefined reading a trace-subject stream met.
     first_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
+    /// The latest position's undefined reading, drained into this call's events.
+    fresh_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
+    /// A monitor's finite identity evidence window, when this reading can evict it.
+    identity_limit: Option<u64>,
+    /// The monitor's published evidence window, independently of live values.
+    evidence_limit: Option<u64>,
+    monitor_progress: Option<u64>,
+    /// The original stamp of a finite-window trace after it forgets position zero.
+    progress_origin: Option<u64>,
+    /// Whether the monitor has frozen the primary finite-window report.
+    progress_following: bool,
+    /// Exact quiet primary summaries at the last physical eviction.
+    progress_checkpoint: Option<[Option<fsl_eval::temporal::WindowProgressState>; 2]>,
+    /// The absolute trace position of `seen[0]`.
+    identity_base: u64,
+    /// The greatest admitted tick, including the uncovered timestamped tail.
+    newest_stamp: Option<u64>,
+    /// Recent identity-only letters of the streamed finite monitor.
+    streamed_identities: std::collections::VecDeque<Seen>,
+    /// A monitor slot already owns the immutable deciding report.
+    stream_following: bool,
     /// The canonical text of each record sample held by value, by
     /// position, for a state that cites its samples by index.
     texts: BTreeMap<u64, String>,
@@ -354,6 +403,8 @@ pub struct ClauseState<'a> {
     /// FR-820: the carried finite-window evaluation of FR-504's open-scope
     /// reading, which `decided` reports.
     open_window: RefCell<fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow>,
+    monitor_window: RefCell<Option<fsl_eval::temporal::WindowMonitor>>,
+    value_activations: Option<RefCell<ValueActivations>>,
     /// The snapshot document the latest advance added, which a restore
     /// removes again.
     fresh_snapshot: Option<DocumentRef>,
@@ -383,7 +434,11 @@ pub struct ClauseState<'a> {
 /// bounds.
 pub struct ClauseMark {
     seen: usize,
+    newest_stamp: Option<u64>,
+    streamed_identities: usize,
     timed_stamps: usize,
+    timed_searching: bool,
+    timed_primary: Option<TimedPrimary>,
     through: Option<ExactRational>,
     tape: usize,
     snapshots: usize,
@@ -394,6 +449,10 @@ pub struct ClauseMark {
     progress: Option<ProgressAssertion>,
     ledger: Option<ProgressLedger>,
     report: Arc<ClauseRunReport>,
+    stream_following: bool,
+    progress_following: bool,
+    progress_checkpoint: Option<[Option<fsl_eval::temporal::WindowProgressState>; 2]>,
+    value_activations: Option<ValueActivations>,
     evaluated: Option<(usize, Option<ProgressAssertion>)>,
     stream: Option<fsl_replay_spine::spine_eval_api::SpineEvalClauseStream>,
     stop: Option<(u64, Value)>,
@@ -410,8 +469,12 @@ pub struct ClauseMark {
     )>,
     window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     open_window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
+    monitor_window: Option<fsl_eval::temporal::WindowMonitor>,
     objects: snapshot::SnapshotRead,
-    snapshot_cache: Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>,
+    snapshot_cache: Option<(
+        u64,
+        Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+    )>,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
     timed: fsl_eval::temporal::TimedCarryMark,
@@ -697,7 +760,12 @@ impl<'a> ClauseState<'a> {
         let reading = match reading {
             Reading::Streamed if reads_captures => Reading::Values,
             Reading::Subject if per_activation => Reading::Values,
-            Reading::Snapshot if reads_captures => Reading::Values,
+            Reading::Snapshot if reads_captures
+                && !(request.kind == ClauseTraceKind::Timed && Self::timed_capture_frontier(clause)
+                    || request.kind.carries_progress() && Self::future_capture_activations(clause)) =>
+            {
+                Reading::Values
+            }
             other => other,
         };
         let stream = match reading {
@@ -731,6 +799,9 @@ impl<'a> ClauseState<'a> {
             reading,
             seen: Vec::new(),
             timed_stamps: Vec::new(),
+            timed_origin: None,
+            timed_searching: false,
+            timed_primary: None,
             through: None,
             tape: LetterTape::new(),
             values: BTreeMap::new(),
@@ -744,10 +815,23 @@ impl<'a> ClauseState<'a> {
             atom_values: BTreeMap::new(),
             undefined_atom: None,
             first_undefined: None,
+            fresh_undefined: None,
+            identity_limit: None,
+            evidence_limit: None,
+            monitor_progress: None,
+            progress_origin: None,
+            progress_following: false,
+            progress_checkpoint: None,
+            value_activations: None,
+            identity_base: 0,
+            newest_stamp: None,
+            streamed_identities: std::collections::VecDeque::new(),
+            stream_following: false,
             texts: BTreeMap::new(),
             fresh_snapshot: None,
             window: RefCell::new(CarriedWindow::default()),
             open_window: RefCell::new(CarriedWindow::default()),
+            monitor_window: RefCell::new(None),
             objects: snapshot::SnapshotRead::default(),
             snapshot_cache: RefCell::new(None),
             admission: RefCell::new(CarriedAdmission::default()),
@@ -789,7 +873,11 @@ impl<'a> ClauseState<'a> {
         };
         Ok(ClauseMark {
             seen: self.seen.len(),
+            newest_stamp: self.newest_stamp,
+            streamed_identities: self.streamed_identities.len(),
             timed_stamps: self.timed_stamps.len(),
+            timed_searching: self.timed_searching,
+            timed_primary: self.timed_primary,
             through: self.through,
             tape: self.tape.len(),
             snapshots: self.snapshots.len(),
@@ -800,6 +888,10 @@ impl<'a> ClauseState<'a> {
             progress: self.progress,
             ledger: self.ledger.clone(),
             report: Arc::clone(&self.report),
+            stream_following: self.stream_following,
+            progress_following: self.progress_following,
+            progress_checkpoint: self.progress_checkpoint.clone(),
+            value_activations: self.value_activations.as_ref().map(|scan| scan.borrow().clone()),
             evaluated: self.evaluated,
             stream: self.stream.clone(),
             stop,
@@ -822,6 +914,7 @@ impl<'a> ClauseState<'a> {
             }),
             window: self.window.borrow().clone(),
             open_window: self.open_window.borrow().clone(),
+            monitor_window: self.monitor_window.borrow().clone(),
             objects: self.objects.clone(),
             snapshot_cache: *self.snapshot_cache.borrow(),
             admission: self.admission.borrow().mark(),
@@ -835,16 +928,22 @@ impl<'a> ClauseState<'a> {
     /// undoing the one call made since.
     #[implements("FR-820-AC-3")]
     pub fn restore(&mut self, mark: ClauseMark) {
+        self.fresh_undefined = None;
         if let Some((from, seen, entries)) = mark.tail {
             self.seen.truncate(from);
             self.seen.extend(seen);
-            self.tape.truncate(from);
+            self.tape
+                .truncate(self.tape.position_base().saturating_add(from));
             for entry in entries {
                 self.tape.push(entry);
             }
         }
         self.seen.truncate(mark.seen);
+        self.newest_stamp = mark.newest_stamp;
+        self.streamed_identities.truncate(mark.streamed_identities);
         self.timed_stamps.truncate(mark.timed_stamps);
+        self.timed_searching = mark.timed_searching;
+        self.timed_primary = mark.timed_primary;
         self.through = mark.through;
         self.tape.truncate(mark.tape);
         if self.snapshots.len() > mark.snapshots {
@@ -859,6 +958,10 @@ impl<'a> ClauseState<'a> {
         self.progress = mark.progress;
         self.ledger = mark.ledger;
         self.report = mark.report;
+        self.stream_following = mark.stream_following;
+        self.progress_following = mark.progress_following;
+        self.progress_checkpoint = mark.progress_checkpoint;
+        self.value_activations = mark.value_activations.map(RefCell::new);
         self.evaluated = mark.evaluated;
         self.stream = mark.stream;
         self.stop = mark.stop;
@@ -868,6 +971,7 @@ impl<'a> ClauseState<'a> {
         self.texts = mark.texts;
         self.window.replace(mark.window);
         self.open_window.replace(mark.open_window);
+        self.monitor_window.replace(mark.monitor_window);
         self.objects = mark.objects;
         self.snapshot_cache.replace(mark.snapshot_cache);
         self.admission.get_mut().restore(mark.admission);
@@ -937,8 +1041,7 @@ impl<'a> ClauseState<'a> {
         if self.reading == Reading::Streamed {
             return self.advance_streamed(position, ctx);
         }
-        let index =
-            u64::try_from(self.seen.len()).map_err(|_| refusal::fault("position-in-u64"))?;
+        let index = self.position_count();
         let mark = self.mark_in(ctx)?;
         self.fresh_snapshot = match &position.value {
             AdmittedValue::Snapshot(_) if self.reading == Reading::Snapshot => None,
@@ -967,6 +1070,10 @@ impl<'a> ClauseState<'a> {
             order_key: position.order_key,
             absent,
         });
+        self.newest_stamp = Some(
+            self.newest_stamp
+                .map_or(position.stamp, |stamp| stamp.max(position.stamp)),
+        );
         let read = (|| {
             match position.value {
                 AdmittedValue::Sample(sample) => self.read(index, sample, ctx)?,
@@ -1058,7 +1165,8 @@ impl<'a> ClauseState<'a> {
         match self.reading {
             Reading::Subject | Reading::Streamed | Reading::Refused => true,
             Reading::Observed => self.open.kind != ClauseTraceKind::Timestamped,
-            Reading::Values | Reading::Snapshot => false,
+            Reading::Values => self.bounded_future_capture_samples(),
+            Reading::Snapshot => false,
         }
     }
 
@@ -1068,6 +1176,75 @@ impl<'a> ClauseState<'a> {
     fn lettered(&self) -> bool {
         self.reading == Reading::Streamed
             && self.node.clause().profile() == TemporalProfile::FixedSampleFalseExtension
+    }
+
+    fn finite_record_tape(&self) -> bool {
+        self.open.kind == ClauseTraceKind::Finite
+            && (self.reading == Reading::Subject || self.lettered())
+    }
+
+    /// A closed future-only activation leaves no value that a newer
+    /// activation can read. Sample identities have a separate retention window.
+    fn bounded_future_capture_samples(&self) -> bool {
+        let clause = self.node.clause();
+        self.evidence_limit.is_some()
+            && self.open.kind == ClauseTraceKind::Finite
+            && self.reading == Reading::Values
+            && self.open.over.is_none()
+            && matches!(clause.over().1, ValueType::Composite(_))
+            && clause.profile().is_bounded()
+            && Self::future_capture_activations(self.node)
+    }
+
+    fn future_capture_activations(node: &CheckedTemporalClauseNode) -> bool {
+        matches!(node.clause().activation(), Activation::Each { .. }) && Self::future_formula(node)
+    }
+
+    fn timed_capture_frontier(node: &CheckedTemporalClauseNode) -> bool {
+        let formula = node.clause().formula();
+        (matches!(node.clause().activation(), Activation::Each { .. })
+            || matches!(formula.nodes().get(formula.root().index()),
+                Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. })))
+            && Self::future_formula(node)
+    }
+
+    fn future_formula(node: &CheckedTemporalClauseNode) -> bool {
+        let clause = node.clause();
+        clause.formula().nodes().iter().all(|node| {
+                !matches!(
+                    node,
+                    FormulaNode::Aggregate
+                        | FormulaNode::Unary {
+                            operator: UnaryTemporal::Once | UnaryTemporal::Historically,
+                            ..
+                        }
+                        | FormulaNode::Binary {
+                            operator: BinaryTemporal::Since | BinaryTemporal::Triggered,
+                            ..
+                        }
+                )
+            })
+    }
+
+    fn timed_local_captures(&self) -> bool {
+        self.open.kind == ClauseTraceKind::Timed
+            && self.observed_captures()
+            && Self::timed_capture_frontier(self.node)
+    }
+
+    fn progress_local_captures(&self) -> bool {
+        self.open.kind.carries_progress()
+            && self.observed_captures()
+            && Self::future_capture_activations(self.node)
+    }
+
+    fn observed_captures(&self) -> bool {
+        !self.node.clause().captures().is_empty()
+            && matches!(self.reading, Reading::Observed | Reading::Snapshot)
+    }
+
+    pub(super) fn timed_origin_captures(&self) -> bool {
+        self.timed_local_captures() && matches!(self.node.clause().activation(), Activation::Origin)
     }
 
     /// The identity the state keeps for the position `index` the caller names
@@ -1111,8 +1288,10 @@ impl<'a> ClauseState<'a> {
         position: AdmittedPosition<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
-        let index =
-            u64::try_from(self.seen.len()).map_err(|_| refusal::fault("position-in-u64"))?;
+        let index = self.position_count();
+        if index == u64::MAX {
+            return Err(refusal::fault("position-count-in-u64"));
+        }
         let AdmittedValue::Sample(sample) = position.value else {
             return Err(refusal::fault("streamed-position-is-a-sample"));
         };
@@ -1121,6 +1300,7 @@ impl<'a> ClauseState<'a> {
         // the sample moves there once every read of it is done.
         let mut stops_here = false;
         let mut stop_text = None;
+        let mut undefined = None;
         if let Some(carried) = stream.as_mut() {
             // A stop of the call is its refusal: the state is unchanged.
             let read = push_sample(self.package, self.node, carried, &sample, ctx)
@@ -1130,6 +1310,9 @@ impl<'a> ClauseState<'a> {
                 if self.indexed() {
                     stop_text = Some(position.reference.identity.clone());
                 }
+            }
+            if carried.tracks_breaches() {
+                undefined = read.undefined;
             }
         }
         let mut held_text = None;
@@ -1155,14 +1338,18 @@ impl<'a> ClauseState<'a> {
         if let Some(entry) = letter {
             self.tape.push(entry);
         }
-        self.seen.push(Seen {
+        self.push_streamed_identity(Seen {
             reference,
             stamp: position.stamp,
             order_key: position.order_key,
             absent: Vec::new(),
         });
         let unwind = |state: &mut Self, refusal: ClauseRefusal| {
-            state.seen.pop();
+            if state.identity_limit.is_some() && !state.lettered() {
+                state.streamed_identities.pop_back();
+            } else {
+                state.seen.pop();
+            }
             state.tape.truncate(tape);
             state.open_window.replace(open_window.clone());
             Err(refusal)
@@ -1176,12 +1363,27 @@ impl<'a> ClauseState<'a> {
             Ok(report) => report,
             Err(refusal) => return unwind(self, refusal),
         };
-        let decided = cancelled(ctx).and_then(|()| self.decided(&report, None, ctx));
+        let decided = cancelled(ctx).and_then(|()| {
+            if self.stream_following {
+                Ok(None)
+            } else {
+                self.decided(&report, None, ctx)
+            }
+        });
         let decided = match decided {
             Ok(decided) => decided,
             Err(refusal) => return unwind(self, refusal),
         };
-        let advance = finish_advance(report, decided);
+        let mut advance = finish_advance(report, decided);
+        if let Some(stream) = &mut stream {
+            self.positional_breaches(stream.take_breaches(), &mut advance);
+            advance.finished = stream.breach_tracking_finished();
+        }
+        if let Some(undefined) = undefined {
+            advance
+                .breaches
+                .push(Arc::new(self.undefined_breach(undefined, ctx)));
+        }
         self.stream = stream;
         if let Some(fresh) = fresh_stop {
             self.stop = Some(fresh);
@@ -1210,6 +1412,18 @@ impl<'a> ClauseState<'a> {
                 InternalFault::new("clause-state", "streamed-state-has-its-stream"),
             )),
         };
+        if self.stream_following
+            && matches!(
+                &result,
+                Ok(TemporalOutcomeView::Owned(
+                    TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_)
+                ))
+            )
+        {
+            // Per-activation outcomes are published from the carried queue.
+            // There is no need to build the frozen primary's prefix again.
+            return Ok(pending_report());
+        }
         let read = stop
             .map(|(index, sample)| read_sample_stop(self.package, self.node, sample, *index, ctx))
             .unwrap_or_default();
@@ -1226,6 +1440,12 @@ impl<'a> ClauseState<'a> {
             decisive: None,
             captures: Vec::new(),
         };
+        let monitor = self.monitor_prefix(
+            observed
+                .undefined
+                .as_ref()
+                .map(|first| first.position.index()),
+        );
         // The trace lists every position seen; its identities are copied
         // once, for the report's counterexample.
         Ok(streamed_sample_report(
@@ -1235,10 +1455,10 @@ impl<'a> ClauseState<'a> {
             observed,
             ClauseRunUsage::default(),
             ctx,
+            monitor,
             || {
                 TraceInput::Finite(
-                    self.seen
-                        .iter()
+                    self.retained_evidence(0)
                         .map(|position| position.reference.clone())
                         .collect(),
                 )
@@ -1257,8 +1477,11 @@ impl<'a> ClauseState<'a> {
         match self.reading {
             Reading::Values | Reading::Streamed | Reading::Snapshot | Reading::Refused => {}
             Reading::Observed => {
-                let entry = read_sample_letter(self.package, self.node, &sample, ctx)
-                    .map_err(refusal::letter)?;
+                let entry = if index == 0 && self.timed_origin_captures() {
+                    TapeEntry::Held(fsl_eval::temporal::share_value(ctx, &sample).map_err(refusal::letter)?)
+                } else {
+                    read_sample_letter(self.package, self.node, &sample, ctx).map_err(refusal::letter)?
+                };
                 // A sample read into its letter is not held, nor its text.
                 if matches!(entry, TapeEntry::Read(_)) {
                     self.texts.remove(&index);
@@ -1328,6 +1551,21 @@ impl<'a> ClauseState<'a> {
             && self.window_reach().is_some()
     }
 
+    /// The sampled aggregate routes whose value reader supplies a finite
+    /// past-window frontier.
+    fn progress_record_aggregates(&self) -> bool {
+        let clause = self.node.clause();
+        self.reading == Reading::Observed
+            && clause.captures().is_empty()
+            && !clause.aggregates().is_empty()
+            && (self.position_windows()
+                || self.open.kind == ClauseTraceKind::Timestamped
+                    && clause.horizon().is_some()
+                    && clause.aggregates().values().all(|aggregate| {
+                        matches!(aggregate.window(), AggregateWindow::Duration(_))
+                    }))
+    }
+
     /// Drop window members only after the call succeeds: a refused or cancelled
     /// call must leave the preceding tape's values available for rollback.
     #[implements("FR-820-AC-2", "FR-820-AC-3")]
@@ -1336,17 +1574,18 @@ impl<'a> ClauseState<'a> {
             return;
         }
         let keep_from = index.saturating_sub(self.window_reach().unwrap_or(0));
+        let base = self.tape.position_base();
         let dropped: Vec<_> = self
             .tape
             .entries()
             .iter()
-            .take(usize::try_from(keep_from).unwrap_or(usize::MAX))
+            .take(usize::try_from(keep_from).unwrap_or(usize::MAX).saturating_sub(base))
             .enumerate()
             .filter(|(_, entry)| matches!(entry, TapeEntry::Anchored(..)))
-            .map(|(position, _)| position)
+            .map(|(position, _)| base.saturating_add(position))
             .collect();
         for position in dropped {
-            if let Some(TapeEntry::Anchored(_, letter)) = self.tape.entries().get(position) {
+            if let Some(TapeEntry::Anchored(_, letter)) = self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX)) {
                 let letter = letter.clone();
                 self.tape.replace(position, TapeEntry::Read(letter));
                 self.texts
@@ -1384,6 +1623,9 @@ impl<'a> ClauseState<'a> {
                 }
                 if read.undefined_atom.is_some() {
                     self.undefined_atom = read.undefined_atom;
+                }
+                if stream.tracks_breaches() {
+                    self.fresh_undefined.clone_from(&read.first_undefined);
                 }
                 if self.first_undefined.is_none() {
                     self.first_undefined = read.first_undefined;
@@ -1425,6 +1667,16 @@ impl<'a> ClauseState<'a> {
                 result,
                 Ok(TemporalOutcomeView::Owned(TemporalOutcome::Holds))
             );
+        if self.stream_following
+            && matches!(
+                result,
+                Ok(TemporalOutcomeView::Owned(
+                    TemporalOutcome::Violated { .. } | TemporalOutcome::Undefined(_)
+                ))
+            )
+        {
+            return pending_report();
+        }
         let mut report = subject_report(
             self.node,
             result,
@@ -1440,17 +1692,15 @@ impl<'a> ClauseState<'a> {
                 TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. }
             )
         ) {
-            let trace = TraceInput::Finite(
-                self.seen
-                    .iter()
-                    .map(|position| position.reference.clone())
-                    .collect(),
-            );
-            with_subject_counterexample(
+            let trace = TraceInput::Finite(self.retained_evidence(0)
+                .map(|position| position.reference.clone()).collect());
+            let prefix = self.monitor_prefix(self.first_undefined.as_ref().map(|value| value.position.index()));
+            with_subject_counterexample_from(
                 self.node,
                 &trace,
                 &mut report,
                 self.first_undefined.clone(),
+                prefix,
             );
         }
         report
@@ -1550,7 +1800,7 @@ impl<'a> ClauseState<'a> {
                                 .absent
                                 .iter()
                                 .map(move |atom| TimestampedMissingValuation {
-                                    position: u64::try_from(index).unwrap_or(u64::MAX),
+                                    position: self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX)),
                                     atom: *atom,
                                 })
                         })
@@ -1713,7 +1963,7 @@ impl<'a> ClauseState<'a> {
         if !self.open.kind.carries_progress() {
             return true;
         }
-        let newest = self.seen.iter().map(|p| p.stamp).max().unwrap_or(0);
+        let newest = self.newest_stamp.unwrap_or(0);
         assertion.is_some_and(|assertion| assertion.watermark >= newest)
     }
 
@@ -1728,6 +1978,45 @@ impl<'a> ClauseState<'a> {
         open: bool,
         ctx: &mut EvalContext<'_>,
     ) -> ClauseRunReport {
+        self.run_with_activation_close(trace, seen, open, false, ctx)
+    }
+
+    fn run_with_activation_close(
+        &self,
+        trace: &TraceInput,
+        seen: usize,
+        open: bool,
+        closing: bool,
+        ctx: &mut EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let value_suffix;
+        let mut value_base = 0;
+        let trace = if self.bounded_future_capture_samples() {
+            let Some((&first, _)) = self.texts.first_key_value() else {
+                let mut report = pending_report();
+                if !self.stream_following {
+                    let verdict = if self
+                        .value_activations
+                        .as_ref()
+                        .is_some_and(|scan| scan.borrow().active())
+                    {
+                        TemporalVerdict::Holds
+                    } else {
+                        TemporalVerdict::Inactive
+                    };
+                    report.basis = verdict.basis();
+                    report.disposition = ClauseDisposition::Temporal(verdict);
+                }
+                return report;
+            };
+            value_base = first;
+            value_suffix = TraceInput::Finite(
+                self.texts.values().map(|text| sample_position(text)).collect(),
+            );
+            &value_suffix
+        } else {
+            trace
+        };
         let request = PackageTemporalRequest {
             package: self.package,
             packages: self.open.packages,
@@ -1765,7 +2054,7 @@ impl<'a> ClauseState<'a> {
             &self.timed
         };
         if self.reading == Reading::Snapshot {
-            return self.with_snapshot_tape(|snapshot| {
+            let mut report = self.with_snapshot_tape(|snapshot| {
                 run_package_temporal_over(
                     &request,
                     Some(TapeInput {
@@ -1777,18 +2066,24 @@ impl<'a> ClauseState<'a> {
                         snapshot: Some(snapshot),
                         admission: Some(admission),
                         timed: Some(timed),
+                        listing_base: self.identity_base,
+                        origin_stamp: self.progress_origin.unwrap_or(0),
+                        evidence_base: self.evidence_base(),
+                        monitor_progress: self.monitor_progress,
                     }),
                     ctx,
                 )
             });
+            self.expire_observed_prefix(&mut report);
+            return report;
         }
         let shorter;
         let tape = match self.reading {
             Reading::Values | Reading::Snapshot => None,
             Reading::Streamed if !(open && self.lettered()) => None,
             Reading::Subject | Reading::Observed | Reading::Streamed | Reading::Refused => {
-                let tape = if seen < self.tape.len() {
-                    let mut prefix = LetterTape::new();
+                let tape = if seen < self.tape.entries().len() {
+                    let mut prefix = LetterTape::starting_at(self.tape.position_base());
                     for entry in &self.tape.entries()[..seen] {
                         prefix.push(entry.clone());
                     }
@@ -1806,10 +2101,138 @@ impl<'a> ClauseState<'a> {
                     snapshot: None,
                     admission: Some(admission),
                     timed: Some(timed),
+                    listing_base: self.identity_base,
+                    origin_stamp: self.progress_origin.unwrap_or(0),
+                    evidence_base: self.evidence_base(),
+                    monitor_progress: self.monitor_progress,
                 })
             }
         };
-        run_package_temporal_over(&request, tape, ctx)
+        let values = (self.reading == Reading::Values).then(|| ValueReaders {
+            window,
+            admission,
+            timed,
+            identities: self.evidence_limit,
+            finite: if matches!(trace, TraceInput::Finite(_)) {
+                self.value_activations.as_ref()
+            } else {
+                None
+            },
+            base: value_base,
+            closing,
+            settled: self.stream_following,
+        });
+        let mut report = run_package_temporal_with_readers(&request, tape, values, ctx);
+        if self.bounded_future_capture_samples() {
+            self.publish_value_suffix(&mut report, value_base);
+        } else {
+            self.expire_observed_prefix(&mut report);
+        }
+        report
+    }
+
+    /// The sampled evaluator uses positions local to the live value suffix.
+    /// Publication uses the original absolute positions and retained identities.
+    fn publish_value_suffix(&self, report: &mut ClauseRunReport, base: u64) {
+        use fsl_replay_base::model_check::counterexample::{
+            ClauseRunCounterexample, ObservedTemporalKind, ObservedTemporalStep,
+        };
+        if let Some(at) = &mut report.refused_at {
+            *at = at.saturating_add(base);
+        }
+        if let ClauseDisposition::Temporal(verdict) = &mut report.disposition {
+            match verdict {
+                TemporalVerdict::Violated { at }
+                | TemporalVerdict::Undefined { at, .. }
+                | TemporalVerdict::PendingWindow { at, .. }
+                | TemporalVerdict::PendingNextEvent { at }
+                | TemporalVerdict::Indeterminate { at, .. }
+                | TemporalVerdict::ActivationIncomplete { at, .. } => {
+                    *at = at.saturating_add(base);
+                }
+                TemporalVerdict::Inactive
+                    if self.value_activations.as_ref().is_some_and(|scan| scan.borrow().active()) =>
+                {
+                    *verdict = TemporalVerdict::Holds;
+                }
+                _ => {}
+            }
+        }
+        let Some(ClauseRunCounterexample::Observed(evidence)) = &mut report.counterexample else {
+            return;
+        };
+        let at = evidence.trace_position.index().saturating_add(base);
+        evidence.trace_position = fsl_eval::temporal::TemporalPosition::new(at);
+        let undefined = matches!(evidence.kind, ObservedTemporalKind::UndefinedEvaluation { .. });
+        let end = if undefined {
+            at.saturating_add(1)
+        } else {
+            self.position_count()
+        };
+        let first = self.evidence_base().min(end);
+        evidence.prefix = self.retained_evidence(first)
+            .take(usize::try_from(end - first).unwrap_or(usize::MAX))
+            .map(|entry| ObservedTemporalStep {
+                document: entry.reference.clone(),
+            })
+            .collect();
+        evidence.omitted_prefix = std::num::NonZeroU64::new(first);
+        if undefined && at < first {
+            evidence.omitted_undefined_document = Some(sample_index(at, None));
+        }
+    }
+
+    /// A fallback evaluation can still read older values. Its evidence must
+    /// begin at the same identity boundary as a physically re-based reading.
+    fn expire_observed_prefix(&self, report: &mut ClauseRunReport) {
+        use fsl_replay_base::model_check::counterexample::{
+            ClauseRunCounterexample, ObservedTemporalKind,
+        };
+        let first = self.evidence_base();
+        if first == 0 {
+            return;
+        }
+        let Some(ClauseRunCounterexample::Observed(evidence)) = &mut report.counterexample else {
+            return;
+        };
+        if evidence.omitted_prefix.is_some() || evidence.loop_start.is_some() {
+            return;
+        }
+        let removed = usize::try_from(first)
+            .unwrap_or(usize::MAX)
+            .min(evidence.prefix.len());
+        if let ObservedTemporalKind::UndefinedEvaluation { .. } = evidence.kind {
+            let at = evidence.trace_position.index();
+            if at < first {
+                evidence.omitted_undefined_document = usize::try_from(at)
+                    .ok()
+                    .and_then(|index| evidence.prefix.get(index))
+                    .map(|step| step.document.clone());
+            }
+        }
+        evidence.prefix.drain(..removed);
+        evidence.omitted_prefix = std::num::NonZeroU64::new(u64::try_from(removed).unwrap_or(u64::MAX));
+    }
+
+    fn run_with_monitor_window(
+        &self,
+        trace: &TraceInput,
+        seen: usize,
+        open: bool,
+        ctx: &mut EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let carry = if open {
+            &self.open_window
+        } else {
+            &self.window
+        };
+        carry
+            .borrow_mut()
+            .replace_monitor(self.monitor_window.replace(None));
+        let report = self.run(trace, seen, open, ctx);
+        self.monitor_window
+            .replace(carry.borrow_mut().replace_monitor(None));
+        report
     }
 
     /// Read the current prefix without freezing the still-uncovered tail's
@@ -1835,16 +2258,20 @@ impl<'a> ClauseState<'a> {
                 let ledger = if asserting_progress {
                     None
                 } else {
-                    self.ledger.take().or_else(|| {
-                        sample_prefix.and_then(|_| self.report.ledger.clone())
-                    })
+                    self.ledger
+                        .take()
+                        .or_else(|| sample_prefix.and_then(|_| self.report.ledger.clone()))
                 };
                 let trace = self.trace_of(
                     self.seen.len(),
                     reading.unwrap_or_else(Self::open_assertion),
                     ctx,
                 )?;
-                let mut report = self.run(&trace, self.seen.len(), false, ctx);
+                let mut report = if self.open.kind == ClauseTraceKind::Timestamped {
+                    self.run_with_monitor_window(&trace, self.seen.len(), false, ctx)
+                } else {
+                    self.run(&trace, self.seen.len(), false, ctx)
+                };
                 if sample_prefix.is_some() || (assertion.is_none() && ledger.is_some()) {
                     report.ledger = ledger;
                 }
@@ -1857,14 +2284,18 @@ impl<'a> ClauseState<'a> {
                 return Err(ClauseRefusal::Contradiction(refusal));
             }
             let decided = self.decided(&report, reading, ctx)?;
-            Ok(finish_advance(report, decided))
+            let mut advance = finish_advance(report, decided);
+            self.window_breaches(&mut advance, ctx);
+            Ok(advance)
         })();
+        let monitor_window = self.monitor_window.replace(None);
         self.restore(mark);
         // A temporary canonical ordering can differ even when its last
         // identity is unchanged. Re-list the entire uncommitted tail next time.
         truncate_listing(&mut self.trace, committed);
         truncate_listing(&mut self.open_trace, committed);
         let advance = evaluated?;
+        self.monitor_window.replace(monitor_window);
         self.report = Arc::clone(&advance.report);
         Ok(advance)
     }
@@ -1891,25 +2322,24 @@ impl<'a> ClauseState<'a> {
                 && !self.seen.is_empty()
                 && self.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
             {
-                let Some(mut report) = self.open_scope(assertion, ctx)? else {
-                    return Ok(Advance {
+                let report = self.open_scope(assertion, ctx)?;
+                // The open reading asserts its own completeness: the ledger
+                // stays the one the caller's assertions built.
+                let mut advance = match report {
+                    Some(mut report) => {
+                        report.ledger.clone_from(&self.ledger);
+                        finish_advance(report, Some(ClauseDecision::Current))
+                    }
+                    None => Advance {
                         report: Arc::clone(&self.report),
                         decided: None,
                         breaches: Vec::new(),
                         finished: false,
-                    });
+                    },
                 };
-                // The open reading asserts its own completeness: the ledger
-                // stays the one the caller's assertions built.
-                report.ledger.clone_from(&self.ledger);
-                let report = Arc::new(report);
-                self.report = Arc::clone(&report);
-                return Ok(Advance {
-                    decided: Some(Arc::clone(&report)),
-                    report,
-                    breaches: Vec::new(),
-                    finished: false,
-                });
+                self.window_breaches(&mut advance, ctx);
+                self.report = Arc::clone(&advance.report);
+                return Ok(advance);
             }
             return Ok(Advance {
                 report: Arc::clone(&self.report),
@@ -1929,7 +2359,13 @@ impl<'a> ClauseState<'a> {
             Reading::Observed | Reading::Streamed | Reading::Values | Reading::Snapshot => {
                 let trace =
                     self.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), ctx)?;
-                self.run(&trace, seen, false, ctx)
+                if self.open.kind == ClauseTraceKind::Timestamped
+                    || assertion.is_some_and(|progress| progress.scope == ProgressClosure::Closed)
+                {
+                    self.run_with_monitor_window(&trace, seen, false, ctx)
+                } else {
+                    self.run(&trace, seen, false, ctx)
+                }
             }
         };
         let report = construction_result(report)?;
@@ -1938,8 +2374,8 @@ impl<'a> ClauseState<'a> {
         if let Some(refusal) = report.disposition.take_progress_refusal() {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
-        let following = self.follows_breaches();
-        let decided = if following {
+        let following = self.timed.borrow().reads_breaches();
+        let decided = if following || self.stream_following || self.bounded_future_capture_samples() {
             None
         } else {
             self.decided(&report, assertion, ctx)?
@@ -1950,12 +2386,78 @@ impl<'a> ClauseState<'a> {
         cancelled(ctx)?;
         let mut advance = finish_advance(report, decided);
         if following {
+            use fsl_eval::temporal::ObservedLocus;
+            use fsl_replay_base::model_check::counterexample::{
+                ClauseRunCounterexample, ObservedTemporalKind,
+            };
+
             advance.breaches = self.found_breaches(&advance.report);
+            // Every operand of an origin always uses the same captures.
+            // If an initializer was undefined, no later operand can run.
+            let origin_capture_failed = self.timed_origin_captures()
+                && advance.breaches.iter().any(|breach| match &breach.counterexample {
+                    Some(ClauseRunCounterexample::Observed(evidence)) => matches!(
+                        evidence.kind,
+                        ObservedTemporalKind::UndefinedEvaluation {
+                            locus: ObservedLocus::Capture(_),
+                            ..
+                        }
+                    ),
+                    _ => false,
+                });
             advance.finished = matches!(
                 advance.report.disposition,
                 ClauseDisposition::Temporal(TemporalVerdict::Holds)
-            );
+            ) || origin_capture_failed;
+            if self.timed_searching {
+                if let Some(first) = advance.breaches.first() {
+                    self.timed_primary = match first.disposition {
+                        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => Some(TimedPrimary::False { at }),
+                        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, .. }) => {
+                            let activation = self.timed.borrow().undefined_activation(at)
+                                .map(|anchor| if matches!(self.node.clause().activation(), Activation::Origin) { 0 } else { anchor });
+                            let atom = match first.counterexample.as_ref() {
+                                Some(ClauseRunCounterexample::Observed(evidence)) => {
+                                    match &evidence.kind {
+                                        ObservedTemporalKind::UndefinedEvaluation {
+                                            locus: ObservedLocus::Atom(atom), ..
+                                        } => Some(atom.index()),
+                                        _ => None,
+                                    }
+                                }
+                                _ => None,
+                            };
+                            Some(TimedPrimary::Undefined { at, activation, atom })
+                        }
+                        _ => None,
+                    };
+                    if let Some(primary) = self.timed_primary {
+                        let report = match primary {
+                            TimedPrimary::False { at } => Arc::new(self.first_timed_violation(at, first)),
+                            TimedPrimary::Undefined { .. } => Arc::clone(first),
+                        };
+                        advance.report = Arc::clone(&report);
+                        advance.decided = Some(report);
+                    }
+                }
+            }
+        } else if self.open.kind == ClauseTraceKind::Finite {
+            let positions = self
+                .stream
+                .as_mut()
+                .map_or_else(Vec::new, ClauseStream::take_breaches);
+            self.positional_breaches(positions, &mut advance);
+            advance.finished = self
+                .stream
+                .as_ref()
+                .is_some_and(ClauseStream::breach_tracking_finished);
+            if let Some(undefined) = self.fresh_undefined.take() {
+                advance
+                    .breaches
+                    .push(Arc::new(self.undefined_breach(undefined, ctx)));
+            }
         }
+        self.window_breaches(&mut advance, ctx);
         for (index, entry) in cache {
             if matches!(entry, TapeEntry::Read(_)) {
                 self.texts.remove(&u64::try_from(index).unwrap_or(u64::MAX));
@@ -1963,10 +2465,7 @@ impl<'a> ClauseState<'a> {
             self.tape.replace(index, entry);
         }
         if self.position_windows() {
-            if let Some(index) = seen
-                .checked_sub(1)
-                .and_then(|index| u64::try_from(index).ok())
-            {
+            if let Some(index) = self.position_count().checked_sub(1) {
                 self.drop_position_window_samples(index);
             }
         }
@@ -2003,14 +2502,18 @@ impl<'a> ClauseState<'a> {
         };
         let verdict = TemporalVerdict::Violated { at };
         let clause = self.node.clause();
-        let from = usize::try_from(at).unwrap_or(usize::MAX);
         let prefix = self
-            .seen
-            .get(from..)
-            .unwrap_or(&[])
-            .iter()
-            .map(|position| ObservedTemporalStep {
-                document: position.reference.clone(),
+            .retained_evidence(at)
+            .enumerate()
+            .map(|(index, position)| {
+                let document = if position.reference.authority == fsl_replay_spine::spine::SAMPLE_AUTHORITY {
+                    let absolute = at.max(self.evidence_base())
+                        .saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
+                    sample_index(absolute, None)
+                } else {
+                    position.reference.clone()
+                };
+                ObservedTemporalStep { document }
             })
             .collect();
         ClauseRunReport {
@@ -2019,6 +2522,10 @@ impl<'a> ClauseState<'a> {
             usage: report.usage.clone(),
             counterexample: Some(
                 ObservedTemporalCounterexample {
+                    omitted_prefix: std::num::NonZeroU64::new(
+                        self.evidence_base().saturating_sub(at),
+                    ),
+                    omitted_undefined_document: None,
                     prefix,
                     loop_start: None,
                     fairness: clause.fairness().to_vec(),
@@ -2033,7 +2540,172 @@ impl<'a> ClauseState<'a> {
         }
     }
 
-    /// FR-643 "Later breaches": read on for every breach of a violated timed
+    fn first_timed_violation(&self, at: u64, report: &ClauseRunReport) -> ClauseRunReport {
+        let origin = matches!(self.node.clause().activation(), filament_checked::model::temporal::Activation::Origin);
+        let position = if origin { 0 } else { at };
+        let mut report = self.breach_report(0, report);
+        report.disposition = ClauseDisposition::Temporal(TemporalVerdict::Violated { at: position });
+        if let Some(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(evidence)) = &mut report.counterexample {
+            evidence.trace_position = fsl_eval::temporal::TemporalPosition::new(position);
+        }
+        report
+    }
+
+    fn positional_breaches(&self, positions: Vec<u64>, advance: &mut Advance) {
+        advance.breaches = positions
+            .into_iter()
+            .map(|position| Arc::new(self.breach_report(position, &advance.report)))
+            .collect();
+    }
+
+    fn window_breaches(&self, advance: &mut Advance, ctx: &EvalContext<'_>) {
+        let found = if let Some(monitor) = self.monitor_window.borrow_mut().as_mut() {
+            advance.finished = monitor.finished();
+            monitor.take_breaches()
+        } else if let Some(scan) = &self.value_activations {
+            scan.borrow_mut().take_breaches()
+        } else {
+            return;
+        };
+        advance.breaches.extend(found.into_iter()
+            .map(|breach| Arc::new(self.observed_breach(breach, &advance.report, ctx))));
+        if advance.decided.is_none() {
+            if let Some(first) = advance.breaches.first() {
+                let primary = match first.disposition {
+                    ClauseDisposition::Temporal(TemporalVerdict::Violated { at })
+                        if self.bounded_future_capture_samples() && !self.stream_following =>
+                    {
+                        if let Some(scan) = &self.value_activations {
+                            scan.borrow_mut().primary_false = Some(at);
+                        }
+                        Arc::new(self.first_timed_violation(at, first))
+                    }
+                    _ => Arc::clone(first),
+                };
+                advance.report = Arc::clone(&primary);
+                advance.decided = Some(primary);
+            }
+        }
+    }
+
+    fn observed_breach(
+        &self,
+        breach: fsl_eval::temporal::ObservedWindowBreach,
+        report: &ClauseRunReport,
+        ctx: &EvalContext<'_>,
+    ) -> ClauseRunReport {
+        use fsl_eval::temporal::ObservedWindowBreach;
+        match breach {
+            ObservedWindowBreach::Violated(at) => self.breach_report(at, report),
+            ObservedWindowBreach::Undefined(undefined) => self.undefined_breach(undefined, ctx),
+        }
+    }
+
+    fn undefined_breach(
+        &self,
+        undefined: fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined,
+        ctx: &EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let monitor = self.monitor_prefix(Some(undefined.position.index()));
+        let result = fsl_eval::temporal::TemporalOutcome::Undefined(
+            fsl_eval::temporal::UndefinedEvaluation {
+                at: undefined.position,
+                cause: undefined.cause.clone(),
+            },
+        );
+        streamed_sample_report(
+            self.package,
+            self.open.sources,
+            self.node,
+            ObservedRun {
+                inactive: false,
+                result: Ok(TemporalOutcomeView::Owned(result)),
+                stopped: None,
+                undefined: Some(undefined),
+                decisive: None,
+                captures: Vec::new(),
+            },
+            ClauseRunUsage::default(),
+            ctx,
+            monitor,
+            || {
+                TraceInput::Finite(
+                    self.retained_evidence(0)
+                        .map(|entry| entry.reference.clone())
+                        .collect(),
+                )
+            },
+        )
+    }
+
+    /// Report new breaches that only the profile's end-of-input reading decides.
+    ///
+    /// # Errors
+    /// A stop of the closed-tail evaluation.
+    #[implements("FR-820-AC-9", "FSpec-FR-114-AC-7")]
+    pub fn finish_breaches(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ClauseRunReport>, ClauseRefusal> {
+        if self.open.kind != ClauseTraceKind::Finite {
+            return Ok(Vec::new());
+        }
+        if let Some(scan) = &self.value_activations {
+            let old = scan.borrow().clone();
+            let trace = self.trace_of(self.seen.len(), Self::open_assertion(), ctx)?;
+            let report = self.run_with_activation_close(&trace, self.seen.len(), false, true, ctx);
+            let found = scan.replace(old).take_breaches();
+            let report = construction_result(report)?;
+            return Ok(found.into_iter().map(|breach| self.observed_breach(breach, &report, ctx)).collect());
+        }
+        let Some(stream) = &self.stream else {
+            return Ok(Vec::new());
+        };
+        let positions = stream.finish_breaches(ctx).map_err(|error| match error {
+            fsl_eval::temporal::TemporalRefusal::Stopped(record) => ClauseRefusal::Stopped(record),
+            fsl_eval::temporal::TemporalRefusal::Fault(fault) => ClauseRefusal::Fault(fault),
+            _ => refusal::fault("finite-monitor-close-uses-checked-operands"),
+        })?;
+        Ok(positions
+            .into_iter()
+            .map(|at| self.breach_report(at, &self.report))
+            .collect())
+    }
+
+    /// Start tracking reportable breaches before a monitor's first observation.
+    #[implements("FR-820-AC-9", "FR-643-AC-18")]
+    pub fn track_breaches(&mut self) {
+        if self.timed_local_captures() {
+            self.timed.get_mut().read_breaches();
+            self.timed_searching = true;
+        }
+        if self.open.kind == ClauseTraceKind::Finite {
+            if let Some(stream) = &mut self.stream {
+                stream.track_breaches();
+            }
+            if self.reading == Reading::Values
+                && self.tracks_value_activations()
+            {
+                self.value_activations.get_or_insert_with(Default::default);
+            }
+        }
+        if self.open.kind.carries_progress() {
+            self.monitor_window
+                .replace(Some(fsl_eval::temporal::WindowMonitor::default()));
+        }
+    }
+
+    fn tracks_value_activations(&self) -> bool {
+        use filament_checked::model::temporal::Activation;
+        let clause = self.node.clause();
+        matches!(clause.activation(), Activation::Each { .. })
+            || matches!(
+                clause.formula().nodes().get(clause.formula().root().index()),
+                Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. })
+            )
+    }
+
+    /// FR-643 "Later breaches": read on for every breach of a violated
     /// clause that can have another, starting with those the positions seen
     /// already show. `None`, and no change, for any other clause.
     ///
@@ -2043,6 +2715,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-18")]
     pub fn follow_breaches(
         &mut self,
+        advance: &Advance,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<LaterBreaches>, ClauseRefusal> {
         use filament_checked::model::temporal::Activation;
@@ -2056,16 +2729,56 @@ impl<'a> ClauseState<'a> {
                 ..
             })
         );
-        let Some(settled) = breach_position(&self.report) else {
+        let decided = advance.decided.as_ref().unwrap_or(&self.report);
+        let Some(settled) = breach_position(decided) else {
             return Ok(None);
         };
-        if self.open.kind != ClauseTraceKind::Timed || !(each || always) {
+        if !(each || always) {
             return Ok(None);
         }
         let undefined = matches!(
-            self.report.disposition,
+            decided.disposition,
             ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
         );
+        if self.monitor_window.borrow().is_some()
+            || self.value_activations.is_some()
+            || self.open.kind == ClauseTraceKind::Finite
+                && self
+                    .stream
+                    .as_ref()
+                    .is_some_and(ClauseStream::tracks_breaches)
+        {
+            let mut reports = advance.breaches.clone();
+            let first = reports.iter().position(|report| {
+                let candidate = breach_position(report);
+                let candidate_undefined = matches!(
+                    report.disposition,
+                    ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
+                );
+                candidate_undefined == undefined
+                    && candidate.is_some()
+                    && (!(each || undefined) || candidate == Some(settled))
+            });
+            let first = first.and_then(|index| breach_position(&reports.remove(index)));
+            self.resume_later_breaches();
+            return Ok(Some(LaterBreaches {
+                first: first.or(Some(settled)),
+                reports,
+                finished: advance.finished,
+            }));
+        }
+        if self.open.kind != ClauseTraceKind::Timed {
+            return Ok(None);
+        }
+        if let Some(primary) = self.timed_primary.take() {
+            self.timed_searching = false;
+            let at = match primary { TimedPrimary::False { at } | TimedPrimary::Undefined { at, .. } => at };
+            return Ok(Some(LaterBreaches {
+                first: Some(at),
+                reports: advance.breaches.iter().skip(1).cloned().collect(),
+                finished: advance.finished,
+            }));
+        }
         self.timed.get_mut().read_breaches();
         let seen = self.seen.len();
         let report = {
@@ -2111,6 +2824,12 @@ impl<'a> ClauseState<'a> {
     /// Whether the state is read for later breaches.
     pub fn follows_breaches(&self) -> bool {
         self.timed.borrow().reads_breaches()
+            || self.monitor_window.borrow().is_some()
+            || self.value_activations.is_some()
+            || self
+                .stream
+                .as_ref()
+                .is_some_and(ClauseStream::tracks_breaches)
     }
 
     /// FR-820 "Summarized positions": a `Timestamped` clause with a window
@@ -2226,7 +2945,7 @@ impl<'a> ClauseState<'a> {
             .iter()
             .enumerate()
             .flat_map(|(index, position)| {
-                let index = u64::try_from(index).unwrap_or(u64::MAX);
+                            let index = self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
                 position.absent.iter().map(move |atom| (index, *atom))
             })
             .collect();
@@ -2235,7 +2954,8 @@ impl<'a> ClauseState<'a> {
             let Some(position) = self.seen.get(index) else {
                 continue;
             };
-            let at = u64::try_from(index).unwrap_or(u64::MAX);
+            let at = self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
+            let absolute = usize::try_from(at).unwrap_or(usize::MAX);
             match self.tape.entries().get(index) {
                 // The atoms of an anchor no activation reads again are read
                 // now, while its window's samples are held.
@@ -2256,7 +2976,7 @@ impl<'a> ClauseState<'a> {
                     )
                     .map_err(refusal::stream)?
                     {
-                        replacements.push((index, TapeEntry::Anchored(sample.clone(), letter)));
+                        replacements.push((absolute, TapeEntry::Anchored(sample.clone(), letter)));
                     }
                 }
                 Some(TapeEntry::Anchored(_, letter)) => {
@@ -2273,7 +2993,7 @@ impl<'a> ClauseState<'a> {
                         ),
                     )?;
                     if below {
-                        replacements.push((index, TapeEntry::Read(letter.clone())));
+                        replacements.push((absolute, TapeEntry::Read(letter.clone())));
                     }
                 }
                 _ => {}
@@ -2300,8 +3020,9 @@ impl<'a> ClauseState<'a> {
             return Ok(Vec::new());
         };
         let mut replacements = Vec::new();
-        for index in 0..self.tape.len() {
-            let Some(TapeEntry::Held(sample)) = self.tape.entries().get(index) else {
+        for index in self.tape.position_base()..self.tape.len() {
+            let position = u64::try_from(index).unwrap_or(u64::MAX);
+            let Some(TapeEntry::Held(sample)) = self.tape.entry(position) else {
                 continue;
             };
             if let Some(letter) = fsl_eval::temporal::read_anchor_letter(
@@ -2309,7 +3030,7 @@ impl<'a> ClauseState<'a> {
                 self.node,
                 &self.tape,
                 trace,
-                u64::try_from(index).unwrap_or(u64::MAX),
+                position,
                 fsl_eval::temporal::WindowValuations {
                     absent: &[],
                     classes: &[],
@@ -2370,7 +3091,7 @@ impl<'a> ClauseState<'a> {
             (Some(left), Some(right)) => canonical_order(left, right),
             _ => std::cmp::Ordering::Equal,
         });
-        let first = u64::try_from(from).unwrap_or(u64::MAX);
+        let first = self.identity_base.saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
         // FR-330-AC-18: an observed sample is cited by its canonical index from
         // here on, as the batch run names it, and its text is dropped. The
         // evaluator orders index identities as the indices
@@ -2409,8 +3130,9 @@ impl<'a> ClauseState<'a> {
             self.seen.extend(reordered);
             self.tape.reorder_tail(from, &order);
             // The carried admission holds the positions before them only.
-            self.admission.get_mut().truncate(from);
-            self.open_admission.get_mut().truncate(from);
+            let absolute = usize::try_from(first).unwrap_or(usize::MAX);
+            self.admission.get_mut().truncate(absolute);
+            self.open_admission.get_mut().truncate(absolute);
             truncate_listing(&mut self.trace, from);
             truncate_listing(&mut self.open_trace, from);
             // A snapshot's bytes and failed admission move with its position.
@@ -2440,9 +3162,8 @@ impl<'a> ClauseState<'a> {
         // A sample still held by value keeps its text, at its new place.
         for (at, index) in order.iter().enumerate() {
             let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
-            let held = usize::try_from(place)
-                .ok()
-                .and_then(|place| self.tape.entries().get(place))
+            let held = self.tape
+                .entry(place)
                 .is_some_and(|entry| matches!(entry, TapeEntry::Held(_) | TapeEntry::Anchored(..)));
             if let (true, Some(Some(text))) = (held, texts.get_mut(*index).map(Option::take)) {
                 self.texts.insert(place, text);
@@ -2535,10 +3256,9 @@ impl<'a> ClauseState<'a> {
                 },
             },
         };
-        let Some(last) = self.seen.len().checked_sub(1) else {
+        let Some(last) = self.position_count().checked_sub(1) else {
             return Ok(None);
         };
-        let last = u64::try_from(last).map_err(|_| refusal::fault("position-count-in-u64"))?;
         let progress = match (clause.profile(), self.open.kind, assertion) {
             (
                 TemporalProfile::FixedSampleFalseExtension,
@@ -2566,7 +3286,11 @@ impl<'a> ClauseState<'a> {
             },
             ctx,
         )?;
-        let report = self.run(&trace, self.seen.len(), true, ctx);
+        let report = if assertion.is_none_or(|progress| progress.scope == ProgressClosure::Open) {
+            self.run_with_monitor_window(&trace, self.seen.len(), true, ctx)
+        } else {
+            self.run(&trace, self.seen.len(), true, ctx)
+        };
         // A stopped open-scope reading is the call's refusal, and so is one
         // that faulted: it is not an undecided clause.
         let report = construction_result(report)?;
@@ -2603,7 +3327,15 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820: the number of admitted positions the state holds by value.
     pub fn retained(&self) -> u64 {
+        if self.timed_local_captures() && self.identity_limit.is_some() {
+            let first = u64::try_from(self.timed.borrow().required_base()).unwrap_or(u64::MAX);
+            return self.retained_capture_values(first);
+        }
         match self.reading {
+            Reading::Values if self.bounded_future_capture_samples() => self.value_activations
+                .as_ref().map_or(self.position_count(), |scan| {
+                    self.position_count().saturating_sub(scan.borrow().needed_from())
+                }),
             Reading::Values => u64::try_from(self.seen.len()).unwrap_or(u64::MAX),
             Reading::Observed => self.tape.held().saturating_add(self.uncovered_texts()),
             Reading::Refused => 0,
@@ -2611,6 +3343,15 @@ impl<'a> ClauseState<'a> {
             Reading::Streamed => u64::from(self.stop.is_some()).saturating_add(self.tape.held()),
             Reading::Subject => u64::try_from(self.values.len()).unwrap_or(u64::MAX),
         }
+    }
+
+    fn retained_capture_values(&self, first: u64) -> u64 {
+        let count = if self.reading == Reading::Snapshot {
+            self.objects.bytes.range(first..).count()
+        } else {
+            self.texts.range(first..).count()
+        };
+        u64::try_from(count).unwrap_or(u64::MAX)
     }
 
     /// The `Timestamped` positions progress does not cover yet whose sample
@@ -2640,7 +3381,374 @@ impl<'a> ClauseState<'a> {
     /// position of the prefix it was run over, so an unsettled clause cites
     /// each position seen.
     pub fn cited(&self) -> u64 {
-        u64::try_from(self.seen.len()).unwrap_or(u64::MAX)
+        u64::try_from(
+            self.seen
+                .len()
+                .saturating_add(self.streamed_identities.len()),
+        )
+        .unwrap_or(u64::MAX)
+    }
+
+    /// The number of admitted observations, including expired identities.
+    pub fn position_count(&self) -> u64 {
+        self.identity_base.saturating_add(self.cited())
+    }
+
+    /// Set the identity window for a monitor-only carried reading.
+    pub fn limit_identities(&mut self, limit: u64) {
+        self.evidence_limit = Some(limit);
+        if self.bounded_future_capture_samples() {
+            self.identity_limit = Some(limit);
+        }
+        if self.reading == Reading::Streamed && !self.lettered() {
+            if self.identity_limit.is_none() {
+                self.streamed_identities.extend(self.seen.drain(..));
+            }
+            self.identity_limit = Some(limit);
+        }
+        if self.finite_record_tape() {
+            self.identity_limit = Some(limit);
+            self.monitor_progress = Some(limit);
+        }
+        if self.reading == Reading::Snapshot
+            && self.open.kind == ClauseTraceKind::Finite
+            && self.stream.is_some()
+            && self.node.clause().captures().is_empty()
+        {
+            self.identity_limit = Some(limit);
+        }
+        if self.open.kind == ClauseTraceKind::Timed
+            && matches!(self.reading, Reading::Observed | Reading::Snapshot)
+            && (self.node.clause().captures().is_empty() || self.timed_local_captures())
+        {
+            self.identity_limit = Some(limit);
+        }
+        if self.open.kind.carries_progress() {
+            self.monitor_progress = Some(limit);
+            if self.progress_record_aggregates()
+                || matches!(self.reading, Reading::Observed | Reading::Snapshot)
+                && self.node.clause().aggregates().is_empty()
+                && (self.node.clause().captures().is_empty() || self.progress_local_captures())
+            {
+                self.identity_limit = Some(limit);
+            }
+        }
+    }
+
+    /// The monitor has retained the first report and resumes the live reader.
+    pub fn resume_later_breaches(&mut self) {
+        if self.identity_limit.is_some()
+            && matches!(self.reading, Reading::Streamed | Reading::Snapshot | Reading::Subject)
+            && self.open.kind == ClauseTraceKind::Finite
+        {
+            self.stream_following = true;
+            self.progress_checkpoint = None;
+        }
+        if self.value_activations.is_some() {
+            self.stream_following = true;
+        }
+        if self.identity_limit.is_some() && self.open.kind.carries_progress() {
+            self.progress_following = true;
+            self.progress_checkpoint = None;
+        }
+    }
+
+    fn evidence_base(&self) -> u64 {
+        self.evidence_limit.map_or(self.identity_base, |limit| {
+            self.identity_base
+                .max(self.position_count().saturating_sub(limit))
+        })
+    }
+
+    fn push_streamed_identity(&mut self, seen: Seen) {
+        if self.identity_limit.is_some() && self.reading == Reading::Streamed && !self.lettered() {
+            self.streamed_identities.push_back(seen);
+        } else {
+            self.seen.push(seen);
+        }
+    }
+
+    fn retained_evidence(&self, from: u64) -> impl Iterator<Item = &Seen> {
+        let offset = from
+            .max(self.evidence_base())
+            .saturating_sub(self.identity_base);
+        self.streamed_identities
+            .iter()
+            .chain(self.seen.iter())
+            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
+    }
+
+    fn monitor_prefix(
+        &self,
+        undefined: Option<u64>,
+    ) -> fsl_replay_engine::observed_counterexample::MonitorPrefix {
+        let first = self.evidence_base();
+        let undefined_document = undefined
+            .filter(|at| *at < first)
+            .and_then(|at| {
+                if self.reading == Reading::Snapshot {
+                    let offset = usize::try_from(at.checked_sub(self.identity_base)?).ok()?;
+                    self.seen.get(offset).map(|position| position.reference.clone())
+                } else {
+                    Some(sample_index(at, None))
+                }
+            });
+        fsl_replay_engine::observed_counterexample::MonitorPrefix {
+            first,
+            undefined_document,
+        }
+    }
+
+    /// Forget evicted identities after a monitor has committed the whole call.
+    #[implements("FSpec-FR-364-AC-30")]
+    pub fn evict_identities(&mut self) {
+        if self.bounded_future_capture_samples() {
+            let Some(scan) = self.value_activations.as_mut() else {
+                return;
+            };
+            let needed = scan.get_mut().needed_from();
+            scan.get_mut().forget_undefined_before(needed);
+            self.texts = self.texts.split_off(&needed);
+            let base = self.evidence_base();
+            let drop = usize::try_from(base - self.identity_base).unwrap_or(self.seen.len());
+            if drop != 0 {
+                self.seen.drain(..drop);
+                self.identity_base = base;
+                self.trace.replace(None);
+                self.evaluated = Some((self.seen.len(), None));
+            }
+            return;
+        }
+        if self.identity_limit.is_some() && self.finite_record_tape() {
+            let live_floor = self.values.keys().next().copied().unwrap_or(u64::MAX);
+            let floor = usize::try_from(live_floor).unwrap_or(usize::MAX);
+            if self.stream_following {
+                self.evict_progress_positions(floor);
+            } else if self.evidence_base() > self.identity_base {
+                self.evict_quiet_progress(floor);
+            }
+            return;
+        }
+        if self.identity_limit.is_some()
+            && self.reading == Reading::Snapshot
+            && self.open.kind == ClauseTraceKind::Finite
+        {
+            self.evict_finite_snapshots();
+            return;
+        }
+        if self.open.kind == ClauseTraceKind::Timed
+            && matches!(self.reading, Reading::Observed | Reading::Snapshot)
+            && (self.node.clause().captures().is_empty() || self.timed_local_captures())
+        {
+            self.start_timed_window();
+            let timed = self.timed.get_mut();
+            timed.forget_before(timed.stamp_count());
+            if self.identity_limit.is_some() {
+                if self.timed_local_captures() {
+                    let first = self.timed.get_mut().required_base();
+                    self.evict_capture_values(first);
+                }
+                self.evict_timed_positions();
+                return;
+            }
+        }
+        let aggregates = self.progress_record_aggregates();
+        if self.monitor_progress.is_some() && (self.node.clause().aggregates().is_empty() || aggregates) {
+            let mut scan = self
+                .monitor_window
+                .borrow()
+                .as_ref()
+                .map(fsl_eval::temporal::WindowMonitor::position_base)
+                .unwrap_or(usize::MAX);
+            if aggregates {
+                // A reader can need aggregate windows older than the oldest
+                // formula anchor. Keep those observations and their timestamps.
+                let first_value = self.texts.first_key_value().map_or(usize::MAX, |(&at, _)| {
+                    usize::try_from(at).unwrap_or(usize::MAX)
+                });
+                scan = scan.min(first_value);
+            } else {
+                self.admission.get_mut().forget_before(self.window.get_mut().position_base().min(scan));
+                self.open_admission.get_mut().forget_before(self.open_window.get_mut().position_base().min(scan));
+            }
+            if self.progress_following {
+                self.evict_progress_positions(scan);
+            } else if matches!(self.reading, Reading::Observed | Reading::Snapshot)
+                && self.identity_limit.is_some()
+                && self.evidence_base() > self.identity_base
+            {
+                self.evict_quiet_progress(scan);
+            }
+            return;
+        }
+        if self.identity_limit.is_none() {
+            return;
+        }
+        let base = self.evidence_base();
+        let drop =
+            usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return;
+        }
+        self.streamed_identities.drain(..drop);
+        self.identity_base = base;
+        let stopped = self.stop.as_ref().map(|(position, _)| *position);
+        self.texts
+            .retain(|index, _| *index >= base || Some(*index) == stopped);
+        self.evaluated = Some((self.streamed_identities.len(), None));
+    }
+
+    fn evict_timed_positions(&mut self) {
+        let base = self
+            .evidence_base()
+            .min(u64::try_from(self.timed.get_mut().position_base()).unwrap_or(u64::MAX));
+        let drop =
+            usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return;
+        }
+        if self.timed_origin.is_none() {
+            self.timed_origin = self.timed_stamps.first().copied();
+        }
+        self.seen.drain(..drop);
+        self.timed_stamps.drain(..drop);
+        self.tape
+            .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
+        self.texts.retain(|position, _| *position >= base);
+        self.objects.bytes.retain(|position, _| *position >= base);
+        for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
+            if let Some(TraceInput::Timed { prefix, .. }) = listing {
+                prefix.drain(..drop.min(prefix.len()));
+            }
+        }
+        self.identity_base = base;
+        self.evaluated = Some((self.seen.len(), None));
+    }
+
+    /// The activation cursor never returns to these tape slots.
+    fn evict_capture_values(&mut self, first: usize) {
+        let first = u64::try_from(first).unwrap_or(u64::MAX);
+        let expired = if self.reading == Reading::Snapshot {
+            let retained = self.objects.bytes.split_off(&first);
+            std::mem::replace(&mut self.objects.bytes, retained).into_keys().collect::<Vec<_>>()
+        } else {
+            let retained = self.texts.split_off(&first);
+            std::mem::replace(&mut self.texts, retained).into_keys().collect::<Vec<_>>()
+        };
+        for at in expired {
+            if let Ok(at) = usize::try_from(at) {
+                self.tape.replace(at, TapeEntry::Read(TapeLetter::default()));
+            }
+        }
+    }
+
+    fn start_timed_window(&mut self) {
+        // Prepare the independent activation reader while the original
+        // prefix is still available, before the next call crosses the window.
+        if self.timed.get_mut().reads_breaches()
+            || self.identity_limit.is_none_or(|limit| self.position_count() < limit)
+        {
+            return;
+        }
+        if !matches!(self.report.disposition, ClauseDisposition::Temporal(TemporalVerdict::Pending)) {
+            return;
+        }
+        let clause = self.node.clause();
+        let multiple = matches!(clause.activation(), filament_checked::model::temporal::Activation::Each { .. })
+            || matches!(clause.formula().nodes().get(clause.formula().root().index()), Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. }));
+        if multiple {
+            self.timed.get_mut().read_breaches();
+            self.timed_searching = true;
+        }
+    }
+
+    fn evict_quiet_progress(&mut self, scan: usize) {
+        let (Some(main), Some(open)) = (
+            self.window.get_mut().progress_state(),
+            self.open_window.get_mut().progress_state(),
+        ) else {
+            return;
+        };
+        let summaries = [main, open];
+        let Some(summary_floor) = summaries
+            .iter()
+            .flatten()
+            .map(fsl_eval::temporal::WindowProgressState::position_base)
+            .min()
+        else {
+            return;
+        };
+        if self.evict_progress_positions(scan.min(summary_floor)) {
+            self.progress_checkpoint = Some(summaries);
+        }
+    }
+
+    fn evict_progress_positions(&mut self, scan: usize) -> bool {
+        let established = self.identity_base.saturating_add(u64::try_from(self.evaluated.map_or(0, |(seen, _)| seen)).unwrap_or(u64::MAX));
+        let base = self.evidence_base().min(u64::try_from(scan).unwrap_or(u64::MAX))
+            .min(established).min(self.position_count().saturating_sub(1));
+        let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return false;
+        }
+        if self.progress_origin.is_none() {
+            self.progress_origin = self.seen.first().map(|position| position.stamp);
+        }
+        self.seen.drain(..drop);
+        self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
+        let stopped = self.stop.as_ref().map(|(at, _)| *at);
+        self.texts.retain(|index, _| *index >= base || Some(*index) == stopped);
+        self.objects.bytes.retain(|index, _| *index >= base);
+        for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
+            match listing {
+                Some(TraceInput::Finite(trace)) => { trace.drain(..drop.min(trace.len())); }
+                Some(TraceInput::Progressed { trace, .. }) => { trace.drain(..drop.min(trace.len())); }
+                Some(TraceInput::Timestamped { observations, .. }) => { observations.drain(..drop.min(observations.len())); }
+                _ => {}
+            }
+        }
+        self.identity_base = base;
+        self.evaluated = self.evaluated.map(|(seen, assertion)| (seen.saturating_sub(drop), assertion));
+        let base = usize::try_from(base).unwrap_or(usize::MAX);
+        for (window, admission) in [
+            (self.window.get_mut(), self.admission.get_mut()),
+            (self.open_window.get_mut(), self.open_admission.get_mut()),
+        ] {
+            if window.position_base() < base {
+                *window = CarriedWindow::default();
+                admission.reset_listing();
+            } else {
+                admission.forget_before(base);
+            }
+        }
+        true
+    }
+
+    fn evict_finite_snapshots(&mut self) {
+        let Some(stream) = &self.stream else {
+            return;
+        };
+        let newest = self.position_count().saturating_sub(1);
+        let floor = if self.stream_following || self.snapshot_origin_atom().is_some() {
+            newest
+        } else {
+            stream.descent_floor().min(newest)
+        };
+        let floor = if self.stream_following {
+            floor
+        } else {
+            self.objects.stop.map_or(floor, |at| floor.min(at))
+        };
+        let base = self.evidence_base().min(floor);
+        let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return;
+        }
+        self.seen.drain(..drop);
+        self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
+        self.objects.bytes.retain(|position, _| *position >= base);
+        self.identity_base = base;
+        self.evaluated = self.evaluated.map(|(seen, progress)| (seen.saturating_sub(drop), progress));
     }
 
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
@@ -2650,9 +3758,17 @@ impl<'a> ClauseState<'a> {
     /// A fault when a capture's value has no state form.
     #[implements("FR-643-AC-4")]
     pub fn to_bytes(&self, ctx: &EvalContext<'_>) -> Result<Vec<u8>, ClauseRefusal> {
+        let skip = if self.reading == Reading::Streamed && !self.lettered() {
+            usize::try_from(self.evidence_base().saturating_sub(self.identity_base))
+                .unwrap_or(usize::MAX)
+        } else {
+            0
+        };
         let positions: Vec<Json> = self
-            .seen
+            .streamed_identities
             .iter()
+            .chain(self.seen.iter())
+            .skip(skip)
             .enumerate()
             .map(|(index, position)| {
                 let letter = match self.tape.entries().get(index) {
@@ -2664,7 +3780,7 @@ impl<'a> ClauseState<'a> {
                 let document = match self.reading {
                     Reading::Snapshot => u64::try_from(index)
                         .ok()
-                        .and_then(|index| self.objects.bytes.get(&index)),
+                        .and_then(|index| self.objects.bytes.get(&self.identity_base.saturating_add(index))),
                     _ => self.snapshots.get(&position.reference),
                 };
                 // FR-993: a sample's identity is its index; its content
@@ -2687,8 +3803,12 @@ impl<'a> ClauseState<'a> {
                 })
             })
             .collect();
-        let captures = self
-            .captures
+        let timed = self.timed.borrow();
+        let captures = if self.timed_origin_captures() {
+            timed.origin_captures()
+        } else {
+            &self.captures
+        }
             .iter()
             .map(|value| {
                 capture_json(value, ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
@@ -2725,9 +3845,57 @@ impl<'a> ClauseState<'a> {
                 "progress": assertion.map(assertion_json),
             })),
         });
+        if let Some(limit) = self.evidence_limit {
+            let base = if self.reading == Reading::Streamed && !self.lettered() {
+                self.evidence_base()
+            } else {
+                self.identity_base
+            };
+            document["identity_window"] = json!({"base": base, "limit": limit});
+            if self.reading == Reading::Streamed && !self.lettered() {
+                document["evaluated"]["seen"] = json!(positions.len());
+            }
+        }
+        if let Some(origin) = self.progress_origin {
+            document["progress_origin"] = json!(origin);
+        }
+        if self.reading == Reading::Snapshot && (self.identity_base > 0
+            || (self.timed_local_captures() || self.progress_local_captures())
+                && matches!(self.objects.over, Some(Ok(_))))
+        {
+            let Some(Ok(over)) = &self.objects.over else {
+                return Err(refusal::fault("snapshot-suffix-retains-its-binding"));
+            };
+            document["snapshot_over"] = capture_json(&Value::Reference(over.clone()), ctx)?
+                .ok_or_else(|| refusal::fault("snapshot-binding-has-a-state-form"))?;
+            if self.open.kind == ClauseTraceKind::Finite && self.stream_following {
+                document["snapshot_following"] = Json::Bool(true);
+            }
+        }
+        if let Some(summaries) = &self.progress_checkpoint {
+            document["progress_checkpoint"] = serde_json::to_value(summaries)
+                .map_err(|_| refusal::fault("window-primary-summary-serializes"))?;
+        }
+        if let Some(monitor) = self.monitor_window.borrow().as_ref() {
+            document["monitor_window"] = monitor
+                .state()
+                .map_err(|_| refusal::fault("monitor-window-has-a-state-form"))?;
+        }
+        if let Some(scan) = &self.value_activations {
+            document["value_activations"] = serde_json::to_value(&*scan.borrow())
+                .map_err(|_| refusal::fault("value-activations-serialize"))?;
+        }
         if self.open.kind == ClauseTraceKind::Timed {
             document["timed"] = serde_json::to_value(TimedCheckpoint {
                 stamps: self.timed_stamps.as_slice(),
+                origin: self.timed_origin,
+                searching: self.timed_searching,
+                primary: self.timed_primary,
+                cursor: {
+                    let carry = self.timed.borrow();
+                    let cursor = carry.activation_cursor();
+                    (carry.reads_breaches() && u64::try_from(cursor).ok() != Some(self.position_count())).then_some(cursor)
+                },
                 through: self.through,
                 open: {
                     let carry = self.timed.borrow();
@@ -2741,7 +3909,8 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820: read back a state [`Self::to_bytes`] wrote for `clause`, under
     /// the same opening request. Its report is the evaluation the original
-    /// last made, run again over the letters; no capture is evaluated again.
+    /// last made over the letters. A timed undefined reading uses its
+    /// original activation and the position where the value was read.
     ///
     /// # Errors
     ///
@@ -2777,22 +3946,120 @@ impl<'a> ClauseState<'a> {
             "evaluated",
         ];
         let timed = request.kind == ClauseTraceKind::Timed;
-        if object.len() != MEMBERS.len() + usize::from(timed)
+        let monitor_window = object.get("monitor_window");
+        let identity_window = object.get("identity_window");
+        let progress_origin = object.get("progress_origin");
+        let progress_checkpoint = object.get("progress_checkpoint");
+        let snapshot_over = object.get("snapshot_over");
+        let snapshot_following = object.get("snapshot_following");
+        let value_activations = object.get("value_activations");
+        if object.len()
+            != MEMBERS.len()
+                + usize::from(timed)
+                + usize::from(monitor_window.is_some())
+                + usize::from(identity_window.is_some())
+                + usize::from(progress_origin.is_some())
+                + usize::from(progress_checkpoint.is_some())
+                + usize::from(snapshot_over.is_some())
+                + usize::from(snapshot_following.is_some())
+                + usize::from(value_activations.is_some())
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || object["format"] != CLAUSE_STATE_FORMAT
             || object["clause"] != clause.clause().name()
             || object["reading"] != state.reading.name()
+            || (monitor_window.is_some() && !request.kind.carries_progress())
+            || (progress_checkpoint.is_some() && progress_origin.is_none())
         {
             return Err(mismatch());
         }
+        if let Some(window) = identity_window {
+            let window = window
+                .as_object()
+                .filter(|members| members.len() == 2)
+                .ok_or_else(mismatch)?;
+            let base = window
+                .get("base")
+                .and_then(Json::as_u64)
+                .ok_or_else(mismatch)?;
+            let limit = window
+                .get("limit")
+                .and_then(Json::as_u64)
+                .ok_or_else(mismatch)?;
+            state.limit_identities(limit);
+            if state.identity_limit.is_none() && base != 0 {
+                return Err(mismatch());
+            }
+            state.identity_base = base;
+        }
+        if (request.kind.carries_progress() || state.finite_record_tape()) && state.identity_base > 0 {
+            if request.kind.carries_progress() && monitor_window.is_none() {
+                return Err(mismatch());
+            }
+            state.progress_origin = Some(progress_origin.and_then(Json::as_u64).ok_or_else(mismatch)?);
+            state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
+        } else if progress_origin.is_some() {
+            return Err(mismatch());
+        }
+        if (state.reading == Reading::Snapshot && state.identity_base > 0 && snapshot_over.is_none())
+            || (snapshot_over.is_some() && (state.reading != Reading::Snapshot
+                || state.identity_base == 0 && !(state.timed_local_captures() || state.progress_local_captures())))
+        {
+            return Err(mismatch());
+        }
+        if let Some(saved) = snapshot_over {
+            let Some(Value::Reference(over)) = capture_of(package, saved, ctx)? else {
+                return Err(mismatch());
+            };
+            if request.over.as_ref().is_none_or(|object| over.object().as_str() != object.key) {
+                return Err(mismatch());
+            }
+            state.objects.over = Some(Ok(over));
+        }
+        if let Some(following) = snapshot_following {
+            if following.as_bool() != Some(true)
+                || request.kind != ClauseTraceKind::Finite
+                || snapshot_over.is_none()
+            {
+                return Err(mismatch());
+            }
+            state.stream_following = true;
+        }
+        if request.kind == ClauseTraceKind::Finite && snapshot_over.is_some() {
+            state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
+        }
         let mut open_activations = None;
+        let mut timed_cursor = None;
         if timed {
             let Object(timing): Object<TimedCheckpoint<Vec<ExactRational>>> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
             state.timed_stamps = timing.stamps;
+            state.timed_origin = timing.origin;
+            state.timed_searching = timing.searching;
+            state.timed_primary = timing.primary;
             state.through = timing.through;
             open_activations = timing.open;
+            timed_cursor = timing.cursor;
+            if state.identity_base > 0 {
+                let origin = state.timed_origin.ok_or_else(mismatch)?;
+                let base = usize::try_from(state.identity_base).map_err(|_| mismatch())?;
+                if origin.numerator() < 0
+                    || open_activations.is_none()
+                    || state
+                        .timed_stamps
+                        .first()
+                        .is_none_or(|first| timed_order(origin, *first).is_gt())
+                {
+                    return Err(mismatch());
+                }
+                state.tape = LetterTape::starting_at(base);
+                state
+                    .timed
+                    .get_mut()
+                    .restore_origin(base, timed_value(origin, ctx)?);
+            } else if state.timed_origin.is_some() {
+                return Err(mismatch());
+            }
             if state.timed_stamps.iter().any(|stamp| stamp.numerator() < 0)
                 || !state
                     .timed_stamps
@@ -2857,7 +4124,10 @@ impl<'a> ClauseState<'a> {
         };
         let positions = object["positions"].as_array().ok_or_else(mismatch)?;
         for position in positions {
-            let seen = u64::try_from(state.seen.len()).map_err(|_| mismatch())?;
+            let seen = state
+                .identity_base
+                .checked_add(state.cited())
+                .ok_or_else(mismatch)?;
             let text = |member: &str| position[member].as_str().map(str::to_owned);
             let mut reference = DocumentRef {
                 authority: text("authority").ok_or_else(mismatch)?,
@@ -2911,9 +4181,11 @@ impl<'a> ClauseState<'a> {
                 };
                 state.tape.push(entry);
             }
-            state.seen.push(Seen {
+            let stamp = position["stamp"].as_u64().ok_or_else(mismatch)?;
+            state.newest_stamp = Some(state.newest_stamp.map_or(stamp, |latest| latest.max(stamp)));
+            state.push_streamed_identity(Seen {
                 reference,
-                stamp: position["stamp"].as_u64().ok_or_else(mismatch)?,
+                stamp,
                 order_key,
                 absent: {
                     let absent: Vec<u64> = position["absent"]
@@ -2930,7 +4202,125 @@ impl<'a> ClauseState<'a> {
                 },
             });
         }
-        state.resume_timed(open_activations).ok_or_else(mismatch)?;
+        let captures = object["captures"]
+            .as_array()
+            .ok_or_else(mismatch)?
+            .iter()
+            .map(|capture| capture_of(package, capture, ctx)?.ok_or_else(mismatch))
+            .collect::<Result<Vec<_>, _>>()?;
+        if state.timed_origin_captures() {
+            if !captures.is_empty() && captures.len() != clause.clause().captures().len() {
+                return Err(mismatch());
+            }
+            state.timed.get_mut().restore_origin_captures(captures);
+        } else {
+            state.captures = captures;
+        }
+        state.resume_timed(open_activations, timed_cursor).ok_or_else(mismatch)?;
+        if let Some(saved) = value_activations {
+            if state.reading != Reading::Values
+                || request.kind != ClauseTraceKind::Finite
+                || !state.tracks_value_activations()
+            {
+                return Err(mismatch());
+            }
+            let scan: ValueActivations =
+                serde_json::from_value(saved.clone()).map_err(|_| mismatch())?;
+            if !scan.fits(state.position_count()) {
+                return Err(mismatch());
+            }
+            if state.bounded_future_capture_samples() {
+                let end = state.position_count();
+                let start = state.texts.first_key_value().map_or(end, |(&at, _)| at);
+                if start > scan.needed_from()
+                    || !state.texts.keys().copied().eq(start..end)
+                    || state.seen.iter().zip(state.identity_base..end).any(|(position, at)| {
+                        indexed_sample(&position.reference) != Some((at, None))
+                    })
+                {
+                    return Err(mismatch());
+                }
+            }
+            state.value_activations = Some(RefCell::new(scan));
+        } else if state.bounded_future_capture_samples() {
+            return Err(mismatch());
+        }
+        if let Some(primary) = state.timed_primary {
+            if !state.timed_searching || !state.timed.get_mut().reads_breaches() {
+                return Err(mismatch());
+            }
+            let read = state.seen.len();
+            let report = {
+                let trace = state.trace_of(read, Self::open_assertion(), ctx)?;
+                state.run(&trace, read, false, ctx)
+            };
+            let verdict = match primary {
+                TimedPrimary::False { at } if at < state.position_count() => state.first_timed_violation(at, &report),
+                TimedPrimary::False { .. } => return Err(mismatch()),
+                TimedPrimary::Undefined { at, activation: Some(activation), atom }
+                    if state.timed_local_captures() =>
+                {
+                    if at >= state.position_count() || activation > at {
+                        return Err(mismatch());
+                    }
+                    let positions = if state.reading == Reading::Snapshot {
+                        let Some(Ok(over)) = &state.objects.over else {
+                            return Err(mismatch());
+                        };
+                        fsl_eval::temporal::ObservedPositions::ObjectTape { tape: &state.tape, over, from: 0 }
+                    } else {
+                        fsl_eval::temporal::ObservedPositions::Tape { tape: &state.tape, captures: &[] }
+                    };
+                    let undefined = fsl_eval::temporal::read_timed_undefined(
+                        package, clause, positions, state.position_count(), (activation, at, atom),
+                        state.timed.get_mut().origin_captures(), ctx,
+                    ).map_err(refusal::letter)?.filter(|read| read.position.index() == at).ok_or_else(mismatch)?;
+                    state.undefined_breach(undefined, ctx)
+                }
+                TimedPrimary::Undefined { at, .. } => {
+                    let read = match state.tape.entry(at) {
+                        Some(TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _)) => {
+                            read_sample_stop(package, clause, sample, at, ctx)
+                        }
+                        Some(TapeEntry::Object(environment)) => {
+                            let Some(Ok(over)) = &state.objects.over else {
+                                return Err(mismatch());
+                            };
+                            fsl_eval::temporal::read_object_stop(
+                                package, clause, (environment, over), at, ctx,
+                            )
+                        }
+                        _ => return Err(mismatch()),
+                    };
+                    let undefined = read.undefined.ok_or_else(mismatch)?;
+                    state.undefined_breach(undefined, ctx)
+                }
+            };
+            state.report = Arc::new(verdict);
+            state.evaluated = Some((read, None));
+            cancelled(ctx)?;
+            return Ok(state);
+        }
+        if timed && (state.identity_base > 0 || state.timed_searching) {
+            if !matches!(state.reading, Reading::Observed | Reading::Snapshot)
+                || (!state.node.clause().captures().is_empty() && !state.timed_local_captures())
+                || (!state.timed_origin_captures() && !state.captures.is_empty())
+                || ["values", "pinned", "atoms"]
+                    .iter()
+                    .any(|member| {
+                        object[*member]
+                            .as_array()
+                            .is_none_or(|items| !items.is_empty())
+                    })
+                || !object["exhausted"].is_null()
+                || !object["stop"].is_null()
+            {
+                return Err(mismatch());
+            }
+            state.evaluated = Some((state.seen.len(), None));
+            cancelled(ctx)?;
+            return Ok(state);
+        }
         let indices = |member: &str| -> Result<Vec<u64>, ClauseRefusal> {
             object[member]
                 .as_array()
@@ -2942,22 +4332,50 @@ impl<'a> ClauseState<'a> {
         for index in indices("values")? {
             let position = state
                 .seen
-                .get(usize::try_from(index).map_err(|_| mismatch())?)
+                .get(usize::try_from(index.checked_sub(state.identity_base).ok_or_else(mismatch)?).map_err(|_| mismatch())?)
                 .ok_or_else(mismatch)?;
             let value = admit(index, &position.reference, ctx)?;
             state.values.insert(index, value);
         }
         state.pinned = indices("pinned")?.into_iter().collect();
-        state.captures = object["captures"]
-            .as_array()
-            .ok_or_else(mismatch)?
-            .iter()
-            .map(|capture| capture_of(package, capture, ctx)?.ok_or_else(mismatch))
-            .collect::<Result<_, _>>()?;
         state.progress = match &object["progress"] {
             Json::Null => None,
             value => Some(assertion_of(value).ok_or_else(mismatch)?),
         };
+        if let Some(summaries) = progress_checkpoint {
+            let summaries: [Option<fsl_eval::temporal::WindowProgressState>; 2] =
+                serde_json::from_value(summaries.clone()).map_err(|_| mismatch())?;
+            let base = usize::try_from(state.identity_base).map_err(|_| mismatch())?;
+            let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
+            let origin = state.progress_origin.ok_or_else(mismatch)?;
+            if summaries.iter().all(Option::is_none)
+                || !summaries.iter().flatten().all(|summary| summary.fits(base, positions, origin))
+            {
+                return Err(mismatch());
+            }
+            let [main, open] = summaries.clone();
+            state.window.get_mut().restore_progress(main);
+            state.open_window.get_mut().restore_progress(open);
+            state.progress_checkpoint = Some(summaries);
+        } else if state.progress_origin.is_some() && request.kind.carries_progress() {
+            if state.reading == Reading::Snapshot {
+                state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
+            }
+            let evaluated = object["evaluated"].as_object().ok_or_else(mismatch)?;
+            let seen = evaluated.get("seen").and_then(Json::as_u64)
+                .and_then(|seen| usize::try_from(seen).ok()).filter(|seen| *seen <= state.seen.len()).ok_or_else(mismatch)?;
+            let assertion = match evaluated.get("progress") {
+                None | Some(Json::Null) => None,
+                Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
+            };
+            let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
+            let monitor = monitor_window.cloned().ok_or_else(mismatch)?;
+            let monitor = fsl_eval::temporal::WindowMonitor::from_state(monitor, positions).ok_or_else(mismatch)?;
+            state.monitor_window.replace(Some(monitor));
+            state.evaluated = Some((seen, assertion));
+            cancelled(ctx)?;
+            return Ok(state);
+        }
         // A stop is refused, never carried in a state, so a state that names
         // one is not this format's.
         if !object["exhausted"].is_null() {
@@ -3011,6 +4429,9 @@ impl<'a> ClauseState<'a> {
         if state.reading == Reading::Snapshot {
             state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
             if request.kind == ClauseTraceKind::Finite {
+                if state.stream.as_ref().is_some_and(|stream| stream.len() != state.position_count()) {
+                    return Err(mismatch());
+                }
                 if !state.seen.is_empty() {
                     let report = state.snapshot_finite_report(ctx);
                     // A read-back the call's bounds stopped is its refusal.
@@ -3028,12 +4449,31 @@ impl<'a> ClauseState<'a> {
             let mut stream = ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), ctx)
                 .map_err(refusal::stream)?
                 .ok_or_else(mismatch)?;
+            if stream.len() != state.position_count()
+                || (!state.lettered() && state.identity_base != state.evidence_base())
+            {
+                return Err(mismatch());
+            }
             if let Some(index) = object["stop"].as_u64() {
-                let position = state
-                    .seen
-                    .get(usize::try_from(index).map_err(|_| mismatch())?)
-                    .ok_or_else(mismatch)?;
-                let sample = admit(index, &position.reference, ctx)?;
+                if index >= state.position_count() {
+                    return Err(mismatch());
+                }
+                let position = index
+                    .checked_sub(state.identity_base)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .and_then(|offset| {
+                        state
+                            .streamed_identities
+                            .get(offset)
+                            .or_else(|| state.seen.get(offset))
+                    });
+                let sample = match position {
+                    Some(position) => admit(index, &position.reference, ctx),
+                    None if state.texts.contains_key(&index) => {
+                        admit(index, &sample_index(index, None), ctx)
+                    }
+                    None => Err(mismatch()),
+                }?;
                 let read = read_sample_stop(package, clause, &sample, index, ctx);
                 let refused = match &read.stopped {
                     Some(fsl_eval::temporal::HoldsStop::Refused { at, .. }) => Some(*at),
@@ -3070,7 +4510,7 @@ impl<'a> ClauseState<'a> {
                 None | Some(Json::Null) => None,
                 Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
             };
-            let report = if state.reading == Reading::Subject {
+            let mut report = if state.reading == Reading::Subject {
                 state.subject_stream_report(ctx)
             } else if state.reading == Reading::Refused {
                 state.refused_report(ctx)?
@@ -3079,6 +4519,9 @@ impl<'a> ClauseState<'a> {
                     state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), ctx)?;
                 state.run(&trace, seen, false, ctx)
             };
+            if let Some(at) = state.value_activations.as_ref().and_then(|scan| scan.borrow().primary_false) {
+                report = state.first_timed_violation(at, &report);
+            }
             // A read-back the call's bounds stopped is its refusal.
             if let Some(refusal) = report_stop(&report) {
                 return Err(refusal);
@@ -3093,6 +4536,20 @@ impl<'a> ClauseState<'a> {
             || state.live_sample_prefix(state.progress).is_some()
         {
             state.provisional_advance(state.progress, false, ctx)?;
+        } else if state.open.kind == ClauseTraceKind::Progressed
+            && state.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+            && !state.evaluable(state.progress)
+        {
+            // A deciding event-position observation does not need a progress
+            // assertion. Recover the same open reading used for publication.
+            state.evaluate(state.progress, false, ctx)?;
+        }
+        if let Some(monitor) = monitor_window {
+            let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
+            *state.monitor_window.get_mut() = Some(
+                fsl_eval::temporal::WindowMonitor::from_state(monitor.clone(), positions)
+                    .ok_or_else(mismatch)?,
+            );
         }
         Ok(state)
     }
@@ -3101,18 +4558,25 @@ impl<'a> ClauseState<'a> {
     /// reading for later breaches from the `open` activations it carried; `None`
     /// for a state that is not one this clause writes.
     #[implements("FR-643-AC-19")]
-    fn resume_timed(&mut self, open: Option<Vec<usize>>) -> Option<()> {
+    fn resume_timed(&mut self, open: Option<Vec<usize>>, cursor: Option<usize>) -> Option<()> {
         let seen = self.seen.len();
         if self.open.kind == ClauseTraceKind::Timed && self.timed_stamps.len() != seen {
             return None;
         }
         if let Some(open) = open {
+            let end = usize::try_from(self.position_count()).ok()?;
+            let base = usize::try_from(self.identity_base).ok()?;
+            let cursor = cursor.unwrap_or(end);
             if !open.windows(2).all(|pair| pair[0] < pair[1])
-                || open.last().is_some_and(|last| *last >= seen)
+                || !(base..=end).contains(&cursor)
+                || open.first().is_some_and(|first| *first < base)
+                || open.last().is_some_and(|last| *last >= cursor)
             {
                 return None;
             }
-            self.timed.get_mut().resume_breaches(seen, open);
+            self.timed.get_mut().resume_breaches(cursor, open);
+        } else if cursor.is_some() {
+            return None;
         }
         Some(())
     }

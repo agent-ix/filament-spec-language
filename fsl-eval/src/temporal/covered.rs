@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-502, FR-820: the covered positions of one ledger binding, as one
-//! append-only set shared by every ledger that holds it.
+//! persistent set shared by every ledger that holds it.
 //!
 //! A monitor carries one ledger forward and reports it after every step.
 //! Each report keeps the covered set as it was at that step, so a set held
 //! by value would make every step cost the whole prefix. [`CoveredList`] is a
 //! persistent set: a clone is a view of the set at that moment, O(1) to
 //! take, and an insertion copies only the path to the new position (expected
-//! O(log n)) and leaves every earlier view unchanged. Positions are never
-//! removed. The set lists its positions in identity-then-stamp order, the
+//! O(log n)) and leaves every earlier view unchanged. Monitors can remove
+//! the oldest covered position without changing earlier views. The set lists its positions in identity-then-stamp order, the
 //! order the ledger's wire form writes, and two sets are equal when they
 //! hold the same positions.
 //!
@@ -29,14 +29,18 @@ use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use super::ledger::ObservedPosition;
+use super::OrderKey;
 
 type Link = Option<Arc<Node>>;
 
 struct Node {
     position: ObservedPosition,
+    ordinal: u64,
+    order_key: Option<Arc<OrderKey>>,
     priority: u64,
     left: Link,
     right: Link,
+    oldest: u64,
 }
 
 impl Drop for Node {
@@ -54,7 +58,7 @@ impl Drop for Node {
     }
 }
 
-/// The covered positions of one ledger binding (FR-502): an append-only
+/// The covered positions of one ledger binding (FR-502): a persistent
 /// set whose clones share structure (FR-820).
 #[derive(Clone, Default)]
 pub struct CoveredList {
@@ -73,12 +77,25 @@ fn priority_of(position: &ObservedPosition) -> u64 {
     hasher.finish()
 }
 
-fn node(position: ObservedPosition, priority: u64, left: Link, right: Link) -> Arc<Node> {
+fn node(
+    position: ObservedPosition,
+    (ordinal, order_key): (u64, Option<Arc<OrderKey>>),
+    priority: u64,
+    left: Link,
+    right: Link,
+) -> Arc<Node> {
+    let oldest = left
+        .iter()
+        .chain(right.iter())
+        .fold(ordinal, |oldest, child| oldest.min(child.oldest));
     Arc::new(Node {
         position,
+        ordinal,
+        order_key,
         priority,
         left,
         right,
+        oldest,
     })
 }
 
@@ -95,12 +112,14 @@ fn relinked(held: &Node, side: Side, link: Link) -> Arc<Node> {
     match side {
         Side::Left => node(
             held.position.clone(),
+            (held.ordinal, held.order_key.clone()),
             held.priority,
             link,
             held.right.clone(),
         ),
         Side::Right => node(
             held.position.clone(),
+            (held.ordinal, held.order_key.clone()),
             held.priority,
             held.left.clone(),
             link,
@@ -138,14 +157,19 @@ fn split(mut link: Option<&Arc<Node>>, at: &ObservedPosition) -> (Link, Link) {
 
 /// `link` with `position`, which it does not hold, copying only the path to
 /// it. The path is recorded on the way down and copied on the way up.
-fn insert(mut link: Option<&Arc<Node>>, position: ObservedPosition, priority: u64) -> Arc<Node> {
+fn insert(
+    mut link: Option<&Arc<Node>>,
+    position: ObservedPosition,
+    order: (u64, Option<Arc<OrderKey>>),
+    priority: u64,
+) -> Arc<Node> {
     let mut path = Vec::new();
     let mut inserted = loop {
         match link {
-            None => break node(position, priority, None, None),
+            None => break node(position, order, priority, None, None),
             Some(held) if priority > held.priority => {
                 let (left, right) = split(Some(held), &position);
-                break node(position, priority, left, right);
+                break node(position, order, priority, left, right);
             }
             Some(held) if key(&position) < key(&held.position) => {
                 path.push((held, Side::Left));
@@ -163,7 +187,52 @@ fn insert(mut link: Option<&Arc<Node>>, position: ObservedPosition, priority: u6
     inserted
 }
 
+/// Join two arms after removing the node that used to separate their keys.
+fn merge(mut left: Link, mut right: Link) -> Link {
+    let mut path = Vec::new();
+    while let (Some(l), Some(r)) = (&left, &right) {
+        if l.priority > r.priority {
+            path.push((Arc::clone(l), Side::Right));
+            left = l.right.clone();
+        } else {
+            path.push((Arc::clone(r), Side::Left));
+            right = r.left.clone();
+        }
+    }
+    let mut joined = left.or(right);
+    while let Some((held, side)) = path.pop() {
+        joined = Some(relinked(&held, side, joined));
+    }
+    joined
+}
+
 impl CoveredList {
+    /// Remove the member with the oldest absolute position, preserving shared earlier views.
+    pub(crate) fn pop_oldest(&mut self) -> Option<(u64, ObservedPosition)> {
+        let mut current = self.root.as_ref()?;
+        let oldest = current.oldest;
+        let mut path = Vec::new();
+        loop {
+            if let Some(left) = current.left.as_ref().filter(|child| child.oldest == oldest) {
+                path.push((current, Side::Left));
+                current = left;
+            } else if current.ordinal == oldest {
+                break;
+            } else {
+                path.push((current, Side::Right));
+                current = current.right.as_ref()?;
+            }
+        }
+        let position = current.position.clone();
+        let mut rest = merge(current.left.clone(), current.right.clone());
+        while let Some((held, side)) = path.pop() {
+            rest = Some(relinked(held, side, rest));
+        }
+        self.root = rest;
+        self.len -= 1;
+        Some((oldest, position))
+    }
+
     /// A set with no position.
     pub fn new() -> Self {
         Self::default()
@@ -220,11 +289,27 @@ impl CoveredList {
     /// Add `position`; returns whether its key was not held already. Every other
     /// view of the set is unchanged.
     pub fn insert(&mut self, position: ObservedPosition) -> bool {
+        let ordinal = position.stamp;
+        self.insert_at(position, ordinal, None)
+    }
+
+    /// Add a position at its absolute index in an incrementally carried trace.
+    pub(crate) fn insert_at(
+        &mut self,
+        position: ObservedPosition,
+        ordinal: u64,
+        order_key: Option<OrderKey>,
+    ) -> bool {
         if self.contains(&position) {
             return false;
         }
         let priority = priority_of(&position);
-        self.root = Some(insert(self.root.as_ref(), position, priority));
+        self.root = Some(insert(
+            self.root.as_ref(),
+            position,
+            (ordinal, order_key.map(Arc::new)),
+            priority,
+        ));
         self.len = self.len.saturating_add(1);
         true
     }
@@ -246,6 +331,16 @@ impl CoveredList {
         iter.descend(self.root.as_ref());
         iter
     }
+
+    pub(crate) fn with_order(
+        &self,
+    ) -> impl Iterator<Item = (&ObservedPosition, u64, Option<&OrderKey>)> {
+        let mut iter = self.iter();
+        std::iter::from_fn(move || {
+            iter.next_node()
+                .map(|node| (&node.position, node.ordinal, node.order_key.as_deref()))
+        })
+    }
 }
 
 /// The positions of a [`CoveredList`], in identity-then-stamp order.
@@ -260,15 +355,19 @@ impl<'a> Iter<'a> {
             link = held.left.as_ref();
         }
     }
+
+    fn next_node(&mut self) -> Option<&'a Node> {
+        let held = self.stack.pop()?;
+        self.descend(held.right.as_ref());
+        Some(held)
+    }
 }
 
 impl<'a> Iterator for Iter<'a> {
     type Item = &'a ObservedPosition;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let held = self.stack.pop()?;
-        self.descend(held.right.as_ref());
-        Some(&held.position)
+        self.next_node().map(|held| &held.position)
     }
 }
 
@@ -370,7 +469,13 @@ mod tests {
         let mut root = None;
         for index in (0..DEPTH).rev() {
             let priority = u64::try_from(DEPTH - index).expect("fits") + 1;
-            root = Some(node(at(&format!("p{index:06}"), 0), priority, None, root));
+            root = Some(node(
+                at(&format!("p{index:06}"), 0),
+                0,
+                priority,
+                None,
+                root,
+            ));
         }
         CoveredList { root, len: DEPTH }
     }
@@ -384,7 +489,7 @@ mod tests {
         on_small_stack(|| {
             let list = right_spine();
             let last = at("q", 0);
-            let deeper = insert(list.root.as_ref(), last.clone(), 0);
+            let deeper = insert(list.root.as_ref(), last.clone(), last.stamp, 0);
             let grown = CoveredList {
                 root: Some(deeper),
                 len: DEPTH + 1,
@@ -424,7 +529,7 @@ mod tests {
         on_small_stack(|| {
             let mut root = None;
             for index in 0..1_000_000_u64 {
-                root = Some(node(at("p", index), index, root, None));
+                root = Some(node(at("p", index), index, index, root, None));
             }
             let shared = root.as_ref().and_then(|top| top.left.clone());
             drop(root);
@@ -443,6 +548,7 @@ mod tests {
             let (below, above) = split_recursive(held.right.as_ref(), at);
             let kept = node(
                 held.position.clone(),
+                held.ordinal,
                 held.priority,
                 held.left.clone(),
                 below,
@@ -452,6 +558,7 @@ mod tests {
             let (below, above) = split_recursive(held.left.as_ref(), at);
             let kept = node(
                 held.position.clone(),
+                held.ordinal,
                 held.priority,
                 above,
                 held.right.clone(),
@@ -466,20 +573,23 @@ mod tests {
         position: ObservedPosition,
         priority: u64,
     ) -> Arc<Node> {
+        let ordinal = position.stamp;
         match link {
-            None => node(position, priority, None, None),
+            None => node(position, ordinal, priority, None, None),
             Some(held) if priority > held.priority => {
                 let (left, right) = split_recursive(Some(held), &position);
-                node(position, priority, left, right)
+                node(position, ordinal, priority, left, right)
             }
             Some(held) if key(&position) < key(&held.position) => node(
                 held.position.clone(),
+                held.ordinal,
                 held.priority,
                 Some(insert_recursive(held.left.as_ref(), position, priority)),
                 held.right.clone(),
             ),
             Some(held) => node(
                 held.position.clone(),
+                held.ordinal,
                 held.priority,
                 held.left.clone(),
                 Some(insert_recursive(held.right.as_ref(), position, priority)),
@@ -536,7 +646,12 @@ mod tests {
                 } else {
                     rng.below(50)
                 };
-                walked = Some(insert(walked.as_ref(), position.clone(), priority));
+                walked = Some(insert(
+                    walked.as_ref(),
+                    position.clone(),
+                    position.stamp,
+                    priority,
+                ));
                 expected = Some(insert_recursive(expected.as_ref(), position, priority));
                 assert_eq!(shape(walked.as_ref()), shape(expected.as_ref()));
             }

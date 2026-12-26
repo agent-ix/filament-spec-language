@@ -111,6 +111,9 @@ pub enum AnalyzeReadError {
     /// The package target's original selection refusal.
     #[error("native package target selection was refused: {0:?}")]
     PackageTarget(Box<fsl_replay::value_check::PackageSelection>),
+    /// The contextual checker refused the carried authored induction evidence.
+    #[error(transparent)]
+    InductionCertificate(Box<fsl_analyze::provider::InductionEvidenceRefusal>),
     /// The original native evaluation invariant failure.
     #[error("native value replay failed: {0:?}")]
     Evaluation(filament_semantic_value::catalog::InternalFault),
@@ -937,6 +940,84 @@ fn recording_read_detail_capacity(bytes: usize) -> Option<usize> {
 }
 
 impl<'a> AnalyzeReadContext<'a> {
+    // Prove has its own outer outcome reader. Check the certificate members
+    // with the original checked owners while they are still in scope.
+    #[implements("FR-621-AC-48")]
+    pub(super) fn verify_prove_induction(
+        &self,
+        settled: &fsl_analyze::analyze::document::SettledRun,
+    ) -> Result<(), AnalyzeReadError> {
+        let bounds = self.bounds();
+        let mut ctx = read_ctx(&bounds);
+        let mut output = self.induction_output();
+        for (item, record) in settled.items.iter().zip(&settled.records) {
+            if item["request"]["kind"] != "value-validity"
+                || !matches!(
+                    record.value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Certified,
+                        basis: fsl_replay::ProofBasis::Inductive { depth: 0 },
+                    }
+                )
+            {
+                continue;
+            }
+            let index = record.request_index();
+            let (expected, claim_name) = self
+                .selection
+                .requests()
+                .iter()
+                .zip(self.selection.claim_names())
+                .find(|(expected, _)| {
+                    expected["request_index"].as_u64() == u64::try_from(index.get()).ok()
+                })
+                .ok_or(AnalyzeReadError::Context("/items/certificate/request"))?;
+            let provider = self
+                .selection
+                .indexed_providers()
+                .find_map(|(found, provider)| (found == index).then_some(provider));
+            if !provider.is_some_and(|provider| {
+                provider.supports_induction()
+                    && provider.origin() == fsl_route::ProviderOrigin::Linked
+                    && provider.party() == fsl_route::ProviderParty::FirstParty
+            }) {
+                return Err(AnalyzeReadError::Context("/items/certificate/provider"));
+            }
+            let graph = self.inputs.wire_graph(&self.selection, &ctx)?;
+            let name = item["claim_name"].as_str();
+            if item["request_index"].as_u64() != expected["request_index"].as_u64()
+                || name != Some(claim_name.as_str())
+                || graph.structural_value_bounded(&item["request"], ctx.bounds(), ctx.builder())?
+                    != *expected
+            {
+                return Err(AnalyzeReadError::Context("/items/certificate/request"));
+            }
+            let target = self.value_target(name, expected, &ctx)?;
+            let certificate = item
+                .get("certificate")
+                .ok_or(AnalyzeReadError::Context("/items/certificate"))?;
+            induction::verify_certificate(
+                &self.inputs,
+                self.selection(),
+                &target,
+                index,
+                certificate,
+                &graph,
+                &mut output,
+                &mut ctx,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn induction_output(&self) -> fsl_foundation::budget::OutputAdmission {
+        fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: self.inputs.limits.subject.emit.projected_nodes,
+            },
+        )
+    }
+
     /// The read's route bounds: the run's value limits and its cancel handle.
     fn bounds(&self) -> filament_exact::Bounds {
         read_bounds(self.inputs.limits.value, self.cancel)
@@ -1484,6 +1565,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let mut counterexamples = Vec::new();
         let mut remaining = limits.replay_cases;
         let mut gaps = Vec::new();
+        let mut induction_output = self.induction_output();
         for (position, (item, expected)) in document
             .items()
             .iter()
@@ -1511,7 +1593,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
-            if read.certificate.is_some() || read.axes.is_some() || read.notes.is_some() {
+            if read.axes.is_some() || read.notes.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/evidence"));
             }
             let kind = expected["kind"]
@@ -1543,20 +1625,46 @@ impl<'a> AnalyzeReadContext<'a> {
             if record.value().category().as_str() != read.category {
                 return Err(AnalyzeReadError::Context("/items/category"));
             }
-            if matches!(
+            let certified = matches!(
                 record.value(),
                 TerminalValue::Proved {
                     certification: Certification::Certified,
                     ..
                 }
-            ) {
+            );
+            if let Some(certificate) = read.certificate.as_ref() {
+                if !provider.supports_induction()
+                    || origin != fsl_route::ProviderOrigin::Linked
+                    || party != fsl_route::ProviderParty::FirstParty
+                    || kind != "value-validity"
+                    || !matches!(
+                        record.value(),
+                        TerminalValue::Proved {
+                            certification: Certification::Certified,
+                            basis: fsl_replay::ProofBasis::Inductive { depth: 0 },
+                        }
+                    )
+                {
+                    return Err(AnalyzeReadError::Unsupported("/items/evidence"));
+                }
+                let target = self.value_target(read.claim_name.as_deref(), expected, &ctx)?;
+                induction::verify_certificate(
+                    &self.inputs,
+                    self.selection(),
+                    &target,
+                    record.request_index(),
+                    certificate,
+                    &graph,
+                    &mut induction_output,
+                    &mut ctx,
+                )?;
+            } else if certified {
                 return Err(AnalyzeReadError::Unsupported("/items/certified-proof"));
-            }
-            if provider.supports_induction()
+            } else if provider.supports_induction()
                 && kind == "value-validity"
                 && matches!(record.value(), TerminalValue::Proved { .. })
             {
-                let target = self.value_target(&read, expected, &ctx)?;
+                let target = self.value_target(read.claim_name.as_deref(), expected, &ctx)?;
                 if target.induction().is_some() && !target.check_induction_proof() {
                     return Err(AnalyzeReadError::Context("/items/record/result"));
                 }
@@ -1659,15 +1767,12 @@ impl<'a> AnalyzeReadContext<'a> {
     #[implements("FSpec-FR-833-AC-11")]
     fn value_target(
         &self,
-        item: &ReadItem,
+        claim_name: Option<&str>,
         expected: &Value,
         ctx: &EvalContext<'_>,
     ) -> Result<fsl_replay::value_check::ValueTarget<'_>, AnalyzeReadError> {
         let request = fsl_replay::planner::read_premise_item(expected)?;
-        let name = item
-            .claim_name
-            .as_deref()
-            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
+        let name = claim_name.ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
         Ok(match &self.inputs.package {
             Package::Source(package) => fsl_replay::value_check::ValueTarget::select(
                 package,
@@ -1732,7 +1837,7 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items/replay/target"));
         }
-        let target = self.value_target(item, expected, ctx)?;
+        let target = self.value_target(item.claim_name.as_deref(), expected, ctx)?;
         let found = item
             .counterexample
             .as_ref()

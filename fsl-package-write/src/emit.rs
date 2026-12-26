@@ -5392,7 +5392,7 @@ fn refinement_node(
     let mut step_rows = Vec::with_capacity(emission.step_sources.len());
     for (ordinal, source) in emission.step_sources.iter().enumerate() {
         let row = graph
-            .refinement_step_region(facts, *source)
+            .refinement_step_region(refinement, facts, *source)
             .filter(|row| row.start() < row.end())
             .ok_or(fsl_package_base::EmitRefusal::UnlocatedRefinementDeclaration)?;
         let row = wire_region(&row);
@@ -6082,7 +6082,6 @@ fn append_schedulability_claims(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
     task_sets: &CheckedTaskSets,
-    source: &RawSourceRef,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     admission: Admission<'_>,
@@ -6102,16 +6101,24 @@ fn append_schedulability_claims(
         let span = nominal
             .name_span()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let region = SourceRegion::new(source.clone(), span.start as u64, span.end as u64)
-            .map_err(encoding)?;
+        let declaring = match &nominal.origin {
+            TimeNominalOrigin::Source { owner, .. } => {
+                RawSourceRef::new(owner.authority.as_str(), owner.identity.as_str())
+                    .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
+            }
+            TimeNominalOrigin::Model(_) => {
+                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant)
+            }
+        };
+        let region = graph
+            .owned_region(&declaring, span)
+            .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         let owner = match &nominal.origin {
             TimeNominalOrigin::Source { owner, .. } => CheckedNodeOwner::Source {
                 authority: owner.authority.as_str().into(),
                 identity: owner.identity.as_str().into(),
             },
-            TimeNominalOrigin::Model(_) => {
-                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant)
-            }
+            TimeNominalOrigin::Model(_) => unreachable!("model origin returned above"),
         };
         let declaration = nominal.declaration().map(|segments| CheckedDeclaration {
             qualified_name: segments
@@ -6138,7 +6145,7 @@ fn append_schedulability_claims(
             role: occurrence.role.clone(),
             ordinal: occurrence.ordinal,
             regions: vec![CheckedSourceRegion {
-                source: source_artifact(source),
+                source: source_artifact(region.source()),
                 start: region.start(),
                 end: region.end(),
             }],
@@ -6199,10 +6206,17 @@ fn append_schedulability_claims(
         .and_then(|claims| claims.first())
         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
         .and_then(|(index, _)| claim_span(*index))?;
-    let generated_region =
-        SourceRegion::new(source.clone(), span.start as u64, span.end as u64).map_err(encoding)?;
+    let generated_owner = by_node
+        .values()
+        .next()
+        .and_then(|claims| claims.first())
+        .and_then(|(_, claim)| graph.source_owner(claim.name()))
+        .unwrap_or(graph.source());
+    let generated_region = graph
+        .owned_region(generated_owner, span)
+        .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
     let generated = CheckedSourceRegion {
-        source: source_artifact(source),
+        source: source_artifact(generated_region.source()),
         start: generated_region.start(),
         end: generated_region.end(),
     };
@@ -6232,19 +6246,17 @@ fn append_schedulability_claims(
                 .find(|(_, claim)| claim.occurrence() == *ordinal)
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             let claim_span = claim_span(claim_index)?;
-            let region = SourceRegion::new(
-                source.clone(),
-                claim_span.start as u64,
-                claim_span.end as u64,
-            )
-            .map_err(encoding)?;
+            let owner = graph.source_owner(claim.name()).unwrap_or(graph.source());
+            let region = graph
+                .owned_region(owner, claim_span)
+                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             source_map.push(CheckedSourceMapEntry {
                 temporal_intervals: None,
                 node_id: id.clone(),
                 role: CheckedOccurrenceRole::Claim,
                 ordinal: *ordinal,
                 regions: vec![CheckedSourceRegion {
-                    source: source_artifact(source),
+                    source: source_artifact(region.source()),
                     start: region.start(),
                     end: region.end(),
                 }],
@@ -9045,7 +9057,6 @@ fn emit_package_nodes_with(
         ids,
         graph,
         graph.checked().task_sets(),
-        graph.source(),
         &mut nodes,
         &mut source_map,
         Admission { bounds, storage },
@@ -10262,7 +10273,7 @@ fn append_refinement_nodes<'g>(
             return Err(fsl_package_base::EmitRefusal::RefinementNotEmitted);
         }
         let region = graph
-            .refinement_declaration_region(facts)
+            .refinement_declaration_region(refinement, facts)
             .filter(|region| region.start() < region.end())
             .ok_or(fsl_package_base::EmitRefusal::UnlocatedRefinementDeclaration)?;
         let (mut node, entries, rows) =
@@ -12239,18 +12250,24 @@ fn claim_name_rows(
                 .and_then(|entries| entries.first().copied())
                 .and_then(|entry| entry.regions.first())
                 .map(|region| {
-                    graph.mapped_body_region(span).map_or_else(
-                        || CheckedSourceRegion {
-                            source: region.source.clone(),
-                            start,
-                            end,
-                        },
-                        |mapped| CheckedSourceRegion {
-                            source: source_artifact(mapped.source()),
-                            start: mapped.start(),
-                            end: mapped.end(),
-                        },
-                    )
+                    (region.source == source_artifact(graph.source())
+                        || graph
+                            .mapped_original_source()
+                            .is_some_and(|original| region.source == source_artifact(original)))
+                        .then(|| graph.mapped_body_region(span))
+                        .flatten()
+                        .map_or_else(
+                            || CheckedSourceRegion {
+                                source: region.source.clone(),
+                                start,
+                                end,
+                            },
+                            |mapped| CheckedSourceRegion {
+                                source: source_artifact(mapped.source()),
+                                start: mapped.start(),
+                                end: mapped.end(),
+                            },
+                        )
                 })
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
         };
@@ -12377,15 +12394,6 @@ fn declaration_region(
     occurrence: &CheckedOccurrence,
     span: fsl_foundation::Span,
 ) -> Result<CheckedSourceRegion, EmitRefusal> {
-    // An embedded body's span resolves under the original document, shifted by
-    // the embedding (FR-096-AC-1).
-    if let Some(mapped) = graph.mapped_body_region(span) {
-        return Ok(CheckedSourceRegion {
-            source: source_artifact(mapped.source()),
-            start: mapped.start(),
-            end: mapped.end(),
-        });
-    }
     let source = source_map
         .iter()
         .find(|entry| {
@@ -12394,10 +12402,25 @@ fn declaration_region(
                 && entry.ordinal == occurrence.ordinal
         })
         .and_then(|entry| entry.regions.first())
-        .map(|region| region.source.clone())
+        .cloned()
         .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+    // An embedded body's span resolves under the original document only when
+    // the occurrence is owned by the primary body.
+    if source.source == source_artifact(graph.source())
+        || graph
+            .mapped_original_source()
+            .is_some_and(|original| source.source == source_artifact(original))
+    {
+        if let Some(mapped) = graph.mapped_body_region(span) {
+            return Ok(CheckedSourceRegion {
+                source: source_artifact(mapped.source()),
+                start: mapped.start(),
+                end: mapped.end(),
+            });
+        }
+    }
     Ok(CheckedSourceRegion {
-        source,
+        source: source.source,
         start: u64::try_from(span.start).map_err(encoding)?,
         end: u64::try_from(span.end).map_err(encoding)?,
     })

@@ -3,6 +3,173 @@
 
 use super::*;
 
+/// FSpec FR-322-AC-300/AC-667 and FR-1064-AC-10: regions emitted for
+/// declarations in a plain secondary unit keep that unit's byte offsets even
+/// when the primary unit is embedded in a document.
+#[trace("FSpec-FR-322-AC-300", "FSpec-FR-322-AC-667", "FR-1064-AC-10")]
+#[test]
+fn package_regions_follow_secondary_unit_owners_beside_an_embedded_primary() {
+    let header = "language \"ix:native\" edition \"1-draft\";\n\
+                  profile v = \"filament.value.complete/v1\";\n\
+                  profile inf = \"filament.temporal.infinite-trace/v1\";\n";
+    let primary = format!(
+        "{header}\
+         profile m = \"filament.model.complete/v1\";\n\
+         model A = \"example/owner-abstract\";\n\
+         pre PrimaryClaim using m on A::Lifecycle::tick {{ true }}\n\
+         predicate Holds(x: Integer): Boolean {{ true }}\n\
+         predicate IsBase(x: Integer): Boolean {{ x = 0 }}\n\
+         predicate Extends(a: Integer, b: Integer): Boolean {{ b = a + 1 }}\n\
+         function Measure(x: Integer): Integer pure {{ x }}\n"
+    );
+    let owner = format!(
+        "{header}\
+         profile t = \"filament.temporal.complete/v1\";\n\
+         model A = \"example/owner-abstract\";\n\
+         model C = \"example/owner-concrete\";\n\
+         dimension Time; unit ms : Time = rational(1, 1);\n\
+         object O {{ n: Int[0,9]; }}\n\
+         time O dense unit ms;\n\
+         taskset Tasks {{ task command periodic 10 ms deadline 2 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         schedulable OwnerClaim on Tasks under fixed_priority;\n\
+         induction I of Holds {{ base IsBase; step Extends; order Measure; }}\n\
+         refinement R using inf abstract A concrete C {{}}\n"
+    );
+    let abstract_document = super::state_machine_document("example/owner-abstract");
+    let concrete_document = super::state_machine_document("example/owner-concrete");
+    let units = [("a-primary", primary.as_str()), ("b-owner", owner.as_str())];
+    let mut declarations = super::super::clock_places::assemble_units_with_models(
+        &units,
+        &[abstract_document.as_slice(), concrete_document.as_slice()],
+    )
+    .expect("the source units and selected models assemble");
+
+    use fsl_foundation::source_map::{Layout, Segment, SourceMap};
+    let opening = "# primary wrapper\n```ix:native\n";
+    let prefix = opening.len();
+    let original = fsl_foundation::source::Source::read(
+        fsl_foundation::SourceIdentity::new("agent-ix", "a-wrapper"),
+        "primary.md",
+        format!("{opening}{primary}```\n").as_bytes(),
+        primary.len() + 128,
+    )
+    .expect("the wrapper source reads");
+    let body = fsl_foundation::source::Source::read(
+        fsl_foundation::SourceIdentity::new("agent-ix", "a-primary"),
+        "program.native",
+        primary.as_bytes(),
+        primary.len() + 1,
+    )
+    .expect("the primary body source reads");
+    let body_region = fsl_foundation::Span {
+        start: prefix,
+        end: prefix + primary.len(),
+    };
+    declarations.embedding = Some(std::sync::Arc::new(
+        SourceMap::verify(
+            original,
+            body,
+            body_region,
+            vec![Segment {
+                body: fsl_foundation::Span {
+                    start: 0,
+                    end: primary.len(),
+                },
+                original: body_region,
+            }],
+            Layout::default(),
+            1,
+        )
+        .expect("the primary embedding verifies"),
+    ));
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the multi-unit package checks: {refusals:?}"));
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    let document = wire(&emission);
+    let secondary_source = json!({"authority":"agent-ix", "identity":"b-owner"});
+    let wrapper_source = json!({"authority":"agent-ix", "identity":"a-wrapper"});
+
+    let [claim] = document["schedulability_claims"].as_array().unwrap().as_slice() else {
+        panic!("one schedulability claim is emitted");
+    };
+    let claim_map = document["source_map"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["node_id"] == claim["declaration"] && entry["role"] == "claim")
+        .expect("the schedulability claim has a source-map entry");
+    assert_eq!(claim_map["regions"][0]["source"], secondary_source);
+
+    for form in ["induction", "refinement"] {
+        let node = document["semantic_graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["semantic_form"] == form)
+            .unwrap_or_else(|| panic!("the {form} declaration is emitted"));
+        let entry = document["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["node_id"] == node["node_id"])
+            .unwrap_or_else(|| panic!("the {form} declaration has a source-map entry"));
+        assert_eq!(entry["regions"][0]["source"], secondary_source, "{form}");
+        let start = entry["regions"][0]["start"].as_u64().unwrap() as usize;
+        let end = entry["regions"][0]["end"].as_u64().unwrap() as usize;
+        assert_eq!(&owner[start..end], match form {
+            "induction" => "induction I of Holds { base IsBase; step Extends; order Measure; }",
+            "refinement" => "refinement R using inf abstract A concrete C {}",
+            _ => unreachable!(),
+        });
+    }
+
+    let claim_name = document["claim_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "OwnerClaim")
+        .expect("the schedulability declaration name is emitted");
+    assert_eq!(claim_name["declaration_region"]["source"], secondary_source);
+    let claim_start = claim_name["declaration_region"]["start"].as_u64().unwrap() as usize;
+    let claim_end = claim_name["declaration_region"]["end"].as_u64().unwrap() as usize;
+    assert_eq!(&owner[claim_start..claim_end], "schedulable OwnerClaim on Tasks under fixed_priority;");
+
+    let primary_name = document["claim_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "PrimaryClaim")
+        .expect("the embedded-primary declaration name is emitted");
+    assert_eq!(primary_name["declaration_region"]["source"], wrapper_source);
+    let primary_start = primary_name["declaration_region"]["start"].as_u64().unwrap() as usize;
+    let primary_end = primary_name["declaration_region"]["end"].as_u64().unwrap() as usize;
+    let primary_declaration = "pre PrimaryClaim using m on A::Lifecycle::tick { true }";
+    assert_eq!(primary_end - primary_start, primary_declaration.len());
+    assert_eq!(
+        &format!("{opening}{primary}```\n")[primary_start..primary_end],
+        primary_declaration
+    );
+
+    let refinement_name = document["claim_names"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "R")
+        .expect("the secondary refinement declaration name is emitted");
+    assert_eq!(refinement_name["declaration_region"]["source"], secondary_source);
+    let refinement_start = refinement_name["declaration_region"]["start"].as_u64().unwrap() as usize;
+    let refinement_end = refinement_name["declaration_region"]["end"].as_u64().unwrap() as usize;
+    assert_eq!(
+        &owner[refinement_start..refinement_end],
+        "refinement R using inf abstract A concrete C {}"
+    );
+}
+
 /// FR-901-AC-1 (TC-2540): every row form FSpec FR-322 "Refinement row
 /// expressions" defines is written, so a refinement with a `history` row,
 /// a whole-population row or a `seq` row checks and emits; none refuses

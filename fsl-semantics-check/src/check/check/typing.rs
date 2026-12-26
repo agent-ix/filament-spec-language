@@ -380,6 +380,10 @@ enum Frame<'e, 'r> {
     MinMax(Box<MinMaxFrame<'e, 'r>>),
     Record(Box<RecordFrame<'e, 'r>>),
     Collection(Box<CollectionFrame<'e>>),
+    /// An index interpretation admitted while resolving a same-spelled
+    /// collection literal; retains the literal refusal if its static
+    /// selector obligation cannot be proved.
+    CollectionIndexFallback(SemanticCheckRefusal, u64),
     Map(Box<MapFrame<'e>>),
     Query(Box<QueryFrame<'e>>),
     Accumulate(Box<AccumulateFrame<'e>>),
@@ -1696,7 +1700,7 @@ impl<'a> Typer<'a> {
     {
         let mut frames: Vec<Frame<'e, 'r>> = Vec::new();
         let mut step = Step::Descend(goal);
-        loop {
+        'driver: loop {
             step = match step {
                 Step::Descend(goal) => {
                     let expression = match &goal {
@@ -1712,7 +1716,50 @@ impl<'a> Typer<'a> {
                                 IllTypedCause::TypeMismatch,
                             ));
                         }
-                        Err(refusal) => return Err(refusal),
+                        Err(refusal) => {
+                            if let Some(position) = frames.iter().rposition(|frame| {
+                                matches!(frame, Frame::CollectionIndexFallback(..))
+                            }) {
+                                let Frame::CollectionIndexFallback(literal_refusal, _) =
+                                    frames.remove(position)
+                                else {
+                                    unreachable!();
+                                };
+                                return Err(literal_refusal);
+                            }
+                            if let Some(position) = frames.iter().rposition(|frame| {
+                                matches!(frame, Frame::Collection(..))
+                            }) {
+                                let Frame::Collection(frame) = frames.remove(position) else {
+                                    unreachable!();
+                                };
+                                if frame.typed.is_empty() && frame.elements.len() == 1 {
+                                    let frame = *frame;
+                                    frames.truncate(position);
+                                    let expected = ValueType::collection(
+                                        frame
+                                            .collection_type
+                                            .checked_copy(self.bounds(), self.storage())
+                                            .map_err(|stop| {
+                                                self.stopped(&frame.location, &stop)
+                                            })?,
+                                        self.bounds(),
+                                        self.storage(),
+                                    )
+                                    .map_err(|stop| self.stopped(&frame.location, &stop))?;
+                                    step = self.collection_index_fallback(
+                                        frame.elements[0],
+                                        frame.collection_type.kind(),
+                                        Some(&expected),
+                                        &frame.location,
+                                        refusal,
+                                        &mut frames,
+                                    )?;
+                                    continue 'driver;
+                                }
+                            }
+                            return Err(refusal);
+                        }
                     }
                 }
                 Step::Typed(typed) => {
@@ -1725,7 +1772,43 @@ impl<'a> Typer<'a> {
                     self.admit_unit_bounds(&typed)?;
                     match frames.pop() {
                         None => return Ok(typed),
-                        Some(frame) => self.accept(frame, typed, &mut frames)?,
+                        Some(frame) => match self.accept(frame, typed, &mut frames) {
+                            Ok(step) => step,
+                            Err(refusal) => {
+                                let Some(position) = frames.iter().rposition(|frame| {
+                                    matches!(frame, Frame::Collection(..))
+                                }) else {
+                                    return Err(refusal);
+                                };
+                                let Frame::Collection(frame) = frames.remove(position) else {
+                                    unreachable!();
+                                };
+                                if !frame.typed.is_empty() || frame.elements.len() != 1 {
+                                    return Err(refusal);
+                                }
+                                let frame = *frame;
+                                frames.truncate(position);
+                                let expected = ValueType::collection(
+                                    frame
+                                        .collection_type
+                                        .checked_copy(self.bounds(), self.storage())
+                                        .map_err(|stop| {
+                                            self.stopped(&frame.location, &stop)
+                                        })?,
+                                    self.bounds(),
+                                    self.storage(),
+                                )
+                                .map_err(|stop| self.stopped(&frame.location, &stop))?;
+                                self.collection_index_fallback(
+                                    frame.elements[0],
+                                    frame.collection_type.kind(),
+                                    Some(&expected),
+                                    &frame.location,
+                                    refusal,
+                                    &mut frames,
+                                )?
+                            }
+                        },
                     }
                 }
             };
@@ -2814,7 +2897,23 @@ impl<'a> Typer<'a> {
                 );
             }
             ExprNode::Collection { kind, elements } => {
-                let collection_type = self.collection_type(*kind, hint.as_deref(), &location)?;
+                let collection_type = match self.collection_type(*kind, hint.as_deref(), &location)
+                {
+                    Ok(collection_type) => collection_type,
+                    Err(refusal) => {
+                        let [index] = elements.as_slice() else {
+                            return Err(refusal);
+                        };
+                        return self.collection_index_fallback(
+                            expression.at(*index),
+                            *kind,
+                            hint.as_deref(),
+                            &location,
+                            refusal,
+                            frames,
+                        );
+                    }
+                };
                 return self.collection(
                     Box::new(CollectionFrame {
                         collection_type,
@@ -4156,6 +4255,12 @@ impl<'a> Typer<'a> {
                 )))
             }
             None => {
+                if self.collection_index_collision(&frame)? {
+                    return Err(SemanticCheckRefusal::ill_typed(
+                        &frame.location,
+                        IllTypedCause::AmbiguousLiteral,
+                    ));
+                }
                 let CollectionFrame {
                     collection_type,
                     location,
@@ -4176,6 +4281,122 @@ impl<'a> Typer<'a> {
                 )))
             }
         }
+    }
+
+    /// Whether a same-spelled visible collection binding makes this literal
+    /// ambiguous with an in-range postfix index (FSpec FR-144-AC-36..40).
+    #[implements(
+        "FSpec-FR-144-AC-36",
+        "FSpec-FR-144-AC-37",
+        "FSpec-FR-144-AC-38",
+        "FSpec-FR-144-AC-40"
+    )]
+    fn collection_index_collision(
+        &self,
+        frame: &CollectionFrame<'_>,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        if frame.elements.len() != 1 {
+            return Ok(false);
+        }
+        let name = match frame.collection_type.kind() {
+            CollectionKind::Set => "set",
+            CollectionKind::Bag => "bag",
+            CollectionKind::OrderedSet => "orderedSet",
+            CollectionKind::Sequence => return Ok(false),
+        };
+        let Some(local) = self.local(name) else {
+            return Ok(false);
+        };
+        let ValueType::Collection(source) = &local.value_type else {
+            return Ok(false);
+        };
+        if !matches!(source.kind(), CollectionKind::Sequence | CollectionKind::OrderedSet) {
+            return Ok(false);
+        }
+        let ValueType::Collection(indexed_result) = source.element() else {
+            return Ok(false);
+        };
+        if indexed_result.kind() != frame.collection_type.kind()
+            || indexed_result.bound() != frame.collection_type.bound()
+            || indexed_result.element() != frame.collection_type.element()
+        {
+            return Ok(false);
+        }
+        let Some(bound) = source.bound() else {
+            return Ok(false);
+        };
+        let Some(index) = frame
+            .typed
+            .first()
+            .and_then(|index| self.body.get(*index))
+        else {
+            return Ok(false);
+        };
+        if !is_integer(&index.value_type) {
+            return Ok(false);
+        }
+        let Some((minimum, maximum)) = self.static_range(index, &index.location)? else {
+            return Ok(false);
+        };
+        Ok(minimum >= Integer::zero() && Integer::from(bound.minimum()) > maximum)
+    }
+
+    /// Build the index interpretation when collection-literal typing fails
+    /// and the same-spelled visible binding proves the selector in range.
+    #[implements("FSpec-FR-144-AC-40")]
+    fn collection_index_fallback<'e, 'r>(
+        &mut self,
+        index: ExprRef<'e>,
+        kind: CollectionKind,
+        expected: Option<&ValueType>,
+        location: &Location,
+        literal_refusal: SemanticCheckRefusal,
+        frames: &mut Vec<Frame<'e, 'r>>,
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
+        let name = match kind {
+            CollectionKind::Set => "set",
+            CollectionKind::Bag => "bag",
+            CollectionKind::OrderedSet => "orderedSet",
+            CollectionKind::Sequence => return Err(literal_refusal),
+        };
+        let (source, minimum) = {
+            let Some(local) = self.local(name) else {
+                return Err(literal_refusal);
+            };
+            let ValueType::Collection(collection) = &local.value_type else {
+                return Err(literal_refusal);
+            };
+            if !matches!(
+                collection.kind(),
+                CollectionKind::Sequence | CollectionKind::OrderedSet
+            ) || expected.is_some_and(|expected| collection.element() != expected)
+            {
+                return Err(literal_refusal);
+            }
+            let Some(bound) = collection.bound() else {
+                return Err(literal_refusal);
+            };
+            (
+                node(
+                    NodeKind::Local(local.slot),
+                    self.copy_type(&local.value_type, &location.child(0))?,
+                    &location.child(0),
+                ),
+                bound.minimum(),
+            )
+        };
+        frames.push(Frame::CollectionIndexFallback(literal_refusal, minimum));
+        self.accept_index(
+            IndexFrame {
+                index,
+                location: location.clone(),
+            },
+            source,
+            frames,
+        )
     }
 
     /// Check the next key or value, then build the checked map once every
@@ -4648,6 +4869,21 @@ impl<'a> Typer<'a> {
                     }
                 }
                 self.record_step(frame, frames)
+            }
+            Frame::CollectionIndexFallback(literal_refusal, minimum) => {
+                let NodeKind::Index { index, .. } = &typed.kind else {
+                    return Err(literal_refusal);
+                };
+                let Some(selector) = self.body.get(*index) else {
+                    return Err(literal_refusal);
+                };
+                let Some((lower, upper)) = self.static_range(selector, &selector.location)? else {
+                    return Err(literal_refusal);
+                };
+                if lower < Integer::zero() || Integer::from(minimum) <= upper {
+                    return Err(literal_refusal);
+                }
+                Ok(Step::Typed(typed))
             }
             Frame::Collection(mut frame) => {
                 frame.typed.push(self.push(typed));

@@ -12,11 +12,10 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
-    resolve_items_with_protocol_ordinals, settle_run_with_checkpoint,
-    with_admitted_analyze_and_checkpoint, with_admitted_package_and_checkpoint, AdmittedAnalyze,
-    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
-    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledLedger, SettledRun,
-    SubjectSelection,
+    resolve_items_with_protocol_ordinals, with_admitted_package_and_checkpoint,
+    with_admitted_source_and_checkpoint, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
+    AnalyzeSelection, ItemResolutionSubject, ItemSelection, Negotiate, PackageRun, PackageRunError,
+    ResolvedItem, SettledLedger, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::protocol_analysis::SuppliedTrace;
@@ -2035,7 +2034,17 @@ impl<'a> AnalyzeExecution<'a> {
 
     #[implements("FSpec-FR-833-AC-2", "FSpec-FR-331-AC-81")]
     fn settle_prove(self) -> Result<(SettledRun, crate::Sources)> {
-        let (_, settled) = self.admitted.execute()?;
+        let (selection, settled) = self.admitted.execute()?;
+        let reader = AnalyzeReadContext::new(
+            std::rc::Rc::new(selection),
+            self.sources.clone(),
+            self.cancel,
+            self.inputs,
+            std::rc::Rc::new(persisted::AnalyzeSession::new()),
+        );
+        reader
+            .verify_prove_induction(&settled)
+            .map_err(RunCause::AnalyzeOutcomeRead)?;
         Ok((settled, self.sources))
     }
 
@@ -3328,36 +3337,20 @@ fn with_settled_items<'u, R>(
         invocation: routed.invocation.clone(),
         source_observation: routed.source_observation.clone(),
     };
-    if operation != fsl_replay::Operation::Analyze {
-        let mut settled = settle_run_with_checkpoint(
-            run,
-            &mut *settle.negotiator(),
-            &mut owner,
-            fsl_replay::Operation::Prove,
-            &|index| settle.checkpoint(index),
-        )
-        .and_then(execution::normalize)
-        .map_err(document_cause)?;
-        settled
-            .bind_effect_decisions(
-                routed.items.as_deref().unwrap_or_default(),
-                &routed.documents,
-                &route_ctx,
-            )
-            .map_err(document_cause)?;
-        settled.bind_run(&routed.request).map_err(document_cause)?;
-        return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
-    }
-    with_admitted_analyze_and_checkpoint(
+    with_admitted_source_and_checkpoint(
         run,
         &registry,
         &mut *settle.negotiator(),
         &mut owner,
+        operation,
         &|index| settle.checkpoint(index),
         settle.ledger,
         |admitted| {
             visit(admitted.map_settlement(|result| {
                 let mut settled = result.map_err(document_cause)?;
+                if operation == fsl_replay::Operation::Prove {
+                    settled = execution::normalize(settled).map_err(document_cause)?;
+                }
                 settled
                     .bind_effect_decisions(
                         routed.items.as_deref().unwrap_or_default(),

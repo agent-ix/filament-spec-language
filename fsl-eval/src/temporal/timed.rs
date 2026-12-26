@@ -72,6 +72,8 @@ pub(in crate::temporal) struct Rest {
 #[derive(Debug, Eq, PartialEq)]
 pub struct TimedTrace {
     pub(super) stamps: Vec<Rational>,
+    /// The absolute index of the first retained stamp.
+    pub(super) base: usize,
     /// The latest time through which a finite recording is complete.
     pub(super) through: Option<Rational>,
     /// The loop a timed lasso repeats forever; none for a finite prefix.
@@ -109,6 +111,7 @@ impl TimedTrace {
         }
         Ok(Self {
             stamps,
+            base: 0,
             through: None,
             looping: None,
             locked: None,
@@ -177,11 +180,16 @@ impl TimedTrace {
         self.looping.is_none() && self.locked.is_none()
     }
 
+    pub(in crate::temporal) fn position_count(&self) -> usize {
+        self.base.saturating_add(self.stamps.len())
+    }
+
     /// Cut the trace to its first `length` positions, without its
     /// completeness boundary, and hand out the rest to be added back one
     /// position at a time.
     pub(in crate::temporal) fn cut_at(&mut self, length: usize) -> Rest {
-        let later = self.stamps.split_off(length.min(self.stamps.len()));
+        let retained = length.saturating_sub(self.base).min(self.stamps.len());
+        let later = self.stamps.split_off(retained);
         Rest {
             stamps: later.into_iter(),
             through: self.through.take(),
@@ -191,7 +199,7 @@ impl TimedTrace {
     /// Add positions of `rest` up to `length`; the whole trace takes its
     /// completeness boundary back.
     pub(in crate::temporal) fn grow(&mut self, rest: &mut Rest, length: usize) {
-        while self.stamps.len() < length {
+        while self.position_count() < length {
             let Some(stamp) = rest.stamps.next() else {
                 break;
             };
@@ -235,6 +243,7 @@ impl TimedTrace {
         let stamps = carry.check_out(stamps, ctx)?;
         Ok(Self {
             stamps,
+            base: carry.position_base(),
             through: None,
             looping: None,
             locked: None,
@@ -349,6 +358,7 @@ impl TimedTrace {
         let one = |value: &Rational| numbers.copy(value).map_err(stopped);
         Ok(Self {
             stamps,
+            base: self.base,
             through: self.through.as_ref().map(one).transpose()?,
             looping: match &self.looping {
                 Some(looping) => Some(TimedLoop {
@@ -914,7 +924,7 @@ pub fn evaluate_timed_at_carried<L: TemporalLetters>(
     if !clause.captures().is_empty() {
         return evaluate_timed_at(clause, trace, position, letters, ctx);
     }
-    let read = trace.stamps.len();
+    let read = trace.position_count();
     carry.evaluate(clause.formula(), trace, (position, read), letters, ctx)
 }
 
@@ -964,6 +974,7 @@ pub(in crate::temporal) enum AlwaysWindow {
 pub(in crate::temporal) fn always_window(
     formula: &CheckedFormula,
     trace: &TimedTrace,
+    origin: Option<&Rational>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<AlwaysWindow, TemporalOutcome>, TemporalRefusal> {
     let evaluator = Evaluator {
@@ -989,7 +1000,11 @@ pub(in crate::temporal) fn always_window(
             .len()
             .checked_sub(1)
             .ok_or_else(|| broken("trace-not-empty"))?;
-        let offset = evaluator.difference(last, evaluator.stamp(0)?, true)?;
+        let first = match origin {
+            Some(origin) => origin,
+            None => evaluator.stamp(0)?,
+        };
+        let offset = evaluator.difference(last, first, true)?;
         Ok(if !evaluator.reaches(window, &offset)? {
             AlwaysWindow::Past
         } else if evaluator.within_lower(window, &offset)? {

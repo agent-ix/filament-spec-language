@@ -78,11 +78,13 @@ mod term;
 mod walks;
 
 #[cfg(test)]
+mod authored_tests;
+#[cfg(test)]
 mod deep_tests;
 
 use self::walks::{
-    aci_normal, alpha_equal, evaluate_integer, free_symbols, linear, polynomial, render, search,
-    sort_of, substitute,
+    aci_normal, alpha_equal, evaluate_boolean, evaluate_integer, free_symbols, linear, polynomial,
+    render, search, sort_of, substitute,
 };
 
 /// An S-expression as the SMT-LIB and Alethe readers see it.
@@ -745,6 +747,7 @@ enum Rule {
     IteNeg1,
     IteNeg2,
     False,
+    Symm,
     NotSymm,
     LaGeneric,
     LaDisequality,
@@ -757,6 +760,8 @@ enum Rule {
     RareRewrite,
     Evaluate,
     AciSimp,
+    AndSimplify,
+    ImpliesSimplify,
     Bind,
     Subproof,
 }
@@ -809,6 +814,7 @@ const CHECKED: &[(&str, Rule)] = &[
     ("ite_neg1", Rule::IteNeg1),
     ("ite_neg2", Rule::IteNeg2),
     ("false", Rule::False),
+    ("symm", Rule::Symm),
     ("not_symm", Rule::NotSymm),
     ("la_generic", Rule::LaGeneric),
     ("la_disequality", Rule::LaDisequality),
@@ -823,6 +829,8 @@ const CHECKED: &[(&str, Rule)] = &[
     ("rare_rewrite", Rule::RareRewrite),
     ("evaluate", Rule::Evaluate),
     ("aci_simp", Rule::AciSimp),
+    ("and_simplify", Rule::AndSimplify),
+    ("implies_simplify", Rule::ImpliesSimplify),
 ];
 
 /// The checked rule `name` names, or `None` for an unchecked rule
@@ -1634,6 +1642,7 @@ enum RareRewrite {
     ArithElimLt,
     ArithElimLeq,
     ArithLeqNorm,
+    ArithEqElimInt,
     EqRefl,
 }
 
@@ -1646,6 +1655,7 @@ impl RareRewrite {
             "arith-elim-lt" => Some(Self::ArithElimLt),
             "arith-elim-leq" => Some(Self::ArithElimLeq),
             "arith-leq-norm" => Some(Self::ArithLeqNorm),
+            "arith-eq-elim-int" => Some(Self::ArithEqElimInt),
             "eq-refl" => Some(Self::EqRefl),
             _ => None,
         }
@@ -1871,14 +1881,21 @@ impl Step {
             return polynomial_rule(self, rule, query, ctx);
         }
         match rule {
-            Rule::RareRewrite | Rule::Evaluate | Rule::AciSimp => {
+            Rule::RareRewrite
+            | Rule::Evaluate
+            | Rule::AciSimp
+            | Rule::AndSimplify
+            | Rule::ImpliesSimplify => {
                 if self.closes.is_some() {
                     return Ok(Check::Fails);
                 }
                 return match rule {
-                    Rule::RareRewrite => self.rare_rewrite(query, ctx),
+                    Rule::RareRewrite => self.rare_rewrite(context, query, ctx),
                     Rule::Evaluate => self.evaluate(ctx),
                     Rule::AciSimp => self.aci_simp(query, ctx),
+                    Rule::AndSimplify | Rule::ImpliesSimplify if context.is_empty() => {
+                        self.simplify_false_operand(rule, ctx)
+                    }
                     _ => Ok(Check::Undecided),
                 };
             }
@@ -1955,7 +1972,13 @@ impl Step {
         })
     }
 
-    fn rare_rewrite(&self, query: &Query, ctx: &EvalContext<'_>) -> Result<Check, Interrupt> {
+    #[implements("FR-314-AC-21")]
+    fn rare_rewrite(
+        &self,
+        context: &[Entry],
+        query: &Query,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Check, Interrupt> {
         if !self.premises.is_empty() {
             return Ok(Check::Fails);
         }
@@ -1968,8 +1991,16 @@ impl Step {
         let Some(name) = RareRewrite::from_quoted(name) else {
             return Ok(Check::Undecided);
         };
+        // The successor law depends on discreteness. A global Int name can
+        // denote a Real under an anchor, so this rule does not use global
+        // sort information in a nonempty context.
+        if name == RareRewrite::ArithLeqNorm && !context.is_empty() {
+            return Ok(Check::Undecided);
+        }
         if name == RareRewrite::ArithLeqNorm
-            && matches!(arguments, [_, bound] if !matches!(bound.as_ref(), Term::Number { real: false, .. }))
+            && matches!(arguments, [_, bound]
+                if !matches!(bound.as_ref(), Term::Number { real: false, .. })
+                    && !matches!(bound.as_ref(), Term::Symbol(symbol) if query.integers.contains(symbol)))
         {
             return Ok(Check::Undecided);
         }
@@ -1977,7 +2008,8 @@ impl Step {
         let arithmetic_arguments = match (name, arguments) {
             (RareRewrite::ArithElimLt, [value, bound])
             | (RareRewrite::ArithElimLeq, [bound, value])
-            | (RareRewrite::ArithLeqNorm, [value, bound]) => Some([value, bound]),
+            | (RareRewrite::ArithLeqNorm, [value, bound])
+            | (RareRewrite::ArithEqElimInt, [value, bound]) => Some([value, bound]),
             _ => None,
         };
         if arithmetic_arguments.is_some_and(|arguments| {
@@ -2024,6 +2056,15 @@ impl Step {
                 let less_equal = Term::app("<=", vec![value.clone(), bound.clone()]);
                 self.equality_is(&less_equal, &negated)
             }
+            (RareRewrite::ArithEqElimInt, [left, right]) => {
+                let args = || vec![left.clone(), right.clone()];
+                let equality = Term::app("=", args());
+                let conjunction = Term::app(
+                    "and",
+                    vec![Term::app(">=", args()), Term::app("<=", args())],
+                );
+                self.equality_is(&equality, &conjunction)
+            }
             (RareRewrite::EqRefl, [term]) => {
                 let reflexive = Term::app("=", vec![term.clone(), term.clone()]);
                 let truth = Rc::new(Term::Symbol("true".into()));
@@ -2034,6 +2075,7 @@ impl Step {
         Ok(holds.into())
     }
 
+    #[implements("FR-314-AC-21")]
     fn evaluate(&self, ctx: &EvalContext<'_>) -> Result<Check, Interrupt> {
         if !self.premises.is_empty() || !self.args.is_empty() {
             return Ok(Check::Fails);
@@ -2042,13 +2084,59 @@ impl Step {
         let Some((left, right)) = self.equality() else {
             return Ok(Check::Fails);
         };
-        let Some(left) = evaluate_integer(left, ctx)? else {
-            return Ok(Check::Undecided);
+        if let (Some(left), Some(right)) =
+            (evaluate_integer(left, ctx)?, evaluate_integer(right, ctx)?)
+        {
+            return Ok((left == right).into());
+        }
+        if let (Some(left), Some(right)) =
+            (evaluate_boolean(left, ctx)?, evaluate_boolean(right, ctx)?)
+        {
+            return Ok((left == right).into());
+        }
+        Ok(Check::Undecided)
+    }
+
+    #[implements("FR-314-AC-21")]
+    fn simplify_false_operand(
+        &self,
+        rule: Rule,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Check, Interrupt> {
+        if !self.premises.is_empty() || !self.args.is_empty() {
+            return Ok(Check::Fails);
+        }
+        self.admit_work(ctx)?;
+        let Some((left, right)) = self.equality() else {
+            return Ok(Check::Fails);
         };
-        let Some(right) = evaluate_integer(right, ctx)? else {
-            return Ok(Check::Undecided);
+        let simplify = |term: &Term| match rule {
+            Rule::AndSimplify => {
+                let [first, second] = term.args_of("and")? else {
+                    return None;
+                };
+                if first.is_symbol("false") {
+                    Some(first.clone())
+                } else if second.is_symbol("false") {
+                    Some(second.clone())
+                } else {
+                    None
+                }
+            }
+            Rule::ImpliesSimplify => {
+                let [antecedent, consequent] = term.args_of("=>")? else {
+                    return None;
+                };
+                consequent.is_symbol("false").then(|| Term::not(antecedent))
+            }
+            _ => None,
         };
-        Ok((left == right).into())
+        Ok(match (simplify(left), simplify(right)) {
+            (None, None) => Check::Undecided,
+            (left_result, right_result) => {
+                (left_result.as_ref() == Some(right) || right_result.as_ref() == Some(left)).into()
+            }
+        })
     }
 
     fn aci_simp(&self, query: &Query, ctx: &EvalContext<'_>) -> Result<Check, Interrupt> {
@@ -2218,20 +2306,35 @@ impl Step {
         }
     }
 
+    #[implements("FR-314-AC-25")]
+    fn closes_subproof(&self) -> bool {
+        let Some(subproof) = &self.closes else {
+            return false;
+        };
+        let Some(last) = &subproof.last else {
+            return false;
+        };
+        if !subproof.discharges_exactly {
+            return false;
+        }
+        let mut expected: Vec<_> = subproof.discharged.iter().map(Term::not).collect();
+        expected.extend(last.iter().cloned());
+        if is_clause(&self.clause, &expected) {
+            return true;
+        }
+        last.is_empty()
+            && self.clause.split_last().is_some_and(|(literal, rest)| {
+                literal.is_symbol("false") && is_clause(rest, &expected)
+            })
+    }
+
     #[allow(clippy::too_many_lines)] // one arm per checked rule, as the rule table lists them
     fn follows(&self, rule: Rule) -> bool {
         let clause = self.clause.as_slice();
         let no_premises = self.premises.is_empty();
         let not = Term::not;
         match rule {
-            Rule::Subproof => self.closes.as_ref().is_some_and(|subproof| {
-                let Some(last) = &subproof.last else {
-                    return false;
-                };
-                let mut expected: Vec<Rc<Term>> = subproof.discharged.iter().map(not).collect();
-                expected.extend(last.iter().cloned());
-                subproof.discharges_exactly && is_clause(clause, &expected)
-            }),
+            Rule::Subproof => self.closes_subproof(),
             // Decided in `check`, against its subproof.
             Rule::Bind => false,
             Rule::Refl => match clause {
@@ -2429,6 +2532,14 @@ impl Step {
                 no_premises
                     && matches!(clause, [only] if only.negated().is_some_and(|t| t.is_symbol("false")))
             }
+            Rule::Symm => self.premise_unit().is_some_and(|unit| {
+                // Expanded binary equality terms are already canonically
+                // oriented, including when the premise or conclusion is a
+                // named abbreviation.
+                self.args.is_empty()
+                    && matches!(clause, [literal] if literal == unit
+                        && unit.args_of("=").and_then(two).is_some())
+            }),
             Rule::NotSymm => self.premise_unit().is_some_and(|unit| {
                 // Equalities are held in canonical order, so the symmetric
                 // literal is the same term.
@@ -2470,7 +2581,11 @@ impl Step {
             // Dispatched from `judge`, where polynomial work is budgeted.
             Rule::PolySimp | Rule::PolySimpRel => false,
             // Dispatched from `judge`, with their own local checkers.
-            Rule::RareRewrite | Rule::Evaluate | Rule::AciSimp => false,
+            Rule::RareRewrite
+            | Rule::Evaluate
+            | Rule::AciSimp
+            | Rule::AndSimplify
+            | Rule::ImpliesSimplify => false,
         }
     }
 

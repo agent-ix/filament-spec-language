@@ -100,6 +100,10 @@ pub struct TimedCarry {
     /// The stamps of the trace, kept between calls so a call copies only the
     /// stamps it is given after them.
     stamps: Vec<Rational>,
+    stamp_base: usize,
+    origin_stamp: Option<Rational>,
+    /// The immutable captures fixed by a timed monitor's origin.
+    origin_captures: Vec<filament_exact::Value>,
     /// The stamps checked to be non-negative and in order.
     validated: usize,
     /// The first position a new table reads: an activation whose formula
@@ -125,7 +129,9 @@ struct Breaches {
     /// The positions violated, in the order decided.
     violated: Vec<u64>,
     /// The first undefined value an open activation read.
-    undefined: Option<UndefinedEvaluation>,
+    undefined: Option<(u64, UndefinedEvaluation)>,
+    /// The undefined position and the activation that read it in the last call.
+    reported_undefined: Option<(u64, u64)>,
 }
 
 /// Where an `on each` clause has been stepped to, and the activations no
@@ -214,6 +220,7 @@ pub struct TimedCarryMark {
     state: Mark,
     validated: usize,
     stamps: usize,
+    origin_captures: usize,
     /// The cursor and open activations of a clause read for every breach.
     breaches: Option<(usize, Vec<usize>)>,
 }
@@ -265,6 +272,7 @@ impl TimedCarry {
             },
             validated: self.validated,
             stamps: self.stamps.len(),
+            origin_captures: self.origin_captures.len(),
             breaches: self
                 .breaches
                 .is_some()
@@ -302,6 +310,11 @@ impl TimedCarry {
         self.each.positions()
     }
 
+    /// The next absolute position at which another activation can start.
+    pub fn activation_cursor(&self) -> usize {
+        self.each.cursor
+    }
+
     /// The positions the latest call found violated, ascending; the next call
     /// starts with none.
     pub fn take_violated(&mut self) -> Vec<u64> {
@@ -332,7 +345,10 @@ impl TimedCarry {
                 None
             }
             TemporalOutcome::Undefined(undefined) => {
-                breaches.undefined.get_or_insert(undefined);
+                if breaches.undefined.as_ref().is_none_or(|(_, held)| undefined.at.index() < held.at.index()) {
+                    let activation = u64::try_from(position).unwrap_or(u64::MAX);
+                    breaches.undefined = Some((activation, undefined));
+                }
                 None
             }
             other => Some(other),
@@ -341,15 +357,97 @@ impl TimedCarry {
 
     /// The undefined value the call read, once.
     pub(in crate::temporal) fn take_undefined(&mut self) -> Option<UndefinedEvaluation> {
-        self.breaches
-            .as_mut()
-            .and_then(|breaches| breaches.undefined.take())
+        let breaches = self.breaches.as_mut()?;
+        let read = breaches.undefined.take();
+        breaches.reported_undefined = read.as_ref().map(|(activation, undefined)| {
+            (undefined.at.index(), *activation)
+        });
+        read.map(|(_, undefined)| undefined)
+    }
+
+    /// The absolute position of the activation that read the named undefined value.
+    pub fn undefined_activation(&self, at: u64) -> Option<u64> {
+        self.breaches.as_ref()?.reported_undefined
+            .filter(|(position, _)| *position == at).map(|(_, activation)| activation)
+    }
+
+    /// The fixed capture values held independently of the retained stamp suffix.
+    pub fn origin_captures(&self) -> &[filament_exact::Value] {
+        &self.origin_captures
+    }
+
+    /// Restore or return the captures fixed by the original activation.
+    pub fn restore_origin_captures(&mut self, captures: Vec<filament_exact::Value>) {
+        self.origin_captures = captures;
+    }
+
+    pub(in crate::temporal) fn take_origin_captures(&mut self) -> Vec<filament_exact::Value> {
+        std::mem::take(&mut self.origin_captures)
     }
 
     /// The stamps the carry holds: the next call is given the stamps after
     /// them.
     pub fn stamp_count(&self) -> usize {
-        self.stamps.len()
+        self.stamp_base.saturating_add(self.stamps.len())
+    }
+
+    /// The absolute index of the first retained stamp.
+    pub fn position_base(&self) -> usize {
+        self.stamp_base
+    }
+
+    /// Recover the retained suffix origin of a monitor checkpoint before its
+    /// surviving stamps are copied in.
+    pub fn restore_origin(&mut self, base: usize, stamp: Rational) {
+        self.stamp_base = base;
+        self.origin_stamp = Some(stamp);
+    }
+
+    pub(in crate::temporal) fn origin_stamp(&self) -> Option<&Rational> {
+        self.origin_stamp.as_ref()
+    }
+
+    /// The earliest stamp needed by the active tables, or the next anchor.
+    pub fn required_base(&self) -> usize {
+        if !self.reads_breaches() {
+            return 0;
+        }
+        if self
+            .each
+            .open
+            .values()
+            .any(|activation| matches!(activation.state, State::Disabled))
+        {
+            return 0;
+        }
+        let open = self
+            .each
+            .open
+            .values()
+            .map(|activation| activation.from)
+            .min();
+        // A reopened activation has not been inspected for past operators yet.
+        if !self.each.reopened.is_empty() {
+            return 0;
+        }
+        open.unwrap_or(self.each.cursor)
+    }
+
+    /// Forget committed stamps no currently carried activation can read.
+    pub fn forget_before(&mut self, first: usize) {
+        let first = first
+            .min(self.required_base())
+            .min(self.stamp_count().saturating_sub(1));
+        let drop = first.saturating_sub(self.stamp_base);
+        if drop == 0 {
+            return;
+        }
+        let mut expired = self.stamps.drain(..drop);
+        if self.stamp_base == 0 {
+            self.origin_stamp = expired.next();
+        }
+        self.stamp_base = first;
+        self.validated = self.validated.saturating_sub(drop);
     }
 
     /// Forget every stamp and value: the trace the carry followed is gone.
@@ -362,6 +460,7 @@ impl TimedCarry {
     pub fn restore(&mut self, mark: TimedCarryMark) {
         self.validated = mark.validated;
         self.stamps.truncate(mark.stamps);
+        self.origin_captures.truncate(mark.origin_captures);
         // A refused call is rare: the next one steps the trace again, or
         // builds the tables of the activations left open again.
         self.each = EachCarry::default();
@@ -489,6 +588,7 @@ impl TimedCarry {
     /// Take the stamps of a refused call's trace back, keeping the first
     /// `count`.
     pub(super) fn take_back_to(&mut self, mut stamps: Vec<Rational>, count: usize) {
+        let count = count.saturating_sub(self.stamp_base);
         stamps.truncate(count);
         self.validated = self.validated.min(count);
         self.stamps = stamps;
@@ -511,13 +611,20 @@ impl TimedCarry {
         if !self.serves(trace) {
             return super::evaluate_node_at(formula, target, trace, position, letters, ctx);
         }
-        let len = trace.stamps.len();
+        let Some(stamps) = self
+            .from
+            .checked_sub(trace.base)
+            .and_then(|from| trace.stamps.get(from..))
+        else {
+            return Err(PositionRefusal::OutsideTrace { position }.into());
+        };
+        let len = stamps.len();
         let at = usize::try_from(position.index())
             .ok()
+            .and_then(|at| at.checked_sub(self.from))
             .filter(|at| *at < len)
             .ok_or(PositionRefusal::OutsideTrace { position })?;
-        // The call is charged for the whole table it reads from, though the rows
-        // of the settled prefix are kept and not valued again.
+        // A future-only activation has no table rows before its own position.
         let storage = match super::prepare::reserve_table(formula.nodes().len(), len, ctx) {
             Ok(leases) => leases,
             Err(stop) => return outcome_of(stop),
@@ -528,19 +635,19 @@ impl TimedCarry {
             {
                 carried
             }
-            _ => {
-                let mut carried = Box::new(Carried::new(formula.nodes().len()));
-                carried.atoms = self.from;
-                carried.stable = self.from;
-                carried
-            }
+            _ => Box::new(Carried::new(formula.nodes().len())),
         };
         let of_activation = self.of_activation;
         match Self::evaluate_carried(
             &mut carried,
             formula,
-            trace,
-            (position, at, read.min(len), of_activation),
+            (stamps, trace.through.as_ref(), self.from, trace.base == 0),
+            (
+                position,
+                at,
+                read.saturating_sub(self.from).min(len),
+                of_activation,
+            ),
             target,
             letters,
             ctx,
@@ -550,6 +657,9 @@ impl TimedCarry {
                 outcome
             }
             Exit::Unsupported => {
+                if trace.base != 0 {
+                    return outcome_of(broken("timed-prefix-retained-for-fallback"));
+                }
                 // The full evaluation reserves its own table.
                 drop(storage);
                 self.state = State::Disabled;
@@ -561,13 +671,13 @@ impl TimedCarry {
     fn evaluate_carried<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
-        trace: &TimedTrace,
+        (stamps, through, base, full_prefix): (&[Rational], Option<&Rational>, usize, bool),
         (position, at, read, of_activation): (TemporalPosition, usize, usize, bool),
         target: usize,
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Exit {
-        let len = trace.stamps.len();
+        let len = stamps.len();
         for row in &mut carried.rows {
             let more = len.saturating_sub(row.len());
             if row.try_reserve(more).is_err() {
@@ -580,7 +690,7 @@ impl TimedCarry {
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;
-        match Self::read_new_atoms(carried, formula, read, letters, ctx) {
+        match Self::read_new_atoms(carried, formula, (base, read, full_prefix), letters, ctx) {
             Ok(Atoms::Read) => {}
             // An activation is read from its own position in order, so the
             // first atom with no value met here is the one that decides it.
@@ -592,15 +702,21 @@ impl TimedCarry {
         }
         if let Some(temporal) = shallow(formula, target) {
             let mut evaluator = Evaluator {
-                stamps: trace.stamps.as_slice(),
+                stamps,
                 tail: None,
-                trace_through: trace.through.as_ref(),
+                trace_through: through,
                 ctx,
                 values: std::mem::take(&mut carried.rows),
                 derived: Vec::new(),
             };
-            let solved =
-                Self::scan(carried, formula, target, &mut evaluator, &temporal, (at, read));
+            let solved = Self::scan(
+                carried,
+                formula,
+                target,
+                &mut evaluator,
+                &temporal,
+                (at, read),
+            );
             carried.rows = std::mem::take(&mut evaluator.values);
             return Exit::Done(match solved {
                 Ok(value) => Ok(outcome(value, position)),
@@ -611,9 +727,9 @@ impl TimedCarry {
         let valued = valued_nodes(formula, target);
         let from = carried.stable;
         let mut evaluator = Evaluator {
-            stamps: trace.stamps.as_slice(),
+            stamps,
             tail: None,
-            trace_through: trace.through.as_ref(),
+            trace_through: through,
             ctx,
             values: std::mem::take(&mut carried.rows),
             derived,
@@ -635,7 +751,7 @@ impl TimedCarry {
     fn read_new_atoms<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
-        len: usize,
+        (base, len, full_prefix): (usize, usize, bool),
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Atoms, Stop> {
@@ -643,11 +759,20 @@ impl TimedCarry {
         while carried.atoms < len {
             let position = carried.atoms;
             let at = TemporalPosition::new(
-                u64::try_from(position).map_err(|_| broken("position-in-u64"))?,
+                u64::try_from(base.saturating_add(position))
+                    .map_err(|_| broken("position-in-u64"))?,
             );
             match crate::temporal::letters::enter_position(letters, at, ctx) {
                 Ok(()) => {}
-                Err(LetterStop::PopulationRefused { .. }) => return Ok(Atoms::Unsupported),
+                Err(LetterStop::PopulationRefused { .. }) if full_prefix => {
+                    return Ok(Atoms::Unsupported)
+                }
+                Err(LetterStop::PopulationRefused { at, refusal }) => {
+                    return Err(Stop::Refused(TemporalRefusal::PopulationRefused {
+                        at,
+                        refusal,
+                    }));
+                }
                 Err(LetterStop::Refused) => {
                     return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at }))
                 }

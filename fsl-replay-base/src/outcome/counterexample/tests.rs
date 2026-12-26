@@ -1665,6 +1665,14 @@ fn a_fair_lasso_reads_back_as_written() {
     assert_eq!(read, found);
     assert_eq!(temporal_wire(&read, None, None).expect("rewrites"), wire);
 
+    let mut windowed = wire.clone();
+    windowed["omitted_prefix"] = json!("2");
+    assert!(matches!(
+        read_temporal_counterexample::<ModelTransition>(&windowed),
+        Err(TemporalCounterexampleReadRefusal::MalformedWire { pointer, .. })
+            if pointer == "/omitted_prefix"
+    ));
+
     let mut unknown = wire.clone();
     unknown["fairness"][1]["kind"] = json!("eventual");
     assert_eq!(

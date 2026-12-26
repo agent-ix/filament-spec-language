@@ -78,7 +78,7 @@ pub use package_selection::{
 /// The absence set is FR-194/FR-641 `missing` content: a changed absence at a
 /// covered index changes the fingerprint (FR-993). An empty set fingerprints
 /// only the sample's canonical bytes.
-pub(crate) fn sample_fingerprint_with(
+pub fn sample_fingerprint_with(
     text: &str,
     absent: &[u64],
 ) -> Result<String, filament_semantic_value::catalog::InternalFault> {
@@ -248,15 +248,20 @@ pub fn admit_progress(
 ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
     ledger
         .admit(binding, assertion, positions, covered_positions)
-        .map_err(Refusal::from)
-        .map_err(|refusal| match refusal {
-            Refusal::Contradiction(contradiction) => Box::new(
-                ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
-            ),
-            Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
-                TemporalVerdict::ProgressLimitReached(reached),
-            )),
-        })
+        .map_err(progress_refusal)
+}
+
+pub(crate) fn progress_refusal(
+    refusal: fsl_eval::temporal::LedgerRefusal,
+) -> Box<ClauseDisposition> {
+    match Refusal::from(refusal) {
+        Refusal::Contradiction(contradiction) => Box::new(
+            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
+        ),
+        Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
+            TemporalVerdict::ProgressLimitReached(reached),
+        )),
+    }
 }
 
 /// FR-330 Inputs: one `Temporal` selection.
@@ -280,6 +285,112 @@ pub(super) struct TemporalRun<'a> {
     /// FR-820: the letter tape a carried clause state reads in place of the
     /// record samples the trace names; `None` for a batch run.
     pub(super) tape: Option<TapeInput<'a>>,
+    /// Carried readers over observations still admitted by value.
+    pub(super) values: Option<ValueReaders<'a>>,
+}
+
+/// The monitor carries these readers even when no shared letter tape can
+/// represent an activation's captured values.
+#[derive(Clone, Copy)]
+pub(super) struct ValueReaders<'a> {
+    pub(super) window: &'a std::cell::RefCell<fsl_eval::temporal::CarriedWindow>,
+    pub(super) admission: &'a std::cell::RefCell<CarriedAdmission>,
+    pub(super) timed: &'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>,
+    pub(super) identities: Option<u64>,
+    pub(super) finite: Option<&'a std::cell::RefCell<ValueActivations>>,
+    pub(super) base: u64,
+    pub(super) closing: bool,
+    pub(super) settled: bool,
+}
+
+/// The activation positions still read by the finite by-value monitor.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ValueActivations {
+    next: u64,
+    open: Vec<u64>,
+    undefined: std::collections::BTreeSet<u64>,
+    active: bool,
+    pub(super) primary_false: Option<u64>,
+    #[serde(skip)]
+    found: Vec<fsl_eval::temporal::ObservedWindowBreach>,
+}
+
+impl ValueActivations {
+    pub(super) fn fits(&self, positions: u64) -> bool {
+        self.next <= positions
+            && self.open.windows(2).all(|pair| pair[0] < pair[1])
+            && self.open.last().is_none_or(|at| *at < self.next)
+            && self.undefined.last().is_none_or(|at| *at < positions)
+            && self.primary_false.is_none_or(|at| at < self.next)
+    }
+
+    pub(super) fn needed_from(&self) -> u64 {
+        self.open.first().copied().unwrap_or(self.next)
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.active
+    }
+
+    pub(super) fn forget_undefined_before(&mut self, at: u64) {
+        self.undefined = self.undefined.split_off(&at);
+    }
+
+    pub(super) fn take_breaches(&mut self) -> Vec<fsl_eval::temporal::ObservedWindowBreach> {
+        std::mem::take(&mut self.found)
+    }
+
+    fn evaluate(
+        &mut self,
+        run: &CompiledRun<'_>,
+        node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+        positions: ObservedPositions<'_>,
+        (shape, base, closing): (TemporalTrace, u64, bool),
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<fsl_eval::temporal::ObservedRun> {
+        use fsl_eval::temporal::ObservedWindowBreach;
+        let TemporalTrace::Finite { len } = shape else {
+            return None;
+        };
+        let end = base.saturating_add(len);
+        if self.next == end && !closing {
+            return None;
+        }
+        let mut open = Vec::new();
+        for index in self.open.iter().copied().chain(self.next..end) {
+            let at = fsl_eval::temporal::TemporalPosition::new(index - base);
+            let outcome = fsl_eval::temporal::evaluate_monitor_activation(
+                run.package, node, positions, shape, (at, !closing), ctx,
+            );
+            self.active |= !outcome.inactive;
+            match &outcome.result {
+                Ok(TemporalOutcome::Pending) => open.push(index),
+                Ok(TemporalOutcome::Holds | TemporalOutcome::MissingFairnessPremise { .. }) => {}
+                Ok(TemporalOutcome::Violated { .. }) => {
+                    self.found.push(ObservedWindowBreach::Violated(index));
+                }
+                Ok(TemporalOutcome::Undefined(_)) => {
+                    if let Some(mut undefined) = outcome.undefined {
+                        undefined.position = fsl_eval::temporal::TemporalPosition::new(
+                            base.saturating_add(undefined.position.index()),
+                        );
+                        if self.undefined.insert(undefined.position.index()) {
+                            self.found.push(ObservedWindowBreach::Undefined(undefined));
+                        }
+                    }
+                }
+                _ => return Some(outcome),
+            }
+        }
+        self.next = end;
+        self.open = open;
+        self.found.sort_by_key(|breach| match breach {
+            ObservedWindowBreach::Violated(at) => (false, *at),
+            ObservedWindowBreach::Undefined(read) => (true, read.position.index()),
+        });
+        None
+    }
 }
 
 /// FR-820: what a carried clause state hands the run in place of its samples.
@@ -309,6 +420,13 @@ pub(crate) struct TapeInput<'a> {
     /// FR-820: what the state's earlier runs valued of a timed clause's trace,
     /// which this run continues.
     pub(crate) timed: Option<&'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>>,
+    /// The absolute index of the first carried position that is still listed.
+    pub(crate) listing_base: u64,
+    /// The original stamp of an incremental finite-window trace.
+    pub(crate) origin_stamp: u64,
+    /// The first position a monitor can cite in evidence.
+    pub(crate) evidence_base: u64,
+    pub(crate) monitor_progress: Option<u64>,
 }
 
 /// The decisive descent of a snapshot tape: the violated activation, the
@@ -392,6 +510,15 @@ fn same_entry(left: Option<&LedgerEntry>, right: Option<&LedgerEntry>) -> bool {
 }
 
 impl CarriedAdmission {
+    pub(crate) fn reset_listing(&mut self) {
+        self.trace = None;
+    }
+    /// Forget stamps and identity copies already summarized by the evaluator.
+    pub(crate) fn forget_before(&mut self, first: usize) {
+        if let Some(trace) = self.trace.as_mut() {
+            trace.forget_before(first.min(trace.observed().saturating_sub(1)));
+        }
+    }
     /// The finite-window trace the last run admitted.
     pub(super) fn trace_ref(&self) -> Option<&TimestampedTrace> {
         self.trace.as_ref()
@@ -432,19 +559,29 @@ impl CarriedAdmission {
     /// first time. Returns how many positions are to be admitted.
     fn continue_trace(
         &mut self,
+        base: usize,
         listed: usize,
         held: impl Fn(&TimestampedTrace, usize) -> bool,
         open: impl FnOnce() -> TimestampedTrace,
     ) -> (&mut TimestampedTrace, usize) {
+        let end = base.saturating_add(listed);
         let from = match self.trace.as_ref() {
-            Some(trace) if trace.observed() <= listed && held(trace, trace.observed()) => {
+            Some(trace) if (base..=end).contains(&trace.observed()) && held(trace, trace.observed()) => {
                 trace.observed()
             }
-            _ => 0,
+            _ => base,
         };
+        if from == base
+            && self
+                .trace
+                .as_ref()
+                .is_some_and(|trace| trace.position_base() > base)
+        {
+            self.trace = None;
+        }
         let trace = self.trace.get_or_insert_with(open);
         trace.truncate(from);
-        (trace, listed.saturating_sub(from))
+        (trace, end.saturating_sub(from))
     }
 }
 
@@ -459,49 +596,90 @@ fn admit_carried_progress(
     trace: &TraceInput,
     carry: &mut CarriedAdmission,
     covered_positions: u64,
+    monitor: Option<u64>,
+    base: usize,
 ) -> Result<(ProgressLedger, usize), Box<ClauseDisposition>> {
     let retained = ledger.entry(binding);
-    let listed = trace.listed();
-    let (from, covered) = match carry.ledger.as_ref() {
+    let listed = base.saturating_add(trace.listed());
+    let position_at = |absolute: usize| {
+        let mut position = absolute.checked_sub(base).and_then(|offset| trace.position_at(offset))?;
+        if matches!(trace, TraceInput::Progressed { .. }) {
+            position.stamp = u64::try_from(absolute).ok()?;
+        }
+        Some(position)
+    };
+    let (mut from, covered) = match carry.ledger.as_ref() {
         Some(held)
-            if (same_entry(retained, Some(&held.output))
+            if (monitor.is_some()
+                || same_entry(retained, Some(&held.output))
                 || same_entry(retained, held.start.as_ref()))
-                && held.admitted <= listed
+                && (base..=listed).contains(&held.admitted)
                 && held
                     .admitted
                     .checked_sub(1)
                     .map_or(held.last.is_none(), |at| {
-                        trace.position_at(at).as_ref() == held.last.as_ref()
+                        position_at(at).as_ref() == held.last.as_ref()
                     }) =>
         {
             (held.admitted, held.output.covered_list().clone())
         }
         _ => (
-            0,
+            base,
             retained
                 .map(|entry| entry.covered_list().clone())
                 .unwrap_or_default(),
         ),
     };
-    let Some((assertion, positions)) = trace.progress_from(from) else {
+    if monitor.is_some() && base > 0 && carry.ledger.is_none() {
+        if let Some(entry) = retained {
+            let first = entry.monitor_boundary().map_or(0, |boundary| boundary.first_position);
+            let retained_end = entry.monitor_positions().map(|(_, ordinal)| ordinal.saturating_add(1)).max().unwrap_or(first);
+            from = from.max(usize::try_from(retained_end).unwrap_or(usize::MAX)).min(listed);
+        }
+    }
+    let Some((assertion, mut positions)) = trace.progress_from(from.saturating_sub(base)) else {
         return Err(Box::new(refused("invalid-value", BTreeMap::new())));
     };
-    let updated = ledger
-        .admit_continued(binding, assertion, covered, &positions, covered_positions)
-        .map_err(Refusal::from)
-        .map_err(|refusal| match refusal {
-            Refusal::Contradiction(contradiction) => Box::new(
-                ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
-            ),
-            Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
-                TemporalVerdict::ProgressLimitReached(reached),
-            )),
-        })?;
+    if base != 0 && matches!(trace, TraceInput::Progressed { .. }) {
+        for position in &mut positions {
+            position.stamp = position.stamp.saturating_add(u64::try_from(base).unwrap_or(u64::MAX));
+        }
+    }
+    let updated = match monitor {
+        Some(limit) => ledger.admit_monitor_window(
+            binding,
+            assertion,
+            u64::try_from(from).unwrap_or(u64::MAX),
+            &positions,
+            |offset| match trace {
+                TraceInput::Timestamped { observations, .. } => observations
+                    .get(from.saturating_sub(base).saturating_add(offset))?
+                    .order_key
+                    .as_ref()
+                    .map(|key| fsl_eval::temporal::OrderKey {
+                        authority: key.authority.clone(),
+                        key: key.key,
+                    }),
+                _ => None,
+            },
+            (limit, covered_positions),
+        ),
+        None => ledger.admit_continued(binding, assertion, covered, &positions, covered_positions),
+    }
+    .map_err(Refusal::from)
+    .map_err(|refusal| match refusal {
+        Refusal::Contradiction(contradiction) => Box::new(
+            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
+        ),
+        Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
+            TemporalVerdict::ProgressLimitReached(reached),
+        )),
+    })?;
     carry.ledger = updated.entry(binding).map(|output| LedgerCarry {
         start: retained.cloned(),
         output: output.clone(),
         admitted: listed,
-        last: listed.checked_sub(1).and_then(|at| trace.position_at(at)),
+        last: listed.checked_sub(1).and_then(position_at),
     });
     Ok((updated, positions.len()))
 }
@@ -1098,6 +1276,15 @@ pub(crate) fn run_package_temporal_over(
     tape: Option<TapeInput<'_>>,
     ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
+    run_package_temporal_with_readers(request, tape, None, ctx)
+}
+
+pub(super) fn run_package_temporal_with_readers(
+    request: &PackageTemporalRequest<'_>,
+    tape: Option<TapeInput<'_>>,
+    values: Option<ValueReaders<'_>>,
+    ctx: &mut EvalContext<'_>,
+) -> ClauseRunReport {
     let provisions = Provisions {
         snapshots: request.snapshots,
         invocations: &DocumentProvision::default(),
@@ -1128,6 +1315,7 @@ pub(crate) fn run_package_temporal_over(
             authentication: request.authentication,
             valuation: false,
             tape,
+            values,
         },
         ctx,
     )
@@ -1753,6 +1941,7 @@ pub(crate) fn streamed_sample_report(
     observed: fsl_eval::temporal::ObservedRun<TemporalOutcomeView>,
     usage: ClauseRunUsage,
     ctx: &EvalContext<'_>,
+    monitor: fsl_replay_engine::observed_counterexample::MonitorPrefix,
     trace: impl FnOnce() -> TraceInput,
 ) -> ClauseRunReport {
     let stopped = match (observed.stopped, &observed.result) {
@@ -1783,8 +1972,21 @@ pub(crate) fn streamed_sample_report(
     } else {
         TraceInput::Finite(Vec::new())
     };
+    let verdict = match &disposition {
+        ClauseDisposition::Temporal(verdict) => Some(verdict),
+        _ => None,
+    };
     let (disposition, counterexample) =
-        with_counterexample(node.clause(), &positions, disposition, observed.undefined);
+        match fsl_replay_engine::observed_counterexample::with_monitor_counterexample(
+            node.clause(),
+            &positions,
+            verdict,
+            observed.undefined,
+            monitor,
+        ) {
+            Ok(counterexample) => (disposition, counterexample),
+            Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
+        };
     ClauseRunReport {
         binding: None,
         basis: match &disposition {
@@ -1820,6 +2022,16 @@ pub(crate) fn with_subject_counterexample(
     report: &mut ClauseRunReport,
     first_undefined: Option<FirstUndefined>,
 ) {
+    with_subject_counterexample_from(node, trace, report, first_undefined, Default::default());
+}
+
+pub(crate) fn with_subject_counterexample_from(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    trace: &TraceInput,
+    report: &mut ClauseRunReport,
+    first_undefined: Option<FirstUndefined>,
+    monitor: fsl_replay_engine::observed_counterexample::MonitorPrefix,
+) {
     let needs = match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }) => true,
         ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) => {
@@ -1833,11 +2045,12 @@ pub(crate) fn with_subject_counterexample(
             ClauseDisposition::Temporal(verdict) => Some(verdict),
             _ => None,
         };
-        match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+        match fsl_replay_engine::observed_counterexample::with_monitor_counterexample(
             node.clause(),
             trace,
             verdict,
             first_undefined,
+            monitor,
         ) {
             Ok(Some(built)) => report.counterexample = Some(built.into()),
             Ok(None) => {
@@ -1943,7 +2156,10 @@ fn admit_and_evaluate(
         authentication,
         valuation,
         tape,
+        values,
     } = *request;
+    let carried_admission = tape.and_then(|tape| tape.admission)
+        .or_else(|| values.map(|readers| readers.admission));
     // A trace is evidence for that trace only: it settles no item and
     // derives no witness (FR-332).
     let report = |disposition: ClauseDisposition,
@@ -2147,19 +2363,22 @@ fn admit_and_evaluate(
             };
             // FR-820: a carried state's trace admits only the positions added
             // since its last run.
-            let admission = tape.and_then(|tape| tape.admission);
+            let admission = carried_admission;
+            let base = tape.map_or(0, |tape| usize::try_from(tape.listing_base).unwrap_or(usize::MAX));
+            let origin = tape.map_or(0, |tape| tape.origin_stamp);
             let mut carried = admission.map(std::cell::RefCell::borrow_mut);
             let admitted_trace = match carried.as_deref_mut() {
                 Some(carried) => {
                     let (held, count) = carried.continue_trace(
+                        base,
                         documents.len(),
                         |held, observed| {
                             observed.checked_sub(1).is_none_or(|last| {
-                                held.positions().get(last).map(|p| p.observation.as_str())
-                                    == documents.get(last).map(observation_identity).as_deref()
+                                held.position_at(last).map(|p| p.observation.as_str())
+                                    == last.checked_sub(base).and_then(|index| documents.get(index)).map(observation_identity).as_deref()
                             })
                         },
-                        || TimestampedTrace::open_progressed(&facts),
+                        || TimestampedTrace::open_progressed(&facts).resume_suffix(base, origin),
                     );
                     trace_positions = count;
                     let from = documents.len().saturating_sub(count);
@@ -2426,6 +2645,19 @@ fn admit_and_evaluate(
     };
     let snapshot = tape.and_then(|tape| tape.snapshot);
 
+    if let Some(readers) = values {
+        if let Some(finite) = readers.finite {
+            if let Some(stopped) = finite.borrow_mut().evaluate(
+                run, node, observing, (shape, readers.base, readers.closing), ctx,
+            ) {
+                return late(observed_disposition(stopped.stopped, stopped.result, graph, run.sources, ctx).0);
+            }
+            if readers.settled || readers.closing {
+                return late(ClauseDisposition::Temporal(TemporalVerdict::Pending));
+            }
+        }
+    }
+
     if let TraceInput::Timed {
         prefix,
         repeat,
@@ -2438,16 +2670,32 @@ fn admit_and_evaluate(
         // stamps after them are copied.
         let mut carried = tape
             .and_then(|tape| tape.timed)
+            .or_else(|| values.map(|readers| readers.timed))
             .filter(|_| repeat.is_empty() && period.is_none())
             .map(std::cell::RefCell::borrow_mut);
+        let base = tape.map_or(0, |tape| tape.listing_base);
+        let listed_base = usize::try_from(base).unwrap_or(usize::MAX);
         if let Some(carry) = carried.as_deref_mut() {
-            if carry.stamp_count() > prefix.len() {
+            if carry.stamp_count() > listed_base.saturating_add(prefix.len()) {
                 carry.reset();
             }
         }
-        let held = carried.as_deref().map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
+        let held = carried
+            .as_deref()
+            .map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
+        let from = match held.checked_sub(listed_base) {
+            Some(from) => from,
+            None => {
+                return late(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal.timed",
+                        "timed-carry-follows-the-retained-prefix",
+                    ),
+                ))
+            }
+        };
         let (stamps, loop_start, through) =
-            match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), held, ctx) {
+            match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), from, ctx) {
                 Ok(timing) => timing,
                 Err(stop) => return late(carried_stop(ctx, stop)),
             };
@@ -2469,8 +2717,7 @@ fn admit_and_evaluate(
         } else {
             disposition
         };
-        let (disposition, counterexample) =
-            with_counterexample(node.clause(), trace, disposition, timed.undefined);
+        let (disposition, counterexample) = with_evidence_window(node.clause(), trace, tape, disposition, timed.undefined);
         let usage = ClauseRunUsage::from_admission(admitted);
         let mut finished = report(disposition, usage, authenticated_temporal_selection.clone());
         finished.counterexample = counterexample.map(Into::into);
@@ -2612,13 +2859,16 @@ fn admit_and_evaluate(
             clock: clause.clock().to_owned(),
             profile: clause.profile().identity().to_owned(),
         };
-        accepted_ledger = match tape.and_then(|tape| tape.admission) {
+        accepted_ledger = match carried_admission {
             Some(admission) => match admit_carried_progress(
                 ledger,
                 &binding,
                 trace,
                 &mut admission.borrow_mut(),
                 run.progress_capacity,
+                tape.and_then(|tape| tape.monitor_progress)
+                    .or_else(|| values.and_then(|readers| readers.identities)),
+                tape.map_or(0, |tape| usize::try_from(tape.listing_base).unwrap_or(usize::MAX)),
             ) {
                 Ok((updated, count)) => {
                     ledger_positions = count;
@@ -2646,9 +2896,7 @@ fn admit_and_evaluate(
     }
 
     if let Some(owned) = progressed {
-        let held = tape
-            .and_then(|tape| tape.admission)
-            .map(std::cell::RefCell::borrow);
+        let held = carried_admission.map(std::cell::RefCell::borrow);
         let Some(window_trace) = owned
             .as_ref()
             .or_else(|| held.as_ref().and_then(|held| held.trace.as_ref()))
@@ -2667,14 +2915,14 @@ fn admit_and_evaluate(
             window_trace,
             (&[], silent_from, max_window_values),
             observing,
-            tape.and_then(|tape| tape.window),
+            tape.and_then(|tape| tape.window).or_else(|| values.map(|readers| readers.window)),
             ctx,
         );
         drop(held);
         // A violation carries its counterexample (FR-330 Outputs) over record
         // samples as over snapshots: the samples are its steps.
         let (disposition, counterexample) =
-            with_counterexample(node.clause(), trace, window.disposition, window.undefined);
+            with_evidence_window(node.clause(), trace, tape, window.disposition, window.undefined);
         // FR-504: a progressed trace's violation reads its decisive atom
         // through the finite-trace evaluator, over the supplied trace. A
         // record sample has none.
@@ -2771,17 +3019,18 @@ fn admit_and_evaluate(
             (&view, screened.as_ref()),
             observing,
             (
-                tape.and_then(|tape| tape.window),
-                tape.and_then(|tape| tape.admission),
+                tape.and_then(|tape| tape.window).or_else(|| values.map(|readers| readers.window)),
+                carried_admission,
                 max_window_values,
             ),
+            tape.map_or((0, 0), |tape| (usize::try_from(tape.listing_base).unwrap_or(usize::MAX), tape.origin_stamp)),
             &mut trace_positions,
             ctx,
         );
         // A violation carries its counterexample (FR-330 Outputs) over record
         // samples as over snapshots: the samples are its steps.
         let (disposition, counterexample) =
-            with_counterexample(node.clause(), trace, window.disposition, window.undefined);
+            with_evidence_window(node.clause(), trace, tape, window.disposition, window.undefined);
         let accepted = !matches!(
             disposition.category(),
             filament_semantic_value::catalog::Category::Refusal
@@ -2994,6 +3243,7 @@ fn run_finite_window(
         Option<&std::cell::RefCell<CarriedAdmission>>,
         u64,
     ),
+    listing: (usize, u64),
     trace_positions: &mut usize,
     ctx: &mut EvalContext<'_>,
 ) -> WindowRun {
@@ -3003,6 +3253,7 @@ fn run_finite_window(
         (input, screened),
         &classes,
         admission,
+        listing,
         trace_positions,
         ctx,
         |trace, absent, ctx| {
@@ -3032,6 +3283,7 @@ fn run_finite_window_core<E>(
     (input, screened): (&Timestamped<'_>, Option<&super::late_data::Screened>),
     classes: &[usize],
     admission: Option<&std::cell::RefCell<CarriedAdmission>>,
+    (base, origin): (usize, u64),
     trace_positions: &mut usize,
     ctx: &mut EvalContext<'_>,
     evaluate: impl FnOnce(
@@ -3125,16 +3377,17 @@ fn run_finite_window_core<E>(
         let observations = input.observations;
         let mut held = admission.borrow_mut();
         let (trace, count) = held.continue_trace(
+            base,
             observations.len(),
             |held, observed| {
                 observed.checked_sub(1).is_none_or(|last| {
-                    match (held.positions().get(last), observations.get(last)) {
+                    match (held.position_at(last), last.checked_sub(base).and_then(|index| observations.get(index))) {
                         (Some(held), Some(listed)) => *held == window_observation(listed),
                         _ => false,
                     }
                 })
             },
-            || TimestampedTrace::open(clause_identity.clone(), clock.clone(), progress),
+            || TimestampedTrace::open(clause_identity.clone(), clock.clone(), progress).resume_suffix(base, origin),
         );
         *trace_positions = count;
         let from = observations.len().saturating_sub(count);
@@ -3267,35 +3520,13 @@ fn run_window(
         classes: &classes,
         silent_from,
     };
-    let observed = match observing {
-        ObservedPositions::Objects { environments, over } => {
-            fsl_eval::temporal::evaluate_observed_finite_window(
-                run.package,
-                node,
-                environments,
-                trace,
-                over,
-                valuations,
-                ctx,
-            )
-        }
-        positions @ (ObservedPositions::Samples(_)
-        | ObservedPositions::Tape { .. }
-        | ObservedPositions::ObjectTape { .. }) => match carried {
-            Some(carried) => {
-                carried
-                    .borrow_mut()
-                    .evaluate(run.package, node, positions, trace, valuations, ctx)
-            }
-            None => fsl_eval::temporal::evaluate_positions_finite_window(
-                run.package,
-                node,
-                positions,
-                trace,
-                valuations,
-                ctx,
-            ),
-        },
+    let observed = match carried {
+        Some(carried) => carried
+            .borrow_mut()
+            .evaluate(run.package, node, observing, trace, valuations, ctx),
+        None => fsl_eval::temporal::evaluate_positions_finite_window(
+            run.package, node, observing, trace, valuations, ctx,
+        ),
     };
     let undefined = observed.undefined;
     match (observed.stopped, observed.result) {
@@ -3821,16 +4052,57 @@ fn with_counterexample(
     ClauseDisposition,
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
 ) {
+    with_counterexample_from(clause, trace, disposition, undefined, Default::default())
+}
+
+fn with_counterexample_from(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    trace: &TraceInput,
+    disposition: ClauseDisposition,
+    undefined: Option<FirstUndefined>,
+    monitor: fsl_replay_engine::observed_counterexample::MonitorPrefix,
+) -> (
+    ClauseDisposition,
+    Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+) {
     let verdict = match &disposition {
         ClauseDisposition::Temporal(verdict) => Some(verdict),
         _ => None,
     };
-    match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
-        clause, trace, verdict, undefined,
+    match fsl_replay_engine::observed_counterexample::with_monitor_counterexample(
+        clause, trace, verdict, undefined, monitor,
     ) {
         Ok(counterexample) => (disposition, counterexample),
         Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
     }
+}
+
+fn with_evidence_window(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    trace: &TraceInput,
+    tape: Option<TapeInput<'_>>,
+    disposition: ClauseDisposition,
+    undefined: Option<FirstUndefined>,
+) -> (ClauseDisposition, Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>) {
+    let Some(tape) = tape.filter(|tape| tape.evidence_base > 0) else {
+        return with_counterexample(clause, trace, disposition, undefined);
+    };
+    if !matches!(disposition, ClauseDisposition::Temporal(
+        TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. } | TemporalVerdict::SharedWindowUndefined(_)
+    )) {
+        return (disposition, None);
+    }
+    let first = tape.evidence_base;
+    let skip = usize::try_from(first.saturating_sub(tape.listing_base)).unwrap_or(usize::MAX);
+    let suffix = TraceInput::Finite(trace.documents().skip(skip).cloned().collect());
+    let undefined_document = undefined.as_ref()
+        .filter(|reading| reading.position.index() < first)
+        .and_then(|reading| {
+            let offset = usize::try_from(reading.position.index().checked_sub(tape.listing_base)?).ok()?;
+            trace.documents().nth(offset).cloned()
+        });
+    let monitor = fsl_replay_engine::observed_counterexample::MonitorPrefix { first, undefined_document };
+    with_counterexample_from(clause, &suffix, disposition, undefined, monitor)
 }
 
 /// Each formula node's atom class: the index of the first `holds` node whose
