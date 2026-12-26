@@ -255,7 +255,7 @@ mod tests {
                 parameters: vec![("to", level)],
                 modifies: vec!["level"],
             }],
-            body: "post Set using v on M::Counter::set { self.level = to }\n".to_owned(),
+            body: "post Put using v on M::Counter::set { self.level = to }\n".to_owned(),
             initial: json!({"level": {"integer": "0"}}),
         })
     }
