@@ -53,6 +53,7 @@ pub fn crate_roots() -> Vec<PathBuf> {
         "fsl-hybrid-reference/src",
         "fsl-inspect/src",
         "fsl-jit/src",
+        "fsl-plan/src",
         "fsl-bench/src",
         "fsl-conformance/src",
         "fsl-proptest-policy/src",

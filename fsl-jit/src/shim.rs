@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Private ABI operations and entry metadata for the JIT.
+
+use crate::exec::Signature;
+use cranelift_module::FuncId;
+use filament_checked::integer_division::AdmittedIntegerDivision;
+use filament_checked::node::IntegerDivisionOperator;
+use filament_exact::{DivisionMember, Integer, IntegerDomain, NodeKey, Outcome, ValueType};
+use fsl_eval::context::EvalContext;
+use fsl_plan::{KernelOp as OpKind, Rep};
+use ix_trace_rs::implements;
+
+/// Calling convention operations that only the JIT's shim executes.
+pub(crate) enum FrameOp {
+    /// Open the argument frame of a call to `callee`.
+    FrameStart {
+        callee: NodeKey,
+    },
+    FrameArgument {
+        boolean: bool,
+        integer: bool,
+        target_boolean: bool,
+        target_integer: bool,
+        count_occurrence: bool,
+    },
+    FrameEnter,
+    FrameAddress,
+    ContinuationStart,
+    ContinuationStore {
+        slot: usize,
+    },
+    ContinuationLoad {
+        slot: usize,
+    },
+    ContinuationRelease,
+    FrameLeave,
+}
+
+pub(crate) enum ShimOp<'g> {
+    Kernel(OpKind<'g>),
+    Frame(FrameOp),
+}
+
+impl<'g> From<OpKind<'g>> for ShimOp<'g> {
+    fn from(op: OpKind<'g>) -> Self {
+        Self::Kernel(op)
+    }
+}
+
+impl From<FrameOp> for ShimOp<'_> {
+    fn from(op: FrameOp) -> Self {
+        Self::Frame(op)
+    }
+}
+
+pub(crate) type Op<'g> = fsl_plan::Operation<ShimOp<'g>>;
+
+/// What an entry was translated to.
+pub(crate) struct Translated {
+    /// The `extern "C" fn(*const EntryFrame) -> u32` trampoline of the entry.
+    pub(crate) id: FuncId,
+    pub(crate) result_is_boolean: bool,
+    pub(crate) result_is_integer: bool,
+    /// The signature the translator declared for the trampoline.
+    pub(crate) signature: Signature,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RegisterKind {
+    Boolean,
+    Integer,
+    ExactValue,
+}
+
+pub(crate) fn register_kind(value_type: &ValueType) -> Option<RegisterKind> {
+    Some(match Rep::for_type(value_type)? {
+        Rep::Boolean => RegisterKind::Boolean,
+        Rep::Int { .. } => RegisterKind::Integer,
+        Rep::Handle => RegisterKind::ExactValue,
+    })
+}
+
+/// The kernel call the interpreter makes for `operator` (S6a,
+/// `IntegerDivision`), or `None` when `div` or `rem` has no admitted
+/// selection.
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
+pub(crate) fn divide(
+    operator: IntegerDivisionOperator,
+    selection: Option<&AdmittedIntegerDivision>,
+    dividend: &Integer,
+    divisor: &Integer,
+    exec: &EvalContext<'_>,
+) -> Option<Outcome<Integer>> {
+    let member = match operator {
+        IntegerDivisionOperator::Mod => {
+            return Some(filament_exact::modulo(
+                dividend,
+                divisor,
+                &IntegerDomain::Mathematical,
+                exec.bounds(),
+                exec.builder(),
+            ))
+        }
+        IntegerDivisionOperator::Div => DivisionMember::Quotient,
+        IntegerDivisionOperator::Rem => DivisionMember::Remainder,
+    };
+    Some(fsl_semantics::value::divide(
+        selection?,
+        member,
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        exec.bounds(),
+        exec.builder(),
+    ))
+}

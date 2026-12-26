@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Lower construction and iteration into exact-kernel instructions and back edges.
+
+use filament_checked::node::{RecordSlot, Slot, Visit};
+use filament_exact::{CardinalityBound, CollectionKind};
+use fsl_eval::value::collections::Shape;
+
+use super::*;
+
+pub(super) enum CollectionWork<'g> {
+    Add {
+        owner: CheckedNode<'g>,
+        builder: SlotId,
+    },
+    Finish {
+        owner: CheckedNode<'g>,
+        builder: SlotId,
+        kind: KernelOp<'g>,
+    },
+    StartLoop(Iteration<'g>),
+    LoopBack(Loop<'g>),
+}
+
+pub(super) struct Iteration<'g> {
+    owner: CheckedNode<'g>,
+    source: CheckedNode<'g>,
+    step: CheckedNode<'g>,
+    binder: Slot,
+    accumulator: Option<Slot>,
+    identity: Option<CheckedNode<'g>>,
+    shape: Shape,
+}
+
+pub(super) struct Loop<'g> {
+    iteration: Iteration<'g>,
+    head: BlockId,
+    finish: BlockId,
+    state: SlotId,
+}
+
+impl<'g> Lower<'g, '_, '_> {
+    pub(super) fn collection_node(&mut self, node: CheckedNode<'g>) -> Result<(), BodyFailure> {
+        match node.kind() {
+            NodeKind::Record { declaration, slots } => self.construct(
+                node,
+                KernelOp::BuildRecord {
+                    declaration: declaration.clone(),
+                    slots: slots.clone(),
+                },
+                slots.iter().filter_map(|slot| match slot {
+                    RecordSlot::Present(child) => Some(node.at(*child)),
+                    _ => None,
+                }),
+            ),
+            NodeKind::Tuple {
+                declaration,
+                arguments,
+            } => self.construct(
+                node,
+                KernelOp::BuildTuple {
+                    declaration: declaration.clone(),
+                },
+                arguments.iter().map(|argument| node.at(*argument)),
+            ),
+            NodeKind::Collection {
+                collection_type,
+                elements,
+            } => self.construct(
+                node,
+                KernelOp::BuildCollection { collection_type },
+                elements.iter().map(|element| node.at(*element)),
+            ),
+            NodeKind::PopulationObjects { population } => {
+                let value = self.kernel(
+                    node,
+                    KernelOp::PopulationObjects {
+                        population: population.clone(),
+                        value_type: node.value_type(),
+                    },
+                    [None; 2],
+                    Rep::Handle,
+                );
+                self.values.push(value);
+            }
+            NodeKind::AllInstances { population } => {
+                let source = node.at(*population);
+                let ValueType::Collection(collection) = node.value_type() else {
+                    return Err(outside(node, "allinstances"));
+                };
+                let ValueType::Reference(target) = collection.element() else {
+                    return Err(outside(node, "allinstances"));
+                };
+                self.named_instances(node, source, target, collection.kind(), collection.bound())?;
+            }
+            NodeKind::Query {
+                visit,
+                slot,
+                source,
+                body,
+                ..
+            } => {
+                if matches!(visit, Visit::Only | Visit::Exists | Visit::Forall) {
+                    return Err(outside(node, "operator"));
+                }
+                self.schedule_iteration(Iteration {
+                    owner: node,
+                    source: node.at(*source),
+                    step: node.at(*body),
+                    binder: *slot,
+                    accumulator: None,
+                    identity: None,
+                    shape: Shape::Query(*visit),
+                })?;
+            }
+            NodeKind::Fold {
+                accumulator,
+                binder,
+                source,
+                step,
+                identity,
+                ..
+            } => {
+                self.schedule_iteration(Iteration {
+                    owner: node,
+                    source: node.at(*source),
+                    step: node.at(*step),
+                    binder: *binder,
+                    accumulator: Some(*accumulator),
+                    identity: identity.map(|id| node.at(id)),
+                    shape: Shape::Fold,
+                })?;
+            }
+            _ => return Err(fault("plan-collection-node-kind").into()),
+        }
+        Ok(())
+    }
+
+    fn named_instances(
+        &mut self,
+        owner: CheckedNode<'g>,
+        source: CheckedNode<'g>,
+        target: &'g filament_exact::EffectiveId,
+        kind: CollectionKind,
+        bound: Option<CardinalityBound>,
+    ) -> Result<(), BodyFailure> {
+        self.meter.visit_node()?;
+        let NodeKind::NamedPopulation {
+            population,
+            members,
+        } = source.kind()
+        else {
+            return Err(outside(owner, "allinstances"));
+        };
+        let value = self.kernel(
+            owner,
+            KernelOp::NamedAllInstances {
+                population: population.clone(),
+                members,
+                kind,
+                target,
+                bound,
+            },
+            [None; 2],
+            Rep::Handle,
+        );
+        self.values.push(value);
+        Ok(())
+    }
+
+    fn construct(
+        &mut self,
+        owner: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        children: impl DoubleEndedIterator<Item = CheckedNode<'g>>,
+    ) {
+        let builder = self.kernel(owner, KernelOp::BuildStart, [None; 2], Rep::Handle);
+        self.work.push(Work::Collection(CollectionWork::Finish {
+            owner,
+            builder,
+            kind,
+        }));
+        for child in children.rev() {
+            self.work
+                .push(Work::Collection(CollectionWork::Add { owner, builder }));
+            self.work.push(Work::Visit(child));
+        }
+    }
+
+    pub(super) fn collection(&mut self, work: CollectionWork<'g>) -> Result<(), BodyFailure> {
+        match work {
+            CollectionWork::Add { owner, builder } => {
+                let value = self.pop()?;
+                let rep = self.builder.rep(value);
+                self.kernel(
+                    owner,
+                    KernelOp::BuildValue {
+                        boolean: rep == Rep::Boolean,
+                        integer: matches!(rep, Rep::Int { .. }),
+                    },
+                    [Some(builder), Some(value)],
+                    Rep::Handle,
+                );
+            }
+            CollectionWork::Finish {
+                owner,
+                builder,
+                kind,
+            } => {
+                let value = self.kernel(owner, kind, [Some(builder), None], Rep::Handle);
+                self.values.push(value);
+            }
+            CollectionWork::StartLoop(iteration) => self.start_loop(iteration)?,
+            CollectionWork::LoopBack(state) => self.loop_back(state)?,
+        }
+        Ok(())
+    }
+
+    fn schedule_iteration(&mut self, iteration: Iteration<'g>) -> Result<(), BodyFailure> {
+        let Iteration {
+            owner,
+            source,
+            identity,
+            ..
+        } = iteration;
+        self.work
+            .push(Work::Collection(CollectionWork::StartLoop(iteration)));
+        if let Some(identity) = identity {
+            self.work.push(Work::Visit(identity));
+        }
+        if let (NodeKind::NamedPopulation { members, .. }, ValueType::Population(maximum)) =
+            (source.kind(), source.value_type())
+        {
+            let [target] = members.as_slice() else {
+                return Err(outside(source, "population"));
+            };
+            self.named_instances(
+                owner,
+                source,
+                target,
+                CollectionKind::Set,
+                maximum.map(CardinalityBound::at_most),
+            )?;
+        } else {
+            self.work.push(Work::Visit(source));
+        }
+        Ok(())
+    }
+
+    fn start_loop(&mut self, iteration: Iteration<'g>) -> Result<(), BodyFailure> {
+        let Iteration {
+            owner,
+            source,
+            step,
+            shape,
+            binder,
+            accumulator,
+            identity,
+        } = iteration;
+        let identity_value = identity.map(|_| self.pop()).transpose()?;
+        let source_value = self.pop()?;
+        let element_boolean = matches!(source.value_type(), ValueType::Collection(ty) if ty.element() == &ValueType::Boolean);
+        let identity_rep = identity_value.map(|value| self.builder.rep(value));
+        let state = self.kernel(
+            owner,
+            KernelOp::IterationStart {
+                shape,
+                value_type: owner.value_type(),
+                reduce: accumulator.is_some() && identity.is_none(),
+                has_identity: identity.is_some(),
+                identity_boolean: identity_rep == Some(Rep::Boolean),
+                identity_integer: matches!(identity_rep, Some(Rep::Int { .. })),
+            },
+            [Some(source_value), identity_value],
+            Rep::Handle,
+        );
+        let head = self.builder.block();
+        let visit = self.builder.block();
+        let finish = self.builder.block();
+        self.jump(head, vec![])?;
+        self.builder.switch(head);
+        let element_rep = if element_boolean {
+            Rep::Boolean
+        } else {
+            Rep::Handle
+        };
+        let item = self.kernel(
+            owner,
+            KernelOp::IterationNext {
+                element_boolean,
+                element_integer: false,
+            },
+            [Some(state), None],
+            element_rep,
+        );
+        let available = self.builder.allocate(Rep::Boolean);
+        self.builder.push(Instr::HasItem {
+            dst: available,
+            item,
+        });
+        self.branch(available, visit, finish)?;
+        self.builder.switch(visit);
+        self.work
+            .push(Work::Collection(CollectionWork::LoopBack(Loop {
+                iteration,
+                head,
+                finish,
+                state,
+            })));
+        if let Some(local) = accumulator {
+            let rep = Rep::for_type(step.value_type()).ok_or_else(|| outside(owner, "operator"))?;
+            let value = self.kernel(
+                owner,
+                KernelOp::IterationAccumulator {
+                    boolean: rep == Rep::Boolean,
+                    integer: matches!(rep, Rep::Int { .. }),
+                },
+                [Some(state), None],
+                rep,
+            );
+            let old = self.locals.insert(local, value);
+            self.work.push(Work::Restore { local, old });
+        }
+        let old = self.locals.insert(binder, item);
+        self.work.push(Work::Restore { local: binder, old });
+        self.work.push(Work::Visit(step));
+        Ok(())
+    }
+
+    fn loop_back(&mut self, state: Loop<'g>) -> Result<(), BodyFailure> {
+        let Loop {
+            iteration: Iteration {
+                owner, step, shape, ..
+            },
+            head,
+            finish,
+            state,
+        } = state;
+        let value = self.pop()?;
+        let rep = self.builder.rep(value);
+        let summand = matches!(shape, Shape::Query(Visit::Sum)).then(|| step.location().clone());
+        self.kernel(
+            owner,
+            KernelOp::IterationAbsorb {
+                shape,
+                value_type: owner.value_type(),
+                summand,
+                result_boolean: rep == Rep::Boolean,
+                result_integer: matches!(rep, Rep::Int { .. }),
+            },
+            [Some(state), Some(value)],
+            Rep::Handle,
+        );
+        self.jump(head, vec![])?;
+        self.builder.switch(finish);
+        let result = Rep::for_type(owner.value_type()).ok_or_else(|| outside(owner, "operator"))?;
+        let result_boolean = result == Rep::Boolean;
+        let rep = if result_boolean {
+            Rep::Boolean
+        } else {
+            Rep::Handle
+        };
+        let value = self.kernel(
+            owner,
+            KernelOp::IterationFinish {
+                shape,
+                value_type: owner.value_type(),
+                result_boolean,
+                result_integer: false,
+            },
+            [Some(state), None],
+            rep,
+        );
+        self.values.push(value);
+        Ok(())
+    }
+}

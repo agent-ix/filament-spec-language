@@ -36,13 +36,19 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
-use crate::translate::Op;
+use crate::shim::Op;
 
 /// Why the backend stopped a run.
 pub(crate) enum Halt {
     /// A kernel stop, at the node that made the call, with the execution's
     /// frame stack and step when it arose.
     Stop(Stop, ExpressionLocation, Box<StopRecord>),
+    /// A semantic refusal owned by an evaluation family.
+    FamilyRefused(
+        Box<dyn filament_semantic_value::catalog::CatalogCoded>,
+        ExpressionLocation,
+        Box<StopRecord>,
+    ),
     /// A semantic incomplete result from a collection operation.
     FamilyIncomplete(
         Box<UnavailableObservation>,
@@ -215,6 +221,18 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         Err(KernelHalt::Stop(stop)) => {
             let record = frame.state.stop_record(Some(&stop));
             frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::LocatedStop(stop, location)) => {
+            let record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyRefused(cause)) => {
+            let record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyRefused(cause, op.location.clone(), record));
             frame.failed = 1;
             0
         }
@@ -473,7 +491,8 @@ impl Entry {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
-    use crate::translate::{OpKind, Repr};
+    use crate::shim::{FrameOp, ShimOp};
+    use fsl_plan::Repr;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
@@ -562,13 +581,13 @@ mod exit_tests {
             let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);
             let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
             let op = |kind| Op {
-                kind,
+                kind: ShimOp::Frame(kind),
                 operands: [Repr::Register; 2],
                 location: location.clone(),
                 sites: [None, None],
             };
             let index = match frame.state.run(
-                &op(OpKind::FrameStart {
+                &op(FrameOp::FrameStart {
                     callee: callee.clone(),
                 }),
                 0,
@@ -577,7 +596,7 @@ mod exit_tests {
                 Ok(index) => index,
                 Err(_) => panic!("real frame start succeeds"),
             };
-            assert!(frame.state.run(&op(OpKind::FrameEnter), index, 0).is_ok());
+            assert!(frame.state.run(&op(FrameOp::FrameEnter), index, 0).is_ok());
             assert_eq!(
                 frame.stop_record(None).frames.len(),
                 1,

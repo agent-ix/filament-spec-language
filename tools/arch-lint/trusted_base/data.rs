@@ -474,6 +474,7 @@ const CLASSES: Classes = Classes {
         "fsl-inspect",
         "fsl-conformance",
         "fsl-jit",
+        "fsl-plan",
         "fsl-eval-kernel",
         "tools/fsl-hybrid-test-provider",
         "filament-spec-language",
