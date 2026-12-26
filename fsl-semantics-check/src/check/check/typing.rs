@@ -1700,7 +1700,7 @@ impl<'a> Typer<'a> {
     {
         let mut frames: Vec<Frame<'e, 'r>> = Vec::new();
         let mut step = Step::Descend(goal);
-        loop {
+        'driver: loop {
             step = match step {
                 Step::Descend(goal) => {
                     let expression = match &goal {
@@ -1744,14 +1744,15 @@ impl<'a> Typer<'a> {
                                         self.storage(),
                                     )
                                     .map_err(|stop| self.stopped(&frame.location, &stop))?;
-                                    return self.collection_index_fallback(
+                                    step = self.collection_index_fallback(
                                         frame.elements[0],
                                         frame.collection_type.kind(),
                                         Some(&expected),
                                         &frame.location,
                                         refusal,
                                         &mut frames,
-                                    );
+                                    )?;
+                                    continue 'driver;
                                 }
                             }
                             return Err(refusal);
@@ -2861,7 +2862,7 @@ impl<'a> Typer<'a> {
                 {
                     Ok(collection_type) => collection_type,
                     Err(refusal) => {
-                        let [index] = elements else {
+                        let [index] = elements.as_slice() else {
                             return Err(refusal);
                         };
                         return self.collection_index_fallback(
