@@ -77,7 +77,7 @@ impl ObservedRootProgress {
                 readings: reading.as_slice(),
             }).map_err(TemporalRefusal::Fault)?;
         }
-        let progress = trace.progress();
+        let progress = trace.asserted();
         let closed = progress.scope == ProgressClosure::Closed;
         let complete = matches!(progress.completeness,
             ProgressCompleteness::Complete { through } if through >= end.saturating_sub(1));

@@ -4,7 +4,7 @@
 pub use fsl_semantics_check::check::admit_with_original_union_keys;
 pub use fsl_semantics_check::check::synthesis_domain_converts;
 pub use fsl_semantics_check::check::{
-    admit_confidence, admit_integer_division, admit_integer_division_with,
+    admit_confidence, admit_integer_division, admit_integer_division_with, bare_always_holds,
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_scalar_type_key, builtin_string_type_key, builtin_text_type_key,
     capability_applies_to_declaration, capability_family_label, capability_from_wire,
