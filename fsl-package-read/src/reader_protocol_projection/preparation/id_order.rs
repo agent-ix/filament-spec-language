@@ -27,7 +27,7 @@ pub(crate) struct Positions {
 
 impl Positions {
     /// Room for `rows` positions, reserved from `storage` before allocation.
-    #[implements("FR-226-AC-13")]
+    #[implements("NFR-011-AC-5")]
     fn leased(rows: usize, storage: &StorageBudget) -> Result<Self, Stop> {
         let bytes = rows.saturating_mul(std::mem::size_of::<usize>());
         let held = storage.reserve(bytes as u64)?;
@@ -79,7 +79,7 @@ pub(super) struct Budgeted<'b>(pub(super) &'b mut dyn BinderBudget);
 
 impl OrderFunding for Budgeted<'_> {
     type Error = WireGraphPreparationError;
-    #[implements("FR-226-AC-13")]
+    #[implements("NFR-011-AC-5")]
     fn compare(
         &mut self,
         left: &CheckedNodeId,
@@ -88,7 +88,7 @@ impl OrderFunding for Budgeted<'_> {
         self.0.step()?;
         super::compare_node_ids(left, right, &mut *self.0)
     }
-    #[implements("FR-226-AC-13")]
+    #[implements("NFR-011-AC-5")]
     fn positions(&mut self, rows: usize) -> Result<Positions, Self::Error> {
         Ok(Positions::leased(rows, self.0.storage())?)
     }
@@ -97,7 +97,7 @@ impl OrderFunding for Budgeted<'_> {
 /// The ordinary reader compares and allocates without admission.
 impl OrderFunding for Option<MapFunding<'_>> {
     type Error = BuildError;
-    #[implements("FR-226-AC-13", "FR-752-AC-26")]
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
     fn compare(
         &mut self,
         left: &CheckedNodeId,
@@ -111,7 +111,7 @@ impl OrderFunding for Option<MapFunding<'_>> {
             None => Ok(left.cmp(right)),
         }
     }
-    #[implements("FR-226-AC-13", "FR-752-AC-26")]
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
     fn positions(&mut self, rows: usize) -> Result<Positions, Self::Error> {
         match *self {
             Some(caller) => Positions::leased(rows, caller.storage_budget())
@@ -132,7 +132,7 @@ pub(crate) struct IdOrder(Positions);
 impl IdOrder {
     /// Order `len` rows by the id `id_at` gives each. Rows already in order
     /// cost one comparison each.
-    #[implements("FR-226-AC-13")]
+    #[implements("NFR-011-AC-5")]
     pub(crate) fn new<'r, F: OrderFunding + ?Sized>(
         len: usize,
         id_at: impl Fn(usize) -> &'r CheckedNodeId,
@@ -177,7 +177,7 @@ impl IdOrder {
     }
 
     /// The places in this order of the rows that hold `id`, in row order.
-    #[implements("FR-226-AC-13")]
+    #[implements("NFR-011-AC-5")]
     pub(crate) fn group<'r, F: OrderFunding + ?Sized>(
         &self,
         id: &CheckedNodeId,
@@ -191,7 +191,7 @@ impl IdOrder {
 
     /// The first place at or after `from` whose id does not compare to `id`
     /// as `before` accepts.
-    #[implements("FR-226-AC-13")]
+    #[implements("NFR-011-AC-5")]
     fn bound<'r, F: OrderFunding + ?Sized>(
         &self,
         from: usize,
@@ -226,7 +226,7 @@ pub(crate) struct NodeOrders(RefCell<Vec<(AdmissionBinding, IdOrder)>>);
 impl NodeOrders {
     /// The graph position of the node `id` names in `package`; the last one
     /// when several nodes share the id.
-    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-39")]
+    #[implements("NFR-011-AC-5", "FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn position<F: OrderFunding + ?Sized>(
         &self,
         package: &CheckedPackageV2,
@@ -253,7 +253,7 @@ impl NodeOrders {
     }
 
     /// The node [`Self::position`] finds.
-    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-39")]
+    #[implements("NFR-011-AC-5", "FR-940-AC-67", "FR-940-AC-39")]
     pub(crate) fn node<'p, F: OrderFunding + ?Sized>(
         &self,
         package: &'p CheckedPackageV2,
@@ -268,7 +268,7 @@ impl NodeOrders {
 /// Whether `id` holds no nested node identity. Comparing such an id with any
 /// other allocates nothing, so an ordered table may be read by it without
 /// funding a comparison.
-#[implements("FR-226-AC-13")]
+#[implements("NFR-011-AC-5")]
 pub(in crate::reader_protocol_projection) fn is_flat(id: &CheckedNodeId) -> bool {
     !id.path
         .iter()
@@ -278,7 +278,7 @@ pub(in crate::reader_protocol_projection) fn is_flat(id: &CheckedNodeId) -> bool
 /// The value `table` holds for `id`: read directly for a flat id, and found by
 /// comparing each key through `same` for a nested one. A direct read polls
 /// nothing, so a bounded caller observes its bounds before the call.
-#[implements("FR-226-AC-13")]
+#[implements("NFR-011-AC-5")]
 pub(in crate::reader_protocol_projection) fn table_value<'t, V, E>(
     table: &'t BTreeMap<CheckedNodeId, V>,
     id: &CheckedNodeId,

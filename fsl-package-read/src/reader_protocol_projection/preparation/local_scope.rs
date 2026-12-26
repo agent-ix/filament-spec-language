@@ -40,7 +40,7 @@ pub(in crate::reader_protocol_projection) struct LocalScope {
 
 impl LocalScope {
     /// The slot of `binder`.
-    #[implements("FR-226-AC-13", "FR-752-AC-26")]
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn get(
         &self,
         binder: &CheckedNodeId,
@@ -60,7 +60,7 @@ impl LocalScope {
     /// Bind `binder` to `slot` in this scope alone, replacing an earlier slot
     /// of it. The projector hands out ascending slots, so a replaced slot is
     /// never the highest one afterwards.
-    #[implements("FR-226-AC-13", "FR-752-AC-26")]
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn insert(
         &mut self,
         binder: CheckedNodeId,
@@ -80,7 +80,7 @@ impl LocalScope {
     }
 }
 
-#[implements("FR-226-AC-13", "FR-752-AC-26")]
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
 fn compare(
     left: &CheckedNodeId,
     right: &CheckedNodeId,
@@ -96,7 +96,7 @@ fn compare(
 }
 
 /// Reserve one shared block holding a `T`.
-#[implements("FR-226-AC-13", "FR-752-AC-26")]
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
 fn reserve<T>(caller: Option<MapFunding<'_>>) -> Result<(), BuildError> {
     match caller {
         Some(caller) => caller.storage(std::mem::size_of::<T>() + RC_COUNTS),
@@ -108,7 +108,7 @@ fn height(link: &Link) -> usize {
     link.as_ref().map_or(0, |branch| branch.height)
 }
 
-#[implements("FR-226-AC-13", "FR-752-AC-26")]
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
 fn branch(
     local: &Rc<Local>,
     left: &Link,
@@ -126,7 +126,7 @@ fn branch(
 
 /// `link` with `local` bound. The recursion follows one path of a balanced
 /// tree, so its depth is logarithmic in the number of binders.
-#[implements("FR-226-AC-13", "FR-752-AC-26")]
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
 fn inserted(
     link: &Link,
     local: Rc<Local>,
@@ -167,7 +167,7 @@ fn inserted(
 }
 
 /// The branch of `local`, `left` and `right`, rotated so `left` is its top.
-#[implements("FR-226-AC-13", "FR-752-AC-26")]
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
 fn raise_left(
     local: &Rc<Local>,
     left: &Rc<Branch>,
@@ -179,7 +179,7 @@ fn raise_left(
 }
 
 /// The branch of `local`, `left` and `right`, rotated so `right` is its top.
-#[implements("FR-226-AC-13", "FR-752-AC-26")]
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
 fn raise_right(
     local: &Rc<Local>,
     left: &Link,

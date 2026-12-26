@@ -21,7 +21,7 @@ fn slot(scope: &LocalScope, ordinal: u64) -> Option<usize> {
     scope.get(&id(ordinal), None).ok().flatten()
 }
 
-#[trace("FR-226-AC-13", "FR-752-AC-26")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn a_child_scope_keeps_its_bindings_from_its_parent_and_sibling() {
     let mut outer = LocalScope::default();
@@ -51,7 +51,7 @@ fn checked_height(link: &Link) -> usize {
     branch.height
 }
 
-#[trace("FR-226-AC-13", "FR-752-AC-26")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn a_scope_stays_balanced_and_complete_in_any_binding_order() {
     const BINDERS: u64 = 1_000;
@@ -88,7 +88,7 @@ fn held(binders: u64) -> u64 {
     storage.live()
 }
 
-#[trace("FR-531-AC-41")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn nested_scopes_do_not_hold_the_square_of_their_binders() {
     let (once, twice) = (held(1_000), held(2_000));

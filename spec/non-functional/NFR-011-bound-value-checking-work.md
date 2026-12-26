@@ -27,7 +27,9 @@ bound, needed amount, location and available call-stack and route position
 ## Scope
 
 One `PackageDeclarations::check` call under one `CheckingLimits`, and one
-standalone expression or clause check. Syntax nodes bound typed expression
+standalone expression or clause check; NFR-011-AC-4 and
+NFR-011-AC-5 also cover reading a checked package and its identities back.
+Syntax nodes bound typed expression
 records; preimage bytes bound the encoded declaration being checked; rational
 bits and decimal literal scales bound exact numeric inputs and intermediates.
 Each operation also has its own workspace-byte ceiling. The finite default
@@ -80,6 +82,7 @@ over a finite state space or use an explicit iteration cap (QSL-4936 R7).
 | NFR-011-AC-2 | A recursion group member's debug text does not grow with the number of the group's members. | Test |
 | NFR-011-AC-3 | The debug text of the occurrences of a chain of nested nodes, each differing from the next only in its nested operand, orders them in node-key order in a number of steps that grows in proportion to the chain's length, up to a logarithmic factor. | Test |
 | NFR-011-AC-4 | Rebuilding an effective declaration identity from its whole owner chain, read from text, a package or a held identity, allocates bytes in proportion to the chain's length. | Test |
+| NFR-011-AC-5 | Projecting a function from a checked package finds a body row, or a graph node, by its identity through an order built once; reads a table directly for an identity that nests no other; gives each nested `let` one slot; and shares the binders of nested scopes. Growth is in proportion, up to a logarithmic factor, for the comparisons that order the rows and find each one, the steps to project a body that opens no nested binder, the entries copied to fill one of its lists, and the bytes that nested scopes hold together. | Test |
 
 ## Verification
 

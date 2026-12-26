@@ -139,7 +139,7 @@ fn else_ifs(levels: usize) -> String {
 }
 
 /// The body rows of a function are read once each, whatever its depth.
-#[trace("FR-531-AC-41")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn projecting_a_twice_as_deep_body_takes_about_twice_the_steps() {
     for (shape, source) in [("sum", sum as fn(usize) -> String), ("else if", else_ifs)] {
@@ -155,7 +155,7 @@ fn projecting_a_twice_as_deep_body_takes_about_twice_the_steps() {
 /// Finding each binder still walks the scope its `let` opens, so the steps of
 /// nested `let`s are not asserted linear; the projection holds one slot per
 /// binder and every body row is located.
-#[trace("FR-226-AC-13")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn nested_lets_take_one_slot_each() {
     const BINDERS: usize = 200;

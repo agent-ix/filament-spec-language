@@ -44,7 +44,7 @@ fn scattered(rows: u64) -> Vec<CheckedNodeId> {
     ids((0..rows).map(|row| row * 7919 % rows))
 }
 
-#[trace("FR-226-AC-13")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn a_group_holds_the_rows_of_its_id_in_row_order() {
     for rows in [
@@ -80,7 +80,7 @@ fn comparisons(rows: &[CheckedNodeId]) -> u64 {
     funding.0
 }
 
-#[trace("FR-531-AC-41")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn ordering_and_finding_every_row_does_not_grow_with_the_square_of_the_rows() {
     for shape in [
@@ -95,7 +95,7 @@ fn ordering_and_finding_every_row_does_not_grow_with_the_square_of_the_rows() {
     }
 }
 
-#[trace("FR-226-AC-13")]
+#[trace("NFR-011-AC-5")]
 #[test]
 fn a_nested_id_is_found_through_the_given_comparison_and_a_flat_one_is_not() {
     let mut nested = id(1);
