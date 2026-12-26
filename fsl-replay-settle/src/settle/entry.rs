@@ -2155,7 +2155,9 @@ mod analyze_spill {
         body.insert("request_index".into(), json!(7));
         body.insert("kind".into(), json!("temporal-satisfaction"));
         entry["cause"] = json!({"type": "stopped", "stop": entry["cause"]["stop"]});
-        let read = |entry| read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap();
+        let read = |entry: &Value| {
+            read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap()
+        };
         assert!(read(&entry).is_ok());
 
         entry["cause"]["stop"]["setting"] = json!("model_check.max_states");
