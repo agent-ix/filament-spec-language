@@ -317,3 +317,46 @@ pub fn declaration_bytes<E: PolicyBudgetFailure>(
     result.map_err(E::encoding)?;
     Ok(output.bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automaton::TimedClaimError;
+    use filament_exact::{Cancel, EffectiveId, StorageClass, ValueLimits};
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to clone a held identity of `links` declarations.
+    fn bytes_to_clone(links: usize) -> u64 {
+        let limits = ValueLimits {
+            integer_bits: 1 << 10,
+            decimal_digits: 1 << 10,
+            scale_expansion: 1 << 10,
+            text_input_bytes: 1 << 20,
+            text_scalars: 1 << 20,
+            normalized_scalars: 1 << 20,
+            unit_edges: 1 << 10,
+            value_occurrences: 1 << 20,
+        };
+        let bounds = Bounds::new(limits, Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
+        let keys = (0..links).map(|level| {
+            let node = format!("n{level:06}");
+            OriginalDeclarationKey::construct("p".to_owned(), node, &bounds, &storage)
+        });
+        let held = EffectiveId::from_chain(keys, &bounds, &storage);
+        let held = held.ok().flatten().expect("the chain builds");
+        let budget = Budget::<TimedClaimError>::new(&bounds, &storage);
+        let mut cloned = None;
+        let measured = allocation_counter::measure(|| cloned = budget.effective(&held).ok());
+        assert_eq!(cloned, Some(held));
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn cloning_a_held_owner_chain_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_clone(256), bytes_to_clone(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
+}

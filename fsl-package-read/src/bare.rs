@@ -3170,3 +3170,35 @@ pub(crate) fn admitted_name<T>(
         Err(stop) => Err(identity_stopped("identity-file-name")(stop)),
     }
 }
+
+#[cfg(test)]
+mod effective_chain_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to read an identity of `links` declarations.
+    fn bytes_to_read(links: usize) -> u64 {
+        let link = |level| LinkJson {
+            package: "p".to_owned(),
+            node: format!("n{level:06}"),
+        };
+        let effective = EffectiveJson {
+            chain: (0..links).map(link).collect(),
+        };
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let mut read = None;
+        let measured = allocation_counter::measure(|| {
+            read = effective_id(&effective, &malformed, &bounds, &storage).ok();
+        });
+        assert_eq!(read.expect("the chain reads").owner_chain().len(), links);
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn reading_an_identity_file_chain_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_read(256), bytes_to_read(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
+}

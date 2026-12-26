@@ -237,3 +237,44 @@ const RULE_QUALIFY_ID: &str = "filament.model.normalize.qualify/v1";
 const RULE_INHERIT_ID: &str = "filament.model.normalize.inherit/v2";
 const RULE_SUBSET_ID: &str = "filament.model.normalize.subset/v2";
 const RULE_REDEFINE_ID: &str = "filament.model.normalize.redefine/v2";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to read an identity of `links` declarations.
+    fn bytes_to_read(links: usize) -> u64 {
+        let mut texts = vec!["some".to_owned(); links];
+        texts.push("none".to_owned());
+        for level in 0..links {
+            texts.extend(["p".to_owned(), format!("n{level:06}")]);
+        }
+        let row = |text| serde_json::json!({"type_ref": 0, "value": text});
+        let members: Vec<CheckedModelCorrespondenceMember> =
+            serde_json::from_value(texts.into_iter().map(row).collect())
+                .expect("the rows are members");
+        let (bounds, storage) = crate::term_scan::deep::limits();
+        let mut cursor = Cursor {
+            members: &members,
+            literal_kinds: &[LiteralKind::Text],
+            at: 0,
+            bounds: &bounds,
+            storage: &storage,
+        };
+        let mut read = None;
+        let measured = allocation_counter::measure(|| {
+            read = cursor.optional_effective_id().ok().flatten();
+        });
+        assert_eq!(read.expect("the chain reads").owner_chain().len(), links);
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn reading_an_owner_chain_from_rows_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_read(256), bytes_to_read(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
+}

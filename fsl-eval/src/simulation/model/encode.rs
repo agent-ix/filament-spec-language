@@ -1550,6 +1550,27 @@ mod tests {
         assert_eq!(parsed(&text), Some(reference));
     }
 
+    /// Reading an owner chain allocates no buffer for an owner's own shorter
+    /// chain, so its allocations grow with the chain and not with its square.
+    /// Neither the list of links nor the chain passes through these lengths,
+    /// because each doubles or takes the whole length.
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn reading_a_deep_owner_chain_builds_no_shorter_chain() {
+        let reference = reference_to(owned_chain(999), "object");
+        let text = reference_enc(&reference)
+            .canonical_text(Limits::new(u64::MAX))
+            .expect("the reference encodes");
+        for prefix in [300, 700, 900] {
+            let bytes = prefix * std::mem::size_of::<OriginalDeclarationKey>();
+            fsv_failing_allocator::arm_size(bytes, 0);
+            let (bounds, storage) = roomy();
+            let read = parse_reference(&text, &bounds, &storage);
+            assert_eq!(fsv_failing_allocator::disarm(), None, "{prefix} links");
+            assert_eq!(read.ok().flatten().as_ref(), Some(&reference));
+        }
+    }
+
     #[trace("FR-196-AC-6", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     #[test]
     fn borrowed_reference_encoding_preserves_the_owner_schema() {

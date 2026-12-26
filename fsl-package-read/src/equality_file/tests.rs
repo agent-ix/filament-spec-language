@@ -777,3 +777,28 @@ fn quantity_and_map_value_types_encode_as_the_spec_states() {
         Err(EqualityFileRefusal::Malformed { .. })
     ));
 }
+
+/// The bytes allocated to read an identity of `links` declarations.
+fn bytes_to_read_effective(links: usize) -> u64 {
+    let (bounds, storage) = limits();
+    let (joins, _) = joins(&bounds, &storage);
+    let link = |level| {
+        object(vec![
+            ("package", text("p")),
+            ("node", text(format!("n{level:06}"))),
+        ])
+    };
+    let json = object(vec![("chain", Json::Array((0..links).map(link).collect()))]);
+    let mut read = None;
+    let measured = allocation_counter::measure(|| read = effective_from(&joins, &json).ok());
+    assert_eq!(read.expect("the chain reads").owner_chain().len(), links);
+    measured.bytes_total
+}
+
+#[trace("NFR-011-AC-4")]
+#[test]
+fn reading_an_effective_identity_allocates_in_proportion_to_its_length() {
+    let _ = allocation_counter::measure(|| {});
+    let (short, long) = (bytes_to_read_effective(256), bytes_to_read_effective(1024));
+    assert!(long < 6 * short, "{short} bytes became {long}");
+}

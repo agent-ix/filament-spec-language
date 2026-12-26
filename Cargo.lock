@@ -1692,6 +1692,7 @@ dependencies = [
 name = "fsl-eval-kernel"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-exact",
@@ -1754,6 +1755,7 @@ dependencies = [
 name = "fsl-foundation"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-exact",
  "filament-semantic-value",
@@ -1942,6 +1944,7 @@ dependencies = [
 name = "fsl-package-read"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",
@@ -2289,6 +2292,7 @@ dependencies = [
 name = "fsl-replay-planner"
 version = "0.4.0"
 dependencies = [
+ "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",

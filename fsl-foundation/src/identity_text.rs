@@ -358,3 +358,31 @@ pub(crate) fn with_shape_limits<T>(check: impl FnOnce(&WireLimits<'_>) -> T) -> 
     let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
     check(&WireLimits::new(&bounds, &storage))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to read an identity of `links` declarations.
+    fn bytes_to_read(links: usize) -> u64 {
+        let link = |level| json!({"package": "p", "node": format!("n{level:06}")});
+        let text = Value::Array((0..links).map(link).collect()).to_string();
+        with_shape_limits(|w| {
+            let mut read = None;
+            let measured = allocation_counter::measure(|| {
+                read = effective_from_text(&text, w).ok().flatten();
+            });
+            assert_eq!(read.expect("the chain reads").owner_chain().len(), links);
+            measured.bytes_total
+        })
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn reading_an_owner_chain_from_text_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_read(256), bytes_to_read(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
+}

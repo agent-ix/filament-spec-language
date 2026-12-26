@@ -369,3 +369,40 @@ impl EffectiveIdRead {
 pub fn bind_owner(parent: &mut EffectiveIdRead, owner: EffectiveIdRead) {
     parent.owner_effective_type = Some(Box::new(owner));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{fixture_bounds, fixture_storage};
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to build the identity a read form of `links`
+    /// declarations holds.
+    fn bytes_to_type(links: usize) -> u64 {
+        let form = (0..links).fold(None, |owner, level| {
+            Some(Box::new(EffectiveIdRead {
+                owner_effective_type: owner,
+                original: DeclarationKeyWire {
+                    package: "p".to_owned(),
+                    node: format!("n{level:06}"),
+                },
+            }))
+        });
+        let form = form.expect("the chain has a link");
+        let (bounds, storage) = (fixture_bounds(), fixture_storage());
+        let mut typed = None;
+        let measured = allocation_counter::measure(|| {
+            typed = form.typed(bounds, storage).ok();
+        });
+        assert_eq!(typed.expect("the chain builds").owner_chain().len(), links);
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn typing_a_read_owner_chain_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_type(256), bytes_to_type(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
+}
