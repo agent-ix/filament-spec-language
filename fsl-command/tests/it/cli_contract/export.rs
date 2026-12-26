@@ -165,16 +165,16 @@ temporal Bounded using t over (c: Counter::Counter) clock "model-steps" on origi
 }
 "#;
 
-fn export_boolean_parameter(profile: &str, extension: &str) -> String {
-    let case = Case::new();
+fn boolean_parameter_request(case: &Case, source: &str, profile: &str) -> Value {
     let request = counter_request(
-        &case,
-        BOOLEAN_PARAMETER_COUNTER.as_bytes(),
+        case,
+        source.as_bytes(),
         json!({"profile": profile, "obligations": ["Bounded"], "initial": "start.json"}),
     );
     let mut model: Value = serde_json::from_slice(MODEL).unwrap();
     let identity = "ix://test/counter/Counter/inc/enabled";
-    model["types"][1]["operations"][0]["params"] = json!([{
+    let operation = &mut model["types"][1]["operations"][0];
+    operation["params"] = json!([{
         "identity": identity,
         "name": "enabled",
         "typeRef": "ix://filament/native/Boolean",
@@ -185,7 +185,18 @@ fn export_boolean_parameter(profile: &str, extension: &str) -> String {
         "origin": {"generated": {"generatorIdentity": identity, "generatorVersion": "1.0.0",
             "inputIdentities": [identity]}}
     }]);
+    operation["returns"] = json!({
+        "typeRef": "ix://filament/native/Boolean",
+        "nullable": false,
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}
+    });
     case.json("counter.json", &model);
+    request
+}
+
+fn export_boolean_parameter(profile: &str, extension: &str) -> String {
+    let case = Case::new();
+    let request = boolean_parameter_request(&case, BOOLEAN_PARAMETER_COUNTER, profile);
     let filename = format!("counter.{extension}");
     let target = case.path(&filename);
     let path = case.json("export.json", &request);
@@ -282,6 +293,34 @@ fn boolean_parameter_exports_lean_transition_and_fidelity() {
         ),
         "{text}"
     );
+}
+
+#[test]
+#[trace("TC-2106", "FR-756-AC-4")]
+fn boolean_parameter_export_refuses_a_referenced_operation_result() {
+    let source =
+        BOOLEAN_PARAMETER_COUNTER.replace("(enabled implies self.value = 1)", "(result = enabled)");
+    for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
+        let case = Case::new();
+        let request = boolean_parameter_request(&case, &source, profile);
+        let target = case.path("exported");
+        let outcome = selected_export(
+            &case.json("export.json", &request),
+            &RequestOverrides {
+                output: Some(&target),
+                ..RequestOverrides::default()
+            },
+        );
+        let document = outcome.expect("export", "unsupported", 21);
+        assert_eq!(
+            document["result"]["export"]["refusal"]["construct"],
+            "value/parameter"
+        );
+        let diagnostic = outcome.diagnostic("unimplemented_capability");
+        let message = diagnostic["message"].as_str().unwrap();
+        assert!(message.contains("reads the operation result"), "{message}");
+        assert!(!target.exists());
+    }
 }
 
 #[test]

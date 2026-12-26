@@ -707,6 +707,7 @@ enum Combine {
 struct Lowering<'l, 'a> {
     lowerer: &'l mut Lowerer<'a>,
     lows: Vec<Low>,
+    reject_result: bool,
 }
 
 impl Walk for Lowering<'_, '_> {
@@ -789,6 +790,7 @@ impl Lowering<'_, '_> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-756-AC-4")]
     fn node(
         &mut self,
         position: usize,
@@ -809,6 +811,13 @@ impl Lowering<'_, '_> {
                 .find(|member| str_of(member, "name") == Some("name"))
                 .and_then(|member| member["value"]["value"].as_str())
                 .ok_or_else(|| refusal(&construct, "a parameter has no name"))?;
+            if self.reject_result && name == "result" {
+                return defer_at(
+                    position,
+                    &construct,
+                    "the clause reads the operation result",
+                );
+            }
             // The receiver is the operation's object-typed `self` parameter; a
             // declared parameter spelled `self` is an ordinary `p_` parameter
             // (FSpec FR-814).
@@ -969,10 +978,11 @@ impl Lowerer<'_> {
     }
 
     /// Lower the expression `visit` and everything it reaches.
-    fn lower_visit(&mut self, visit: Visit) -> Lower<Low> {
+    fn lower_visit(&mut self, visit: Visit, reject_result: bool) -> Lower<Low> {
         let mut lowering = Lowering {
             lowerer: self,
             lows: Vec::new(),
+            reject_result,
         };
         if let ControlFlow::Break(refusal) = walk(&mut lowering, visit) {
             return Err(refusal);
@@ -981,14 +991,17 @@ impl Lowerer<'_> {
     }
 
     fn term(&mut self, term: &Value, primed: bool) -> Lower<Low> {
-        self.lower_visit(Visit::Term {
-            term: term.clone(),
-            primed,
-        })
+        self.lower_visit(
+            Visit::Term {
+                term: term.clone(),
+                primed,
+            },
+            false,
+        )
     }
 
     fn node(&mut self, position: usize, primed: bool) -> Lower<Low> {
-        self.lower_visit(Visit::Node { position, primed })
+        self.lower_visit(Visit::Node { position, primed }, false)
     }
 
     #[ix_trace_rs::string_edge]
@@ -1799,6 +1812,11 @@ pub(super) fn lower(
         };
         let mut per = Vec::new();
         for operation in &object.operations {
+            // Action signatures bind the receiver and declared inputs.
+            let reject_result = operation
+                .params
+                .iter()
+                .any(|param| matches!(param.kind, Kind::Bool));
             let mut lowered = OpLow {
                 pre: Vec::new(),
                 post: Vec::new(),
@@ -1811,7 +1829,13 @@ pub(super) fn lower(
                     lowered.node = anchor;
                 }
                 let low = lowerer
-                    .term(&clause.expression, clause.kind == "postcondition")
+                    .lower_visit(
+                        Visit::Term {
+                            term: clause.expression.clone(),
+                            primed: clause.kind == "postcondition",
+                        },
+                        reject_result,
+                    )
                     .map_err(attribute)?;
                 match clause.kind.as_str() {
                     "precondition" => lowered.pre.push(low.clause(&mut lowerer.exprs)),
