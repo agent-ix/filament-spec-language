@@ -73,6 +73,7 @@ pub(crate) const FSL_ABOVE_CORE: &[&str] = &[
     "fsl-analyze",
     "fsl-inspect",
     "fsl-jit",
+    "fsl-plan",
 ];
 
 /// The driver repository's crates: the driver library and the crates above

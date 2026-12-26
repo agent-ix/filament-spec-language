@@ -1848,6 +1848,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-jit",
  "fsl-package",
+ "fsl-plan",
  "fsl-qualification",
  "fsl-semantics",
  "ix-trace-rs",
@@ -2024,6 +2025,15 @@ dependencies = [
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fsl-plan"
+version = "0.1.0"
+dependencies = [
+ "filament-exact",
+ "fsl-eval",
+ "ix-trace-rs",
 ]
 
 [[package]]

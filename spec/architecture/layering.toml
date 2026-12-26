@@ -1498,9 +1498,18 @@ normal = [
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-plan",
     "fsl-semantics",
 ]
 dev = ["fsl-qualification", "fsl-cst", "fsl-forms", "fsl-jit"]
+build = []
+
+[[packages]]
+name = "fsl-plan"
+layer = "X"
+core = false
+normal = ["filament-exact", "fsl-eval"]
+dev = []
 build = []
 
 [[packages]]

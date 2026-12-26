@@ -37,7 +37,7 @@ use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
-use crate::analysis::analysis;
+use fsl_plan::analysis::analysis;
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use crate::prepared::fault;
 use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage as Outside};

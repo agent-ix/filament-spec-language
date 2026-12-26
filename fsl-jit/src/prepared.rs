@@ -26,8 +26,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
-use crate::analysis::analysis;
-use crate::coverage::coverage;
+use fsl_plan::analysis::analysis;
+use fsl_plan::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
 use crate::translate::{register_kind, type_of, Compiler, Failure, Op, RegisterKind};

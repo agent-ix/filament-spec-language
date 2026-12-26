@@ -25,7 +25,7 @@ use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
 use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 
-use crate::analysis::analysis;
+use fsl_plan::analysis::analysis;
 use crate::invariant::JitInvariant;
 use crate::translate::{divide, NativeArithmetic, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
@@ -1061,7 +1061,7 @@ impl KernelState<'_, '_> {
             OpKind::IterationAbsorb {
                 shape,
                 value_type,
-                summand,
+                summand: summand_site,
                 result_boolean,
                 result_integer,
             } => {
@@ -1087,7 +1087,9 @@ impl KernelState<'_, '_> {
                                 Ok(value)
                             }
                             Err(fsl_eval::value::collections::ValueCollectionHalt::SumSeedOutOfDomain) => {
-                                let location = summand.as_ref().ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
+                                let location = summand_site
+                                    .as_ref()
+                                    .ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
                                 Err(Halt::LocatedStop(
                                     Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
                                     location.clone(),

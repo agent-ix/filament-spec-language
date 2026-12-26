@@ -32,7 +32,7 @@ const ANALYSIS_WORKSPACE_BYTES: u64 = 1 << 20;
 /// handle is never cancelled: a conversion has no loop that depends on a
 /// value's size beyond the fixed limits above, and it holds no lease past the
 /// conversion.
-pub(crate) struct Analysis {
+pub struct Analysis {
     bounds: Bounds,
     storage: StorageBudget,
 }
@@ -43,21 +43,23 @@ static ANALYSIS: LazyLock<Analysis> = LazyLock::new(|| Analysis {
 });
 
 /// The representation-conversion context, shared by every prepare and call.
-pub(crate) fn analysis() -> &'static Analysis {
+pub fn analysis() -> &'static Analysis {
     &ANALYSIS
 }
 
 impl Analysis {
-    pub(crate) fn bounds(&self) -> &Bounds {
+    /// Exact conversion bounds for prepare-time representation decisions.
+    pub fn bounds(&self) -> &Bounds {
         &self.bounds
     }
 
-    pub(crate) fn storage(&self) -> &StorageBudget {
+    /// Workspace shared by prepare-time representation decisions.
+    pub fn storage(&self) -> &StorageBudget {
         &self.storage
     }
 
     /// `value` as a signed 128-bit integer, when it fits.
-    pub(crate) fn to_i128(&self, value: &Integer) -> Option<i128> {
+    pub fn to_i128(&self, value: &Integer) -> Option<i128> {
         if !value.is_negative() {
             return value.to_u64().map(i128::from).or_else(|| self.parse(value));
         }
@@ -65,7 +67,7 @@ impl Analysis {
     }
 
     /// `value` as a signed 64-bit integer, when it fits.
-    pub(crate) fn to_i64(&self, value: &Integer) -> Option<i64> {
+    pub fn to_i64(&self, value: &Integer) -> Option<i64> {
         if let Some(magnitude) = value.to_u64() {
             return i64::try_from(magnitude).ok();
         }
