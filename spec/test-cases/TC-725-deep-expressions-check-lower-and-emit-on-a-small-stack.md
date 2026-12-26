@@ -14,7 +14,7 @@ Verify that the checker types, lowers and emits 100,000-deep expressions
 over arenas and explicit stacks, and that every emitted body is in FR-322's
 five-stratum grammar.
 
-Scope: FR-258-AC-1, FR-258-AC-5.
+Scope: FR-258-AC-1, FR-258-AC-5, FR-258-AC-7.
 
 ## Test Procedure
 
@@ -29,7 +29,8 @@ Run every step on a thread spawned with a 512 KiB stack unless the step says oth
 2. Walk every node body of the checked packages of step 1 and of TC-415,
    classifying each position as Leaf, Group, Tuple, Member or Body.
 
-Tag the tests `#[trace("TC-725", "FR-258-AC-1")]`, `#[trace("TC-725", "FR-258-AC-5")]`.
+Tag the tests `#[trace("TC-725", "FR-258-AC-1")]`, `#[trace("TC-725", "FR-258-AC-5")]`,
+`#[trace("TC-725", "FR-258-AC-7")]`.
 
 ## Expected Results
 

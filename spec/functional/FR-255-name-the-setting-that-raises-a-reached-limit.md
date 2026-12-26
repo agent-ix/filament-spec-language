@@ -177,7 +177,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `dependency.import_edges` | S4 source resolution | edge count | `DependencyLimits` import_edges | 16384 edges |
 | `dependency.source_bytes` | S4 source resolution | input bytes | `DependencyLimits` source_bytes | 16777216 bytes |
 | `identity.input_bytes` | identity encoding | input bytes | `AssemblyLimits` identity (`IdentityLimits` input_bytes), carried into checking, bundle linking and exploration keys | 16777216 bytes |
-| `replay.input_bytes` | replay envelope readers | input bytes | the replay readers' encoded-byte bound | 1048576 bytes |
+| `replay.input_bytes` | replay envelope readers | input bytes | the replay readers' encoded-byte bound | 16777216 bytes |
 | `format.output_bytes` | format | input bytes | `fsl_cst::format::FormatLimits` output_bytes | 1048576 bytes |
 | `render.output_bytes` | render | input bytes | `fsl_replay::RenderLimits` output_bytes | 16777216 bytes |
 | `i2.input_bytes` | I2 v2 reader | input bytes | the v2 read limits' artifact bytes | 16777216 bytes |
@@ -210,7 +210,9 @@ engine limits and the typed inspection operation's limit have their own table
 
 S2 has no limit of its own (FR-257). `replay.input_bytes` bounds the replay
 request and envelope bytes themselves, so it is raised from the library and
-the CLI, and a request's own `stage_limits` does not carry it. A configurable
+the CLI, and a request's own `stage_limits` does not carry it. A replay's
+input includes the emitted package it reads, so its default takes
+`emit.output_bytes`'s 16777216. A configurable
 limit FSL adds later takes a name by the same rule and a row in this table.
 Another exception, besides the supplied-value ceilings of FR-277, is the
 monitor target's event rate, an exact fraction owned by FR-251 under the
@@ -1014,6 +1016,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-76 | A suspended evaluation reserves its pending operands and suspended-task bytes against `storage.session_bytes` before growth. A deep pending list that needs more than the bound stops with cause `storage-limit` naming `storage.session_bytes`, the bound and the needed bytes, before the allocation, and releases every reserved byte when the session is dropped. | Test (TC-3312) |
 | FR-255-AC-77 | A collection builder reserves its element and key bytes against `storage.builder_bytes` before each growth, including growth by duplicate-heavy input that is later collapsed, and releases them when the builder or its result is dropped. A builder whose large leaves or key bytes need more than the bound stops with cause `storage-limit` naming `storage.builder_bytes`, the bound and the needed bytes, and the distinct-result semantics of the builder are unchanged below the bound. | Test (TC-3312) |
 | FR-255-AC-78 | With an evaluator cache on and with it off, a deep pending list that exceeds `storage.session_bytes`, and large leaves or high-duplicate-rate input that exceed `storage.builder_bytes`, each end with a `storage-limit` stop naming that owner's setting, its bound and the needed bytes, and not with an allocation failure or an abort; the cache's bound does not change the stop. | Test (TC-3312) |
+| FR-255-AC-79 | A certified claim over a program whose compiled package is above 1048576 bytes and below 16777216 bytes settles `proved` with every setting at its default. With `replay.input_bytes` at 1048576 the same request does not settle `proved`. | Test |
 
 ## Status
 

@@ -734,7 +734,8 @@ outcomes, which precede every product, are the item's.
 
 ### Expansions shared by claims
 
-- The claims of one analyze request that read the same model from the same
+- The claims of one analyze request, on the source route or over a selected
+  package, that read the same model from the same
   initial states, under the same limits and proof bounds, SHALL generate the
   expansion of a state once: an engine run for a later claim reads the
   successors and findings an earlier claim's engine run generated for that
@@ -793,6 +794,7 @@ outcomes, which precede every product, are the item's.
 | FR-126-AC-35 | Over the protocol subject whose only cycle is `fork` then `join` around two empty branches, `always eventually[1,1] holds(k.v = 0)` is `Violated`: the atom holds at every protocol position, but neither transition advances counted interval distance, so no position at distance one satisfies the eventuality. | Test |
 | FR-126-AC-35 | A valid positive `spill_memory_ceiling_bytes` reached when spilling cannot continue returns `Stopped{ResourceExhausted, {SpillMemoryBytes, ceiling_bytes}}`, which FR-127 settles `incomplete` with `limit_reached{limit: spill_memory_bytes, setting: model_check.spill_memory_ceiling_bytes, value: ceiling_bytes}`. A zero or malformed ceiling is refused before exploration. Injected create, read, write, flush, verify, close and remove failures return `ModelCheckRefusal::SpillStorage` with the affected store, operation, stable category and segment when available; no such refusal returns a model verdict or certificate. | Test (TC-3245) |
 | FR-126-AC-36 | Two engine runs of one request over the same counter model: the second reads the four successors of the initial state that the first generated and generates none. An engine run under another `max_candidates`, or of another request, generates them itself, and all give the same successors in the same order. | Test |
+| FR-126-AC-37 | One analyze request with two `always` and two `possible` claims over the Counter model, whose value counts from 0 to 3, generates four engine expansions, one for each state, where four requests with one claim each generate four apiece. The source route and a request that selects the compiled package give the same counts, and every claim is `proved`. | Test |
 
 ## Dependencies
 
