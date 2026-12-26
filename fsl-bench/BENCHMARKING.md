@@ -451,8 +451,10 @@ Append `limits` to run separate admission probes. Each binary search varies
 one preparation ceiling and leaves the other at its default. Report the
 minimum passing limit only for supported entries.
 
-The analyzer accepts a single manifest `--limit i2.steps=N` and the historical
-`i2.work_units=N` spelling from the lock example. Both supply the same number
-to the current I2 visit limit. Other command options fail resolution.
+The lock case `analyze-served-weak-each` runs under current analyze defaults.
+Its exact historical manifest includes `--limit i2.work_units=50000000`, a
+removed command counter (see fsl-command/src/command/limits.rs). The harness
+recognizes only that fixture and still checks its expected exit code. Other
+unsupported options fail resolution.
 The sampling probe accepts `mc sample <epsilon> [workers]` with one worker by
 default. Each worker count uses the same seed.

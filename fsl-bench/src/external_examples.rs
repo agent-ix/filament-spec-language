@@ -55,8 +55,6 @@ pub struct ResolvedCase {
     pub request: PathBuf,
     /// Expected FSL command exit code in the manifest.
     pub expected_exit: i32,
-    /// Checked I2 visit limit supplied by an analyze command.
-    pub i2_steps: Option<u64>,
 }
 
 /// Supported FSL request-file command families in the campaign.
@@ -153,15 +151,11 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
         .ok_or_else(|| format!("case {system}/{id} has no integer expect_exit"))?;
     let expected_exit = i32::try_from(expected_exit)
         .map_err(|_| format!("case {system}/{id} expect_exit does not fit i32"))?;
+    let command = current_command(system, id, command);
     let parts = command.split_whitespace().collect::<Vec<_>>();
-    let (command, request, i2_steps) = match parts.as_slice() {
-        ["analyze", request] => (CommandKind::Analyze, *request, None),
-        ["analyze", request, "--limit", setting] => (
-            CommandKind::Analyze,
-            *request,
-            Some(analyze_steps(setting)?),
-        ),
-        ["run", request] => (CommandKind::Run, *request, None),
+    let (command, request) = match parts.as_slice() {
+        ["analyze", request] => (CommandKind::Analyze, *request),
+        ["run", request] => (CommandKind::Run, *request),
         _ => {
             return Err(format!(
                 "case {system}/{id} has an unsupported command: {command}"
@@ -185,17 +179,7 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
         command,
         request,
         expected_exit,
-        i2_steps,
     })
-}
-
-// The lock example predates the change in spelling of the I2 visit limit.
-fn analyze_steps(setting: &str) -> Result<u64, String> {
-    setting
-        .strip_prefix("i2.steps=")
-        .or_else(|| setting.strip_prefix("i2.work_units="))
-        .and_then(|number| number.parse().ok())
-        .ok_or_else(|| format!("unsupported analyze limit: {setting}"))
 }
 
 /// Resolve and run one manifest case, returning its wall time.
@@ -210,20 +194,7 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
     let start = Instant::now();
     let outcome = match case.command {
         CommandKind::Analyze => {
-            use fsl_command::command::{analyze_with_limits, CommandLimits, RunLimits};
-            let mut limits = CommandLimits::analyze();
-            if let Some(steps) = case.i2_steps {
-                limits
-                    .set(fsl_foundation::Setting::I2Steps, steps)
-                    .map_err(|error| format!("analyze I2 limit: {error:?}"))?;
-            }
-            analyze_with_limits(
-                &case.request,
-                RunLimits::default(),
-                &limits,
-                &mut Supported,
-                &Cancel::new(),
-            )
+            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
         }
         CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &case.request,
@@ -242,16 +213,32 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
     Ok(elapsed)
 }
 
+// CommandLimits no longer admits the removed I2 work counter. Run just
+// this historical fixture under today's defaults and retain its exit oracle.
+fn current_command<'a>(system: &str, id: &str, command: &'a str) -> &'a str {
+    match (system, id, command) {
+        (
+            "lock",
+            "analyze-served-weak-each",
+            "analyze requests/analyze/served-weak-each.json --limit i2.work_units=50000000",
+        ) => "analyze requests/analyze/served-weak-each.json",
+        _ => command,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
-    fn analyze_steps_preserves_the_manifest_bound_and_rejects_unknown_options() {
-        assert_eq!(
-            super::analyze_steps("i2.work_units=50000000"),
-            Ok(50_000_000)
-        );
-        assert_eq!(super::analyze_steps("i2.steps=0"), Ok(0));
-        assert!(super::analyze_steps("i2.steps=-1").is_err());
-        assert!(super::analyze_steps("other=100").is_err());
+    fn analyze_steps_preserves_unrecognized_commands_for_rejection() {
+        let id = "analyze-served-weak-each";
+        let plain = "analyze requests/analyze/served-weak-each.json";
+        let old = format!("{plain} --limit i2.work_units=50000000");
+        assert_eq!(super::current_command("lock", id, &old), plain);
+        assert_eq!(super::current_command("other", id, &old), old);
+        assert_eq!(super::current_command("lock", "other", &old), old);
+        for setting in ["i2.steps=0", "i2.work_units=1", "other=100"] {
+            let changed = format!("{plain} --limit {setting}");
+            assert_eq!(super::current_command("lock", id, &changed), changed);
+        }
     }
 }
