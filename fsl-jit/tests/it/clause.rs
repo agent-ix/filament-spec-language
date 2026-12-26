@@ -532,7 +532,10 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
             )
         })
         .expect("the JIT returns the bounded sequence stop");
-        assert_eq!(actual.location, expected.evaluation.location);
+        assert!(!matches!(
+            expected.evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(_))
+        ));
         assert_eq!(actual.location.as_ref(), Some(&expected_location));
         assert!(!matches!(
             actual.outcome,
