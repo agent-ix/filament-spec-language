@@ -110,6 +110,7 @@ pub enum KernelOp<'g> {
         boolean: bool,
         integer: bool,
     },
+    SequenceBound,
     SequenceStart,
     SequenceHasNext,
     SequenceAdvance,

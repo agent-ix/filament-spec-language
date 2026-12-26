@@ -168,12 +168,26 @@ enum Work<'g> {
         join: BlockId,
         output: SlotId,
     },
-    SequenceStart {
+    SequenceLow {
         owner: CheckedNode<'g>,
         low: CheckedNode<'g>,
         high: CheckedNode<'g>,
         body: CheckedNode<'g>,
         binder: Slot,
+    },
+    SequenceHigh {
+        owner: CheckedNode<'g>,
+        high: CheckedNode<'g>,
+        body: CheckedNode<'g>,
+        binder: Slot,
+        low_value: SlotId,
+    },
+    SequenceStart {
+        owner: CheckedNode<'g>,
+        high: CheckedNode<'g>,
+        body: CheckedNode<'g>,
+        binder: Slot,
+        low_value: SlotId,
     },
     SequenceBack {
         owner: CheckedNode<'g>,
@@ -424,13 +438,60 @@ impl<'g> Lower<'g, '_, '_> {
                 self.builder.switch(join);
                 self.values.push(output);
             }
-            Work::SequenceStart {
+            Work::SequenceLow {
                 owner,
                 low,
                 high,
                 body,
                 binder,
-            } => self.sequence_start(owner, low, high, body, binder)?,
+            } => {
+                let low_value = self.pop()?;
+                self.kernel(
+                    low,
+                    KernelOp::SequenceBound,
+                    [Some(low_value), None],
+                    Rep::Handle,
+                );
+                self.work.push(Work::SequenceHigh {
+                    owner,
+                    high,
+                    body,
+                    binder,
+                    low_value,
+                });
+            }
+            Work::SequenceHigh {
+                owner,
+                high,
+                body,
+                binder,
+                low_value,
+            } => {
+                self.work.push(Work::SequenceStart {
+                    owner,
+                    high,
+                    body,
+                    binder,
+                    low_value,
+                });
+                self.work.push(Work::Visit(high));
+            }
+            Work::SequenceStart {
+                owner,
+                high,
+                body,
+                binder,
+                low_value,
+            } => {
+                let high_value = self.pop()?;
+                self.kernel(
+                    high,
+                    KernelOp::SequenceBound,
+                    [Some(high_value), None],
+                    Rep::Handle,
+                );
+                self.sequence_start(owner, low_value, high_value, body, binder)?;
+            }
             Work::SequenceBack {
                 owner,
                 state,
@@ -537,14 +598,13 @@ impl<'g> Lower<'g, '_, '_> {
                 body,
                 ..
             } => {
-                self.work.push(Work::SequenceStart {
+                self.work.push(Work::SequenceLow {
                     owner: node,
                     low: node.at(*low),
                     high: node.at(*high),
                     body: node.at(*body),
                     binder: *slot,
                 });
-                self.work.push(Work::Visit(node.at(*high)));
                 self.work.push(Work::Visit(node.at(*low)));
             }
             NodeKind::Connective(connective, _, left, right) => {
@@ -672,6 +732,7 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
+    #[implements("FR-560-AC-5", "FR-560-AC-8")]
     fn case_check(
         &mut self,
         owner: CheckedNode<'g>,
@@ -762,16 +823,15 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(found)
     }
 
+    #[implements("FR-560-AC-5")]
     fn sequence_start(
         &mut self,
         owner: CheckedNode<'g>,
-        _low: CheckedNode<'g>,
-        _high: CheckedNode<'g>,
+        low_value: SlotId,
+        high_value: SlotId,
         body: CheckedNode<'g>,
         binder: Slot,
     ) -> Result<(), BodyFailure> {
-        let high_value = self.pop()?;
-        let low_value = self.pop()?;
         let state = self.kernel(
             owner,
             KernelOp::SequenceStart,

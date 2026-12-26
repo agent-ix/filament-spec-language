@@ -60,7 +60,7 @@ pub fn first_outside(
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key,
 /// or the stop of a declaration read or type copy.
-#[implements("FR-560-AC-3")]
+#[implements("FR-560-AC-3", "FR-560-AC-8")]
 fn first_outside_body(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],

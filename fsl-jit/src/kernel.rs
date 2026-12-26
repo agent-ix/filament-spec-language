@@ -1044,6 +1044,11 @@ impl KernelState<'_, '_> {
                     store(values, exec, payload)
                 }
             }
+            ShimOp::Kernel(OpKind::SequenceBound) => {
+                let integer = integer_operand(op, values, a, 0)?.integer()?;
+                bounds.check(LimitKind::IntegerBits, integer.magnitude_bits())?;
+                Ok(a)
+            }
             ShimOp::Kernel(OpKind::SequenceStart) => {
                 let low = integer_operand(op, values, a, 0)?
                     .integer()?
