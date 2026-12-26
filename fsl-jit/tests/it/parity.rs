@@ -7,20 +7,25 @@ use ix_trace_rs::trace;
 use fsl_jit::Jit;
 use fsl_qualification::{run_parity, ParityInputs, ParityLimits};
 
-use crate::common::{interpreted, jitted, package_with_mode, prepare, ROOMY};
+use crate::common::{int, interpreted, jitted, package_with_mode, prepare, rational, ROOMY};
 
 #[trace("FR-563-AC-23", "FR-093-AC-67")]
 #[test]
 fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {
     let package = package_with_mode(
-        "function narrow_small using v(): Int[0, 3] pure { convert<Int[0, 3]>(7) }\n\
-         function fractional using v(): Integer pure { convert<Integer>(rational(1, 2)) }",
+        "function narrow_small using v(x: Integer): Int[0, 3] pure { convert<Int[0, 3]>(x) }\n\
+         function fractional using v(x: Rational[0, 20; 1, 10]): Integer pure { convert<Integer>(x) }",
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let prepared = prepare(&package, &["narrow_small", "fractional"]);
-    for function in ["narrow_small", "fractional"] {
-        let expected = interpreted(&package, function, &[], ROOMY);
-        let actual = jitted(&prepared, &package, function, &[], ROOMY);
+    let cases = [
+        ("narrow_small", int(7)),
+        ("fractional", filament_exact::Value::Rational(rational(1, 2))),
+    ];
+    for (function, argument) in &cases {
+        let arguments = std::slice::from_ref(argument);
+        let expected = interpreted(&package, function, arguments, ROOMY);
+        let actual = jitted(&prepared, &package, function, arguments, ROOMY);
         assert_eq!(actual.result, expected.result, "{function}");
     }
 }
