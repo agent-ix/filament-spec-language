@@ -26,6 +26,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const DOMAIN: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+const PACKAGE_NAME: &str = "protocol-delivery-fixture";
 const TYPE: &str = "ix://acme/orders/Gadget";
 const POPULATION: &str = "ix://acme/orders/gadgets";
 const OTHER_POPULATION: &str = "ix://acme/orders/otherGadgets";
@@ -131,7 +132,7 @@ fn with_payload(
     let package = CheckedPackage::link(
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
-            "protocol delivery fixture".to_owned(),
+            PACKAGE_NAME.to_owned(),
             unit,
             models,
             Vec::new(),

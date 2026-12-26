@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source and strict package protocol record enumeration under a candidate bound.
 
-use super::{route, subject, system, with_payload, Fixture, OTHER_POPULATION, TYPE};
+use super::{route, subject, system, with_payload, Fixture, OTHER_POPULATION, PACKAGE_NAME, TYPE};
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::{ExpansionFailure, SubjectSystem, TransitionSystem};
@@ -86,7 +86,7 @@ fn with_package<R>(fixture: &Fixture, read_system: impl FnOnce(&ProtocolSystem<'
     let read = fsl_package::read_evaluation_emission(
         &fixture.package,
         &emission,
-        fsl_semantics::library::LibraryName::new("protocol-narrowing").expect("library name"),
+        fsl_semantics::library::LibraryName::new(PACKAGE_NAME).expect("library name"),
         &fixture.packages,
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
