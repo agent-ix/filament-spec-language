@@ -41,6 +41,7 @@ impl BarePackage<'_> {
         graph: &WireGraph,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Vec<super::BareStateClauseDeclaration>, ImportedClauseFailure> {
+        self.reject_ambiguous_state_clause_names()?;
         let bounds = preparation.bounds();
         let storage = preparation.storage_owner();
         let preparation = RefCell::new(preparation);

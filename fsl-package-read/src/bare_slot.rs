@@ -172,6 +172,12 @@ pub enum BareSelectionFailure {
     /// The descriptor names no slot (FR-390 "Selection and supply admission",
     /// rules 1 and 2).
     Slot(SlotSelectionFailure),
+    /// A bare claim name matches state-clause declarations from multiple
+    /// qualified paths, so the reader cannot select one declaration.
+    AmbiguousClaimName {
+        /// The bare claim suffix whose declarations collide.
+        name: String,
+    },
     /// A binder type has no kernel representation in the admitted closure.
     Unsupported(Box<UnsupportedView>),
     /// A function parameter has no native run value form.
@@ -233,6 +239,9 @@ impl BareSelectionFailure {
             Self::NativeJoin(_) => Err(fault("native-world-work-denial-is-not-a-slot-selection")),
             Self::Slot(failure) => Err(failure),
             Self::Unsupported(view) => Ok(*view),
+            Self::AmbiguousClaimName { .. } => {
+                Err(fault("ambiguous-claim-name-is-not-a-slot"))
+            }
             Self::FunctionParameterType { view, .. } | Self::FunctionResultType { view, .. } => {
                 Ok(*view)
             }
@@ -258,6 +267,7 @@ impl BareSelectionFailure {
             | Self::Equality(_)
             | Self::Slot(_)
             | Self::Unsupported(_)
+            | Self::AmbiguousClaimName { .. }
             | Self::FunctionParameterType { .. }
             | Self::FunctionResultType { .. } => None,
         }
