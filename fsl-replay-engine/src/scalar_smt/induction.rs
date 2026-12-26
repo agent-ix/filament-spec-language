@@ -393,7 +393,7 @@ impl Encoder<'_, '_> {
     }
 
     fn combine<C>(
-        &self,
+        &mut self,
         node: &NodeKind<C, CheckedLiteral>,
         values: &mut Vec<Expression>,
         role: &'static str,
