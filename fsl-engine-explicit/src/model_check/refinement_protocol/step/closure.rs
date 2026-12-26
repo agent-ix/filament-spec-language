@@ -3,7 +3,7 @@
 use super::{
     charge_closure_path, fault, protocol_class, protocol_key_verdict, AbstractProtocolSystem,
     Budget, EvalContext, ModelCheckLimit, ModelFinding, ProtocolCandidate, ProtocolTrace,
-    RefinementRead, StepVerdict,
+    RefinementRead, StepVerdict, Undetermined,
 };
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
 use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
@@ -171,6 +171,14 @@ pub(super) fn protocol_closure_traces(
                     if expanded > remaining_transitions {
                         return Err(Box::new(StepVerdict::Stopped(
                             ModelCheckLimit::MaxTransitions.stop_record(transition_limit, None),
+                        ))
+                        .into());
+                    }
+                    if expansion.findings.iter().any(|finding| {
+                        matches!(finding, ModelFinding::ProtocolExpressionUndetermined { .. })
+                    }) {
+                        return Err(Box::new(StepVerdict::Undetermined(
+                            Undetermined::UndecidedSuccessor,
                         ))
                         .into());
                     }

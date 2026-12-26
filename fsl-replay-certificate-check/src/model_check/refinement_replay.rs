@@ -2119,7 +2119,7 @@ fn protocol_relation_edges(
     if expansion
         .findings
         .iter()
-        .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+        .any(ModelFinding::leaves_successors_undecided)
     {
         return Ok(Err(Found::Undetermined));
     }
@@ -2924,7 +2924,7 @@ fn replay_protocol_divergence(
             if expansion
                 .findings
                 .iter()
-                .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+                .any(ModelFinding::leaves_successors_undecided)
             {
                 return Ok(Found::Undetermined);
             }
@@ -3085,7 +3085,7 @@ fn protocol_enabled_at(
     if expansion
         .findings
         .iter()
-        .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+        .any(ModelFinding::leaves_successors_undecided)
     {
         return Ok(Err(RefinementTraceSettlement::Inconclusive(
             no_value_cause(),

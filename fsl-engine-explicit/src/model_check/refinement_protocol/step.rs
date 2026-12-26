@@ -1255,7 +1255,7 @@ pub(crate) fn check_protocol_state_relations(
         if expansion
             .findings
             .iter()
-            .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            .any(ModelFinding::leaves_successors_undecided)
         {
             return Ok(ProtocolStateRelation::Undetermined { expanded });
         }

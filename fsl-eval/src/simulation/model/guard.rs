@@ -30,6 +30,20 @@ pub enum GuardSite {
     },
 }
 
+impl ModelFinding {
+    /// Whether this finding leaves the expanded state's successors unknown: a
+    /// contract clause or a protocol expression that could not be decided. A
+    /// reader of the successor list neither proves over it nor treats the
+    /// state as terminal.
+    #[must_use]
+    pub fn leaves_successors_undecided(&self) -> bool {
+        matches!(
+            self,
+            Self::ContractUndetermined { .. } | Self::ProtocolExpressionUndetermined { .. }
+        )
+    }
+}
+
 /// How an expansion's findings stop a reader.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GuardStop {

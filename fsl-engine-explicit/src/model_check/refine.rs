@@ -2699,13 +2699,7 @@ impl Run<'_, '_> {
                 ));
             }
         }
-        if expansion.findings.iter().any(|finding| {
-            matches!(
-                finding,
-                ModelFinding::ContractUndetermined { .. }
-                    | ModelFinding::ProtocolExpressionUndetermined { .. }
-            )
-        }) {
+        if expansion.findings.iter().any(ModelFinding::leaves_successors_undecided) {
             return Err(End::Undecided(SafetyUndecided::Undetermined(
                 Undetermined::UndecidedSuccessor,
             )));
@@ -3178,7 +3172,7 @@ impl Run<'_, '_> {
         if expansion
             .findings
             .iter()
-            .any(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+            .any(ModelFinding::leaves_successors_undecided)
         {
             return Err(End::Undecided(SafetyUndecided::Undetermined(
                 Undetermined::UndecidedSuccessor,

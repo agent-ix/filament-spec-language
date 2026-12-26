@@ -1502,13 +1502,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         while let Some(pending) = queue.pop_front() {
             self.poll()?;
             let (expansion, cut) = self.expand(&pending.state, &pending.at)?;
-            if expansion.findings.iter().any(|finding| {
-                matches!(
-                    finding,
-                    ModelFinding::ContractUndetermined { .. }
-                        | ModelFinding::ProtocolExpressionUndetermined { .. }
-                )
-            }) {
+            if expansion.findings.iter().any(ModelFinding::leaves_successors_undecided) {
                 return Err(Self::reject(CertificateRule::BadState, pending.at));
             }
             if let Some(recording) = &mut self.recording {
@@ -2635,13 +2629,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         if cut.instances {
             self.instance_limited.insert(at.model_state.clone());
         }
-        if expansion.findings.iter().any(|finding| {
-            matches!(
-                finding,
-                ModelFinding::ContractUndetermined { .. }
-                    | ModelFinding::ProtocolExpressionUndetermined { .. }
-            )
-        }) {
+        if expansion.findings.iter().any(ModelFinding::leaves_successors_undecided) {
             return Err(Self::reject(CertificateRule::BadState, at.clone()));
         }
         Ok((expansion, cut))
