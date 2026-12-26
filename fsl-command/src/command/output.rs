@@ -549,7 +549,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 | IntakeLimitKind::FixedRequestBytes { maximum }
                 | IntakeLimitKind::FixedDependentBytes { maximum } => {
                     let (limit, maximum) = (kind.as_str(), *maximum);
-                    match error.intake_option() {
+                    match super::intake_options::for_stop(error.operation, &error.cause) {
                         Some(option) => types::Details::ConfiguredBytes {
                             limit,
                             maximum,

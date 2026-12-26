@@ -639,11 +639,12 @@ fn artifact_intake_counts_the_unique_closure_bytes_at_exact_and_one_short_bounds
     }
 }
 
-/// FR-850-AC-19: a handoff whose files pass 8 MiB is analyzed at the published
-/// default limits to the source route's items.
+/// FR-850-AC-19: an equality-heavy handoff over 8 MiB is analyzed at the
+/// published default limits to the source route's items.
 #[test]
 #[trace("FR-850-AC-19", "TC-2410")]
 fn a_handoff_over_eight_mebibytes_is_analyzed_at_the_default_limits() {
+    const HANDOFF_ENUM_MEMBER_COUNT: usize = 270;
     let directory = tempfile::tempdir().unwrap();
     let directory = directory.path();
     let mut unit = format!(
@@ -653,12 +654,13 @@ fn a_handoff_over_eight_mebibytes_is_analyzed_at_the_default_limits() {
          post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
          temporal Bounded using paths over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= 3) }}\n"
     );
-    for at in 0..std::env::var("TMP_N").map_or(700, |n| n.parse().unwrap()) {
-        unit.push_str(&format!(
-            "function f{at} using v(n: Int[0, 9]): Boolean pure {{ n <= 9 and n >= {} }}\n",
-            at % 10
-        ));
+    unit.push_str("enum Large {");
+    for at in 0..HANDOFF_ENUM_MEMBER_COUNT {
+        unit.push_str(&format!("Case{at:05},"));
     }
+    unit.push_str(
+        "}\nfunction same using v(a: Large, b: Large): Boolean pure { a = b }\n",
+    );
     std::fs::write(directory.join("unit.native"), unit).unwrap();
     std::fs::write(
         directory.join("counter.json"),
@@ -697,7 +699,6 @@ fn a_handoff_over_eight_mebibytes_is_analyzed_at_the_default_limits() {
             .len()
     })
     .sum::<u64>();
-    eprintln!("BYTES {bytes}");
     assert!(bytes > 8 << 20, "the handoff has {bytes} bytes");
     let defaults = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
     let request = |selected: Value| {
