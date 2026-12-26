@@ -1212,6 +1212,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     )]
     #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
     #[implements("FR-731-AC-3")]
+    #[implements("FR-206-AC-14", "FR-206-AC-15")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1357,8 +1358,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         for (observed, committed, component, choices, records, race) in observations {
             let values = self
-                .model
-                .values_of(&record.record_type, &observed, &mut gathered.budget, ctx)?
+                .record_candidates(Reader { instance, path, node }, record, &observed, &mut gathered.budget, ctx)?
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-type-is-bounded"))?;
             for value in values {
                 if !self.admits(

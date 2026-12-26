@@ -293,6 +293,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     #[implements("FR-206-AC-7", "FR-206-AC-12")]
     #[implements("FSpec-FR-425-AC-15")]
     #[implements("FR-731-AC-3")]
+    #[implements("FR-206-AC-14", "FR-206-AC-15")]
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
@@ -386,9 +387,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let message_occurrence = self.message_occurrence(state, ordinal, path, node)?;
         let payloads = self
-            .model
-            .values_of(
-                &message.record.record_type,
+            .record_candidates(
+                Reader { instance, path, node },
+                &message.record,
                 &state.model,
                 &mut gathered.budget,
                 ctx,
@@ -981,6 +982,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// PD-4 for a waiting `send`: `full-queue` when some payload its
     /// constraint admits waits only on its queue's capacity, else
     /// `constraint`.
+    #[implements("FR-206-AC-14")]
     pub(super) fn send_cause(
         &self,
         state: &ProtocolState<M>,
@@ -994,8 +996,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut budget = self.model.budget();
         let mut findings = Vec::new();
         let payloads = self
-            .model
-            .values_of(&message.record.record_type, &state.model, &mut budget, ctx)?
+            .record_candidates(Reader { instance, path, node }, &message.record, &state.model, &mut budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
             if self.admits(

@@ -5,6 +5,7 @@
 
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
+use crate::value::record_targets::RecordTarget;
 use filament_exact::{
     ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType, NodeKey,
     ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
@@ -21,6 +22,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::Arc;
+
+mod record_targets;
 
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
@@ -2572,25 +2575,31 @@ pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
     ctx: &mut EvalContext<'_>,
     mut charge: impl FnMut() -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    composite_values_with_clock_references(value_type, objects, &[], types, orders, ctx, |_| {
+    composite_values_with_clock_references(value_type, objects, &[], types, orders, &[], ctx, |_| {
         charge()
     })
 }
 
+#[allow(clippy::too_many_arguments, reason = "preserve the shared ordered domain builder and charge hook")]
+#[implements("FR-206-AC-14")]
 pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionError>>(
     value_type: &ValueType,
     objects: &[ObjectReference],
     clock_references: &[ClockPlaceReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
+    targets: &[RecordTarget],
     ctx: &mut EvalContext<'_>,
     mut charge: impl FnMut(&mut EvalContext<'_>) -> Result<(), E>,
 ) -> Result<Option<Vec<Value>>, E> {
-    let Some(space) =
+    let Some(mut space) =
         Space::of_with_clock_references(value_type, objects, clock_references, types, orders, ctx)?
     else {
         return Ok(None);
     };
+    if !targets.is_empty() {
+        record_targets::restrict(&mut space, targets, types, ctx)?;
+    }
     let mut values = Vec::new();
     let mut index = 0u128;
     while let Some(value) = space.nth(index, ctx)? {

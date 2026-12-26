@@ -29,6 +29,8 @@ const DOMAIN: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semant
 const TYPE: &str = "ix://acme/orders/Gadget";
 const POPULATION: &str = "ix://acme/orders/gadgets";
 
+mod record_narrowing;
+
 struct Fixture {
     package: CheckedPackage,
     packages: fsl_semantics::model::intake::ModelPackageInput,
@@ -38,6 +40,18 @@ struct Fixture {
 }
 
 fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture {
+    with_payload(delivery, capacity, overflow, run, "", "Boolean", "m")
+}
+
+fn with_payload(
+    delivery: &str,
+    capacity: u64,
+    overflow: &str,
+    run: &str,
+    values: &str,
+    payload: &str,
+    fifo: &str,
+) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut domain: serde_json::Value =
         serde_json::from_slice(DOMAIN).expect("domain fixture JSON");
@@ -68,10 +82,11 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
          profile v = \"filament.value.complete/v1\";\n\
          profile p = \"filament.protocol.finite-global/v1\";\n\
          model M = \"acme/orders\";\n\
+         {values}\n\
          protocol P using p over (input: M::Gadget) on origin {{\n\
            role Seller on M::Gadget;\n\
            role Buyer on M::Gadget;\n\
-           channel Pay from Seller to Buyer carries Boolean ordering fifo by (m: Boolean) {{ m }} \
+           channel Pay from Seller to Buyer carries {payload} ordering fifo by (m: {payload}) {{ {fifo} }} \
              delivery {delivery} capacity {capacity} overflow {overflow};\n\
            run {run}\n\
            finish End as (outcome: Boolean) {{ true }};\n\
@@ -147,6 +162,14 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
 }
 
 fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
+    let subject = subject(fixture);
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built")
+}
+
+fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
     let universe = PopulationUniverse {
         population: filament_checked::key::DeclarationKey {
             package: "acme/orders".to_owned(),
@@ -169,14 +192,12 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
-        .expect("model subject built");
     let protocol = fixture
         .package
         .checked()
         .protocol("P")
         .expect("protocol checked");
-    let subject = ProtocolSubject {
+    ProtocolSubject {
         model: ModelSubject {
             simulation: request,
             proof_bounds: Vec::new(),
@@ -201,9 +222,7 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
         ],
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("default sc memory selected"),
-    };
-    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
-        .expect("protocol subject built")
+    }
 }
 
 fn send_transitions(

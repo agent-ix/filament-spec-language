@@ -209,6 +209,7 @@ pub(crate) use expression::evaluate_state_predicate_at_absent_key_with_reference
 pub(crate) use expression::evaluate_state_predicate_with_reference_bindings;
 pub use expression::object_environment_refusal;
 pub use expression::post_targets::{PostTarget, PostTargets};
+pub(crate) use expression::record_targets;
 pub use expression::{
     admit_arguments, call_checked_package_with_session_limits, evaluate_activation_guard,
     evaluate_activation_guard_at_absent_key, evaluate_bare_source_operation_clause,

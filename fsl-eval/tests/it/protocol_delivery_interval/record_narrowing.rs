@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Source and strict package protocol record enumeration under a candidate bound.
+
+use super::{route, subject, system, with_payload, Fixture};
+use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
+use fsl_eval::simulation::{ExpansionFailure, SubjectSystem, TransitionSystem};
+use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use ix_trace_rs::trace;
+
+const RECORDS: &str = "record Seed { part: Int[2, 2]; }\n\
+    record Payload { part: Int[0, 3]; count: Int[0, 3]; ok: Boolean; free: Boolean; }";
+
+fn fixture(send: bool, constraint: &str, max_candidates: u64) -> Fixture {
+    let target = if send {
+        format!("send Target via Pay as (r: Payload) {{ {constraint} }};")
+    } else {
+        format!("event Target by Seller as (r: Payload) {{ {constraint} }};")
+    };
+    let run =
+        format!("sequence Main {{ event Bind by Seller as (seed: Seed) {{ true }}; {target} }}");
+    let mut fixture = with_payload(
+        "at-most-once",
+        2,
+        "block",
+        &run,
+        RECORDS,
+        "Payload",
+        "m.part",
+    );
+    fixture.max_candidates = max_candidates;
+    fixture
+}
+
+fn with_package<R>(fixture: &Fixture, read_system: impl FnOnce(&ProtocolSystem<'_, Sc>) -> R) -> R {
+    let emission = fsl_package::emit(
+        &fixture.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+    )
+    .expect("emit fixture");
+    let read = fsl_package::read_evaluation_emission(
+        &fixture.package,
+        &emission,
+        fsl_semantics::library::LibraryName::new("protocol-narrowing").expect("library name"),
+        &fixture.packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+        fsl_package::SourceWitnessSupplier::new(&emission),
+    )
+    .expect("admit fixture");
+    let (bounds, storage) =
+        V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage)
+        .expect("identity witness");
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage)
+        .expect("equality witness");
+    let bare = BarePackage::new(read.admitted())
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &bounds,
+            &storage,
+        )
+        .expect("selected witnesses");
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        &fixture.packages,
+        ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .expect("package model input");
+    let mut subject = subject(fixture);
+    subject.model.simulation.input = input.input();
+    subject.memory = ResolvedMemory::resolve_package(
+        &bare
+            .protocol_execution_named("P")
+            .expect("read protocol")
+            .expect("P"),
+        &[],
+    )
+    .expect("package memory selection");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("package model subject");
+    let system =
+        ProtocolSystem::new_package(model, &subject, Sc, &mut route::root(&route::bounds()))
+            .expect("package protocol subject");
+    read_system(&system)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TargetExpansion {
+    successors: Vec<(Vec<u8>, Vec<u8>)>,
+    undecided: Vec<(String, fsl_eval::temporal::UndefinedCause)>,
+}
+
+fn expand_target(system: &ProtocolSystem<'_, Sc>) -> Result<TargetExpansion, ExpansionFailure> {
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let roots = system.try_initial(&mut ctx).expect("initial states settle");
+    let [root] = roots.as_slice() else {
+        panic!("one root")
+    };
+    let bind = system
+        .successors(root, &mut ctx)
+        .expect("bind the earlier record");
+    let [(_, state)] = bind.successors.as_slice() else {
+        panic!("one seed record")
+    };
+    let expansion = system.successors(state, &mut ctx)?;
+    let successors = expansion
+        .successors
+        .iter()
+        .map(|(step, state)| {
+            (
+                system.transition_key(step).expect("step identity"),
+                system.state_key(state, &ctx).expect("state identity").0,
+            )
+        })
+        .collect();
+    let undecided = expansion
+        .findings
+        .iter()
+        .map(|finding| {
+            finding
+                .undefined_protocol_expression()
+                .unwrap_or_else(|| panic!("unexpected finding {finding:?}"))
+        })
+        .collect();
+    Ok(TargetExpansion {
+        successors,
+        undecided,
+    })
+}
+
+#[test]
+#[trace("FR-206-AC-14")]
+fn narrowed_protocol_records_are_charged_before_the_residual_constraint() {
+    let constraint = "r.part = seed.part and r.count <= 1 and r.ok and r.count != 0";
+    for send in [true, false] {
+        let whole = fixture(send, &format!("not false and ({constraint})"), 64);
+        let reference = expand_target(&system(&whole)).expect("whole domain");
+        assert_eq!(reference.successors.len(), 2);
+        assert!(reference.undecided.is_empty());
+
+        let exact = fixture(send, constraint, 4);
+        assert_eq!(
+            expand_target(&system(&exact)).expect("four records"),
+            reference
+        );
+        assert_eq!(
+            with_package(&exact, expand_target).expect("four package records"),
+            reference
+        );
+
+        let below = fixture(send, constraint, 3);
+        let stop = expand_target(&system(&below)).expect_err("fourth candidate is stopped");
+        let ExpansionFailure::Stopped(record) = &stop else {
+            panic!("{stop:?}")
+        };
+        assert_eq!(record.setting, Some("expansion.max_candidates"));
+        assert_eq!(record.bound, Some(3));
+        assert_eq!(record.needed.map(|needed| needed.amount), Some(4));
+        assert_eq!(with_package(&below, expand_target), Err(stop));
+    }
+}
+
+#[test]
+#[trace("FR-206-AC-15")]
+fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
+    for send in [true, false] {
+        let unsafe_first = fixture(send, "r.count div r.part = 0 and r.part = seed.part", 64);
+        let before =
+            expand_target(&system(&unsafe_first)).expect("enumerate past the possible fault");
+        assert_eq!(before.undecided.len(), 16);
+        assert_eq!(
+            with_package(&unsafe_first, expand_target).expect("package whole domain"),
+            before
+        );
+
+        let safe_first = fixture(send, "r.part = seed.part and r.count div r.part = 0", 16);
+        let after = expand_target(&system(&safe_first)).expect("exclude zero before division");
+        assert!(after.undecided.is_empty());
+        assert_eq!(after.successors, before.successors);
+        assert_eq!(
+            with_package(&safe_first, expand_target).expect("package narrowed domain"),
+            after
+        );
+    }
+}

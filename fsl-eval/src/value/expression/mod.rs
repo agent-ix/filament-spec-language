@@ -63,6 +63,7 @@ pub(crate) use imported::OperationClause;
 #[cfg(test)]
 mod native_frame_tests;
 pub(super) mod post_targets;
+pub(crate) mod record_targets;
 mod protocol_slot;
 mod s6a;
 mod slot_admission;
