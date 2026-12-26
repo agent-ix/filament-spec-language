@@ -176,10 +176,6 @@ fn orders_package_with_population_clause_source(
 }
 
 fn reach_package() -> (CheckedPackage, Vec<u8>) {
-    reach_package_with_population_bound(2)
-}
-
-fn reach_package_with_population_bound(population_bound: u64) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let records = vec![
         object_type("Node"),
@@ -238,13 +234,13 @@ fn reach_package_with_population_bound(population_bound: u64) -> (CheckedPackage
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
-         bound B on M::nodes [{population_bound}]\n\
-         function seqHighFailure using v(): Integer pure {{ 1 + 1 }}\n\
+         bound B on M::nodes [2]\n\
+         function seqHighFailure using v(): Integer pure {{ 1 + 3 }}\n\
          invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
          invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
          invariant Seq using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n\
-         invariant SeqHighLimit using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 0 }}\n\
-         invariant SeqLowBeforeHigh using v on M::Node at current {{ size(seq(i in 2 .. seqHighFailure(): i)) = 0 }}\n\
+         invariant SeqHighLimit using v on M::Node at current {{ size(seq(i in 0 .. 4: i)) = 0 }}\n\
+         invariant SeqLowBeforeHigh using v on M::Node at current {{ size(seq(i in 4 .. seqHighFailure(): i)) = 0 }}\n\
          pre PreReach using v on M::Node::reroute {{ reaches(self, target, next) }}\n"
     )
     .into_bytes();
@@ -289,14 +285,6 @@ fn reach_package_with_population_bound(population_bound: u64) -> (CheckedPackage
 }
 
 fn reach_observations(package: &CheckedPackage, cycle: bool) -> AdmittedObservations {
-    reach_observations_with_population_size(package, cycle, 2)
-}
-
-fn reach_observations_with_population_size(
-    package: &CheckedPackage,
-    cycle: bool,
-    population_size: u64,
-) -> AdmittedObservations {
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let graph = package.checker_record();
     let checked = graph.checked();
@@ -367,7 +355,7 @@ fn reach_observations_with_population_size(
             environment: ObjectEnvironment::new(closure).with_population_sizes(
                 [(
                     fsl_semantics::model::key::PopulationKey::from_declaration(&key("nodes")),
-                    population_size,
+                    2,
                 )]
                 .into(),
             ),
@@ -482,7 +470,7 @@ fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
 #[trace("FR-560-AC-5", "FR-295-AC-2", "TC-780")]
 #[test]
 fn seq_checks_bounds_at_the_source_child_in_order() {
-    let (package, _) = reach_package_with_population_bound(1);
+    let (package, _) = reach_package();
     let package = Arc::new(package);
     let prepared = Jit
         .prepare(
@@ -496,11 +484,11 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
         )
         .expect("the sequence clauses prepare");
     let mut limits = crate::common::ROOMY;
-    limits.integer_bits = 1;
+    limits.integer_bits = 2;
     let bounds = crate::common::bounds(limits);
 
     for (clause_name, offending_bound) in [("SeqHighLimit", "high"), ("SeqLowBeforeHigh", "low")] {
-        let mut input = reach_observations_with_population_size(&package, true, 1);
+        let mut input = reach_observations(&package, true);
         let clause = package
             .checker_record()
             .checked()
