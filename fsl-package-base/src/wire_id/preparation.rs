@@ -8,7 +8,7 @@ use crate::native_row::NativeLedger;
 use filament_exact::{NodePathIter, Stop};
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashSet, TryReserveError};
 
 use filament_contract_model::{
     with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget, NativeJoinLocus,
@@ -703,6 +703,10 @@ fn comparison_profile_with<B: CheckedTraversalBudget + ?Sized>(
     Ok((amount, sink.depth))
 }
 
+fn reserve_path_stack_slot<T>(stack: &mut Vec<T>) -> Result<(), TryReserveError> {
+    stack.try_reserve(1)
+}
+
 struct KeyComparison<'a> {
     ledger: NativeLedger<'a>,
     structure: usize,
@@ -765,8 +769,9 @@ impl NodeIdentitySink for KeyComparison<'_> {
                 .ok_or(Self::Error::SizeOverflow)?,
         );
         self.ledger.poll()?;
-        self.ledger.reserve_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
-        stack.try_reserve_exact(1)?;
+        self.ledger
+            .reserve_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
+        reserve_path_stack_slot(stack)?;
         stack.push(path);
         Ok(())
     }
@@ -1017,6 +1022,64 @@ mod tests {
         path.extend(children.into_iter().map(PathSegment::Node));
         NodeKey::construct("paid-native-graph".to_owned(), path, 0, &bounds, &storage)
             .expect("native expected identity")
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn deep_projection_stack_capacity_requests_grow_quadratically_not_cubically() {
+        fn requested_profile_bytes(depth: usize) -> u64 {
+            let mut key = node("leaf", Vec::new());
+            for _ in 0..depth {
+                key = node("nested", vec![key]);
+            }
+
+            let (bounds, storage) = limits();
+            let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+            let mut profile = None;
+            let _ = allocation_counter::measure(|| {});
+            let measured = allocation_counter::measure(|| {
+                profile = Some(comparison_profile_with(&key, &budget));
+            });
+            profile
+                .expect("profile ran")
+                .expect("deep key profile succeeds");
+            measured.bytes_total
+        }
+
+        let four_thousand_terms = u128::from(requested_profile_bytes(4_000)) * 4_000;
+        let twelve_thousand_five_hundred_terms =
+            u128::from(requested_profile_bytes(12_500)) * 12_500;
+
+        println!(
+            "projected requested stack bytes: 4,000 terms={four_thousand_terms}, 12,500 terms={twelve_thousand_five_hundred_terms}"
+        );
+
+        assert!(four_thousand_terms > 0);
+        assert!(
+            twelve_thousand_five_hundred_terms <= four_thousand_terms.saturating_mul(16),
+            "12,500-term projected requests should stay near quadratic scaling: 4,000 terms requested {four_thousand_terms} bytes, 12,500 terms requested {twelve_thousand_five_hundred_terms} bytes"
+        );
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn deep_projection_stack_admission_refuses_before_allocating() {
+        let key = node("root", Vec::new());
+        let (bounds, _) = limits();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        let budget = CheckedNativeTraversalBudget::new(&bounds, &storage);
+        let _ = allocation_counter::measure(|| {});
+        let mut result = None;
+        let measured = allocation_counter::measure(|| {
+            result = Some(comparison_profile_with(&key, &budget));
+        });
+
+        assert!(matches!(
+            result.expect("profile ran"),
+            Err(WireGraphPreparationError::Stopped(Stop::Physical(_)))
+        ));
+        assert_eq!(measured.count_total, 0);
     }
 
     fn assert_index_memo_matches_scanner_across_shared_positive_and_empty_roots(
