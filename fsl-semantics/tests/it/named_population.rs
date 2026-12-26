@@ -428,7 +428,15 @@ fn a_bounded_population_sum_with_where_has_a_proved_range() {
     let clause = graph.checked().state_clause("Sum").expect("Sum");
     let sum = nodes(clause.body().root())
         .into_iter()
-        .find(|node| matches!(node.kind(), NodeKind::Query { visit: Visit::Sum, .. }))
+        .find(|node| {
+            matches!(
+                node.kind(),
+                NodeKind::Query {
+                    visit: Visit::Sum,
+                    ..
+                }
+            )
+        })
         .expect("a sum query");
     assert_eq!(
         sum.value_type(),

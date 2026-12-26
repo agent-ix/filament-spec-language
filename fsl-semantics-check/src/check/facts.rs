@@ -2529,6 +2529,7 @@ enum IntervalFrame {
     /// The node's interval is already on `values`.
     Done,
     Arithmetic(Arithmetic, Option<Interval>),
+    If,
     Negate,
 }
 
@@ -2537,6 +2538,7 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
     type Frame = IntervalFrame;
     type Stop = Infallible;
 
+    #[implements("FR-391-AC-10")]
     fn enter(
         &mut self,
         node: CheckedNode<'n>,
@@ -2583,6 +2585,13 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
                 children.push(node.at(*operand));
                 return ControlFlow::Continue(IntervalFrame::Negate);
             }
+            NodeKind::If {
+                then, otherwise, ..
+            } => {
+                children.push(node.at(*then));
+                children.push(node.at(*otherwise));
+                return ControlFlow::Continue(IntervalFrame::If);
+            }
             NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
                 latched(Interval::point(value, &exact))
             }
@@ -2616,6 +2625,7 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
         ControlFlow::Continue(IntervalFrame::Done)
     }
 
+    #[implements("FR-391-AC-10")]
     fn exit(&mut self, frame: IntervalFrame) -> ControlFlow<Infallible> {
         let (exact, latch) = (self.definedness.exact, &self.definedness.latch);
         match frame {
@@ -2642,6 +2652,15 @@ impl<'n> filament_walk::Walk for IntervalWalk<'_, '_, '_, 'n> {
                 self.values.push(
                     latch
                         .ok(operand.negate(&exact))
+                        .unwrap_or_else(Interval::unbounded),
+                );
+            }
+            IntervalFrame::If => {
+                let otherwise = self.values.pop().unwrap_or_else(Interval::unbounded);
+                let then = self.values.pop().unwrap_or_else(Interval::unbounded);
+                self.values.push(
+                    latch
+                        .ok(then.hull(&otherwise, &exact))
                         .unwrap_or_else(Interval::unbounded),
                 );
             }
