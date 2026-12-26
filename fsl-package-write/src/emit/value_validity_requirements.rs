@@ -618,6 +618,38 @@ fn relation_owned(graph: &SourceCheckedGraph) -> HashSet<&NodeKey> {
         .collect()
 }
 
+/// The nodes that operation-contract records may name as their claim, found in
+/// one pass.
+///
+/// FSpec FR-825 permits the original state-clause claim or operation
+/// frame, never an expression to which timed lowering rewrote its key.
+/// CW-05's presence read therefore remains an unwritten clause claim.
+fn written_claim_nodes(
+    ids: &StructuralIds,
+    graph: &SourceCheckedGraph,
+    nodes: &[CheckedSemanticNodeV2],
+    renamed: &[(NodeKey, NodeKey)],
+    relation_owned: &HashSet<&NodeKey>,
+) -> BTreeSet<CheckedNodeId> {
+    let mut wanted = BTreeSet::<CheckedNodeId>::new();
+    for (claim, source) in graph.requirements().iter() {
+        if source.requirements().kind() == Capability::OperationContract
+            && !relation_owned.contains(claim.node())
+        {
+            wanted.insert(node_id(ids, super::current_key(renamed, claim.node())));
+        }
+    }
+    nodes
+        .iter()
+        .filter(|node| {
+            wanted.contains(&node.node_id)
+                && node.node_tag.as_ref() == CheckedNodeTag::State.as_wire()
+                && matches!(node.semantic_form.as_ref(), "state_clause" | "frame")
+        })
+        .map(|node| node.node_id.clone())
+        .collect()
+}
+
 #[implements("FSpec-FR-825-AC-3")]
 pub(super) fn append(
     ids: &StructuralIds,
@@ -670,28 +702,8 @@ pub(super) fn append(
         ids,
         builtin_string_type_key(graph.checked().package_name(), bounds, storage)?,
     );
-    // FSpec FR-825 permits the original state-clause claim or operation
-    // frame, never an expression to which timed lowering rewrote its key.
-    // CW-05's presence read therefore remains an unwritten clause claim.
-    // Find the actual permitted claim nodes in one pass.
     let relation_owned = relation_owned(graph);
-    let mut wanted = BTreeSet::<CheckedNodeId>::new();
-    for (claim, source) in graph.requirements().iter() {
-        if source.requirements().kind() == Capability::OperationContract
-            && !relation_owned.contains(claim.node())
-        {
-            wanted.insert(node_id(ids, super::current_key(renamed, claim.node())));
-        }
-    }
-    let written: BTreeSet<CheckedNodeId> = nodes
-        .iter()
-        .filter(|node| {
-            wanted.contains(&node.node_id)
-                && node.node_tag.as_ref() == CheckedNodeTag::State.as_wire()
-                && matches!(node.semantic_form.as_ref(), "state_clause" | "frame")
-        })
-        .map(|node| node.node_id.clone())
-        .collect();
+    let written = written_claim_nodes(ids, graph, nodes, renamed, &relation_owned);
     let mut omitted_claims = BTreeSet::new();
     let mut package = WrittenGraph::new(nodes, source_map);
     for (claim, source) in graph.requirements().iter() {
