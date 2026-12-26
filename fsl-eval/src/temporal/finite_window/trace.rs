@@ -238,7 +238,7 @@ impl TimestampedTrace {
             .map(|position| numbers.count(position.stamp))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
-        WindowTrace::timed(stamps, ctx)
+        WindowTrace::timed_suffix(u64::try_from(self.base).unwrap_or(u64::MAX), stamps, ctx)
     }
 
     /// Admit `positions`, given in any order. A trace with no position is

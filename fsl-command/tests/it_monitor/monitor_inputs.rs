@@ -789,6 +789,79 @@ fn binding(clock_name: &str) -> TraceBinding {
 }
 
 #[test]
+#[trace("FR-643-AC-11", "FR-820-AC-8")]
+fn timed_snapshot_capture_releases_expired_documents_and_resumes() {
+    use fsl_analyze::monitor_session::{
+        MonitorObservation, MonitorOpen, MonitorPosition, MonitorStamp, MonitorTraceKind,
+    };
+    use fsl_replay::spine::ProgressLowerBoundary;
+
+    let mut documents = ModelDocuments::new(document(false));
+    let refs: Vec<_> = (0..16)
+        .map(|at| documents.start(&format!("capture-{at}"), &[("c1", if at == 12 { 2 } else { 0 })]))
+        .collect();
+    let source = header("filament.temporal.timed/v1").replace(
+        "model M =",
+        "profile model_time = \"filament.temporal.complete/v1\";\nmodel M =",
+    ) + "dimension Time; unit ms : Time = rational(1, 1); time M dense unit ms;\n\
+          temporal Capture using t over (c: M::Counter) clock \"model-time\"\n\
+          on each (q: M::Counter) when (q.value > 0) {\n\
+            capture start: Integer = q.value;\n\
+            eventually[0 ms, 2 ms] holds(c.value > start)\n\
+          }";
+    let compiled = compile(&documents, source);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        retained_positions: 3,
+        ..limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES)
+    };
+    let open = || MonitorOpen {
+        clauses: vec![model_clause("Capture")],
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &documents.packages,
+        sources: &compiled.sources,
+        temporal_selections: &[],
+    };
+    let mut session = crate::monitor_incremental::MonitorSession::open(
+        compiled.unit.package(), open(), &limits, &cancel,
+    ).unwrap();
+    for (at, reference) in refs.iter().enumerate() {
+        let step = session.step(MonitorObservation {
+            position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
+            stamp: Some(MonitorStamp::Exact(
+                fsl_package::number::ExactRational::new(i64::try_from(at).unwrap(), 1).unwrap()
+            )),
+            order_key: None,
+            missing: &[],
+        }, &cancel).unwrap_or_else(|failure| panic!("snapshot {at}: {failure:?}"));
+        let status = &step.statuses[0].1;
+        if at < 15 {
+            assert!(!status.is_settled(), "{at}: {status:?}");
+        } else {
+            assert_eq!(status.record().category, Category::Violation, "{status:?}");
+            assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(12));
+        }
+        if at == 12 {
+            let saved = session.checkpoint().unwrap();
+            let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+            let carried: serde_json::Value =
+                serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
+            assert_eq!(carried["identity_window"]["base"], 9);
+            assert_eq!(carried["positions"].as_array().unwrap().len(), 4);
+            session = crate::monitor_incremental::MonitorSession::resume(
+                compiled.unit.package(), &saved, open(), &limits, &cancel,
+            ).unwrap();
+            assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+        }
+    }
+}
+
+#[test]
 #[trace("FR-643-AC-22", "FSpec-FR-114-AC-6")]
 fn admitted_model_snapshot_readings_report_every_breach() {
     use fsl_analyze::monitor_session::{

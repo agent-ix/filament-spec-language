@@ -132,7 +132,7 @@ impl<'a> Held<'a> {
     pub(super) fn get(self, slot: usize) -> Option<&'a Value> {
         match self {
             Self::Listed(samples) => samples.get(slot),
-            Self::Tape(tape) => match tape.entries().get(slot)? {
+            Self::Tape(tape) => match tape.entry(u64::try_from(slot).ok()?)? {
                 super::tape::TapeEntry::Held(sample)
                 | super::tape::TapeEntry::Anchored(sample, _) => Some(sample),
                 super::tape::TapeEntry::Read(_) | super::tape::TapeEntry::Object(_) => None,

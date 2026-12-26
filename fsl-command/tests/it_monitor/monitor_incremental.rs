@@ -377,6 +377,143 @@ fn a_future_captured_activation_can_need_an_older_observation_for_its_past_windo
 }
 
 #[test]
+#[trace("FR-643-AC-11", "FR-820-AC-10")]
+fn progress_captures_keep_the_active_suffix_across_checkpoint() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal CapturedEvent using e over (r: Reading) clock \"events\"\n\
+         on each (q: Reading) when (q.level = 3) {{\n\
+             capture start: Int[0,9] = q.level;\n\
+             eventually[0,2] holds(r.level > start)\n\
+         }}\n\
+         temporal CapturedTime using w over (r: Reading) clock \"plant-ms\"\n\
+         on each (q: Reading) when (q.level = 3) {{\n\
+             capture start: Int[0,9] = q.level;\n\
+             eventually[0,2] holds(r.level > start)\n\
+         }}"
+    ));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(8) };
+    for (clause, kind, binding) in [
+        ("CapturedEvent", MonitorTraceKind::Progressed, events_binding()),
+        ("CapturedTime", MonitorTraceKind::Timestamped, stamped_binding()),
+    ] {
+        let request = || MonitorOpen {
+            clauses: clauses(&[clause]),
+            kind,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: Some(binding.clone()),
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        };
+        let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let observe = |session: &mut MonitorSession<'_>, at, level| {
+            let text = text(level);
+            let observation = if kind == MonitorTraceKind::Timestamped {
+                stamped(&text, at)
+            } else {
+                sample(&text)
+            };
+            let step = session.step(observation, &cancel)
+                .unwrap_or_else(|failure| panic!("{clause} observation {at}: {failure:?}"));
+            let progress = session.assert_progress(progress(at), &cancel)
+                .unwrap_or_else(|failure| panic!("{clause} assertion {at}: {failure:?}"));
+            [step, progress]
+        };
+        for at in 0..60 {
+            let level = [3, 4, 0][usize::try_from(at % 3).unwrap()];
+            for step in observe(&mut session, at, level) {
+                assert!(step.statuses.iter().all(|(_, status)| !status.is_settled()), "{clause} at {at}");
+            }
+        }
+        let state = session.checkpoint().unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(state.as_bytes()).unwrap();
+        let active: serde_json::Value =
+            serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
+        assert!(active["positions"].as_array().unwrap().len() <= 6, "{clause}");
+        assert!(active["identity_window"]["base"].as_u64().unwrap() >= 54, "{clause}");
+        session = MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel).unwrap();
+        assert_eq!(session.checkpoint().unwrap().as_bytes(), state.as_bytes());
+        let mut breaches = Vec::new();
+        for (at, level) in [(60, 3), (61, 0), (62, 0), (63, 0)] {
+            for step in observe(&mut session, at, level) {
+                for (name, status) in step.statuses {
+                    if step.changed.contains(&name) && status.record().category.exit_code() == 10 {
+                        breaches.push(status.settlement().unwrap().reading.as_ref().unwrap().position);
+                    }
+                }
+            }
+        }
+        assert_eq!(breaches, [Some(60)], "{clause}");
+    }
+}
+
+#[test]
+#[trace("FR-643-AC-11", "FR-820-AC-2")]
+fn progressed_aggregate_keeps_only_the_window_members_after_many_anchors() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal EventAggregate using e over (r: Reading) clock \"events\"\n\
+         on each (q: Reading) {{ count where holds(r.level = 2) over past[0,2] min_count 0 <= 1 }}\n\
+         temporal TimeAggregate using w over (r: Reading) clock \"plant-ms\"\n\
+         on each (q: Reading) {{ count where holds(r.level = 2) over past[0 ms,2 ms] min_count 0 <= 1 }}"
+    ));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(8) };
+    for (name, kind, binding) in [
+        ("EventAggregate", MonitorTraceKind::Progressed, events_binding()),
+        ("TimeAggregate", MonitorTraceKind::Timestamped, stamped_binding()),
+    ] {
+        let request = || MonitorOpen {
+            clauses: clauses(&[name]),
+            kind,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: Some(binding.clone()),
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        };
+        let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let step = |session: &mut MonitorSession<'_>, at, level| {
+            let record = text(level);
+            let observation = if kind == MonitorTraceKind::Timestamped {
+                stamped(&record, at)
+            } else {
+                sample(&record)
+            };
+            let observed = session.step(observation, &cancel)
+                .unwrap_or_else(|failure| panic!("{name} observation {at}: {failure:?}"));
+            let covered = session.assert_progress(progress(at), &cancel)
+                .unwrap_or_else(|failure| panic!("{name} assertion {at}: {failure:?}"));
+            [observed, covered]
+        };
+        for at in 0..60 {
+            for result in step(&mut session, at, 0) {
+                assert!(result.statuses.iter().all(|(_, status)| !status.is_settled()), "{name} at {at}");
+            }
+        }
+        let saved = session.checkpoint().unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+        let active: serde_json::Value =
+            serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
+        assert!(active["positions"].as_array().unwrap().len() <= 6, "{name}");
+        assert!(active["texts"].as_array().unwrap().len() <= 4, "{name}");
+        session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+        assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+        step(&mut session, 60, 2);
+        assert!(step(&mut session, 61, 2).iter().any(|result| result.statuses.iter().any(|(_, status)| {
+            status.record().category.exit_code() == 10
+                && status.settlement().unwrap().reading.as_ref().unwrap().position == Some(61)
+        })), "{name}");
+    }
+}
+
+#[test]
 #[trace("FR-643-AC-11", "FSpec-FR-364-AC-30")]
 fn finite_event_and_fixed_samples_keep_breaches_after_quiet_eviction_and_resume() {
     let source = format!(
@@ -667,6 +804,55 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
     assert_eq!(updated.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
     let updated: serde_json::Value = serde_json::from_slice(updated.as_bytes()).unwrap();
     assert_eq!(updated["ledger_window"][0]["boundary"]["first_position"], 2);
+}
+
+#[test]
+#[trace("FSpec-FR-094-AC-14", "FR-643-AC-22")]
+fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie() {
+    let world = world();
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 1, ..limits(DEFAULT_RETAINED_POSITIONS) };
+    let request = || MonitorOpen {
+        clauses: clauses(&["T"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let early = text(0);
+    let late = text(1);
+    let tied = |value, key| MonitorObservation {
+        order_key: Some(spine::TimestampedOrderKey { authority: "fixture".into(), key }),
+        ..stamped(value, 0)
+    };
+    session.step(tied(&early, 0), &cancel).unwrap();
+    session.step(tied(&late, 1), &cancel).unwrap();
+    session.assert_progress(progress(0), &cancel).unwrap();
+    let saved = session.checkpoint().unwrap();
+    let mut resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    for monitor in [&mut session, &mut resumed] {
+        let conflict = |monitor: &mut MonitorSession<'_>, observation| {
+            let Err(StageFailure::Refused(MonitorRefusal::Contradiction(refusal))) =
+                monitor.step(observation, &cancel)
+            else {
+                panic!("covered observation must be refused")
+            };
+            assert_eq!(monitor.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+            refusal.contradiction
+        };
+        let expired = conflict(monitor, tied(&early, 0));
+        assert_eq!(expired.dimension, ContradictedDimension::Completeness);
+        assert!(matches!(expired.retained,
+            fsl_foundation::progress::ProgressValue::MonitorBoundary { first_position: 1, .. }
+        ));
+        let held = conflict(monitor, tied(&late, 1));
+        assert_eq!(held.dimension, ContradictedDimension::Watermark);
+    }
 }
 
 #[test]
@@ -2242,6 +2428,42 @@ fn a_resumed_checkpoint_continues_as_the_original_does() {
         .map(refusal),
         Some(MonitorRefusal::State { .. })
     ));
+}
+
+#[test]
+#[trace("FR-643-AC-4")]
+fn checkpoint_refuses_out_of_range_call_count_and_unknown_clause_member() {
+    let world = world();
+    let cancel = Cancel::new();
+    let limits = limits(DEFAULT_RETAINED_POSITIONS);
+    let request = || MonitorOpen {
+        clauses: clauses(&["Never"]),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let state = session.checkpoint().unwrap();
+    let good: serde_json::Value = serde_json::from_slice(state.as_bytes()).unwrap();
+    let refuses = |document: serde_json::Value| {
+        let state = MonitorState::from_bytes(serde_json::to_vec(&document).unwrap());
+        assert!(matches!(
+            MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel)
+                .err().map(refusal),
+            Some(MonitorRefusal::State { .. })
+        ), "{document}");
+    };
+    let mut calls = good.clone();
+    calls["calls"] = serde_json::json!(u64::MAX);
+    refuses(calls);
+    let mut member = good;
+    member["clauses"][0]["ignored"] = serde_json::json!(true);
+    refuses(member);
 }
 
 /// FR-643-AC-4 (TC-1667): a clause whose window bound is `u64::MAX` still

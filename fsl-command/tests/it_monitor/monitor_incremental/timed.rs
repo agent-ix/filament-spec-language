@@ -772,6 +772,54 @@ temporal Bounded using t over (s: Step) clock "wall" on origin {
 }
 "#;
 
+#[test]
+#[trace("FR-643-AC-11", "FR-820-AC-8")]
+fn timed_completed_captures_release_stamps_and_values_before_settlement() {
+    let world = world_source(&format!(
+        "{SOURCE}\n\
+         temporal Capture using t over (r: Reading) clock \"plant\"\n\
+         on each (q: Reading) when (q.req) {{\n\
+            capture needs_ack: Boolean = q.req;\n\
+            eventually[0 ms, 200 ms] holds(r.ack = needs_ack)\n\
+         }}"
+    ));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(3) };
+    let request = || MonitorOpen {
+        clauses: clauses(&["Capture"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    for at in 0..60 {
+        let step = feed(&mut session, at % 3 == 0, at % 3 == 1, stamp(at * 100, 1)).unwrap();
+        assert!(!step.statuses[0].1.is_settled(), "at {at}");
+    }
+    let state = session.checkpoint().unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(state.as_bytes()).unwrap();
+    let active: serde_json::Value =
+        serde_json::from_str(saved["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(active["identity_window"]["base"], 56);
+    assert_eq!(active["timed"]["stamps"].as_array().unwrap().len(), 4);
+    assert!(active["texts"].as_array().unwrap().is_empty());
+    session = MonitorSession::resume(world.unit.package(), &state, request(), &limits, &cancel).unwrap();
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), state.as_bytes());
+    for (at, req) in [(60, true), (61, false), (62, false), (63, false)] {
+        let step = feed(&mut session, req, false, stamp(at * 100, 1)).unwrap();
+        if at == 63 {
+            let status = &step.statuses[0].1;
+            assert_eq!(status.record().category.exit_code(), 10, "{status:?}");
+            assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(60));
+        }
+    }
+}
+
 fn step_sample(open_calls: u32) -> String {
     format!(
         r#"{{"open_calls":{{"integer":"{open_calls}"}},"started":{{"boolean":{}}}}}"#,

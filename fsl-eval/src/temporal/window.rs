@@ -213,7 +213,7 @@ pub struct WindowTrace(Stamps);
 #[derive(Debug, Eq, PartialEq)]
 enum Stamps {
     Positions { len: u64 },
-    Timed(Vec<Rational>),
+    Timed { base: u64, stamps: Vec<Rational> },
 }
 
 impl WindowTrace {
@@ -230,6 +230,15 @@ impl WindowTrace {
     /// [`LetterStop::Window`] where the stamps decrease, and the stop of a
     /// comparison that stops at a bound or an interruption.
     pub fn timed(stamps: Vec<Rational>, ctx: &EvalContext<'_>) -> Result<Self, LetterStop> {
+        Self::timed_suffix(0, stamps, ctx)
+    }
+
+    /// Carry the exact timestamps still available, at absolute positions.
+    pub(crate) fn timed_suffix(
+        base: u64,
+        stamps: Vec<Rational>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, LetterStop> {
         let numbers = Numbers::of(ctx);
         for pair in stamps.windows(2) {
             let decreases = numbers
@@ -239,13 +248,13 @@ impl WindowTrace {
                 return Err(WindowRefusal::TimestampsDecrease.into());
             }
         }
-        Ok(Self(Stamps::Timed(stamps)))
+        Ok(Self(Stamps::Timed { base, stamps }))
     }
 
     fn len(&self) -> u64 {
         match &self.0 {
             Stamps::Positions { len } => *len,
-            Stamps::Timed(stamps) => u64::try_from(stamps.len()).unwrap_or(u64::MAX),
+            Stamps::Timed { base, stamps } => base.saturating_add(u64::try_from(stamps.len()).unwrap_or(u64::MAX)),
         }
     }
 
@@ -267,9 +276,9 @@ impl WindowTrace {
                     None => 0..0,
                 })
             }
-            (Stamps::Timed(stamps), PastWindow::Duration { a, b }) => {
-                let upto = usize::try_from(position)
-                    .ok()
+            (Stamps::Timed { base, stamps }, PastWindow::Duration { a, b }) => {
+                let upto = position.checked_sub(*base)
+                    .and_then(|index| usize::try_from(index).ok())
                     .and_then(|index| stamps.get(..=index))
                     .ok_or(WindowRefusal::OutsideTrace { position })?;
                 let now = upto
@@ -287,11 +296,11 @@ impl WindowTrace {
                     numbers.holds(OrderingOperator::LessOrEqual, stamp, &newest)
                 })
                 .map_err(stopped)?;
-                let widen = |index: usize| u64::try_from(index).unwrap_or(u64::MAX);
+                let widen = |index: usize| base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
                 Ok(widen(lo)..widen(hi.max(lo)))
             }
             (Stamps::Positions { .. }, PastWindow::Duration { .. })
-            | (Stamps::Timed(_), PastWindow::Positions { .. }) => {
+            | (Stamps::Timed { .. }, PastWindow::Positions { .. }) => {
                 Err(WindowRefusal::WindowKindMismatch.into())
             }
         }
