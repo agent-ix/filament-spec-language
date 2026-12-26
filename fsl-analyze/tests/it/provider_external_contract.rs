@@ -402,15 +402,17 @@ impl ExternalProvider for ScalarUnsatProvider {
 }
 
 #[test]
-#[trace("FR-1065-AC-3", "FSpec-FR-483-AC-3")]
+#[trace("FR-1065-AC-3", "FR-1065-AC-10", "FSpec-FR-483-AC-2")]
 fn scalar_unsat_distinguishes_unreached_from_reached_division() {
-    const DEAD: &str =
-        "function q using v(b: Int[0,3]): Integer pure { if b > 5 then 10 div b else 0 }";
+    const DEAD: &str = "function q using v(b: Int[0,3]): Integer pure {
+        let a: Integer = 10 in if b > 5 then a div b else 0 }";
+    const REACHED: &str = "function q using v(b: Int[1,2]): Integer pure {
+        let a: Integer = 10 in a div b }";
     let engine = engines_for(
         Box::new(ScalarUnsatProvider), false, ProviderOrigin::Process,
         fsl_route::ProviderParty::ThirdParty,
     );
-    for (declaration, vacuous) in [(DEAD, true), (FINITE_HOLDING, false)] {
+    for (declaration, vacuous) in [(REACHED, false), (DEAD, true)] {
         let fixture = Fixture::new(declaration);
         let (_, served) = both_entries_under(
             &fixture, &engine, false, CertificationPolicy::AdmitAny,
