@@ -225,6 +225,14 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 [lints.clippy]
 all = "deny"
 
+# File and line numbers are enough for a backtrace. The rest of the debug
+# information makes test binaries larger and slower to build, and dependencies
+# outside the workspace carry none.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+
 # The 100,000-level formatter identity cases (`make test-deep-format`) spend
 # their time hashing and canonically encoding packages. These dependencies are
 # compiled optimized once and cached; the checks themselves are unchanged.
