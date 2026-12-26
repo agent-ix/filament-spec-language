@@ -443,4 +443,12 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
         }),
         "the bare P row must reach state_clause_declarations' ambiguity refusal"
     );
+    let result = crate::BarePackage::new(&admitted).state_clause_declarations(&bounds, &storage);
+    assert!(
+        matches!(
+            result,
+            Err(crate::BareSelectionFailure::AmbiguousClaimName { name }) if name == "P"
+        ),
+        "state_clause_declarations must refuse the ambiguous bare P name: {result:?}"
+    );
 }
