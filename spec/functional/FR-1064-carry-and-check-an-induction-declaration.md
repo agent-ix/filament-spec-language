@@ -125,6 +125,36 @@ Let `T` be the type of the property predicate's one parameter.
   resolved property node. S3 SHALL check name conflicts and member validity
   before checking this constraint. An invalid declaration reserves no property.
 
+### Mathematical integer solver projection
+
+For an opted-in induction provider, the checked projection SHALL read the
+exact property, base, step and rank, with their declared parameters in order,
+from either the checked source or the admitted package. It SHALL admit the
+mathematical `Integer` domain and total Boolean and linear integer expressions
+over the declared parameter nodes. The two-parameter step SHALL include a
+top-level equality conjunct `y = x + k` for an exact integer literal `k`
+where `x` is the predecessor and `y` is the next value. The projection
+SHALL name an unsupported domain, expression, or predecessor shape before
+emitting queries for the item. This projection does not restrict admission
+of other induction declarations.
+
+Let `P`, `B`, `S` and `R` denote the selected property, base, step and
+rank. The Base proof query SHALL search for any of
+`B(y) and not P(y)`, `not B(y) and not S(y-k,y)`, and `R(y)<0`. The
+Step proof query SHALL search for either
+`S(x,y) and P(x) and not P(y)` or `S(x,y) and R(x)>=R(y)`. Coverage
+substitutes the unique predecessor into the whole step, retaining every
+guard. Canonical integer normalization and guarded case distribution SHALL
+preserve each condition. A proof requires independent refutation of both
+exact queries.
+
+A satisfiable grouped query may expose an order or coverage failure without
+a property violation. Under the same caller bounds, the provider may search
+once for a base witness with `B(y) and not P(y)` and once for a step witness
+with `S(x,y) and R(x)<R(y) and P(x) and not P(y)`. These searches can
+supply assignments to native replay. They do not supply parts of the proof.
+An order or coverage failure alone settles inconclusive.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -140,6 +170,8 @@ Let `T` be the type of the property predicate's one parameter.
 | FR-1064-AC-9 | Two induction declarations in one package with the same name refuse `conflicting_declaration`/`duplicate-declaration` at the repeated name. | Test (TC-3304) |
 | FR-1064-AC-10 | Public compile retains every admitted induction as the typed `relation`/`induction` node of FSpec FR-322-AC-667, with its declared name, declaration source region and the exact property/base/step/order references admitted by AC-3. The public package reader exposes all four references unchanged. A missing or malformed induction member still refuses under AC-4 to AC-8 before emission; emission does not turn the declaration into a proved result. | Test (TC-3304) |
 | FR-1064-AC-11 | Two differently named, otherwise valid inductions targeting the same property node in one or more units refuse `conflicting_declaration`/`duplicate-declaration` at the later induction name and identify both inductions. A malformed declaration retains its own refusal and does not reserve the property. | Test |
+| FR-1064-AC-12 | The checked source and admitted package reconstruct the same canonical Base and Step queries for the selected integer induction, including all guards, predecessor coverage and nonnegative strict rank. An unsupported domain, expression or missing affine predecessor is named before solver dispatch. | Test |
+| FR-1064-AC-13 | A dedicated search can recover a replayable strictly descending step witness when a grouped result supplies only a nondecreasing edge. Native replay rejects substituted assignments and nondecreasing edges, and a coverage or rank failure alone does not refute the property. | Test |
 
 ## Dependencies
 

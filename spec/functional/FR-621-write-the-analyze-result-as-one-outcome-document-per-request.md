@@ -462,6 +462,26 @@ The command library SHALL read a persisted analyze document through the authorit
 
 Fresh completion SHALL expose the original native terminal records, the owner's typed category and each record's admitted provider origin before persistence admission. A record without an admitted producer SHALL retain an absent origin. Unsupported persistence SHALL leave that fresh completion and its typed cancellation, time-limit, internal-failure and evidence facts available without executing again or reconstructing facts from diagnostic text.
 
+### Authored integer induction
+
+A certified proof of the mathematical integer induction in FR-1064 SHALL
+retain the existing value-validity basis `inductive` with depth zero and the
+SMT proof certificate identity. Its `certificate.document` SHALL be the
+closed object `authored-induction-smt/1`, with `format` naming that format,
+`encoding` set to `alethe`, `scope` binding the checked input and
+dependencies, request index and exact induction and four role nodes, and
+`base` and `step` each holding precisely `query` and `proof`. Each byte
+member SHALL be canonical unpadded base64url. The same caller bounds apply
+to both parts.
+
+On readback the opted-in induction route SHALL select the original item from
+its checked input, compare the scope and reconstruct both expected queries
+independently. It SHALL compare each carried query byte for byte and check
+both Alethe proofs under the caller's bounds before accepting certification.
+Missing, extra, duplicate, swapped, rejected and other-item evidence SHALL
+refuse. A recorded acceptance or tool label does not authorize the proof.
+The same rule applies to fresh `prove` and persisted `analyze` readback.
+
 ### Retained recording rows after contextual acquisition refusal
 
 When the original admitted computation has retained an independently admitted
@@ -628,6 +648,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-45 | Original projection funding and cancellation apply before encoding, hashing and owning names. The first denial preserves the originating counter and locus or cancellation cause. A successful artifact identity equals the SHA-256 of the original canonical outcome. | Test |
 | FR-621-AC-46 | A graph name without a supplied admitted original and a relation without a same-original association report the distinct local causes and exact pointers. FSpec FR-310 graph violations take precedence over these local custody faults. A graph allowance denial retains the original document identity, and ownership of a dynamic member pointer requires the originating graph allowance. | Test |
 | FR-621-AC-47 | An explicit-state item that its deadline cuts off gives record `incomplete` with cause `cancelled` and source `deadline`, and `exploration` with the states and transitions its engine had reached. A candidate-limited item keeps its typed limit and its own counts, including when another claim shares its model expansions. An item whose engine returned no counts has no `exploration`. | Test (TC-1581) |
+| FR-621-AC-48 | An accepted authored induction certificate round-trips from checked source and compiled package with basis `inductive` depth zero. Removing either part or substituting the scope, another query, a malformed proof, extra fields, or an unchecked rule does not authorize a certified result. | Test |
 
 ## Dependencies
 
