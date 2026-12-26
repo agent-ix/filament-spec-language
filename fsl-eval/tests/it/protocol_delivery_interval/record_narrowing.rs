@@ -142,7 +142,8 @@ fn expand_target(system: &ProtocolSystem<'_, Sc>) -> Result<TargetExpansion, Exp
 #[test]
 #[trace("FR-206-AC-14")]
 fn narrowed_protocol_records_are_charged_before_the_residual_constraint() {
-    let constraint = "r.part = seed.part and r.count <= 1 and r.ok and r.count != 0";
+    let constraint =
+        "r.part = input.code and r.part <= seed.part and r.count <= 1 and r.ok and r.count != 0";
     for send in [true, false] {
         let whole = fixture(send, &format!("not false and ({constraint})"), 64);
         let reference = expand_target(&system(&whole)).expect("whole domain");
@@ -166,7 +167,10 @@ fn narrowed_protocol_records_are_charged_before_the_residual_constraint() {
         };
         assert_eq!(record.setting, Some("expansion.max_candidates"));
         assert_eq!(record.bound, Some(3));
-        assert_eq!(record.needed.map(|needed| needed.amount), Some(4));
+        assert_eq!(
+            record.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(4))
+        );
         assert_eq!(with_package(&below, expand_target), Err(stop));
     }
 }

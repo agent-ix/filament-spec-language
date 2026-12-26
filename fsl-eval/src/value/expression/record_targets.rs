@@ -2,18 +2,39 @@
 //! Required scalar fields a protocol constraint can narrow before construction.
 
 use filament_checked::node::{Connective, NodeKind};
-use filament_exact::{FieldValue, Integer, OrderingOperator, Stop, Value, ValueType};
-use filament_semantic_value::declaration::{CompositeShape, EqualityOperator, TypeEnvironment};
+use filament_exact::{
+    FieldValue, Integer, NodeKey, ObjectReference, OrderingOperator, Stop, Value, ValueType,
+};
+use filament_semantic_value::declaration::{
+    CompositeShape, EqualityOperator, FieldRef, TypeEnvironment,
+};
+use fsl_foundation::{eval_storage::LeasedVec, exec::StorageOwner, Setting};
 use fsl_package_read::{BarePackage, ProtocolSlotDescriptor};
 use ix_trace_rs::implements;
 
+pub(crate) use super::evaluate::attribute_slot::required_scalar as required_attribute;
 use super::evaluate::node_source::NodeSource;
 use super::evaluate::reader_source::ReaderNode;
 use crate::context::EvalContext;
+use crate::simulation::ExpansionFailure;
 
 pub(crate) enum RecordTarget {
     Equal(String, Value),
     Upper(String, Integer),
+}
+
+type Attribute<'a> = dyn FnMut(
+        &ObjectReference,
+        &FieldRef,
+        &mut EvalContext<'_>,
+    ) -> Result<Option<Value>, ExpansionFailure>
+    + 'a;
+
+pub(crate) fn empty(ctx: &EvalContext<'_>) -> Result<LeasedVec<RecordTarget>, Stop> {
+    LeasedVec::new(&StorageOwner::new(
+        ctx.builder().clone(),
+        Setting::StorageBuilderBytes.name(),
+    ))
 }
 
 /// Read a package control with its admitted expression and binder identities.
@@ -21,49 +42,63 @@ pub(crate) enum RecordTarget {
 pub(crate) fn package_targets(
     package: &BarePackage<'_>,
     slot: &crate::value::ProtocolSlot,
-    binder: &filament_exact::NodeKey,
-    keys: &[Option<filament_exact::NodeKey>],
-    frame: &[Option<Value>],
+    binder: &NodeKey,
+    frame: (&[Option<NodeKey>], &[Option<Value>]),
     types: &TypeEnvironment,
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<RecordTarget>, Stop> {
+    attribute: &mut Attribute<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<LeasedVec<RecordTarget>, ExpansionFailure> {
     let descriptor =
         ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index);
     let bounds = super::bare::slot_read_bounds(ctx.bounds());
     let selected = match package.select_protocol_slot(&descriptor, &bounds, ctx.builder()) {
         Ok(selected) => selected,
-        Err(failure) => return selection_failure(&failure),
+        Err(failure) => return selection_failure(&failure, ctx),
     };
     let projection = match package.project_protocol_slot(&selected, &bounds, ctx.builder()) {
         Ok(projection) => projection,
-        Err(failure) => return selection_failure(&failure),
+        Err(failure) => return selection_failure(&failure, ctx),
     };
     let Some(binder) = projection.local_slot(binder) else {
-        return Ok(Vec::new());
+        return Ok(empty(ctx)?);
     };
     targets(
         ReaderNode::root(&projection),
         binder,
         |local| {
+            if local == binder {
+                return None;
+            }
             let source = selected
                 .sources()
                 .iter()
                 .find(|source| source.index() == local)?;
-            let position = keys
-                .iter()
-                .position(|key| key.as_ref() == Some(source.binder()))?;
-            frame.get(position)?.as_ref()
+            // Disjoint source scopes may share a package binder key.
+            let mut matching = frame.0.iter().zip(frame.1).filter_map(|(key, value)| {
+                if key.as_ref() == Some(source.binder()) {
+                    value.as_ref()
+                } else {
+                    None
+                }
+            });
+            let value = matching.next()?;
+            matching.next().is_none().then_some(value)
         },
         types,
+        attribute,
         ctx,
     )
 }
 
 fn selection_failure(
     failure: &fsl_package_read::BareSelectionFailure,
-) -> Result<Vec<RecordTarget>, Stop> {
+    ctx: &EvalContext<'_>,
+) -> Result<LeasedVec<RecordTarget>, ExpansionFailure> {
     // Leave semantic selection errors to the normal constraint evaluation.
-    super::bare::selection_stop(failure).map_or_else(|| Ok(Vec::new()), Err)
+    match super::bare::selection_stop(failure) {
+        Some(stop) => Err(stop.into()),
+        None => Ok(empty(ctx)?),
+    }
 }
 
 /// Read only the leading conjuncts whose false values cannot hide a finding.
@@ -75,16 +110,21 @@ pub(crate) fn targets<'a, 'v, N: NodeSource<'a>>(
     binder: usize,
     local: impl Fn(usize) -> Option<&'v Value>,
     types: &TypeEnvironment,
-    ctx: &EvalContext<'_>,
-) -> Result<Vec<RecordTarget>, Stop> {
-    let mut targets = Vec::new();
-    let mut pending = vec![root];
+    attribute: &mut Attribute<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<LeasedVec<RecordTarget>, ExpansionFailure> {
+    let mut targets = empty(ctx)?;
+    let mut pending = LeasedVec::new(&StorageOwner::new(
+        ctx.pending().clone(),
+        Setting::StorageSessionBytes.name(),
+    ))?;
+    pending.push(root)?;
     while let Some(node) = pending.pop() {
         ctx.bounds().poll()?;
         let target = match node.kind() {
             NodeKind::Connective(Connective::And, _, left, right) => {
-                pending.push(node.at(*right));
-                pending.push(node.at(*left));
+                pending.push(node.at(*right))?;
+                pending.push(node.at(*left))?;
                 continue;
             }
             NodeKind::Literal(value) if matches!(N::literal(value), Value::Boolean(_)) => continue,
@@ -94,7 +134,7 @@ pub(crate) fn targets<'a, 'v, N: NodeSource<'a>>(
                     .map(|field| (field, right))
                     .or_else(|| binder_field(right, binder).map(|field| (field, left)));
                 match operands {
-                    Some(((field, ty), rhs)) => scalar(rhs, &local, types, ctx)?
+                    Some(((field, ty), rhs)) => scalar(rhs, &local, types, attribute, ctx)?
                         .filter(|value| same_scalar(ty, value))
                         .map(|value| RecordTarget::Equal(field.to_owned(), value)),
                     None => None,
@@ -104,7 +144,7 @@ pub(crate) fn targets<'a, 'v, N: NodeSource<'a>>(
                 let Some((field, ValueType::Int(_))) = binder_field(node.at(*left), binder) else {
                     break;
                 };
-                match scalar(node.at(*right), &local, types, ctx)? {
+                match scalar(node.at(*right), &local, types, attribute, ctx)? {
                     Some(Value::Integer(value)) => {
                         Some(RecordTarget::Upper(field.to_owned(), value))
                     }
@@ -115,7 +155,7 @@ pub(crate) fn targets<'a, 'v, N: NodeSource<'a>>(
             _ => boolean_target(node, binder, true),
         };
         let Some(target) = target else { break };
-        targets.push(target);
+        targets.push(target)?;
     }
     Ok(targets)
 }
@@ -167,22 +207,36 @@ fn same_scalar(ty: &ValueType, value: &Value) -> bool {
 }
 
 fn scalar<'a, 'v, N: NodeSource<'a>>(
-    mut node: N,
+    start: N,
     local: &impl Fn(usize) -> Option<&'v Value>,
     types: &TypeEnvironment,
-    ctx: &EvalContext<'_>,
-) -> Result<Option<Value>, Stop> {
-    // A conversion can refuse. Keep every conversion's domain when looking
-    // through one for a binder-independent operand.
-    let mut intervals = Vec::new();
-    while let NodeKind::Coerce(child, interval) = node.kind() {
+    attribute: &mut Attribute<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<Value>, ExpansionFailure> {
+    let mut node = start;
+    while let NodeKind::Coerce(child, _) = node.kind() {
         ctx.bounds().poll()?;
-        intervals.push(interval);
         node = node.at(*child);
     }
     let value = match node.kind() {
         NodeKind::Literal(value) => Some(N::literal(value)),
         NodeKind::Local(slot) => local(*slot),
+        NodeKind::Attribute {
+            reference,
+            field,
+            optional: false,
+            ..
+        } => {
+            let reference = node.at(*reference);
+            let NodeKind::Local(slot) = reference.kind() else {
+                return Ok(None);
+            };
+            let Some(Value::Reference(reference)) = local(*slot) else {
+                return Ok(None);
+            };
+            let value = attribute(reference, field, ctx)?;
+            return Ok(value.filter(|value| fits_conversions(start, value)));
+        }
         NodeKind::Field {
             operand,
             field,
@@ -221,13 +275,22 @@ fn scalar<'a, 'v, N: NodeSource<'a>>(
     let Some(value @ (Value::Boolean(_) | Value::Integer(_) | Value::Enum(_))) = value else {
         return Ok(None);
     };
-    for interval in intervals {
+    if fits_conversions(start, value) {
+        Ok(Some(value.checked_copy(ctx.bounds(), ctx.builder())?))
+    } else {
+        Ok(None)
+    }
+}
+
+fn fits_conversions<'a, N: NodeSource<'a>>(mut node: N, value: &Value) -> bool {
+    while let NodeKind::Coerce(child, interval) = node.kind() {
         let Value::Integer(value) = value else {
-            return Ok(None);
+            return false;
         };
         if value < interval.lower() || value > interval.upper() {
-            return Ok(None);
+            return false;
         }
+        node = node.at(*child);
     }
-    value.checked_copy(ctx.bounds(), ctx.builder()).map(Some)
+    true
 }

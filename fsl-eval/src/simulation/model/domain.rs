@@ -5,7 +5,6 @@
 
 use super::{ModelKeyError, ModelKeyExpansionError};
 use crate::context::EvalContext;
-use crate::value::record_targets::RecordTarget;
 use filament_exact::{
     ClockPlaceReference, CollectionKind, CollectionType, FieldValue, Integer, MapType, NodeKey,
     ObjectReference, Presence, TextType, UnionMember, Value, ValueType,
@@ -24,6 +23,9 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 mod record_targets;
+#[cfg(test)]
+use record_targets::composite_values;
+pub(super) use record_targets::composite_values_with_clock_references;
 
 #[path = "domain/arrangements.rs"]
 mod arrangements_impl;
@@ -2557,61 +2559,6 @@ impl<'t> Fold for UnenumerablePaths<'t, '_> {
         self.leave(index);
         Ok(())
     }
-}
-
-/// Every value of the composite type `value_type`, in index order; `charge`
-/// is called once per value. `None` when the type has no finite space.
-///
-/// # Errors
-///
-/// The error of `charge`, or the stop of a construction that exceeded the
-/// route's bounds.
-#[cfg(test)]
-pub(super) fn composite_values<E: From<ModelKeyExpansionError>>(
-    value_type: &ValueType,
-    objects: &[ObjectReference],
-    types: &TypeEnvironment,
-    orders: &RecordOrders,
-    ctx: &mut EvalContext<'_>,
-    mut charge: impl FnMut() -> Result<(), E>,
-) -> Result<Option<Vec<Value>>, E> {
-    composite_values_with_clock_references(value_type, objects, &[], types, orders, &[], ctx, |_| {
-        charge()
-    })
-}
-
-#[allow(clippy::too_many_arguments, reason = "preserve the shared ordered domain builder and charge hook")]
-#[implements("FR-206-AC-14")]
-pub(super) fn composite_values_with_clock_references<E: From<ModelKeyExpansionError>>(
-    value_type: &ValueType,
-    objects: &[ObjectReference],
-    clock_references: &[ClockPlaceReference],
-    types: &TypeEnvironment,
-    orders: &RecordOrders,
-    targets: &[RecordTarget],
-    ctx: &mut EvalContext<'_>,
-    mut charge: impl FnMut(&mut EvalContext<'_>) -> Result<(), E>,
-) -> Result<Option<Vec<Value>>, E> {
-    let Some(mut space) =
-        Space::of_with_clock_references(value_type, objects, clock_references, types, orders, ctx)?
-    else {
-        return Ok(None);
-    };
-    if !targets.is_empty() {
-        record_targets::restrict(&mut space, targets, types, ctx)?;
-    }
-    let mut values = Vec::new();
-    let mut index = 0u128;
-    while let Some(value) = space.nth(index, ctx)? {
-        // Each candidate is charged after it is built and before its slot is
-        // admitted; the charge needs the context mutably between reads.
-        charge(ctx)?;
-        let mut admission = values::Values::new(ctx);
-        let pushed = admission.push(&mut values, value);
-        admission.required(pushed)?;
-        index = index.saturating_add(1);
-    }
-    Ok(Some(values))
 }
 
 #[implements("FR-226-AC-13")]

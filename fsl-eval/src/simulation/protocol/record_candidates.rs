@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One record domain for newly constructed send payloads and event records.
 
-use filament_exact::{Value, ValueType};
+use filament_exact::{ObjectReference, Value, ValueType};
+use filament_semantic_value::declaration::FieldRef;
 use ix_trace_rs::implements;
 
 use super::program::Record;
@@ -22,19 +23,42 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Vec<Value>>, ExpansionFailure> {
-        let targets = if !matches!(record.record_type, ValueType::Composite(_)) {
-            Vec::new()
-        } else if let Some(body) = record.constraint {
+        if !matches!(record.record_type, ValueType::Composite(_)) {
+            return self
+                .model
+                .values_of(&record.record_type, observed, budget, ctx);
+        }
+        let types = self.model.types();
+        let targets = if let Some(body) = record.constraint {
             let frame = self.frame(reader.instance, reader.path, reader.node, ctx)?;
+            let mut observation = None;
             record_targets::targets(
                 body.root(),
                 record.slot,
                 |slot| {
-                    (slot != record.slot)
-                        .then(|| frame.get(slot)?.as_ref())
-                        .flatten()
+                    if slot == record.slot {
+                        None
+                    } else {
+                        frame.get(slot)?.as_ref()
+                    }
                 },
-                self.model.types(),
+                types,
+                &mut |object: &ObjectReference, field: &FieldRef, ctx: &mut EvalContext<'_>| {
+                    if observation.is_none() {
+                        observation = Some(self.model.observation_of(observed, ctx)?);
+                    }
+                    let Some(observation) = observation.as_ref() else {
+                        return Ok(None);
+                    };
+                    record_targets::required_attribute(
+                        types,
+                        &observation.environment,
+                        object,
+                        field,
+                        ctx,
+                    )
+                    .map_err(ExpansionFailure::from)
+                },
                 ctx,
             )?
         } else if let Some((slot, binder)) = self
@@ -53,19 +77,44 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             if let Some(slot) = frame.get_mut(record.slot) {
                 *slot = None;
             }
+            let mut observation = None;
             record_targets::package_targets(
                 package,
                 slot,
                 binder,
-                &self.program.package_binder_keys,
-                &frame,
-                self.model.types(),
+                (&self.program.package_binder_keys, &frame),
+                types,
+                &mut |object: &ObjectReference, field: &FieldRef, ctx: &mut EvalContext<'_>| {
+                    if observation.is_none() {
+                        observation = Some(self.package_observation(observed, ctx)?);
+                    }
+                    let Some(observation) =
+                        observation.as_ref().and_then(|held| held.authority().ok())
+                    else {
+                        return Ok(None);
+                    };
+                    record_targets::required_attribute(
+                        types,
+                        observation.environment(),
+                        object,
+                        field,
+                        ctx,
+                    )
+                    .map_err(ExpansionFailure::from)
+                },
                 ctx,
             )?
         } else {
-            Vec::new()
+            return self
+                .model
+                .values_of(&record.record_type, observed, budget, ctx);
         };
-        self.model
-            .record_values(&record.record_type, observed, budget, &targets, ctx)
+        self.model.record_values(
+            &record.record_type,
+            observed,
+            budget,
+            targets.as_slice(),
+            ctx,
+        )
     }
 }

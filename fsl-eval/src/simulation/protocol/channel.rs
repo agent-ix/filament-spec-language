@@ -386,9 +386,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             return Ok(());
         }
         let message_occurrence = self.message_occurrence(state, ordinal, path, node)?;
+        let reader = Reader {
+            instance,
+            path,
+            node,
+        };
         let payloads = self
             .record_candidates(
-                Reader { instance, path, node },
+                reader,
                 &message.record,
                 &state.model,
                 &mut gathered.budget,
@@ -397,11 +402,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
             if !self.admits(
-                Reader {
-                    instance,
-                    path,
-                    node,
-                },
+                reader,
                 message.record.constraint,
                 (message.record.slot, &payload),
                 &state.model,
@@ -995,16 +996,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let channel = self.channel_of(node)?;
         let mut budget = self.model.budget();
         let mut findings = Vec::new();
+        let reader = Reader {
+            instance,
+            path,
+            node,
+        };
         let payloads = self
-            .record_candidates(Reader { instance, path, node }, &message.record, &state.model, &mut budget, ctx)?
+            .record_candidates(reader, &message.record, &state.model, &mut budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("a-channel-type-is-bounded"))?;
         for payload in payloads {
             if self.admits(
-                Reader {
-                    instance,
-                    path,
-                    node,
-                },
+                reader,
                 message.record.constraint,
                 (message.record.slot, &payload),
                 &state.model,

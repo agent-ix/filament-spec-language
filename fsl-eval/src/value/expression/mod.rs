@@ -49,7 +49,6 @@ pub(crate) use clause_set::{
     evaluate_plan_clause_set, evaluate_policy as evaluate_clause_set_policy, ClauseHost,
     ClauseSetPolicy,
 };
-
 mod closure;
 pub(super) mod collection_write;
 mod diagnostic;

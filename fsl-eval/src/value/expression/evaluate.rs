@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::causes::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
-    NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause, ProtocolClauseSnapshot,
+    NavigationRefusal, OnlyNotOneCause, ProtocolClauseSnapshot,
     UnsupportedConstruct,
 };
 use super::consequent::{
@@ -103,7 +103,6 @@ use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
 use fsl_semantics::model::object_environment::{ObjectEnvironment, ObservedRead};
-use fsl_semantics::model::observation::OutOfRange;
 use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::value::divide as integer_divide;
 use ix_trace_rs::implements;
@@ -6882,73 +6881,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         reference: &ObjectReference,
         field: &FieldRef,
     ) -> Result<(&'o FieldValue, bool), Halt> {
-        let types = self.world.types();
-        let refuse = || {
-            Halt::Family(FamilyResult::Refused(Box::new(ObjectFieldIllTyped {
-                field: field.name.clone(),
-            })))
-        };
-        // An admitted reference whose object is absent has no value to read;
-        // the population correspondence distinguishes absence from a bad layout.
-        let admitted_reference = admitted_reference(objects, reference);
-        let is_admitted = admitted_reference.is_some()
-            || (objects.references().is_empty() && objects.objects().contains(reference));
-        if !is_admitted {
-            let binding = objects
-                .population_completeness()
-                .keys()
-                .find(|identity| {
-                    objects
-                        .population_node(identity)
-                        .and_then(|node| objects.population_provenance(node))
-                        .is_some_and(|population| {
-                            population.member_types().iter().any(|(member, universe)| {
-                                member == reference.object_type()
-                                    && universe == reference.universe()
-                            })
-                        })
-                        || objects
-                            .population_binding(identity)
-                            .is_some_and(|binding| binding.universe() == reference.universe())
-                })
-                .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
-            return Err(Halt::Family(FamilyResult::Undefined(Box::new(
-                StateModelUndefined::AbsentKey {
-                    binding: binding.as_str().to_owned(),
-                    key: render_identity(reference.object().as_str().as_bytes()),
-                },
-            ))));
-        };
-        let admitted_reference = admitted_reference.unwrap_or(reference);
-        let declared = types
-            .attributes(reference.object_type().clone())
-            .ok_or_else(refuse)?;
-        let attribute = declared
-            .iter()
-            .find(|attribute| attribute.stands_for(field))
-            .ok_or_else(|| invariant("attribute-slot-unresolved"))?;
-        let slot = objects
-            .attribute(types, admitted_reference, field)
-            .ok_or_else(refuse)?;
-        let witnesses: Vec<&OutOfRange> = objects.witnesses(types, reference, field).collect();
-        match slot_admission::admits_slot(
-            types,
-            attribute.field(),
-            slot,
-            &witnesses,
-            objects.holds_out_of_range(),
-            self.ctx.bounds(),
-            self.ctx.builder(),
-        ) {
-            Ok(true) => Ok((slot, !witnesses.is_empty())),
-            Ok(false) => Err(refuse()),
-            Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => {
-                Err(Halt::Stop(stop))
-            }
-            Err(filament_semantic_value::declaration::EnvironmentError::Failure(failure)) => {
-                Err(invariant(slot_admission::fault_identifier(&failure)))
-            }
-        }
+        attribute_slot::admitted_slot(self.world.types(), objects, reference, field, self.ctx)
     }
 
     /// [`composite::project`] as the evaluator's halt.
@@ -7949,6 +7882,7 @@ pub fn convert_text_value(
 
 mod clock_size;
 mod dispatch;
+pub(super) mod attribute_slot;
 pub(super) mod node_source;
 mod plan_classification;
 pub mod plan_nodes;
