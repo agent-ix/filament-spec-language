@@ -1249,8 +1249,8 @@ fn source_and_types(g: &mut Grammar) {
     g.insert(
         P::FieldTarget,
         c(vec![
-            s(vec![x("self"), x("."), ident()]),
-            s(vec![ident(), opt(s(vec![x("."), ident()]))]),
+            s(vec![x("self"), x("."), member()]),
+            s(vec![ident(), opt(s(vec![x("."), member()]))]),
         ]),
     );
     g.insert(P::DeleteTarget, c(vec![x("self"), ident()]));
