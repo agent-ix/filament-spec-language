@@ -110,7 +110,13 @@ struct TimedCheckpoint<Stamps> {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 enum TimedPrimary {
     False { at: u64 },
-    Undefined { at: u64 },
+    Undefined {
+        at: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        activation: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        atom: Option<usize>,
+    },
 }
 
 /// The kind of trace a carried clause state reads (FR-641).
@@ -755,8 +761,8 @@ impl<'a> ClauseState<'a> {
             Reading::Streamed if reads_captures => Reading::Values,
             Reading::Subject if per_activation => Reading::Values,
             Reading::Snapshot if reads_captures
-                && !((request.kind == ClauseTraceKind::Timed || request.kind.carries_progress())
-                    && Self::future_capture_activations(clause)) =>
+                && !(request.kind == ClauseTraceKind::Timed && Self::timed_capture_frontier(clause)
+                    || request.kind.carries_progress() && Self::future_capture_activations(clause)) =>
             {
                 Reading::Values
             }
@@ -1190,10 +1196,21 @@ impl<'a> ClauseState<'a> {
             && Self::future_capture_activations(self.node)
     }
 
-    fn future_capture_activations(node: &filament_checked::model::temporal::CheckedTemporalClauseNode) -> bool {
+    fn future_capture_activations(node: &CheckedTemporalClauseNode) -> bool {
+        matches!(node.clause().activation(), Activation::Each { .. }) && Self::future_formula(node)
+    }
+
+    fn timed_capture_frontier(node: &CheckedTemporalClauseNode) -> bool {
+        let formula = node.clause().formula();
+        (matches!(node.clause().activation(), Activation::Each { .. })
+            || matches!(formula.nodes().get(formula.root().index()),
+                Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. })))
+            && Self::future_formula(node)
+    }
+
+    fn future_formula(node: &CheckedTemporalClauseNode) -> bool {
         let clause = node.clause();
-        matches!(clause.activation(), Activation::Each { .. })
-            && clause.formula().nodes().iter().all(|node| {
+        clause.formula().nodes().iter().all(|node| {
                 !matches!(
                     node,
                     FormulaNode::Aggregate
@@ -1211,18 +1228,23 @@ impl<'a> ClauseState<'a> {
 
     fn timed_local_captures(&self) -> bool {
         self.open.kind == ClauseTraceKind::Timed
-            && self.local_captures()
+            && self.observed_captures()
+            && Self::timed_capture_frontier(self.node)
     }
 
     fn progress_local_captures(&self) -> bool {
         self.open.kind.carries_progress()
-            && self.local_captures()
+            && self.observed_captures()
+            && Self::future_capture_activations(self.node)
     }
 
-    fn local_captures(&self) -> bool {
+    fn observed_captures(&self) -> bool {
         !self.node.clause().captures().is_empty()
             && matches!(self.reading, Reading::Observed | Reading::Snapshot)
-            && Self::future_capture_activations(self.node)
+    }
+
+    pub(super) fn timed_origin_captures(&self) -> bool {
+        self.timed_local_captures() && matches!(self.node.clause().activation(), Activation::Origin)
     }
 
     /// The identity the state keeps for the position `index` the caller names
@@ -1455,8 +1477,11 @@ impl<'a> ClauseState<'a> {
         match self.reading {
             Reading::Values | Reading::Streamed | Reading::Snapshot | Reading::Refused => {}
             Reading::Observed => {
-                let entry = read_sample_letter(self.package, self.node, &sample, ctx)
-                    .map_err(refusal::letter)?;
+                let entry = if index == 0 && self.timed_origin_captures() {
+                    TapeEntry::Held(fsl_eval::temporal::share_value(ctx, &sample).map_err(refusal::letter)?)
+                } else {
+                    read_sample_letter(self.package, self.node, &sample, ctx).map_err(refusal::letter)?
+                };
                 // A sample read into its letter is not held, nor its text.
                 if matches!(entry, TapeEntry::Read(_)) {
                     self.texts.remove(&index);
@@ -2370,7 +2395,22 @@ impl<'a> ClauseState<'a> {
                 if let Some(first) = advance.breaches.first() {
                     self.timed_primary = match first.disposition {
                         ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => Some(TimedPrimary::False { at }),
-                        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, .. }) => Some(TimedPrimary::Undefined { at }),
+                        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, .. }) => {
+                            let activation = self.timed.borrow().undefined_activation(at)
+                                .map(|anchor| if matches!(self.node.clause().activation(), Activation::Origin) { 0 } else { anchor });
+                            let atom = match first.counterexample.as_ref() {
+                                Some(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(evidence)) => {
+                                    match &evidence.kind {
+                                        fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation {
+                                            locus: fsl_eval::temporal::ObservedLocus::Atom(atom), ..
+                                        } => Some(atom.index()),
+                                        _ => None,
+                                    }
+                                }
+                                _ => None,
+                            };
+                            Some(TimedPrimary::Undefined { at, activation, atom })
+                        }
                         _ => None,
                     };
                     if let Some(primary) = self.timed_primary {
@@ -2714,7 +2754,7 @@ impl<'a> ClauseState<'a> {
         }
         if let Some(primary) = self.timed_primary.take() {
             self.timed_searching = false;
-            let at = match primary { TimedPrimary::False { at } | TimedPrimary::Undefined { at } => at };
+            let at = match primary { TimedPrimary::False { at } | TimedPrimary::Undefined { at, .. } => at };
             return Ok(Some(LaterBreaches {
                 first: Some(at),
                 reports: advance.breaches.iter().skip(1).cloned().collect(),
@@ -3745,8 +3785,12 @@ impl<'a> ClauseState<'a> {
                 })
             })
             .collect();
-        let captures = self
-            .captures
+        let timed = self.timed.borrow();
+        let captures = if self.timed_origin_captures() {
+            timed.origin_captures()
+        } else {
+            &self.captures
+        }
             .iter()
             .map(|value| {
                 capture_json(value, ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
@@ -3798,7 +3842,8 @@ impl<'a> ClauseState<'a> {
             document["progress_origin"] = json!(origin);
         }
         if self.reading == Reading::Snapshot && (self.identity_base > 0
-            || self.local_captures() && matches!(self.objects.over, Some(Ok(_))))
+            || (self.timed_local_captures() || self.progress_local_captures())
+                && matches!(self.objects.over, Some(Ok(_))))
         {
             let Some(Ok(over)) = &self.objects.over else {
                 return Err(refusal::fault("snapshot-suffix-retains-its-binding"));
@@ -3846,7 +3891,8 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820: read back a state [`Self::to_bytes`] wrote for `clause`, under
     /// the same opening request. Its report is the evaluation the original
-    /// last made, run again over the letters; no capture is evaluated again.
+    /// last made over the letters. A timed undefined reading uses its
+    /// original activation and the position where the value was read.
     ///
     /// # Errors
     ///
@@ -3939,7 +3985,7 @@ impl<'a> ClauseState<'a> {
         }
         if (state.reading == Reading::Snapshot && state.identity_base > 0 && snapshot_over.is_none())
             || (snapshot_over.is_some() && (state.reading != Reading::Snapshot
-                || state.identity_base == 0 && !state.local_captures()))
+                || state.identity_base == 0 && !(state.timed_local_captures() || state.progress_local_captures())))
         {
             return Err(mismatch());
         }
@@ -4138,6 +4184,20 @@ impl<'a> ClauseState<'a> {
                 },
             });
         }
+        let captures = object["captures"]
+            .as_array()
+            .ok_or_else(mismatch)?
+            .iter()
+            .map(|capture| capture_of(package, capture, ctx)?.ok_or_else(mismatch))
+            .collect::<Result<Vec<_>, _>>()?;
+        if state.timed_origin_captures() {
+            if !captures.is_empty() && captures.len() != clause.clause().captures().len() {
+                return Err(mismatch());
+            }
+            state.timed.get_mut().restore_origin_captures(captures);
+        } else {
+            state.captures = captures;
+        }
         state.resume_timed(open_activations, timed_cursor).ok_or_else(mismatch)?;
         if let Some(saved) = value_activations {
             if state.reading != Reading::Values
@@ -4179,7 +4239,27 @@ impl<'a> ClauseState<'a> {
             let verdict = match primary {
                 TimedPrimary::False { at } if at < state.position_count() => state.first_timed_violation(at, &report),
                 TimedPrimary::False { .. } => return Err(mismatch()),
-                TimedPrimary::Undefined { at } => {
+                TimedPrimary::Undefined { at, activation: Some(activation), atom }
+                    if state.timed_local_captures() =>
+                {
+                    if at >= state.position_count() || activation > at {
+                        return Err(mismatch());
+                    }
+                    let positions = if state.reading == Reading::Snapshot {
+                        let Some(Ok(over)) = &state.objects.over else {
+                            return Err(mismatch());
+                        };
+                        fsl_eval::temporal::ObservedPositions::ObjectTape { tape: &state.tape, over, from: 0 }
+                    } else {
+                        fsl_eval::temporal::ObservedPositions::Tape { tape: &state.tape, captures: &[] }
+                    };
+                    let undefined = fsl_eval::temporal::read_timed_undefined(
+                        package, clause, positions, state.position_count(), (activation, at, atom),
+                        state.timed.get_mut().origin_captures(), ctx,
+                    ).map_err(refusal::letter)?.filter(|read| read.position.index() == at).ok_or_else(mismatch)?;
+                    state.undefined_breach(undefined, ctx)
+                }
+                TimedPrimary::Undefined { at, .. } => {
                     let read = match state.tape.entry(at) {
                         Some(TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _)) => {
                             read_sample_stop(package, clause, sample, at, ctx)
@@ -4206,7 +4286,8 @@ impl<'a> ClauseState<'a> {
         if timed && (state.identity_base > 0 || state.timed_searching) {
             if !matches!(state.reading, Reading::Observed | Reading::Snapshot)
                 || (!state.node.clause().captures().is_empty() && !state.timed_local_captures())
-                || ["values", "pinned", "atoms", "captures"]
+                || (!state.timed_origin_captures() && !state.captures.is_empty())
+                || ["values", "pinned", "atoms"]
                     .iter()
                     .any(|member| {
                         object[*member]
@@ -4239,12 +4320,6 @@ impl<'a> ClauseState<'a> {
             state.values.insert(index, value);
         }
         state.pinned = indices("pinned")?.into_iter().collect();
-        state.captures = object["captures"]
-            .as_array()
-            .ok_or_else(mismatch)?
-            .iter()
-            .map(|capture| capture_of(package, capture, ctx)?.ok_or_else(mismatch))
-            .collect::<Result<_, _>>()?;
         state.progress = match &object["progress"] {
             Json::Null => None,
             value => Some(assertion_of(value).ok_or_else(mismatch)?),

@@ -102,6 +102,8 @@ pub struct TimedCarry {
     stamps: Vec<Rational>,
     stamp_base: usize,
     origin_stamp: Option<Rational>,
+    /// The immutable captures fixed by a timed monitor's origin.
+    origin_captures: Vec<filament_exact::Value>,
     /// The stamps checked to be non-negative and in order.
     validated: usize,
     /// The first position a new table reads: an activation whose formula
@@ -127,7 +129,9 @@ struct Breaches {
     /// The positions violated, in the order decided.
     violated: Vec<u64>,
     /// The first undefined value an open activation read.
-    undefined: Option<UndefinedEvaluation>,
+    undefined: Option<(u64, UndefinedEvaluation)>,
+    /// The undefined position and the activation that read it in the last call.
+    reported_undefined: Option<(u64, u64)>,
 }
 
 /// Where an `on each` clause has been stepped to, and the activations no
@@ -216,6 +220,7 @@ pub struct TimedCarryMark {
     state: Mark,
     validated: usize,
     stamps: usize,
+    origin_captures: usize,
     /// The cursor and open activations of a clause read for every breach.
     breaches: Option<(usize, Vec<usize>)>,
 }
@@ -267,6 +272,7 @@ impl TimedCarry {
             },
             validated: self.validated,
             stamps: self.stamps.len(),
+            origin_captures: self.origin_captures.len(),
             breaches: self
                 .breaches
                 .is_some()
@@ -339,7 +345,10 @@ impl TimedCarry {
                 None
             }
             TemporalOutcome::Undefined(undefined) => {
-                breaches.undefined.get_or_insert(undefined);
+                if breaches.undefined.as_ref().is_none_or(|(_, held)| undefined.at.index() < held.at.index()) {
+                    let activation = u64::try_from(position).unwrap_or(u64::MAX);
+                    breaches.undefined = Some((activation, undefined));
+                }
                 None
             }
             other => Some(other),
@@ -348,9 +357,32 @@ impl TimedCarry {
 
     /// The undefined value the call read, once.
     pub(in crate::temporal) fn take_undefined(&mut self) -> Option<UndefinedEvaluation> {
-        self.breaches
-            .as_mut()
-            .and_then(|breaches| breaches.undefined.take())
+        let breaches = self.breaches.as_mut()?;
+        let read = breaches.undefined.take();
+        breaches.reported_undefined = read.as_ref().map(|(activation, undefined)| {
+            (undefined.at.index(), *activation)
+        });
+        read.map(|(_, undefined)| undefined)
+    }
+
+    /// The absolute position of the activation that read the named undefined value.
+    pub fn undefined_activation(&self, at: u64) -> Option<u64> {
+        self.breaches.as_ref()?.reported_undefined
+            .filter(|(position, _)| *position == at).map(|(_, activation)| activation)
+    }
+
+    /// The fixed capture values held independently of the retained stamp suffix.
+    pub fn origin_captures(&self) -> &[filament_exact::Value] {
+        &self.origin_captures
+    }
+
+    /// Restore or return the captures fixed by the original activation.
+    pub fn restore_origin_captures(&mut self, captures: Vec<filament_exact::Value>) {
+        self.origin_captures = captures;
+    }
+
+    pub(in crate::temporal) fn take_origin_captures(&mut self) -> Vec<filament_exact::Value> {
+        std::mem::take(&mut self.origin_captures)
     }
 
     /// The stamps the carry holds: the next call is given the stamps after
@@ -428,6 +460,7 @@ impl TimedCarry {
     pub fn restore(&mut self, mark: TimedCarryMark) {
         self.validated = mark.validated;
         self.stamps.truncate(mark.stamps);
+        self.origin_captures.truncate(mark.origin_captures);
         // A refused call is rare: the next one steps the trace again, or
         // builds the tables of the activations left open again.
         self.each = EachCarry::default();

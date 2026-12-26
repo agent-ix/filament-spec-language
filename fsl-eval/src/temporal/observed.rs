@@ -237,123 +237,123 @@ fn enter_activation<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
     at: TemporalPosition,
-    guard: bool,
+    (guard, read_position): (bool, bool),
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
-            match super::letters::enter_position(letters, at, ctx) {
-                Ok(()) => {}
-                Err(LetterStop::Refused) => return Err(TemporalRefusal::ConditionRefused { at }),
-                Err(LetterStop::PopulationRefused { at, refusal }) => {
-                    return Err(TemporalRefusal::PopulationRefused { at, refusal })
-                }
-                Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
-                Err(LetterStop::Incomplete(incomplete)) => {
-                    return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
-                }
-                Err(LetterStop::FamilyIncomplete(cause)) => {
-                    return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
-                }
-                Err(LetterStop::NativeConstruction(outcome)) => {
-                    return Err(TemporalRefusal::NativeConstruction(outcome));
-                }
-                Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
-                Err(LetterStop::Window(refusal)) => return Err(TemporalRefusal::Window(refusal)),
-                Err(LetterStop::WindowLimit(_)) => {
-                    return Err(TemporalRefusal::Fault(InternalFault::new(
-                        "temporal.timed",
-                        "position-has-no-window-aggregate",
-                    )));
-                }
+    if read_position {
+        match super::letters::enter_position(letters, at, ctx) {
+            Ok(()) => {}
+            Err(LetterStop::Refused) => return Err(TemporalRefusal::ConditionRefused { at }),
+            Err(LetterStop::PopulationRefused { at, refusal }) => {
+                return Err(TemporalRefusal::PopulationRefused { at, refusal })
             }
-            if guard {
-                match letters.activation(at, ctx) {
-                    Ok(AtomReading::True) => {}
-                    Ok(AtomReading::False) => return Ok(None),
-                    Ok(AtomReading::Undefined(cause)) => {
-                        letters.note_undefined(ObservedLocus::Activation, at, &cause);
-                        return Ok(Some(Some(TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }))));
-                    }
-                    Err(LetterStop::Refused) => {
-                        return Err(TemporalRefusal::ConditionRefused { at });
-                    }
-                    Err(LetterStop::PopulationRefused { at, refusal }) => {
-                        return Err(TemporalRefusal::PopulationRefused { at, refusal })
-                    }
-                    Err(LetterStop::Incomplete(incomplete)) => {
-                        return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
-                    }
-                    Err(LetterStop::FamilyIncomplete(cause)) => {
-                        return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
-                    }
-                    Err(LetterStop::NativeConstruction(outcome)) => {
-                        return Err(TemporalRefusal::NativeConstruction(outcome))
-                    }
-                    Err(LetterStop::Encoding(error)) => {
-                        return Err(TemporalRefusal::Encoding(error))
-                    }
-                    Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
-                    Err(LetterStop::Window(refusal)) => {
-                        return Err(TemporalRefusal::Window(refusal));
-                    }
-                    Err(LetterStop::WindowLimit(_)) => {
-                        return Err(TemporalRefusal::Fault(InternalFault::new(
-                            "temporal.timed",
-                            "timed-activation-has-no-window-aggregate",
-                        )));
-                    }
-                }
+            Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
+            Err(LetterStop::Incomplete(incomplete)) => {
+                return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
             }
-            if !clause.captures().is_empty() {
-                match letters.captures(at, ctx) {
-                    Ok(CaptureReading::Fixed) => {}
-                    Ok(CaptureReading::Undefined { capture, cause }) => {
-                        letters.note_undefined(ObservedLocus::Capture(capture), at, &cause);
-                        return Ok(Some(Some(TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }))));
-                    }
-                    Err(LetterStop::Refused) => {
-                        return Err(TemporalRefusal::ConditionRefused { at });
-                    }
-                    Err(LetterStop::PopulationRefused { at, refusal }) => {
-                        return Err(TemporalRefusal::PopulationRefused { at, refusal })
-                    }
-                    Err(LetterStop::Incomplete(incomplete)) => {
-                        return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
-                    }
-                    Err(LetterStop::FamilyIncomplete(cause)) => {
-                        return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
-                    }
-                    Err(LetterStop::NativeConstruction(outcome)) => {
-                        return Err(TemporalRefusal::NativeConstruction(outcome))
-                    }
-                    Err(LetterStop::Encoding(error)) => {
-                        return Err(TemporalRefusal::Encoding(error))
-                    }
-                    Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
-                    Err(LetterStop::Window(refusal)) => {
-                        return Err(TemporalRefusal::Window(refusal));
-                    }
-                    Err(LetterStop::WindowLimit(_)) => {
-                        return Err(TemporalRefusal::Fault(InternalFault::new(
-                            "temporal.timed",
-                            "timed-activation-has-no-window-aggregate",
-                        )));
-                    }
-                }
+            Err(LetterStop::FamilyIncomplete(cause)) => {
+                return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
             }
-            if !clause.captures().is_empty() {
-                letters.select_activation(at).map_err(|stop| match stop {
-                    LetterStop::NativeConstruction(outcome) => {
-                        TemporalRefusal::NativeConstruction(outcome)
-                    }
-                    LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
-                    LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
-                    _ => TemporalRefusal::Fault(InternalFault::new(
-                        "temporal.timed",
-                        "timed-activation-selects-captures",
-                    )),
-                })?;
+            Err(LetterStop::NativeConstruction(outcome)) => {
+                return Err(TemporalRefusal::NativeConstruction(outcome));
             }
-            Ok(Some(None))
+            Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
+            Err(LetterStop::Window(refusal)) => return Err(TemporalRefusal::Window(refusal)),
+            Err(LetterStop::WindowLimit(_)) => {
+                return Err(TemporalRefusal::Fault(InternalFault::new(
+                    "temporal.timed",
+                    "position-has-no-window-aggregate",
+                )));
+            }
+        }
+    }
+    if guard {
+        match letters.activation(at, ctx) {
+            Ok(AtomReading::True) => {}
+            Ok(AtomReading::False) => return Ok(None),
+            Ok(AtomReading::Undefined(cause)) => {
+                letters.note_undefined(ObservedLocus::Activation, at, &cause);
+                return Ok(Some(Some(TemporalOutcome::Undefined(
+                    UndefinedEvaluation { at, cause },
+                ))));
+            }
+            Err(LetterStop::Refused) => {
+                return Err(TemporalRefusal::ConditionRefused { at });
+            }
+            Err(LetterStop::PopulationRefused { at, refusal }) => {
+                return Err(TemporalRefusal::PopulationRefused { at, refusal })
+            }
+            Err(LetterStop::Incomplete(incomplete)) => {
+                return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
+            }
+            Err(LetterStop::FamilyIncomplete(cause)) => {
+                return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
+            }
+            Err(LetterStop::NativeConstruction(outcome)) => {
+                return Err(TemporalRefusal::NativeConstruction(outcome))
+            }
+            Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
+            Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
+            Err(LetterStop::Window(refusal)) => {
+                return Err(TemporalRefusal::Window(refusal));
+            }
+            Err(LetterStop::WindowLimit(_)) => {
+                return Err(TemporalRefusal::Fault(InternalFault::new(
+                    "temporal.timed",
+                    "timed-activation-has-no-window-aggregate",
+                )));
+            }
+        }
+    }
+    if !clause.captures().is_empty() {
+        match letters.captures(at, ctx) {
+            Ok(CaptureReading::Fixed) => {}
+            Ok(CaptureReading::Undefined { capture, cause }) => {
+                letters.note_undefined(ObservedLocus::Capture(capture), at, &cause);
+                return Ok(Some(Some(TemporalOutcome::Undefined(
+                    UndefinedEvaluation { at, cause },
+                ))));
+            }
+            Err(LetterStop::Refused) => {
+                return Err(TemporalRefusal::ConditionRefused { at });
+            }
+            Err(LetterStop::PopulationRefused { at, refusal }) => {
+                return Err(TemporalRefusal::PopulationRefused { at, refusal })
+            }
+            Err(LetterStop::Incomplete(incomplete)) => {
+                return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
+            }
+            Err(LetterStop::FamilyIncomplete(cause)) => {
+                return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
+            }
+            Err(LetterStop::NativeConstruction(outcome)) => {
+                return Err(TemporalRefusal::NativeConstruction(outcome))
+            }
+            Err(LetterStop::Encoding(error)) => return Err(TemporalRefusal::Encoding(error)),
+            Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
+            Err(LetterStop::Window(refusal)) => {
+                return Err(TemporalRefusal::Window(refusal));
+            }
+            Err(LetterStop::WindowLimit(_)) => {
+                return Err(TemporalRefusal::Fault(InternalFault::new(
+                    "temporal.timed",
+                    "timed-activation-has-no-window-aggregate",
+                )));
+            }
+        }
+    }
+    if !clause.captures().is_empty() {
+        letters.select_activation(at).map_err(|stop| match stop {
+            LetterStop::NativeConstruction(outcome) => TemporalRefusal::NativeConstruction(outcome),
+            LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
+            LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
+            _ => TemporalRefusal::Fault(InternalFault::new(
+                "temporal.timed",
+                "timed-activation-selects-captures",
+            )),
+        })?;
+    }
+    Ok(Some(None))
 }
 
 /// An `on each` clause over a finite timed trace, read by one cursor: at each
@@ -417,8 +417,7 @@ fn activated_at(
     })
 }
 
-/// A retained timed suffix has already admitted its origin activation. With
-/// no captures to restore it can read subsequent operands directly.
+/// A retained timed suffix has already admitted its origin activation.
 fn enter_timed_activation<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
@@ -426,13 +425,11 @@ fn enter_timed_activation<L: TemporalLetters + NoteUndefined>(
     ctx: &mut EvalContext<'_>,
     carry: &super::TimedCarry,
 ) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
-    if carry.position_base() > 0
-        && matches!(clause.activation(), Activation::Origin)
-        && clause.captures().is_empty()
-    {
+    let expired_origin = carry.position_base() > 0 && matches!(clause.activation(), Activation::Origin);
+    if expired_origin && clause.captures().is_empty() {
         Ok(Some(None))
     } else {
-        enter_activation(clause, letters, activated_at(clause, index), guarded, ctx)
+        enter_activation(clause, letters, activated_at(clause, index), (guarded, !expired_origin), ctx)
     }
 }
 
@@ -621,7 +618,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             let mut pending = false;
             for index in activation_positions {
                 let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-                match enter_activation(clause, &mut *letters, at, guarded, ctx)? {
+                match enter_activation(clause, &mut *letters, at, (guarded, true), ctx)? {
                     None => continue,
                     Some(Some(outcome)) => return Ok(outcome),
                     Some(None) => {}
@@ -670,20 +667,32 @@ pub fn evaluate_observed_timed(
     loop_start: Option<(u64, Rational)>,
     through: Option<Rational>,
     ctx: &mut EvalContext<'_>,
-    carry: Option<&mut super::TimedCarry>,
+    mut carry: Option<&mut super::TimedCarry>,
 ) -> ObservedRun {
     let held = carry.as_ref().map_or(0, |carry| carry.stamp_count());
     let shape = timed_shape(held + stamps.len(), loop_start.as_ref());
     let mut letters = ObservedLetters::over(package, clause, positions, shape);
     let evaluator_clause = clause.clause();
+    let retain_origin = matches!(evaluator_clause.activation(), Activation::Origin)
+        && !evaluator_clause.captures().is_empty()
+        && carry.as_ref().is_some_and(|carry| carry.reads_breaches());
+    if let Some(carry) = carry.as_deref_mut().filter(|_| retain_origin) {
+        let fixed = carry.take_origin_captures();
+        if !fixed.is_empty() {
+            letters.fixed.insert(0, fixed);
+        }
+    }
     let closed = loop_start.is_some() || through.is_some();
     let result = timed_result(
         evaluator_clause,
         &mut letters,
         (stamps, loop_start, through),
         ctx,
-        carry,
+        carry.as_deref_mut(),
     );
+    if let Some(carry) = carry.filter(|_| retain_origin) {
+        carry.restore_origin_captures(letters.fixed.remove(&0).unwrap_or_default());
+    }
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
@@ -1827,6 +1836,11 @@ impl TemporalLetters for ObservedLetters<'_> {
         position: TemporalPosition,
         ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, LetterStop> {
+        if matches!(self.clause.clause().activation(), Activation::Origin)
+            && self.fixed.contains_key(&position.index())
+        {
+            return Ok(CaptureReading::Fixed);
+        }
         if let Some(letter) = self.taped(position) {
             return if letter.captures() {
                 self.fix_taped_captures(position, ctx)
@@ -2212,6 +2226,52 @@ fn push_position(
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     stream.push(clause.clause(), &mut letters, TemporalPosition::new(0), ctx)?;
     Ok(SampleStop::of(letters, index))
+}
+
+/// Recover the undefined read made by the specified timed activation.
+/// The atom may have been read at a later position under that activation's
+/// bindings. An absent atom identifies a guard or a capture initializer.
+///
+/// # Errors
+///
+/// A refusal or stop of the checked condition read.
+pub fn read_timed_undefined(
+    package: &CheckedPackage,
+    clause: &CheckedTemporalClauseNode,
+    positions: ObservedPositions<'_>,
+    len: u64,
+    (activation, at, atom): (u64, u64, Option<usize>),
+    origin_captures: &[Value],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<FirstUndefined>, LetterStop> {
+    let mut letters =
+        ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len });
+    let checked = clause.clause();
+    let activation = TemporalPosition::new(activation);
+    let at = TemporalPosition::new(at);
+    if !origin_captures.is_empty() {
+        letters.fixed.insert(0, copy_values(ctx, origin_captures)?);
+    }
+    if matches!(checked.activation(), Activation::Each { guarded: true }) {
+        match letters.activation(activation, ctx)? {
+            AtomReading::False => return Ok(None),
+            AtomReading::Undefined(_) => return Ok(letters.undefined),
+            AtomReading::True => {}
+        }
+    }
+    if !checked.captures().is_empty() {
+        match letters.captures(activation, ctx)? {
+            CaptureReading::Fixed => letters.select_activation(activation)?,
+            CaptureReading::Undefined { capture, cause } => {
+                letters.note_undefined(ObservedLocus::Capture(capture), activation, &cause);
+                return Ok(letters.undefined);
+            }
+        }
+    }
+    if let Some(atom) = atom.and_then(|index| checked.formula().node_id(index)) {
+        let _ = letters.atom(atom, at, ctx)?;
+    }
+    Ok(letters.undefined)
 }
 
 /// FR-820: read the record sample `sample` at position `index` again for

@@ -774,6 +774,98 @@ temporal Bounded using t over (s: Step) clock "wall" on origin {
 
 #[test]
 #[trace("FR-643-AC-11", "FR-820-AC-8")]
+fn timed_origin_capture_outlives_the_original_sample_and_stamp() {
+    let source = BOUNDED.replace(
+        "always holds(s.open_calls <= 5)",
+        "capture start: Int[0,100000] = s.open_calls; always holds(s.open_calls >= start)",
+    );
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(2) };
+    let request = || MonitorOpen {
+        clauses: clauses(&["Bounded"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let step = |session: &mut MonitorSession<'_>, at, calls| {
+        session.step(MonitorObservation {
+            position: MonitorPosition::Sample(&step_sample(calls)),
+            stamp: Some(MonitorStamp::Exact(stamp(at, 1))),
+            order_key: None,
+            missing: &[],
+        }, &cancel).unwrap_or_else(|failure| panic!("position {at}: {failure:?}"))
+    };
+    for at in 0..40 {
+        let item = step(&mut session, at, if at == 0 { 3 } else { 5 });
+        assert!(!item.statuses[0].1.is_settled(), "{at}: {:?}", item.statuses[0].1);
+    }
+    let saved = session.checkpoint().unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let active: serde_json::Value =
+        serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(active["identity_window"]["base"], 36);
+    assert_eq!(active["timed"]["stamps"].as_array().unwrap().len(), 4);
+    session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    for (at, calls, expected) in [(40, 4, None), (41, 2, Some(41)), (42, 5, None), (43, 1, Some(43))] {
+        let result = step(&mut session, at, calls);
+        let breach = result.statuses.iter().find(|(name, status)| {
+            result.changed.contains(name) && status.record().category.exit_code() == 10
+        }).map(|(_, status)| status.settlement().unwrap().reading.as_ref().unwrap().position.unwrap());
+        assert_eq!(breach, expected);
+    }
+}
+
+#[test]
+#[trace("FR-643-AC-19", "FR-820-AC-8")]
+fn timed_undefined_checkpoint_recovers_the_older_activation_capture() {
+    let source = dividing(
+        "capture start: Int[0,9] = q.level; always[0 ms,2 ms] holds(k(start + 1 - r.level) >= 0)",
+    );
+    let world = world_source_mode(&source, Some(CheckMode::Kernel));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(3) };
+    let request = || MonitorOpen {
+        clauses: clauses(&["Divides"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut original = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    for (at, level) in [(0, 0), (1, 1)] {
+        let sample = format!(r#"{{"level":{{"integer":"{level}"}},"go":{{"boolean":true}}}}"#);
+        let step = original.step(MonitorObservation {
+            position: MonitorPosition::Sample(&sample),
+            stamp: Some(MonitorStamp::Exact(stamp(at, 1))),
+            order_key: None,
+            missing: &[],
+        }, &cancel).unwrap();
+        if at == 1 {
+            assert_eq!(step.statuses[0].1.record().verdict, MonitorVerdict::Undefined);
+        }
+    }
+    let saved = original.checkpoint().unwrap();
+    let resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    assert_eq!(resumed.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    let before = original.finish(&cancel).unwrap();
+    let after = resumed.finish(&cancel).unwrap();
+    assert_eq!(members(before.records[0].report()), members(after.records[0].report()));
+}
+
+#[test]
+#[trace("FR-643-AC-11", "FR-820-AC-8")]
 fn timed_completed_captures_release_stamps_and_values_before_settlement() {
     let world = world_source(&format!(
         "{SOURCE}\n\

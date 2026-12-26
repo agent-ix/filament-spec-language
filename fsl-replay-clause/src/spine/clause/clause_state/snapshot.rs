@@ -305,6 +305,9 @@ impl<'a> ClauseState<'a> {
                     self.objects.stop = Some(index);
                 }
             }
+            if index == 0 && self.timed_origin_captures() {
+                continue;
+            }
             let entry = read_object_letter(self.package, self.node, *environment, &over, ctx);
             self.tape.replace(position, entry);
         }
