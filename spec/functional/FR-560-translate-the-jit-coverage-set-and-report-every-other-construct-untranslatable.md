@@ -38,6 +38,12 @@ named operand types. A construct "lies in the coverage" when its form, the
 value type of every operand and result it has, and its operation are each
 listed.
 
+Preparation SHALL lower each reachable function or selected state clause
+once into typed blocks with explicit control flow, kernel operations,
+result representation and call kind. The Cranelift emitter SHALL consume
+that plan. Lowering SHALL use a work list and charge each checked node
+it lowers to the prepare step bound.
+
 ### The coverage floor
 
 The coverage SHALL list at least:
