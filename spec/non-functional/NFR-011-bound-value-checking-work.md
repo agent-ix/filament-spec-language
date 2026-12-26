@@ -79,6 +79,7 @@ over a finite state space or use an explicit iteration cap (QSL-4936 R7).
 | NFR-011-AC-1 | Checking and lowering find a protocol's forms, a checked graph's operation clauses and their like, per item, through indexes built once, so the items read grow linearly with the number of controls and declarations. | Test |
 | NFR-011-AC-2 | A recursion group member's debug text does not grow with the number of the group's members. | Test |
 | NFR-011-AC-3 | The debug text of the occurrences of a chain of nested nodes, each differing from the next only in its nested operand, orders them in node-key order in a number of steps that grows in proportion to the chain's length, up to a logarithmic factor. | Test |
+| NFR-011-AC-4 | Rebuilding an effective declaration identity from its whole owner chain, read from text, a package or a held identity, allocates bytes in proportion to the chain's length. | Test |
 
 ## Verification
 
