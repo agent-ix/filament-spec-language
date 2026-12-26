@@ -98,8 +98,9 @@ pub fn first_outside_body_with_calls<'a>(
 ) -> Result<Option<OutsideCoverage>, PrepareFailure> {
     for (_, value_type) in parameters {
         bounds.poll()?;
-        if !coverage.lists_type(graph, value_type, bounds, storage)? {
-            let value_type = value_type.checked_copy(bounds, storage)?;
+        if let Some(value_type) =
+            first_unlisted_type(graph, &coverage.value_types, value_type, bounds, storage)?
+        {
             return Ok(Some(OutsideCoverage {
                 construct: UntranslatableConstruct::ValueType(Box::new(value_type)),
                 location: body.location().clone(),
