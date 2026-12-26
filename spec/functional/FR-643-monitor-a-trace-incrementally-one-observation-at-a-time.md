@@ -440,8 +440,9 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   asserts progress with scope `closed` before finishing.
 - **Observed-position root.** The session SHALL report every false atom
   of the event-position root defined by FR-326 at its actual observation
-  position. When the session refuses an input or progress assertion, it
-  SHALL preserve the observation position and carried state. A finite all-true prefix remains pending
+  position. When an observation or progress assertion is refused, the
+  monitor session SHALL preserve its observation position and carried state.
+  A finite all-true prefix remains pending
   until finish and finishes successfully when nonempty. Finishing emits no
   additional breach. Progressed sessions use FR-504's admitted scope.
   Checkpoint and resume preserve the first settled report, the admitted
