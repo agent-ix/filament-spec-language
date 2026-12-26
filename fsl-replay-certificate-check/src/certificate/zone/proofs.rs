@@ -16,7 +16,9 @@
 //! only; the loop unwinding is a Kani setting, not a limit of the checker.
 
 use super::reference::{self, RawZone, RefBound, Update};
-use super::Zone;
+use super::{Route, Zone};
+use crate::certificate::exact_ops::RouteParts;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 
 /// Bound magnitudes the harnesses cover.
 const MAX_BOUND: i64 = 8;
@@ -57,30 +59,43 @@ fn any_point(dim: usize) -> Vec<i64> {
 }
 
 /// A symbolic zone, closed by the checker.
-fn any_closed(dim: usize) -> (RawZone, Zone<i64>) {
+fn any_closed(dim: usize, route: &impl Route) -> (RawZone, Zone<i64>) {
     let raw = any_raw(dim);
-    let mut zone = raw.to_zone();
-    zone.close();
+    let mut zone = raw.to_zone(route);
+    zone.close(route).expect("the bounded zone closes");
     (raw, zone)
 }
 
+fn with_route(check: impl FnOnce(&RouteParts<'_>)) {
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let route = RouteParts {
+        bounds: &bounds,
+        storage: StorageBudget::new(StorageClass::Builder, 1024 * 1024),
+    };
+    check(&route);
+}
+
+fn assert_canonical(zone: &Zone<i64>, route: &impl Route) {
+    let mut closed = zone.copy(route).expect("the bounded zone fits a copy");
+    closed.close(route).expect("the bounded zone closes");
+    assert_eq!(&closed, zone);
+}
+
 /// `close` keeps exactly the raw zone's points and reaches a fixpoint.
-fn close_agrees_with_the_reference(dim: usize) {
-    let (raw, zone) = any_closed(dim);
+fn close_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (raw, zone) = any_closed(dim, route);
     let point = any_point(dim);
     assert_eq!(
         reference::zone_contains(&zone, &point, SCALE),
         raw.contains(&point, SCALE)
     );
-    let mut again = zone.clone();
-    again.close();
-    assert_eq!(again, zone);
+    assert_canonical(&zone, route);
 }
 
 /// `constrain` keeps exactly the points of the zone that satisfy the
 /// constraint, and leaves the zone canonical.
-fn constrain_agrees_with_the_reference(dim: usize) {
-    let (raw, mut zone) = any_closed(dim);
+fn constrain_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (raw, mut zone) = any_closed(dim, route);
     let i = kani::any_where(|i: &usize| *i < dim);
     let j = kani::any_where(|j: &usize| *j < dim);
     let constant = any_constant();
@@ -91,63 +106,56 @@ fn constrain_agrees_with_the_reference(dim: usize) {
     } else {
         RefBound::Le(constant)
     };
-    zone.constrain(i, j, &constant, is_strict)
+    zone.constrain(i, j, &constant, is_strict, route)
         .expect("indices are in range");
     assert_eq!(
         reference::zone_contains(&zone, &point, SCALE),
         raw.contains(&point, SCALE) && bound.holds(point[i] - point[j], SCALE)
     );
-    let mut closed = zone.clone();
-    closed.close();
-    assert_eq!(closed, zone);
+    assert_canonical(&zone, route);
 }
 
 /// `reset` gives exactly the points of the eliminated reference, and
 /// leaves the zone canonical.
-fn reset_agrees_with_the_reference(dim: usize, clock: usize) {
-    let (raw, mut zone) = any_closed(dim);
+fn reset_agrees_with_the_reference(dim: usize, clock: usize, route: &impl Route) {
+    let (raw, mut zone) = any_closed(dim, route);
     let value = kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v));
     let point = any_point(dim);
-    zone.reset(clock, &value)
+    zone.reset(clock, &value, route)
         .expect("a clock other than the reference");
     let expected = reference::constraints_hold(raw.reset_constraints(clock, value), &point, SCALE);
     assert_eq!(reference::zone_contains(&zone, &point, SCALE), expected);
-    let mut closed = zone.clone();
-    closed.close();
-    assert_eq!(closed, zone);
+    assert_canonical(&zone, route);
 }
 
 /// `free` gives exactly the points of the eliminated reference, and leaves
 /// the zone canonical.
-fn free_agrees_with_the_reference(dim: usize, clock: usize) {
-    let (raw, mut zone) = any_closed(dim);
+fn free_agrees_with_the_reference(dim: usize, clock: usize, route: &impl Route) {
+    let (raw, mut zone) = any_closed(dim, route);
     let point = any_point(dim);
-    zone.free(clock).expect("a clock other than the reference");
+    zone.free(clock, route)
+        .expect("a clock other than the reference");
     let expected = reference::constraints_hold(raw.free_constraints(clock), &point, SCALE);
     assert_eq!(reference::zone_contains(&zone, &point, SCALE), expected);
-    let mut closed = zone.clone();
-    closed.close();
-    assert_eq!(closed, zone);
+    assert_canonical(&zone, route);
 }
 
 /// `up` gives exactly the points of the eliminated reference, and leaves
 /// the zone canonical.
-fn up_agrees_with_the_reference(dim: usize) {
-    let (raw, mut zone) = any_closed(dim);
+fn up_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (raw, mut zone) = any_closed(dim, route);
     let point = any_point(dim);
     zone.up();
     let expected = reference::constraints_hold(raw.up_constraints(), &point, SCALE);
     assert_eq!(reference::zone_contains(&zone, &point, SCALE), expected);
-    let mut closed = zone.clone();
-    closed.close();
-    assert_eq!(closed, zone);
+    assert_canonical(&zone, route);
 }
 
 /// `includes` agrees with the entrywise reference, and an included zone's
 /// points are points of the including zone.
-fn includes_agrees_with_the_reference(dim: usize) {
-    let (_, big) = any_closed(dim);
-    let (_, small) = any_closed(dim);
+fn includes_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (_, big) = any_closed(dim, route);
+    let (_, small) = any_closed(dim, route);
     let point = any_point(dim);
     let included = big.includes(&small).expect("equal dimensions");
     assert_eq!(
@@ -160,9 +168,9 @@ fn includes_agrees_with_the_reference(dim: usize) {
 }
 
 /// The aLU test agrees with its plain-bound transcription.
-fn alu_agrees_with_the_reference(dim: usize) {
-    let (_, zone) = any_closed(dim);
-    let (_, target) = any_closed(dim);
+fn alu_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (_, zone) = any_closed(dim, route);
+    let (_, target) = any_closed(dim, route);
     let mut lower = Vec::new();
     let mut upper = Vec::new();
     for _ in 1..dim {
@@ -170,7 +178,7 @@ fn alu_agrees_with_the_reference(dim: usize) {
         upper.push(kani::any::<bool>().then(any_constant));
     }
     let covered = zone
-        .alu_covered_by(&target, &reference::lu_of::<i64>(&lower, &upper))
+        .alu_covered_by(&target, &reference::lu_of::<i64>(&lower, &upper), route)
         .expect("matching shapes");
     assert_eq!(
         covered,
@@ -185,8 +193,8 @@ fn alu_agrees_with_the_reference(dim: usize) {
 
 /// `extrapolate` keeps exactly the points of the reference's entrywise
 /// `Extra_M` rule, keeps every point of the zone, and leaves it canonical.
-fn extrapolate_agrees_with_the_reference(dim: usize) {
-    let (_, mut zone) = any_closed(dim);
+fn extrapolate_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (_, mut zone) = any_closed(dim, route);
     let mut max = Vec::new();
     for _ in 1..dim {
         max.push(
@@ -196,13 +204,12 @@ fn extrapolate_agrees_with_the_reference(dim: usize) {
     let point = any_point(dim);
     let inside = reference::zone_contains(&zone, &point, SCALE);
     let expected = reference::extrapolate(&reference::raw_of(&zone), &max);
-    zone.extrapolate(&max).expect("one constant per clock");
+    zone.extrapolate(&max, route)
+        .expect("one constant per clock");
     let found = reference::zone_contains(&zone, &point, SCALE);
     assert_eq!(found, expected.contains(&point, SCALE));
     assert!(!inside || found);
-    let mut closed = zone.clone();
-    closed.close();
-    assert_eq!(closed, zone);
+    assert_canonical(&zone, route);
 }
 
 /// `preimage_clocks` agrees with the reference preimage: each clock keeps its
@@ -210,14 +217,14 @@ fn extrapolate_agrees_with_the_reference(dim: usize) {
 /// the result holds exactly the points whose assigned point is in the zone.
 /// The update of each clock is chosen on its own path, so every clock index
 /// the operation sees is a constant.
-fn preimage_agrees_with_the_reference(dim: usize) {
+fn preimage_agrees_with_the_reference(dim: usize, route: &impl Route) {
     let mut updates = Vec::with_capacity(dim);
-    choose_updates(dim, &mut updates);
+    choose_updates(dim, &mut updates, route);
 }
 
-fn choose_updates(dim: usize, updates: &mut Vec<Update>) {
+fn choose_updates(dim: usize, updates: &mut Vec<Update>, route: &impl Route) {
     if updates.len() + 1 == dim {
-        return check_preimage(dim, updates);
+        return check_preimage(dim, updates, route);
     }
     let choice = usize::from(kani::any::<u8>()) % (dim + 2);
     let update = if choice == 0 {
@@ -228,12 +235,12 @@ fn choose_updates(dim: usize, updates: &mut Vec<Update>) {
         Update::Reset(kani::any_where(|v: &i64| (0..=MAX_BOUND).contains(v)))
     };
     updates.push(update);
-    choose_updates(dim, updates);
+    choose_updates(dim, updates, route);
     updates.pop();
 }
 
-fn check_preimage(dim: usize, updates: &[Update]) {
-    let (_, zone) = any_closed(dim);
+fn check_preimage(dim: usize, updates: &[Update], route: &impl Route) {
+    let (_, zone) = any_closed(dim, route);
     let mut carries = Vec::with_capacity(dim);
     let mut resets = Vec::with_capacity(dim);
     for (index, update) in updates.iter().enumerate() {
@@ -244,7 +251,7 @@ fn check_preimage(dim: usize, updates: &[Update]) {
         }
     }
     let point = any_point(dim);
-    let result = zone.preimage_clocks(&carries, &resets);
+    let result = zone.preimage_clocks(&carries, &resets, route);
     assert!(reference::preimage_agrees(
         &zone, updates, &result, &point, SCALE
     ));
@@ -252,10 +259,15 @@ fn check_preimage(dim: usize, updates: &[Update]) {
 
 /// Dimension 3 uses one fixed update pair per harness to keep Kani's
 /// symbolic path space bounded while covering the complete update domain.
-fn check_preimage_dim_3(updates: [Update; 2], carries: &[(usize, usize)], resets: &[(usize, i64)]) {
-    let (_, zone) = any_closed(3);
+fn check_preimage_dim_3(
+    updates: [Update; 2],
+    carries: &[(usize, usize)],
+    resets: &[(usize, i64)],
+    route: &impl Route,
+) {
+    let (_, zone) = any_closed(3, route);
     let point = any_point(3);
-    let result = zone.preimage_clocks(carries, resets);
+    let result = zone.preimage_clocks(carries, resets, route);
     assert!(reference::preimage_agrees(
         &zone, &updates, &result, &point, SCALE
     ));
@@ -273,7 +285,7 @@ macro_rules! preimage_dim_3_case {
                 update_for!($first, 1, $first_reset),
                 update_for!($second, 2, $second_reset),
             ];
-            check_preimage_dim_3(updates, $carries, $resets);
+            with_route(|route| check_preimage_dim_3(updates, $carries, $resets, route));
         }
     };
 }
@@ -299,33 +311,38 @@ macro_rules! update_for {
 /// `from_matrix` refuses a matrix of the wrong cell count with the typed
 /// error and otherwise returns the canonical zone of its bounds. Each cell
 /// count is its own call, so every allocation has a fixed size.
-fn from_matrix_agrees_with_the_reference(dim: usize) {
+fn from_matrix_agrees_with_the_reference(dim: usize, route: &impl Route) {
     match kani::any::<u8>() % 3 {
-        0 => from_matrix_with_cells(dim, dim * dim),
-        1 => from_matrix_with_cells(dim, dim * dim + 1),
-        _ => from_matrix_with_cells(dim, dim * dim - 1),
+        0 => from_matrix_with_cells(dim, dim * dim, route),
+        1 => from_matrix_with_cells(dim, dim * dim + 1, route),
+        _ => from_matrix_with_cells(dim, dim * dim - 1, route),
     }
 }
 
-fn from_matrix_with_cells(dim: usize, cells: usize) {
+fn from_matrix_with_cells(dim: usize, cells: usize, route: &impl Route) {
     let mut matrix = Vec::with_capacity(cells);
     for _ in 0..cells {
         matrix.push(kani::any::<bool>().then(|| (any_constant(), kani::any::<bool>())));
     }
     let point = any_point(dim);
-    let result = Zone::<i64>::from_matrix(dim, matrix.iter().copied());
+    let result = Zone::<i64>::from_matrix(dim, matrix.iter().copied(), route);
     assert!(reference::from_matrix_agrees(
-        dim, &matrix, &result, &point, SCALE
+        dim, &matrix, &result, &point, SCALE, route
     ));
 }
 
 /// `bound` names the first clock outside the zone, and otherwise decodes the
 /// cell, for every index pair up to two past the dimension.
-fn bound_agrees_with_the_reference(dim: usize) {
-    let (_, zone) = any_closed(dim);
+fn bound_agrees_with_the_reference(dim: usize, route: &impl Route) {
+    let (_, zone) = any_closed(dim, route);
     let i = kani::any_where(|i: &usize| *i < dim + 2);
     let j = kani::any_where(|j: &usize| *j < dim + 2);
-    assert!(reference::bound_agrees(&zone, i, j, &zone.bound(i, j)));
+    assert!(reference::bound_agrees(
+        &zone,
+        i,
+        j,
+        &zone.bound(i, j, route)
+    ));
 }
 
 /// One harness per operation and dimension (and reset clock), so each runs
@@ -337,7 +354,7 @@ macro_rules! harnesses {
             #[kani::proof]
             #[kani::unwind(12)]
             fn $name() {
-                $check($($argument),+);
+                with_route(|route| $check($($argument),+, route));
             }
         )*
     };

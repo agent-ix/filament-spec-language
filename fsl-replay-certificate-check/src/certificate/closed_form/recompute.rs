@@ -1007,6 +1007,8 @@ fn demand(
 #[cfg(kani)]
 mod division_proofs {
     use super::PositiveDivision;
+    use crate::certificate::exact_ops::RouteParts;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     fn numerator() -> i64 {
@@ -1081,6 +1083,11 @@ mod division_proofs {
     #[kani::proof]
     #[trace("FR-247-AC-1", "FR-247-AC-2", "FR-247-AC-3")]
     fn recurrence_step_is_monotone() {
+        let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+        let route = RouteParts {
+            bounds: &bounds,
+            storage: StorageBudget::new(StorageClass::Builder, 1024 * 1024),
+        };
         let earlier = kani::any_where(|value: &i64| (0..=32).contains(value));
         let later = kani::any_where(|value: &i64| *value >= earlier && *value <= 32);
         let jitter = kani::any_where(|value: &i64| (0..=8).contains(value));
@@ -1099,14 +1106,18 @@ mod division_proofs {
             terms
                 .iter()
                 .map(|(jitter, period, budget)| (jitter, period, budget)),
-        );
+            &route,
+        )
+        .expect("the bounded recurrence step completes");
         let later_step = super::recurrence_step(
             &0,
             &later,
             terms
                 .iter()
                 .map(|(jitter, period, budget)| (jitter, period, budget)),
-        );
+            &route,
+        )
+        .expect("the bounded recurrence step completes");
         assert!(earlier_step <= later_step);
     }
 }
