@@ -25,9 +25,7 @@ no stored measurements or past results are comparison inputs.
 
 `make bench` runs all Criterion suites. Each target runs
 `cargo bench --locked -p fsl-bench --bench <axis>`, and criterion options go
-through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
-other crates' dev-dependencies can enable `filament-exact/test-support` and make
-the meter log every charge.
+through `BENCH_ARGS`. Select `-p fsl-bench` to keep the feature set stable.
 
 The EN-4 harness applies Criterion's filter before building the model or
 running its sample-count preflight. A filtered cell such as
@@ -92,9 +90,8 @@ benchmark time.
 ### Package emit and read (NFR-141)
 
 `make bench-package` runs the separately selectable `package/emit`,
-`package/read` and `replay/request` groups at 1, 10 and 100 timed models.
-`package/emit` also runs at 250, 500 and 1,000 timed models for the QSL-1929
-scaling measurement. The fixture's source-token and source-node ceilings scale
+`package/read` and `replay/request` groups at 1, 10, 100, 250, 500 and 1,000 timed models.
+The reporter retains its three original comparison points. The fixture’s source-token and source-node ceilings scale
 with M so the 1,000-model input remains a checked workload. Each model has one object
 type with one clock and one integer value, one operation, one pre/post timed
 transition and one temporal claim. `src/package.rs` prepares the models and
@@ -108,6 +105,13 @@ request for replay; emit/read also print the 1→10→100 scaling exponent.
 axis. Parse-call counts are collected separately with the `counters` feature
 at the replay spine's parser boundary using a caller-owned counter, so timed
 Criterion replay does not include counter overhead.
+
+The timed replay selects its own pre-snapshot and carries both linked documents
+through the isolated worker. The missing-observation request remains a refusal
+control. Read and replay allow 128 MiB of package input, 1 GiB of strict read
+storage, 2^30 native join units and I2 steps, 2^20 nodes and 2^22 edges and
+occurrences. Replay allows 2^20 source nodes and tokens and 128 MiB emission.
+These are fixture limits. Record refusals under product defaults separately.
 
 ### End-to-end performance cases
 
@@ -172,43 +176,11 @@ build the checked package or emission. Its peak RSS is process-wide and
 includes artifact decoding and request reconstruction, but excludes the
 fixture-preparation process. The report requires numeric positive RSS in KiB.
 
-For the five-round A/B protocol, build both variants in this ticket's single
-worktree. A's Criterion binary is current `origin/main` production code plus
-this PR's benchmark-only FSL patch. Its A-only feature patch temporarily changes
-the bench crate's `counters` feature to an empty feature so Cargo can resolve the
-real-main `fsl-replay` without the candidate-only seam. The Criterion build does
-not enable `counters`; the replay seam is absent from A's production sources.
-Reverse the A-only patch before applying the replay counter-seam patch and
-building A's separate probe with `counters` enabled. B's Criterion binary is the
-candidate; B's separate probe binary includes the same counter harness and
-replay seam. The report JSON
-intentionally records side labels and measurements only; it does not infer a
-binary's source from the checkout that happens to run the report.
-
-```sh
-git fetch origin main
-git status --short
-mkdir -p target/package-recorder target/package-a-bench target/package-a-probe target/package-b-bench target/package-b-probe
-git diff --binary origin/main...HEAD -- Cargo.toml Cargo.lock fsl-bench > target/package-bench-harness.patch
-git diff --binary origin/main...HEAD -- fsl-replay > target/package-replay-counter.patch
-git switch --detach origin/main
-git apply target/package-bench-harness.patch
-git apply fsl-bench/qsl-1919-a-disable-replay-counter-feature.patch
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-bench target/package-a-bench
-git apply --reverse fsl-bench/qsl-1919-a-disable-replay-counter-feature.patch
-git apply target/package-replay-counter.patch
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-probe target/package-a-probe
-git reset --hard origin/main
-git switch <candidate-branch>
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-bench target/package-b-bench
-CARGO_TARGET_DIR=target/package-recorder cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- build-probe target/package-b-probe
-CARGO_TARGET_DIR=target/package-recorder make bench-package-ab BENCH_PACKAGE_A_BENCH_TARGET=target/package-a-bench BENCH_PACKAGE_B_BENCH_TARGET=target/package-b-bench BENCH_PACKAGE_A_PROBE_TARGET=target/package-a-probe BENCH_PACKAGE_B_PROBE_TARGET=target/package-b-probe BENCH_PACKAGE_A_RESULTS=target/package-a-results.json BENCH_PACKAGE_B_RESULTS=target/package-b-results.json
-```
-
-Proceed only when `git status --short` is empty. If the PR branch needs to be
-rebased onto the fetched main, do that on the same branch before building; if
-the harness patch does not apply cleanly to current main, stop and reconcile
-the branch before collecting any measurements.
+For v0.4.0 and later, both revisions already expose the replay counter feature.
+Apply the same benchmark changes to both snapshots, including the lockfile.
+Build each Criterion binary without counters and each separate counting probe
+with `--features counters`. Keep four separate output directories. Record the
+revision behind each side before using the reporter.
 
 The A/B Criterion runs do not compile counters; their only difference is
 candidate production code, with the identical FSL benchmark harness. The A/B
@@ -462,3 +434,25 @@ mode stopped at 270,368,768 bytes with `IB_RSS_CAP` against the 268,435,456-byte
 cap (r2311). Fingerprint64 completed in 167.191575 s at 392.0 states/s and
 242,432 KiB peak RSS (r2312). The lease cap is the process bound for this
 experiment; it is separate from the 1,024-byte spill threshold above.
+
+### Prepared execution
+
+Build the release binary `fsl-bench-jit` from this package. Run it with
+`chain 100`, `bounded 10`, `mutual 10`, `sum 10`, `compare 10` or `fold 10`. Each invocation prepares
+the same selection per backend, times first calls separately, then alternates
+51 calls each and reports medians in nanoseconds. Fresh context and supplied
+run construction are outside each call. Every answer must agree with the
+fixture reference. An unsupported entry or wrong result fails the process.
+For a measured positive warm saving S, break-even starts at one call plus
+the ceiling of the positive excess JIT preparation and first-call time
+divided by S. Report no sustained advantage for a nonpositive S.
+
+Append `limits` to run separate admission probes. Each binary search varies
+one preparation ceiling and leaves the other at its default. Report the
+minimum passing limit only for supported entries.
+
+The analyzer accepts a single manifest `--limit i2.steps=N` and the historical
+`i2.work_units=N` spelling from the lock example. Both supply the same number
+to the current I2 visit limit. Other command options fail resolution.
+The sampling probe accepts `mc sample <epsilon> [workers]` with one worker by
+default. Each worker count uses the same seed.

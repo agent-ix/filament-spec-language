@@ -55,6 +55,8 @@ pub struct ResolvedCase {
     pub request: PathBuf,
     /// Expected FSL command exit code in the manifest.
     pub expected_exit: i32,
+    /// Checked I2 visit limit supplied by an analyze command.
+    pub i2_steps: Option<u64>,
 }
 
 /// Supported FSL request-file command families in the campaign.
@@ -152,9 +154,14 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
     let expected_exit = i32::try_from(expected_exit)
         .map_err(|_| format!("case {system}/{id} expect_exit does not fit i32"))?;
     let parts = command.split_whitespace().collect::<Vec<_>>();
-    let (command, request) = match parts.as_slice() {
-        ["analyze", request] => (CommandKind::Analyze, *request),
-        ["run", request] => (CommandKind::Run, *request),
+    let (command, request, i2_steps) = match parts.as_slice() {
+        ["analyze", request] => (CommandKind::Analyze, *request, None),
+        ["analyze", request, "--limit", setting] => (
+            CommandKind::Analyze,
+            *request,
+            Some(analyze_steps(setting)?),
+        ),
+        ["run", request] => (CommandKind::Run, *request, None),
         _ => {
             return Err(format!(
                 "case {system}/{id} has an unsupported command: {command}"
@@ -178,7 +185,17 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
         command,
         request,
         expected_exit,
+        i2_steps,
     })
+}
+
+// The lock example predates the change in spelling of the I2 visit limit.
+fn analyze_steps(setting: &str) -> Result<u64, String> {
+    setting
+        .strip_prefix("i2.steps=")
+        .or_else(|| setting.strip_prefix("i2.work_units="))
+        .and_then(|number| number.parse().ok())
+        .ok_or_else(|| format!("unsupported analyze limit: {setting}"))
 }
 
 /// Resolve and run one manifest case, returning its wall time.
@@ -193,7 +210,20 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
     let start = Instant::now();
     let outcome = match case.command {
         CommandKind::Analyze => {
-            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
+            use fsl_command::command::{analyze_with_limits, CommandLimits, RunLimits};
+            let mut limits = CommandLimits::analyze();
+            if let Some(steps) = case.i2_steps {
+                limits
+                    .set(fsl_foundation::Setting::I2Steps, steps)
+                    .map_err(|error| format!("analyze I2 limit: {error:?}"))?;
+            }
+            analyze_with_limits(
+                &case.request,
+                RunLimits::default(),
+                &limits,
+                &mut Supported,
+                &Cancel::new(),
+            )
         }
         CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &case.request,
@@ -210,4 +240,18 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
         ));
     }
     Ok(elapsed)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn analyze_steps_preserves_the_manifest_bound_and_rejects_unknown_options() {
+        assert_eq!(
+            super::analyze_steps("i2.work_units=50000000"),
+            Ok(50_000_000)
+        );
+        assert_eq!(super::analyze_steps("i2.steps=0"), Ok(0));
+        assert!(super::analyze_steps("i2.steps=-1").is_err());
+        assert!(super::analyze_steps("other=100").is_err());
+    }
 }

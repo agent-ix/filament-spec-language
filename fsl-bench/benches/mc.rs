@@ -22,7 +22,7 @@ use std::hint::black_box;
 use std::time::Duration;
 
 /// Ring sizes `(objects, values)`.
-const RINGS: [(usize, usize); 3] = [(2, 2), (3, 3), (4, 4)];
+const RINGS: [(usize, usize); 4] = [(2, 2), (3, 3), (4, 4), (5, 4)];
 /// Wide sizes `(fields, range)`.
 const WIDES: [(usize, usize); 3] = [(2, 1), (3, 3), (4, 5)];
 /// Unrelated record counts.

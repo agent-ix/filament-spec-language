@@ -126,19 +126,34 @@ pub fn packages_for_request(
 const I2_WORK_UNITS: u64 = 1 << 30;
 
 /// Strict-read limits shared by the timed package/read axis and its probes:
-/// 2^30 I2 work units, with all byte, storage and structural bounds unchanged.
+/// Fixed headroom for the largest timed fixture, independent of product defaults.
 #[must_use]
 #[implements("NFR-141-AC-2")]
 pub fn read_limits() -> fsl_package::V2ReadLimits {
-    fsl_package::V2ReadLimits::bounded(1 << 24).with_work(I2_WORK_UNITS)
+    fsl_package::V2ReadLimits::bounded(1 << 30)
+        .with_work(I2_WORK_UNITS)
+        .with_read_storage_bytes(1 << 30)
+        .with_artifact_bytes(1 << 27)
+        .with_nodes(1 << 20)
+        .with_edges(1 << 22)
+        .with_occurrences(1 << 22)
 }
 
 #[implements("NFR-141-AC-3")]
 fn replay_stage_limits() -> std::collections::BTreeMap<String, u64> {
-    std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2Steps.name().to_owned(),
-        I2_WORK_UNITS,
-    )])
+    use fsl_foundation::{Setting, SettingLimits};
+    read_limits()
+        .bounds()
+        .into_iter()
+        .chain([
+            (Setting::S1Nodes, 1 << 20),
+            (Setting::S1Tokens, 1 << 20),
+            (Setting::EmitOutputBytes, 1 << 27),
+            (Setting::EmitUseLocationSteps, 1 << 30),
+            (Setting::EmitUseLocationStorage, 1 << 30),
+        ])
+        .map(|(setting, limit)| (setting.name().to_owned(), limit))
+        .collect()
 }
 
 /// Build the checked-domain inputs for one workload size.
@@ -215,7 +230,46 @@ pub fn invocation_reference() -> filament_semantic_value::value_path::Invocation
     }
 }
 
-/// Construct the end-to-end replay request for a fixture.
+/// Select a pre-state independently of the invocation and provision both
+/// source documents for the timed function replay.
+#[implements("NFR-141-AC-3", "FSpec-FR-207-AC-14")]
+pub fn timed_replay_request(
+    fixture: &Fixture,
+    unit: &str,
+    invocation: &filament_semantic_value::value_path::InvocationDocumentRef,
+) -> Result<fsl_replay::ReplayRequestWire, String> {
+    let mut request = replay_request(fixture, unit, invocation)?;
+    let observation = filament_semantic_value::value_path::ObservationIdentity {
+        authority: "bench".to_owned(),
+        identity: "ix://bench/package/pre".to_owned(),
+    };
+    let pre = serde_json::json!({
+        "authority": observation.authority, "identity": observation.identity
+    });
+    for document in [
+        serde_json::json!({
+            "format": "filament.state.invocation/v1",
+            "identity": {"authority": invocation.authority, "identity": invocation.identity},
+            "context": "ix://bench/package/Context", "operation": "run",
+            "self": {"population": "ix://bench/package/items", "key": "item"},
+            "pre": {"identity": pre},
+            "post": {"identity": {"authority": "bench", "identity": "ix://bench/package/post"}},
+            "parameters": {}, "result": null, "created": [], "deleted": []
+        }),
+        serde_json::json!({
+            "format": "filament.state.snapshot/v1", "identity": pre, "observation": "pre",
+            "anchor": {"kind": "initialization", "name": "start"}, "populations": []
+        }),
+    ] {
+        request
+            .documents
+            .push(serde_json::to_vec(&document).map_err(|e| e.to_string())?);
+    }
+    request.observation = Some(observation);
+    Ok(request)
+}
+
+/// Construct the negative control without a selected source observation.
 #[implements("NFR-141-AC-3")]
 pub fn replay_request(
     fixture: &Fixture,
@@ -233,36 +287,25 @@ pub fn replay_request(
         &bounds,
         fsl_foundation::exec::StorageOwner::new(storage.clone(), "storage.builder_bytes"),
     );
-    let packages = fsl_model_intake::package_input(
-        fixture.documents.iter().map(Vec::as_slice),
-        &bounds,
-        &storage,
-    )
-    .map_err(|error| format!("model package intake: {error:?}"))?;
-    let site = fsl_replay::call_site(
-        &fsl_cst::ParserContext::new(),
-        fsl_foundation::SourceIdentity::new("bench", "package"),
-        fsl_replay::CallSiteUnit::new("package", "package.native", unit.as_bytes()),
-        fsl_replay::CallSiteInputs {
-            packages: &packages,
-            dependencies: &fsl_replay::spine::DependencyInput::default(),
-            clocks: &fsl_replay::RequestClocks::default(),
-        },
+    let site = fsl_replay_spine::spine::call_site::locate_in_checked(
+        &fixture.checked,
+        "package",
         &name,
         &route_exec,
     )
     .map_err(|error| format!("replay call site: {error:?}"))?;
     let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
-    let package = fsl_replay::ReplayPackage::read(&site.package, limits.input_bytes)
-        .map_err(|error| format!("replay package: {error:?}"))?;
+    let package =
+        fsl_replay::ReplayPackage::read(fixture.emission.package().bytes(), limits.input_bytes)
+            .map_err(|error| format!("replay package: {error:?}"))?;
     Ok(fsl_replay::ReplayRequestWire {
         package,
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
-        replay_target: fsl_replay::RequestTargetWire::function(name, site.site.declaration.clone()),
+        replay_target: fsl_replay::RequestTargetWire::function(name, site.declaration.clone()),
         source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(vec![
             fsl_replay::CanonicalAssignment {
-                parameter: site.site.parameters[0].1.clone(),
+                parameter: site.parameters[0].1.clone(),
                 value: fsl_replay::WitnessValue::Integer(1),
             },
         ])),
@@ -272,7 +315,7 @@ pub fn replay_request(
         observation: None,
         source_invocation: Some(invocation.clone()),
         certificate: None,
-        obligation_identity: site.site.obligation_identity().clone(),
+        obligation_identity: site.obligation_identity().clone(),
         backend: "fsl-bench".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         value_limits: crate::world::AMPLE,
@@ -352,6 +395,10 @@ pub fn write_replay_probe_artifact(
         identity: identity.clone(),
         source_document: source_document.clone(),
         documents: request.documents.clone(),
+        observation: request
+            .observation
+            .as_ref()
+            .map(|o| (o.authority.clone(), o.identity.clone())),
         invocation: InvocationParts::from_ref(request.invocation.as_ref().ok_or_else(|| {
             "prepared replay request has no selected invocation reference".to_owned()
         })?),
@@ -382,6 +429,7 @@ struct ReplayProbeArtifact {
     source_document: Vec<u8>,
     documents: Vec<Vec<u8>>,
     invocation: InvocationParts,
+    observation: Option<(String, String)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -498,9 +546,12 @@ impl ReplayProbeArtifact {
                 },
             ])),
             invocation: Some(invocation.clone()),
-            // The benchmark's Input source carries no independently selected
-            // observation metadata, so invocation labels cannot populate it.
-            observation: None,
+            observation: self.observation.map(|(authority, identity)| {
+                filament_semantic_value::value_path::ObservationIdentity {
+                    authority,
+                    identity,
+                }
+            }),
             source_invocation: Some(invocation),
             certificate: None,
             obligation_identity: obligation,
@@ -764,6 +815,40 @@ mod tests {
                 }
             ))
         ));
+    }
+
+    #[trace("NFR-141-AC-3", "NFR-141-AC-4", "FSpec-FR-207-AC-14")]
+    #[test]
+    fn timed_replay_round_trip_accepts_independent_pre_state() {
+        let fixture = super::fixture(1).expect("fixture compiles");
+        let request =
+            super::timed_replay_request(&fixture, &source(1), &super::invocation_reference())
+                .expect("timed request builds");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("request.json");
+        super::write_replay_probe_artifact(&path, &request).unwrap();
+        let rebuilt = super::read_replay_probe_artifact(&path).unwrap();
+        assert!(request.observation.is_some());
+        assert_eq!(rebuilt.observation, request.observation);
+        assert_eq!(rebuilt.documents, request.documents);
+        let packages = super::packages_for_request(&rebuilt).unwrap();
+        let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
+        let bounds = crate::route::bounds(rebuilt.value_limits);
+        let mut context = crate::route::root(&bounds);
+        let mut output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+            },
+        );
+        fsl_replay::replay(fsl_replay::ReplayJob::new(
+            fsl_replay::decode_replay_request(rebuilt, limits),
+            &packages,
+            limits,
+            &mut context,
+            &mut output,
+            &crate::route::builder(),
+        ))
+        .expect("positive replay control must succeed");
     }
 
     #[trace("NFR-141-AC-4", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]
