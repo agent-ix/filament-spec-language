@@ -160,7 +160,7 @@ pub fn admit_observer_with_cancel(
 /// `observer` was admitted by [`admit_observer`] before mapping; a mapping
 /// it cannot observe (one that stops, is incomplete or leaves an obligation
 /// unrepresented) refuses the export, never a package without its observer.
-#[implements("FR-1015-AC-7", "FR-1015-AC-8", "FR-286-AC-22")]
+#[implements("FR-1015-AC-7", "FR-1015-AC-8", "FR-286-AC-22", "FR-756-AC-3")]
 #[ix_trace_rs::string_edge]
 pub fn compose(
     mapped: &Mapped,
@@ -190,6 +190,12 @@ pub fn compose(
         "mapping_profile_id": metadata.target.profile(),
         "target_family": metadata.target.family(),
     });
+    let unlowered_detail = match mapped {
+        Mapped::Assembled { unlowered, .. } => {
+            unlowered.as_ref().map_or("", |value| value.detail.as_str())
+        }
+        Mapped::Incomplete { .. } => "",
+    };
     let category = match mapped {
         Mapped::Assembled {
             text,
@@ -224,10 +230,19 @@ pub fn compose(
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
         let refusal = &export["refusal"];
         let text = |member: &str| refusal[member].as_str().unwrap_or_default().to_owned();
+        let construct = text("construct");
+        let message = if construct == "model/package" && !unlowered_detail.is_empty() {
+            format!(
+                "the export does not lower {}: {}",
+                construct, unlowered_detail
+            )
+        } else {
+            format!("the export does not lower {construct}")
+        };
         Some(CompositionDiagnostic {
             cause: Some("unimplemented-meaning"),
             category: "unimplemented_capability",
-            message: format!("the export does not lower {}", text("construct")),
+            message,
             details: Some(json!({"capability": text("capability")})),
         })
     } else {

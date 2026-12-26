@@ -14,6 +14,14 @@ use super::{export, Case, INVALID_UTF8};
 pub(super) const COUNTER: &str = include_str!("../../fixtures/cli-contract/counter.native");
 
 const MODEL: &[u8] = include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json");
+const NATIVE_MODEL: &str = r#"language "ix:native" edition "1-draft";
+domain "test/counter";
+object Counter {
+  value: Int[0, 5];
+  operation inc() modifies self.value;
+}
+population counters: Counter;
+"#;
 
 pub(super) fn member() -> Value {
     json!({"profile": "filament.output.tla2/v1", "obligations": ["Bounded"],
@@ -42,6 +50,17 @@ pub(super) fn counter_request(case: &Case, source: &[u8], member: Value) -> Valu
         "program": {"source": {"file": "unit.native", "authority": "export-contracts",
             "identity": "contracts:counter", "document": "Counter", "formal_revision": 1}},
         "export": member}})
+}
+
+fn native_model_counter_request(case: &Case, source: &[u8], member: Value) -> std::path::PathBuf {
+    let mut request = counter_request(case, source, member);
+    case.write("counter.native", NATIVE_MODEL.as_bytes());
+    request["request"]["models"] = json!([{
+        "format": "native-model-unit/1",
+        "source": {"file": "counter.native", "authority": "contracts",
+            "identity": "counter-native", "document": "CounterUnit", "formal_revision": 1}
+    }]);
+    case.json("export.json", &request)
 }
 
 fn braking(source: &[u8], member: Value) -> (Case, std::path::PathBuf) {
@@ -106,6 +125,31 @@ fn an_assembled_export_exits_0() {
     let document = outcome.expect("export", "success", 0);
     assert_eq!(document["last_stage"], "S4", "{document}");
     assert_eq!(document["result"]["kind"], "exported", "{document}");
+}
+
+/// FR-756-AC-3: a native model-unit refusal names the supported JSON model route.
+#[test]
+#[trace("FR-756-AC-3")]
+fn an_export_names_the_supported_model_input_for_a_native_model_unit() {
+    let case = Case::new();
+    let mut export = member();
+    export["output"] = json!({"file": "counter.tla"});
+    let path = native_model_counter_request(&case, COUNTER.as_bytes(), export);
+    let outcome = plain(&path);
+    let document = outcome.expect("export", "unsupported", 21);
+    let diagnostic = &document["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "unimplemented_capability", "{document}");
+    let message = diagnostic["message"]
+        .as_str()
+        .expect("the unsupported diagnostic has a message");
+    assert!(message.contains("native-model-unit/1"), "{message}");
+    assert!(message.contains("semantic-ir/2.0.0"), "{message}");
+    assert!(message.contains("JSON package"), "{message}");
+    assert_eq!(
+        document["result"]["export"]["refusal"]["construct"],
+        "model/package"
+    );
+    assert!(!case.path("counter.tla").exists());
 }
 
 #[test]

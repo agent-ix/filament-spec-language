@@ -469,11 +469,18 @@ fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-756-AC-3")]
 fn read_models(models: &[Vec<u8>]) -> Lower<BTreeMap<String, RawObject>> {
     let mut documents = Vec::new();
     for bytes in models {
-        let document: Value = serde_json::from_slice(bytes)
-            .map_err(|_| refusal("model/package", "a model package is not JSON"))?;
+        let document: Value = serde_json::from_slice(bytes).map_err(|_| {
+            let detail = if is_native_model_unit(bytes) {
+                "`native-model-unit/1` source is not lowered by this exporter; express the same model as a `semantic-ir/2.0.0` JSON package"
+            } else {
+                "the model package must be a `semantic-ir/2.0.0` JSON document"
+            };
+            refusal("model/package", detail)
+        })?;
         documents.push(document);
     }
     let mut values = BTreeMap::new();
@@ -563,6 +570,16 @@ fn read_models(models: &[Vec<u8>]) -> Lower<BTreeMap<String, RawObject>> {
         }
     }
     Ok(objects)
+}
+
+/// Whether a non-JSON model source declares the native model-unit language.
+fn is_native_model_unit(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|source| {
+        source.lines().any(|line| {
+            line.trim_start()
+                .starts_with("language \"ix:native\" edition")
+        })
+    })
 }
 
 /// A typed refusal at the package node `node`.
