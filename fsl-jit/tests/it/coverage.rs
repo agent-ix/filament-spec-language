@@ -9,6 +9,7 @@ use filament_eval::{
 use filament_exact::{Cancel, Integer, Outcome, Value, ValueType};
 use fsl_eval::execution::PreparedEntries;
 use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType, Interpreter};
+use fsl_jit::Jit;
 use fsl_qualification::{
     run_parity_with_reference, ParityFunctionCase, ParityInputs, ParityLimits, SourceFile,
 };
@@ -283,7 +284,13 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     else {
         panic!("seq produces a collection");
     };
-    assert_eq!(sequence.elements(), &[int(1), int(2), int(3)]);
+    assert!(matches!(
+        sequence.elements(),
+        [Value::Integer(one), Value::Integer(two), Value::Integer(three)]
+            if one == &Integer::from(1_i64)
+                && two == &Integer::from(2_i64)
+                && three == &Integer::from(3_i64)
+    ));
 }
 
 #[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-2")]
