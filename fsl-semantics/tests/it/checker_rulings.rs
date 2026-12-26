@@ -140,7 +140,7 @@ fn collection_literal_and_index_spelling_collisions_use_type_ambiguity() {
     checks(
         check_source(
             false,
-            "function literal_element_type_failure using v(set: Sequence<Set<Text>>[1,1], i: Integer[0,0]): Set<Text> pure { set[i] }",
+            "function literal_element_type_failure using v(set: Sequence<Set<Boolean>>[1,1], i: Integer[0,0]): Set<Boolean> pure { set[i] }",
         ),
         "the index interpretation when a selected literal element fails its expected type",
     );
