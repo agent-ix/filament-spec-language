@@ -3027,6 +3027,13 @@ impl<'a> ClauseState<'a> {
             }
             self.identity_limit = Some(limit);
         }
+        if self.reading == Reading::Snapshot
+            && self.open.kind == ClauseTraceKind::Finite
+            && self.stream.is_some()
+            && self.node.clause().captures().is_empty()
+        {
+            self.identity_limit = Some(limit);
+        }
         if self.open.kind == ClauseTraceKind::Timed
             && matches!(self.reading, Reading::Observed | Reading::Snapshot)
             && self.node.clause().captures().is_empty()
@@ -3051,7 +3058,10 @@ impl<'a> ClauseState<'a> {
 
     /// The monitor has retained the first report and resumes the live reader.
     pub fn resume_later_breaches(&mut self) {
-        if self.identity_limit.is_some() && self.reading == Reading::Streamed {
+        if self.identity_limit.is_some()
+            && matches!(self.reading, Reading::Streamed | Reading::Snapshot)
+            && self.open.kind == ClauseTraceKind::Finite
+        {
             self.stream_following = true;
         }
         if self.identity_limit.is_some() && self.open.kind.carries_progress() {
@@ -3109,6 +3119,13 @@ impl<'a> ClauseState<'a> {
     /// Forget evicted identities after a monitor has committed the whole call.
     #[implements("FSpec-FR-364-AC-30")]
     pub fn evict_identities(&mut self) {
+        if self.identity_limit.is_some()
+            && self.reading == Reading::Snapshot
+            && self.open.kind == ClauseTraceKind::Finite
+        {
+            self.evict_finite_snapshots();
+            return;
+        }
         if self.open.kind == ClauseTraceKind::Timed
             && matches!(self.reading, Reading::Observed | Reading::Snapshot)
             && self.node.clause().captures().is_empty()
@@ -3261,6 +3278,33 @@ impl<'a> ClauseState<'a> {
         true
     }
 
+    fn evict_finite_snapshots(&mut self) {
+        let Some(stream) = &self.stream else {
+            return;
+        };
+        let newest = self.position_count().saturating_sub(1);
+        let floor = if self.stream_following || self.snapshot_origin_atom().is_some() {
+            newest
+        } else {
+            stream.descent_floor().min(newest)
+        };
+        let floor = if self.stream_following {
+            floor
+        } else {
+            self.objects.stop.map_or(floor, |at| floor.min(at))
+        };
+        let base = self.evidence_base().min(floor);
+        let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return;
+        }
+        self.seen.drain(..drop);
+        self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
+        self.objects.bytes.retain(|position, _| *position >= base);
+        self.identity_base = base;
+        self.evaluated = self.evaluated.map(|(seen, progress)| (seen.saturating_sub(drop), progress));
+    }
+
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
     ///
     /// # Errors
@@ -3268,7 +3312,10 @@ impl<'a> ClauseState<'a> {
     /// A fault when a capture's value has no state form.
     #[implements("FR-643-AC-4")]
     pub fn to_bytes(&self, ctx: &EvalContext<'_>) -> Result<Vec<u8>, ClauseRefusal> {
-        let skip = if self.open.kind == ClauseTraceKind::Timed || self.open.kind.carries_progress() {
+        let skip = if self.open.kind == ClauseTraceKind::Timed
+            || self.open.kind.carries_progress()
+            || self.reading == Reading::Snapshot
+        {
             0
         } else {
             usize::try_from(self.evidence_base().saturating_sub(self.identity_base))
@@ -3352,7 +3399,10 @@ impl<'a> ClauseState<'a> {
             })),
         });
         if let Some(limit) = self.identity_limit {
-            let base = if self.open.kind == ClauseTraceKind::Timed || self.open.kind.carries_progress() {
+            let base = if self.open.kind == ClauseTraceKind::Timed
+                || self.open.kind.carries_progress()
+                || self.reading == Reading::Snapshot
+            {
                 self.identity_base
             } else {
                 self.evidence_base()
@@ -3371,6 +3421,9 @@ impl<'a> ClauseState<'a> {
             };
             document["snapshot_over"] = capture_json(&Value::Reference(over.clone()), ctx)?
                 .ok_or_else(|| refusal::fault("snapshot-binding-has-a-state-form"))?;
+            if self.open.kind == ClauseTraceKind::Finite && self.stream_following {
+                document["snapshot_following"] = Json::Bool(true);
+            }
         }
         if let Some(summaries) = &self.progress_checkpoint {
             document["progress_checkpoint"] = serde_json::to_value(summaries)
@@ -3446,6 +3499,7 @@ impl<'a> ClauseState<'a> {
         let progress_origin = object.get("progress_origin");
         let progress_checkpoint = object.get("progress_checkpoint");
         let snapshot_over = object.get("snapshot_over");
+        let snapshot_following = object.get("snapshot_following");
         if object.len()
             != MEMBERS.len()
                 + usize::from(timed)
@@ -3454,6 +3508,7 @@ impl<'a> ClauseState<'a> {
                 + usize::from(progress_origin.is_some())
                 + usize::from(progress_checkpoint.is_some())
                 + usize::from(snapshot_over.is_some())
+                + usize::from(snapshot_following.is_some())
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || object["format"] != CLAUSE_STATE_FORMAT
@@ -3505,6 +3560,18 @@ impl<'a> ClauseState<'a> {
                 return Err(mismatch());
             }
             state.objects.over = Some(Ok(over));
+        }
+        if let Some(following) = snapshot_following {
+            if following.as_bool() != Some(true)
+                || request.kind != ClauseTraceKind::Finite
+                || snapshot_over.is_none()
+            {
+                return Err(mismatch());
+            }
+            state.stream_following = true;
+        }
+        if request.kind == ClauseTraceKind::Finite && snapshot_over.is_some() {
+            state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
         }
         let mut open_activations = None;
         let mut timed_cursor = None;
@@ -3850,6 +3917,9 @@ impl<'a> ClauseState<'a> {
         if state.reading == Reading::Snapshot {
             state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
             if request.kind == ClauseTraceKind::Finite {
+                if state.stream.as_ref().is_some_and(|stream| stream.len() != state.position_count()) {
+                    return Err(mismatch());
+                }
                 if !state.seen.is_empty() {
                     let report = state.snapshot_finite_report(ctx);
                     // A read-back the call's bounds stopped is its refusal.

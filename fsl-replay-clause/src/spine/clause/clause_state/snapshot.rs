@@ -15,7 +15,7 @@
 //! as environments. Position 0's bytes are kept to resolve `over` again from
 //! the state's bytes.
 
-use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::{Activation, FormulaNode, FormulaNodeId, UnaryTemporal};
 use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
     descend_positions, push_object, read_object_letter, read_object_stop, ClauseStream,
@@ -104,6 +104,26 @@ fn reads_false(entry: Option<&TapeEntry>) -> bool {
 }
 
 impl<'a> ClauseState<'a> {
+    /// An unbounded origin always over one present-position atom needs only
+    /// the snapshot at its first false operand for a decisive record.
+    pub(super) fn snapshot_origin_atom(&self) -> Option<FormulaNodeId> {
+        let clause = self.node.clause();
+        if !matches!(clause.activation(), Activation::Origin) {
+            return None;
+        }
+        let formula = clause.formula();
+        let FormulaNode::Unary {
+            operator: UnaryTemporal::Always,
+            operand,
+            interval: None,
+        } = formula.nodes().get(formula.root().index())?
+        else {
+            return None;
+        };
+        matches!(formula.nodes().get(operand.index()), Some(FormulaNode::Holds))
+            .then_some(*operand)
+    }
+
     /// The compiled run the state's own reads go through.
     pub(super) fn compiled<'b>(
         &'b self,
@@ -538,6 +558,11 @@ impl<'a> ClauseState<'a> {
                 ));
             }
         };
+        // The slot owns the deciding report; reading the next snapshot can
+        // still refuse admission or emit new breach statuses.
+        if self.stream_following {
+            return finish(ClauseDisposition::Temporal(TemporalVerdict::Pending));
+        }
         let result = match &mut self.stream {
             Some(stream) => stream.outcome(ctx),
             None => Err(fsl_eval::temporal::TemporalRefusal::Fault(
@@ -560,6 +585,7 @@ impl<'a> ClauseState<'a> {
                     fsl_eval::temporal::TemporalOutcome::Holds
                 ))
             );
+        let monitor = self.monitor_prefix(read.undefined.as_ref().map(|value| value.position.index()));
         let observed = ObservedRun {
             inactive,
             result,
@@ -575,14 +601,27 @@ impl<'a> ClauseState<'a> {
             observed,
             ClauseRunUsage::default(),
             ctx,
-            Default::default(),
-            || TraceInput::Finite(self.seen.iter().map(|p| p.reference.clone()).collect()),
+            monitor,
+            || TraceInput::Finite(self.retained_evidence(0).map(|p| p.reference.clone()).collect()),
         );
         if let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = report.disposition {
-            let len = u64::try_from(self.seen.len()).unwrap_or(u64::MAX);
-            let search = self
-                .descend(at, len, None, ctx)
-                .and_then(|run| run.decisive);
+            let search = if let Some(atom) = self
+                .snapshot_origin_atom()
+                .filter(|_| self.identity_base > 0)
+            {
+                (self.identity_base..self.position_count())
+                    .find(|position| match self.tape.entry(*position) {
+                        Some(TapeEntry::Read(letter)) => letter.atom(atom.index()) == Some(TapeReading::False),
+                        _ => false,
+                    })
+                    .map(|position| Ok(Some(DecisiveAtom {
+                        atom,
+                        position: fsl_eval::temporal::TemporalPosition::new(position),
+                    })))
+            } else {
+                self.descend(at, self.position_count(), None, ctx)
+                    .and_then(|run| run.decisive)
+            };
             let provision = DocumentProvision::new();
             let run = self.compiled(&provision, ctx.bounds());
             let (disposition, counterexample, decisive) = with_decisive_by(
