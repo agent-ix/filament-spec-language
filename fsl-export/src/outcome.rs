@@ -160,7 +160,13 @@ pub fn admit_observer_with_cancel(
 /// `observer` was admitted by [`admit_observer`] before mapping; a mapping
 /// it cannot observe (one that stops, is incomplete or leaves an obligation
 /// unrepresented) refuses the export, never a package without its observer.
-#[implements("FR-1015-AC-7", "FR-1015-AC-8", "FR-286-AC-22", "FR-756-AC-3")]
+#[implements(
+    "FR-1015-AC-7",
+    "FR-1015-AC-8",
+    "FR-286-AC-22",
+    "FR-756-AC-3",
+    "FR-756-AC-4"
+)]
 #[ix_trace_rs::string_edge]
 pub fn compose(
     mapped: &Mapped,
@@ -231,11 +237,10 @@ pub fn compose(
         let refusal = &export["refusal"];
         let text = |member: &str| refusal[member].as_str().unwrap_or_default().to_owned();
         let construct = text("construct");
-        let message = if construct == "model/package" && !unlowered_detail.is_empty() {
-            format!(
-                "the export does not lower {}: {}",
-                construct, unlowered_detail
-            )
+        let message = if matches!(construct.as_str(), "model/package" | "value/parameter")
+            && !unlowered_detail.is_empty()
+        {
+            format!("the export does not lower {construct}: {unlowered_detail}")
         } else {
             format!("the export does not lower {construct}")
         };

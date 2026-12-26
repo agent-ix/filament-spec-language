@@ -27,6 +27,7 @@ pub(super) enum E {
         case: String,
     },
     Param(String),
+    BoolParam(String),
     Field {
         object: usize,
         key: ExprId,
@@ -47,7 +48,8 @@ impl E {
             | Self::Bool(_)
             | Self::Float64Bits(_)
             | Self::Enum { .. }
-            | Self::Param(_) => Vec::new(),
+            | Self::Param(_)
+            | Self::BoolParam(_) => Vec::new(),
             Self::Field { key: inner, .. }
             | Self::Neg(inner)
             | Self::FloatNeg(inner)
@@ -159,7 +161,7 @@ impl Walk for Rename<'_> {
         };
         let mut node = node.clone();
         match &mut node {
-            E::Param(name) if name == self.from => self.to.clone_into(name),
+            E::Param(name) | E::BoolParam(name) if name == self.from => self.to.clone_into(name),
             E::Field { key: inner, .. } | E::Neg(inner) | E::FloatNeg(inner) | E::Not(inner) => {
                 *inner = self.renamed(*inner);
             }
@@ -172,7 +174,12 @@ impl Walk for Rename<'_> {
                     *item = self.renamed(*item);
                 }
             }
-            E::Int(_) | E::Bool(_) | E::Float64Bits(_) | E::Enum { .. } | E::Param(_) => {}
+            E::Int(_)
+            | E::Bool(_)
+            | E::Float64Bits(_)
+            | E::Enum { .. }
+            | E::Param(_)
+            | E::BoolParam(_) => {}
         }
         let renamed = self.exprs.add(node);
         self.done.insert(id, renamed);

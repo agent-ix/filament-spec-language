@@ -20,7 +20,8 @@ use self::tree::{ExprId, Exprs, E};
 use super::map::{Graph, PopulationBound};
 use crate::{mangle, Target};
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeKind, CheckedNodeOwner, LiteralKind, ModelForm, ValueForm,
+    CheckedLiteralValue, CheckedNodeKind, CheckedNodeOwner, LiteralKind, ModelForm, ScalarTypeForm,
+    ValueForm,
 };
 use filament_walk::{walk, Children, Walk};
 use fsl_replay::shared_wire::node_id_text::node_text;
@@ -372,7 +373,7 @@ fn kind_of(type_ref: &str, values: &BTreeMap<String, Kind>, optional: bool) -> L
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FSpec-FR-812-AC-1", "FSpec-FR-813-AC-5")]
+#[implements("FR-756-AC-4", "FSpec-FR-812-AC-1", "FSpec-FR-813-AC-5")]
 fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower<ObjectParts> {
     if !items(node, "supertypes").is_empty() {
         return refuse(
@@ -445,8 +446,16 @@ fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower
         let mut params = Vec::new();
         for param in items(operation, "params") {
             let kind = kind_of(str_of(param, "typeRef").unwrap_or_default(), values, false)?;
-            if matches!(kind, Kind::Bool) {
-                return refuse("model/operation", "a Boolean operation parameter");
+            if matches!(kind, Kind::Bool)
+                && (str_of(param, "presence") != Some("required")
+                    || param["nullable"].as_bool() != Some(false)
+                    || param["multiplicity"]["lower"].as_u64() != Some(1)
+                    || param["multiplicity"]["upper"].as_u64() != Some(1))
+            {
+                return refuse(
+                    "model/operation",
+                    "a Boolean parameter that is not one required non-null value",
+                );
             }
             params.push(Param {
                 name: str_of(param, "name").unwrap_or_default().to_owned(),
@@ -698,6 +707,7 @@ enum Combine {
 struct Lowering<'l, 'a> {
     lowerer: &'l mut Lowerer<'a>,
     lows: Vec<Low>,
+    reject_result: bool,
 }
 
 impl Walk for Lowering<'_, '_> {
@@ -780,6 +790,7 @@ impl Lowering<'_, '_> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-756-AC-4")]
     fn node(
         &mut self,
         position: usize,
@@ -800,15 +811,27 @@ impl Lowering<'_, '_> {
                 .find(|member| str_of(member, "name") == Some("name"))
                 .and_then(|member| member["value"]["value"].as_str())
                 .ok_or_else(|| refusal(&construct, "a parameter has no name"))?;
+            if self.reject_result && name == "result" {
+                return defer_at(
+                    position,
+                    &construct,
+                    "the clause reads the operation result",
+                );
+            }
             // The receiver is the operation's object-typed `self` parameter; a
             // declared parameter spelled `self` is an ordinary `p_` parameter
             // (FSpec FR-814).
             let receiver = name == "self" && self.lowerer.is_object_typed(position);
-            return Ok(self.leaf(E::Param(if receiver {
+            let name = if receiver {
                 "r_self".to_owned()
             } else {
                 mangle("p_", name)
-            })));
+            };
+            let parameter = match self.lowerer.graph.package.node_kind(&node.semantic_type) {
+                Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => E::BoolParam(name),
+                _ => E::Param(name),
+            };
+            return Ok(self.leaf(parameter));
         }
         match str_of(&body, "term") {
             Some("literal") => {
@@ -955,10 +978,11 @@ impl Lowerer<'_> {
     }
 
     /// Lower the expression `visit` and everything it reaches.
-    fn lower_visit(&mut self, visit: Visit) -> Lower<Low> {
+    fn lower_visit(&mut self, visit: Visit, reject_result: bool) -> Lower<Low> {
         let mut lowering = Lowering {
             lowerer: self,
             lows: Vec::new(),
+            reject_result,
         };
         if let ControlFlow::Break(refusal) = walk(&mut lowering, visit) {
             return Err(refusal);
@@ -967,14 +991,17 @@ impl Lowerer<'_> {
     }
 
     fn term(&mut self, term: &Value, primed: bool) -> Lower<Low> {
-        self.lower_visit(Visit::Term {
-            term: term.clone(),
-            primed,
-        })
+        self.lower_visit(
+            Visit::Term {
+                term: term.clone(),
+                primed,
+            },
+            false,
+        )
     }
 
     fn node(&mut self, position: usize, primed: bool) -> Lower<Low> {
-        self.lower_visit(Visit::Node { position, primed })
+        self.lower_visit(Visit::Node { position, primed }, false)
     }
 
     #[ix_trace_rs::string_edge]
@@ -1274,7 +1301,7 @@ impl Show<'_> {
     }
 
     /// The pieces of one expression node, its operands in written order.
-    #[implements("FSpec-FR-814")]
+    #[implements("FR-756-AC-4", "FSpec-FR-814")]
     fn pieces(&self, e: ExprId, out: &mut Vec<Piece<ExprId>>) -> Lower<()> {
         let tla = self.target == Target::Tla;
         match self.exprs.get(e)? {
@@ -1291,6 +1318,14 @@ impl Show<'_> {
                 }));
             }
             E::Param(name) => out.push(Piece::text(name.clone())),
+            E::BoolParam(name) => {
+                // Lean binds the input as Bool but the clause uses it as a proposition.
+                out.push(Piece::text(if tla {
+                    name.clone()
+                } else {
+                    format!("({name} = true)")
+                }));
+            }
             E::Field {
                 object,
                 key,
@@ -1777,6 +1812,11 @@ pub(super) fn lower(
         };
         let mut per = Vec::new();
         for operation in &object.operations {
+            // Action signatures bind the receiver and declared inputs.
+            let reject_result = operation
+                .params
+                .iter()
+                .any(|param| matches!(param.kind, Kind::Bool));
             let mut lowered = OpLow {
                 pre: Vec::new(),
                 post: Vec::new(),
@@ -1789,7 +1829,13 @@ pub(super) fn lower(
                     lowered.node = anchor;
                 }
                 let low = lowerer
-                    .term(&clause.expression, clause.kind == "postcondition")
+                    .lower_visit(
+                        Visit::Term {
+                            term: clause.expression.clone(),
+                            primed: clause.kind == "postcondition",
+                        },
+                        reject_result,
+                    )
                     .map_err(attribute)?;
                 match clause.kind.as_str() {
                     "precondition" => lowered.pre.push(low.clause(&mut lowerer.exprs)),
