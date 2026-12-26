@@ -447,7 +447,7 @@ fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
     assert!(
         matches!(
             result,
-            Err(crate::BareSelectionFailure::AmbiguousClaimName { name }) if name == "P"
+            Err(crate::BareSelectionFailure::AmbiguousClaimName { ref name }) if name == "P"
         ),
         "state_clause_declarations must refuse the ambiguous bare P name: {result:?}"
     );
