@@ -54,6 +54,9 @@ pub mod deep_input;
 pub mod eval_checked;
 pub mod external_examples;
 pub mod format_idempotent;
+// Fuzz-only parity oracle for QSL-1958; never a production execution route.
+#[cfg(any(feature = "test-support", test))]
+pub mod jit_differential;
 #[cfg(any(feature = "test-support", test))]
 pub mod grammar_generator;
 pub mod kernel;
