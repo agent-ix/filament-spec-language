@@ -239,6 +239,22 @@ The package itself is already readable: the handoff directory holds it as
 requires a requirement that first defines its input, its selector and its
 document.
 
+### Trace counterexamples
+
+The typed counterexample query also accepts a selected item of a schema-read
+outcome document with a model or observed trace counterexample. It selects
+prefix and loop entries in their stored order, charging each step once and
+naming each omitted step by section and zero-based position.
+
+The JSON data carries `trace`, `prefix` and `loop`. Observed positions retain
+their `document`. Model steps retain their `transition` with ordered typed
+arguments and their `post_state: {key}`. A model step also carries
+`state_value`, the semantic TypedValue of the canonical model simulation
+state at that key. When the key does not encode that supported state form,
+`state_value` is null. Inspection does not reconstruct observations from
+external documents or establish replay validity. The outcome and its state
+loci have the same wire members before and after inspection.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -253,6 +269,8 @@ document.
 | FR-297-AC-8 | Views of refused, incomplete, unsupported and trusted terminal records preserve each record's disposition, terminal value, cause, code and optional locus as present, including the trust basis. No view promotes any of those records to a certified proof. | Test |
 | FR-297-AC-9 | Each incompatible input/view combination is either unconstructible through the typed subject of `query_view`, the one public typed request API, or returns an incompatible-selection refusal naming the selector. Raw bytes, rendered text and unchecked syntax cannot construct a package/node inspection request; compiling controls use the checked input types. | Test |
 | FR-297-AC-10 | Repeated equal requests with equal limits and an uncancelled handle yield equal views. A precancelled request returns cancelled with no view. For each view with at least two collection entries, setting `InspectLimits.max_view_entries` to one less than the total number selected returns `StageFailure::Limit` naming `max_view_entries`, the configured bound, the attempted count (bound plus one) and `inspect.max_view_entries`, and no view; a bound equal to the total number selected returns the complete view. A zero bound accepts an empty view. Successful inspection reports no work in the stages that produced its input. | Test (TC-1168) |
+
+| FR-297-AC-11 | Query a reproduced multi-step planted brake counterexample. Its JSON view preserves section order, every transition, typed argument and state key, and each state value names the typed brake and overspeed Boolean fields of that step. A bound one below the step total names the omitted step. An observed trace retains each recorded document without inventing state fields. | Test |
 
 ## Dependencies
 
