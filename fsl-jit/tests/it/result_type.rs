@@ -221,6 +221,11 @@ fn matches_the_interpreter(declarations: &str, functions: &[&str], depths: &[i64
             let arguments = [int(*depth)];
             let expected = interpreted(&package, function, &arguments, ROOMY);
             let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
+            assert!(
+                expected.result.verdict().starts_with("Completed"),
+                "{function}({depth}) has a value to compare: {:?}",
+                expected.result
+            );
             if actual.result != expected.result {
                 wrong.push(format!(
                     "{function}({depth}): jit {:?}, interpreter {:?}",
@@ -268,8 +273,9 @@ fn a_fold_nested_in_a_fold_resumes_its_recursive_calls() {
         "type Total = Integer;\n\
          function vals using v(n: Int[0, 4]): Sequence<Int[0, 4]>[2, 2] pure { sequence[n, 1] }\n\
          function nest using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Total>(a, x in vals(n): a + fold<Total>(b, y in vals(x): b + y + nest(n - 1), identity: 0), identity: 0) }\n\
-         function trailing using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Total>(a, x in vals(n): fold<Total>(b, y in vals(x): b + trailing(n - 1), identity: a) + trailing(n - 1) + n, identity: 0) }\n",
-        &["nest", "trailing"],
+         function trailing using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Total>(a, x in vals(n): fold<Total>(b, y in vals(x): b + trailing(n - 1), identity: a) + trailing(n - 1) + n, identity: 0) }\n\
+         function siblings using v(n: Int[0, 3]): Integer pure decreases(n) { if n = 0 then 1 else fold<Total>(a, x in vals(n): a + fold<Total>(b, y in vals(x): b + siblings(n - 1), identity: 0) + fold<Total>(c, z in vals(n): c + z + siblings(n - 1), identity: 0), identity: 0) }\n",
+        &["nest", "trailing", "siblings"],
         &[0, 1, 2, 3],
     );
 }
