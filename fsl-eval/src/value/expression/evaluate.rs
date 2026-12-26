@@ -1067,7 +1067,10 @@ enum Task<'a, N> {
     Apply(N),
     /// Check a sequence's lower integer bound before evaluating its upper
     /// bound, preserving source order and the child's location.
-    CheckSequenceBound(N),
+    CheckSequenceBound(N, Option<Location>),
+    /// Check a literal sequence bound before evaluating it, preserving the
+    /// bound's child location when the reader projection omits the literal.
+    CheckSequenceLiteralBound(N, Option<Location>),
     /// Apply a division operator against the bounded consumer domain of a
     /// direct `Coerce` wrapper, so the kernel refuses before retaining it.
     ApplyDivisionInDomain(N, IntegerInterval),
@@ -2615,7 +2618,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 Task::Eval(node)
                 | Task::ObserveSkipped(node)
                 | Task::Apply(node)
-                | Task::CheckSequenceBound(node)
+                | Task::CheckSequenceBound(node, _)
+                | Task::CheckSequenceLiteralBound(node, _)
                 | Task::ApplyDivisionInDomain(node, _)
                 | Task::Branch(node)
                 | Task::Short(node, _)
@@ -3621,7 +3625,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 Ok(())
             }
             Task::Apply(node) => self.apply(node),
-            Task::CheckSequenceBound(node) => {
+            Task::CheckSequenceBound(node, location) => {
                 let Some(Value::Integer(integer)) = self.values.last() else {
                     return Err(invariant("seq-lower-bound-integer-value-expected"));
                 };
@@ -3633,7 +3637,26 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     Ok(()) => Ok(()),
                     Err(stop) => Err(Halt::Located(Box::new(LocatedStop {
                         stop,
-                        location: node.location().cloned(),
+                        location: location.or_else(|| node.location().cloned()),
+                    }))),
+                }
+            }
+            Task::CheckSequenceLiteralBound(node, location) => {
+                let NodeKind::Literal(literal) = node.kind() else {
+                    return Ok(());
+                };
+                let Value::Integer(integer) = N::literal(literal) else {
+                    return Ok(());
+                };
+                match self
+                    .ctx
+                    .bounds()
+                    .check(LimitKind::IntegerBits, integer.magnitude_bits())
+                {
+                    Ok(()) => Ok(()),
+                    Err(stop) => Err(Halt::Located(Box::new(LocatedStop {
+                        stop,
+                        location: location.or_else(|| node.location().cloned()),
                     }))),
                 }
             }
@@ -4106,10 +4129,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             // FR-139: only the bounds are children to evaluate now; the
             // body is reached once per integer through `Task::IterateSeq`.
             NodeKind::Seq { low, high, .. } => {
+                let low_node = node.at(*low);
+                let high_node = node.at(*high);
+                let low_location = node.child_location(*low);
+                let high_location = node.child_location(*high);
                 self.push_task(Task::Apply(node))?;
-                self.push_task(Task::Eval(node.at(*high)))?;
-                self.push_task(Task::CheckSequenceBound(node.at(*low)))?;
-                self.push_task(Task::Eval(node.at(*low)))?;
+                self.push_task(Task::Eval(high_node))?;
+                self.push_task(Task::CheckSequenceLiteralBound(
+                    high_node,
+                    high_location,
+                ))?;
+                self.push_task(Task::CheckSequenceBound(
+                    low_node,
+                    low_location.clone(),
+                ))?;
+                self.push_task(Task::CheckSequenceLiteralBound(low_node, low_location))?;
+                self.push_task(Task::Eval(low_node))?;
                 return Ok(());
             }
             // FR-322: only the scrutinee is a child to evaluate now; the arm
@@ -6569,7 +6604,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         {
             return Err(Halt::Located(Box::new(LocatedStop {
                 stop,
-                location: node.at(*high_node).location().cloned(),
+                location: node.child_location(*high_node),
             })));
         }
         self.iterations = self.iterations.saturating_add(1);

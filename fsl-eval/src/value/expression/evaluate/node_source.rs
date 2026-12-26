@@ -51,6 +51,13 @@ pub(crate) trait NodeSource<'a>: Copy + 'a {
     /// location it does not hold.
     fn location(self) -> Option<&'a Location>;
 
+    /// The source location of `child`, deriving it from this node's admitted
+    /// child order when a reader projection omits the child's location row.
+    #[implements("FR-295-AC-2")]
+    fn child_location(self, child: Self::Child) -> Option<Location> {
+        self.at(child).location().cloned()
+    }
+
     /// A runtime-only position for a projected root operand. Source locations
     /// remain independently absent where the admitted wire carries none.
     #[implements("FR-531-AC-71")]

@@ -107,6 +107,17 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
         self.projection.location(self.index)
     }
 
+    #[implements("FR-295-AC-2")]
+    fn child_location(self, child: Self::Child) -> Option<Location> {
+        let child_node = self.at(child);
+        child_node.location().cloned().or_else(|| {
+            let ordinal = self
+                .children()
+                .position(|candidate| candidate.same_node(child_node))?;
+            self.location().map(|parent| parent.child(ordinal))
+        })
+    }
+
     #[implements("FR-531-AC-71")]
     fn runtime_position(self) -> Option<usize> {
         self.projection.runtime_position(self.index)
