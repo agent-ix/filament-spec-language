@@ -46,6 +46,10 @@ impl IntLiteral {
     pub(super) fn zero() -> Self {
         Self("0".into())
     }
+
+    pub(super) fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Debug for IntLiteral {
