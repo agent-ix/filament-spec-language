@@ -1265,14 +1265,6 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         }
         Some(_) => return Err(Defect::wrong_kind(child(pointer, "setting"))),
     };
-    if let Some(limit) = setting.and_then(ModelCheckLimit::native_search_limit) {
-        if limit.stop_record(0, None).cause != cause {
-            return Err(Defect::unsupported(
-                child(pointer, "setting"),
-                limit.setting(),
-            ));
-        }
-    }
     let bound = optional_stop_counter(members, "bound", pointer)?;
     let needed = match members.get("needed") {
         None | Some(Value::Null) => None,
@@ -1327,6 +1319,14 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         read_text(member_of(position, "kind", &base)?, &child(&base, "kind"))?;
         let index = read_text(member_of(position, "index", &base)?, &child(&base, "index"))?;
         U64String::parse(&index).ok_or_else(|| Defect::invalid(child(&base, "index")))?;
+    }
+    if let Some(limit) = setting.and_then(ModelCheckLimit::native_search_limit) {
+        if limit.stop_record(0, None).cause != cause {
+            return Err(Defect::unsupported(
+                child(pointer, "setting"),
+                limit.setting(),
+            ));
+        }
     }
     // Plugin result entries use the common record but carry no source-map
     // locations or evaluator stack that this reader could reconstruct. The

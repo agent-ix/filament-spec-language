@@ -249,7 +249,7 @@ where
     let counter = |text: &str, member| {
         U64String::parse(text).ok_or_else(|| {
             D::Error::custom(format!(
-                "invalid FR-286 {member}: expected a canonical u64 string"
+                "expected a canonical u64 string for FR-286 {member}"
             ))
         })
     };
