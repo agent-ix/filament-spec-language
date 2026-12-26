@@ -91,7 +91,7 @@ pub(super) fn verify_certificate(
         }
     }
     .map_err(evidence_error)?;
-    if certificate.identity != scope.identity() {
+    if certificate.identity != scope.certificate_identity(target).map_err(evidence_error)? {
         return Err(AnalyzeReadError::Context("/items/certificate/identity"));
     }
     certificate

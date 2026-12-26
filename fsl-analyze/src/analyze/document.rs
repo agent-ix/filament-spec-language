@@ -8674,7 +8674,7 @@ fn item_document(
             return Err(AnalyzeDocumentError::Fault);
         }
         let mut member = checker_certificate_member(
-            authored.document.identity(),
+            authored.identity,
             fsl_replay::CertificateChecker::SmtProof,
             true,
         );

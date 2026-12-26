@@ -260,6 +260,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             request.graph,
             exec,
         )?;
+        let identity = scope.certificate_identity(self.target())?;
         let allowance = raw_bytes.checked_mul(2).ok_or(Refusal::Size)?;
         let wire_storage = exec.builder().reserve(allowance)?;
         let document = AuthoredInductionDocument::new(scope, &certificate);
@@ -271,6 +272,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         Ok(
             self.answer(Candidate::Certified(Box::new(RetainedAuthoredInduction {
                 document,
+                identity,
                 _storage: wire_storage,
             })))?,
         )
@@ -645,13 +647,16 @@ impl AuthoredInductionScope {
         })
     }
 
-    /// The public FR-621 certificate identity for this selected property.
-    pub fn identity(&self) -> serde_json::Value {
-        serde_json::json!({
-            "node_id": self.claim,
-            "model": self.input.name,
-            "ordinal": self.ordinal,
-        })
+    /// The outer FR-621 identity uses the original structural occurrence.
+    ///
+    /// # Errors
+    /// A claim that cannot form a structural certificate identity is refused.
+    pub fn certificate_identity(
+        &self,
+        target: &ValueTarget<'_>,
+    ) -> Result<serde_json::Value, InductionEvidenceRefusal> {
+        fsl_replay::certificate_identity_wire(target.claim(), &self.input.name)
+            .map_err(|_| InductionEvidenceRefusal::Scope)
     }
 
     fn differing_member(&self, other: &Self) -> Option<&'static str> {
@@ -723,11 +728,6 @@ impl AuthoredInductionDocument {
         }
     }
 
-    /// The selected checked occurrence's certificate identity.
-    pub fn identity(&self) -> serde_json::Value {
-        self.scope.identity()
-    }
-
     /// Independently check the persisted parts against freshly selected input.
     ///
     /// # Errors
@@ -781,5 +781,6 @@ impl AuthoredInductionDocument {
 #[derive(Debug)]
 pub(crate) struct RetainedAuthoredInduction {
     pub(crate) document: AuthoredInductionDocument,
+    pub(crate) identity: serde_json::Value,
     _storage: StorageLease,
 }

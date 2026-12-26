@@ -257,6 +257,18 @@ fn check_certificate(item: &Value) {
         item["certificate"]["document"]["format"],
         "authored-induction-smt/1",
     );
+    let certificate = &item["certificate"];
+    let held = certificate["document"]["scope"]["claim"]["path"]
+        .as_array()
+        .unwrap();
+    let structural = certificate["identity"]["node_id"]["path"]
+        .as_array()
+        .unwrap();
+    assert_eq!(held.len(), structural.len());
+    assert!(held
+        .iter()
+        .zip(structural)
+        .any(|(held, structural)| { held["node"].is_u64() && structural["path"].is_array() }));
 }
 
 fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path) {
@@ -365,6 +377,10 @@ fn checked_induction_round_trips_from_source_and_package() {
                 });
                 reject(&|certificate| certificate["document"]["scope"]["request_index"] = 1.into());
                 reject(&|certificate| certificate["document"]["unchecked"] = true.into());
+                reject(&|certificate| {
+                    certificate["identity"]["node_id"] =
+                        certificate["document"]["scope"]["claim"].clone();
+                });
                 reject(&|certificate| {
                     certificate["document"]["base"]["query"] = queries[1].clone()
                 });
