@@ -937,6 +937,72 @@ fn recording_read_detail_capacity(bytes: usize) -> Option<usize> {
 }
 
 impl<'a> AnalyzeReadContext<'a> {
+    // Prove has its own outer outcome reader. Check the certificate members
+    // with the original checked owners while they are still in scope.
+    #[implements("FR-621-AC-48")]
+    pub(super) fn verify_prove_induction(
+        &self,
+        settled: &fsl_analyze::analyze::document::SettledRun,
+    ) -> Result<(), AnalyzeReadError> {
+        let bounds = self.bounds();
+        let mut ctx = read_ctx(&bounds);
+        let mut output = self.induction_output();
+        for ((item, expected), record) in settled
+            .items
+            .iter()
+            .zip(self.selection.requests())
+            .zip(&settled.records)
+        {
+            if expected["kind"] != "value-validity"
+                || !matches!(
+                    record.value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Certified,
+                        basis: fsl_replay::ProofBasis::Inductive { depth: 0 },
+                    }
+                )
+            {
+                continue;
+            }
+            let index = record.request_index();
+            let provider = self
+                .selection
+                .indexed_providers()
+                .find_map(|(found, provider)| (found == index).then_some(provider));
+            if !provider.is_some_and(|provider| {
+                provider.supports_induction()
+                    && provider.origin() == fsl_route::ProviderOrigin::Linked
+                    && provider.party() == fsl_route::ProviderParty::FirstParty
+            }) {
+                return Err(AnalyzeReadError::Context("/items/certificate/provider"));
+            }
+            let read: ReadItem = serde_json::from_value(item.clone())?;
+            let target = self.value_target(&read, expected, &ctx)?;
+            let certificate = read
+                .certificate
+                .as_ref()
+                .ok_or(AnalyzeReadError::Context("/items/certificate"))?;
+            induction::verify_certificate(
+                &self.inputs,
+                self.selection(),
+                &target,
+                index,
+                certificate,
+                &mut output,
+                &mut ctx,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn induction_output(&self) -> fsl_foundation::budget::OutputAdmission {
+        fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: self.inputs.limits.subject.emit.projected_nodes,
+            },
+        )
+    }
+
     /// The read's route bounds: the run's value limits and its cancel handle.
     fn bounds(&self) -> filament_exact::Bounds {
         read_bounds(self.inputs.limits.value, self.cancel)
@@ -1484,11 +1550,7 @@ impl<'a> AnalyzeReadContext<'a> {
         let mut counterexamples = Vec::new();
         let mut remaining = limits.replay_cases;
         let mut gaps = Vec::new();
-        let mut induction_output = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes: self.inputs.limits.subject.emit.projected_nodes,
-            },
-        );
+        let mut induction_output = self.induction_output();
         for (position, (item, expected)) in document
             .items()
             .iter()
@@ -1557,6 +1619,8 @@ impl<'a> AnalyzeReadContext<'a> {
             );
             if let Some(certificate) = read.certificate.as_ref() {
                 if !provider.supports_induction()
+                    || origin != fsl_route::ProviderOrigin::Linked
+                    || party != fsl_route::ProviderParty::FirstParty
                     || kind != "value-validity"
                     || !matches!(
                         record.value(),

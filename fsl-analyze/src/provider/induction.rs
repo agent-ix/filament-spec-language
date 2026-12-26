@@ -90,7 +90,7 @@ pub(super) fn bindings(
 }
 
 /// Why a routed value cannot supply an induction query.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, thiserror::Error)]
 pub enum InductionSelectionRefusal {
     /// No uniquely associated value target exists at this local index.
     #[error(transparent)]

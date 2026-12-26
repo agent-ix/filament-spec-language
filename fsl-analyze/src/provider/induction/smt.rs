@@ -3,8 +3,8 @@
 
 use super::{Candidate, InductionSelection, InductionSelectionRefusal, ProviderRequest};
 use crate::provider::{
-    decode_parameter_model, ProviderAnswer, ProviderPluginInput, ProviderVerdict,
-    ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
+    decode_parameter_model, PackageBytes, ProviderAnswer, ProviderLimits, ProviderPluginInput,
+    ProviderVerdict, ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_contract_model::CheckedNodeId;
@@ -109,13 +109,19 @@ pub enum InductionEvidenceRefusal {
     Scope,
     /// The route's unchanged stop.
     #[error("induction evidence stopped: {0:?}")]
-    Stopped(#[from] Stop),
+    Stopped(Stop),
     /// The same output owner refused retaining the proof.
     #[error("induction output admission refused: {0:?}")]
     OutputAdmission(OutputAdmissionFailure),
     /// The accounting owner refused the answer.
     #[error(transparent)]
     Accounting(#[from] AccountingError),
+}
+
+impl From<Stop> for InductionEvidenceRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 type Answer = Result<ProviderAnswer, InductionEvidenceRefusal>;
@@ -197,7 +203,9 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             .filter(|proof| !proof.is_empty())
             .ok_or(Refusal::Response)?;
         let request = self.value.request;
-        if request.descriptor().party() != fsl_route::ProviderParty::FirstParty {
+        if request.descriptor().party() != fsl_route::ProviderParty::FirstParty
+            || request.descriptor().origin() != fsl_route::ProviderOrigin::Linked
+        {
             return Err(Refusal::Association);
         }
         let limits = induction_check_limits(request.limits());
@@ -306,6 +314,16 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         &self,
         status: SolverStatus,
     ) -> Result<ProviderAnswer, AccountingError> {
+        if status == SolverStatus::StoppedAtMemoryLimit {
+            return Ok(self.answer(Candidate::ProofRefused)?.with_plugin_input(
+                ProviderPluginInput::Terminal {
+                    value: Box::new(fsl_replay::TerminalValue::Incomplete(
+                        fsl_replay::IncompleteCause::ResourceExhausted,
+                    )),
+                    diagnostic: None,
+                },
+            ));
+        }
         Ok(self.answer(Candidate::ProofRefused)?.with_plugin_input(
             ProviderPluginInput::ScalarSmtInconclusive(ScalarQueryInconclusiveCause::Solver(
                 status,
@@ -419,13 +437,13 @@ impl ProviderRequest<'_> {
             filament_checked::model::capability::Capability::ValueValidity,
             ProviderVerdict::Unknown,
         )?;
-        Ok(answer.with_plugin_input(ProviderPluginInput::InductionSelectionRefused(refusal)))
+        Ok(answer.with_plugin_input(ProviderPluginInput::InductionSelectionRefused(*refusal)))
     }
 }
 
 // The bounded result reader and the linked route use the same check budget.
 #[doc(hidden)]
-pub fn induction_check_limits(limits: super::ProviderLimits) -> CertificateCheckLimits {
+pub fn induction_check_limits(limits: ProviderLimits) -> CertificateCheckLimits {
     CertificateCheckLimits {
         max_certificate_bytes: limits
             .max_total_bytes
@@ -499,7 +517,7 @@ impl AuthoredInductionScope {
     pub fn new<'p>(
         target: &ValueTarget<'_>,
         index: RequestIndex,
-        input: super::PackageBytes<'_>,
+        input: PackageBytes<'_>,
         dependencies: impl IntoIterator<Item = (&'p str, &'p [u8])>,
         exec: &EvalContext<'_>,
     ) -> Result<Self, InductionEvidenceRefusal> {

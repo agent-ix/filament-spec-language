@@ -3668,7 +3668,8 @@ pub(crate) fn settle_items(
                     ProviderPluginInput::Terminal { .. }
                     | ProviderPluginInput::ResultRefusal { .. }
                     | ProviderPluginInput::Diagnostic(_)
-                    | ProviderPluginInput::ScalarSmtInconclusive(_),
+                    | ProviderPluginInput::ScalarSmtInconclusive(_)
+                    | ProviderPluginInput::InductionSelectionRefused(_),
                 )
                 | None => None,
             };
@@ -3873,7 +3874,7 @@ pub(crate) fn finish(
                         detail,
                     )
                 };
-                account_report(admitted_owner_result(record, None), accounting)
+                EngineReport::Provider(Box::new(admitted_owner_result(record, None)))
             }
             input @ (ProviderPluginInput::ResultRefusal { .. }
             | ProviderPluginInput::EntryRefusal { .. }) => {
@@ -3918,6 +3919,11 @@ fn account_engine_report(
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
 ) -> EngineReport {
     match report {
+        EngineReport::Provider(report)
+            if matches!(report.as_ref(), ProviderReport::InductionUnsupported { .. }) =>
+        {
+            EngineReport::Provider(report)
+        }
         EngineReport::Provider(report) => {
             EngineReport::Provider(Box::new(ProviderReport::Accounted { report, accounting }))
         }
@@ -4329,7 +4335,14 @@ pub(crate) fn settle_record(
             None,
         ),
         ProviderReport::AuthoredInduction(_) => (
-            TerminalRecord::proved_by_provider(index, backend, Certification::Certified),
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            ),
             None,
         ),
         ProviderReport::InductionUnsupported { reason, role } => {

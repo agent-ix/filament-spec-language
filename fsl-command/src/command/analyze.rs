@@ -2035,7 +2035,17 @@ impl<'a> AnalyzeExecution<'a> {
 
     #[implements("FSpec-FR-833-AC-2", "FSpec-FR-331-AC-81")]
     fn settle_prove(self) -> Result<(SettledRun, crate::Sources)> {
-        let (_, settled) = self.admitted.execute()?;
+        let (selection, settled) = self.admitted.execute()?;
+        let reader = AnalyzeReadContext::new(
+            std::rc::Rc::new(selection),
+            self.sources.clone(),
+            self.cancel,
+            self.inputs,
+            std::rc::Rc::new(persisted::AnalyzeSession::new()),
+        );
+        reader
+            .verify_prove_induction(&settled)
+            .map_err(RunCause::AnalyzeOutcomeRead)?;
         Ok((settled, self.sources))
     }
 
