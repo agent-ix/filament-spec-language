@@ -6560,6 +6560,29 @@ fn with_settlement<'a, R>(
                         })?
                     } else {
                         match non_proof_status {
+                            Some(SolverStatus::MemoryEnforcementUnavailable) => {
+                                crate::provider::solver_unavailable_record(
+                                    index,
+                                    backend.clone(),
+                                    "memory-enforcement-unavailable",
+                                )
+                            }
+                            Some(
+                                status @ (SolverStatus::StoppedAtStepLimit { .. }
+                                | SolverStatus::StoppedAtQueryTimeLimit { .. }),
+                            ) => {
+                                let stop = status.request_limit_stop().ok_or_else(|| {
+                                    TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                        request_index: index,
+                                        status,
+                                    }
+                                })?;
+                                fsl_replay::TerminalRecord::incomplete(
+                                    index,
+                                    backend.clone(),
+                                    fsl_replay::IncompleteCause::Stopped { stop: Box::new(stop) },
+                                )
+                            }
                             Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
                                 fsl_replay::TerminalRecord::inconclusive(
                                     index,

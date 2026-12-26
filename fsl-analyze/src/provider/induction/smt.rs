@@ -3,8 +3,8 @@
 
 use super::{Candidate, InductionSelection, InductionSelectionRefusal, ProviderRequest};
 use crate::provider::{
-    decode_parameter_model, PackageBytes, ProviderAnswer, ProviderPluginInput, ProviderVerdict,
-    ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
+    decode_parameter_model, ModelShape, PackageBytes, ProviderAnswer, ProviderPluginInput,
+    ProviderVerdict, ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use filament_contract_model::CheckedNodeId;
@@ -307,7 +307,8 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             .model()
             .ok_or(Refusal::Model(ScalarSmtModelFailure::MissingModel))?;
         let (values, storage) =
-            decode_parameter_model(parameters, bytes, true, exec)?.map_err(Refusal::Model)?;
+            decode_parameter_model(parameters, bytes, ModelShape::ExactIntegers, exec)?
+                .map_err(Refusal::Model)?;
         let kept = exec
             .builder()
             .reserve(length_amount(parameters.len().saturating_mul(

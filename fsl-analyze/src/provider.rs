@@ -1004,7 +1004,7 @@ pub fn settle_scalar_smt_query(
                 });
             };
             let (assignment, assignment_storage) =
-                match decode_scalar_model(selection, model, exec)? {
+                match decode_scalar_model(selection, query, model, exec)? {
                     Ok(assignment) => assignment,
                     Err(failure) => {
                         if matches!(&failure, ScalarSmtModelFailure::Cancelled) {
@@ -1091,6 +1091,9 @@ fn settle_scalar_smt_unsat(
 ) -> Result<ScalarQuerySettlement, Stop> {
     use crate::value_check::{ValueOutcome, ValueRefusal};
 
+    if query.operation() == fsl_replay::ScalarSmtOperation::IntegerSetUniversal {
+        return settle_universal_smt_unsat(selection, query, z3, exec);
+    }
     let demand = crate::value_check::check_proved_value_target(
         selection.target(),
         selection.case_budget(),
@@ -1114,6 +1117,44 @@ fn settle_scalar_smt_unsat(
         Err(ValueRefusal::KernelStop(stop)) => return Err(stop),
         Err(ValueRefusal::Fault(_)) => ScalarQueryInconclusiveCause::ReplayFault,
         Ok(_) | Err(ValueRefusal::Unsupported(..)) => ScalarQueryInconclusiveCause::ReplayParity,
+    };
+    Ok(ScalarQuerySettlement::Inconclusive { cause, z3 })
+}
+
+#[implements("FR-1065-AC-11")]
+fn settle_universal_smt_unsat(
+    selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
+    z3: Option<fsl_replay::SolverStatus>,
+    exec: &mut EvalContext<'_>,
+) -> Result<ScalarQuerySettlement, Stop> {
+    use fsl_replay::value_check::ValueCheckVerdict;
+
+    let target = selection.target();
+    let demand = query.singleton_demand(target, exec)?;
+    let Some(singleton) = demand else {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::DemandUnestablished,
+            z3,
+        });
+    };
+    let limit = selection.case_budget().get();
+    let verdict = target.evaluate_with_case_budget(&[singleton], exec, limit);
+    if let Some(source) = exec.bounds().cancel().cause() {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::Cancelled(source),
+            z3,
+        });
+    }
+    let cause = match verdict {
+        Ok((ValueCheckVerdict::Holds, _)) => return Ok(ScalarQuerySettlement::Proved { z3 }),
+        Ok((ValueCheckVerdict::CaseLimit, _)) => {
+            ScalarQueryInconclusiveCause::DemandCaseLimit(limit)
+        }
+        Ok((ValueCheckVerdict::Stopped(stop), _)) => ScalarQueryInconclusiveCause::Stopped(stop),
+        Ok((ValueCheckVerdict::Violated(_), _)) => ScalarQueryInconclusiveCause::ReplayParity,
+        Ok(_) => ScalarQueryInconclusiveCause::DemandUnestablished,
+        Err(_) => ScalarQueryInconclusiveCause::ReplayFault,
     };
     Ok(ScalarQuerySettlement::Inconclusive { cause, z3 })
 }
@@ -1348,22 +1389,48 @@ enum ScalarSexp<'a> {
 
 fn decode_scalar_model(
     selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
     bytes: &[u8],
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
-    let result = decode_parameter_model(selection.target().parameters(), bytes, false, exec)?;
-    if let Ok((assignment, _)) = &result {
-        if !selection.target().admits(assignment) {
+    let target = selection.target();
+    let singleton = query.operation() == fsl_replay::ScalarSmtOperation::IntegerSetUniversal;
+    let shape = if singleton {
+        ModelShape::SetElement
+    } else {
+        ModelShape::Parameters
+    };
+    let (mut assignment, storage) =
+        match decode_parameter_model(target.parameters(), bytes, shape, exec)? {
+            Ok(found) => found,
+            Err(failure) => return Ok(Err(failure)),
+        };
+    if singleton {
+        let Some(element) = assignment.pop() else {
+            return Ok(Err(ScalarSmtModelFailure::MissingParameter));
+        };
+        let Some(value) = query.singleton_witness(target, element, exec)? else {
             return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
-        }
+        };
+        assignment.push(value);
     }
-    Ok(result)
+    if !target.admits(&assignment) {
+        return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
+    }
+    Ok(Ok((assignment, storage)))
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ModelShape {
+    Parameters,
+    ExactIntegers,
+    SetElement,
 }
 
 fn decode_parameter_model(
     parameters: &[fsl_replay::value_check::TargetParameter],
     bytes: &[u8],
-    exact_integer_symbols: bool,
+    shape: ModelShape,
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
@@ -1434,7 +1501,7 @@ fn decode_parameter_model(
         if index >= parameters.len() {
             return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
         }
-        if exact_integer_symbols {
+        if shape != ModelShape::Parameters {
             if name != format!("p{index}") {
                 return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
             }
@@ -1449,15 +1516,18 @@ fn decode_parameter_model(
             Ok(value) => value,
             Err(failure) => return Ok(Err(failure)),
         };
-        match (parameters[index].domain(), &value) {
-            (fsl_replay::value_check::ParameterDomain::Boolean, Value::Boolean(_))
-            | (fsl_replay::value_check::ParameterDomain::Unbounded, Value::Integer(_))
-            | (fsl_replay::value_check::ParameterDomain::Integers(Some(_)), Value::Integer(_)) => {}
-            (fsl_replay::value_check::ParameterDomain::Integers(None), _) => {
+        use fsl_replay::value_check::ParameterDomain;
+        match (shape, parameters[index].domain(), &value) {
+            (ModelShape::SetElement, _, Value::Integer(_))
+            | (ModelShape::Parameters, ParameterDomain::Boolean, Value::Boolean(_))
+            | (
+                _,
+                ParameterDomain::Unbounded | ParameterDomain::Integers(Some(_)),
+                Value::Integer(_),
+            ) => {}
+            (_, ParameterDomain::Integers(None), _) => {
                 return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
             }
-            (_, Value::Boolean(_)) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
-            (_, Value::Integer(_)) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
             _ => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
         }
         seen[index] = true;
@@ -4001,6 +4071,9 @@ fn scalar_smt_inconclusive_record(
                 fsl_replay::UnavailabilityCause::SolverAbsent,
             )
         }
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::MemoryEnforcementUnavailable) => {
+            solver_unavailable_record(index, backend, "memory-enforcement-unavailable")
+        }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::ProcessFailed) => {
             TerminalRecord::tool_failed(index, backend, fsl_replay::ToolFailure::Crash)
         }
@@ -4010,6 +4083,19 @@ fn scalar_smt_inconclusive_record(
         ScalarQueryInconclusiveCause::Solver(
             SolverStatus::StoppedAtInputLimit | SolverStatus::StoppedAtOutputLimit,
         ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
+        ScalarQueryInconclusiveCause::Solver(
+            status @ (SolverStatus::StoppedAtStepLimit { .. }
+            | SolverStatus::StoppedAtQueryTimeLimit { .. }),
+        ) => match status.request_limit_stop() {
+            Some(stop) => TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::Stopped {
+                    stop: Box::new(stop),
+                },
+            ),
+            None => TerminalRecord::failed(index, backend),
+        },
         ScalarQueryInconclusiveCause::Solver(SolverStatus::Cancelled) => {
             TerminalRecord::incomplete(
                 index,
@@ -4055,6 +4141,23 @@ fn scalar_smt_inconclusive_record(
             },
         ),
     }
+}
+
+pub(super) fn solver_unavailable_record(
+    index: RequestIndex,
+    backend: BackendId,
+    reason: &'static str,
+) -> TerminalRecord {
+    let detail = serde_json::Map::from_iter([
+        ("backend".to_owned(), backend.as_str().into()),
+        ("reason".to_owned(), reason.into()),
+    ]);
+    TerminalRecord::disposition_unsupported_by(
+        index,
+        Some(backend),
+        CatalogCode::new("unsupported_projection", "tool-unavailable"),
+        detail,
+    )
 }
 
 /// Settle owner-validated plugin input using FSL's routed item identity and

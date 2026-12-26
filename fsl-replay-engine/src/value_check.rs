@@ -38,8 +38,8 @@ mod induction;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    Bounds, IntegerInterval, NodeKey, Outcome, SemanticStop, Stop, StorageBudget, Undefined, Value,
-    ValueType,
+    Bounds, CollectionKind, CollectionType, IntegerInterval, NodeKey, Outcome, SemanticStop, Stop,
+    StorageBudget, Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -153,9 +153,33 @@ pub enum PackageSelection {
 pub struct TargetParameter {
     node: NodeKey,
     domain: ParameterDomain,
+    integer_set: Option<Arc<CollectionType>>,
 }
 
 impl TargetParameter {
+    fn new(node: NodeKey, domain: ParameterDomain, value_type: &ValueType) -> Self {
+        let integer_set = match value_type {
+            ValueType::Collection(collection)
+                if collection.kind() == CollectionKind::Set
+                    && matches!(collection.element(), ValueType::Integer | ValueType::Int(_)) =>
+            {
+                Some(Arc::clone(collection))
+            }
+            _ => None,
+        };
+        Self {
+            node,
+            domain,
+            integer_set,
+        }
+    }
+
+    /// The declared integer set type for this parameter, when present. The
+    /// finite native check still cannot enumerate this parameter.
+    pub(crate) fn integer_set(&self) -> Option<&CollectionType> {
+        self.integer_set.as_deref()
+    }
+
     /// The parameter's node.
     pub fn node(&self) -> NodeKey {
         self.node.clone()
@@ -334,10 +358,11 @@ impl<'p> ValueTarget<'p> {
             .into_iter()
             .zip(callable.parameters())
             .map(|(node, (_, value_type))| {
-                Ok(TargetParameter {
+                Ok(TargetParameter::new(
                     node,
-                    domain: parameter_domain(value_type, types, bounds, storage)?,
-                })
+                    parameter_domain(value_type, types, bounds, storage)?,
+                    value_type,
+                ))
             })
             .collect::<Result<_, Stop>>()
             .map_err(selected_stop)?;
@@ -499,15 +524,11 @@ impl<'p> ValueTarget<'p> {
             .parameters
             .iter()
             .map(|parameter| {
-                Ok(TargetParameter {
-                    node: parameter.node.clone(),
-                    domain: parameter_domain(
-                        &parameter.value_type,
-                        world.types(),
-                        bounds,
-                        storage,
-                    )?,
-                })
+                Ok(TargetParameter::new(
+                    parameter.node.clone(),
+                    parameter_domain(&parameter.value_type, world.types(), bounds, storage)?,
+                    &parameter.value_type,
+                ))
             })
             .collect::<Result<_, Stop>>()
             .map_err(stopped)?;
@@ -926,6 +947,7 @@ impl<'p> ValueTarget<'p> {
 
     /// Whether `assignment` is one of the target's assignments: one value
     /// per parameter, each of the parameter's type and within its domain.
+    #[implements("FR-1065-AC-11")]
     pub fn admits(&self, assignment: &[Value]) -> bool {
         assignment.len() == self.parameters.len()
             && assignment
@@ -941,6 +963,9 @@ impl<'p> ValueTarget<'p> {
                     // FR-147-AC-7, AC-8) replays at its own integers, never
                     // narrowed to an `Int[..]` (FR-495-AC-5).
                     (Value::Integer(_), ParameterDomain::Unbounded) => true,
+                    (Value::Collection(value), ParameterDomain::Unsupported(_)) => parameter
+                        .integer_set()
+                        .is_some_and(|declared| declared == value.collection_type()),
                     (value, ParameterDomain::Values(values)) => {
                         values.iter().any(|candidate| same_value(candidate, value))
                     }
