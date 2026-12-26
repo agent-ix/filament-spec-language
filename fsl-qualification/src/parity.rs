@@ -1009,7 +1009,7 @@ fn compare_unit(
             let expected = call(
                 reference_prepared.as_ref(),
                 &name,
-                arguments,
+                arguments.as_slice(),
                 environment,
                 &call_limits,
                 limits.value_limits,
@@ -1871,7 +1871,7 @@ fn corpus_units(
                 source: inputs.source(),
                 functions: vec![ParityFunction {
                     name: inputs.entry.clone(),
-                    arguments: vec![case.arguments],
+                    arguments: vec![ParityArgumentTuple::Owned(case.arguments)],
                 }],
                 source_files: inputs.source_files(),
                 package: UnitPackage::Checked(case.checked),
@@ -2765,24 +2765,33 @@ impl ProgramGenerator {
             ),
             5 => (
                 format!("function {typed_name} using v(): Pair pure {{ Pair{{x: 1}} }}\n"),
-                (0..4).map(|_| Vec::new()).collect(),
+                (0..4)
+                    .map(|_| ParityArgumentTuple::Owned(Vec::new()))
+                    .collect(),
             ),
             _ => (
                 format!(
                     "function {typed_name} using v(): Sequence<Int[0, 1]>[0, 2] pure {{ sequence[0, 1] }}\n"
                 ),
-                (0..4).map(|_| Vec::new()).collect(),
+                (0..4)
+                    .map(|_| ParityArgumentTuple::Owned(Vec::new()))
+                    .collect(),
             ),
         };
         source.push_str(&typed_declaration);
         let mut functions = vec![
             ParityFunction {
                 name: helper.clone(),
-                arguments: (0..4).map(|_| Vec::new()).collect(),
+                arguments: (0..4)
+                    .map(|_| ParityArgumentTuple::Owned(Vec::new()))
+                    .collect(),
             },
             ParityFunction {
                 name: typed_name,
-                arguments: typed_arguments,
+                arguments: typed_arguments
+                    .into_iter()
+                    .map(ParityArgumentTuple::Owned)
+                    .collect(),
             },
         ];
         for function_index in 0..function_count {
@@ -3002,7 +3011,7 @@ mod generator_tests {
             environment: ObjectEnvironment::default(),
             functions: vec![ParityFunction {
                 name: "missing".to_owned(),
-                arguments: vec![arguments],
+                arguments: vec![ParityArgumentTuple::Owned(arguments)],
             }],
             clauses: Vec::new(),
         };
