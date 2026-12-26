@@ -353,6 +353,10 @@ pub struct ClauseStream {
     /// The real positions read.
     len: u64,
     opens: Vec<Open>,
+    /// The monitor needs each activation position, even when several have
+    /// equal residuals. The ordinary batch-equivalent report keeps `opens`.
+    monitor_opens: Option<Vec<Open>>,
+    monitor_breaches: Vec<u64>,
     /// The least activation that is false for good.
     violated: Option<u64>,
     /// Whether an activation read unknown for good or was skipped short of
@@ -453,6 +457,8 @@ impl ClauseStream {
             carries,
             len: 0,
             opens: Vec::new(),
+            monitor_opens: None,
+            monitor_breaches: Vec::new(),
             violated: None,
             unknown: false,
             admitted: false,
@@ -504,7 +510,77 @@ impl ClauseStream {
                 } => witness.len() + guard.len() + usize::from(value.is_some()),
             })
             .sum();
-        u64::try_from(carried + self.opens.len()).unwrap_or(u64::MAX)
+        let monitor = self.monitor_opens.as_ref().map_or(0, Vec::len);
+        u64::try_from(carried + self.opens.len() + monitor).unwrap_or(u64::MAX)
+    }
+
+    /// Track each `on each` activation or the operands of an origin `always`.
+    /// The monitor enables this before supplying the first observation.
+    #[implements("FR-820-AC-9", "FSpec-FR-114-AC-6", "FSpec-FR-114-AC-7")]
+    pub fn track_breaches(&mut self) {
+        if matches!(self.activation, Activation::Each { .. }) || self.origin_always().is_some() {
+            self.monitor_opens.get_or_insert_with(Vec::new);
+        }
+    }
+
+    fn origin_always(&self) -> Option<Scan> {
+        match (self.activation, self.plan.nodes.get(self.plan.root)) {
+            (Activation::Origin, Some(Node::Scan(scan)))
+                if scan.base == Base::Eventually && scan.dual =>
+            {
+                Some(*scan)
+            }
+            _ => None,
+        }
+    }
+
+    /// Take the newly definite violated positions in trace order.
+    #[implements("FR-820-AC-9")]
+    pub fn take_breaches(&mut self) -> Vec<u64> {
+        let mut found = std::mem::take(&mut self.monitor_breaches);
+        found.sort_unstable();
+        found
+    }
+
+    /// Whether a tracked origin window has admitted and decided all operands.
+    pub fn breach_tracking_finished(&self) -> bool {
+        self.origin_always().is_some_and(|scan| {
+            matches!(scan.window, Window::Closed { upper, .. } if self.len > upper)
+                && self.monitor_opens.as_ref().is_some_and(Vec::is_empty)
+        })
+    }
+
+    /// Decide the remaining breach activations under the profile's false
+    /// extension without consuming or closing the carried stream.
+    ///
+    /// # Errors
+    /// The evaluator may stop before completing the closed reading.
+    #[implements("FR-820-AC-9", "FSpec-FR-114-AC-7")]
+    pub fn finish_breaches(&self, ctx: &mut EvalContext<'_>) -> Result<Vec<u64>, TemporalRefusal> {
+        if self.reading != Reading::Closed
+            || self.ended.is_some()
+            || self.monitor_opens.as_ref().is_none_or(Vec::is_empty)
+        {
+            return Ok(Vec::new());
+        }
+        let mut tail = self.clone();
+        let stopped = |stop| match stop {
+            Stop::Incomplete(record) => TemporalRefusal::Stopped(record),
+            other => refusal(other),
+        };
+        for offset in 0..i128::from(self.tail) {
+            tail.step(i128::from(self.len) + offset, |_| Tri::False, ctx)
+                .map_err(stopped)?;
+        }
+        let values = tail.stationary().map_err(refusal)?;
+        let mut breaches = Vec::new();
+        for open in tail.monitor_opens.iter().flatten() {
+            super::visit::visit(ctx).map_err(stopped)?;
+            if evaluate(&open.res, &tail.plan, &values).map_err(refusal)? == Tri::False {
+                breaches.push(open.first);
+            }
+        }
+        Ok(breaches)
     }
 
     /// Read the next position of the trace, which `source` holds at `at`.
@@ -533,15 +609,20 @@ impl ClauseStream {
             }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
-                let shared = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
-                    cause,
-                    ctx.bounds(),
-                    ctx.builder(),
-                )
-                .map_err(|(original, stop)| {
-                    let record = ctx.portable_stop(stop.clone(), None).ok();
-                    StreamStop::FamilyRetention { original, stop, record }
-                })?;
+                let shared =
+                    fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                        cause,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(|(original, stop)| {
+                        let record = ctx.portable_stop(stop.clone(), None).ok();
+                        StreamStop::FamilyRetention {
+                            original,
+                            stop,
+                            record,
+                        }
+                    })?;
                 self.ended = Some(Ended::FamilyIncomplete(shared));
                 self.len = self.len.saturating_add(1);
                 Ok(())
@@ -580,7 +661,8 @@ impl ClauseStream {
         if self.ended.is_some() {
             return Ok(());
         }
-        let reads = self.stopped.is_none() && self.read.is_none_or(|read| index < read);
+        let reads = (self.stopped.is_none() || self.monitor_opens.is_some())
+            && self.read.is_none_or(|read| index < read);
         let guarded = matches!(self.activation, Activation::Each { guarded: true });
         let letter = if reads {
             let reader = PositionReader {
@@ -607,21 +689,22 @@ impl ClauseStream {
         self.admitted |= letter.when == Some(true);
         match &letter.stop {
             None => {}
-            Some(PositionStop::Undefined(undefined)) => {
+            Some(PositionStop::Undefined(undefined)) if self.stopped.is_none() => {
                 self.stopped = Some(index);
                 self.undefined = Some(undefined.clone());
             }
-            Some(PositionStop::Refused(position)) => {
+            Some(PositionStop::Refused(position)) if self.stopped.is_none() => {
                 self.stopped = Some(index);
                 self.refused = Some(*position);
             }
             Some(PositionStop::PopulationRefused(at, refusal)) => {
                 return Err(Stop::PopulationRefused(*at, refusal.clone()));
             }
+            Some(PositionStop::Undefined(_) | PositionStop::Refused(_)) => {}
         }
         // From the first stopped position on, every atom reads unknown, as
         // does a position an `on origin` bounded clause does not read.
-        let known = reads && self.stopped.is_none();
+        let known = reads && letter.stop.is_none();
         let atoms = &letter.atoms;
         let position = i128::from(index);
         self.step(
@@ -636,6 +719,7 @@ impl ClauseStream {
             ctx,
         )?;
         self.settle_opens()?;
+        self.track_position(index, letter.when, letter.short || letter.stop.is_some())?;
         let activates = self.stopped.is_none()
             && self.violated.is_none()
             && match self.activation {
@@ -652,6 +736,39 @@ impl ClauseStream {
                 self.settle_opens()?;
             }
         }
+        Ok(())
+    }
+
+    fn track_position(&mut self, index: u64, when: Option<bool>, unread: bool) -> Result<(), Stop> {
+        let Some(mut opens) = self.monitor_opens.take() else {
+            return Ok(());
+        };
+        let node = match self.activation {
+            Activation::Each { guarded } if !guarded || when == Some(true) => Some(self.plan.root),
+            Activation::Origin => self.origin_always().and_then(|scan| match scan.window {
+                Window::Closed { lower, upper } if (lower..=upper).contains(&index) => {
+                    Some(scan.witness)
+                }
+                Window::From { lower } if index >= lower => Some(scan.witness),
+                _ => None,
+            }),
+            Activation::Each { .. } => None,
+        };
+        if let Some(node) = node.filter(|_| !unread) {
+            opens.push(Open {
+                first: index,
+                res: slot_res(&self.cells, node)?,
+            });
+        }
+        opens.retain(|open| match open.res {
+            Res::Tri(Tri::False) => {
+                self.monitor_breaches.push(open.first);
+                false
+            }
+            Res::Tri(Tri::True | Tri::Unknown) => false,
+            _ => true,
+        });
+        self.monitor_opens = Some(opens);
         Ok(())
     }
 
@@ -733,6 +850,13 @@ impl ClauseStream {
             open.res = self.progress(res)?;
         }
         self.opens = opens;
+        if let Some(mut monitor) = self.monitor_opens.take() {
+            for open in &mut monitor {
+                super::visit::visit(ctx)?;
+                open.res = self.progress(take(&mut open.res))?;
+            }
+            self.monitor_opens = Some(monitor);
+        }
         Ok(())
     }
 
@@ -1093,6 +1217,7 @@ impl ClauseStream {
         stream.carries = carried.carries;
         stream.len = carried.len;
         stream.opens = carried.opens;
+        stream.monitor_opens = carried.monitor_opens;
         stream.violated = carried.violated;
         stream.unknown = carried.unknown;
         stream.admitted = carried.admitted;
@@ -1382,6 +1507,8 @@ mod tests {
             carries: Vec::new(),
             len: 3,
             opens: Vec::new(),
+            monitor_opens: None,
+            monitor_breaches: Vec::new(),
             violated: None,
             unknown: false,
             admitted: true,

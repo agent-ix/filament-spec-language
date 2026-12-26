@@ -189,6 +189,12 @@ impl ClauseState {
   and it is counted in the ledger's `progress.covered_positions` bound.
 - **No partial state.** A refused or cancelled call SHALL leave the state as
   it was before the call.
+- **Positional breaches.** When the incremental monitor requests breach tracking,
+  the positional evaluator SHALL read each selected activation of `on each`
+  and each operand position in an origin `always` window from its carried
+  evaluation. On each advance it SHALL report every newly definite false
+  position, including positions whose residuals agree. At finish it SHALL
+  read remaining activations that the profile's false extension decides.
 - **Bytes.** `from_bytes(to_bytes())` SHALL give a state whose later calls
   return what the original's would. `from_bytes` restores the content
   fingerprints, so a restored state still refuses a changed sample at a
@@ -204,6 +210,7 @@ impl ClauseState {
 | FR-820-AC-4 | For `E` (`eventually[0,2] holds(r.level = 2)`, event-position) over a `Finite` trace, `advance` over levels 0, 1 returns `report` `violation` (the closed reading) and no `decided`, and over level 2 next returns `decided` `success` with basis `decisive-witness`; a fixed-sample `Progressed` state after `assert_progress` with watermark 3 and no new position returns FR-504-AC-1's `Completed(false)` report; a `HistoryCutoff` lower boundary given to `open` gives FR-504-AC-6's `MissingHistory` report. | Test (TC-2320) |
 | FR-820-AC-5 | Over a `Timed` trace of 2,000 observations stamped 1,000 ms apart, `always holds(s.open_calls <= 5)` is read one observation at a time under the default limits without settling a limit, and, for that clause activated at the origin, its last 500 steps over 4,000 observations take under 1.6 times its last 500 over 1,000, a step copying only the stamps it was not given before; a carried timed evaluation equals the full evaluation at every prefix of recorded traces for `always`, `eventually` and `once` clauses, at every activation of an `on origin` and an `on each` clause, over until, since, release and nested unbounded operators, over a clause that reads a capture and over an undefined atom, with and without a `through` boundary and after a step is taken back. | Test |
 | FR-820-AC-8 | Under the timed profile a settled activation costs no further work: an `on each` rule with captures over a log of 900 records, each activation settled by the next record or within 50, is read to its end under the default limits, and a state saved with activations open resumes with each one's own captures. With ten activations left open the time per record of an access rule whose temporal operators read no temporal operator does not grow with the log. | Test |
+| FR-820-AC-9 | The positional evaluator emits each new false operand of an origin `always` and each false `on each` activation once, even when its residual equals another's. Closing a bounded trace reports any additional positions decided by false extension. Saving and restoring the carried state preserves that sequence and its checkpoint bytes. | Test |
 
 ## Dependencies
 

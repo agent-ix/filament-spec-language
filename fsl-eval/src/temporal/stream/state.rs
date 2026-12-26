@@ -30,6 +30,20 @@ const FIELDS: [&str; 11] = [
     "violated",
     "window_limit",
 ];
+const MONITOR_FIELDS: [&str; 12] = [
+    "admitted",
+    "carries",
+    "cells",
+    "failed",
+    "insufficient",
+    "len",
+    "monitor_opens",
+    "opens",
+    "stopped",
+    "unknown",
+    "violated",
+    "window_limit",
+];
 
 /// One pending step of writing a residual.
 enum Step<'a> {
@@ -182,14 +196,12 @@ impl Out {
         }
         self.text(",\"len\":");
         self.count(stream.len);
+        if let Some(opens) = &stream.monitor_opens {
+            self.text(",\"monitor_opens\":");
+            self.array(opens, Self::open);
+        }
         self.text(",\"opens\":");
-        self.array(&stream.opens, |out, open| {
-            out.text("{\"first\":");
-            out.count(open.first);
-            out.text(",\"res\":");
-            out.res(&open.res);
-            out.text("}");
-        });
+        self.array(&stream.opens, Self::open);
         self.text(",\"stopped\":");
         self.optional(stream.stopped);
         self.text(",\"unknown\":");
@@ -209,6 +221,14 @@ impl Out {
             }
             _ => self.text("null"),
         }
+        self.text("}");
+    }
+
+    fn open(&mut self, open: &Open) {
+        self.text("{\"first\":");
+        self.count(open.first);
+        self.text(",\"res\":");
+        self.res(&open.res);
         self.text("}");
     }
 }
@@ -235,6 +255,7 @@ pub(super) struct Carried {
     pub(super) carries: Vec<Carry>,
     pub(super) len: u64,
     pub(super) opens: Vec<Open>,
+    pub(super) monitor_opens: Option<Vec<Open>>,
     pub(super) violated: Option<u64>,
     pub(super) unknown: bool,
     pub(super) admitted: bool,
@@ -448,13 +469,37 @@ fn read_open(node: NodeRef<'_>) -> Option<Open> {
 /// The state form `bytes` hold; `None` when they are not one.
 pub(super) fn decode(bytes: &[u8]) -> Option<Carried> {
     let document = filament_canonical::read(bytes, u64::try_from(bytes.len()).ok()?).ok()?;
+    let (fields, monitor_opens) = if let Some(
+        [admitted, carries, cells, failed, insufficient, len, monitor, opens, stopped, unknown, violated, window_limit],
+    ) = members(document.root(), MONITOR_FIELDS)
+    {
+        (
+            [
+                admitted,
+                carries,
+                cells,
+                failed,
+                insufficient,
+                len,
+                opens,
+                stopped,
+                unknown,
+                violated,
+                window_limit,
+            ],
+            Some(items(monitor)?.map(read_open).collect::<Option<_>>()?),
+        )
+    } else {
+        (members(document.root(), FIELDS)?, None)
+    };
     let [admitted, carries, cells, failed, insufficient, len, opens, stopped, unknown, violated, window_limit] =
-        members(document.root(), FIELDS)?;
+        fields;
     Some(Carried {
         cells: read_list(cells)?.into(),
         carries: items(carries)?.map(read_carry).collect::<Option<_>>()?,
         len: count(len)?,
         opens: items(opens)?.map(read_open).collect::<Option<_>>()?,
+        monitor_opens,
         violated: optional(violated)?,
         unknown: flag(unknown)?,
         admitted: flag(admitted)?,
