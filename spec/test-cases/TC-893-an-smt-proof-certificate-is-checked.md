@@ -15,7 +15,7 @@ FR-315 encodes, both for an inductive proof, and rejects a query mismatch,
 an invalid proof step, a proof that does not refute and a
 certificate of the wrong shape.
 
-Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, FR-314-AC-23 and FR-314-AC-24.
+Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, and FR-314-AC-23 to FR-314-AC-25.
 
 ## Test Procedure
 
@@ -79,7 +79,9 @@ Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, FR
    nonsingleton premise and a premise outside its visible subproof.
    Check both normalized authored induction refutations using saved
    cvc5 strict Alethe bytes and their exact queries. Reject changed query
-   assumptions and truncated proofs.
+   assumptions and truncated proofs. In the closing clause with a trailing
+   `false` beside the discharged complements, replace it with `true`,
+   remove a required complement, or omit its discharge.
 10. For FR-314-AC-23, use FR-315-AC-1's exact `Counter` fixture: universe
     `{c}`, `value: Int[0, 3]`, initial `0`, and operation `inc` with
     precondition `self.value < 3` and postcondition
@@ -150,6 +152,8 @@ existing `TC-893` and criterion tags on the checker and settlement tests.
   operand and an invisible premise are `ProofStepInvalid`; unsupported
   instances are `Unverifiable`. Both saved proofs refute their exact queries.
   Neither wrong assumptions nor truncated proof bytes establish a refutation.
+  Changing a padded closing clause or its discharge is `ProofStepInvalid`
+  at that closing command.
 - Step 10: the Counter item is `proved`, `Certified`; its `certificate` member
   has `checker` exactly `smt-proof` and `accepted` `true`.
 - Step 11: the four-command proof is `ProofStepInvalid` at command 0 and its
