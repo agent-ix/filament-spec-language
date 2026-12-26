@@ -2814,7 +2814,23 @@ impl<'a> Typer<'a> {
                 );
             }
             ExprNode::Collection { kind, elements } => {
-                let collection_type = self.collection_type(*kind, hint.as_deref(), &location)?;
+                let collection_type = match self.collection_type(*kind, hint.as_deref(), &location)
+                {
+                    Ok(collection_type) => collection_type,
+                    Err(refusal) => {
+                        if let Some(index) = self.collection_index_fallback(
+                            expression,
+                            *kind,
+                            elements,
+                            hint.as_deref(),
+                            &location,
+                            frames,
+                        )? {
+                            return Ok(index);
+                        }
+                        return Err(refusal);
+                    }
+                };
                 return self.collection(
                     Box::new(CollectionFrame {
                         collection_type,
@@ -4240,6 +4256,71 @@ impl<'a> Typer<'a> {
             return Ok(false);
         };
         Ok(minimum >= Integer::zero() && Integer::from(bound.minimum()) > maximum)
+    }
+
+    /// Build the index interpretation when collection-literal typing fails
+    /// and the same-spelled visible binding proves the selector in range.
+    #[implements("FSpec-FR-144-AC-40")]
+    fn collection_index_fallback<'e, 'r>(
+        &mut self,
+        expression: ExprRef<'e>,
+        kind: CollectionKind,
+        elements: &[ExprId],
+        expected: Option<&ValueType>,
+        location: &Location,
+        frames: &mut Vec<Frame<'e, 'r>>,
+    ) -> Result<Option<Step<'e, 'r>>, SemanticCheckRefusal> {
+        let [index] = elements else {
+            return Ok(None);
+        };
+        let name = match kind {
+            CollectionKind::Set => "set",
+            CollectionKind::Bag => "bag",
+            CollectionKind::OrderedSet => "orderedSet",
+            CollectionKind::Sequence => return Ok(None),
+        };
+        let source = {
+            let Some(local) = self.local(name) else {
+                return Ok(None);
+            };
+            let ValueType::Collection(collection) = &local.value_type else {
+                return Ok(None);
+            };
+            if !matches!(
+                collection.kind(),
+                CollectionKind::Sequence | CollectionKind::OrderedSet
+            ) || expected.is_some_and(|expected| collection.element() != expected)
+            {
+                return Ok(None);
+            }
+            let Some(bound) = collection.bound() else {
+                return Ok(None);
+            };
+            let Some(index_value) =
+                self.integer_literal(expression.at(*index), &location.child(1))?
+            else {
+                return Ok(None);
+            };
+            if index_value < Integer::zero()
+                || Integer::from(bound.minimum()) <= index_value
+            {
+                return Ok(None);
+            }
+            node(
+                NodeKind::Local(local.slot),
+                self.copy_type(&local.value_type, &location.child(0))?,
+                &location.child(0),
+            )
+        };
+        self.accept_index(
+            IndexFrame {
+                index: expression.at(*index),
+                location: location.clone(),
+            },
+            source,
+            frames,
+        )
+        .map(Some)
     }
 
     /// Check the next key or value, then build the checked map once every
