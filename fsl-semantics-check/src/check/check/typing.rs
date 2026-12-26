@@ -3349,6 +3349,7 @@ impl<'a> Typer<'a> {
         Ok(Self::unary(Unary::Pre, goal, location, frames))
     }
 
+    #[implements("FR-701-AC-2", "FR-701-AC-3")]
     fn infer_call<'e, 'r>(
         &mut self,
         expression: ExprRef<'e>,
@@ -3390,6 +3391,7 @@ impl<'a> Typer<'a> {
                 )));
             }
             if self.min_max_fold_step && (name.name == "min" || name.name == "max") {
+                self.single_candidate(&name.name, &location)?;
                 let [first, second] = arguments else {
                     return Err(mismatch(&location));
                 };
