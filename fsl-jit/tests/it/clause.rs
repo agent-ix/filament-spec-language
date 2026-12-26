@@ -176,6 +176,10 @@ fn orders_package_with_population_clause_source(
 }
 
 fn reach_package() -> (CheckedPackage, Vec<u8>) {
+    reach_package_with_population_bound(2)
+}
+
+fn reach_package_with_population_bound(population_bound: u64) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let records = vec![
         object_type("Node"),
@@ -234,7 +238,7 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
-         bound B on M::nodes [2]\n\
+         bound B on M::nodes [{population_bound}]\n\
          function seqHighFailure using v(): Integer pure {{ 1 + 1 }}\n\
          invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
          invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
@@ -285,6 +289,14 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
 }
 
 fn reach_observations(package: &CheckedPackage, cycle: bool) -> AdmittedObservations {
+    reach_observations_with_population_size(package, cycle, 2)
+}
+
+fn reach_observations_with_population_size(
+    package: &CheckedPackage,
+    cycle: bool,
+    population_size: u64,
+) -> AdmittedObservations {
     let bounds = crate::common::bounds(crate::common::ROOMY);
     let graph = package.checker_record();
     let checked = graph.checked();
@@ -355,7 +367,7 @@ fn reach_observations(package: &CheckedPackage, cycle: bool) -> AdmittedObservat
             environment: ObjectEnvironment::new(closure).with_population_sizes(
                 [(
                     fsl_semantics::model::key::PopulationKey::from_declaration(&key("nodes")),
-                    2,
+                    population_size,
                 )]
                 .into(),
             ),
@@ -470,7 +482,7 @@ fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
 #[trace("FR-560-AC-5", "FR-295-AC-2", "TC-780")]
 #[test]
 fn seq_checks_bounds_at_the_source_child_in_order() {
-    let (package, _) = reach_package();
+    let (package, _) = reach_package_with_population_bound(1);
     let package = Arc::new(package);
     let prepared = Jit
         .prepare(
@@ -488,7 +500,7 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
     let bounds = crate::common::bounds(limits);
 
     for (clause_name, offending_bound) in [("SeqHighLimit", "high"), ("SeqLowBeforeHigh", "low")] {
-        let mut input = reach_observations(&package, true);
+        let mut input = reach_observations_with_population_size(&package, true, 1);
         let clause = package
             .checker_record()
             .checked()
