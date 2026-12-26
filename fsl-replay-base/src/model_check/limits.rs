@@ -235,6 +235,20 @@ impl ModelCheckLimit {
         Self::from_setting_name(setting).filter(|limit| limit.as_str() == name)
     }
 
+    /// The limit a native state search reports for this setting.
+    #[implements("FR-621-AC-34")]
+    pub fn native_search_limit(setting: &str) -> Option<Self> {
+        [
+            Self::ValueCheckMaxCases,
+            Self::MaxStates,
+            Self::MaxTransitions,
+            Self::MaxAutomatonStates,
+            Self::SpillMemoryBytes,
+        ]
+        .into_iter()
+        .find(|limit| setting == limit.setting())
+    }
+
     /// The limit a request's `setting` name raises.
     pub fn from_setting_name(setting: &str) -> Option<Self> {
         [

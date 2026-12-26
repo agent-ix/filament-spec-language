@@ -109,8 +109,8 @@ impl ClaimKind {
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
 use filament_exact::Needed;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_foundation::stop_record::{is_interruption, StopCause, StopNeeded, StopRecord, StopUnit};
+use fsl_foundation::scalar_wire::U64String;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
@@ -121,6 +121,7 @@ use fsl_replay_base::proof_result::{
     child, name_order, Certification, DeclineCode, InconclusiveCause, PluginResultRefusal,
     ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
 };
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause};
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
@@ -726,10 +727,11 @@ fn analyze_record(
                 },
             ));
         }
-        let searched = SEARCHED_LIMITS
-            .into_iter()
-            .any(|limit| reached.setting == Some(limit.setting()));
-        if !searched {
+        if reached
+            .setting
+            .and_then(ModelCheckLimit::native_search_limit)
+            .is_none()
+        {
             return Err(fault(
                 "/cause/limit",
                 EntryCause::UnsupportedFeature {
@@ -738,41 +740,8 @@ fn analyze_record(
             ));
         }
     }
-    // A native search stop is the one its limit produces: the written cause
-    // cannot contradict the written setting.
-    let stopped = record
-        .get("cause")
-        .and_then(|cause| cause.get("kind"))
-        .is_some_and(|kind| kind == "stopped");
-    if let Some(reached) = result
-        .stop
-        .as_ref()
-        .filter(|stop| stopped && !is_interruption(stop))
-    {
-        let mismatched = SEARCHED_LIMITS.into_iter().any(|limit| {
-            reached.setting == Some(limit.setting())
-                && limit.stop_record(0, None).cause != reached.cause
-        });
-        if mismatched {
-            return Err(fault(
-                "/cause/stop/setting",
-                EntryCause::UnsupportedFeature {
-                    feature: reached.setting.unwrap_or_default().to_owned(),
-                },
-            ));
-        }
-    }
     Ok(result)
 }
-
-/// The limits a native state search charges.
-const SEARCHED_LIMITS: [ModelCheckLimit; 5] = [
-    ModelCheckLimit::ValueCheckMaxCases,
-    ModelCheckLimit::MaxStates,
-    ModelCheckLimit::MaxTransitions,
-    ModelCheckLimit::MaxAutomatonStates,
-    ModelCheckLimit::SpillMemoryBytes,
-];
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
@@ -1254,6 +1223,7 @@ fn read_inconclusive(value: &Value) -> Result<InconclusiveCause, Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34", "FR-286-AC-5")]
 fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> {
     let Value::Object(members) = value else {
         return Err(Defect::wrong_kind(pointer.to_owned()));
@@ -1295,21 +1265,20 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         }
         Some(_) => return Err(Defect::wrong_kind(child(pointer, "setting"))),
     };
-    let bound = match members.get("bound") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(raw)) => Some(
-            raw.parse()
-                .map_err(|_| Defect::invalid(child(pointer, "bound")))?,
-        ),
-        Some(_) => return Err(Defect::wrong_kind(child(pointer, "bound"))),
-    };
+    if let Some(limit) = setting.and_then(ModelCheckLimit::native_search_limit) {
+        if limit.stop_record(0, None).cause != cause {
+            return Err(Defect::unsupported(
+                child(pointer, "setting"),
+                limit.setting(),
+            ));
+        }
+    }
+    let bound = optional_stop_counter(members, "bound", pointer)?;
     let needed = match members.get("needed") {
         None | Some(Value::Null) => None,
         Some(Value::Object(needed)) => {
-            let unit_text = read_text(
-                member_of(needed, "unit", &child(pointer, "needed"))?,
-                &child(pointer, "needed/unit"),
-            )?;
+            let base = child(pointer, "needed");
+            let unit_text = read_text(member_of(needed, "unit", &base)?, &child(&base, "unit"))?;
             let unit = [
                 StopUnit::Bits,
                 StopUnit::Digits,
@@ -1323,43 +1292,45 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
             ]
             .into_iter()
             .find(|unit| unit.as_str() == unit_text)
-            .ok_or_else(|| Defect::invalid(child(pointer, "needed/unit")))?;
-            let kind = read_text(
-                member_of(needed, "kind", &child(pointer, "needed"))?,
-                &child(pointer, "needed/kind"),
-            )?;
+            .ok_or_else(|| Defect::invalid(child(&base, "unit")))?;
+            let kind = read_text(member_of(needed, "kind", &base)?, &child(&base, "kind"))?;
             let amount = match kind.as_str() {
-                "unrepresentable" => Needed::Unrepresentable,
+                "unrepresentable" if needed.get("amount").is_none_or(Value::is_null) => {
+                    Needed::Unrepresentable
+                }
+                "unrepresentable" => return Err(Defect::invalid(child(&base, "amount"))),
                 "exact" | "at-least" => {
-                    let raw = read_text(
-                        member_of(needed, "amount", &child(pointer, "needed"))?,
-                        &child(pointer, "needed/amount"),
-                    )?;
-                    let amount = raw
-                        .parse()
-                        .map_err(|_| Defect::invalid(child(pointer, "needed/amount")))?;
+                    let pointer = child(&base, "amount");
+                    let raw = read_text(member_of(needed, "amount", &base)?, &pointer)?;
+                    let amount = U64String::parse(&raw).ok_or_else(|| Defect::invalid(pointer))?;
                     if kind == "exact" {
                         Needed::Exact(amount)
                     } else {
                         Needed::AtLeast(amount)
                     }
                 }
-                _ => return Err(Defect::invalid(child(pointer, "needed/kind"))),
+                _ => return Err(Defect::invalid(child(&base, "kind"))),
             };
             Some(StopNeeded { amount, unit })
         }
         Some(_) => return Err(Defect::wrong_kind(child(pointer, "needed"))),
     };
-    let steps = match members.get("steps") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(raw)) => Some(
-            raw.parse()
-                .map_err(|_| Defect::invalid(child(pointer, "steps")))?,
-        ),
-        Some(_) => return Err(Defect::wrong_kind(child(pointer, "steps"))),
-    };
+    let steps = optional_stop_counter(members, "steps", pointer)?;
+    if let Some(position) = members
+        .get("position")
+        .filter(|position| !position.is_null())
+    {
+        let base = child(pointer, "position");
+        let position = position
+            .as_object()
+            .ok_or_else(|| Defect::wrong_kind(base.clone()))?;
+        read_text(member_of(position, "kind", &base)?, &child(&base, "kind"))?;
+        let index = read_text(member_of(position, "index", &base)?, &child(&base, "index"))?;
+        U64String::parse(&index).ok_or_else(|| Defect::invalid(child(&base, "index")))?;
+    }
     // Plugin result entries use the common record but carry no source-map
-    // locations or evaluator stack that this reader could reconstruct.
+    // locations or evaluator stack that this reader could reconstruct. The
+    // route-defined position remains in the source entry rather than its projection.
     Ok(StopRecord {
         cause,
         setting,
@@ -1370,6 +1341,20 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         position: None,
         steps,
     })
+}
+
+fn optional_stop_counter(
+    members: &Map<String, Value>,
+    name: &str,
+    pointer: &str,
+) -> Result<Option<u64>, Defect> {
+    match members.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => U64String::parse(raw)
+            .map(Some)
+            .ok_or_else(|| Defect::invalid(child(pointer, name))),
+        Some(_) => Err(Defect::wrong_kind(child(pointer, name))),
+    }
 }
 
 /// FSpec FR-331's `limit-reached` payload as the FR-286 record of the named
@@ -2125,6 +2110,63 @@ mod analyze_spill {
                 if stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting())
                     && stop.bound == Some(1024)
         ));
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FR-286-AC-5")]
+    fn native_stop_record_rejects_noncanonical_counters() {
+        let mut valid = record();
+        let stop = &mut valid["cause"]["stop"];
+        stop["cause"] = json!("search-limit");
+        stop["setting"] = json!("model_check.max_states");
+        stop["bound"] = json!(u64::MAX.to_string());
+        stop["needed"] = json!({"kind": "exact", "amount": u64::MAX.to_string(), "unit": "count"});
+        stop["position"] = json!({"kind": "state", "index": u64::MAX.to_string()});
+        stop["steps"] = json!("0");
+
+        let stop = read(&valid)
+            .expect("canonical stops still read")
+            .stop
+            .unwrap();
+        assert_eq!(stop.bound, Some(u64::MAX));
+        assert_eq!(stop.needed.unwrap().amount, Needed::Exact(u64::MAX));
+        assert_eq!(stop.steps, Some(0));
+
+        for member in ["bound", "needed/amount", "position/index", "steps"] {
+            let pointer = format!("/cause/stop/{member}");
+            for malformed in ["", "00", "01", "+1", "18446744073709551616"] {
+                let mut edited = valid.clone();
+                *edited.pointer_mut(&pointer).unwrap() = json!(malformed);
+                let refusal = read(&edited).expect_err(&pointer);
+                assert_eq!(refusal.pointer, pointer);
+                assert_eq!(refusal.cause, EntryCause::InvalidValue);
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-34", "FR-286-AC-5")]
+    fn supplied_stop_record_rejects_a_cause_that_disagrees_with_its_setting() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let mut entry = record();
+        let body = entry.as_object_mut().unwrap();
+        body.remove("settled_by");
+        body.insert("request_index".into(), json!(7));
+        body.insert("kind".into(), json!("temporal-satisfaction"));
+        entry["cause"] = json!({"type": "stopped", "stop": entry["cause"]["stop"]});
+        let read = |entry| read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap();
+        assert!(read(&entry).is_ok());
+
+        entry["cause"]["stop"]["setting"] = json!("model_check.max_states");
+        let refusal = read(&entry).expect_err("a state count is a search stop");
+        assert_eq!(refusal.pointer, "/cause/stop/setting");
+        assert_eq!(
+            refusal.cause,
+            EntryCause::UnsupportedFeature {
+                feature: "model_check.max_states".to_owned(),
+            }
+        );
     }
 
     #[test]

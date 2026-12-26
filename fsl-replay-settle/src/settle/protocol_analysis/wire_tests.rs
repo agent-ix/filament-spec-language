@@ -119,6 +119,79 @@ fn read_value(value: &Value) -> Result<ProtocolAnalysisRecord, NativeRunReadErro
     read(&serde_json::to_vec(value).unwrap())
 }
 
+#[test]
+#[trace("FSpec-FR-352-AC-14", "FSpec-FR-352-AC-15", "FR-286-AC-5")]
+fn protocol_stop_record_round_trips_canonical_counters_and_rejects_edits() {
+    let mut valid = document(&record(
+        &projection(),
+        AnalysisOutcome::Failed(RunLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 5,
+        }),
+    ));
+    valid["analysis"]["settlement"]["cause"] = json!({
+        "type": "stopped",
+        "stop": {
+            "cause": "search-limit",
+            "setting": "model_check.max_states",
+            "bound": u64::MAX.to_string(),
+            "needed": {"kind": "at-least", "amount": u64::MAX.to_string(), "unit": "count"},
+            "location": null,
+            "call_stack": null,
+            "position": {"kind": "state", "index": "0"},
+            "steps": u64::MAX.to_string()
+        }
+    });
+    assert_eq!(document(&read_value(&valid).unwrap()), valid);
+
+    for (member, pointer) in [
+        ("bound", "bound"),
+        ("needed.amount", "needed/amount"),
+        ("position.index", "position/index"),
+        ("steps", "steps"),
+    ] {
+        let pointer = format!("/analysis/settlement/cause/stop/{pointer}");
+        for malformed in ["", "00", "01", "+1", "18446744073709551616"] {
+            let mut edited = valid.clone();
+            *edited.pointer_mut(&pointer).unwrap() = json!(malformed);
+            let refusal = read_value(&edited).expect_err(member);
+            assert!(refusal.to_string().contains(member), "{refusal}");
+        }
+    }
+    valid["analysis"]["settlement"]["cause"]["stop"]["cause"] = json!("storage-limit");
+    let refusal = read_value(&valid).expect_err("a state count is a search stop");
+    assert!(
+        refusal
+            .to_string()
+            .contains("analysis.settlement.cause.stop.setting"),
+        "{refusal}"
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-352-AC-15")]
+fn protocol_limit_reached_requires_the_setting_for_its_limit() {
+    let valid = document(&record(
+        &projection(),
+        AnalysisOutcome::Failed(RunLimit {
+            limit: ModelCheckLimit::MaxStates,
+            value: 5,
+        }),
+    ));
+    assert_eq!(document(&read_value(&valid).unwrap()), valid);
+    for setting in ["model_check.max_transitions", "unknown.max_states"] {
+        let mut edited = valid.clone();
+        edited["analysis"]["settlement"]["cause"]["setting"] = json!(setting);
+        let refusal = read_value(&edited).expect_err("the setting does not raise this limit");
+        assert!(
+            refusal
+                .to_string()
+                .contains("analysis.settlement.cause.setting"),
+            "{refusal}"
+        );
+    }
+}
+
 /// Each result of `kind`'s rows, with its `settlement`, top-level `basis`
 /// and the `label`, `execution` and `truth` it is written with.
 fn rows(realizable: bool) -> Vec<(Outcome, Value, &'static str, [&'static str; 3])> {
