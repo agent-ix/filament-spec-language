@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compile real Producer and Consumer packages, settle their composition,
-//! and write the QSL-owned planner result envelope to stdout.
+//! and write the QSL-owned planner result envelope to stdout. The `--verify`
+//! mode admits one such envelope from stdin against that same real context.
 
+use std::io::{Read, Write};
 use std::sync::Arc;
 
 use filament_exact::{NodeKey, Stop};
@@ -26,6 +28,8 @@ use fsl_semantics::check::{
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
+
+const MAX_VERIFY_INPUT_BYTES: u64 = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
 
 #[path = "../fsl-semantics/tests/support/composition.rs"]
 mod fixture;
@@ -717,6 +721,33 @@ fn producer_input(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("{}", serde_json::to_string_pretty(&produce()?)?);
+    let mut args = std::env::args_os();
+    let _program = args.next();
+    match (args.next(), args.next()) {
+        (None, None) => {
+            println!("{}", serde_json::to_string_pretty(&produce()?)?);
+            Ok(())
+        }
+        (Some(mode), None) if mode == "--verify" => verify_stdin(),
+        _ => Err("usage: planner_result_v1 [--verify]".into()),
+    }
+}
+
+fn verify_stdin() -> Result<(), Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(MAX_VERIFY_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_VERIFY_INPUT_BYTES {
+        return Err("planner result envelope exceeds the input byte limit".into());
+    }
+    let document = fsl_foundation::unique_json::read(&bytes)?.into_inner();
+    validate_pair(document.clone())?;
+    let receipt = json!({
+        "format": "quire.planner-admission/v1",
+        "pair": document,
+    });
+    serde_json::to_writer(std::io::stdout().lock(), &receipt)?;
+    std::io::stdout().lock().write_all(b"\n")?;
     Ok(())
 }
