@@ -467,17 +467,37 @@ Fresh completion SHALL expose the original native terminal records, the owner's 
 A certified proof of the mathematical integer induction in FR-1064 SHALL
 retain the existing value-validity basis `inductive` with depth zero and the
 SMT proof certificate identity. Its `certificate.document` SHALL be the
-closed object `authored-induction-smt/1`, with `format` naming that format,
-`encoding` set to `alethe`, `scope` binding the checked input and
-dependencies, request index and exact induction and four role nodes, and
-`base` and `step` each holding precisely `query` and `proof`. Each byte
-member SHALL be canonical unpadded base64url. The same caller bounds apply
-to both parts.
+closed object with exactly `format`, `encoding`, `scope`, `base`, and `step`.
+`format` SHALL be the string `authored-induction-smt/1` and `encoding` SHALL
+be the string `alethe`. Each of `base` and `step` SHALL be a closed object
+with exactly `query` and `proof`, strings encoding the canonical SMT-LIB
+query and the carried Alethe command bytes in canonical unpadded base64url.
+
+The closed `scope` object SHALL contain these members.
+
+| Member | Type and value |
+| --- | --- |
+| `input` | Closed object with nonempty string `name` and `sha256`, a 64-character lowercase hexadecimal string. On the source route, hash the exact v2 package bytes emitted from the checked program and admitted again for that request. On the package route, hash the exact admitted v2 package bytes of the request. `name` is the package name in those bytes. |
+| `dependencies` | Array of the same closed `name` and `sha256` objects for the complete dependency closure in ascending lexical order of `name`, with each name occurring once. Use each dependency's request identity and hash the exact v2 bytes supplied to the provider for that identity. |
+| `request_index` | The original zero-based FR-331 request index as a nonnegative JSON integer. |
+| `induction` | The checked induction declaration's structural node ID. |
+| `claim` | The structural node ID of the requested occurrence of the property's Boolean body. |
+| `property`, `base`, `step`, `order` | The four role declarations' structural node IDs. |
+| `role` | The selected body's FR-331 occurrence role string, exactly `claim` or `declaration` as in the selected request. |
+| `ordinal` | The selected body's occurrence ordinal as a nonnegative JSON integer in the `u32` range. |
+
+Each structural node ID SHALL use the existing checked-package v2 `node_id`
+representation. The outer certificate identity uses the same `claim` node ID,
+input `name` as its `model`, and occurrence `ordinal`.
 
 On readback the opted-in induction route SHALL select the original item from
 its checked input, compare the scope and reconstruct both expected queries
 independently. It SHALL compare each carried query byte for byte and check
 both Alethe proofs under the caller's bounds before accepting certification.
+The effective `certificate_check.max_certificate_bytes` and
+`certificate_check.max_certificate_edges` SHALL apply cumulatively to the
+two proof parts during live settlement and readback. Exceeding a limit SHALL
+retain that original typed bound and give no proof credit.
 Missing, extra, duplicate, swapped, rejected and other-item evidence SHALL
 refuse. A recorded acceptance or tool label does not authorize the proof.
 The same rule applies to fresh `prove` and persisted `analyze` readback.
