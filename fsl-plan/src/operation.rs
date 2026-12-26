@@ -76,6 +76,10 @@ pub enum KernelOp<'g> {
     BuildTuple {
         declaration: NodeKey,
     },
+    BuildUnion {
+        declaration: NodeKey,
+        member: usize,
+    },
     BuildCollection {
         collection_type: &'g CollectionType,
     },
@@ -94,6 +98,27 @@ pub enum KernelOp<'g> {
     },
     ConvertCollection {
         target: &'g CollectionType,
+    },
+    UnionIsMember {
+        declaration: &'g NodeKey,
+        member: usize,
+    },
+    UnionPayload {
+        declaration: &'g NodeKey,
+        member: usize,
+        position: usize,
+        boolean: bool,
+        integer: bool,
+    },
+    SequenceStart,
+    SequenceHasNext,
+    SequenceAdvance,
+    SequencePush {
+        boolean: bool,
+        integer: bool,
+    },
+    SequenceFinish {
+        collection_type: &'g CollectionType,
     },
     ConvertDecimal {
         target: &'g DecimalType,

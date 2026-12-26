@@ -266,43 +266,62 @@ fn lists_type_inner(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<bool, Stop> {
+    Ok(first_unlisted_type(graph, coverage, value_type, bounds, storage)?.is_none())
+}
+
+/// Return the first unlisted type reached through a collection or composite.
+/// Composite members are visited in declaration and position order so a
+/// diagnostic can retain the first offending member type.
+fn first_unlisted_type(
+    graph: &CheckedGraph,
+    coverage: &std::collections::BTreeSet<CoverageValueType>,
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ValueType>, Stop> {
     let mut visited = std::collections::BTreeSet::<filament_exact::NodeKey>::new();
-    let mut pending = vec![value_type];
+    let mut pending = vec![value_type.clone()];
     while let Some(value_type) = pending.pop() {
         bounds.poll()?;
-        if !coverage.contains(&coverage_type(graph, value_type, bounds, storage)?) {
-            return Ok(false);
+        if !coverage.contains(&coverage_type(graph, &value_type, bounds, storage)?) {
+            return Ok(Some(value_type));
         }
-        match value_type {
-            ValueType::Collection(collection) => pending.push(collection.element()),
+        match &value_type {
+            ValueType::Collection(collection) => pending.push(collection.element().clone()),
             ValueType::Composite(key) => {
                 if !visited.insert(key.clone()) {
                     continue;
                 }
                 let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
                 else {
-                    return Ok(false);
+                    return Ok(Some(value_type));
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
-                        for field in fields.iter() {
+                        for field in fields.iter().rev() {
                             bounds.poll()?;
-                            pending.push(field.value_type());
+                            pending.push(field.value_type().clone());
                         }
                     }
                     CompositeShape::Tuple(elements) => {
-                        for element in elements.iter() {
-                            bounds.poll()?;
-                            pending.push(element);
+                        for element in elements.iter().rev() {
+                            pending.push(element.clone());
                         }
                     }
-                    CompositeShape::Union(_) => return Ok(false),
+                    CompositeShape::Union(members) => {
+                        for member in members.iter().rev() {
+                            for position in member.positions().iter().rev() {
+                                bounds.poll()?;
+                                pending.push(position.clone());
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
 fn coverage_type(
@@ -366,23 +385,33 @@ fn outside_node(
     // name and the declaration's single member type directly. Backends that
     // publish the population form without supporting union member types must
     // not claim coverage for multi-member populations.
-    if !covered_named_population(node)
-        && !coverage.lists_type(graph, node.value_type(), bounds, storage)?
-    {
-        let value_type = node.value_type().checked_copy(bounds, storage)?;
-        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
-            value_type,
-        ))));
-    }
-    for child in node.children_iter() {
-        bounds.poll()?;
-        if !covered_named_population(child)
-            && !coverage.lists_type(graph, child.value_type(), bounds, storage)?
-        {
-            let value_type = child.value_type().checked_copy(bounds, storage)?;
+    if !covered_named_population(node) {
+        if let Some(value_type) = first_unlisted_type(
+            graph,
+            &coverage.value_types,
+            node.value_type(),
+            bounds,
+            storage,
+        )? {
             return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
                 value_type,
             ))));
+        }
+    }
+    for child in node.children_iter() {
+        bounds.poll()?;
+        if !covered_named_population(child) {
+            if let Some(value_type) = first_unlisted_type(
+                graph,
+                &coverage.value_types,
+                child.value_type(),
+                bounds,
+                storage,
+            )? {
+                return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
+                    value_type,
+                ))));
+            }
         }
     }
     let Some(operation) = operation_of(graph, node, bounds, storage)? else {
@@ -471,6 +500,8 @@ fn form_name(
         }
         NodeKind::Reaches { .. } | NodeKind::ReachesEnd { .. } => "reaches",
         NodeKind::Case { .. } => "case",
+        NodeKind::UnionValue { .. } => "union",
+        NodeKind::Seq { .. } => "seq",
         other => return Ok(Some(variant_name(other))),
     };
     Ok(Some(name.to_owned()))
@@ -612,7 +643,9 @@ fn operation_of(
         | NodeKind::Attribute { .. }
         | NodeKind::Navigate { .. }
         | NodeKind::Field { .. }
-        | NodeKind::Case { .. } => return Ok(None),
+        | NodeKind::Case { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Seq { .. } => return Ok(None),
         other => CoverageOperator::Other(variant_name(other)),
     };
     let operand_types = node

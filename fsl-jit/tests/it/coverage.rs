@@ -33,6 +33,9 @@ fn the_published_coverage_lists_the_value_floor() {
         "forall",
         "exists",
         "reaches",
+        "union",
+        "case",
+        "seq",
     ] {
         assert!(coverage.expression_forms.contains(form), "{form}");
     }
@@ -46,6 +49,7 @@ fn the_published_coverage_lists_the_value_floor() {
         CoverageValueType::Tuple,
         CoverageValueType::Collection,
         CoverageValueType::Reference,
+        CoverageValueType::Union,
     ] {
         assert!(coverage.value_types.contains(&value_type), "{value_type:?}");
     }
@@ -121,6 +125,91 @@ fn the_published_coverage_lists_the_value_floor() {
             result_type: CoverageValueType::Boolean,
         }));
     }
+}
+
+#[trace("TC-1381", "FR-560-AC-8")]
+#[test]
+fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
+    let package = package_of(
+        "union Choice { Number(Int[0, 9]), Flag(Boolean) }\n\
+         union Mixed { Safe(Integer), Timed(Timestamp) }\n\
+         function add using v(a: Integer, b: Integer): Integer pure { a + b }\n\
+         function identity using v(value: Choice): Choice pure { value }\n\
+         function makeNumber using v(value: Int[0, 9]): Choice pure { Choice::Number(value) }\n\
+         function makeFlag using v(value: Boolean): Choice pure { Choice::Flag(value) }\n\
+         function inspect using v(value: Choice): Integer pure { case value { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
+         function sequence using v(): Sequence<Integer>[3, 3] pure { seq(i in 1 .. 3: i) }\n\
+         function mixedIdentity using v(value: Mixed): Mixed pure { value }\n",
+    );
+    let prepared = prepare(
+        &package,
+        &[
+            "add",
+            "identity",
+            "makeNumber",
+            "makeFlag",
+            "inspect",
+            "sequence",
+            "mixedIdentity",
+        ],
+    );
+    assert_eq!(
+        unsupported_names(&prepared),
+        vec!["mixedIdentity".to_owned()]
+    );
+    let (_, unsupported) = &prepared.unsupported()[0];
+    let UnsupportedCause::Untranslatable { construct, .. } = &unsupported.cause else {
+        panic!(
+            "expected a type coverage refusal, got {:?}",
+            unsupported.cause
+        );
+    };
+    assert_eq!(
+        *construct,
+        UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
+    );
+
+    let number = compared_call(&package, &prepared, "makeNumber", &[int(7)]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(number)) = number.outcome else {
+        panic!("the number union member is constructed");
+    };
+    assert!(matches!(
+        compared_call(
+            &package,
+            &prepared,
+            "identity",
+            std::slice::from_ref(&number)
+        )
+        .outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Union(_)))
+    ));
+    assert!(matches!(
+        compared_call(&package, &prepared, "inspect", &[number]).outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(7_i64)
+    ));
+
+    let flag = compared_call(&package, &prepared, "makeFlag", &[Value::Boolean(true)]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(flag)) = flag.outcome else {
+        panic!("the flag union member is constructed");
+    };
+    assert!(matches!(
+        compared_call(&package, &prepared, "inspect", &[flag]).outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(9_i64)
+    ));
+    assert!(matches!(
+        compared_call(&package, &prepared, "add", &[int(2), int(3)]).outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
+            if value == Integer::from(5_i64)
+    ));
+    let sequence = compared_call(&package, &prepared, "sequence", &[]);
+    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(sequence))) =
+        sequence.outcome
+    else {
+        panic!("seq produces a collection");
+    };
+    assert_eq!(sequence.elements(), &[int(1), int(2), int(3)]);
 }
 
 #[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-2")]
