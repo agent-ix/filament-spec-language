@@ -552,6 +552,12 @@ const LARGE_INPUTS: &[LargeInput] = &[
     },
     LargeInput {
         package: "fsl-package-write",
+        filter: "emit::tests::deep_bodies::a_100000_deep_body_formats_for_debug_on_a_small_stack",
+        exact: true,
+        include_ignored: false,
+    },
+    LargeInput {
+        package: "fsl-package-write",
         filter: "emit::tests::deep_bodies::every_nested_form_emits_in_the_stratified_grammar_at_2_and_1000_levels",
         exact: true,
         include_ignored: false,
