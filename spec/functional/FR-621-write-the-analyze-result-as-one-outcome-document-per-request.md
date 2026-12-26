@@ -488,8 +488,10 @@ The closed `scope` object SHALL contain these members.
 
 Each structural node ID SHALL use the existing document-held v2 `node_id`
 representation, with operand positions indexing the exact admitted package's
-`semantic_graph.nodes`. The outer certificate identity uses the same `claim`
-node ID, input `name` as its `model`, and occurrence `ordinal`.
+`semantic_graph.nodes`. The outer certificate identity names the same
+checked claim using its structural `CertificateNodeId` with nested operand
+identities as specified in "Node ids in an item". Its `model` is the input
+`name`, and its `ordinal` is the selected occurrence's ordinal.
 
 On readback the opted-in induction route SHALL select the original item from
 its checked input, compare the scope and reconstruct both expected queries
