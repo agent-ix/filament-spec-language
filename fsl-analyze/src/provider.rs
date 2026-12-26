@@ -591,6 +591,7 @@ impl WorkPackage<'_> {
 pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
     package: PackageBytes<'r>,
+    graph: &'r WireGraph,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
     /// Caller's explicit case ceiling for each value item, by local index.
@@ -3615,6 +3616,7 @@ pub(crate) fn settle_items(
             induction,
             dependencies,
             package: bytes,
+            graph: &graph,
             items: routed,
             targets,
             value_max_cases,

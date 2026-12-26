@@ -21,6 +21,7 @@ pub(super) fn verify_certificate(
     target: &ValueTarget<'_>,
     index: fsl_foundation::RequestIndex,
     certificate: &Value,
+    graph: &fsl_package_base::wire_id::WireGraph,
     owner: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), AnalyzeReadError> {
@@ -71,6 +72,7 @@ pub(super) fn verify_certificate(
                 package,
                 emission,
                 inputs.limits.subject.emit,
+                graph,
                 ctx,
             )
         }
@@ -83,6 +85,7 @@ pub(super) fn verify_certificate(
                 dependencies
                     .iter()
                     .map(|dependency| (dependency.identity.as_str(), dependency.bytes.as_ref())),
+                graph,
                 ctx,
             )
         }

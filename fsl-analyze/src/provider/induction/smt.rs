@@ -16,7 +16,7 @@ use fsl_foundation::{
     setting::Setting,
     stop_record::{StopNeeded, StopUnit},
 };
-use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
+use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
 use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
@@ -257,6 +257,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 .dependencies()
                 .iter()
                 .map(|dep| (dep.identity.as_str(), dep.package.as_slice())),
+            request.graph,
             exec,
         )?;
         let allowance = raw_bytes.checked_mul(2).ok_or(Refusal::Size)?;
@@ -553,6 +554,7 @@ impl AuthoredInductionScope {
         package: &fsl_package::CheckedPackage,
         emission: &fsl_package::Emission,
         emit: fsl_package_base::EmitLimits,
+        graph: &WireGraph,
         exec: &EvalContext<'_>,
     ) -> Result<Self, InductionEvidenceRefusal> {
         let dependencies = crate::analyze::dependency_packages(package, emit)
@@ -564,6 +566,7 @@ impl AuthoredInductionScope {
             dependencies
                 .iter()
                 .map(|dep| (dep.identity.as_str(), dep.package.as_slice())),
+            graph,
             exec,
         )
     }
@@ -572,11 +575,12 @@ impl AuthoredInductionScope {
     ///
     /// # Errors
     /// The original scope must be available and its projections admitted.
-    pub fn new<'p>(
+    fn new<'p>(
         target: &ValueTarget<'_>,
         index: RequestIndex,
         input: PackageBytes<'_>,
         dependencies: impl IntoIterator<Item = (&'p str, &'p [u8])>,
+        graph: &WireGraph,
         exec: &EvalContext<'_>,
     ) -> Result<Self, InductionEvidenceRefusal> {
         Self::from_input(
@@ -585,6 +589,7 @@ impl AuthoredInductionScope {
             input.name(),
             input.bytes(),
             dependencies,
+            graph,
             exec,
         )
     }
@@ -599,17 +604,19 @@ impl AuthoredInductionScope {
         name: &str,
         bytes: &[u8],
         dependencies: impl IntoIterator<Item = (&'p str, &'p [u8])>,
+        graph: &WireGraph,
         exec: &EvalContext<'_>,
     ) -> Result<Self, InductionEvidenceRefusal> {
         use InductionEvidenceRefusal as Refusal;
         let i = target.induction().ok_or(Refusal::Scope)?;
         let key = |key| {
-            try_structural_id_bounded(key, exec.bounds(), exec.builder()).map_err(|error| {
-                match error {
-                    BoundedStructuralIdError::Stopped(stop) => Refusal::Stopped(stop),
-                    BoundedStructuralIdError::Allocation(_) => Refusal::Scope,
-                }
-            })
+            exec.bounds().poll()?;
+            graph
+                .wire_id_bounded(key, exec.builder())
+                .map_err(|error| match error {
+                    BoundedWireGraphError::Stop(stop) => Refusal::Stopped(stop),
+                    BoundedWireGraphError::Graph(_) => Refusal::Scope,
+                })
         };
         let mut dependencies = dependencies
             .into_iter()

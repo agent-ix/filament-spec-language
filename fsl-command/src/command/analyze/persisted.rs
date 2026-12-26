@@ -1002,6 +1002,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 &target,
                 index,
                 certificate,
+                &graph,
                 &mut output,
                 &mut ctx,
             )?;
@@ -1653,6 +1654,7 @@ impl<'a> AnalyzeReadContext<'a> {
                     &target,
                     record.request_index(),
                     certificate,
+                    &graph,
                     &mut induction_output,
                     &mut ctx,
                 )?;
