@@ -3,8 +3,8 @@
 //! QSL-4483 block 6: represented input, conditional mapping, unrepresented
 //! obligation, failed consumer, source-map identity and atomic output failure.
 //!
-//! No generator answers `GenerateTarget::RuntimeMonitor`, so the delivered
-//! outcome is FR-834-AC-6's typed refusal: `unsupported` /
+//! An executor without a generator answers with FR-834-AC-6's typed refusal:
+//! `unsupported` /
 //! `unsupported-requested-capability` naming the kind, the target, the backend
 //! when one was selected, and the claim's checked-node occurrence as the
 //! diagnostic locus; exit 21, no artifact, no write. FSL
@@ -16,9 +16,8 @@
 //! `temporal-satisfaction` backend. [`DriverArm`] reproduces those two
 //! production arms over FSL's real lifecycle, a real compiled checked package
 //! and FSL's real claim resolution, so each case measures what a
-//! `runtime-monitor` request gets today and whether that is FR-834's typed
-//! outcome. The one generator-shaped arm, [`DriverArm::MisownedSourceMap`],
-//! exists only to drive FSL's own source-map ownership guard.
+//! `runtime-monitor` request gets in those cases. The generator-shaped arms
+//! verify publication of a built-in producer and FSL's source-map guard.
 
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -64,7 +63,7 @@ const HYBRID_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n\
     temporal AtMostFour using t over (k: Tank) clock \"model-time\" on origin { always [0, 8] holds(k.level <= 4) }\n";
 
-/// The production executor arms a `runtime-monitor` item can reach.
+/// Executor responses exercised through the FSL lifecycle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DriverArm {
     /// A configured provider advertising the kind is selected, then the
@@ -77,9 +76,13 @@ enum DriverArm {
     RefusedBeforeNegotiation,
     /// A generator whose artifact maps to a node other than the claim's.
     MisownedSourceMap,
+    /// The driver supplies a built-in artifact without a proof registry.
+    BuiltinProducer,
 }
 
 const BACKEND: &str = "monitor-provider";
+const BUILTIN: &str = "runtime-monitor";
+const FIXTURE_RUST: &[u8] = b"pub const CLAUSE: &str = \"Bounded\";\n";
 
 struct Prepared(filament_contract_model::CheckedPackageV2);
 
@@ -165,16 +168,24 @@ impl GenerateExecutor for Driver {
                         backend: BACKEND.to_owned(),
                     }
                 }
+                DriverArm::BuiltinProducer => GenerateSelection::Selected {
+                    backend: BUILTIN.to_owned(),
+                },
             })
             .collect();
-        Ok((
-            Prepared(package.package().clone()),
-            selections,
+        let registry = if self.arm == DriverArm::BuiltinProducer {
+            Vec::new()
+        } else {
             vec![GenerateRegistryEntry {
                 backend: fsl_foundation::BackendId::new(BACKEND),
                 tool: fsl_analyze::analyze::BackendTool::new("monitor-provider", "1")
                     .expect("tool metadata is valid"),
-            }],
+            }]
+        };
+        Ok((
+            Prepared(package.package().clone()),
+            selections,
+            registry,
         ))
     }
 
@@ -189,12 +200,14 @@ impl GenerateExecutor for Driver {
         self.generator_calls += 1;
         let context = FixtureContext::new();
         match self.arm {
-            DriverArm::MisownedSourceMap => {
-                let bytes = b"monitor".to_vec();
+            DriverArm::MisownedSourceMap | DriverArm::BuiltinProducer => {
+                let bytes = FIXTURE_RUST.to_vec();
                 let mut entry = GenerateSourceMapEntry::whole_artifact(
                     claim.occurrence(), bytes.len(), context.bounds(), context.storage(),
                 ).expect("the fixture source map renders");
-                entry.node = format!("{}-other", entry.node);
+                if self.arm == DriverArm::MisownedSourceMap {
+                    entry.node = format!("{}-other", entry.node);
+                }
                 GenerateExecution {
                     settlement: GenerateSettlement::generated(backend),
                     artifacts: vec![GenerateArtifact {
@@ -449,6 +462,36 @@ fn an_ungenerated_required_monitor_is_an_aggregate_gap() {
     );
     assert_eq!(result.exit_code, 21, "{outcome}");
     assert_eq!(optional_result.exit_code, 21, "{optional_outcome}");
+}
+
+#[test]
+#[trace("FSpec-FR-834-AC-28")]
+fn built_in_monitor_artifact_publishes_without_a_proof_registry_entry() {
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let request = package_request(
+        directory.path(),
+        REPRESENTED_UNIT,
+        json!([monitor_item("Bounded")]),
+    );
+    let output = directory.path().join("out");
+    let mut driver = driver(DriverArm::BuiltinProducer);
+    let result = run(&mut driver, &request, Some(&output)).expect("the artifact publishes");
+    let outcome = document(&result);
+    assert_eq!(result.exit_code, 0, "{outcome}");
+    assert_eq!(driver.generator_calls, 1);
+    assert!(result.outcome.registry().is_none_or(|registry| registry.is_empty()));
+    let item = &outcome["items"][0];
+    assert_eq!(item["record"]["backend"], BUILTIN, "{item}");
+    let artifact = &item["artifacts"][0];
+    assert_eq!(artifact["kind"], BUILTIN);
+    assert_eq!(
+        artifact["source_map"][0]["occurrence"],
+        claim_locus(directory.path(), "Bounded")
+    );
+    assert_eq!(
+        std::fs::read(output.join("item-000000/artifact-000000")).unwrap(),
+        FIXTURE_RUST
+    );
 }
 
 /// Case 5, source-map identity. FR-834-AC-1 requires each source-map entry to
