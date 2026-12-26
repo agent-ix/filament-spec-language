@@ -467,7 +467,7 @@ fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
     assert!(report.backends[0].findings.is_empty());
 }
 
-#[trace("FR-560-AC-5")]
+#[trace("FR-560-AC-5", "FR-295-AC-2", "TC-780")]
 #[test]
 fn seq_checks_bounds_at_the_source_child_in_order() {
     let (package, _) = reach_package();
@@ -532,15 +532,29 @@ fn seq_checks_bounds_at_the_source_child_in_order() {
             )
         })
         .expect("the JIT returns the bounded sequence stop");
-        assert!(!matches!(
-            expected.evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Completed(_))
-        ));
+        let (
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: expected_limit,
+                bound: expected_bound,
+                needed: expected_needed,
+            })),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: actual_limit,
+                bound: actual_bound,
+                needed: actual_needed,
+            })),
+        ) = (&expected.evaluation.outcome, &actual.outcome)
+        else {
+            panic!(
+                "both backends return the same deterministic integer-bit limit: interpreter {:?}, JIT {:?}",
+                expected.evaluation.outcome, actual.outcome
+            );
+        };
+        assert_eq!(expected_limit, actual_limit);
+        assert_eq!(expected_bound, actual_bound);
+        assert_eq!(expected_needed, actual_needed);
+        assert_eq!(actual.location, expected.evaluation.location);
         assert_eq!(actual.location.as_ref(), Some(&expected_location));
-        assert!(!matches!(
-            actual.outcome,
-            FamilyOutcome::Evaluated(Outcome::Completed(_))
-        ));
     }
 }
 
