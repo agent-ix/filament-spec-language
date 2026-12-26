@@ -25,6 +25,8 @@ mod progressed;
 mod run;
 mod trace;
 
+pub(crate) use run::{MonitorWindows, WindowBreach, WindowBreachReading};
+
 pub use carried::WindowState;
 pub use cover::{ClockCover, Containment, StampInterval};
 pub use outcome::{

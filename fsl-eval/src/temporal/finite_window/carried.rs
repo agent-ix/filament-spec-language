@@ -70,7 +70,7 @@ pub struct WindowState {
 /// the upper bounds of the operators in that direction, each widened by the
 /// spread `1 + margin` a counter cover lets a candidate straddle its bound
 /// by. Forward, the margin that establishes the deepest window is added.
-fn span(plan: &Plan, margin: i128, future: bool) -> Result<i128, InternalFault> {
+pub(super) fn span(plan: &Plan, margin: i128, future: bool) -> Result<i128, InternalFault> {
     let spread = if margin == 0 {
         0
     } else {

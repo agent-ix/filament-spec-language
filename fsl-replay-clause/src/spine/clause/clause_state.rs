@@ -356,6 +356,7 @@ pub struct ClauseState<'a> {
     /// FR-820: the carried finite-window evaluation of FR-504's open-scope
     /// reading, which `decided` reports.
     open_window: RefCell<fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow>,
+    monitor_window: RefCell<Option<fsl_eval::temporal::WindowMonitor>>,
     /// The snapshot document the latest advance added, which a restore
     /// removes again.
     fresh_snapshot: Option<DocumentRef>,
@@ -412,8 +413,12 @@ pub struct ClauseMark {
     )>,
     window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     open_window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
+    monitor_window: Option<fsl_eval::temporal::WindowMonitor>,
     objects: snapshot::SnapshotRead,
-    snapshot_cache: Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>,
+    snapshot_cache: Option<(
+        u64,
+        Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+    )>,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
     timed: fsl_eval::temporal::TimedCarryMark,
@@ -751,6 +756,7 @@ impl<'a> ClauseState<'a> {
             fresh_snapshot: None,
             window: RefCell::new(CarriedWindow::default()),
             open_window: RefCell::new(CarriedWindow::default()),
+            monitor_window: RefCell::new(None),
             objects: snapshot::SnapshotRead::default(),
             snapshot_cache: RefCell::new(None),
             admission: RefCell::new(CarriedAdmission::default()),
@@ -825,6 +831,7 @@ impl<'a> ClauseState<'a> {
             }),
             window: self.window.borrow().clone(),
             open_window: self.open_window.borrow().clone(),
+            monitor_window: self.monitor_window.borrow().clone(),
             objects: self.objects.clone(),
             snapshot_cache: *self.snapshot_cache.borrow(),
             admission: self.admission.borrow().mark(),
@@ -872,6 +879,7 @@ impl<'a> ClauseState<'a> {
         self.texts = mark.texts;
         self.window.replace(mark.window);
         self.open_window.replace(mark.open_window);
+        self.monitor_window.replace(mark.monitor_window);
         self.objects = mark.objects;
         self.snapshot_cache.replace(mark.snapshot_cache);
         self.admission.get_mut().restore(mark.admission);
@@ -1832,6 +1840,27 @@ impl<'a> ClauseState<'a> {
         run_package_temporal_over(&request, tape, ctx)
     }
 
+    fn run_with_monitor_window(
+        &self,
+        trace: &TraceInput,
+        seen: usize,
+        open: bool,
+        ctx: &mut EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let carry = if open {
+            &self.open_window
+        } else {
+            &self.window
+        };
+        carry
+            .borrow_mut()
+            .replace_monitor(self.monitor_window.replace(None));
+        let report = self.run(trace, seen, open, ctx);
+        self.monitor_window
+            .replace(carry.borrow_mut().replace_monitor(None));
+        report
+    }
+
     /// Read the current prefix without freezing the still-uncovered tail's
     /// canonical order or discarding values a later observation can read.
     #[implements("FR-643-AC-12", "FR-820-AC-3")]
@@ -1855,16 +1884,20 @@ impl<'a> ClauseState<'a> {
                 let ledger = if asserting_progress {
                     None
                 } else {
-                    self.ledger.take().or_else(|| {
-                        sample_prefix.and_then(|_| self.report.ledger.clone())
-                    })
+                    self.ledger
+                        .take()
+                        .or_else(|| sample_prefix.and_then(|_| self.report.ledger.clone()))
                 };
                 let trace = self.trace_of(
                     self.seen.len(),
                     reading.unwrap_or_else(Self::open_assertion),
                     ctx,
                 )?;
-                let mut report = self.run(&trace, self.seen.len(), false, ctx);
+                let mut report = if self.open.kind == ClauseTraceKind::Timestamped {
+                    self.run_with_monitor_window(&trace, self.seen.len(), false, ctx)
+                } else {
+                    self.run(&trace, self.seen.len(), false, ctx)
+                };
                 if sample_prefix.is_some() || (assertion.is_none() && ledger.is_some()) {
                     report.ledger = ledger;
                 }
@@ -1877,14 +1910,18 @@ impl<'a> ClauseState<'a> {
                 return Err(ClauseRefusal::Contradiction(refusal));
             }
             let decided = self.decided(&report, reading, ctx)?;
-            Ok(finish_advance(report, decided))
+            let mut advance = finish_advance(report, decided);
+            self.window_breaches(&mut advance, ctx);
+            Ok(advance)
         })();
+        let monitor_window = self.monitor_window.replace(None);
         self.restore(mark);
         // A temporary canonical ordering can differ even when its last
         // identity is unchanged. Re-list the entire uncommitted tail next time.
         truncate_listing(&mut self.trace, committed);
         truncate_listing(&mut self.open_trace, committed);
         let advance = evaluated?;
+        self.monitor_window.replace(monitor_window);
         self.report = Arc::clone(&advance.report);
         Ok(advance)
     }
@@ -1911,25 +1948,24 @@ impl<'a> ClauseState<'a> {
                 && !self.seen.is_empty()
                 && self.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
             {
-                let Some(mut report) = self.open_scope(assertion, ctx)? else {
-                    return Ok(Advance {
+                let report = self.open_scope(assertion, ctx)?;
+                // The open reading asserts its own completeness: the ledger
+                // stays the one the caller's assertions built.
+                let mut advance = match report {
+                    Some(mut report) => {
+                        report.ledger.clone_from(&self.ledger);
+                        finish_advance(report, Some(ClauseDecision::Current))
+                    }
+                    None => Advance {
                         report: Arc::clone(&self.report),
                         decided: None,
                         breaches: Vec::new(),
                         finished: false,
-                    });
+                    },
                 };
-                // The open reading asserts its own completeness: the ledger
-                // stays the one the caller's assertions built.
-                report.ledger.clone_from(&self.ledger);
-                let report = Arc::new(report);
-                self.report = Arc::clone(&report);
-                return Ok(Advance {
-                    decided: Some(Arc::clone(&report)),
-                    report,
-                    breaches: Vec::new(),
-                    finished: false,
-                });
+                self.window_breaches(&mut advance, ctx);
+                self.report = Arc::clone(&advance.report);
+                return Ok(advance);
             }
             return Ok(Advance {
                 report: Arc::clone(&self.report),
@@ -1949,7 +1985,13 @@ impl<'a> ClauseState<'a> {
             Reading::Observed | Reading::Streamed | Reading::Values | Reading::Snapshot => {
                 let trace =
                     self.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), ctx)?;
-                self.run(&trace, seen, false, ctx)
+                if self.open.kind == ClauseTraceKind::Timestamped
+                    || assertion.is_some_and(|progress| progress.scope == ProgressClosure::Closed)
+                {
+                    self.run_with_monitor_window(&trace, seen, false, ctx)
+                } else {
+                    self.run(&trace, seen, false, ctx)
+                }
             }
         };
         let report = construction_result(report)?;
@@ -1991,6 +2033,7 @@ impl<'a> ClauseState<'a> {
                     .push(Arc::new(self.undefined_breach(undefined, ctx)));
             }
         }
+        self.window_breaches(&mut advance, ctx);
         for (index, entry) in cache {
             if matches!(entry, TapeEntry::Read(_)) {
                 self.texts.remove(&u64::try_from(index).unwrap_or(u64::MAX));
@@ -2075,6 +2118,28 @@ impl<'a> ClauseState<'a> {
             .collect();
     }
 
+    fn window_breaches(&self, advance: &mut Advance, ctx: &EvalContext<'_>) {
+        use fsl_eval::temporal::ObservedWindowBreach;
+        let mut carry = self.monitor_window.borrow_mut();
+        let Some(monitor) = carry.as_mut() else {
+            return;
+        };
+        advance.finished = monitor.finished();
+        let found = monitor.take_breaches();
+        advance.breaches.extend(found.into_iter().map(|breach| {
+            Arc::new(match breach {
+                ObservedWindowBreach::Violated(at) => self.breach_report(at, &advance.report),
+                ObservedWindowBreach::Undefined(undefined) => self.undefined_breach(undefined, ctx),
+            })
+        }));
+        if advance.decided.is_none() {
+            if let Some(first) = advance.breaches.first() {
+                advance.report = Arc::clone(first);
+                advance.decided = Some(Arc::clone(first));
+            }
+        }
+    }
+
     fn undefined_breach(
         &self,
         undefined: fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined,
@@ -2145,6 +2210,10 @@ impl<'a> ClauseState<'a> {
                 stream.track_breaches();
             }
         }
+        if self.open.kind.carries_progress() {
+            self.monitor_window
+                .replace(Some(fsl_eval::temporal::WindowMonitor::default()));
+        }
     }
 
     /// FR-643 "Later breaches": read on for every breach of a violated
@@ -2182,11 +2251,12 @@ impl<'a> ClauseState<'a> {
             decided.disposition,
             ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
         );
-        if self.open.kind == ClauseTraceKind::Finite
-            && self
-                .stream
-                .as_ref()
-                .is_some_and(ClauseStream::tracks_breaches)
+        if self.monitor_window.borrow().is_some()
+            || self.open.kind == ClauseTraceKind::Finite
+                && self
+                    .stream
+                    .as_ref()
+                    .is_some_and(ClauseStream::tracks_breaches)
         {
             let mut reports = advance.breaches.clone();
             let first = reports.iter().position(|report| {
@@ -2254,6 +2324,7 @@ impl<'a> ClauseState<'a> {
     /// Whether the state is read for later breaches.
     pub fn follows_breaches(&self) -> bool {
         self.timed.borrow().reads_breaches()
+            || self.monitor_window.borrow().is_some()
             || self
                 .stream
                 .as_ref()
@@ -2713,7 +2784,11 @@ impl<'a> ClauseState<'a> {
             },
             ctx,
         )?;
-        let report = self.run(&trace, self.seen.len(), true, ctx);
+        let report = if assertion.is_none_or(|progress| progress.scope == ProgressClosure::Open) {
+            self.run_with_monitor_window(&trace, self.seen.len(), true, ctx)
+        } else {
+            self.run(&trace, self.seen.len(), true, ctx)
+        };
         // A stopped open-scope reading is the call's refusal, and so is one
         // that faulted: it is not an undecided clause.
         let report = construction_result(report)?;
@@ -2872,6 +2947,11 @@ impl<'a> ClauseState<'a> {
                 "progress": assertion.map(assertion_json),
             })),
         });
+        if let Some(monitor) = self.monitor_window.borrow().as_ref() {
+            document["monitor_window"] = monitor
+                .state()
+                .map_err(|_| refusal::fault("monitor-window-has-a-state-form"))?;
+        }
         if self.open.kind == ClauseTraceKind::Timed {
             document["timed"] = serde_json::to_value(TimedCheckpoint {
                 stamps: self.timed_stamps.as_slice(),
@@ -2924,12 +3004,15 @@ impl<'a> ClauseState<'a> {
             "evaluated",
         ];
         let timed = request.kind == ClauseTraceKind::Timed;
-        if object.len() != MEMBERS.len() + usize::from(timed)
+        let monitor_window = object.get("monitor_window");
+        if object.len()
+            != MEMBERS.len() + usize::from(timed) + usize::from(monitor_window.is_some())
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || object["format"] != CLAUSE_STATE_FORMAT
             || object["clause"] != clause.clause().name()
             || object["reading"] != state.reading.name()
+            || (monitor_window.is_some() && !request.kind.carries_progress())
         {
             return Err(mismatch());
         }
@@ -3240,6 +3323,19 @@ impl<'a> ClauseState<'a> {
             || state.live_sample_prefix(state.progress).is_some()
         {
             state.provisional_advance(state.progress, false, ctx)?;
+        } else if state.open.kind == ClauseTraceKind::Progressed
+            && state.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+            && !state.evaluable(state.progress)
+        {
+            // A deciding event-position observation does not need a progress
+            // assertion. Recover the same open reading used for publication.
+            state.evaluate(state.progress, false, ctx)?;
+        }
+        if let Some(monitor) = monitor_window {
+            *state.monitor_window.get_mut() = Some(
+                fsl_eval::temporal::WindowMonitor::from_state(monitor.clone(), state.seen.len())
+                    .ok_or_else(mismatch)?,
+            );
         }
         Ok(state)
     }

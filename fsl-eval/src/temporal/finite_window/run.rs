@@ -25,7 +25,7 @@ use crate::temporal::letters::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause,
 };
 use crate::temporal::outcome::{TemporalRefusal, UndefinedEvaluation};
-use crate::temporal::plan::{fault, slot, Direction, Node, Plan, Window};
+use crate::temporal::plan::{fault, slot, Base, Direction, Node, Plan, Window};
 use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::WindowLimitReached;
 
@@ -248,6 +248,8 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     base: usize,
     /// The activation anchors the run evaluates.
     anchors: Anchors,
+    /// An origin `always` reads its original captures at each operand.
+    monitor_origin: bool,
     /// Every change to `cells` and `undefined`, in order.
     pub(super) journal: Vec<Entry>,
     /// The anchor of the activation being evaluated.
@@ -395,6 +397,181 @@ pub(super) struct Seed {
     pub(super) undefined: BTreeMap<CellKey, UndefinedCause>,
 }
 
+/// Independent breach readings of activations that can still reach a result.
+/// The primary window evaluation retains its own verdict and decision support.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MonitorWindows {
+    next: usize,
+    open: Vec<usize>,
+    undefined_positions: std::collections::BTreeSet<u64>,
+    finished: bool,
+}
+
+pub(crate) enum WindowBreach {
+    False(u64),
+    Undefined(UndefinedEvaluation, Option<FormulaNodeId>, bool),
+}
+
+pub(crate) enum WindowBreachReading {
+    Found(Vec<WindowBreach>),
+    Stopped(Box<WindowEvaluation>),
+}
+
+impl MonitorWindows {
+    pub(crate) fn finished(&self) -> bool {
+        self.finished
+    }
+
+    pub(crate) fn fits(&self, positions: usize) -> bool {
+        self.next <= positions
+            && self.open.windows(2).all(|pair| pair[0] < pair[1])
+            && self.open.last().is_none_or(|last| *last < self.next)
+            && self
+                .undefined_positions
+                .last()
+                .is_none_or(|last| usize::try_from(*last).is_ok_and(|at| at < positions))
+    }
+
+    #[implements("FR-643-AC-21", "FSpec-FR-114-AC-6", "FSpec-FR-114-AC-7")]
+    pub(crate) fn check<L: TemporalLetters>(
+        &mut self,
+        clause: &ClauseFacts,
+        trace: &TimestampedTrace,
+        letters: &mut L,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<WindowBreachReading, TemporalRefusal> {
+        let whole = anchors(clause, trace, None);
+        let plan = clause.formula().plan().map_err(TemporalRefusal::Fault)?;
+        let scan = match slot(&plan.nodes, plan.root).map_err(TemporalRefusal::Fault)? {
+            Node::Scan(scan) if !whole.every && scan.base == Base::Eventually && scan.dual => {
+                Some(scan)
+            }
+            _ if whole.every => None,
+            _ => return Ok(WindowBreachReading::Found(Vec::new())),
+        };
+        let closed = trace.asserted.scope == fsl_foundation::progress::ProgressClosure::Closed;
+        let origin_complete = scan.is_some_and(|scan| {
+            matches!(scan.window,
+            Window::Closed { upper, .. } if trace.asserted.watermark.inclusive()
+                >= i128::from(trace.first) + i128::from(upper) + trace.margin())
+        });
+        let needed = self.open.first().copied().unwrap_or(self.next);
+        if needed >= trace.observed {
+            self.finished = closed || origin_complete;
+            return Ok(WindowBreachReading::Found(Vec::new()));
+        }
+        let prior = trace
+            .positions
+            .get(needed.saturating_sub(trace.base))
+            .ok_or_else(|| TemporalRefusal::Fault(fault("monitor-activation-is-retained")))?;
+        let back =
+            super::carried::span(plan, trace.margin(), false).map_err(TemporalRefusal::Fault)?;
+        let low = i128::from(prior.stamp).saturating_sub(back);
+        let drop = trace
+            .positions
+            .partition_point(|position| i128::from(position.stamp) < low);
+        let trace = TimestampedTrace {
+            positions: trace.positions[drop..].to_vec(),
+            origin: Vec::new(),
+            progress: trace.progress,
+            asserted: trace.asserted,
+            observed: trace.observed,
+            clock: trace.clock.clone(),
+            clause_identity: trace.clause_identity.clone(),
+            base: trace.base.saturating_add(drop),
+            first: trace.first,
+            last_observed: trace.last_observed,
+            intervals: Vec::new(),
+            lateness: super::trace::Lateness::default(),
+        };
+        let mut run = Run::new(clause, &trace, letters, ctx, None, whole, Seed::default())?;
+        if let Some(scan) = scan {
+            run.plan.root = scan.witness;
+            run.monitor_origin = true;
+        }
+        let mut found = Vec::new();
+        let mut open = Vec::new();
+        for anchor in self.open.iter().copied().chain(self.next..trace.observed) {
+            if let Some(scan) = scan {
+                let Window::Closed { lower, upper } = scan.window else {
+                    return Err(TemporalRefusal::Fault(fault(
+                        "finite-window-interval-is-bounded",
+                    )));
+                };
+                let origin = trace.clock.cover.extent(trace.first);
+                let member = run.extent(anchor).map_err(TemporalRefusal::Fault)?;
+                match super::cover::Extent::eligible(
+                    origin,
+                    member,
+                    anchor == 0,
+                    true,
+                    lower,
+                    upper,
+                ) {
+                    super::cover::Containment::True => {}
+                    _ => continue,
+                }
+            }
+            run.anchors.range = anchor..anchor.saturating_add(1);
+            let (done, tail) = run.drive(&Prior::default())?;
+            match tail {
+                Tail::Done => {
+                    for activation in done {
+                        match activation.result {
+                            Ending::False => found.push(WindowBreach::False(
+                                u64::try_from(anchor).unwrap_or(u64::MAX),
+                            )),
+                            Ending::Pending { .. } | Ending::Indeterminate(_)
+                                if !activation.established =>
+                            {
+                                open.push(anchor)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Tail::GuardUndefined(value) => {
+                    if self.undefined_positions.insert(value.at.index()) {
+                        found.push(WindowBreach::Undefined(value, None, true));
+                    }
+                }
+                Tail::Undefined(value, atom) => {
+                    if self.undefined_positions.insert(value.at.index()) {
+                        found.push(WindowBreach::Undefined(value, atom, false));
+                    }
+                }
+                tail @ (Tail::Incomplete(_) | Tail::FamilyIncomplete(_) | Tail::WindowLimit(_)) => {
+                    let stopped = run
+                        .settle(&Prior::default(), &[], tail, &IdentityStream::default())
+                        .map_err(TemporalRefusal::Fault)?;
+                    return Ok(WindowBreachReading::Stopped(Box::new(stopped)));
+                }
+            }
+        }
+        self.open = open;
+        self.next = trace.observed;
+        self.finished = closed || (origin_complete && self.open.is_empty());
+        let oldest = self
+            .open
+            .first()
+            .copied()
+            .unwrap_or(self.next.saturating_sub(1));
+        let lower = run
+            .stamp(oldest)
+            .map_err(TemporalRefusal::Fault)?
+            .saturating_sub(back);
+        let floor = trace.base.saturating_add(
+            trace
+                .positions
+                .partition_point(|p| i128::from(p.stamp) < lower),
+        );
+        self.undefined_positions
+            .retain(|at| usize::try_from(*at).is_ok_and(|position| position >= floor));
+        Ok(WindowBreachReading::Found(found))
+    }
+}
+
 impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
     /// A run of `clause` over `trace` evaluating the activations at
     /// `anchors`, from the readings `seed`.
@@ -460,6 +637,7 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
             base: trace.base,
             current: anchors.range.start,
             anchors,
+            monitor_origin: false,
             journal: Vec::new(),
             plan,
             reach,
@@ -766,12 +944,15 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                     }
                 }
             }
-            let captured = match self.clause.capture_site() {
-                CaptureSite::Never => false,
-                CaptureSite::Origin => anchor == 0,
-                CaptureSite::Activations => true,
+            let capture_at = match self.clause.capture_site() {
+                CaptureSite::Never => None,
+                CaptureSite::Origin if anchor == 0 || self.monitor_origin => {
+                    Some(TemporalPosition::new(0))
+                }
+                CaptureSite::Origin => None,
+                CaptureSite::Activations => Some(at),
             };
-            if captured {
+            if let Some(at) = capture_at {
                 if let CaptureReading::Undefined { cause, .. } = self
                     .letters
                     .captures(at, &mut *self.ctx)

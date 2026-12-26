@@ -180,11 +180,124 @@ impl<'a> MonitorSession<'a> {
 }
 
 use crate::run_package_temporal;
-use filament_semantic_value::checking::CheckMode;
 use crate::run_package_temporal_with_cancel;
+use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
 mod timed;
+
+#[test]
+#[trace("FR-643-AC-21", "FSpec-FR-114-AC-6", "FSpec-FR-114-AC-9")]
+fn window_monitor_breaches_are_reported_once_across_progress_and_resume() {
+    let source = format!(
+        "{UNIT}\n\
+         temporal EventBreach using e over (r: Reading) clock \"events\" on origin {{ always[0,9] holds(r.level < 2) }}\n\
+         temporal SampleBreach using f over (r: Reading) clock \"samples\" on origin {{ always[0,9] holds(r.level < 2) }}\n\
+         temporal TimedBreach using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"
+    );
+    let world = world_source(&source);
+    for (name, kind, binding) in [
+        (
+            "EventBreach",
+            MonitorTraceKind::Progressed,
+            events_binding(),
+        ),
+        (
+            "SampleBreach",
+            MonitorTraceKind::Progressed,
+            samples_binding(),
+        ),
+        (
+            "TimedBreach",
+            MonitorTraceKind::Timestamped,
+            stamped_binding(),
+        ),
+    ] {
+        let cancel = Cancel::new();
+        let mut session = world
+            .open(
+                &[name],
+                kind,
+                Some(binding.clone()),
+                DEFAULT_RETAINED_POSITIONS,
+            )
+            .unwrap();
+        let mut breaches = Vec::new();
+        let mut collect = |step: fsl_analyze::monitor_session::MonitorStep| {
+            for (clause, status) in step.statuses {
+                if step.changed.contains(&clause) && status.record().category.exit_code() == 10 {
+                    if let Some(settlement) = status.settlement() {
+                        breaches.push(settlement.reading.as_ref().unwrap().position.unwrap());
+                    }
+                }
+            }
+        };
+        for position in 0..7 {
+            let level = if [2, 5, 6].contains(&position) { 2 } else { 0 };
+            let text = text(level);
+            let observation = if kind == MonitorTraceKind::Timestamped {
+                stamped(&text, position)
+            } else {
+                sample(&text)
+            };
+            collect(session.step(observation, &cancel).unwrap());
+            collect(
+                session
+                    .assert_progress(progress(position), &cancel)
+                    .unwrap(),
+            );
+            if position == 3 {
+                let checkpoint = session.checkpoint().unwrap();
+                assert!(session.assert_progress(progress(2), &cancel).is_err());
+                let interrupted = Cancel::new();
+                let refused =
+                    session.assert_progress_with_checkpoint(progress(4), &interrupted, &|| {
+                        interrupted.cancel(filament_exact::CancelCause::Deadline);
+                    });
+                assert!(matches!(
+                    refused,
+                    Err(StageFailure::Cancelled(
+                        filament_exact::CancelCause::Deadline
+                    ))
+                ));
+                assert_eq!(
+                    session.checkpoint().unwrap().as_bytes(),
+                    checkpoint.as_bytes()
+                );
+                session = MonitorSession::resume(
+                    world.unit.package(),
+                    &checkpoint,
+                    MonitorOpen {
+                        clauses: clauses(&[name]),
+                        kind,
+                        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+                        binding: Some(binding.clone()),
+                        cover: None,
+                        ledger: None,
+                        packages: &world.packages,
+                        sources: &world.sources,
+                        temporal_selections: &world.selections,
+                    },
+                    &limits(DEFAULT_RETAINED_POSITIONS),
+                    &cancel,
+                )
+                .unwrap_or_else(|failure| panic!("{name} resume: {failure:?}"));
+                assert_eq!(
+                    session.checkpoint().unwrap().as_bytes(),
+                    checkpoint.as_bytes()
+                );
+            }
+        }
+        assert_eq!(breaches, [2, 5, 6], "{name}");
+        assert_eq!(
+            session.finish(&cancel).unwrap().records[0]
+                .category
+                .exit_code(),
+            10,
+            "{name}"
+        );
+    }
+}
 
 #[test]
 #[trace("FR-643-AC-21", "FSpec-FR-114-AC-7")]
@@ -2296,9 +2409,9 @@ fn settled_before_end(outcome: &fsl_analyze::monitor::MonitorOutcome) -> Vec<boo
 /// and `always holds(c.value <= 1)` fed `c.value` 0, 1, 2, 1, 0 one at a time
 /// in a `Finite` session report `B(k)` while pending and `B(s)` once settled
 /// (`Bounded` at step 2, the `always` clause at step 3, and `Reaches` at step 3,
-/// its good prefix).
+/// its good prefix). Later violating snapshots emit their own positions.
 #[test]
-#[trace("TC-1666", "FR-643-AC-1")]
+#[trace("TC-1666", "FR-643-AC-1", "FR-643-AC-21", "FSpec-FR-114-AC-6")]
 fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
     use crate::counter::{document, mixed_package_with_clauses};
     use fsl_replay::spine::OverObject;
@@ -2312,7 +2425,7 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
         ],
     );
     let mut documents = ModelDocuments::new(document);
-    let values = [0, 1, 2, 1, 0];
+    let values = [0, 1, 2, 1, 0, 3, 2];
     let refs: Vec<_> = values
         .iter()
         .enumerate()
@@ -2382,6 +2495,7 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
         })
     };
     let settles = [Some(2), Some(3), Some(3)];
+    let mut breached = Vec::new();
     for (index, snapshot) in bytes.iter().enumerate() {
         let step = session
             .step(
@@ -2394,6 +2508,16 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
                 &cancel,
             )
             .expect("steps");
+        for (name, status) in &step.statuses {
+            if name == "Small" && step.changed.contains(name) {
+                if let Some(settlement) = status.settlement() {
+                    breached.push(settlement.reading.as_ref().unwrap().position.unwrap());
+                }
+            }
+        }
+        if index >= 5 {
+            continue;
+        }
         for (clause, name) in names.iter().enumerate() {
             let at = match settles[clause] {
                 Some(settled) if settled <= index + 1 => settled,
@@ -2416,6 +2540,11 @@ fn snapshots_fed_one_at_a_time_equal_the_batch_with_settled_clauses_frozen() {
     }
     let outcome = session.finish(&cancel).expect("ends");
     assert_eq!(settled_before_end(&outcome), vec![true, true, true]);
+    assert_eq!(breached, [2, 5, 6]);
+    assert_eq!(
+        members(outcome.records[2].report()),
+        members(&batch("Small", 3))
+    );
 }
 
 /// FR-283-AC-17 (TC-2323): a `Finite` session ignores the selection list

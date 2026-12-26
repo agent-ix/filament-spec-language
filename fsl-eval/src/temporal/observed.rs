@@ -1025,9 +1025,56 @@ pub struct CarriedWindow {
     /// activation is not read again, so the reading an `Undefined` verdict
     /// names may come from an earlier step.
     undefined: Option<FirstUndefined>,
+    monitor: Option<WindowMonitor>,
+}
+
+/// Monitor-only progress of independent activations in a finite-window trace.
+#[derive(Clone, Debug, Default)]
+pub struct WindowMonitor {
+    scan: super::finite_window::MonitorWindows,
+    found: Vec<ObservedWindowBreach>,
+}
+
+/// A definite breach newly found by a finite-window monitor evaluation.
+#[derive(Clone, Debug)]
+pub enum ObservedWindowBreach {
+    /// A false activation at its absolute observation position.
+    Violated(u64),
+    /// An undefined reading at its absolute observation position.
+    Undefined(FirstUndefined),
+}
+
+impl WindowMonitor {
+    /// Whether the current reading can admit no further breach.
+    pub fn finished(&self) -> bool {
+        self.scan.finished()
+    }
+
+    /// Return the breaches the last reading found.
+    pub fn take_breaches(&mut self) -> Vec<ObservedWindowBreach> {
+        std::mem::take(&mut self.found)
+    }
+
+    /// The carried scan without its transient publication queue.
+    pub fn state(&self) -> Result<serde_json::Value, serde_json::Error> {
+        serde_json::to_value(&self.scan)
+    }
+
+    /// Decode the carried scan. The caller validates it against the positions.
+    pub fn from_state(value: serde_json::Value, positions: usize) -> Option<Self> {
+        let scan: super::finite_window::MonitorWindows = serde_json::from_value(value).ok()?;
+        scan.fits(positions).then_some(Self {
+            scan,
+            found: Vec::new(),
+        })
+    }
 }
 
 impl CarriedWindow {
+    /// Attach or recover the monitor scan for this reading only.
+    pub fn replace_monitor(&mut self, monitor: Option<WindowMonitor>) -> Option<WindowMonitor> {
+        std::mem::replace(&mut self.monitor, monitor)
+    }
     /// The number of positions the carried evaluation holds (identities and
     /// stamps, no value).
     pub fn held(&self) -> usize {
@@ -1136,7 +1183,7 @@ impl CarriedWindow {
                 }
             }
         }
-        let result = state.evaluate(
+        let mut result = state.evaluate(
             &facts,
             silent,
             *trace.progress(),
@@ -1144,6 +1191,49 @@ impl CarriedWindow {
             &mut letters,
             ctx,
         );
+        if result.is_ok() && letters.stopped.is_none() {
+            if let Some(monitor) = &mut self.monitor {
+                use super::finite_window::{WindowBreach, WindowBreachReading};
+                let primary_undefined = letters.undefined.take();
+                match monitor.scan.check(&facts, trace, &mut letters, ctx) {
+                    Ok(WindowBreachReading::Found(found)) => {
+                        for breach in found {
+                            match breach {
+                                WindowBreach::False(at) => {
+                                    monitor.found.push(ObservedWindowBreach::Violated(at));
+                                }
+                                WindowBreach::Undefined(undefined, atom, guard) => {
+                                    let locus = atom
+                                        .map(ObservedLocus::Atom)
+                                        .or_else(|| guard.then_some(ObservedLocus::Activation))
+                                        .or_else(|| {
+                                            letters
+                                                .undefined
+                                                .as_ref()
+                                                .filter(|reading| reading.position == undefined.at)
+                                                .map(|reading| reading.locus.clone())
+                                        });
+                                    if let Some(locus) = locus {
+                                        monitor.found.push(ObservedWindowBreach::Undefined(
+                                            FirstUndefined {
+                                                locus,
+                                                position: undefined.at,
+                                                cause: undefined.cause,
+                                            },
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Ok(WindowBreachReading::Stopped(stopped)) => {
+                        result = Ok(super::finite_window::WindowEvaluationView::Owned(stopped));
+                    }
+                    Err(refusal) => result = Err(refusal),
+                }
+                letters.undefined = primary_undefined;
+            }
+        }
         let stopped = match (letters.stopped, &result) {
             (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
             (stopped, _) => stopped,

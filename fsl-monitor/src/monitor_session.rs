@@ -1430,73 +1430,74 @@ impl<'a> MonitorSession<'a> {
                 dropped: None,
                 progress: slot.progress.clone(),
             });
+            let reading_ledger = ledger.clone();
+            if let Some(progress) = slot.progress.as_mut() {
+                if let Some(position) = position {
+                    let capacity = self.limits.clause.covered_positions;
+                    if progress.retained() >= capacity {
+                        return Err(StageFailure::Limit(LimitExceeded::new(
+                            Setting::ProgressCoveredPositions,
+                            capacity,
+                            u128::from(progress.retained()) + 1,
+                        )));
+                    }
+                    progress.observe(position);
+                }
+                if let Some(assertion) = assertion.filter(|_| retain_ledger) {
+                    let source = self
+                        .request
+                        .sources
+                        .first()
+                        .ok_or_else(|| state_fault("progress-has-package-source"))?;
+                    let node = Self::node_in(self.package, name)
+                        .ok_or_else(|| state_fault("progress-has-clause"))?;
+                    let binding = LedgerBinding {
+                        package: source.identity().identity.clone(),
+                        clause: node.identity().clone(),
+                        occurrence: node.claim().ordinal(),
+                        clock: node.clause().clock().to_owned(),
+                        profile: node.clause().profile().identity().to_owned(),
+                    };
+                    let fresh = ProgressLedger::new();
+                    let updated = progress
+                        .admit(
+                            ledger.as_ref().unwrap_or(&fresh),
+                            &binding,
+                            assertion,
+                            self.limits.clause.covered_positions,
+                        )
+                        .map_err(|disposition| match &*disposition {
+                            ClauseDisposition::ProgressContradiction(_) => {
+                                StageFailure::Refused(MonitorRefusal::Contradiction(
+                                    (*disposition)
+                                        .into_progress_refusal()
+                                        .expect("matched progress refusal disposition"),
+                                ))
+                            }
+                            ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(
+                                limit,
+                            )) => StageFailure::Limit(LimitExceeded::new(
+                                Setting::ProgressCoveredPositions,
+                                limit.value,
+                                u128::from(limit.value) + 1,
+                            )),
+                            ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
+                                (*disposition)
+                                    .into_evaluation_fault()
+                                    .expect("matched evaluation fault disposition"),
+                            ),
+                            _ => state_fault("progress-admission-has-typed-result"),
+                        })?;
+                    cancelled(cancel)?;
+                    *ledger = Some(updated);
+                }
+            }
             let Some(state) = slot.state.as_mut() else {
                 // FR-643 "Usage": a settled clause charges nothing more.
                 slot.usage = slot.usage.idle();
-                if let Some(progress) = slot.progress.as_mut() {
-                    if let Some(position) = position {
-                        let capacity = self.limits.clause.covered_positions;
-                        if progress.retained() >= capacity {
-                            return Err(StageFailure::Limit(LimitExceeded::new(
-                                Setting::ProgressCoveredPositions,
-                                capacity,
-                                u128::from(progress.retained()) + 1,
-                            )));
-                        }
-                        progress.observe(position);
-                    }
-                    if let Some(assertion) = assertion.filter(|_| retain_ledger) {
-                        let source = self
-                            .request
-                            .sources
-                            .first()
-                            .ok_or_else(|| state_fault("progress-has-package-source"))?;
-                        let node = Self::node_in(self.package, name)
-                            .ok_or_else(|| state_fault("progress-has-clause"))?;
-                        let binding = LedgerBinding {
-                            package: source.identity().identity.clone(),
-                            clause: node.identity().clone(),
-                            occurrence: node.claim().ordinal(),
-                            clock: node.clause().clock().to_owned(),
-                            profile: node.clause().profile().identity().to_owned(),
-                        };
-                        let fresh = ProgressLedger::new();
-                        let updated = progress
-                            .admit(
-                                ledger.as_ref().unwrap_or(&fresh),
-                                &binding,
-                                assertion,
-                                self.limits.clause.covered_positions,
-                            )
-                            .map_err(|disposition| match &*disposition {
-                                ClauseDisposition::ProgressContradiction(_) => {
-                                    StageFailure::Refused(MonitorRefusal::Contradiction(
-                                        (*disposition)
-                                            .into_progress_refusal()
-                                            .expect("matched progress refusal disposition"),
-                                    ))
-                                }
-                                ClauseDisposition::Temporal(
-                                    TemporalVerdict::ProgressLimitReached(limit),
-                                ) => StageFailure::Limit(LimitExceeded::new(
-                                    Setting::ProgressCoveredPositions,
-                                    limit.value,
-                                    u128::from(limit.value) + 1,
-                                )),
-                                ClauseDisposition::EvaluateFault(_) => StageFailure::Fault(
-                                    (*disposition)
-                                        .into_evaluation_fault()
-                                        .expect("matched evaluation fault disposition"),
-                                ),
-                                _ => state_fault("progress-admission-has-typed-result"),
-                            })?;
-                        cancelled(cancel)?;
-                        *ledger = Some(updated);
-                    }
-                }
                 continue;
             };
-            state.carry_ledger(ledger.clone());
+            state.carry_ledger(reading_ledger);
             let advanced = call(index, state, cancel, context)
                 .map_err(|refusal| clause_failure(refusal, context))?;
             let snapshot_failed = position.is_some()
@@ -1508,7 +1509,7 @@ impl<'a> MonitorSession<'a> {
             }
             // An observation reports the current prefix but asserts no new
             // watermark. Only the caller's progress assertion is retained.
-            if retain_ledger {
+            if retain_ledger && slot.progress.is_none() {
                 if let Some(updated) = &advanced.report.ledger {
                     *ledger = Some(updated.clone());
                 }
@@ -1528,11 +1529,24 @@ impl<'a> MonitorSession<'a> {
                     }));
                 }
             }
-            // The reading of a timed call that found a breach.
+            let horizon = match (profile, self.request.kind, assertion) {
+                (TemporalProfile::TimestampedEventFiniteWindow, _, Some(a)) => a.watermark,
+                (
+                    TemporalProfile::FixedSampleFalseExtension,
+                    MonitorTraceKind::Progressed,
+                    Some(a),
+                ) => match a.completeness {
+                    ProgressCompleteness::Complete { through } => {
+                        a.watermark.min(through).max(last)
+                    }
+                    ProgressCompleteness::Incomplete => last,
+                },
+                _ => last,
+            };
             let through = self.through.filter(|_| position.is_none());
             let timed_horizon = through.or(self.timed_newest);
-            let timed_reading = |report: &ClauseRunReport| {
-                let mut reading = reading_of(report, last);
+            let breach_reading = |report: &ClauseRunReport| {
+                let mut reading = reading_of(report, horizon);
                 if let Some(horizon) = timed_horizon {
                     reading.horizon = MonitorStamp::Exact(horizon);
                     reading.through = through;
@@ -1545,7 +1559,7 @@ impl<'a> MonitorSession<'a> {
                 let settlement = MonitorSettlement {
                     step,
                     trigger: SettleTrigger::Decided,
-                    reading: Some(timed_reading(report)),
+                    reading: Some(breach_reading(report)),
                 };
                 Ok::<_, Failure>((record, settlement))
             };
@@ -1589,31 +1603,13 @@ impl<'a> MonitorSession<'a> {
             )?;
             // Whether the settled clause is read on for its later breaches.
             let mut follows = false;
-            let horizon = match (profile, self.request.kind, assertion) {
-                (TemporalProfile::TimestampedEventFiniteWindow, _, Some(a)) => a.watermark,
-                (
-                    TemporalProfile::FixedSampleFalseExtension,
-                    MonitorTraceKind::Progressed,
-                    Some(a),
-                ) => match a.completeness {
-                    ProgressCompleteness::Complete { through } => {
-                        a.watermark.min(through).max(last)
-                    }
-                    ProgressCompleteness::Incomplete => last,
-                },
-                _ => last,
-            };
             let settled = if let Some(decided) = &advanced.decided {
                 slot.decided_state = Some(
                     state
                         .to_bytes(context)
                         .map_err(|refusal| clause_failure(refusal, context))?,
                 );
-                let mut reading = if self.request.kind == MonitorTraceKind::Timed {
-                    timed_reading(decided)
-                } else {
-                    reading_of(decided, horizon)
-                };
+                let mut reading = breach_reading(decided);
                 let following = state
                     .follow_breaches(&advanced, context)
                     .map_err(|refusal| clause_failure(refusal, context))?;

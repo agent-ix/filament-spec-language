@@ -96,9 +96,10 @@ pub use observed::{
     evaluate_sampled, evaluate_sampled_finite_window, letters_valuation, observed_valuation,
     package_observed_valuation, push_object, push_sample, read_anchor_letter, read_object_stop,
     read_sample_stop, CarriedWindow, DescentSlice, FirstUndefined, HoldsStop, ObservedLocus,
-    ObservedPositions, ObservedRun, ObservedValuation, ObservedWindowRun, PackageAggregateFacts,
-    PackageFiniteWindowInput, PackagePositionAggregates, PackagePositions, PackagePositionsInput,
-    PackageUseContext, SampleStop, ValuationStop, WindowValuations,
+    ObservedPositions, ObservedRun, ObservedValuation, ObservedWindowBreach, ObservedWindowRun,
+    PackageAggregateFacts, PackageFiniteWindowInput, PackagePositionAggregates, PackagePositions,
+    PackagePositionsInput, PackageUseContext, SampleStop, ValuationStop, WindowMonitor,
+    WindowValuations,
 };
 pub use observed::{
     evaluate_package_finite_window_for_use, evaluate_package_positions_decisive_for_use,
