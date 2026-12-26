@@ -404,6 +404,9 @@ impl<'g> Lower<'g, '_, '_> {
                 join,
             } => {
                 let value = self.pop()?;
+                let result =
+                    Rep::for_type(owner.value_type()).ok_or_else(|| outside(owner, "case"))?;
+                let value = self.convert(owner, value, result)?;
                 self.jump(join, vec![value])?;
                 if let Some(next) = next {
                     self.builder.switch(next);
