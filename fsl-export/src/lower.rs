@@ -20,7 +20,8 @@ use self::tree::{ExprId, Exprs, E};
 use super::map::{Graph, PopulationBound};
 use crate::{mangle, Target};
 use filament_contract_model::{
-    CheckedLiteralValue, CheckedNodeKind, CheckedNodeOwner, LiteralKind, ModelForm, ValueForm,
+    CheckedLiteralValue, CheckedNodeKind, CheckedNodeOwner, LiteralKind, ModelForm, ScalarTypeForm,
+    ValueForm,
 };
 use filament_walk::{walk, Children, Walk};
 use fsl_replay::shared_wire::node_id_text::node_text;
@@ -372,7 +373,7 @@ fn kind_of(type_ref: &str, values: &BTreeMap<String, Kind>, optional: bool) -> L
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FSpec-FR-812-AC-1", "FSpec-FR-813-AC-5")]
+#[implements("FR-756-AC-4", "FSpec-FR-812-AC-1", "FSpec-FR-813-AC-5")]
 fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower<ObjectParts> {
     if !items(node, "supertypes").is_empty() {
         return refuse(
@@ -445,8 +446,16 @@ fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower
         let mut params = Vec::new();
         for param in items(operation, "params") {
             let kind = kind_of(str_of(param, "typeRef").unwrap_or_default(), values, false)?;
-            if matches!(kind, Kind::Bool) {
-                return refuse("model/operation", "a Boolean operation parameter");
+            if matches!(kind, Kind::Bool)
+                && (str_of(param, "presence") != Some("required")
+                    || param["nullable"].as_bool() != Some(false)
+                    || param["multiplicity"]["lower"].as_u64() != Some(1)
+                    || param["multiplicity"]["upper"].as_u64() != Some(1))
+            {
+                return refuse(
+                    "model/operation",
+                    "a Boolean parameter that is not one required non-null value",
+                );
             }
             params.push(Param {
                 name: str_of(param, "name").unwrap_or_default().to_owned(),
@@ -804,11 +813,16 @@ impl Lowering<'_, '_> {
             // declared parameter spelled `self` is an ordinary `p_` parameter
             // (FSpec FR-814).
             let receiver = name == "self" && self.lowerer.is_object_typed(position);
-            return Ok(self.leaf(E::Param(if receiver {
+            let name = if receiver {
                 "r_self".to_owned()
             } else {
                 mangle("p_", name)
-            })));
+            };
+            let parameter = match self.lowerer.graph.package.node_kind(&node.semantic_type) {
+                Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => E::BoolParam(name),
+                _ => E::Param(name),
+            };
+            return Ok(self.leaf(parameter));
         }
         match str_of(&body, "term") {
             Some("literal") => {
@@ -1274,7 +1288,7 @@ impl Show<'_> {
     }
 
     /// The pieces of one expression node, its operands in written order.
-    #[implements("FSpec-FR-814")]
+    #[implements("FR-756-AC-4", "FSpec-FR-814")]
     fn pieces(&self, e: ExprId, out: &mut Vec<Piece<ExprId>>) -> Lower<()> {
         let tla = self.target == Target::Tla;
         match self.exprs.get(e)? {
@@ -1291,6 +1305,14 @@ impl Show<'_> {
                 }));
             }
             E::Param(name) => out.push(Piece::text(name.clone())),
+            E::BoolParam(name) => {
+                // Lean binds the input as Bool but the clause uses it as a proposition.
+                out.push(Piece::text(if tla {
+                    name.clone()
+                } else {
+                    format!("({name} = true)")
+                }));
+            }
             E::Field {
                 object,
                 key,

@@ -152,6 +152,122 @@ fn an_export_names_the_supported_model_input_for_a_native_model_unit() {
     assert!(!case.path("counter.tla").exists());
 }
 
+const BOOLEAN_PARAMETER_COUNTER: &str = r#"language "ix:native" edition "1-draft";
+profile m = "filament.model.complete/v1";
+profile t = "filament.temporal.infinite-trace/v1";
+model Counter = "test/counter";
+pre AcceptInput using m on Counter::Counter::inc { enabled or self.value = 0 }
+post SetValue using m on Counter::Counter::inc {
+  (enabled implies self.value = 1) and (not enabled implies self.value = 0)
+}
+temporal Bounded using t over (c: Counter::Counter) clock "model-steps" on origin {
+  always holds(c.value <= 1)
+}
+"#;
+
+fn export_boolean_parameter(profile: &str, extension: &str) -> String {
+    let case = Case::new();
+    let mut request = counter_request(
+        &case,
+        BOOLEAN_PARAMETER_COUNTER.as_bytes(),
+        json!({"profile": profile, "obligations": ["Bounded"], "initial": "start.json"}),
+    );
+    let mut model: Value = serde_json::from_slice(MODEL).unwrap();
+    let identity = "ix://test/counter/Counter/inc/enabled";
+    model["types"][1]["operations"][0]["params"] = json!([{
+        "identity": identity,
+        "name": "enabled",
+        "typeRef": "ix://filament/native/Boolean",
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+        "origin": {"generated": {"generatorIdentity": identity, "generatorVersion": "1.0.0",
+            "inputIdentities": [identity]}}
+    }]);
+    case.json("counter.json", &model);
+    let filename = format!("counter.{extension}");
+    request["request"]["export"]["output"] = json!({"file": filename});
+    let outcome = plain(&case.json("export.json", &request));
+    let document = outcome.expect("export", "success", 0);
+    let export = &document["result"]["export"];
+    assert_eq!(export["status"], "assembled", "{document}");
+    assert_eq!(export["mapping_profile_id"], profile);
+    let text = export["target_text"].as_str().unwrap();
+    assert_eq!(
+        std::fs::read(case.path(&filename)).unwrap(),
+        text.as_bytes()
+    );
+    let records = export["records"].as_array().unwrap();
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = &records[0];
+    assert_eq!(record["obligation"], "Bounded");
+    assert_eq!(record["disposition"], "preserved", "{record}");
+    assert_eq!(record["conditions"], json!([]));
+    assert_eq!(record["causes"], json!([]));
+    let regions = record["regions"].as_array().unwrap();
+    assert!(!regions.is_empty(), "{record}");
+    for region in regions {
+        let start = usize::try_from(region[0].as_u64().unwrap()).unwrap();
+        let end = usize::try_from(region[1].as_u64().unwrap()).unwrap();
+        assert!(!text[start..end].is_empty(), "{region}");
+        let comment = text[..start].lines().last().unwrap();
+        assert!(comment.contains("fsl: "), "{comment}");
+        assert!(
+            comment.contains("export-contracts/contracts:counter:"),
+            "{comment}"
+        );
+    }
+    text.to_owned()
+}
+
+#[test]
+#[trace("TC-2106", "FR-756-AC-4")]
+fn boolean_parameter_exports_tla_transition_and_fidelity() {
+    let text = export_boolean_parameter("filament.output.tla2/v1", "tla");
+    assert!(
+        text.contains("p_enabled \\in BOOLEAN : op_Counter_inc(r_self, p_enabled)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("p_enabled \\/ (v_Counter[r_self].fld_value = 0)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("p_enabled => (v_Counter'[r_self].fld_value = 1)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("~p_enabled => (v_Counter'[r_self].fld_value = 0)"),
+        "{text}"
+    );
+}
+
+#[test]
+#[trace("TC-2106", "FR-756-AC-4")]
+fn boolean_parameter_exports_lean_transition_and_fidelity() {
+    let text = export_boolean_parameter("filament.output.lean4/v1", "lean");
+    assert!(text.contains("(p_enabled : Bool) : Prop :="), "{text}");
+    assert!(
+        text.contains("exists p_enabled, op_Counter_inc s s' r_self p_enabled"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(p_enabled = true) \\/ ((F_get_Counter r_self s.v_Counter).fld_value = 0)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("(p_enabled = true) -> ((F_get_Counter r_self s'.v_Counter).fld_value = 1)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "Not (p_enabled = true) -> ((F_get_Counter r_self s'.v_Counter).fld_value = 0)"
+        ),
+        "{text}"
+    );
+}
+
 #[test]
 #[trace("FR-276-AC-7", "FR-620-AC-6", "FR-810-AC-2")]
 fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
