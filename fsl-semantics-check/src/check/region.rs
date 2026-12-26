@@ -28,6 +28,7 @@ use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegio
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
+use filament_checked::model::refinement::CheckedRefinement;
 
 use super::lookup::step;
 use super::source_facts::{OperationClauseFacts, OperationClauseKey};
@@ -829,18 +830,24 @@ impl SourceCheckedGraph {
         self.mapped_original_source()?;
         region(&self.source, self.embedding.as_deref(), span)
     }
+    /// Resolve a checked span in its declaring source, applying the native
+    /// embedding only when that source is the graph's primary source.
+    pub fn owned_region(&self, owner: &RawSourceRef, span: Span) -> Option<SourceRegion> {
+        let embedding = (owner == &self.source)
+            .then_some(self.embedding.as_deref())
+            .flatten();
+        region(owner, embedding, span)
+    }
     /// FR-375: the full declaration occurrence of a checked refinement.
     /// Its source span is retained by the checker rather than reconstructed
     /// from the refinement's normalized body.
     pub fn refinement_declaration_region(
         &self,
-        refinement: &super::source_facts::RefinementFacts,
+        declaration: &CheckedRefinement,
+        facts: &super::source_facts::RefinementFacts,
     ) -> Option<SourceRegion> {
-        region(
-            &self.source,
-            self.embedding.as_deref(),
-            refinement.declaration_span(),
-        )
+        let owner = self.source_owner(declaration.name()).unwrap_or(&self.source);
+        self.owned_region(owner, facts.declaration_span())
     }
 
     /// The authored induction declaration, preserving native embedding offsets.
@@ -849,18 +856,22 @@ impl SourceCheckedGraph {
         &self,
         induction: &super::CheckedInduction,
     ) -> Option<SourceRegion> {
-        region(&self.source, self.embedding.as_deref(), induction.span())
+        let key = format!("induction {}", induction.name());
+        let owner = self.source_owner(&key).unwrap_or(&self.source);
+        self.owned_region(owner, induction.span())
     }
 
     /// The region of `refinement`'s authored step row `source` (its
     /// position among the authored rows, FSpec FR-375-AC-22).
     pub fn refinement_step_region(
         &self,
+        declaration: &CheckedRefinement,
         refinement: &super::source_facts::RefinementFacts,
         source: usize,
     ) -> Option<SourceRegion> {
         let span = refinement.step_sources().get(source)?.span();
-        region(&self.source, self.embedding.as_deref(), span)
+        let owner = self.source_owner(declaration.name()).unwrap_or(&self.source);
+        self.owned_region(owner, span)
     }
 
     /// The own declaration span of a function parameter occurrence. Reads
