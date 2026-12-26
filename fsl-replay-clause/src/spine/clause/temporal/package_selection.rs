@@ -204,7 +204,9 @@ fn evaluate_snapshots(
             site.kind_mismatch(trace.kind()),
         )));
     }
-    let authenticated = match super::authenticate_bare_timed(package.package(), name, trace, ctx) {
+    let authenticated = match super::authenticate_bare_trace(
+        package.package(), name, trace, false, ctx,
+    ) {
         Ok(selection) => selection,
         Err(disposition) => return early(*disposition),
     };

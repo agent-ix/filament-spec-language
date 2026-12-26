@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Metadata-only progress admission after a clause has settled.
+//! Metadata-only progress admission for carried monitors.
 
 use std::collections::BTreeSet;
 
@@ -15,6 +15,7 @@ use fsl_replay_spine::spine::trace_input::{
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 /// Position metadata retained solely for real progress assertions after
 /// settlement. No atom, aggregate or clause evaluator runs through this type.

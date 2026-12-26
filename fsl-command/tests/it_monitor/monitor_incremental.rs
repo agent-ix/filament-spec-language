@@ -1577,6 +1577,59 @@ fn observed_event_position_compact_carry_preserves_origin_support() {
     }
 }
 
+#[test]
+#[trace("FR-643-AC-25")]
+fn observed_event_position_resume_enforces_the_requested_progress_capacity() {
+    let world = observed_root_world();
+    let cancel = Cancel::new();
+    let limits_at = |covered_positions| {
+        let base = limits(1);
+        MonitorLimits {
+            retained_identities: 1,
+            clause: fsl_replay::spine::CarriedClauseLimits {
+                covered_positions,
+                ..base.clause
+            },
+            ..base
+        }
+    };
+    let request = || MonitorOpen {
+        clauses: clauses(&["RecordLimit"]),
+        kind: MonitorTraceKind::Progressed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(events_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(
+        world.unit.package(), request(), &limits_at(3), &cancel,
+    ).unwrap();
+    for level in [0, 1, 2] {
+        session.step(sample(&text(level)), &cancel).unwrap();
+    }
+    let saved = session.checkpoint().unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let tracker: serde_json::Value = serde_json::from_str(
+        wire["clauses"][0]["progress_state"].as_str().unwrap(),
+    ).unwrap();
+    assert_eq!(tracker["positions"].as_array().unwrap().len(), 3);
+    let carried: serde_json::Value = serde_json::from_str(
+        wire["clauses"][0]["state"].as_str().unwrap(),
+    ).unwrap();
+    assert_eq!(carried["positions"].as_array().unwrap().len(), 1);
+    let resumed = MonitorSession::resume(
+        world.unit.package(), &saved, request(), &limits_at(3), &cancel,
+    ).unwrap();
+    assert_eq!(resumed.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    assert!(matches!(
+        MonitorSession::resume(world.unit.package(), &saved, request(), &limits_at(2), &cancel),
+        Err(StageFailure::Refused(MonitorRefusal::State { .. }))
+    ));
+}
+
 fn observed_root_authentication(world: &World) -> PackageAuthentication {
     spine::authenticate_emission(
         world.unit.package(), &world.selections, &world.packages,

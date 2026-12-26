@@ -2642,7 +2642,11 @@ impl<'a> MonitorSession<'a> {
                         bytes.as_bytes(),
                         session.request.kind.clause_kind(),
                         session.seen,
-                        fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+                        if observed_root {
+                            session.limits.clause.covered_positions
+                        } else {
+                            fsl_eval::temporal::DEFAULT_COVERED_POSITIONS
+                        },
                     )
                     .map_err(|refusal| clause_failure(refusal, context))?,
                 ),
