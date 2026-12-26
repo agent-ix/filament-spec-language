@@ -64,6 +64,15 @@ is not an input to `fsl analyze`.
   exact meaning can be represented by the native FSL source and analyzer.
   It SHALL preserve each fact's document identity and the resolved edge
   direction and target used by a rule path.
+- Every `require` test on a flow path step SHALL filter that step's candidate
+  endpoints before witness generation and in the generated native claim. A
+  `none_of` test SHALL reject a matching value using trim and ASCII
+  case-folding, and SHALL reject unreadable or blank values; an absent field
+  SHALL pass. An `in_effect: true` test SHALL pass when its field is absent.
+  Since `quire.flow-report/v1` carries no evaluation date, a stated interval
+  cannot pass `in_effect` in this integration. An explicitly empty `require`
+  list or an invalid endpoint test SHALL cause FSL to return a whole-request
+  malformed-report refusal.
 - For a supported rule, the analysis claim SHALL be true exactly when no
   subject fact satisfies the rule's match and no `unless_any` condition
   protects that subject. A proved item therefore means that the independent
@@ -104,6 +113,7 @@ is not an input to `fsl analyze`.
 | FR-821-AC-6 | Given a valid report with a rule or implication whose exact expression the native analyzer cannot represent, the outcome retains an item for it with native `unsupported` and its reason; no such result is reported as `proved`. A supported rule in the same report still settles independently. | Test |
 | FR-821-AC-7 | A malformed report or generated source that fails the existing request, parse, type or compile checks yields the corresponding whole-request refusal and no partial successful outcome. | Test |
 | FR-821-AC-8 | Two analyses of one unchanged flow report give equal item order, claim outcomes and evidence. `fsl analyze` consumes its source-driven request and does not read the checked-package file emitted by `fsl compile --output`. | Test |
+| FR-821-AC-9 | Given a valid flow report, for each flow path step, `require` endpoint tests filter candidate endpoints before witness generation and in the native claim. A `none_of` test rejects a matching or unreadable/blank value and permits an absent field. Given a duplicate excluded value after trim and ASCII case-folding, an empty list, or an invalid test shape, FSL returns a whole-request malformed-report refusal. An `in_effect: true` test permits an absent field, but cannot admit a stated interval because `quire.flow-report/v1` has no evaluation date. | Test |
 
 ## Dependencies
 
