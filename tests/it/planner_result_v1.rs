@@ -108,11 +108,25 @@ fn scoped_cli_verifier_admits_only_real_pairs() {
         guarantee_count > 1,
         "fixture needs multiple in-range guarantees"
     );
-    let linked_guarantee = forged["result"]["discharge"]["discharges"][0]["by"]["guarantee"]
+    let discharge_rows = forged["result"]["discharge"]["discharges"]
+        .as_array()
+        .expect("result discharge rows are an array");
+    let linked_row = discharge_rows
+        .iter()
+        .position(|row| row["by"]["guarantee"].as_u64().is_some())
+        .expect("a discharge row names a guarantee");
+    let linked_guarantee = discharge_rows[linked_row]["by"]["guarantee"]
         .as_u64()
-        .expect("first discharge names a guarantee");
+        .expect("selected discharge names a guarantee");
     let alternate_guarantee = (linked_guarantee + 1) % guarantee_count;
-    forged["result"]["discharge"]["discharges"][0]["by"]["guarantee"] = json!(alternate_guarantee);
+    assert_ne!(alternate_guarantee, linked_guarantee);
+    forged["result"]["discharge"]["discharges"][linked_row]["by"]["guarantee"] =
+        json!(alternate_guarantee);
+    let fixture = FixtureContext::new();
+    assert!(
+        PlannerResultPair::read(forged.clone(), &fixture.exec()).is_ok(),
+        "structural pair reading accepts a different in-range guarantee reference"
+    );
     let forged = serde_json::to_vec(&forged).expect("forged pair serializes");
     let refused = run_planner_result_cli(&["--verify"], Some(&forged));
     assert!(
