@@ -1374,17 +1374,75 @@ fn a_refused_or_cancelled_step_after_a_breach_changes_nothing() {
     assert_eq!(reported(1, &after), vec![]);
 }
 
-/// FR-643-AC-19: a clause read on for later breaches that reaches a retained
-/// limit says so once, reports no breach after it and stays violated.
+#[test]
+#[trace("FR-643-AC-19", "FSpec-FR-364-AC-30")]
+fn timed_identity_window_resumes_an_older_open_activation() {
+    let world = world_source(SOURCE);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let mut original =
+        MonitorSession::open(world.unit.package(), ack_open(&world), &limits, &cancel).unwrap();
+    for (req, at) in [
+        (true, 0),
+        (false, 100),
+        (false, 250),
+        (true, 300),
+        (false, 350),
+        (false, 400),
+        (false, 450),
+        (false, 480),
+        (false, 500),
+    ] {
+        feed(&mut original, req, false, stamp(at, 1)).unwrap();
+    }
+    let saved = original.checkpoint().unwrap();
+    let document: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let state: serde_json::Value =
+        serde_json::from_str(document["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(state["identity_window"]["base"], 3);
+    assert_eq!(state["timed"]["stamps"].as_array().unwrap().len(), 6);
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        ack_open(&world),
+        &limits,
+        &cancel,
+    )
+    .unwrap();
+    assert_eq!(resumed.checkpoint().unwrap(), saved);
+    for session in [&mut original, &mut resumed] {
+        let step = session.assert_through(stamp(550, 1), &cancel).unwrap();
+        assert_eq!(reported(0, &step), [at(0, 3, 550)]);
+        let report = published_document(step.statuses[0].1.record().report());
+        let evidence = &report["disposition"]["temporal"]["counterexample"];
+        assert_eq!(evidence["trace_position"], 3);
+        assert_eq!(evidence["omitted_prefix"], "2");
+        assert_eq!(evidence["prefix"][0]["sample"], "5");
+    }
+    assert_eq!(
+        original.checkpoint().unwrap(),
+        resumed.checkpoint().unwrap()
+    );
+}
+
+/// FR-643-AC-19: a settled timed clause still reports breaches after its
+/// identity window fills.
 #[test]
 #[trace("FR-643-AC-19", "FR-643-AC-11")]
-fn a_limit_ends_the_reading_of_later_breaches_and_keeps_the_violation() {
+fn a_timed_identity_window_does_not_end_breach_reading() {
     let world = world_source(SOURCE);
     let mut bound = limits(8);
     bound.retained_identities = 4;
-    let mut session =
-        MonitorSession::open(world.unit.package(), ack_open(&world), &bound, &Cancel::new())
-            .unwrap();
+    let mut session = MonitorSession::open(
+        world.unit.package(),
+        ack_open(&world),
+        &bound,
+        &Cancel::new(),
+    )
+    .unwrap();
     let mut found = Vec::new();
     for (record, (req, at)) in [
         (true, 0),
@@ -1398,18 +1456,12 @@ fn a_limit_ends_the_reading_of_later_breaches_and_keeps_the_violation() {
     .enumerate()
     {
         let step = feed(&mut session, req, false, stamp(at, 1)).unwrap();
-        if record == 4 {
-            assert_eq!(
-                step.statuses[0].1.record().verdict,
-                MonitorVerdict::Incomplete
-            );
-        }
         found.extend(reported(record, &step));
     }
-    assert_eq!(found, vec![at(2, 0, 250), (4, None)]);
+    assert_eq!(found, vec![at(2, 0, 250), at(5, 2, 900)]);
     let saved: serde_json::Value =
         serde_json::from_slice(session.checkpoint().unwrap().as_bytes()).unwrap();
-    assert!(saved["clauses"][0]["state"].is_null());
+    assert!(saved["clauses"][0]["state"].is_string());
     let outcome = session.finish(&Cancel::new()).unwrap();
     assert_eq!(outcome.records[0].verdict, MonitorVerdict::Violated);
 }

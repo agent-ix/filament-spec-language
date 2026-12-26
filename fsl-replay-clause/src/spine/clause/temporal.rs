@@ -314,6 +314,10 @@ pub(crate) struct TapeInput<'a> {
     /// FR-820: what the state's earlier runs valued of a timed clause's trace,
     /// which this run continues.
     pub(crate) timed: Option<&'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>>,
+    /// The absolute index of the first timed position that is still held.
+    pub(crate) timed_base: u64,
+    /// The first position a monitor can cite in evidence.
+    pub(crate) evidence_base: u64,
     pub(crate) monitor_progress: Option<u64>,
 }
 
@@ -2484,14 +2488,29 @@ fn admit_and_evaluate(
             .and_then(|tape| tape.timed)
             .filter(|_| repeat.is_empty() && period.is_none())
             .map(std::cell::RefCell::borrow_mut);
+        let base = tape.map_or(0, |tape| tape.timed_base);
+        let listed_base = usize::try_from(base).unwrap_or(usize::MAX);
         if let Some(carry) = carried.as_deref_mut() {
-            if carry.stamp_count() > prefix.len() {
+            if carry.stamp_count() > listed_base.saturating_add(prefix.len()) {
                 carry.reset();
             }
         }
-        let held = carried.as_deref().map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
+        let held = carried
+            .as_deref()
+            .map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
+        let from = match held.checked_sub(listed_base) {
+            Some(from) => from,
+            None => {
+                return late(ClauseDisposition::EvaluateFault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "temporal.timed",
+                        "timed-carry-follows-the-retained-prefix",
+                    ),
+                ))
+            }
+        };
         let (stamps, loop_start, through) =
-            match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), held, ctx) {
+            match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), from, ctx) {
                 Ok(timing) => timing,
                 Err(stop) => return late(carried_stop(ctx, stop)),
             };
@@ -2513,8 +2532,36 @@ fn admit_and_evaluate(
         } else {
             disposition
         };
-        let (disposition, counterexample) =
-            with_counterexample(node.clause(), trace, disposition, timed.undefined);
+        let evidence = tape.map_or(0, |tape| tape.evidence_base);
+        let needs_evidence = matches!(
+            disposition,
+            ClauseDisposition::Temporal(
+                TemporalVerdict::Violated { .. } | TemporalVerdict::Undefined { .. }
+            )
+        );
+        let (disposition, counterexample) = if evidence > 0 && needs_evidence {
+            let skip = usize::try_from(evidence.saturating_sub(base)).unwrap_or(usize::MAX);
+            let suffix = TraceInput::Finite(
+                prefix
+                    .get(skip..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|position| position.document.clone())
+                    .collect(),
+            );
+            let undefined_document = timed
+                .undefined
+                .as_ref()
+                .filter(|undefined| undefined.position.index() < evidence)
+                .map(|undefined| sample_index(undefined.position.index(), None));
+            let window = fsl_replay_engine::observed_counterexample::MonitorPrefix {
+                first: evidence,
+                undefined_document,
+            };
+            with_counterexample_from(node.clause(), &suffix, disposition, timed.undefined, window)
+        } else {
+            with_counterexample(node.clause(), trace, disposition, timed.undefined)
+        };
         let usage = ClauseRunUsage::from_admission(admitted);
         let mut finished = report(disposition, usage, authenticated_temporal_selection.clone());
         finished.counterexample = counterexample.map(Into::into);
@@ -3866,12 +3913,25 @@ fn with_counterexample(
     ClauseDisposition,
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
 ) {
+    with_counterexample_from(clause, trace, disposition, undefined, Default::default())
+}
+
+fn with_counterexample_from(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    trace: &TraceInput,
+    disposition: ClauseDisposition,
+    undefined: Option<FirstUndefined>,
+    monitor: fsl_replay_engine::observed_counterexample::MonitorPrefix,
+) -> (
+    ClauseDisposition,
+    Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+) {
     let verdict = match &disposition {
         ClauseDisposition::Temporal(verdict) => Some(verdict),
         _ => None,
     };
-    match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
-        clause, trace, verdict, undefined,
+    match fsl_replay_engine::observed_counterexample::with_monitor_counterexample(
+        clause, trace, verdict, undefined, monitor,
     ) {
         Ok(counterexample) => (disposition, counterexample),
         Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),

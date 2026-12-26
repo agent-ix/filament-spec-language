@@ -87,6 +87,8 @@ pub const CLAUSE_STATE_FORMAT: &str = fsl_foundation::wire_format::WireFormat::C
 #[serde(deny_unknown_fields)]
 struct TimedCheckpoint<Stamps> {
     stamps: Stamps,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<ExactRational>,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
     /// The activations still open of a clause read for later breaches (FR-643
@@ -318,6 +320,8 @@ pub struct ClauseState<'a> {
     reading: Reading,
     seen: Vec<Seen>,
     timed_stamps: Vec<ExactRational>,
+    /// The trace origin after the timed reader has forgotten its first stamp.
+    timed_origin: Option<ExactRational>,
     through: Option<ExactRational>,
     tape: fsl_replay_spine::spine_eval_api::SpineEvalLetterTape,
     /// The samples held by value, by position.
@@ -752,6 +756,7 @@ impl<'a> ClauseState<'a> {
             reading,
             seen: Vec::new(),
             timed_stamps: Vec::new(),
+            timed_origin: None,
             through: None,
             tape: LetterTape::new(),
             values: BTreeMap::new(),
@@ -975,8 +980,7 @@ impl<'a> ClauseState<'a> {
         if self.reading == Reading::Streamed {
             return self.advance_streamed(position, ctx);
         }
-        let index =
-            u64::try_from(self.seen.len()).map_err(|_| refusal::fault("position-in-u64"))?;
+        let index = self.position_count();
         let mark = self.mark_in(ctx)?;
         self.fresh_snapshot = match &position.value {
             AdmittedValue::Snapshot(_) if self.reading == Reading::Snapshot => None,
@@ -1859,6 +1863,8 @@ impl<'a> ClauseState<'a> {
                         snapshot: Some(snapshot),
                         admission: Some(admission),
                         timed: Some(timed),
+                        timed_base: self.identity_base,
+                        evidence_base: self.evidence_base(),
                         monitor_progress: self.monitor_progress,
                     }),
                     ctx,
@@ -1870,8 +1876,8 @@ impl<'a> ClauseState<'a> {
             Reading::Values | Reading::Snapshot => None,
             Reading::Streamed if !(open && self.lettered()) => None,
             Reading::Subject | Reading::Observed | Reading::Streamed | Reading::Refused => {
-                let tape = if seen < self.tape.len() {
-                    let mut prefix = LetterTape::new();
+                let tape = if seen < self.tape.entries().len() {
+                    let mut prefix = LetterTape::starting_at(self.tape.position_base());
                     for entry in &self.tape.entries()[..seen] {
                         prefix.push(entry.clone());
                     }
@@ -1889,6 +1895,8 @@ impl<'a> ClauseState<'a> {
                     snapshot: None,
                     admission: Some(admission),
                     timed: Some(timed),
+                    timed_base: self.identity_base,
+                    evidence_base: self.evidence_base(),
                     monitor_progress: self.monitor_progress,
                 })
             }
@@ -2941,6 +2949,12 @@ impl<'a> ClauseState<'a> {
             }
             self.identity_limit = Some(limit);
         }
+        if self.open.kind == ClauseTraceKind::Timed
+            && self.reading == Reading::Observed
+            && self.node.clause().captures().is_empty()
+        {
+            self.identity_limit = Some(limit);
+        }
         if self.open.kind.carries_progress() {
             self.monitor_progress = Some(limit);
         }
@@ -2966,7 +2980,7 @@ impl<'a> ClauseState<'a> {
     }
 
     fn push_streamed_identity(&mut self, seen: Seen) {
-        if self.identity_limit.is_some() {
+        if self.identity_limit.is_some() && self.reading == Reading::Streamed {
             self.streamed_identities.push_back(seen);
         } else {
             self.seen.push(seen);
@@ -3000,6 +3014,17 @@ impl<'a> ClauseState<'a> {
     /// Forget evicted identities after a monitor has committed the whole call.
     #[implements("FSpec-FR-364-AC-30")]
     pub fn evict_identities(&mut self) {
+        if self.open.kind == ClauseTraceKind::Timed
+            && self.reading == Reading::Observed
+            && self.node.clause().captures().is_empty()
+        {
+            let timed = self.timed.get_mut();
+            timed.forget_before(timed.stamp_count());
+            if self.identity_limit.is_some() {
+                self.evict_timed_positions();
+                return;
+            }
+        }
         if self.monitor_progress.is_some() && self.node.clause().aggregates().is_empty() {
             let scan = self
                 .monitor_window
@@ -3028,6 +3053,32 @@ impl<'a> ClauseState<'a> {
         self.evaluated = Some((self.streamed_identities.len(), None));
     }
 
+    fn evict_timed_positions(&mut self) {
+        let base = self
+            .evidence_base()
+            .min(u64::try_from(self.timed.get_mut().position_base()).unwrap_or(u64::MAX));
+        let drop =
+            usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return;
+        }
+        if self.timed_origin.is_none() {
+            self.timed_origin = self.timed_stamps.first().copied();
+        }
+        self.seen.drain(..drop);
+        self.timed_stamps.drain(..drop);
+        self.tape
+            .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
+        self.texts.retain(|position, _| *position >= base);
+        for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
+            if let Some(TraceInput::Timed { prefix, .. }) = listing {
+                prefix.drain(..drop.min(prefix.len()));
+            }
+        }
+        self.identity_base = base;
+        self.evaluated = Some((self.seen.len(), None));
+    }
+
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
     ///
     /// # Errors
@@ -3035,8 +3086,17 @@ impl<'a> ClauseState<'a> {
     /// A fault when a capture's value has no state form.
     #[implements("FR-643-AC-4")]
     pub fn to_bytes(&self, ctx: &EvalContext<'_>) -> Result<Vec<u8>, ClauseRefusal> {
+        let skip = if self.open.kind == ClauseTraceKind::Timed {
+            0
+        } else {
+            usize::try_from(self.evidence_base().saturating_sub(self.identity_base))
+                .unwrap_or(usize::MAX)
+        };
         let positions: Vec<Json> = self
-            .retained_evidence(0)
+            .streamed_identities
+            .iter()
+            .chain(self.seen.iter())
+            .skip(skip)
             .enumerate()
             .map(|(index, position)| {
                 let letter = match self.tape.entries().get(index) {
@@ -3110,7 +3170,12 @@ impl<'a> ClauseState<'a> {
             })),
         });
         if let Some(limit) = self.identity_limit {
-            document["identity_window"] = json!({"base": self.evidence_base(), "limit": limit});
+            let base = if self.open.kind == ClauseTraceKind::Timed {
+                self.identity_base
+            } else {
+                self.evidence_base()
+            };
+            document["identity_window"] = json!({"base": base, "limit": limit});
             document["evaluated"]["seen"] = json!(positions.len());
         }
         if let Some(monitor) = self.monitor_window.borrow().as_ref() {
@@ -3121,6 +3186,7 @@ impl<'a> ClauseState<'a> {
         if self.open.kind == ClauseTraceKind::Timed {
             document["timed"] = serde_json::to_value(TimedCheckpoint {
                 stamps: self.timed_stamps.as_slice(),
+                origin: self.timed_origin,
                 through: self.through,
                 open: {
                     let carry = self.timed.borrow();
@@ -3210,8 +3276,29 @@ impl<'a> ClauseState<'a> {
             let Object(timing): Object<TimedCheckpoint<Vec<ExactRational>>> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
             state.timed_stamps = timing.stamps;
+            state.timed_origin = timing.origin;
             state.through = timing.through;
             open_activations = timing.open;
+            if state.identity_base > 0 {
+                let origin = state.timed_origin.ok_or_else(mismatch)?;
+                let base = usize::try_from(state.identity_base).map_err(|_| mismatch())?;
+                if origin.numerator() < 0
+                    || open_activations.is_none()
+                    || state
+                        .timed_stamps
+                        .first()
+                        .is_none_or(|first| timed_order(origin, *first).is_gt())
+                {
+                    return Err(mismatch());
+                }
+                state.tape = LetterTape::starting_at(base);
+                state
+                    .timed
+                    .get_mut()
+                    .restore_origin(base, timed_value(origin, ctx)?);
+            } else if state.timed_origin.is_some() {
+                return Err(mismatch());
+            }
             if state.timed_stamps.iter().any(|stamp| stamp.numerator() < 0)
                 || !state
                     .timed_stamps
@@ -3355,6 +3442,25 @@ impl<'a> ClauseState<'a> {
             });
         }
         state.resume_timed(open_activations).ok_or_else(mismatch)?;
+        if timed && state.identity_base > 0 {
+            if state.reading != Reading::Observed
+                || !state.node.clause().captures().is_empty()
+                || ["values", "pinned", "atoms", "captures"]
+                    .iter()
+                    .any(|member| {
+                        object[*member]
+                            .as_array()
+                            .is_none_or(|items| !items.is_empty())
+                    })
+                || !object["exhausted"].is_null()
+                || !object["stop"].is_null()
+            {
+                return Err(mismatch());
+            }
+            state.evaluated = Some((state.seen.len(), None));
+            cancelled(ctx)?;
+            return Ok(state);
+        }
         let indices = |member: &str| -> Result<Vec<u64>, ClauseRefusal> {
             object[member]
                 .as_array()
@@ -3563,12 +3669,15 @@ impl<'a> ClauseState<'a> {
             return None;
         }
         if let Some(open) = open {
+            let end = usize::try_from(self.position_count()).ok()?;
+            let base = usize::try_from(self.identity_base).ok()?;
             if !open.windows(2).all(|pair| pair[0] < pair[1])
-                || open.last().is_some_and(|last| *last >= seen)
+                || open.first().is_some_and(|first| *first < base)
+                || open.last().is_some_and(|last| *last >= end)
             {
                 return None;
             }
-            self.timed.get_mut().resume_breaches(seen, open);
+            self.timed.get_mut().resume_breaches(end, open);
         }
         Some(())
     }

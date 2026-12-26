@@ -100,6 +100,8 @@ pub struct TimedCarry {
     /// The stamps of the trace, kept between calls so a call copies only the
     /// stamps it is given after them.
     stamps: Vec<Rational>,
+    stamp_base: usize,
+    origin_stamp: Option<Rational>,
     /// The stamps checked to be non-negative and in order.
     validated: usize,
     /// The first position a new table reads: an activation whose formula
@@ -349,7 +351,66 @@ impl TimedCarry {
     /// The stamps the carry holds: the next call is given the stamps after
     /// them.
     pub fn stamp_count(&self) -> usize {
-        self.stamps.len()
+        self.stamp_base.saturating_add(self.stamps.len())
+    }
+
+    /// The absolute index of the first retained stamp.
+    pub fn position_base(&self) -> usize {
+        self.stamp_base
+    }
+
+    /// Recover the retained suffix origin of a monitor checkpoint before its
+    /// surviving stamps are copied in.
+    pub fn restore_origin(&mut self, base: usize, stamp: Rational) {
+        self.stamp_base = base;
+        self.origin_stamp = Some(stamp);
+    }
+
+    pub(in crate::temporal) fn origin_stamp(&self) -> Option<&Rational> {
+        self.origin_stamp.as_ref()
+    }
+
+    /// The earliest stamp needed by the active tables, or the next anchor.
+    pub fn required_base(&self) -> usize {
+        if !self.reads_breaches() {
+            return 0;
+        }
+        if self
+            .each
+            .open
+            .values()
+            .any(|activation| matches!(activation.state, State::Disabled))
+        {
+            return 0;
+        }
+        let open = self
+            .each
+            .open
+            .values()
+            .map(|activation| activation.from)
+            .min();
+        // A reopened activation has not been inspected for past operators yet.
+        if !self.each.reopened.is_empty() {
+            return 0;
+        }
+        open.unwrap_or(self.each.cursor)
+    }
+
+    /// Forget committed stamps no currently carried activation can read.
+    pub fn forget_before(&mut self, first: usize) {
+        let first = first
+            .min(self.required_base())
+            .min(self.stamp_count().saturating_sub(1));
+        let drop = first.saturating_sub(self.stamp_base);
+        if drop == 0 {
+            return;
+        }
+        let mut expired = self.stamps.drain(..drop);
+        if self.stamp_base == 0 {
+            self.origin_stamp = expired.next();
+        }
+        self.stamp_base = first;
+        self.validated = self.validated.saturating_sub(drop);
     }
 
     /// Forget every stamp and value: the trace the carry followed is gone.
@@ -489,6 +550,7 @@ impl TimedCarry {
     /// Take the stamps of a refused call's trace back, keeping the first
     /// `count`.
     pub(super) fn take_back_to(&mut self, mut stamps: Vec<Rational>, count: usize) {
+        let count = count.saturating_sub(self.stamp_base);
         stamps.truncate(count);
         self.validated = self.validated.min(count);
         self.stamps = stamps;
@@ -511,7 +573,11 @@ impl TimedCarry {
         if !self.serves(trace) {
             return super::evaluate_node_at(formula, target, trace, position, letters, ctx);
         }
-        let Some(stamps) = trace.stamps.get(self.from..) else {
+        let Some(stamps) = self
+            .from
+            .checked_sub(trace.base)
+            .and_then(|from| trace.stamps.get(from..))
+        else {
             return Err(PositionRefusal::OutsideTrace { position }.into());
         };
         let len = stamps.len();
@@ -537,7 +603,7 @@ impl TimedCarry {
         match Self::evaluate_carried(
             &mut carried,
             formula,
-            (stamps, trace.through.as_ref(), self.from),
+            (stamps, trace.through.as_ref(), self.from, trace.base == 0),
             (
                 position,
                 at,
@@ -553,6 +619,9 @@ impl TimedCarry {
                 outcome
             }
             Exit::Unsupported => {
+                if trace.base != 0 {
+                    return outcome_of(broken("timed-prefix-retained-for-fallback"));
+                }
                 // The full evaluation reserves its own table.
                 drop(storage);
                 self.state = State::Disabled;
@@ -564,7 +633,7 @@ impl TimedCarry {
     fn evaluate_carried<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
-        (stamps, through, base): (&[Rational], Option<&Rational>, usize),
+        (stamps, through, base, full_prefix): (&[Rational], Option<&Rational>, usize, bool),
         (position, at, read, of_activation): (TemporalPosition, usize, usize, bool),
         target: usize,
         letters: &mut L,
@@ -583,7 +652,7 @@ impl TimedCarry {
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;
-        match Self::read_new_atoms(carried, formula, (base, read), letters, ctx) {
+        match Self::read_new_atoms(carried, formula, (base, read, full_prefix), letters, ctx) {
             Ok(Atoms::Read) => {}
             // An activation is read from its own position in order, so the
             // first atom with no value met here is the one that decides it.
@@ -644,7 +713,7 @@ impl TimedCarry {
     fn read_new_atoms<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
-        (base, len): (usize, usize),
+        (base, len, full_prefix): (usize, usize, bool),
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Atoms, Stop> {
@@ -657,7 +726,15 @@ impl TimedCarry {
             );
             match crate::temporal::letters::enter_position(letters, at, ctx) {
                 Ok(()) => {}
-                Err(LetterStop::PopulationRefused { .. }) => return Ok(Atoms::Unsupported),
+                Err(LetterStop::PopulationRefused { .. }) if full_prefix => {
+                    return Ok(Atoms::Unsupported)
+                }
+                Err(LetterStop::PopulationRefused { at, refusal }) => {
+                    return Err(Stop::Refused(TemporalRefusal::PopulationRefused {
+                        at,
+                        refusal,
+                    }));
+                }
                 Err(LetterStop::Refused) => {
                     return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at }))
                 }

@@ -125,12 +125,40 @@ pub enum TapeEntry {
 #[derive(Clone, Debug, Default)]
 pub struct LetterTape {
     entries: Vec<TapeEntry>,
+    base: usize,
     /// The number of entries held by value, kept as entries are pushed and
     /// dropped so reading it does not walk the tape.
     held: u64,
 }
 
 impl LetterTape {
+    /// An empty tape whose first recorded entry will have absolute index `base`.
+    pub fn starting_at(base: usize) -> Self {
+        Self {
+            base,
+            ..Self::default()
+        }
+    }
+
+    /// The first retained entry's absolute index.
+    pub fn position_base(&self) -> usize {
+        self.base
+    }
+
+    /// Forget a committed prefix of the tape without changing later indices.
+    pub fn forget_before(&mut self, first: usize) {
+        let drop = first.saturating_sub(self.base).min(self.entries.len());
+        let held = self
+            .entries
+            .drain(..drop)
+            .filter(|entry| !matches!(entry, TapeEntry::Read(_)))
+            .count();
+        self.held = self
+            .held
+            .saturating_sub(u64::try_from(held).unwrap_or(u64::MAX));
+        self.base = self.base.saturating_add(drop);
+    }
+
     /// An empty tape.
     pub fn new() -> Self {
         Self::default()
@@ -146,6 +174,7 @@ impl LetterTape {
 
     /// Keep the first `len` positions, undoing the advances after them.
     pub fn truncate(&mut self, len: usize) {
+        let len = len.saturating_sub(self.base);
         while self.entries.len() > len {
             if let Some(TapeEntry::Held(_) | TapeEntry::Anchored(..) | TapeEntry::Object(_)) =
                 self.entries.pop()
@@ -157,7 +186,7 @@ impl LetterTape {
 
     /// The number of positions.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.base.saturating_add(self.entries.len())
     }
 
     /// Whether the tape has no position.
@@ -169,6 +198,7 @@ impl LetterTape {
     pub fn entry(&self, index: u64) -> Option<&TapeEntry> {
         usize::try_from(index)
             .ok()
+            .and_then(|index| index.checked_sub(self.base))
             .and_then(|index| self.entries.get(index))
     }
 
@@ -181,7 +211,10 @@ impl LetterTape {
     /// position read into its letter after it was held). An index past the
     /// tape changes nothing.
     pub fn replace(&mut self, index: usize, entry: TapeEntry) {
-        let Some(slot) = self.entries.get_mut(index) else {
+        let Some(slot) = index
+            .checked_sub(self.base)
+            .and_then(|index| self.entries.get_mut(index))
+        else {
             return;
         };
         let was_held = !matches!(slot, TapeEntry::Read(_));

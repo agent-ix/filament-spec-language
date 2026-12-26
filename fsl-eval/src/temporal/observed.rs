@@ -376,7 +376,7 @@ fn step_activations<L: TemporalLetters + NoteUndefined>(
         let activation = activation_at(clause, position);
         carry.each.open.insert(position, activation);
     }
-    let represented = trace.stamps.len();
+    let represented = trace.position_count();
     let mut rest = trace.cut_at(carry.each.cursor);
     let outcome = read_positions(
         clause,
@@ -451,7 +451,12 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
         // operand while it is in the `always` window.
         let mut started = new;
         if matches!(clause.activation(), Activation::Origin) {
-            let window = match super::timed::always_window(clause.formula(), step, ctx)? {
+            let window = match super::timed::always_window(
+                clause.formula(),
+                step,
+                carry.origin_stamp(),
+                ctx,
+            )? {
                 Ok(window) => window,
                 Err(outcome) => return Ok(outcome),
             };
@@ -561,65 +566,74 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
         },
     };
     trace.and_then(|mut trace| {
-        let represented = trace.stamps.len();
+        let represented = trace.position_count();
         let result = (|| {
-        let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
-        let every = carry.as_deref().is_some_and(super::TimedCarry::reads_breaches);
-        let each = matches!(clause.activation(), Activation::Each { .. });
-        if (each || every) && trace.steps() {
-            return match carry.as_deref_mut() {
-                Some(carry) => step_activations(clause, &mut trace, letters, guarded, ctx, carry),
-                // A whole recorded trace is stepped position by position
-                // too, so `run` and a monitor read the same positions.
-                None => step_activations(
-                    clause,
-                    &mut trace,
-                    letters,
-                    guarded,
-                    ctx,
-                    &mut super::TimedCarry::default(),
-                ),
-            };
-        }
-        let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
-            (Activation::Origin, _) => vec![0],
-            (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
-                .unwrap_or(usize::MAX))
-                .chain(
-                    (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
-                        .map(|offset| represented.saturating_add(offset)),
-                )
-                .collect(),
-            (Activation::Each { .. }, None) => (0..represented).collect(),
-        };
-        let mut pending = false;
-        for index in activation_positions {
-            let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-            match enter_activation(clause, &mut *letters, at, guarded, ctx)? {
-                None => continue,
-                Some(Some(outcome)) => return Ok(outcome),
-                Some(None) => {}
+            let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
+            let every = carry
+                .as_deref()
+                .is_some_and(super::TimedCarry::reads_breaches);
+            let each = matches!(clause.activation(), Activation::Each { .. });
+            if (each || every) && trace.steps() {
+                return match carry.as_deref_mut() {
+                    Some(carry) => {
+                        step_activations(clause, &mut trace, letters, guarded, ctx, carry)
+                    }
+                    // A whole recorded trace is stepped position by position
+                    // too, so `run` and a monitor read the same positions.
+                    None => step_activations(
+                        clause,
+                        &mut trace,
+                        letters,
+                        guarded,
+                        ctx,
+                        &mut super::TimedCarry::default(),
+                    ),
+                };
             }
-            let outcome = match carry.as_deref_mut() {
-                Some(carry) => {
-                    super::evaluate_timed_at_carried(clause, &trace, at, &mut *letters, ctx, carry)?
+            let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
+                (Activation::Origin, _) => vec![0],
+                (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
+                    .unwrap_or(usize::MAX))
+                    .chain(
+                        (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
+                            .map(|offset| represented.saturating_add(offset)),
+                    )
+                    .collect(),
+                (Activation::Each { .. }, None) => (0..represented).collect(),
+            };
+            let mut pending = false;
+            for index in activation_positions {
+                let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+                match enter_activation(clause, &mut *letters, at, guarded, ctx)? {
+                    None => continue,
+                    Some(Some(outcome)) => return Ok(outcome),
+                    Some(None) => {}
                 }
-                None => super::evaluate_timed_at(clause, &trace, at, &mut *letters, ctx)?,
-            };
-            match outcome {
-                TemporalOutcome::Holds => {}
-                TemporalOutcome::Pending => pending = true,
-                result => return Ok(result),
+                let outcome = match carry.as_deref_mut() {
+                    Some(carry) => super::evaluate_timed_at_carried(
+                        clause,
+                        &trace,
+                        at,
+                        &mut *letters,
+                        ctx,
+                        carry,
+                    )?,
+                    None => super::evaluate_timed_at(clause, &trace, at, &mut *letters, ctx)?,
+                };
+                match outcome {
+                    TemporalOutcome::Holds => {}
+                    TemporalOutcome::Pending => pending = true,
+                    result => return Ok(result),
+                }
             }
-        }
-        // A recorded prefix that is not a lasso says nothing of the
-        // activations later positions start (FR-642).
-        let more = loop_at.is_none() && matches!(clause.activation(), Activation::Each { .. });
-        Ok(if pending || more {
-            TemporalOutcome::Pending
-        } else {
-            TemporalOutcome::Holds
-        })
+            // A recorded prefix that is not a lasso says nothing of the
+            // activations later positions start (FR-642).
+            let more = loop_at.is_none() && matches!(clause.activation(), Activation::Each { .. });
+            Ok(if pending || more {
+                TemporalOutcome::Pending
+            } else {
+                TemporalOutcome::Holds
+            })
         })();
         if let Some(carry) = carry.as_deref_mut() {
             carry.take_back(trace);
