@@ -80,8 +80,10 @@ Overlap). Command error spellings belong to the native code catalog. A
 reached intake limit's outcome carries one diagnostic with code
 `resource_exhausted`, `cause` `null` and `locus` `null`, whose message names the limit reached
 (`request_bytes`, `dependent_bytes` or the selected-file count), its
-configured value and, for a caller-configured limit, the option that raises
-it; its FR-286 document has `items` empty and `last_stage` `null`.
+configured value and, for a caller-configured limit of `run`, `compile` or
+`check`, the option that raises it. The other verbs that read a request
+(`analyze`, `prove`, `replay`, `monitor`, `generate` and `export`) have no
+such option, so their message names none; its FR-286 document has `items` empty and `last_stage` `null`.
 
 ## Behavior
 
@@ -92,8 +94,10 @@ The command shall reject unknown/duplicate fields and positional record arrays.
 For a run request, the command shall open each file once and cap reads before
 parsing. It shall read the request under the caller's `request_bytes` limit
 (default 1 MiB) and the dependent files it names under the caller's
-`dependent_bytes` limit on their total size (default 8 MiB). The caller sets
-both in the limits it gives `command`; neither has a ceiling. Reaching
+`dependent_bytes` limit on their total size (default 256 MiB: the
+equality and identity files of an FR-517 handoff are several times the size of
+its package, which may reach the 16 MiB `i2.input_bytes` default). The caller
+sets both in the limits it gives `command`; neither has a ceiling. Reaching
 either stops the read before parsing and settles `incomplete` naming its
 setting (`request_bytes` or `dependent_bytes`) and its configured value
 (Outputs). A file exactly at the remaining limit is read; one byte over it
@@ -119,6 +123,7 @@ The command shall begin each invocation with fresh budgets.
 | FR-026-AC-6 | A `1-draft` run request whose program source names `authority` `agent-ix` and `identity` `p` runs, and its `spine-run-result/1` `source` renders those two labels and no other identity member. The same request without the program source's `authority`, and again without its `identity`, refuses at the request stage with `invalid-request`, exit code 20. A present but blank `authority` refuses with `invalid_source_identity`, cause `blank-label`, field `label` `authority` (FR-001). | Test (TC-430) |
 | FR-026-AC-7 | Through `command` in process, a `1-draft` run request padded with trailing JSON whitespace to exactly `request_bytes` bytes, and one whose dependent files total exactly `dependent_bytes`, each run with exit code 0. The first with one more whitespace byte, and the second with `dependent_bytes` one lower, each settle category `incomplete`, exit code 22, with one diagnostic of code `resource_exhausted`, `cause` `null` and `locus` `null`, whose message names the setting (`request_bytes`, `dependent_bytes`), its configured value and the option `--request-bytes` or `--dependent-bytes`; neither gives category `refusal` or exit code 20. A request selecting 65 files settles `incomplete`, exit code 22, `resource_exhausted` with `cause` `null` naming the selected-file count and its maximum 64. | Test (TC-104) |
 | FR-026-AC-8 | A package request whose dependent files, including every `sources` file, total exactly `dependent_bytes` runs; one additional byte settles incomplete with `resource_exhausted`, exit 22, naming `dependent_bytes` and its configured value. A valid package request selecting 64 files across all roles runs, while adding a 65th through `sources` settles incomplete with `resource_exhausted`, exit 22, naming the selected-file maximum 64. Padding the same request's JSON to exactly `request_bytes` runs; one extra byte settles incomplete with `resource_exhausted`, exit 22, naming `request_bytes`. The existing null cause/locus and limit-raising option diagnostics are preserved. | Test |
+| FR-026-AC-9 | With no limit given, `dependent_bytes` is 268435456. A `request_bytes` or `dependent_bytes` stop of `analyze`, `prove`, `replay`, `generate` or `export`, whatever limits the caller gave, and a `dependent_bytes` stop of a `monitor` stream, names the setting and its configured value and no option: the message has no `--` operand and the command-error envelope's `details` has no `option`. The same stops of `run` and `check`, and of a `compile` given limits, name the option. | Test |
 
 ## Dependencies
 
