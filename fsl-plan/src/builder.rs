@@ -90,7 +90,7 @@ impl Builder {
                         .ok_or_else(|| fault("plan-block-has-terminator"))?,
                 })
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, PrepareFailure>>()?;
         Ok(Function {
             params,
             slots: self.slots,

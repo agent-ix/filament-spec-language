@@ -5,7 +5,7 @@
 //! under the execution's own bounds, and the translator reads literals and
 //! interval endpoints at prepare, where no execution exists. They run under a
 //! small fixed [`Analysis`] context instead, with finite limits wide enough for
-//! any 128-bit register image, so an oversized value is "not a register
+//! any 64-bit register image, so an oversized value is "not a register
 //! value" and never an unlimited computation.
 
 use std::sync::LazyLock;
@@ -58,14 +58,6 @@ impl Analysis {
         &self.storage
     }
 
-    /// `value` as a signed 128-bit integer, when it fits.
-    pub fn to_i128(&self, value: &Integer) -> Option<i128> {
-        if !value.is_negative() {
-            return value.to_u64().map(i128::from).or_else(|| self.parse(value));
-        }
-        self.parse(value)
-    }
-
     /// `value` as a signed 64-bit integer, when it fits.
     pub fn to_i64(&self, value: &Integer) -> Option<i64> {
         if let Some(magnitude) = value.to_u64() {
@@ -84,10 +76,5 @@ impl Analysis {
         };
         let magnitude = magnitude.to_u64()?;
         i64::try_from(-i128::from(magnitude)).ok()
-    }
-
-    fn parse(&self, value: &Integer) -> Option<i128> {
-        let text = value.to_decimal_text(&self.bounds, &self.storage).ok()?;
-        text.as_str().parse().ok()
     }
 }

@@ -134,6 +134,10 @@ enum Work<'g> {
         target: CallTarget,
         arity: usize,
     },
+    Compute {
+        node: CheckedNode<'g>,
+        operands: [Option<CheckedNode<'g>>; 2],
+    },
 }
 
 struct Lower<'g, 'm, 'limits> {
@@ -307,6 +311,12 @@ impl<'g> Lower<'g, '_, '_> {
                 self.builder.switch(resume);
                 self.values.push(result);
             }
+            Work::Compute { node, operands } => {
+                let b = operands[1].map(|_| self.pop()).transpose()?;
+                let a = operands[0].map(|_| self.pop()).transpose()?;
+                let value = self.compute(node, [a, b], operands)?;
+                self.values.push(value);
+            }
         }
         Ok(())
     }
@@ -403,9 +413,148 @@ impl<'g> Lower<'g, '_, '_> {
                     Rep::Handle,
                 );
             }
+            NodeKind::Coerce(a, _)
+            | NodeKind::Negate(a)
+            | NodeKind::RationalNegate(a, _)
+            | NodeKind::DecimalNegate(a, _)
+            | NodeKind::ConvertDecimal(a, _)
+            | NodeKind::ConvertText(_, a)
+            | NodeKind::ConvertScalar(_, a)
+            | NodeKind::ConvertCollection { operand: a, .. }
+            | NodeKind::Flatten(a)
+            | NodeKind::Size(a)
+            | NodeKind::DropFirst(a)
+            | NodeKind::Field { operand: a, .. }
+            | NodeKind::TupleProject { operand: a, .. } => {
+                self.computation(node, [Some(node.at(*a)), None]);
+            }
+            NodeKind::Rational { left, right, .. }
+            | NodeKind::Decimal { left, right, .. }
+            | NodeKind::Divide { left, right, .. }
+            | NodeKind::IntegerDivision { left, right, .. }
+            | NodeKind::Order(_, _, left, right)
+            | NodeKind::Equality(_, _, left, right)
+            | NodeKind::Contains(left, right)
+            | NodeKind::RemoveOne(left, right)
+            | NodeKind::Index {
+                collection: left,
+                index: right,
+                ..
+            } => {
+                self.computation(node, [Some(node.at(*left)), Some(node.at(*right))]);
+            }
             _ => return Err(outside(node, "operator")),
         }
         Ok(())
+    }
+
+    fn computation(&mut self, node: CheckedNode<'g>, operands: [Option<CheckedNode<'g>>; 2]) {
+        self.work.push(Work::Compute { node, operands });
+        for operand in operands.into_iter().rev().flatten() {
+            self.work.push(Work::Visit(operand));
+        }
+    }
+
+    fn compute(
+        &mut self,
+        node: CheckedNode<'g>,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+    ) -> Result<SlotId, BodyFailure> {
+        let [a, b] = args.map(|argument| argument.map(|slot| self.builder.rep(slot)));
+        let integer = |rep| matches!(rep, Some(Rep::Int { .. }));
+        let boolean = |rep| rep == Some(Rep::Boolean);
+        let checked = Rep::for_type(node.value_type()).ok_or_else(|| outside(node, "operator"))?;
+        let carried = if checked == Rep::Boolean {
+            checked
+        } else {
+            Rep::Handle
+        };
+        let operation = match node.kind() {
+            NodeKind::Coerce(_, domain) => KernelOp::Coerce(domain),
+            NodeKind::Negate(_) => KernelOp::Negate,
+            NodeKind::Rational {
+                operator, domain, ..
+            } => KernelOp::Rational {
+                operator: *operator,
+                domain,
+            },
+            NodeKind::RationalNegate(_, domain) => KernelOp::RationalNegate(domain),
+            NodeKind::Decimal {
+                operator, target, ..
+            } => KernelOp::Decimal {
+                operator: *operator,
+                target,
+            },
+            NodeKind::DecimalNegate(_, target) => KernelOp::DecimalNegate(target),
+            NodeKind::Divide { domain, .. } => KernelOp::ExactDivide(domain),
+            NodeKind::IntegerDivision {
+                operator,
+                selection,
+                ..
+            } => KernelOp::Divide {
+                operator: *operator,
+                selection: *selection,
+            },
+            NodeKind::Order(operator, kind, _, _) => KernelOp::Order {
+                operator: *operator,
+                kind: *kind,
+            },
+            NodeKind::Equality(_, checked, _, _) => KernelOp::Equality {
+                checked,
+                left_boolean: boolean(a),
+                left_integer: integer(a),
+                right_boolean: boolean(b),
+                right_integer: integer(b),
+            },
+            NodeKind::ConvertDecimal(_, target) => KernelOp::ConvertDecimal { target },
+            NodeKind::ConvertText(target, _) => KernelOp::ConvertText { target },
+            NodeKind::ConvertScalar(operand, input) => KernelOp::ConvertScalar {
+                operand,
+                source_type: node.at(*input).value_type(),
+                target_type: node.value_type(),
+                source_boolean: boolean(a),
+                source_integer: integer(a),
+                integer_result: matches!(checked, Rep::Int { .. }),
+            },
+            NodeKind::ConvertCollection { target, .. } => KernelOp::ConvertCollection { target },
+            NodeKind::Size(_) => KernelOp::Size,
+            NodeKind::Flatten(_) => KernelOp::Flatten {
+                result_type: node.value_type(),
+            },
+            NodeKind::DropFirst(_) => KernelOp::DropFirst,
+            NodeKind::Field {
+                field, optional, ..
+            } => KernelOp::Field {
+                field: field.clone(),
+                optional: *optional,
+                value_type: node.value_type(),
+            },
+            NodeKind::TupleProject {
+                declaration,
+                position,
+                ..
+            } => KernelOp::TupleProject {
+                declaration: declaration.clone(),
+                position: *position,
+            },
+            NodeKind::Index {
+                kind:
+                    filament_checked::node::IndexedKind::Sequence
+                    | filament_checked::node::IndexedKind::OrderedSet,
+                ..
+            } => KernelOp::Index,
+            NodeKind::Contains(..) => KernelOp::Contains {
+                item_boolean: boolean(b),
+                item_integer: integer(b),
+            },
+            NodeKind::RemoveOne(..) => KernelOp::RemoveOne {
+                item_boolean: boolean(b),
+                item_integer: integer(b),
+            },
+            _ => return Err(outside(node, "operator")),
+        };
+        Ok(self.located_kernel(node, operation, args, readings, carried))
     }
 
     fn apply(
