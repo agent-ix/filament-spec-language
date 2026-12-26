@@ -2,9 +2,10 @@
 //! A projection of the ordered steps already carried by a trace counterexample.
 
 use filament_canonical::{Limits, Node, NodeRef};
-use filament_exact::{Bounds, Cancel, Stop, StorageBudget, StorageLease};
-use fsl_foundation::{diagnostic::StageFailure, walk::StorageReservation};
-use fsl_replay::shared_wire::StateLocus;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageLease};
+use fsl_foundation::diagnostic::StageFailure;
+use fsl_replay::shared_wire::{IdentityAdmission, StateLocus};
+use fsl_replay::CauseCodecError;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{value::RawValue, Value};
@@ -118,25 +119,27 @@ fn bounded_model_state(
     let _key_storage = storage.reserve(filament_exact::length_amount(encoded.len()))?;
     let key = StateLocus::read(locus).map_err(|_| incompatible())?;
     let bytes = key.key().as_bytes();
-    let mut reservation = StorageReservation::new(bounds, storage);
+    let mut reservation = IdentityAdmission::new(bounds, storage)?;
     let parsed =
         filament_canonical::read_with_reservation(bytes, bytes.len() as u64, &mut reservation);
+    check_admission(&mut reservation)?;
     let Ok(parsed) = parsed else {
-        return reservation
-            .take_stop()
-            .map_or(Ok(None), |stop| Err(stop.into()));
+        return Ok(None);
     };
     let Some(semantic) = model_state(parsed.root()) else {
         return Ok(None);
     };
     let mut output = Vec::new();
     let limits = Limits::new(bytes.len() as u64);
-    if filament_canonical::encode_with_reservation(&mut output, &semantic, limits, &mut reservation)
-        .is_err()
-    {
-        return reservation
-            .take_stop()
-            .map_or(Ok(None), |stop| Err(stop.into()));
+    let written = filament_canonical::encode_with_reservation(
+        &mut output,
+        &semantic,
+        limits,
+        &mut reservation,
+    );
+    check_admission(&mut reservation)?;
+    if written.is_err() {
+        return Ok(None);
     }
     let retained = storage.reserve(filament_exact::length_amount(output.len()))?;
     Ok(String::from_utf8(output)
@@ -146,6 +149,16 @@ fn bounded_model_state(
             raw,
             _storage: retained,
         }))
+}
+
+fn check_admission(
+    reservation: &mut IdentityAdmission<'_>,
+) -> Result<(), InspectFailure<InspectCause>> {
+    match reservation.stopped() {
+        Ok(()) => Ok(()),
+        Err(CauseCodecError::Stopped(stop)) => Err(stop.into()),
+        Err(_) => Err(incompatible().into()),
+    }
 }
 
 /// Project only the semantic member of the model simulation state's canonical
