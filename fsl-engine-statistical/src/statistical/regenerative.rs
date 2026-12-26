@@ -127,8 +127,17 @@ impl Cycles {
             &n.mul(&n.mul(&estimate, &estimate)?, &self.ll)?,
         )?;
         let variance = quotient(&squares, &n.sub(&count, &one)?, n)?;
-        let spread = n.add(&variance, &quotient(&one, &count, n)?)?;
         let mean_weight = quotient(&self.l, &count, n)?;
+        // The floor that keeps a degenerate sample's interval open is in the
+        // units of `Y - A·L`, so it grows with the mean cycle weight: a long
+        // cycle gets no narrower an interval than a one-position cycle.
+        let mean_square = n.mul(&mean_weight, &mean_weight)?;
+        let scale = if n.gt(&mean_square, &one)? {
+            mean_square
+        } else {
+            n.int(1)?
+        };
+        let spread = n.add(&variance, &quotient(&scale, &count, n)?)?;
         if let Some(limit) = limit {
             // z²·(S² + 1/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
             let numerator = n.mul(&n.mul(z_upper, z_upper)?, &spread)?;
@@ -204,7 +213,8 @@ mod tests {
         let inner = n
             .add(
                 &quotient(&squares, &n.int(4).expect("4"), &n).expect("variance"),
-                &ratio(1, 5, &n),
+                // The floor is L̄² / n: (9/5)² / 5.
+                &ratio(81, 125, &n),
             )
             .expect("spread");
         let root = sqrt(&inner, &n).expect("root").upper;

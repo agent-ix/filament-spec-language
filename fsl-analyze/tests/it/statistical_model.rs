@@ -253,6 +253,10 @@ impl RegenerationWalk for UnusedWalk {
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         panic!("the SPRT tests do not request a regenerative walk")
     }
+
+    fn start_recurs(&mut self, _max_states: u64) -> Result<bool, SampleHalt> {
+        Ok(true)
+    }
 }
 
 struct CandidateStopSampler;
@@ -3231,6 +3235,36 @@ fn fractions_are_decided_over_the_models_behaviours() {
         ));
         assert_eq!(parallel, long_run, "workers={workers}");
     }
+}
+
+/// A chain that leaves its start state for good has no long-run fraction the
+/// cycles back to that state can estimate: here `healthy` holds until the
+/// first fault, one tick in a thousand, and never again, so its long-run
+/// fraction is 0, while about nine runs in ten close 100 clean cycles first.
+#[trace("TC-625", "FR-190-AC-2")]
+#[test]
+fn a_long_run_claim_over_a_chain_that_leaves_its_start_is_not_accepted() {
+    let claim = "probabilistic Up using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.01, beta 0.01, indifference 0.01 \
+         { long_run_fraction holds(n.healthy) >= 0.9 }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = (pre(self.healthy) and not fault)",
+        "true: 1, false: 999",
+        false,
+        claim,
+    ));
+    let outcome = run(
+        &world,
+        "Up",
+        StatisticalMethod::Regenerative { min_cycles: 100 },
+        StatisticalLimits::default(),
+        DEFAULT_MAX_WITNESSES,
+    )
+    .expect("the request is checked");
+    assert!(
+        matches!(outcome, StatisticalOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
 }
 
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.

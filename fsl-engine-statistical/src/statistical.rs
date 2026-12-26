@@ -415,6 +415,15 @@ pub trait RegenerationWalk {
     ///
     /// A [`SampleHalt`] when the step cannot be drawn.
     fn step(&mut self) -> Result<WalkStep, SampleHalt>;
+
+    /// Whether the behaviour's initial state is recurrent: every state
+    /// reachable from it can reach it again, shown over at most
+    /// `max_states` states. The regenerative method decides only when it is.
+    ///
+    /// # Errors
+    ///
+    /// A [`SampleHalt`] when the state space cannot be expanded.
+    fn start_recurs(&mut self, max_states: u64) -> Result<bool, SampleHalt>;
 }
 
 /// What a test decided, before its counts are attached.
@@ -1512,7 +1521,6 @@ impl Plan<'_> {
                         index,
                         subject,
                         sampler,
-                        regeneration,
                         tally,
                         witnesses,
                         &budget,
@@ -1541,6 +1549,21 @@ impl Plan<'_> {
             else {
                 continue;
             };
+            // The cycles estimate the long-run fraction only of a chain
+            // that keeps returning to its start state. A sample cannot show
+            // that: it may leave for good after the test has decided.
+            let max_states = self.request.limits.max_cycle_steps;
+            match walk.start_recurs(max_states) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Ok(TestEnd::Stopped(named_stop(
+                        StatisticalLimit::MaxCycleSteps.setting(),
+                        max_states,
+                        None,
+                    )));
+                }
+                Err(halt) => return halted(halt, &n),
+            }
             let (decision, bounds) =
                 interval_decision(claim.bound(), &interval.estimate, &interval.half_width, &n)?;
             return Ok(TestEnd::Decided(Decided {
@@ -1554,9 +1577,11 @@ impl Plan<'_> {
 
     /// FSpec FR-420 "Delay-weighted cycles": the first behaviour of the test
     /// terminated, so the test draws `N` fresh independent behaviours,
-    /// behaviour `j` (from 1) at trace index `j · m + test`. Each gives a value in `[0, 1]`: the
-    /// terminal limit when it terminates, its own `Σ Y / Σ L` when it closes
-    /// `min_cycles` cycles first. The estimate is their mean and the interval
+    /// behaviour `j` (from 1) at trace index `j · m + test`. Each gives its terminal limit, 0 or 1.
+    /// A terminal state is reachable, so the start state is transient and no
+    /// number of closed cycles gives a behaviour's limit: a behaviour that
+    /// does not terminate runs to `max_cycle_steps` without a return, or to
+    /// `max_draws`. The estimate is the mean of the limits and the interval
     /// the fixed-sample one, `v̄ ± ι`, over Okamoto's `N`.
     #[allow(clippy::too_many_arguments)] // the test's own context, passed once
     fn terminal_behaviours<S: BehaviourSampler>(
@@ -1564,7 +1589,6 @@ impl Plan<'_> {
         index: u32,
         subject: &TestSubject,
         sampler: &mut S,
-        regeneration: &Regeneration,
         tally: &mut Tally,
         witnesses: &mut Witnesses,
         budget: &Budget,
@@ -1608,7 +1632,7 @@ impl Plan<'_> {
                     tests: self.tests,
                 })?;
             let mut walk = sampler.walk(subject, self.request.seed, trace);
-            let mut run = Run::new(&n)?;
+            let mut since_return: u64 = 0;
             let value = loop {
                 if let Err(stop) =
                     budget.admit_size(Setting::StatisticalMaxDraws, tally.draws.saturating_add(1))
@@ -1617,7 +1641,7 @@ impl Plan<'_> {
                 }
                 if let Err(stop) = budget.admit_size(
                     Setting::StatisticalMaxCycleSteps,
-                    run.cycle_steps.saturating_add(1),
+                    since_return.saturating_add(1),
                 ) {
                     return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
                 }
@@ -1641,21 +1665,8 @@ impl Plan<'_> {
                     Ok(WalkStep::UndecidedSuccessor) => return Ok(undecided_successor(None)),
                     Ok(WalkStep::Terminal { holds }) => break n.int(i64::from(holds))?,
                     Ok(WalkStep::TimeLocked) => break n.int(0)?,
-                    Ok(WalkStep::Position {
-                        holds,
-                        weight,
-                        returned,
-                    }) => {
-                        run.position(holds, weight.value(), &n)?;
-                        if !returned {
-                            continue;
-                        }
-                        run.close(true, &n)?;
-                        if run.counted(true).count() >= regeneration.min_cycles {
-                            break run
-                                .estimate(true, &n)?
-                                .ok_or(StatisticalRefusal::Internal(EMPTY_FIXED_SAMPLE))?;
-                        }
+                    Ok(WalkStep::Position { returned, .. }) => {
+                        since_return = if returned { 0 } else { since_return + 1 };
                     }
                 }
             };

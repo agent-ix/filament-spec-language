@@ -57,7 +57,7 @@ FR-189's `StatisticalOutcome`, whose verdict basis records
   the step that leaves it.
 - After each closed cycle, with `n` cycles closed and `n >= min_cycles`,
   EN-4 SHALL compute the estimate `Â = Σ Y_k / Σ L_k` and the half-width
-  `z · √(S² + 1/n) / (L̄ · √n)`, with `S` the sample standard deviation of
+  `z · √(S² + max(1, L̄²)/n) / (L̄ · √n)`, with `S` the sample standard deviation of
   `Y_k − Â · L_k`, `L̄` the mean cycle weight and `z` the one-sided
   `1 − min(α', β')` normal quantile. The square root and the quantile SHALL
   be FSpec's rational bounds, rounded so the half-width rounds up.
@@ -68,6 +68,10 @@ FR-189's `StatisticalOutcome`, whose verdict basis records
   `max_cycle_steps`, its value and `statistical.max_cycle_steps`, which
   settles `incomplete`, `limit-reached{limit, value, setting}` (FR-191), so a
   transient initial state, which never regenerates, stops there.
+- Before a run decides, EN-4 SHALL show `s0` recurrent: every state reachable
+  from `s0` over the model's discrete graph can reach `s0` again. Where one
+  cannot, a successor is undecided or more than `max_cycle_steps` states are
+  reachable, the run SHALL stop as above, with no decision.
 - A cycle whose total weight is 0 SHALL be kept; a run whose closed cycles
   all have weight 0 has no estimate yet and continues.
 - A request naming the regenerative method for a claim that is not a

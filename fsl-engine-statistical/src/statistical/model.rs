@@ -96,6 +96,7 @@ use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use fsl_route::reductions::SymmetryDeclaration;
 
 pub(super) mod idle_clock;
+mod recurrence;
 mod window;
 
 use window::{ReplayHalt, Replayed};
@@ -2792,6 +2793,13 @@ impl ModelWalk<'_, '_, '_> {
 }
 
 impl RegenerationWalk for ModelWalk<'_, '_, '_> {
+    fn start_recurs(&mut self, max_states: u64) -> Result<bool, SampleHalt> {
+        let mut shared = self.shared.borrow_mut();
+        let (_, start) = shared.start(&self.test)?;
+        let Shared { system, ctx, .. } = &mut *shared;
+        recurrence::start_recurs(system, start, max_states, ctx)
+    }
+
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {
         match self.step_or_end() {
             Ok(step) => Ok(step),
