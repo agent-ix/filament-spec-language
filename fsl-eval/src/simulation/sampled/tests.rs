@@ -369,10 +369,15 @@ fn weighted_link(weights: [u8; 3], third: bool) -> World {
 
 /// FR-193: a sample taken beside a weight-0 operation replays from its own
 /// record, the replay drawing among the operations the sampler drew among.
-#[trace("TC-623", "FR-187-AC-3")]
+#[trace("TC-623", "FR-187-AC-5", "FR-193-AC-2")]
 #[test]
 fn a_sample_beside_a_weight_zero_operation_replays() {
-    for (weights, third) in [([0, 1, 0], false), ([1, 1, 0], true)] {
+    let mut mismatches = Vec::new();
+    for (weights, third) in [
+        ([0, 1, 0], false),
+        ([1, 1, 0], true),
+        ([0, 0, 0], false),
+    ] {
         let world = weighted_link(weights, third);
         for seed in 0..8 {
             let (result, _) = sample(&world, "Even", &sampler(), (seed, 0, 6), &Cancel::new());
@@ -399,12 +404,13 @@ fn a_sample_beside_a_weight_zero_operation_replays() {
                     ctx,
                 )
             });
-            assert!(
-                matches!(replayed, Ok(SampledReplay::Reproduced(_))),
-                "{weights:?} seed {seed}: {replayed:?}"
-            );
+            if !matches!(replayed, Ok(SampledReplay::Reproduced(_))) {
+                mismatches.push((weights, seed, replayed));
+                break;
+            }
         }
     }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
 }
 
 /// A cancelled handle stops the sample before its first step.

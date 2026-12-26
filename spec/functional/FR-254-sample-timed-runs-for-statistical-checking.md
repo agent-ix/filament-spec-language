@@ -209,7 +209,8 @@ server is available. Each estimate comes with its confidence and the grid
   on a stutter step), and how the run ended: a crossing step, a time-lock
   with its state and time stamp, a dense idle tail, or a window read in full
   (`complete`), as FSpec FR-410 "Sampled witness" states. Every draw of a race
-  (each racing identity's delay draw and each tie-break pick) is a choice of
+  (each racing identity's delay draw and each tie-break that consumes a
+  choice) belongs to
   the race's one step: EN-4 SHALL record it on the first step the race
   takes, at that step's index, and SHALL record no draw on a later tied step
   of the race. A long-run walk over a timed subject has no window; EN-4 SHALL

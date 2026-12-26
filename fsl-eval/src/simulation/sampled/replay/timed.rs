@@ -139,11 +139,6 @@ fn in_support(
     })
 }
 
-/// One racing identity of a replayed race, with the draws that place it.
-struct Racer {
-    step: GuardedStep,
-}
-
 /// One step a replayed tie takes.
 struct Fired {
     step: GuardedStep,
@@ -171,6 +166,7 @@ struct Race {
 /// races. A free delay, or a law with no draw in its window, is a race no
 /// sample takes. A recorded delay of a racing identity outside its window
 /// or support refuses before any draw is derived.
+#[implements("FSpec-FR-420-AC-8")]
 fn race_at(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
@@ -207,7 +203,7 @@ fn race_at(
         }
     }
     let mut choice = at.choice;
-    let mut racers: Vec<(StorageBox<Rational>, Racer)> = Vec::new();
+    let mut racers = Vec::new();
     let mut delays = Vec::new();
     let mut delay_mass = numbers.one()?;
     for (window, law) in windows.into_iter().zip(laws) {
@@ -243,12 +239,7 @@ fn race_at(
             },
         });
         delay_mass = numbers.mul(&delay_mass, &drawn.probability)?;
-        racers.push((
-            drawn.delay,
-            Racer {
-                step: window.transition,
-            },
-        ));
+        racers.push((drawn.delay, window.transition));
     }
     let mut least: Option<&StorageBox<Rational>> = None;
     for (delay, _) in &racers {
@@ -260,7 +251,7 @@ fn race_at(
     let Some(least) = least.cloned() else {
         return Ok(None);
     };
-    let mut tied: Vec<Racer> = racers
+    let mut tied: Vec<GuardedStep> = racers
         .into_iter()
         .filter(|(delay, _)| **delay == *least)
         .map(|(_, racer)| racer)
@@ -276,8 +267,8 @@ fn race_at(
     let mut current = state.clone();
     let mut ties = Vec::new();
     let mut fired: Vec<Fired> = Vec::with_capacity(tied.len());
-    loop {
-        let mut enabled = system
+    while !tied.is_empty() {
+        let enabled = system
             .steps(if fired.is_empty() { &delayed } else { &current }, ctx)
             .map_err(subject_stop)?;
         let eligible: Vec<(usize, &str)> = tied
@@ -286,9 +277,9 @@ fn race_at(
             .filter(|(_, racer)| {
                 enabled
                     .iter()
-                    .any(|(taken, _)| taken.transition() == racer.step.transition())
+                    .any(|(taken, _)| taken.transition() == racer.transition())
             })
-            .map(|(index, racer)| (index, racer.step.operation()))
+            .map(|(index, racer)| (index, racer.operation()))
             .collect();
         if eligible.is_empty() {
             break;
@@ -341,15 +332,14 @@ fn race_at(
         )?
         .ok_or_else(broken)?;
         let index = *group.members.get(identity).ok_or_else(broken)?;
-        let racer = tied.remove(index);
-        let reached = enabled
-            .drain(..)
-            .find(|(taken, _)| taken.transition() == racer.step.transition())
-            .map(|(_, reached)| reached)
+        let original = tied.remove(index);
+        let (taken, reached) = enabled
+            .into_iter()
+            .find(|(taken, _)| taken.transition() == original.transition())
             .ok_or_else(broken)?;
         current = reached.clone();
         fired.push(Fired {
-            step: racer.step,
+            step: taken,
             reached,
             factor,
         });

@@ -5996,32 +5996,102 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     };
 }
 
-/// FR-254 "Replay of draws" (TC-709 step 7): a three-way tie whose second
-/// pick is disabled by the first (`a` and `c` both leave `phase` 0). The
-/// race's five draws (three one-point delays and the two tie-breaks) are all
-/// on its first taken step, none is dropped, the later taken step records
-/// none, and the run replays `Reproduced`.
-#[trace("TC-709", "FR-193-AC-7")]
+/// After `a` or `c` wins the first pick, it disables the other and leaves
+/// `b` as the only eligible identity. The first step records all three
+/// delays and the first pick's draw. The second pick takes no draw.
+#[trace("TC-709", "FR-193-AC-7", "FSpec-FR-420-AC-8")]
 #[test]
-fn a_disabled_middle_tied_pick_drops_no_race_draw() {
+fn a_disabled_tied_identity_takes_no_tie_break_draw() {
     let world = tie_world(true);
-    // The first pick is `a` or `c` (items 0 or 2 of `[a, b, c]`) and the
-    // second the other of them (item 0 or 1 of the two left): the middle pick
-    // is not taken and `b` is.
     let (trace, run) = (0_u64..64)
         .map(|trace| (trace, tie_run(&world, trace)))
         .find(|(_, run)| {
-            let picks = run.steps.first().map(|step| tie_picks(&step.draws));
-            matches!(picks.as_deref(), Some([0, 1] | [2, 0]))
+            run.steps
+                .first()
+                .is_some_and(|step| matches!(tie_picks(&step.draws).first(), Some(0 | 2)))
         })
-        .expect("some trace disables its middle pick");
+        .expect("some trace picks a or c first");
     let [first, second] = &run.steps[..] else {
         panic!("two of the three tied steps are taken: {:?}", run.steps);
     };
-    assert_eq!(first.draws.len(), 5, "{:?}", first.draws);
     let indices: Vec<_> = first.draws.iter().map(|draw| draw.choice).collect();
-    assert_eq!(indices, [None, None, None, Some(0), Some(1)]);
+    assert_eq!(indices, [None, None, None, Some(0)]);
+    assert_eq!(first.probability.as_ref(), &ratio(1, 3));
+    assert_eq!(second.probability.as_ref(), &ratio(1, 1));
     assert_eq!(second.draws, []);
+    assert!(matches!(
+        tie_replay(&world, trace, &run.steps, &run.end),
+        Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+    ));
+}
+
+/// When `a` fires first, it disables positive `c`, exposing the zero-weight
+/// fallback between `b` and `d`. If `b` fires next, it re-enables `c`,
+/// which must then fire before the still-eligible `d` at the same instant.
+#[trace("FSpec-FR-420-AC-8", "FSpec-TC-2118", "FR-193-AC-7")]
+#[test]
+fn a_reenabled_positive_identity_precedes_an_eligible_zero_identity() {
+    let world = timed_world_with(
+        &[
+            ("a", &["phase"]),
+            ("b", &["phase", "inflight"]),
+            ("c", &["phase"]),
+            ("d", &["late"]),
+        ],
+        &format!(
+            "pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+             post Ad using v on M::Call::a {{ self.phase = 1 }}\n\
+             pre B using v on M::Call::b {{ not self.inflight }}\n\
+             post Bd using v on M::Call::b {{ self.inflight and \
+                 self.phase = (if pre(self.phase) = 1 then 2 else pre(self.phase)) }}\n\
+             pre C using v on M::Call::c {{ self.phase = 0 or self.phase = 2 }}\n\
+             post Cd using v on M::Call::c {{ self.phase = 3 }}\n\
+             pre D using v on M::Call::d {{ not self.late }}\n\
+             post Dd using v on M::Call::d {{ self.late }}\n\
+             delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::d ~ discrete {{ 1 ms: 1 }};\n\
+             workload Even on M {{ weight Call::a = 1; weight Call::b = 0; \
+                 weight Call::c = 1; weight Call::d = 0; }}\n\
+             {}",
+            window_claim("probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 3)]")
+        ),
+    );
+    let (trace, run) = (0..64)
+        .map(|trace| (trace, tie_run(&world, trace)))
+        .find(|(_, run)| tie_picks(&run.steps[0].draws).starts_with(&[0, 0]))
+        .expect("a trace chooses a and then b");
+    let [a, b, c, d] = &run.steps[..] else {
+        panic!("the four identities fire in one tie: {:?}", run.steps);
+    };
+    for (step, operation) in [(a, "Call/a"), (b, "Call/b"), (c, "Call/c"), (d, "Call/d")] {
+        let TransitionId::Operation(taken) = &step.transition else {
+            panic!("an operation step");
+        };
+        assert!(taken.operation().ends_with(operation), "{taken:?}");
+    }
+    assert_eq!(a.delay.as_deref(), Some(&ratio(1, 1)));
+    assert_eq!(b.delay.as_deref(), Some(&ratio(0, 1)));
+    assert_eq!(c.delay.as_deref(), Some(&ratio(0, 1)));
+    assert_eq!(d.delay.as_deref(), Some(&ratio(0, 1)));
+    assert_eq!(a.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(b.probability.as_ref(), &ratio(1, 2));
+    assert_eq!(c.probability.as_ref(), &ratio(1, 1));
+    assert_eq!(d.probability.as_ref(), &ratio(1, 1));
+    assert_eq!(tie_picks(&a.draws), [0, 0]);
+    let system = world.system();
+    let root = TestRoot::new();
+    for position in &run.run.positions()[1..] {
+        let step = position.step().expect("the step entering this position");
+        let step_post = system
+            .state_key(step.post(), Default::default(), &root.exec())
+            .expect("the step's discrete post-state has a key");
+        let position_state = system
+            .state_key(position.state().discrete(), Default::default(), &root.exec())
+            .expect("the position's discrete state has a key");
+        assert_eq!(step_post.1, position_state.1);
+    }
     assert!(matches!(
         tie_replay(&world, trace, &run.steps, &run.end),
         Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))

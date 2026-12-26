@@ -706,7 +706,7 @@ struct Candidate {
 /// orders ties one pick at a time among the identities still enabled, by the
 /// shares of [`tie_groups`]: the operation, then uniformly among its
 /// identities, without replacement.
-#[implements("FR-254-AC-10")]
+#[implements("FR-254-AC-10", "FSpec-FR-420-AC-8")]
 pub fn sample_timed_race(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
@@ -853,9 +853,9 @@ pub fn sample_timed_race(
         .ok_or(TimedRaceStop::TieDisabled)?;
     let mut current = state.clone();
     let mut steps: Vec<TimedRaceStep> = Vec::new();
-    loop {
+    while !tied.is_empty() {
         let first = steps.is_empty();
-        let mut enabled = system
+        let enabled = system
             .steps(if first { &delayed } else { &current }, ctx)
             .map_err(TimedRaceStop::Timed)?;
         let eligible: Vec<(usize, &str)> = tied
@@ -919,10 +919,9 @@ pub fn sample_timed_race(
         let op_probability = quotient(&group.share, &total, ctx)?;
         let tie_factor = quotient(&op_probability, &count, ctx)?;
         let candidate = tied.remove(index);
-        let reached = enabled
-            .drain(..)
+        let (guarded, reached) = enabled
+            .into_iter()
             .find(|(step, _)| step.transition() == candidate.step.transition())
-            .map(|(_, next)| next)
             .ok_or(TimedRaceStop::TieDisabled)?;
         let factor = if first {
             Numbers::of(ctx).mul(&delay_mass, &tie_factor)?
@@ -935,12 +934,12 @@ pub fn sample_timed_race(
             boxed(Numbers::of(ctx).zero()?, ctx)?
         };
         steps.push(TimedRaceStep {
-            transition: candidate.step.transition().clone(),
+            transition: guarded.transition().clone(),
             delay: step_delay,
             state: reached.clone(),
             probability: boxed(factor, ctx)?,
             draws: Vec::new(),
-            guarded: candidate.step,
+            guarded,
         });
         current = reached;
     }
@@ -987,7 +986,7 @@ enum Support {
 /// # Errors
 ///
 /// As [`sample_timed_race`] reads windows, weights and steps.
-#[implements("FR-190-AC-5")]
+#[implements("FR-190-AC-5", "FSpec-FR-420-AC-8")]
 pub fn timed_race_outcomes(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
@@ -1173,6 +1172,7 @@ fn exceeds(support: &Support, delay: &Rational, numbers: &Numbers<'_>) -> Result
 
 /// Every state the tie of `unpicked` can end in from `current`, pick by pick
 /// as [`sample_timed_race`] takes it.
+#[implements("FSpec-FR-420-AC-8")]
 fn tie_outcomes(
     system: &TimedSystem<'_, '_>,
     workload: &Workload,
@@ -1182,6 +1182,10 @@ fn tie_outcomes(
     ended: &mut Vec<TimedState>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), TimedRaceStop> {
+    if unpicked.is_empty() {
+        ended.push(current.clone());
+        return Ok(());
+    }
     let enabled = system.steps(current, ctx).map_err(TimedRaceStop::Timed)?;
     let mut eligible = Vec::new();
     for &index in &unpicked {
@@ -1365,7 +1369,7 @@ mod tests {
     #[trace("TC-708", "FSpec-FR-420-AC-8")]
     #[test]
     fn a_tie_shares_by_the_original_ready_counts() {
-        let ready = ["A", "A", "B"].map(str::to_owned);
+        let ready = ["A", "A", "B", "C"].map(str::to_owned);
         crate::simulation::test_route::with_ctx(|ctx| {
             let numbers = Numbers::of(ctx);
             let shares = |eligible: &[(usize, &str)], positive: &str| {
@@ -1389,7 +1393,7 @@ mod tests {
                 .expect("nonzero");
             let copy = |value: &Rational| numbers.copy(value).expect("copies");
             assert_eq!(
-                shares(&[(0, "A"), (1, "A"), (2, "B")], "none"),
+                shares(&[(0, "A"), (1, "A"), (2, "B")], "C"),
                 [(vec![0, 1], copy(&one)), (vec![2], copy(&one))]
             );
             assert_eq!(
