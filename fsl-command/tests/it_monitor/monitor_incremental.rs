@@ -187,6 +187,123 @@ mod limit_views;
 mod timed;
 
 #[test]
+#[trace("FR-643-AC-11", "FSpec-FR-364-AC-30")]
+fn sliding_monitor_identities_keep_absolute_breaches_with_zero_or_four_positions() {
+    let source = format!(
+        "{UNIT}\n temporal Reply using i over (r: Reading) clock \"steps\" on origin {{\n\
+            always (holds(r.level = 2) implies eventually[0,5] holds(r.level = 9))\n}}"
+    );
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    for retained_identities in [0, 4, 64] {
+        let limits = MonitorLimits {
+            retained_identities,
+            ..limits(DEFAULT_RETAINED_POSITIONS)
+        };
+        let request = || MonitorOpen {
+            clauses: clauses(&["Reply"]),
+            kind: MonitorTraceKind::Finite,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        };
+        let mut session =
+            MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let mut found = Vec::new();
+        for at in 0..11 {
+            let value = text(if at == 0 || at == 5 { 2 } else { 0 });
+            let step = session.step(sample(&value), &cancel).unwrap();
+            for (name, status) in &step.statuses {
+                if !step.changed.contains(name) || status.record().category.exit_code() != 10 {
+                    continue;
+                }
+                let position = status
+                    .settlement()
+                    .unwrap()
+                    .reading
+                    .as_ref()
+                    .unwrap()
+                    .position
+                    .unwrap();
+                let document = published_document(status.record().report());
+                let evidence = &document["disposition"]["temporal"]["counterexample"];
+                assert_eq!(evidence["trace_position"], position, "{document}");
+                let base = (at + 1_u64).saturating_sub(retained_identities);
+                let omitted = base.saturating_sub(position);
+                assert_eq!(
+                    evidence.get("omitted_prefix"),
+                    (omitted > 0)
+                        .then(|| serde_json::json!(omitted.to_string()))
+                        .as_ref()
+                );
+                let samples: Vec<_> = evidence["prefix"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|sample| sample["sample"].as_str().unwrap().parse::<u64>().unwrap())
+                    .collect();
+                assert_eq!(samples, (position.max(base)..=at).collect::<Vec<_>>());
+                let encoded = serde_json::to_vec(&document).unwrap();
+                if omitted > 0 {
+                    let Err(refusal) = spine::read_native_run_result(&encoded) else {
+                        panic!("the batch reader admitted monitor-only evidence");
+                    };
+                    assert!(refusal.to_string().contains("omitted_prefix"), "{refusal}");
+                }
+                found.push((at, position));
+            }
+            if at == 7 {
+                let saved = session.checkpoint().unwrap();
+                if retained_identities == 4 {
+                    let smaller = MonitorLimits {
+                        retained_identities: 0,
+                        ..limits.clone()
+                    };
+                    let mut resumed = MonitorSession::resume(
+                        world.unit.package(),
+                        &saved,
+                        request(),
+                        &smaller,
+                        &cancel,
+                    )
+                    .unwrap();
+                    let mut last = None;
+                    for _ in 8..11 {
+                        last = Some(resumed.step(sample(&text(0)), &cancel).unwrap());
+                    }
+                    let step = last.unwrap();
+                    let report = published_document(step.statuses[0].1.record().report());
+                    let evidence = &report["disposition"]["temporal"]["counterexample"];
+                    assert_eq!(evidence["trace_position"], 5);
+                    assert_eq!(evidence["omitted_prefix"], "6");
+                    assert_eq!(evidence["prefix"], serde_json::json!([]));
+                }
+                session = MonitorSession::resume(
+                    world.unit.package(),
+                    &saved,
+                    request(),
+                    &limits,
+                    &cancel,
+                )
+                .unwrap();
+                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+            }
+        }
+        assert_eq!(found, [(5, 0), (10, 5)], "window of {retained_identities}");
+        assert_eq!(
+            session.finish(&cancel).unwrap().records[0]
+                .category
+                .exit_code(),
+            10
+        );
+    }
+}
+
+#[test]
 #[trace("FR-643-AC-21", "FSpec-FR-114-AC-6", "FSpec-FR-114-AC-9")]
 fn window_monitor_breaches_are_reported_once_across_progress_and_resume() {
     let source = format!(
@@ -2091,11 +2208,11 @@ fn a_resumed_timestamped_session_keeps_the_pending_window_report() {
     ));
 }
 
-/// FR-643-AC-11 (TC-2324): `retained_identities` ends a pending clause
-/// `incomplete` while a settled clause keeps its report.
+/// FR-643-AC-11 (TC-2324): the identity window slides, and a settled
+/// clause keeps its deciding report.
 #[test]
 #[trace("TC-2324", "FR-643-AC-11")]
-fn retained_identities_end_a_pending_clause_incomplete() {
+fn retained_identities_slide_past_a_pending_clause() {
     use filament_semantic_value::catalog::Category;
     let world = world();
     let cancel = Cancel::new();
@@ -2127,8 +2244,9 @@ fn retained_identities_end_a_pending_clause_incomplete() {
     let at_four = &steps[3];
     let step = &steps[4];
     assert_eq!(category(step, 0), Category::Violation);
-    assert_eq!(category(step, 1), Category::Incomplete);
-    assert!(step.statuses.iter().all(|(_, status)| status.is_settled()));
+    assert_eq!(category(step, 1), Category::Pending);
+    assert!(step.statuses[0].1.is_settled());
+    assert!(!step.statuses[1].1.is_settled());
     // `Never` keeps B(3), whose counterexample lists three positions.
     let never = step.statuses[0].1.record().report();
     assert_eq!(
@@ -2146,14 +2264,9 @@ fn retained_identities_end_a_pending_clause_incomplete() {
             .as_ref()
             .map(|c| super::monitor::observed_counterexample(c).prefix.len())
     );
-    // `Below` ended on `monitor.retained_identities` at step 4 and a further
-    // observation leaves its report unchanged.
+    // The pending clause reads both observations after the window fills.
     let below = at_four.statuses[1].1.record().report();
-    assert!(
-        format!("{:?}", below.disposition).contains("monitor.retained_identities"),
-        "{:?}",
-        below.disposition
-    );
+    assert_eq!(below.category(), Category::Pending);
     assert_eq!(
         format!("{:?}", below.disposition),
         format!("{:?}", step.statuses[1].1.record().report().disposition)
@@ -2829,31 +2942,26 @@ fn members(report: &ClauseRunReport) -> String {
 /// Owned and carried reports share the same wire meaning even when their
 /// in-memory `FiniteWindowReportView` variants differ.
 fn published_members(report: &ClauseRunReport) -> serde_json::Value {
-    let fixture = FixtureContext::new();
-    let wire = fsl_foundation::identity_text::WireLimits::new(
-        fixture.bounds(),
-        fixture.storage(),
-    );
-    let mut output = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-        },
-    );
-    let bytes = spine::write_clause_run_result_for_with_admission(
-        report,
-        None,
-        None,
-        &mut output,
-        &wire,
-    )
-    .expect("the report has an admitted wire representation");
-    let mut document: serde_json::Value =
-        serde_json::from_slice(bytes.as_ref()).expect("the clause result is canonical JSON");
+    let mut document = published_document(report);
     document
         .as_object_mut()
         .expect("the clause result is an object")
         .remove("usage");
     document
+}
+
+fn published_document(report: &ClauseRunReport) -> serde_json::Value {
+    let fixture = FixtureContext::new();
+    let wire = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+        },
+    );
+    let bytes =
+        spine::write_clause_run_result_for_with_admission(report, None, None, &mut output, &wire)
+            .expect("the report has an admitted wire representation");
+    serde_json::from_slice(bytes.as_ref()).expect("the clause result is canonical JSON")
 }
 
 /// FR-820-AC-1 (TC-2320): `Bounded`, `Reaches` and `always holds(level <= 1)`

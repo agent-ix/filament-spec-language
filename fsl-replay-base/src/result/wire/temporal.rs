@@ -356,6 +356,9 @@ pub struct ObservedCounterexampleWire {
     pub initial_state: (),
     #[doc(hidden)]
     pub prefix: Vec<StepWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc(hidden)]
+    pub omitted_prefix: Option<String>,
     #[serde(rename = "loop")]
     #[doc(hidden)]
     pub loop_steps: Vec<StepWire>,

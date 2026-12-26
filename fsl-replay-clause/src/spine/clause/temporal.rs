@@ -1753,6 +1753,7 @@ pub(crate) fn streamed_sample_report(
     observed: fsl_eval::temporal::ObservedRun<TemporalOutcomeView>,
     usage: ClauseRunUsage,
     ctx: &EvalContext<'_>,
+    monitor: fsl_replay_engine::observed_counterexample::MonitorPrefix,
     trace: impl FnOnce() -> TraceInput,
 ) -> ClauseRunReport {
     let stopped = match (observed.stopped, &observed.result) {
@@ -1783,8 +1784,21 @@ pub(crate) fn streamed_sample_report(
     } else {
         TraceInput::Finite(Vec::new())
     };
+    let verdict = match &disposition {
+        ClauseDisposition::Temporal(verdict) => Some(verdict),
+        _ => None,
+    };
     let (disposition, counterexample) =
-        with_counterexample(node.clause(), &positions, disposition, observed.undefined);
+        match fsl_replay_engine::observed_counterexample::with_monitor_counterexample(
+            node.clause(),
+            &positions,
+            verdict,
+            observed.undefined,
+            monitor,
+        ) {
+            Ok(counterexample) => (disposition, counterexample),
+            Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
+        };
     ClauseRunReport {
         binding: None,
         basis: match &disposition {

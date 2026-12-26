@@ -571,6 +571,7 @@ impl<'a> ClauseState<'a> {
             observed,
             ClauseRunUsage::default(),
             ctx,
+            Default::default(),
             || TraceInput::Finite(self.seen.iter().map(|p| p.reference.clone()).collect()),
         );
         if let ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) = report.disposition {

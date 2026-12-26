@@ -663,6 +663,45 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
     assert_eq!(refusal.cause(), Some("invalid-value"));
 }
 
+#[test]
+#[trace("FSpec-FR-364-AC-31")]
+fn incomplete_observed_monitor_prefix_refuses_before_replay() {
+    let mut request = observed_replay_request(
+        "Reaches",
+        Unit::Infinite,
+        &[0, 1],
+        None,
+        0,
+        ObservedReplayExpectation::Formula,
+    );
+    let fsl_replay_base::result::ReplaySource::ObservedTemporal(envelope) = request.source.as_ref()
+    else {
+        unreachable!("the fixture constructs observed evidence");
+    };
+    let fixture = FixtureContext::new();
+    let mut packet = envelope
+        .to_packet(fixture.bounds(), fixture.storage())
+        .unwrap();
+    let evidence = packet.family_payload.as_mut().unwrap();
+    evidence.omitted_prefix = std::num::NonZeroU64::new(2);
+    evidence.prefix.clear();
+    let envelope = fsl_replay_base::witness::WitnessEnvelope::reconstruct(
+        packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
+    request.source = std::sync::Arc::new(fsl_replay_base::result::ReplaySource::ObservedTemporal(
+        Box::new(envelope),
+    ));
+    let refusal = replay_observed(request, fsl_replay_base::bounds::ReplayLimits::default())
+        .expect_err("an incomplete prefix cannot be independently replayed");
+    assert_eq!(refusal.code().as_str(), "invalid_runtime_input");
+    assert_eq!(refusal.cause(), Some("invalid-value"));
+    assert_eq!(refusal.pointer().as_deref(), Some("/omitted_prefix"));
+}
+
 /// Build an FR-331 observed temporal request for a generated temporal unit.
 /// `Bounded` (`eventually[0,1] holds(c.value = 2)`) over `Finite` 0, 1, 2 is
 /// a violation at position 0.

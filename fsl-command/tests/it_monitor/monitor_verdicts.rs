@@ -449,8 +449,12 @@ fn a_saved_state_refuses_changed_content_under_unchanged_names() {
     }
     let path = directory.path().join("saved.json");
     let saved = std::fs::read_to_string(&path).expect("the state is written");
-    for format in ["filament.monitor-state/1", "filament.monitor-state/2"] {
-        let older = saved.replace("filament.monitor-state/3", format);
+    for format in [
+        "filament.monitor-state/1",
+        "filament.monitor-state/2",
+        "filament.monitor-state/3",
+    ] {
+        let older = saved.replace("filament.monitor-state/4", format);
         assert_ne!(saved, older);
         std::fs::write(&path, older).expect("the state is rewritten");
         let (_, refused) = run(&original, Some("saved.json"), &next);

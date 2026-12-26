@@ -110,7 +110,7 @@ pub struct MonitorLimits {
 }
 
 /// The published default of `monitor.retained_identities`.
-pub const DEFAULT_RETAINED_IDENTITIES: u64 = 1_048_576;
+pub const DEFAULT_RETAINED_IDENTITIES: u64 = 4_096;
 
 /// The published default of `monitor.max_window_values` (FR-194).
 pub const DEFAULT_MAX_WINDOW_VALUES: u64 = fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES;

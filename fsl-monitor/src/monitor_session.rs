@@ -244,7 +244,7 @@ pub struct MonitorStep {
 }
 
 /// A session's checkpoint, bytes in the closed JSON form
-/// `filament.monitor-state/3`.
+/// `filament.monitor-state/4`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MonitorState(Vec<u8>);
 
@@ -322,7 +322,7 @@ pub struct MonitorSession<'a> {
 fn over_limit(limits: &MonitorLimits, state: &ClauseState<'_>) -> Option<(&'static str, u64)> {
     if state.retained() > limits.retained_positions {
         Some(("monitor.retained_positions", limits.retained_positions))
-    } else if state.cited() > limits.retained_identities {
+    } else if !state.has_identity_window() && state.cited() > limits.retained_identities {
         Some(("monitor.retained_identities", limits.retained_identities))
     } else {
         None
@@ -963,6 +963,7 @@ impl<'a> MonitorSession<'a> {
                     ClauseState::open(self.package, node, &self.clause_open(clause), context)
                         .map_err(|refusal| clause_failure(refusal, context))?;
                 state.track_breaches();
+                state.limit_identities(self.limits.retained_identities);
                 Ok(Slot {
                     record: record_of(
                         self.package,
@@ -1804,6 +1805,9 @@ impl<'a> MonitorSession<'a> {
         self.calls += 1;
         let mut statuses = Vec::with_capacity(self.slots.len());
         for slot in &mut self.slots {
+            if let Some(state) = &mut slot.state {
+                state.evict_identities();
+            }
             slot.announced = true;
             let clause = slot.record.clause.clone();
             let later = std::mem::take(&mut slot.later);
@@ -2268,7 +2272,7 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// `monitor-state-mismatch` for a state that is not a closed
-    /// `filament.monitor-state/3`, or whose package, clause selections, kind
+    /// `filament.monitor-state/4`, or whose package, clause selections, kind
     /// or binding differ from `package` and `request`.
     #[ix_trace_rs::string_edge]
     #[implements("FR-643-AC-4", "FR-643-AC-15")]
@@ -2396,16 +2400,17 @@ impl<'a> MonitorSession<'a> {
             match saved["trigger"].as_str() {
                 None => {
                     let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
-                    let state =
+                    let mut state =
                         ClauseState::from_bytes(package, node, &open, bytes.as_bytes(), context)
                             .map_err(|refusal| clause_failure(refusal, context))?;
-                    if timed
-                        && (state.cited() != session.seen
-                            || state.timed_bounds()
-                                != Some((session.timed_newest, session.through)))
+                    if state.position_count() != session.seen
+                        || timed
+                            && state.timed_bounds() != Some((session.timed_newest, session.through))
                     {
                         return Err(state_mismatch());
                     }
+                    state.limit_identities(session.limits.retained_identities);
+                    state.evict_identities();
                     slot.record = record_of(
                         package,
                         session.request.sources,
@@ -2465,7 +2470,7 @@ impl<'a> MonitorSession<'a> {
                     if timed {
                         let (last, through) = decided.timed_bounds().ok_or_else(state_mismatch)?;
                         let horizon = through.or(last).ok_or_else(state_mismatch)?;
-                        if decided.cited() > session.seen
+                        if decided.position_count() > session.seen
                             || reading.horizon != MonitorStamp::Exact(horizon)
                             || reading.through != through
                             || last.is_some_and(|last| {
@@ -2494,7 +2499,7 @@ impl<'a> MonitorSession<'a> {
                     slot.state = match &saved["state"] {
                         Json::Null => None,
                         Json::String(live) => {
-                            let live = ClauseState::from_bytes(
+                            let mut live = ClauseState::from_bytes(
                                 package,
                                 node,
                                 &open,
@@ -2503,13 +2508,16 @@ impl<'a> MonitorSession<'a> {
                             )
                             .map_err(|refusal| clause_failure(refusal, context))?;
                             if !live.follows_breaches()
-                                || live.cited() != session.seen
+                                || live.position_count() != session.seen
                                 || timed
                                     && live.timed_bounds()
                                         != Some((session.timed_newest, session.through))
                             {
                                 return Err(state_mismatch());
                             }
+                            live.limit_identities(session.limits.retained_identities);
+                            live.evict_identities();
+                            live.resume_later_breaches();
                             Some(live)
                         }
                         _ => return Err(state_mismatch()),
