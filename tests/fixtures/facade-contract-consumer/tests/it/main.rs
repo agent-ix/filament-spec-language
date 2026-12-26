@@ -403,7 +403,7 @@ function f using v(x: Integer): Integer pure { x }\n";
             .expect("claim ordinal fits the identity");
 
         let replay_limits = fsl_replay::ReplayLimits::default();
-        let make_request = || fsl_replay::decode_replay_request(
+        let make_request = |integer_bits, stage_limits| fsl_replay::decode_replay_request(
             fsl_replay::ReplayRequestWire {
                 certificate: None,
                 package: fsl_replay::ReplayPackage::read(&site.package, replay_limits.input_bytes)
@@ -440,7 +440,7 @@ function f using v(x: Integer): Integer pure { x }\n";
                 backend: "kani-backend-1".to_owned(),
                 state_environment: fsl_replay::StateEnvironment::new(vec![]),
                 value_limits: filament_exact::ValueLimits {
-                    integer_bits: 1 << 20,
+                    integer_bits,
                     decimal_digits: 1 << 20,
                     scale_expansion: 1 << 20,
                     text_input_bytes: 1 << 20,
@@ -449,7 +449,7 @@ function f using v(x: Integer): Integer pure { x }\n";
                     unit_edges: 1 << 10,
                     value_occurrences: 1 << 20,
                 },
-                stage_limits: std::collections::BTreeMap::new(),
+                stage_limits,
                 supplied_limits: None,
                 object_environment: None,
                 declared_domains: vec![],
@@ -509,9 +509,10 @@ function f using v(x: Integer): Integer pure { x }\n";
             obligation.model().cloned(),
             obligation.ordinal() + 1,
         );
+        let full_request = || make_request(1 << 20, Default::default());
         assert!(matches!(
             fsl_replay::check_closed_form(
-                make_request(),
+                full_request(),
                 &Default::default(),
                 &wrong_obligation,
                 &claim,
@@ -528,7 +529,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         // Change only the result identity, leaving the selected item and claim intact.
         assert!(matches!(
             fsl_replay::check_closed_form(
-                make_request(),
+                full_request(),
                 &Default::default(),
                 &obligation,
                 &claim,
@@ -541,7 +542,7 @@ function f using v(x: Integer): Integer pure { x }\n";
         ));
         assert!(matches!(
             fsl_replay::check_closed_form(
-                make_request(),
+                full_request(),
                 &Default::default(),
                 &wrong_obligation,
                 &claim,
@@ -558,7 +559,7 @@ function f using v(x: Integer): Integer pure { x }\n";
 
         assert!(matches!(
             fsl_replay::check_closed_form(
-                make_request(),
+                full_request(),
                 &Default::default(),
                 &obligation,
                 &claim,
@@ -567,6 +568,43 @@ function f using v(x: Integer): Integer pure { x }\n";
             ),
             Ok(fsl_replay::ClosedFormCheck::Agrees),
         ));
+
+        let value_stopped = fsl_replay::check_closed_form(
+            make_request(0, Default::default()),
+            &Default::default(),
+            &obligation,
+            &claim,
+            &result,
+            &cancel,
+        );
+        assert!(
+            matches!(
+                &value_stopped,
+                Ok(fsl_replay::ClosedFormCheck::Stopped(stop))
+                    if stop.setting == Some("value.integer_bits") && stop.bound == Some(0)
+            ),
+            "{value_stopped:?}",
+        );
+
+        let compile_stopped = fsl_replay::check_closed_form(
+            make_request(0, [("s3.nodes".to_owned(), 0)].into()),
+            &Default::default(),
+            &obligation,
+            &claim,
+            &result,
+            &cancel,
+        );
+        assert!(
+            matches!(
+                &compile_stopped,
+                Err(fsl_replay::CertificateRefusal::Recompile(refusal))
+                    if matches!(refusal, fsl_replay::ReplayRefusal::Recompile { refusal, .. }
+                        if refusal.limit().is_some_and(|limit|
+                            limit.setting() == fsl_foundation::Setting::S3Nodes
+                                && limit.configured_bound() == 0))
+            ),
+            "{compile_stopped:?}",
+        );
     }
 }
 
