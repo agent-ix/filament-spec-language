@@ -4423,7 +4423,20 @@ impl<'a> ClauseState<'a> {
                 let stream = ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), ctx)
                     .map_err(refusal::stream)?
                     .ok_or_else(mismatch)?;
-                if !state.window.get_mut().restore_observed_checkpoint(main, stream, positions) {
+                let undefined = if let Some(at) = stream.stopped() {
+                    let Some(TapeEntry::Held(sample)) = state.tape.entry(at) else {
+                        return Err(mismatch());
+                    };
+                    let read = read_sample_stop(package, clause, sample, at, ctx);
+                    if read.stopped.is_some() {
+                        return Err(mismatch());
+                    }
+                    read.undefined
+                } else {
+                    None
+                };
+                cancelled(ctx)?;
+                if !state.window.get_mut().restore_observed_checkpoint(main, stream, positions, undefined) {
                     return Err(mismatch());
                 }
             } else {

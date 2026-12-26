@@ -26,15 +26,11 @@ pub(in crate::temporal) struct ObservedRootProgress {
 
 impl ObservedRootProgress {
     pub(in crate::temporal) fn position_base(&self) -> Option<usize> {
-        self.stream
-            .stopped()
-            .is_none()
-            .then(|| usize::try_from(self.stream.len()).ok())
-            .flatten()
+        usize::try_from(self.stream.stopped().unwrap_or_else(|| self.stream.len())).ok()
     }
 
     pub(in crate::temporal) fn checkpoint(&self) -> Option<(super::WindowProgressState, Vec<u8>)> {
-        let base = self.position_base()?;
+        let base = usize::try_from(self.stream.len()).ok()?;
         let last = self.stream.len().checked_sub(1)?;
         let summary = super::WindowProgressState::observed_root(base, last, self.identity.clone());
         Some((summary, self.stream.to_state()?))
@@ -45,10 +41,7 @@ impl ObservedRootProgress {
         stream: ClauseStream,
         positions: usize,
     ) -> Option<Self> {
-        if stream.stopped().is_some()
-            || !stream.tracks_breaches()
-            || usize::try_from(stream.len()).ok() != Some(positions)
-        {
+        if !stream.tracks_breaches() || usize::try_from(stream.len()).ok() != Some(positions) {
             return None;
         }
         let identity = summary.observed_identity(positions)?;
@@ -83,20 +76,30 @@ impl ObservedRootProgress {
         let origin = TemporalPosition::new(0);
         let mut visits = 0_u64;
         let mut breached = Vec::new();
+        let mut terminal = None;
         for index in self.stream.len()..end {
             let primary_open = self.stream.violated().is_none() && self.stream.stopped().is_none();
-            let reading = if primary_open || monitor {
+            let reading = if terminal.is_none() && (primary_open || monitor) {
                 let at = TemporalPosition::new(index);
-                self.stream
-                    .advance(clause, letters, at, ctx)
-                    .map_err(stop_refusal)?;
                 visits += 1;
+                let evaluated = match self.stream.advance(clause, letters, at, ctx) {
+                    Ok(()) => true,
+                    Err(Stop::FamilyIncomplete(cause)) => {
+                        terminal = Some(TemporalOutcome::FamilyIncomplete(cause));
+                        false
+                    }
+                    Err(Stop::WindowLimit(limit)) => {
+                        terminal = Some(TemporalOutcome::WindowLimitReached(limit));
+                        false
+                    }
+                    Err(stop) => return Err(stop_refusal(stop)),
+                };
                 let found = self.stream.take_breaches();
                 let rejected = found.contains(&index);
                 if monitor {
                     breached.extend(found);
                 }
-                (primary_open && self.stream.stopped().is_none()).then_some((
+                (evaluated && primary_open && self.stream.stopped().is_none()).then_some((
                     0,
                     None,
                     if rejected { Cell::False } else { Cell::True },
@@ -122,7 +125,10 @@ impl ObservedRootProgress {
         let closed = progress.scope == ProgressClosure::Closed;
         let complete = matches!(progress.completeness,
             ProgressCompleteness::Complete { through } if through >= end.saturating_sub(1));
-        let outcome = self.stream.reading_outcome(ctx).map_err(stop_refusal)??;
+        let outcome = match terminal {
+            Some(outcome) => outcome,
+            None => self.stream.reading_outcome(ctx).map_err(stop_refusal)??,
+        };
         let pair = |at| SupportPair {
             position: TemporalPosition::new(at),
             atom,
@@ -185,6 +191,18 @@ impl ObservedRootProgress {
                 Vec::new(),
                 None,
             ),
+            TemporalOutcome::FamilyIncomplete(cause) => (
+                WindowVerdict::FamilyIncomplete(cause),
+                Basis::Unavailable,
+                Vec::new(),
+                None,
+            ),
+            TemporalOutcome::WindowLimitReached(limit) => (
+                WindowVerdict::WindowLimitReached(limit),
+                Basis::Unavailable,
+                Vec::new(),
+                None,
+            ),
             _ => {
                 return Err(TemporalRefusal::Fault(fault(
                     "observed-root-reads-only-its-atom",
@@ -202,6 +220,14 @@ impl ObservedRootProgress {
                 ctx.bounds().limits(),
             )
             .map_err(TemporalRefusal::Fault)?;
+        let assessment = if matches!(
+            verdict,
+            WindowVerdict::FamilyIncomplete(_) | WindowVerdict::WindowLimitReached(_)
+        ) {
+            Assessment::Failed
+        } else {
+            Assessment::Completed
+        };
         Ok((
             WindowEvaluation {
                 verdict,
@@ -211,7 +237,7 @@ impl ObservedRootProgress {
                 premises: Premises {
                     scope: progress.scope,
                     execution: progress.execution,
-                    assessment: Assessment::Completed,
+                    assessment,
                     completeness: progress.completeness,
                     watermark: progress.watermark.inclusive(),
                     lower_boundary: progress.lower_boundary,

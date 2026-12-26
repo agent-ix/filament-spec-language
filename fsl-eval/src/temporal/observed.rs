@@ -1147,7 +1147,7 @@ impl WindowMonitor {
 
 impl CarriedWindow {
     /// Save the observed root in the existing progress and position-stream
-    /// carriers. A typed evaluation stop still requires its retained input.
+    /// carriers. A typed undefined atom is recovered from its retained sample.
     pub fn observed_checkpoint(&self) -> Option<(super::WindowProgressState, Vec<u8>)> {
         self.observed_root.as_ref()?.checkpoint()
     }
@@ -1156,11 +1156,21 @@ impl CarriedWindow {
     pub fn restore_observed_checkpoint(
         &mut self,
         summary: super::WindowProgressState,
-        stream: super::ClauseStream,
+        mut stream: super::ClauseStream,
         positions: usize,
+        undefined: Option<FirstUndefined>,
     ) -> bool {
+        if stream.stopped() != undefined.as_ref().map(|reading| reading.position.index()) {
+            return false;
+        }
+        if let Some(reading) = undefined.as_ref() {
+            stream.restore_stop(Some(UndefinedEvaluation {
+                at: reading.position, cause: reading.cause.clone(),
+            }), None);
+        }
         self.observed_root =
             super::finite_window::ObservedRootProgress::resume(summary, stream, positions);
+        self.undefined = undefined;
         self.observed_root.is_some()
     }
 
@@ -1206,7 +1216,7 @@ impl CarriedWindow {
             let (evaluation, breaches) = carried.evaluate(
                 clause.clause(), atom, trace, &mut letters, self.track_observed_root, ctx,
             )?;
-            if self.track_observed_root {
+            if self.track_observed_root && evaluation.premises.assessment == super::Assessment::Completed {
                 self.observed_breaches.extend(breaches.into_iter().map(ObservedWindowBreach::Violated));
                 if let Some(undefined) = letters.undefined.as_ref() {
                     self.observed_breaches.push(ObservedWindowBreach::Undefined(undefined.clone()));
