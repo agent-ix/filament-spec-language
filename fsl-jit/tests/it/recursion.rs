@@ -136,6 +136,46 @@ fn long_acyclic_call_chain_uses_bounded_native_stack() {
         .expect("the acyclic chain completes on the small native stack");
 }
 
+#[trace("FR-560-AC-9")]
+#[test]
+fn checked_expression_depth_does_not_grow_the_preparation_stack() {
+    for depth in [10_000, 100_000] {
+        let declaration = format!(
+            "function deep using v(x: Int[0, 1]): Integer pure {{ x{} }}",
+            " + 1".repeat(depth)
+        );
+        let package = package_of(&declaration);
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn_scoped(scope, || {
+                    use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits};
+                    let prepared = match fsl_jit::Jit.prepare(
+                        &package,
+                        &crate::common::select(&["deep"]),
+                        &PrepareLimits::default(),
+                        &Cancel::new(),
+                    ) {
+                        Ok(prepared) => prepared,
+                        Err(PrepareFailure::Limit(_)) => return,
+                        Err(error) => panic!("depth {depth} failed preparation: {error:?}"),
+                    };
+                    assert!(
+                        unsupported_names(&prepared).is_empty(),
+                        "checked expression depth {depth} is supported"
+                    );
+                    let args = [int(1)];
+                    let expected = interpreted(&package, "deep", &args, ROOMY);
+                    let actual = jitted(&prepared, &package, "deep", &args, ROOMY);
+                    assert_eq!(actual.result, expected.result, "checked depth {depth}");
+                })
+                .expect("the small-stack thread starts")
+                .join()
+                .expect("deep checked expressions complete without overflowing the stack");
+        });
+    }
+}
+
 #[trace("FR-1056-AC-1", "FR-1056-AC-3", "FR-295-AC-3")]
 #[test]
 fn non_tail_recursive_sum_uses_heap_continuations() {
