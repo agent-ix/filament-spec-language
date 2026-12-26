@@ -61,7 +61,7 @@ use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
-use crate::value::PostTarget;
+use crate::value::{PostField, PostTarget};
 use crate::value::{Provenance, WrittenCollection};
 use filament_checked::model::timed::CheckedClockCollectionWrite;
 use filament_semantic_value::catalog::CatalogCode;
@@ -2019,15 +2019,14 @@ struct Plan<'p> {
     /// Whether the checked postcondition targets prove that result values do
     /// not affect either set of operation postconditions.
     result_independent: bool,
-    /// What the postconditions say about the receiver's fields, when the
+    /// What the postconditions say about the object fields, when the
     /// application is solved and narrowed rather than enumerated.
     narrowing: Option<&'p Narrowing>,
 }
 
 /// FR-120 "Directly solved assignments" and FR-851 "Narrowing": what the
-/// postconditions of one application say about each written field of its
-/// receiver, by field name.
-type Narrowing = BTreeMap<String, FieldTargets>;
+/// postconditions of one application say about each object and field slot.
+type Narrowing = BTreeMap<ObjectReference, BTreeMap<DeclarationKey, FieldTargets>>;
 
 /// The equation and bound conjuncts on one field, each with its `e`'s
 /// value (`None` when it was not `Completed`).
@@ -2055,7 +2054,7 @@ enum Allowed {
 
 impl Allowed {
     /// The positions of `domain`, the domain of a required field the frame
-    /// writes on the receiver, that `targets` admits; `None` when the
+    /// writes on an existing object, that `targets` admits; `None` when the
     /// application is enumerated instead: two equations assign the field,
     /// or an `e` the field reads has no value (FR-120 "Value", FR-851
     /// "Narrowing").
@@ -2541,9 +2540,9 @@ impl Run<'_, '_, '_, '_> {
     fn solved_domain(
         &self,
         field: &StateField,
-        narrowing: Option<&Narrowing>,
+        targets: Option<&FieldTargets>,
     ) -> Result<Option<Domain>, ExpansionFailure> {
-        let Some(targets) = narrowing.and_then(|narrowing| narrowing.get(&field.name)) else {
+        let Some(targets) = targets else {
             return Ok(None);
         };
         if targets.outside_domain && matches!(&*field.value_type, ValueType::Decimal(_)) {
@@ -2679,14 +2678,14 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// FR-120 "Directly solved assignments" and FR-851 "Narrowing": what
-    /// this application's postconditions say about its receiver's fields,
+    /// this application's postconditions say about its object fields,
     /// each conjunct's `e` evaluated once, or `None` when
     /// the application is enumerated. It is enumerated when its frame
     /// deletes or creates, a clause names `result`, two equations assign one
     /// field, or an `e` has no value (undefined, refused, stopped,
     /// or a non-integer bound), so that its findings and stops are the
     /// enumeration's.
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-120-AC-44")]
     fn narrowing(&self) -> Result<Option<Narrowing>, ExpansionFailure> {
         let effect = self.effect();
         if self.postconditions.is_empty()
@@ -2747,6 +2746,7 @@ impl Run<'_, '_, '_, '_> {
             let found = self.walk.system.evaluator().evaluate_post_targets(
                 &info.qualified,
                 &observations,
+                &|field| self.target_slot(field).is_some(),
                 &mut self.walk.ctx(),
             );
             let found = match found {
@@ -2769,39 +2769,30 @@ impl Run<'_, '_, '_, '_> {
                 return Ok(None);
             }
             for target in found.targets {
+                let field = match &target {
+                    PostTarget::Equation { field, .. }
+                    | PostTarget::OutsideDomain { field }
+                    | PostTarget::Bound { field, .. } => field,
+                };
+                let Some((object, field)) = self.target_slot(field) else {
+                    return Ok(None);
+                };
+                let accumulated = narrowing
+                    .entry(object.clone())
+                    .or_default()
+                    .entry(field.key.clone())
+                    .or_default();
                 match target {
-                    PostTarget::Equation { field, value } => {
+                    PostTarget::Equation { value, .. } => {
                         let size_bits = self
                             .walk
                             .system
                             .max_value_bits
                             .load(std::sync::atomic::Ordering::Relaxed);
-                        if size_bits > 0
-                            && self
+                        if size_bits > 0 && matches!(&*field.value_type, ValueType::Integer) {
+                            let domain = self
                                 .walk
-                                .system
-                                .fields
-                                .values()
-                                .flat_map(|fields| fields.iter())
-                                .find(|candidate| candidate.name == field)
-                                .is_some_and(|candidate| {
-                                    matches!(&*candidate.value_type, ValueType::Integer)
-                                })
-                        {
-                            let field_type = self
-                                .walk
-                                .system
-                                .fields
-                                .values()
-                                .flat_map(|fields| fields.iter())
-                                .find(|candidate| candidate.name == field)
-                                .map(|candidate| &candidate.value_type);
-                            let domain = field_type
-                                .map(|field_type| {
-                                    self.walk.value_domain(field_type, &self.walk.references())
-                                })
-                                .transpose()?
-                                .flatten();
+                                .value_domain(&field.value_type, &self.walk.references())?;
                             let cut = match (domain, value.as_ref()) {
                                 (Some(domain), Some(value @ Value::Integer(_))) => domain
                                     .index_of(value, &self.walk.ctx())
@@ -2826,26 +2817,57 @@ impl Run<'_, '_, '_, '_> {
                                 );
                             }
                         }
-                        narrowing.entry(field).or_default().equations.push(value);
+                        accumulated.equations.push(value);
                     }
-                    PostTarget::OutsideDomain { field } => {
-                        narrowing.entry(field).or_default().outside_domain = true;
+                    PostTarget::OutsideDomain { .. } => {
+                        accumulated.outside_domain = true;
                     }
                     PostTarget::Bound {
-                        field,
-                        operator,
-                        value,
+                        operator, value, ..
                     } => {
-                        narrowing
-                            .entry(field)
-                            .or_default()
-                            .bounds
-                            .push((operator, value));
+                        accumulated.bounds.push((operator, value));
                     }
                 }
             }
         }
         Ok(Some(narrowing))
+    }
+
+    /// Resolve the checked access in the object's effective type, so an
+    /// inherited or redefined read and aliases use the actual frame slot.
+    #[implements("FR-120-AC-44")]
+    fn target_slot(&self, target: &PostField) -> Option<(&ObjectReference, &StateField)> {
+        let system = self.walk.system;
+        let row = match &target.argument {
+            Some(object) => self.walk.rows.iter().find(|row| row.reference == *object)?,
+            None => self.row,
+        };
+        let attribute = system
+            .types
+            .attributes(row.type_id().clone())?
+            .into_iter()
+            .find(|attribute| attribute.stands_for(&target.declaration))?;
+        let field = system
+            .fields
+            .get(&row.type_key)?
+            .iter()
+            .find(|field| field.name == attribute.field().name())?;
+        if target.argument.is_some() {
+            if field.optional {
+                return None;
+            }
+            let mut value_type = &*field.value_type;
+            while let ValueType::Option(option) = value_type {
+                value_type = option.payload();
+            }
+            match value_type {
+                ValueType::Boolean | ValueType::Enum(_) | ValueType::Int(_) => {}
+                ValueType::Reference(owner)
+                    if !fsl_semantics::model::clock_reference::is_clock_type(owner) => {}
+                _ => return None,
+            }
+        }
+        Some((&row.reference, field))
     }
 
     /// Generate every candidate post-state of this application, one at a
@@ -2922,7 +2944,7 @@ impl Run<'_, '_, '_, '_> {
     /// every assignment of values to the fields the frame lets the operation
     /// write.
     #[implements("FR-120-AC-1", "FR-120-AC-3", "FR-120-AC-6", "FR-120-AC-13")]
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-120-AC-44")]
     fn fields_of_choice(
         &self,
         deleted: &BTreeSet<(&DeclarationKey, &str)>,
@@ -3019,6 +3041,10 @@ impl Run<'_, '_, '_, '_> {
                 {
                     continue;
                 }
+                let targets = plan
+                    .narrowing
+                    .and_then(|narrowing| narrowing.get(member.reference.as_ref()))
+                    .and_then(|fields| fields.get(&field.key));
                 let domain = match &post_populations {
                     Some(populations) => self.walk.attributed_field_domain(
                         member.type_key,
@@ -3033,20 +3059,13 @@ impl Run<'_, '_, '_, '_> {
                 let domain = match domain {
                     Some(domain) => domain,
                     None => self
-                        .solved_domain(field, plan.narrowing)?
+                        .solved_domain(field, targets)?
                         .ok_or_else(|| stop(BROKEN))?,
                 };
                 // `None` marks a field whose targets send the whole
                 // application back to enumeration.
-                let allowed = match plan
-                    .narrowing
-                    .and_then(|narrowing| narrowing.get(&field.name))
-                {
-                    Some(targets)
-                        if !member.created
-                            && !field.optional
-                            && member.reference.as_ref() == &self.row.reference =>
-                    {
+                let allowed = match targets {
+                    Some(targets) if !member.created && !field.optional => {
                         Allowed::of_selected(&domain, targets, &NarrowScope(self.walk))?
                     }
                     _ => Some(Allowed::All),

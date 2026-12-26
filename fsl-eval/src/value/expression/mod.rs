@@ -5123,6 +5123,7 @@ pub(crate) fn source_post_targets(
     package: &CheckedPackage,
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
+    admitted: &dyn Fn(&post_targets::PostField) -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<post_targets::PostTargets, CallFailure> {
     let setup = ClauseSetup::of(package, clause, observations, ctx)?;
@@ -5138,6 +5139,8 @@ pub(crate) fn source_post_targets(
     post_targets::targets(
         evaluator_body.root(),
         setup.declaration.binds_result(),
+        &frame,
+        admitted,
         |node| {
             let frame = bare::copy_frame(&*ctx, &frame)?;
             Machine::with_pre(

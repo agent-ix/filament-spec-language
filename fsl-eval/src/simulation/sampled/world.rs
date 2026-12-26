@@ -134,7 +134,7 @@ impl Model {
 
     /// The domain package document, each operation `queries` names returning
     /// its type.
-    fn document_with(&self, queries: &[(&str, &str)]) -> Vec<u8> {
+    fn document_with(&self, queries: &[(&str, &str)]) -> Json {
         let mut kinds = vec![
             ("object_type", meaning::OBJECT_TYPE),
             ("population", meaning::POPULATION),
@@ -204,8 +204,6 @@ impl Model {
                 "origin": Self::origin(&population),
             }],
         })
-        .to_string()
-        .into_bytes()
     }
 }
 
@@ -261,6 +259,39 @@ impl World {
         queries: &[(&str, &str)],
         evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
     ) -> Self {
+        Self::check_documents(
+            model,
+            profiles,
+            model.document_with(queries),
+            &[],
+            evaluator,
+        )
+    }
+
+    /// Build a fixture with model document edits and extra members in the same population.
+    pub(crate) fn with_population(
+        model: &Model,
+        extra: &[(&str, Json)],
+        edit: impl FnOnce(&mut Json),
+    ) -> Self {
+        let mut document = model.document_with(&[]);
+        edit(&mut document);
+        Self::check_documents(
+            model,
+            &[],
+            document,
+            extra,
+            &crate::value::S6aRewardEvaluator,
+        )
+    }
+
+    fn check_documents(
+        model: &Model,
+        profiles: &[(&str, &str)],
+        document: Json,
+        extra: &[(&str, Json)],
+        evaluator: &dyn fsl_semantics::model::reward::RewardEvaluator,
+    ) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let bounds = crate::simulation::test_route::bounds();
         let storage =
@@ -269,8 +300,8 @@ impl World {
             .iter()
             .map(|(name, identity)| format!("profile {name} = \"{identity}\";\n"))
             .collect::<String>();
-        let document = model.document_with(queries);
-        let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
+        let document = document.to_string();
+        let packages = fsl_model_intake::package_input([document.as_bytes()], &bounds, &storage)
             .expect("one model");
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\
@@ -323,14 +354,17 @@ impl World {
             .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:#?}"));
 
         let header = json!({"identity": model.package});
+        let members: Vec<_> = std::iter::once((model.key, &model.initial))
+            .chain(extra.iter().map(|(key, fields)| (*key, fields)))
+            .map(|(key, fields)| json!({"key": key, "type": model.ident(model.object), "fields": fields}))
+            .collect();
         let snapshot = json!({
             "format": "filament.state.snapshot/v1",
             "identity": {"authority": "test", "identity": "s0"},
             "observation": "current", "model": header,
             "anchor": {"kind": "initialization", "name": "start"},
             "populations": [{"population": model.ident(model.population), "complete": true,
-                "objects": [{"key": model.key, "type": model.ident(model.object),
-                    "fields": model.initial}]}],
+                "objects": members}],
         })
         .to_string()
         .into_bytes();
@@ -349,7 +383,10 @@ impl World {
             initial,
             universe: PopulationUniverse {
                 population,
-                keys: vec![model.key.to_owned()],
+                keys: std::iter::once(model.key)
+                    .chain(extra.iter().map(|(key, _)| *key))
+                    .map(str::to_owned)
+                    .collect(),
             },
         }
     }
@@ -409,6 +446,47 @@ impl World {
     /// The system over this world.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
         self.admit().expect("the system admits")
+    }
+
+    /// Exercise the same fixture through emitted, strictly admitted package bytes.
+    pub(crate) fn with_package_system<T>(&self, exercise: impl FnOnce(ModelSystem<'_>) -> T) -> T {
+        let limits = fsl_package::V2ReadLimits::fixture();
+        let read = fsl_package::read_evaluation_package(
+            &self.package,
+            fsl_semantics::library::LibraryName::new("fixture").expect("library name"),
+            self.packages(),
+            limits,
+            fsl_package::EmitLimits::fixture(),
+        )
+        .expect("strict package admission");
+        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+        let admitted = read.admitted();
+        let identities = fsl_package::identity_rows(read.emission(), admitted, &bounds, &storage)
+            .expect("the emitted identity rows");
+        let equality = fsl_package::equality_witness(read.emission(), admitted, &bounds, &storage)
+            .expect("the emitted equality witness");
+        let bare = fsl_package::BarePackage::new(admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &bounds,
+                &storage,
+            )
+            .expect("package supplies admit");
+        let input = crate::simulation::model::PackageModelInput::of_bounded(
+            &bare,
+            self.packages(),
+            ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("package model input");
+        exercise(
+            self.admit_input(input.input(), 1_000_000)
+                .expect("package model system"),
+        )
     }
 
     /// The workload declared `name`.

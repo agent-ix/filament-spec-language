@@ -207,6 +207,206 @@ fn state_graph_instance_keys_and_budget_stops() {
     );
 }
 
+/// The first expansion admits `0 -> 1`. In the second expansion the post
+/// admits the whole four-value frame, which cannot fit three charges.
+#[trace("TC-1581", "FR-621-AC-47")]
+#[test]
+fn qsl5004_native_incomplete_items_report_their_exploration() {
+    use crate::analyze_cli_support::{native_with_search_checkpoint, Fr290};
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::model::take_expansion_counts;
+
+    let ws = Workspace::new("candidate-stop-exploration");
+    let body =
+        "post VisitOne using v on M::Counter::inc { pre(self.value) = 0 implies self.value = 1 }\n\
+        always possible Back using v over (c: M::Counter) { c.value = 0 }\n\
+        always possible End using v over (c: M::Counter) { c.value = 3 }\n";
+    let limit = json!({"limits": {"max_candidates": 3}});
+    let request = request_over(
+        &ws,
+        &unit_text(body),
+        &document(false),
+        &[counter_snapshot(&[("a", 0)])],
+        json!({"items": [{"claim": "Back", "temporal": limit}, {"claim": "End", "temporal": limit}]}),
+    );
+    let counts = |item: &Value, index: u64, name: &str| {
+        assert_eq!(item["request_index"], index, "{item}");
+        assert_eq!(item["claim_name"], name, "{item}");
+        assert_eq!(label(item), "incomplete", "{item}");
+        assert_eq!(item["exploration"]["states"], "2", "{item}");
+        assert_eq!(item["exploration"]["transitions"], "1", "{item}");
+    };
+    let candidate_stop = |item: &Value| {
+        let cause = &item["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{item}");
+        assert_eq!(cause["limit"], "max_candidates", "{item}");
+        assert_eq!(cause["setting"], "expansion.max_candidates", "{item}");
+        assert_eq!(cause["value"], 3, "{item}");
+    };
+
+    let _ = take_expansion_counts();
+    let limited = analyze(&request);
+    let shared = take_expansion_counts();
+    assert!(
+        shared.engine_read > 0,
+        "the claims share the first expansion: {shared:?}"
+    );
+    for (index, name) in ["Back", "End"].into_iter().enumerate() {
+        let item = limited.item(index);
+        counts(&item, index as u64, name);
+        candidate_stop(&item);
+    }
+
+    let checkpoints = std::cell::Cell::new(0);
+    let cancelled = native_with_search_checkpoint(
+        &ws,
+        &request,
+        None,
+        None,
+        &Cancel::new(),
+        &mut Fr290,
+        &|index| {
+            if index.get() != 1 {
+                return None;
+            }
+            let seen = checkpoints.get();
+            checkpoints.set(seen + 1);
+            (seen == 1).then_some(CancelCause::Deadline)
+        },
+    );
+    assert_eq!(
+        checkpoints.get(),
+        2,
+        "sampled before and after the real engine run"
+    );
+    let first = &cancelled["items"][0];
+    counts(first, 0, "Back");
+    candidate_stop(first);
+    let item = &cancelled["items"][1];
+    counts(item, 1, "End");
+    assert_eq!(item["record"]["cause"]["kind"], "cancelled", "{item}");
+    assert_eq!(item["record"]["cause"]["source"], "deadline", "{item}");
+
+    let interrupted = cancel_during_second_expansion(&request);
+    let first = interrupted.item(0);
+    counts(&first, 0, "Back");
+    assert_eq!(first["record"]["cause"]["kind"], "cancelled", "{first}");
+    assert_eq!(first["record"]["cause"]["source"], "deadline", "{first}");
+    let skipped = interrupted.item(1);
+    assert_eq!(skipped["request_index"], 1, "{skipped}");
+    assert_eq!(skipped["claim_name"], "End", "{skipped}");
+    assert_eq!(label(&skipped), "incomplete", "{skipped}");
+    assert_eq!(skipped["record"]["cause"]["kind"], "cancelled", "{skipped}");
+    assert_eq!(
+        skipped["record"]["cause"]["source"], "deadline",
+        "{skipped}"
+    );
+    assert!(skipped.get("exploration").is_none(), "{skipped}");
+}
+
+/// The first model expansion admits `0 -> 1`. Neither safety formula has
+/// a bad prefix there, so each product admits the same one edge before
+/// the second model expansion stops.
+#[trace("TC-1581", "FR-621-AC-47")]
+#[test]
+fn qsl5055_native_temporal_items_retain_partial_product_counts() {
+    use fsl_eval::simulation::model::take_expansion_counts;
+
+    let ws = Workspace::new("temporal-candidate-stop-exploration");
+    let body = format!(
+        "post VisitOne using v on M::Counter::inc {{ pre(self.value) = 0 implies self.value = 1 }}\n{}{}",
+        bounded(),
+        below_three(),
+    );
+    let limit = json!({"limits": {"max_candidates": 3}});
+    let request = request_over(
+        &ws,
+        &unit_text(&body),
+        &document(false),
+        &[counter_snapshot(&[("a", 0)])],
+        json!({"items": [{"claim": "Bounded", "temporal": limit}, {"claim": "BelowThree", "temporal": limit}]}),
+    );
+    let counts = |item: &Value| {
+        assert_eq!(item["record"]["backend"], "en-1", "{item}");
+        assert_eq!(label(item), "incomplete", "{item}");
+        assert_eq!(item["exploration"]["states"], "2", "{item}");
+        assert_eq!(item["exploration"]["transitions"], "1", "{item}");
+    };
+
+    let _ = take_expansion_counts();
+    let limited = analyze(&request);
+    let shared = take_expansion_counts();
+    assert!(
+        shared.engine_read > 0,
+        "the temporal items share the first expansion: {shared:?}"
+    );
+    for (index, name) in ["Bounded", "BelowThree"].into_iter().enumerate() {
+        let item = limited.item(index);
+        assert_eq!(item["request_index"], index as u64, "{item}");
+        assert_eq!(item["claim_name"], name, "{item}");
+        counts(&item);
+        let cause = &item["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{item}");
+        assert_eq!(cause["limit"], "max_candidates", "{item}");
+        assert_eq!(cause["setting"], "expansion.max_candidates", "{item}");
+        assert_eq!(cause["value"], 3, "{item}");
+    }
+
+    let interrupted = cancel_during_second_expansion(&request);
+    let first = interrupted.item(0);
+    counts(&first);
+    let skipped = interrupted.item(1);
+    assert!(skipped.get("exploration").is_none(), "{skipped}");
+    for (index, (item, name)) in [(&first, "Bounded"), (&skipped, "BelowThree")]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(item["request_index"], index as u64, "{item}");
+        assert_eq!(item["claim_name"], name, "{item}");
+        assert_eq!(label(item), "incomplete", "{item}");
+        assert_eq!(item["record"]["cause"]["kind"], "cancelled", "{item}");
+        assert_eq!(item["record"]["cause"]["source"], "deadline", "{item}");
+    }
+}
+
+/// Trip the real verdict token on the first poll after the engine begins
+/// to generate the second state's expansion. The first expansion has
+/// already placed its successor and edge in the graph.
+fn cancel_during_second_expansion(path: &std::path::Path) -> crate::analyze_cli_support::Run {
+    use crate::analyze_cli_support::{Fr290, Run};
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::model::take_expansion_counts;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let owner = Arc::new(OnceLock::<Cancel>::new());
+    let observer = Arc::downgrade(&owner);
+    let generated = AtomicU64::new(0);
+    let _ = take_expansion_counts();
+    let cancel = Cancel::observing(move || {
+        let count = take_expansion_counts().engine_generated;
+        if count != 0 && generated.fetch_add(count, Ordering::Relaxed) + count >= 2 {
+            let owner = observer.upgrade().expect("the command owns its token");
+            owner
+                .get()
+                .expect("installed command token")
+                .cancel(CancelCause::Deadline);
+        }
+    });
+    owner
+        .set(cancel.clone())
+        .expect("set the observed command token once");
+    let result = fsl_command::command::analyze_with_providers(
+        path,
+        &mut Fr290,
+        Vec::new(),
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &cancel,
+    );
+    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+    Run::from_analyze_result(result)
+}
+
 /// FR-628-AC-4, AC-5: the evidence's instance key is the typed canonical
 /// universe key, the undefined arm carries its locus, and a budget stop
 /// settles by the claim's form.

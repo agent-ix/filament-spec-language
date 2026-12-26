@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-120 "Directly solved assignments" and FR-851 "Eligible conjuncts": what
-//! the top-level conjuncts of a postcondition say about the receiver's
-//! fields, with each conjunct's pre-state side evaluated once.
+//! the top-level conjuncts of a postcondition say about object fields,
+//! with each conjunct's pre-state side evaluated once.
 //!
-//! A conjunct is an *equation* `self.f = e` (either side), or the Boolean
+//! A conjunct is an *equation* `self.f = e` or `p.f = e` (either side), or the Boolean
 //! field literal `self.b` or `not self.b`; or a *bound* `self.f op e` (either
 //! side) with `op` one of `<`, `<=`, `>=`, `>`. In both, `e` reads only
 //! `pre(...)` terms, the operation's arguments and literals. Every other
@@ -19,22 +19,33 @@
 
 use filament_checked::node::{Connective, NodeKind};
 use filament_eval::FamilyOutcome;
-use filament_exact::{OrderingOperator, Outcome, SemanticStop, Stop, Value, ValueType};
-use filament_semantic_value::declaration::EqualityOperator;
+use filament_exact::{
+    ObjectReference, OrderingOperator, Outcome, SemanticStop, Stop, Value, ValueType,
+};
+use filament_semantic_value::declaration::{EqualityOperator, FieldRef};
 use ix_trace_rs::implements;
 
 use super::evaluate::node_source::NodeSource;
 use super::evaluate::short_circuit;
 use super::CallFailure;
 
-/// What one conjunct of a postcondition says about a field of `self`.
+/// A direct field read on the receiver or a bound operation argument.
+#[derive(Debug)]
+pub struct PostField {
+    /// The object argument when the read is through a parameter.
+    pub argument: Option<ObjectReference>,
+    /// The declaration used to check the read.
+    pub declaration: FieldRef,
+}
+
+/// What one conjunct of a postcondition says about an object field.
 #[derive(Debug)]
 pub enum PostTarget {
     /// `self.field = e`: `value` is `e`'s value, `None` when its evaluation
     /// was not `Completed`.
     Equation {
-        /// The field's declared name.
-        field: String,
+        /// The field read.
+        field: PostField,
         /// The value of `e`.
         value: Option<Value>,
     },
@@ -42,14 +53,14 @@ pub enum PostTarget {
     /// the decimal type it is read at, which is the field's own type: no value
     /// of the field's domain equals it, so the solved candidate set is empty.
     OutsideDomain {
-        /// The field's declared name.
-        field: String,
+        /// The field read.
+        field: PostField,
     },
     /// `self.field operator e`, the field on the left: `value` is `e`'s
     /// value, `None` when its evaluation was not `Completed`.
     Bound {
-        /// The field's declared name.
-        field: String,
+        /// The field read.
+        field: PostField,
         /// The comparison, read with the field as its left operand.
         operator: OrderingOperator,
         /// The value of `e`.
@@ -57,7 +68,7 @@ pub enum PostTarget {
     },
 }
 
-/// What a postcondition says about the receiver's fields.
+/// What a postcondition says about the application's object fields.
 #[derive(Debug, Default)]
 pub struct PostTargets {
     /// Whether the clause names `result`: an application with such a clause
@@ -70,10 +81,18 @@ pub struct PostTargets {
 /// The targets of the postcondition `body`, whose slot 0 is `self` and whose
 /// slot 1 is `result` when `binds_result`. `evaluate` computes one `e` or
 /// guard; it is called only for one that reads no post-state.
-#[implements("FR-851-AC-6", "FR-851-AC-7", "FR-851-AC-8")]
+#[implements(
+    "FR-851-AC-6",
+    "FR-851-AC-7",
+    "FR-851-AC-8",
+    "FR-851-AC-9",
+    "FR-120-AC-44"
+)]
 pub(super) fn targets<'a, N: NodeSource<'a>>(
     body: N,
     binds_result: bool,
+    frame: &[Option<Value>],
+    admitted: &dyn Fn(&PostField) -> bool,
     mut evaluate: impl FnMut(N) -> Result<FamilyOutcome<Value>, CallFailure>,
 ) -> Result<PostTargets, CallFailure> {
     if binds_result && reads_slot(body, 1) {
@@ -138,7 +157,9 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
                     }
                     // The left operand is evaluated first, so its own fault
                     // on some candidate is the conjunct's.
-                    Guard::Right if !operands_defined(left, &mut completed)? => break,
+                    Guard::Right if !operands_defined(left, frame, admitted, &mut completed)? => {
+                        break
+                    }
                     Guard::Left | Guard::Right => {}
                 }
                 continue;
@@ -159,7 +180,14 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
                     })
             }
             NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
-                match oriented(conjunct.at(*left), conjunct.at(*right)) {
+                let left = conjunct.at(*left);
+                let right = conjunct.at(*right);
+                let equation = if let Some(equation) = oriented(left, right) {
+                    Some(equation)
+                } else {
+                    admitted_argument_equation(left, right, frame, admitted, &mut completed)?
+                };
+                match equation {
                     Some((field, e)) => {
                         let value = completed(e)?;
                         Some(if value.is_none() && out_of_domain.get() {
@@ -270,8 +298,11 @@ fn plain_operand<'a, N: NodeSource<'a>>(node: N) -> bool {
 /// Whether `node`, a tree of connectives and `not`, has a value on every
 /// candidate: each of its leaves does, `completed` giving the value of a part
 /// that reads no post-state.
+#[implements("FR-851-AC-9")]
 fn operands_defined<'a, N: NodeSource<'a>>(
     node: N,
+    frame: &[Option<Value>],
+    admitted: &dyn Fn(&PostField) -> bool,
     completed: &mut impl FnMut(N) -> Result<Option<Value>, CallFailure>,
 ) -> Result<bool, CallFailure> {
     let mut pending = vec![node];
@@ -287,6 +318,16 @@ fn operands_defined<'a, N: NodeSource<'a>>(
                 continue;
             }
             _ if pre_only(next) => Some(next),
+            NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                let left = next.at(*left);
+                let right = next.at(*right);
+                if let Some((_, e)) = oriented(left, right) {
+                    Some(e)
+                } else {
+                    admitted_argument_equation(left, right, frame, admitted, completed)?
+                        .map(|(_, e)| e)
+                }
+            }
             NodeKind::Equality(_, _, left, right)
             | NodeKind::IeeeNumericEquality(left, right)
             | NodeKind::Order(_, _, left, right) => {
@@ -336,12 +377,59 @@ fn guard_of<'a, N: NodeSource<'a>>(left: N, right: N) -> Option<Guard> {
 
 /// The field and `e` of `left = right` or `right = left`, when one side is
 /// a field of `self` and the other reads no post-state.
-fn oriented<'a, N: NodeSource<'a>>(left: N, right: N) -> Option<(String, N)> {
+fn oriented<'a, N: NodeSource<'a>>(left: N, right: N) -> Option<(PostField, N)> {
     match (self_field(left), self_field(right)) {
         (Some(field), _) if pre_only(right) => Some((field, right)),
         (_, Some(field)) if pre_only(left) => Some((field, left)),
         _ => None,
     }
+}
+
+/// An equation whose direct post-state field read is through a parameter
+/// bound to an object reference. Result-slot reads are excluded by the caller.
+#[implements("FR-120-AC-44")]
+fn argument_equation<'a, N: NodeSource<'a>>(
+    left: N,
+    right: N,
+    frame: &[Option<Value>],
+) -> Option<(PostField, N, N)> {
+    [(left, right), (right, left)]
+        .into_iter()
+        .find_map(|(read, e)| {
+            let (slot, declaration) = direct_field(read)?;
+            let Some(Some(Value::Reference(argument))) = frame.get(slot) else {
+                return None;
+            };
+            (slot != 0 && pre_only(e)).then(|| {
+                (
+                    PostField {
+                        argument: Some(argument.clone()),
+                        declaration: declaration.clone(),
+                    },
+                    read,
+                    e,
+                )
+            })
+        })
+}
+
+/// Confirm the argument field against the application's live slots and the
+/// clause's observation before using it to prove an equation is defined.
+#[implements("FR-851-AC-9", "FR-120-AC-44")]
+fn admitted_argument_equation<'a, N: NodeSource<'a>>(
+    left: N,
+    right: N,
+    frame: &[Option<Value>],
+    admitted: &dyn Fn(&PostField) -> bool,
+    completed: &mut impl FnMut(N) -> Result<Option<Value>, CallFailure>,
+) -> Result<Option<(PostField, N)>, CallFailure> {
+    let Some((field, read, e)) = argument_equation(left, right, frame) else {
+        return Ok(None);
+    };
+    if admitted(&field) && completed(read)?.is_some() {
+        return Ok(Some((field, e)));
+    }
+    Ok(None)
 }
 
 /// `op` read with its operands swapped: `e < self.f` is `self.f > e`.
@@ -360,14 +448,25 @@ fn is_boolean<'a, N: NodeSource<'a>>(node: N) -> bool {
 
 /// The name of the required field `self.f` that `node` reads in the
 /// post-state.
-fn self_field<'a, N: NodeSource<'a>>(node: N) -> Option<String> {
+fn self_field<'a, N: NodeSource<'a>>(node: N) -> Option<PostField> {
+    let (slot, declaration) = direct_field(node)?;
+    (slot == 0).then(|| PostField {
+        argument: None,
+        declaration: declaration.clone(),
+    })
+}
+
+fn direct_field<'a, N: NodeSource<'a>>(node: N) -> Option<(usize, &'a FieldRef)> {
     match node.kind() {
         NodeKind::Attribute {
             reference,
             field,
             optional: false,
             ..
-        } if matches!(node.at(*reference).kind(), NodeKind::Local(0)) => Some(field.name.clone()),
+        } => match node.at(*reference).kind() {
+            NodeKind::Local(slot) => Some((*slot, field)),
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -813,7 +813,20 @@ pub(crate) fn native_with_search_controls_cancel(
     cancel: &filament_exact::Cancel,
     negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
 ) -> Value {
-    use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
+    native_with_search_checkpoint(ws, path, fingerprint, spill, cancel, negotiate, &|_| None)
+}
+
+/// Run native intake and settlement at a deterministic frontend checkpoint.
+pub(crate) fn native_with_search_checkpoint(
+    ws: &Workspace,
+    path: &Path,
+    fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
+    spill: Option<u64>,
+    cancel: &filament_exact::Cancel,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
+    checkpoint: fsl_analyze::analyze::ItemCheckpoint<'_>,
+) -> Value {
+    use fsl_analyze::analyze::document::{resolve_items, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
     let input = fsl_command::command::prepare_analyze(path, Default::default())
         .expect("native intake")
@@ -846,7 +859,7 @@ pub(crate) fn native_with_search_controls_cancel(
         &limits,
         &mut crate::route::TestRoot::with_limits(limits.value, cancel).exec(),
     );
-    crate::analyze_cli_support::settle_run_for_test(
+    settle_run_with_checkpoint_for_test(
         AnalyzeRun {
             source_observation: input.source_observation,
             package,
@@ -861,6 +874,8 @@ pub(crate) fn native_with_search_controls_cancel(
         },
         negotiate,
         cancel,
+        fsl_replay::Operation::Analyze,
+        checkpoint,
     )
     .expect("native results")
     .document

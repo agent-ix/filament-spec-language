@@ -24,8 +24,257 @@ use crate::simulation::expansion::ExpansionLimit;
 use crate::simulation::explore::{ExplorationLimits, Outcome};
 use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
 use crate::simulation::TransitionSystem;
+use fsl_semantics::model::intake::meaning;
 
 const PACKAGE: &str = "test/rover";
+
+/// A type-wide frame puts ten binary domains on each of two objects.
+/// Solving the argument's fields keeps the receiver equations in the
+/// defined prefix and the application builds only its one successor.
+#[trace("TC-2411", "FR-120-AC-44")]
+#[test]
+fn qsl5004_two_object_wide_frame_solves_both_objects() {
+    const LIMIT: u64 = 2_048;
+    const ROUTE_LIMIT: u64 = 64;
+    let apply = |system: ModelSystem<'_>, limit| {
+        let (applications, used) = apply_pair(&system, limit);
+        let successors = applications.map(|applications| {
+            assert!(applications.findings.is_empty());
+            for applied in &applications.successors {
+                let [Value::Reference(argument)] = applied.arguments.as_slice() else {
+                    panic!("one object argument");
+                };
+                assert_eq!(argument.object().as_str(), "target");
+                assert_eq!(applied.receiver.object().as_str(), "source");
+            }
+            keyed_applications(&system, &applications)
+        });
+        (successors, used)
+    };
+    let receiver_only = two_object_world(true, PostForm::Direct);
+    let (receiver, used) = apply(receiver_only.system(), ROUTE_LIMIT);
+    assert_eq!(used, 5);
+    assert_eq!(
+        receiver
+            .as_ref()
+            .expect("the receiver-only frame fits")
+            .len(),
+        1
+    );
+    assert_eq!(
+        receiver_only.with_package_system(|system| apply(system, ROUTE_LIMIT)),
+        (receiver.clone(), used)
+    );
+
+    let wide = two_object_world(false, PostForm::Direct);
+    assert_eq!(apply(wide.system(), ROUTE_LIMIT), (receiver.clone(), 5));
+    assert_eq!(
+        wide.with_package_system(|system| apply(system, ROUTE_LIMIT)),
+        (receiver, 5)
+    );
+
+    for post in [PostForm::Hidden, PostForm::Aliased] {
+        let world = two_object_world(false, post);
+        let system = world.system();
+        let (source, used) = apply_pair(&system, LIMIT);
+        assert!(
+            matches!(&source, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates))
+        );
+        assert_eq!(used, LIMIT);
+        let (source, used) = apply(system, ROUTE_LIMIT);
+        assert!(
+            matches!(&source, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates))
+        );
+        assert_eq!(used, ROUTE_LIMIT);
+        assert_eq!(
+            world.with_package_system(|system| apply(system, ROUTE_LIMIT)),
+            (source, used)
+        );
+    }
+}
+
+fn apply_pair(
+    system: &ModelSystem<'_>,
+    limit: u64,
+) -> (
+    Result<Applications, crate::simulation::expansion::ExpansionFailure>,
+    u64,
+) {
+    let state = initial(system);
+    crate::simulation::test_route::with_ctx(|ctx| {
+        let rows = rows_of(system, state.state(), ctx).expect("two nodes");
+        assert_eq!(rows.len(), 2);
+        let node = rows[0].type_id();
+        let operation = OperationRef {
+            declaring: node.clone(),
+            name: "step",
+            receiver: node.clone(),
+        };
+        let mut budget = CandidateCount::new(limit);
+        let applications =
+            system.apply_operation_matching(&state, &operation, &|_| true, None, &mut budget, ctx);
+        (applications, budget.used())
+    })
+}
+
+#[trace("TC-2411", "FR-851-AC-9")]
+#[test]
+fn qsl5004_true_right_guard_preserves_bounds_and_undefined_findings() {
+    let compare = |left, max, limit, expected_count, findings| {
+        let actual = argument_guard_world(left, max, false);
+        let reference = argument_guard_world(left, max, true);
+        let actual = actual.system();
+        let reference = reference.system();
+        let (solved, used) = apply_pair(&actual, limit);
+        let (enumerated, full) = apply_pair(&reference, u64::MAX);
+        let solved = solved.expect("the guarded application fits");
+        let enumerated = enumerated.expect("forced enumeration fits the reference limit");
+        assert_eq!(used, expected_count);
+        assert_eq!(full, 4 + u64::try_from(max).unwrap() + 1);
+        assert_eq!(solved.successors.len(), 1);
+        assert_eq!(
+            keyed_applications(&actual, &solved),
+            keyed_applications(&reference, &enumerated)
+        );
+        assert_eq!(undetermined(&solved).len(), findings);
+        assert_eq!(view(&solved).1, view(&enumerated).1);
+    };
+    compare("target.b = pre(target.b)", 4095, 2_048, 5, 0);
+    compare("target.b = pre(target.b) and self.isReady()", 3, 8, 8, 1);
+}
+
+fn argument_guard_world(left: &str, max: i64, enumerated: bool) -> World {
+    let mut post = format!("(({left}) or pre(self.x) = 0) and self.x <= pre(self.x)");
+    if enumerated {
+        post = format!("({post}) = true");
+    }
+    let fields = |source| json!({"source": {"boolean": source}, "b": {"boolean": true}, "x": {"integer": "0"}});
+    let model = Model {
+        package: PACKAGE,
+        object: "Node",
+        population: "nodes",
+        key: "source",
+        integers: vec![("X", 0, max)],
+        fields: vec![
+            ("source", BOOLEAN.to_owned()),
+            ("b", BOOLEAN.to_owned()),
+            ("x", format!("ix://{PACKAGE}/X")),
+        ],
+        operations: vec![
+            Operation {
+                name: "step",
+                parameters: vec![("target", format!("ix://{PACKAGE}/Node"))],
+                modifies: vec!["x"],
+            },
+            Operation {
+                name: "isReady",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: format!(
+            "pre Pair using v on M::Node::step {{ self.source and not target.source }}\n\
+             post Step using v on M::Node::step {{ {post} }}\n\
+             pre QueryDefined using v on M::Node::isReady {{ self.x != 1 }}\n\
+             body Query using v on M::Node::isReady() {{ true }}"
+        ),
+        initial: fields(true),
+    };
+    World::with_population(&model, &[("target", fields(false))], |document| {
+        let ops = &mut document["types"][1]["operations"];
+        let frame = &mut ops[0]["frame"];
+        frame["modifies_receiver"] = std::mem::replace(&mut frame["modifies"], json!([]));
+        ops[1]["returns"] = json!({"typeRef": BOOLEAN,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}, "nullable": false});
+    })
+}
+
+#[derive(Clone, Copy)]
+enum PostForm {
+    Direct,
+    Hidden,
+    Aliased,
+}
+
+fn two_object_world(receiver_only: bool, form: PostForm) -> World {
+    const FIELDS: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let flag = format!("ix://{PACKAGE}/Flag");
+    let fields = |role: &str| {
+        let value = |case: &str| json!({"variant": {"type": flag, "case": case}});
+        let mut fields: serde_json::Map<_, _> = FIELDS
+            .iter()
+            .map(|field| ((*field).to_owned(), value("Off")))
+            .collect();
+        fields.insert("role".to_owned(), value(role));
+        serde_json::Value::Object(fields)
+    };
+    let keep = FIELDS.map(|field| format!("target.{field} = pre(target.{field})"));
+    let update = FIELDS.map(|field| format!("self.{field} = M::Flag::On"));
+    let mut post = [keep, update].concat().join(" and ");
+    if matches!(form, PostForm::Hidden) {
+        post = format!("({post}) = true");
+    }
+    // Roles distinguish the only enabled application. With matching roles,
+    // the parameter and receiver bind the same object, so the equations
+    // target the same frame slots and enumeration must be used.
+    let target_role = if matches!(form, PostForm::Aliased) {
+        "Off"
+    } else {
+        "On"
+    };
+    let model = Model {
+        package: PACKAGE,
+        object: "Node",
+        population: "nodes",
+        key: "source",
+        integers: Vec::new(),
+        fields: FIELDS
+            .into_iter()
+            .chain(["role"])
+            .map(|field| (field, flag.clone()))
+            .collect(),
+        operations: vec![Operation {
+            name: "step",
+            parameters: vec![("target", format!("ix://{PACKAGE}/Node"))],
+            modifies: FIELDS.to_vec(),
+        }],
+        body: format!(
+            "pre Pair using v on M::Node::step {{ self.role = M::Flag::Off and target.role = M::Flag::{target_role} }}\n\
+             post Step using v on M::Node::step {{ {post} }}"
+        ),
+        initial: fields("Off"),
+    };
+    World::with_population(&model, &[("target", fields("On"))], |document| {
+        document["constructs"].as_array_mut().unwrap().push(json!({
+            "kind": {"module": PACKAGE, "name": "variant_type"}, "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "enumeration",
+                "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE}
+        }));
+        let types = document["types"].as_array_mut().unwrap();
+        let origin = types[0]["origin"].clone();
+        if receiver_only {
+            let frame = &mut types[0]["operations"][0]["frame"];
+            frame["modifies_receiver"] = std::mem::replace(&mut frame["modifies"], json!([]));
+        }
+        let variants = ["Off", "On"].map(|name| {
+            json!({
+                "identity": model.ident(&format!("variant/Flag-{name}")),
+                "name": name,
+                "origin": {"source": {
+                    "sourceIdentity": model.ident("spec"), "path": "spec.fspec",
+                    "startLine": 1, "startColumn": 1
+                }}
+            })
+        });
+        types.push(json!({
+            "identity": flag, "displayName": "Flag",
+            "kind": {"module": PACKAGE, "name": "variant_type"},
+            "roles": [], "origin": origin, "constraints": [], "extensions": [],
+            "unknownPolicy": "reject",
+            "variants": variants
+        }));
+    })
+}
 
 /// A solved integer equation selects its position in a size-ordered domain
 /// too large to scan, and an out-of-domain value selects no positions.
