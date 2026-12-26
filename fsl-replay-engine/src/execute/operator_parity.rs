@@ -23,8 +23,8 @@ use crate::scalar::{
     OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,
 };
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, Cancel, Integer, IntegerArithmetic, Outcome, Stop,
-    StorageBudget, Value,
+    divide, evaluate_integer_arithmetic, modulo, Bounds, Cancel, DivisionMember, Integer,
+    IntegerArithmetic, IntegerDomain, Outcome, Stop, StorageBudget, Value,
 };
 use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::StopRecord;
@@ -137,7 +137,13 @@ impl OperatorParityResult {
 /// the generated one on the proof projection.
 ///
 /// The only `Err` is a broken filament-exact invariant.
-#[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
+#[implements(
+    "FR-357-AC-7",
+    "FR-357-AC-8",
+    "FR-357-AC-9",
+    "FR-357-AC-10",
+    "FR-357-AC-21"
+)]
 fn compare(
     claim: &OperatorIdentity,
     ctx: &EvalContext<'_>,
@@ -196,6 +202,46 @@ fn compare(
             &bounds,
             ctx.builder(),
         ),
+        ScalarOperation::Divide {
+            left,
+            right,
+            profile,
+        }
+        | ScalarOperation::Remainder {
+            left,
+            right,
+            profile,
+        } => {
+            let member = if matches!(&claim.operation, ScalarOperation::Divide { .. }) {
+                DivisionMember::Quotient
+            } else {
+                DivisionMember::Remainder
+            };
+            let range = range
+                .checked_copy(&bounds, ctx.builder())
+                .map_err(|stop| super::stop_refusal(ctx, stop))?;
+            divide(
+                *profile,
+                member,
+                &left.exact(),
+                &right.exact(),
+                &IntegerDomain::Bounded(range),
+                &bounds,
+                ctx.builder(),
+            )
+        }
+        ScalarOperation::Modulo { left, right } => {
+            let range = range
+                .checked_copy(&bounds, ctx.builder())
+                .map_err(|stop| super::stop_refusal(ctx, stop))?;
+            modulo(
+                &left.exact(),
+                &right.exact(),
+                &IntegerDomain::Bounded(range),
+                &bounds,
+                ctx.builder(),
+            )
+        }
     };
     let exact = match evaluated(as_value(outcome)).map_err(ReplayRefusal::Fault)? {
         Evaluated::Outcome(exact) => exact,
@@ -311,13 +357,7 @@ pub fn replay_operator_parity(
     };
     let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let result = match settle(
-        &request,
-        packages,
-        &identity,
-        replay_limits,
-        &ctx,
-    ) {
+    let result = match settle(&request, packages, &identity, replay_limits, &ctx) {
         Ok(result) => result,
         Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
     };

@@ -2,7 +2,7 @@
 //! Scalar claim data and the checked comparison retained by an inconclusive record.
 use crate::result::{same_element, value_bytes, ReplaySource, ReplaySourceExt as _};
 use filament_exact::NodeKey;
-use filament_exact::{Integer, IntegerInterval, Origin, Value, ValueLimits};
+use filament_exact::{DivisionProfile, Integer, IntegerInterval, Origin, Value, ValueLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::QualifiedName;
@@ -34,6 +34,12 @@ pub enum ScalarOperator {
     Multiply,
     /// `filament.op.integer.negate`.
     Negate,
+    /// `filament.op.integer.div` under its checked profile.
+    Divide(DivisionProfile),
+    /// `filament.op.integer.rem` under its checked profile.
+    Remainder(DivisionProfile),
+    /// `filament.op.integer.mod`, always Euclidean.
+    Modulo,
 }
 
 /// The outcome of one scalar evaluation, FSL's exact one or the generated
@@ -204,8 +210,7 @@ impl ScalarOperand {
 }
 
 /// One filament-exact integer operator and its operands, in position order.
-/// Only the operators FSL lowers to a checked application node are here;
-/// integer division, remainder and modulo are added when FSL lowers them.
+/// Only operators lowered to a checked integer application node are here.
 #[derive(Debug, Eq, PartialEq)]
 pub enum ScalarOperation {
     /// `left + right`.
@@ -234,6 +239,31 @@ pub enum ScalarOperation {
         /// The operand.
         operand: ScalarOperand,
     },
+    /// The quotient under the checked integer division law.
+    Divide {
+        /// The dividend.
+        left: ScalarOperand,
+        /// The divisor.
+        right: ScalarOperand,
+        /// The selected law.
+        profile: DivisionProfile,
+    },
+    /// The remainder under the checked integer division law.
+    Remainder {
+        /// The dividend.
+        left: ScalarOperand,
+        /// The divisor.
+        right: ScalarOperand,
+        /// The selected law.
+        profile: DivisionProfile,
+    },
+    /// The Euclidean remainder.
+    Modulo {
+        /// The dividend.
+        left: ScalarOperand,
+        /// The divisor.
+        right: ScalarOperand,
+    },
 }
 
 impl ScalarOperation {
@@ -244,6 +274,9 @@ impl ScalarOperation {
             Self::Subtract { .. } => ScalarOperator::Subtract,
             Self::Multiply { .. } => ScalarOperator::Multiply,
             Self::Negate { .. } => ScalarOperator::Negate,
+            Self::Divide { profile, .. } => ScalarOperator::Divide(*profile),
+            Self::Remainder { profile, .. } => ScalarOperator::Remainder(*profile),
+            Self::Modulo { .. } => ScalarOperator::Modulo,
         }
     }
 
@@ -253,7 +286,10 @@ impl ScalarOperation {
             Self::Negate { operand } => (operand, None),
             Self::Add { left, right }
             | Self::Subtract { left, right }
-            | Self::Multiply { left, right } => (left, Some(right)),
+            | Self::Multiply { left, right }
+            | Self::Divide { left, right, .. }
+            | Self::Remainder { left, right, .. }
+            | Self::Modulo { left, right } => (left, Some(right)),
         }
     }
 
@@ -281,6 +317,28 @@ impl ScalarOperation {
             },
             Self::Negate { operand } => Self::Negate {
                 operand: operand.checked_copy(bounds, storage)?,
+            },
+            Self::Divide {
+                left,
+                right,
+                profile,
+            } => Self::Divide {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+                profile: *profile,
+            },
+            Self::Remainder {
+                left,
+                right,
+                profile,
+            } => Self::Remainder {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
+                profile: *profile,
+            },
+            Self::Modulo { left, right } => Self::Modulo {
+                left: left.checked_copy(bounds, storage)?,
+                right: right.checked_copy(bounds, storage)?,
             },
         })
     }
@@ -708,6 +766,8 @@ mod value_tests {
             panic!("divergence must return its original value");
         };
         assert!(std::ptr::eq(value.as_ref(), original));
-        assert!(matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!"));
+        assert!(
+            matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!")
+        );
     }
 }

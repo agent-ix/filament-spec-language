@@ -2778,11 +2778,15 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
 fn parity_unit() -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
+         profile d = \"filament.value.integer-division.floor/v1\";\n\
          function inc using v(x: Int[0, 9]): Integer pure {{ x + 1 }}\n\
          function inv using v(x: Int[1, 9]): Rational[0, 1; 1, 9] pure {{ 1 / x }}\n\
          function dec using v(x: Int[0, 9]): Integer pure {{ x - 1 }}\n\
          function dbl using v(x: Int[0, 9]): Integer pure {{ x * 2 }}\n\
          function neg using v(x: Int[0, 9]): Integer pure {{ -x }}\n\
+         function quotient using v(x: Int[-9, 9], y: Int[-9, 9]): Integer pure {{ if y != 0 then x div y else 0 }}\n\
+         function remainder using v(x: Int[-9, 9], y: Int[-9, 9]): Integer pure {{ if y != 0 then x rem y else 0 }}\n\
+         function modulo using v(x: Int[-9, 9], y: Int[-9, 9]): Integer pure {{ if y != 0 then x mod y else 0 }}\n\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     )
 }
@@ -3278,6 +3282,9 @@ mod operator_arm {
             ScalarOperation::Subtract { .. } => ("filament.op.integer.sub", "dec"),
             ScalarOperation::Multiply { .. } => ("filament.op.integer.mul", "dbl"),
             ScalarOperation::Negate { .. } => ("filament.op.integer.negate", "neg"),
+            ScalarOperation::Divide { .. } => ("filament.op.integer.div", "quotient"),
+            ScalarOperation::Remainder { .. } => ("filament.op.integer.rem", "remainder"),
+            ScalarOperation::Modulo { .. } => ("filament.op.integer.mod", "modulo"),
         }
     }
 
@@ -3337,6 +3344,20 @@ mod operator_arm {
             },
             ScalarOperation::Negate { operand } => ScalarOperation::Negate {
                 operand: fix(operand, 0),
+            },
+            ScalarOperation::Divide { left, right, profile } => ScalarOperation::Divide {
+                left: fix(left, 0),
+                right: fix(right, 1),
+                profile,
+            },
+            ScalarOperation::Remainder { left, right, profile } => ScalarOperation::Remainder {
+                left: fix(left, 0),
+                right: fix(right, 1),
+                profile,
+            },
+            ScalarOperation::Modulo { left, right } => ScalarOperation::Modulo {
+                left: fix(left, 0),
+                right: fix(right, 1),
             },
         }
     }
@@ -3457,6 +3478,63 @@ mod operator_arm {
 
     fn completed(value: i64) -> NativeOutcome {
         NativeOutcome::Completed(int(value))
+    }
+
+    fn signed_operand(value: i64) -> ScalarOperand {
+        ScalarOperand {
+            range: range(-9, 9),
+            ..operand(value)
+        }
+    }
+
+    #[trace("TC-904", "FR-357-AC-21")]
+    #[test]
+    fn tc_904_division_parity_checks_the_law_and_exact_outcome() {
+        use filament_exact::DivisionProfile::{Floor, Truncating};
+
+        let quotient = |profile, divisor| ScalarOperation::Divide {
+            left: signed_operand(-7),
+            right: signed_operand(divisor),
+            profile,
+        };
+        for (operation, expected) in [
+            (quotient(Floor, 2), completed(-4)),
+            (
+                ScalarOperation::Remainder {
+                    left: signed_operand(-7),
+                    right: signed_operand(-2),
+                    profile: Floor,
+                },
+                completed(-1),
+            ),
+            (
+                ScalarOperation::Modulo {
+                    left: signed_operand(-7),
+                    right: signed_operand(-2),
+                },
+                completed(1),
+            ),
+            (quotient(Floor, 0), NativeOutcome::Undefined),
+        ] {
+            let report = replayed(claim(operation, expected));
+            assert_eq!(kind(report.result()), "agrees", "{report:?}");
+        }
+
+        let mut excluded = claim(quotient(Floor, 2), NativeOutcome::RefusedOutOfRange);
+        excluded.result_range = range(-3, 3);
+        let report = replayed(excluded);
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        let report = replayed(claim(quotient(Floor, 0), completed(0)));
+        assert_eq!(kind(report.result()), "diverged", "{report:?}");
+
+        let report = replayed(claim(quotient(Truncating, 2), completed(-3)));
+        assert!(
+            matches!(report.result(), OperatorParityResult::Refused(refusal)
+                if matches!(refusal.as_ref(), ReplayRefusal::ScalarIdentity(mismatch)
+                    if matches!(mismatch.as_ref(), crate::execute::ScalarIdentityMismatch::Operator { .. }))),
+            "{report:?}"
+        );
     }
 
     /// The settlement an operator result names, for asserting each case of a
