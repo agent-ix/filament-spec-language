@@ -357,7 +357,21 @@ impl Encoder<'_, '_> {
                     values.push(Expression::Integer(local.clone()));
                     continue;
                 }
-                NodeKind::Negate(x) | NodeKind::Not(x) => [Some(*x), None, None],
+                NodeKind::Negate(x) => {
+                    // A source negative literal is a checked unary minus over
+                    // its literal magnitude, including in the predecessor.
+                    if let Some(NodeKind::Literal(CheckedLiteral(Value::Integer(magnitude)))) =
+                        kind(*x)
+                    {
+                        self.visit()?;
+                        let negated = self
+                            .arithmetic(IntegerArithmetic::Subtract(&Integer::zero(), magnitude))?;
+                        values.push(Expression::Integer(self.int(&negated)?));
+                        continue;
+                    }
+                    [Some(*x), None, None]
+                }
+                NodeKind::Not(x) => [Some(*x), None, None],
                 NodeKind::Arithmetic(_, x, y)
                 | NodeKind::Equality(_, _, x, y)
                 | NodeKind::Order(_, OrderedKind::Integers, x, y)

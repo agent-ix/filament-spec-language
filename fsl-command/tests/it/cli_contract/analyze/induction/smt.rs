@@ -131,9 +131,9 @@ impl ExternalProvider for Certified {
 }
 
 #[derive(Debug)]
-struct Unsupported(InductionEncodingRefusal);
+struct CheckProjection(Option<InductionEncodingRefusal>);
 
-impl ExternalProvider for Unsupported {
+impl ExternalProvider for CheckProjection {
     fn settle(
         &self,
         request: &ProviderRequest<'_>,
@@ -153,12 +153,23 @@ impl ExternalProvider for Unsupported {
             .iter()
             .map(|item| {
                 let selected = request.induction_selection(item.index()).unwrap();
-                let Err(refused) = selected.encode(&SmtEncodingLimits::default(), output, &exec)
-                else {
-                    panic!("unsupported selection produced executable queries");
-                };
-                assert_eq!(refused, self.0);
-                selected.unsupported_answer(&refused).unwrap()
+                match (
+                    selected.encode(&SmtEncodingLimits::default(), output, &exec),
+                    &self.0,
+                ) {
+                    (Err(refused), Some(expected)) => {
+                        assert_eq!(&refused, expected);
+                        selected.unsupported_answer(&refused).unwrap()
+                    }
+                    (Ok(queries), None) => {
+                        let step =
+                            std::str::from_utf8(queries.bytes(InductionQueryPart::Step)).unwrap();
+                        assert!(step.contains("(= p1 (+ p0 (- 1)))"), "{step}");
+                        selected.inconclusive_answer().unwrap()
+                    }
+                    (Err(refused), None) => panic!("negative predecessor refused: {refused}"),
+                    (Ok(_), Some(expected)) => panic!("expected projection refusal: {expected}"),
+                }
             })
             .collect())
     }
@@ -197,12 +208,26 @@ induction SequenceRank of P { base B; step S; order O; }
             json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]),
         );
         for input in inputs {
-            let engine = induction_engine(Box::new(Unsupported(refusal.clone())));
+            let engine = induction_engine(Box::new(CheckProjection(Some(refusal.clone()))));
             let document = prove(&case, &input, vec![engine]);
             let item = &document["items"][0];
             assert_eq!(item["record"]["result"], "unsupported", "{item}");
             assert_eq!(item["record"]["diagnostic"]["detail"]["form"], name);
         }
+    }
+}
+
+#[test]
+#[trace("FR-1064-AC-12")]
+fn checked_negative_predecessor_literal_has_the_same_role_in_both_paths() {
+    let (case, inputs) = paths_for_source(
+        &POSITIVE.replace("y = x + 1", "y = x + -1"),
+        json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]),
+    );
+    for input in inputs {
+        let engine = induction_engine(Box::new(CheckProjection(None)));
+        let document = prove(&case, &input, vec![engine]);
+        assert_eq!(document["items"][0]["record"]["result"], "inconclusive");
     }
 }
 
