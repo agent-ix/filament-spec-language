@@ -543,6 +543,7 @@ impl KernelState<'_, '_> {
         match &op.kind {
             OpKind::FrameEnter => return self.enter_frame(a),
             OpKind::FrameLeave => return self.leave_frame(a),
+            OpKind::ContinuationReturn => return self.return_to_continuation(a).map(|_| 0),
             OpKind::ContinuationRelease => return self.release_continuation(a),
             _ => {}
         }
@@ -1428,9 +1429,10 @@ impl KernelState<'_, '_> {
                     ))))
                 }
             }
-            OpKind::FrameEnter | OpKind::FrameLeave | OpKind::ContinuationRelease => {
-                Err(Halt::Fault("jit-frame-operation-is-handled"))
-            }
+            OpKind::FrameEnter
+            | OpKind::FrameLeave
+            | OpKind::ContinuationReturn
+            | OpKind::ContinuationRelease => Err(Halt::Fault("jit-frame-operation-is-handled")),
         }
     }
 
@@ -1444,8 +1446,10 @@ impl KernelState<'_, '_> {
         Ok(0)
     }
 
+    /// Release every activation entered since the continuation at `address`
+    /// was saved, and return the record's position.
     #[implements("FR-1056-AC-3")]
-    fn release_continuation(&mut self, address: i64) -> Result<i64, Halt> {
+    fn return_to_continuation(&mut self, address: i64) -> Result<usize, Halt> {
         let address =
             usize::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
         let position = self
@@ -1462,6 +1466,12 @@ impl KernelState<'_, '_> {
         while self.call_frames.len() > base_call_depth {
             self.leave_innermost()?;
         }
+        Ok(position)
+    }
+
+    #[implements("FR-1056-AC-3")]
+    fn release_continuation(&mut self, address: i64) -> Result<i64, Halt> {
+        let position = self.return_to_continuation(address)?;
         self.continuations.remove(position);
         Ok(0)
     }

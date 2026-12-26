@@ -9,7 +9,9 @@
 use std::collections::{HashMap, HashSet};
 
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, MemFlagsData, Value as Clif};
+use cranelift_codegen::ir::{
+    types, AbiParam, Block, FuncRef, InstBuilder, MemFlagsData, Value as Clif,
+};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
@@ -212,6 +214,8 @@ pub(crate) enum OpKind<'g> {
         slot: usize,
     },
     ContinuationRelease,
+    /// Leave the frames opened above a continuation's depth, keeping it.
+    ContinuationReturn,
     FrameLeave,
 }
 
@@ -1758,6 +1762,9 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 emitter.builder.ins().uextend(types::I64, record)
             };
             let zero = emitter.builder.ins().iconst(types::I64, 0);
+            // The activation that returned here is no longer live, so it does
+            // not count against whatever this continuation evaluates next.
+            let _ = emitter.shim_call(node, OpKind::ContinuationReturn, record_bits, zero);
             for (slot, offset, ty) in captured_slots {
                 let value = emitter.shim_call(
                     node,
@@ -2508,11 +2515,16 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                                 .then_some(*slot)
                         })
                         .ok_or_else(|| fault("jit-iteration-state-present"))?;
+                    // The step being resumed belongs to the enclosing fold, so
+                    // it goes on in that fold's driver, not the one started here.
+                    let enclosing = self
+                        .iteration_driver
+                        .ok_or_else(|| fault("jit-fold-driver-present"))?;
                     self.iteration_step_continuation(
                         node.at(parent.node),
                         iteration_slot,
                         child_ty,
-                        driver,
+                        enclosing,
                     )?
                 }
                 EvaluationFrameKind::Node => self.evaluation_continuation(
@@ -2587,19 +2599,12 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         let pointer = self.module.target_config().pointer_type();
         let zero = self.builder.ins().iconst(types::I64, 0);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let parent_function = match (self.return_function, self.identity_continuation) {
-            (Some(function), _) => function,
-            (None, Some(identity)) => {
-                let identity = self
-                    .module
-                    .declare_func_in_func(identity, self.builder.func);
-                self.builder.ins().func_addr(pointer, identity)
-            }
-            (None, None) => return Err(fault("jit-identity-continuation-present").into()),
-        };
+        let parent_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
         let parent_data = self
             .return_data
-            .unwrap_or_else(|| self.builder.ins().iconst(pointer, 0));
+            .ok_or_else(|| fault("jit-return-data-present"))?;
         let parent_function_bits = if pointer == types::I64 {
             parent_function
         } else {
@@ -2867,7 +2872,8 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         }
         let captured: Vec<_> = captured.into_iter().collect();
         let arithmetic_callback =
-            self.arithmetic_continuation(root, operator, left_result_ty, right_result_ty, 0, true)?;
+            // The resumed result is the right call's, the saved one the left's.
+            self.arithmetic_continuation(root, operator, right_result_ty, left_result_ty, 0)?;
         let left_callback = self.recursive_pair_continuation(
             root,
             right_call,
@@ -3323,8 +3329,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         node: CheckedNode<'g>,
         operator: Arithmetic,
         call_node: CheckedNode<'g>,
-        pending_node: Option<CheckedNode<'g>>,
-        call_is_right: bool,
+        pending_node: CheckedNode<'g>,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
         self.meter.visit_node()?;
@@ -3341,12 +3346,8 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         }) else {
             return Err(self.unsupported(node));
         };
-        let (pending, pending_ty) = match pending_node {
-            Some(pending_node) => self.emit(pending_node, depth + 1)?,
-            None => (self.builder.ins().iconst(types::I64, 0), Ty::Opaque),
-        };
-        let callback =
-            self.arithmetic_continuation(node, operator, result_ty, pending_ty, 0, call_is_right)?;
+        let (pending, pending_ty) = self.emit(pending_node, depth + 1)?;
+        let callback = self.arithmetic_continuation(node, operator, result_ty, pending_ty, 0)?;
         let mut call_values = Vec::with_capacity(arguments.len());
         for argument in arguments {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
@@ -3453,7 +3454,6 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         result_ty: Ty,
         pending_ty: Ty,
         pending_slot: usize,
-        call_is_right: bool,
     ) -> Result<FuncId, Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
@@ -3545,29 +3545,12 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 record_bits,
                 zero,
             );
-            let result = if matches!(node.kind(), NodeKind::Negate(_)) {
-                emitter.shim_call_typed(
-                    node,
-                    OpKind::Negate,
-                    (result, result_ty),
-                    (pending, pending_ty),
-                )
-            } else {
-                emitter.shim_call_typed(
-                    node,
-                    OpKind::Arithmetic(operator),
-                    if call_is_right {
-                        (pending, pending_ty)
-                    } else {
-                        (result, result_ty)
-                    },
-                    if call_is_right {
-                        (result, result_ty)
-                    } else {
-                        (pending, pending_ty)
-                    },
-                )
-            };
+            let result = emitter.shim_call_typed(
+                node,
+                OpKind::Arithmetic(operator),
+                (pending, pending_ty),
+                (result, result_ty),
+            );
             emitter.leave_on_failure();
             let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
@@ -3942,7 +3925,10 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     NodeKind::Call { function, .. } => Some(*function),
                     _ => None,
                 };
-                if tail_position
+                // The paths below hand the arithmetic result, a handle, straight
+                // to the return function, so it has to read a handle.
+                let handle_tail = tail_position && self.return_ty == Some(Ty::Opaque);
+                if handle_tail
                     && left_call.is_some_and(|function| self.is_recursive_call(function))
                     && right_call.is_some_and(|function| self.is_recursive_call(function))
                 {
@@ -3954,12 +3940,12 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         depth,
                     );
                 }
-                if tail_position && type_of(node.value_type()) == Some(Ty::Opaque) {
+                if handle_tail && type_of(node.value_type()) == Some(Ty::Opaque) {
                     if let Some((call, steps)) = self.recursive_left_arithmetic_chain(node) {
                         return self.emit_recursive_left_chain(node, call, steps, depth);
                     }
                 }
-                if tail_position
+                if handle_tail
                     && type_of(node.value_type()) == Some(Ty::Opaque)
                     && self.is_tail_recursive_arithmetic(node.at(*right), node.at(*left))
                 {
@@ -3967,8 +3953,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         node,
                         *operator,
                         node.at(*right),
-                        Some(node.at(*left)),
-                        true,
+                        node.at(*left),
                         depth,
                     );
                 }
@@ -4857,20 +4842,6 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     ) -> Result<(Clif, Ty), Failure> {
         match node.kind() {
             NodeKind::Negate(operand) => {
-                if let NodeKind::Call { function, .. } = node.at(*operand).kind() {
-                    if self.is_recursive_call(*function)
-                        && type_of(node.value_type()) == Some(Ty::Opaque)
-                    {
-                        return self.emit_recursive_arithmetic_continuation(
-                            node,
-                            Arithmetic::Subtract,
-                            node.at(*operand),
-                            None,
-                            true,
-                            depth,
-                        );
-                    }
-                }
                 let (a, ty) = self.emit(node.at(*operand), depth + 1)?;
                 let Ty::Int(low, high) = ty else {
                     let zero = self.builder.ins().iconst(types::I64, 0);
@@ -5106,10 +5077,15 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     self.builder.ins().ireduce(pointer, address_bits)
                 };
                 let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
-                if self.recursive_group.contains_key(function) {
-                    let same_group = self.is_recursive_call(*function);
-                    let same_group_tail = same_group && tail_position;
-                    if !same_group_tail {
+                if self.is_recursive_call(*function) {
+                    // A tail call hands the callee this emitter's return
+                    // function, so it is one only when that function reads the
+                    // representation the callee returns.
+                    let forwards = tail_position
+                        && self
+                            .return_ty
+                            .is_some_and(|ty| ty.repr() == result_ty.repr());
+                    if !forwards {
                         return self.emit_suspended_recursive_call(
                             node,
                             callee,
@@ -5117,38 +5093,24 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                             result_ty,
                         );
                     }
-                    let (return_function, return_data) = (self.return_function, self.return_data);
-                    let return_function =
-                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
-                    let return_data =
-                        return_data.ok_or_else(|| fault("jit-return-data-present"))?;
-                    if same_group_tail {
-                        let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
-                        let result = self.builder.ins().iconst(types::I64, 0);
-                        self.builder.ins().return_call(
-                            function_ref,
-                            &[self.context, address, return_function, return_data],
-                        );
-                        self.terminated = true;
-                        return Ok((result, result_ty));
-                    }
+                    let return_function = self
+                        .return_function
+                        .ok_or_else(|| fault("jit-return-function-present"))?;
+                    let return_data = self
+                        .return_data
+                        .ok_or_else(|| fault("jit-return-data-present"))?;
                     let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
-                    let call = self.builder.ins().call(
+                    let result = self.builder.ins().iconst(types::I64, 0);
+                    self.builder.ins().return_call(
                         function_ref,
                         &[self.context, address, return_function, return_data],
                     );
-                    let result = self.builder.inst_results(call)[0];
-                    self.leave_on_failure();
-                    let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
+                    self.terminated = true;
                     return Ok((result, result_ty));
                 }
-                if tail_position && self.is_recursive_call(*function) {
-                    let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
-                    let result = self.builder.ins().iconst(types::I64, 0);
-                    self.builder
-                        .ins()
-                        .return_call(function_ref, &[self.context, address]);
-                    self.terminated = true;
+                if self.recursive_group.contains_key(function) {
+                    let result =
+                        self.call_recursive_group(node, function_ref, address, arguments_builder)?;
                     return Ok((result, result_ty));
                 }
                 let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
@@ -5165,6 +5127,40 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             }
             _ => Err(self.unsupported(node)),
         }
+    }
+
+    /// Call into another recursive group natively: the callee runs its own
+    /// recursion on heap activations and returns here through the identity
+    /// continuation. Its tail calls leave frames open, so a continuation
+    /// record marks the depth to release them to.
+    #[implements("FR-1056-AC-2", "FR-1056-AC-3")]
+    fn call_recursive_group(
+        &mut self,
+        node: CheckedNode<'g>,
+        callee: FuncRef,
+        address: Clif,
+        frame: Clif,
+    ) -> Result<Clif, Failure> {
+        let pointer = self.module.target_config().pointer_type();
+        let identity = self
+            .identity_continuation
+            .ok_or_else(|| fault("jit-identity-continuation-present"))?;
+        let identity = self
+            .module
+            .declare_func_in_func(identity, self.builder.func);
+        let identity = self.builder.ins().func_addr(pointer, identity);
+        let no_data = self.builder.ins().iconst(pointer, 0);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let depth = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let _ = self.shim_call(node, OpKind::FrameEnter, frame, zero);
+        let call = self
+            .builder
+            .ins()
+            .call(callee, &[self.context, address, identity, no_data]);
+        let result = self.builder.inst_results(call)[0];
+        self.leave_on_failure();
+        let _ = self.shim_call(node, OpKind::ContinuationRelease, depth, zero);
+        Ok(result)
     }
 
     fn emit_connective(
