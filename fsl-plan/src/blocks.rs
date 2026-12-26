@@ -245,3 +245,63 @@ fn transfer_instruction(instruction: &Instr, live: &mut BTreeSet<SlotId>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1056-AC-1", "FR-1056-AC-3")]
+    fn call_resume_liveness_keeps_loop_state_and_excludes_return_parameter() {
+        let saved = SlotId(0);
+        let argument = SlotId(1);
+        let result = SlotId(2);
+        let comparison = SlotId(3);
+        let function = Function {
+            params: vec![Some(saved), Some(argument)],
+            slots: vec![Rep::Boolean; 4],
+            blocks: vec![
+                Block {
+                    params: vec![],
+                    instrs: vec![],
+                    end: Terminator::Call {
+                        callee: FunctionId(0),
+                        args: vec![argument],
+                        resume: BlockId(1),
+                        kind: CallKind::Activation,
+                    },
+                },
+                Block {
+                    params: vec![result],
+                    instrs: vec![Instr::Kernel {
+                        dst: comparison,
+                        op: OpId(0),
+                        args: [Some(result), Some(saved)],
+                    }],
+                    end: Terminator::Branch {
+                        on: comparison,
+                        then: Edge {
+                            to: BlockId(0),
+                            args: vec![],
+                        },
+                        otherwise: Edge {
+                            to: BlockId(2),
+                            args: vec![],
+                        },
+                    },
+                },
+                Block {
+                    params: vec![],
+                    instrs: vec![],
+                    end: Terminator::Return(result),
+                },
+            ],
+            result: Rep::Boolean,
+        };
+        let live = function.live_in();
+        assert_eq!(live[0], BTreeSet::from([saved, argument]));
+        assert_eq!(live[1], BTreeSet::from([saved, argument]));
+        assert_eq!(live[2], BTreeSet::from([result]));
+    }
+}
