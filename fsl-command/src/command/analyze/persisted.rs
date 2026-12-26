@@ -980,19 +980,18 @@ impl<'a> AnalyzeReadContext<'a> {
             }) {
                 return Err(AnalyzeReadError::Context("/items/certificate/provider"));
             }
-            let read: ReadItem = serde_json::from_value(item.clone())?;
             let graph = self.inputs.wire_graph(&self.selection, &ctx)?;
-            if Some(read.request_index) != expected["request_index"].as_u64()
-                || read.claim_name.as_ref() != Some(claim_name)
-                || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
+            let name = item["claim_name"].as_str();
+            if item["request_index"].as_u64() != expected["request_index"].as_u64()
+                || name != Some(claim_name.as_str())
+                || graph.structural_value_bounded(&item["request"], ctx.bounds(), ctx.builder())?
                     != *expected
             {
                 return Err(AnalyzeReadError::Context("/items/certificate/request"));
             }
-            let target = self.value_target(&read, expected, &ctx)?;
-            let certificate = read
-                .certificate
-                .as_ref()
+            let target = self.value_target(name, expected, &ctx)?;
+            let certificate = item
+                .get("certificate")
                 .ok_or(AnalyzeReadError::Context("/items/certificate"))?;
             induction::verify_certificate(
                 &self.inputs,
@@ -1644,7 +1643,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 {
                     return Err(AnalyzeReadError::Unsupported("/items/evidence"));
                 }
-                let target = self.value_target(&read, expected, &ctx)?;
+                let target = self.value_target(read.claim_name.as_deref(), expected, &ctx)?;
                 induction::verify_certificate(
                     &self.inputs,
                     self.selection(),
@@ -1660,7 +1659,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 && kind == "value-validity"
                 && matches!(record.value(), TerminalValue::Proved { .. })
             {
-                let target = self.value_target(&read, expected, &ctx)?;
+                let target = self.value_target(read.claim_name.as_deref(), expected, &ctx)?;
                 if target.induction().is_some() && !target.check_induction_proof() {
                     return Err(AnalyzeReadError::Context("/items/record/result"));
                 }
@@ -1763,15 +1762,12 @@ impl<'a> AnalyzeReadContext<'a> {
     #[implements("FSpec-FR-833-AC-11")]
     fn value_target(
         &self,
-        item: &ReadItem,
+        claim_name: Option<&str>,
         expected: &Value,
         ctx: &EvalContext<'_>,
     ) -> Result<fsl_replay::value_check::ValueTarget<'_>, AnalyzeReadError> {
         let request = fsl_replay::planner::read_premise_item(expected)?;
-        let name = item
-            .claim_name
-            .as_deref()
-            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
+        let name = claim_name.ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
         Ok(match &self.inputs.package {
             Package::Source(package) => fsl_replay::value_check::ValueTarget::select(
                 package,
@@ -1836,7 +1832,7 @@ impl<'a> AnalyzeReadContext<'a> {
         {
             return Err(AnalyzeReadError::Context("/items/replay/target"));
         }
-        let target = self.value_target(item, expected, ctx)?;
+        let target = self.value_target(item.claim_name.as_deref(), expected, ctx)?;
         let found = item
             .counterexample
             .as_ref()
