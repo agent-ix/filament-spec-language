@@ -831,8 +831,10 @@ mod tests {
         let limits = fsl_replay_spine::spine::SpineLimits::default();
         let cancel = Cancel::new();
         let bounds = fsl_replay_spine::route::test_bounds();
-        let storage =
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
+        );
         let parsed = front_end::parse_with_context(
             &front_end::ParseRequest {
                 source: &identity,
@@ -886,8 +888,10 @@ mod tests {
         let document = serde_json::to_vec(&model_fixture::document(&[], &[]))
             .expect("model fixture serializes");
         let bounds = fsl_replay_spine::route::test_bounds();
-        let storage =
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
+        );
         let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
             .expect("model fixture is admitted");
         let text = format!(
@@ -982,9 +986,8 @@ mod tests {
         };
         let samples = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
 
-        let insufficient =
-            run_trace_subject_clause(request("A", copy_type(&counter), copy_values(&samples)))
-                .expect("valid input reports");
+        let insufficient = run_trace_subject_clause(request("A", copy_type(&counter), copy_values(&samples)))
+            .expect("valid input reports");
         assert!(
             matches!(
                 insufficient.disposition,
@@ -1021,12 +1024,8 @@ mod tests {
         assert_eq!(decisive.position, Some(0));
 
         let each_samples = Vec::from([0, 1, 2].map(|level| sample(key.clone(), level)));
-        let each = run_trace_subject_clause(request(
-            "Each",
-            copy_type(&counter),
-            copy_values(&each_samples),
-        ))
-        .expect("valid on-each input reports");
+        let each = run_trace_subject_clause(request("Each", copy_type(&counter), copy_values(&each_samples)))
+            .expect("valid on-each input reports");
         assert!(matches!(
             each.disposition,
             ClauseDisposition::Temporal(super::super::TemporalVerdict::Violated { at: 0 })
@@ -1105,12 +1104,9 @@ mod tests {
             "a false later aggregate must not replace the first failing holds conjunct"
         );
 
-        let composed_or_false = run_trace_subject_clause(request(
-            "ComposedOr",
-            copy_type(&counter),
-            copy_values(&each_samples),
-        ))
-        .expect("valid composed disjunction reports");
+        let composed_or_false =
+            run_trace_subject_clause(request("ComposedOr", copy_type(&counter), copy_values(&each_samples)))
+                .expect("valid composed disjunction reports");
         assert!(matches!(
             composed_or_false.disposition,
             ClauseDisposition::Temporal(super::super::TemporalVerdict::Violated { at: 0 })

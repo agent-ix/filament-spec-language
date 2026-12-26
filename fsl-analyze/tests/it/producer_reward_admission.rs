@@ -185,12 +185,7 @@ fn identity_ceiling_and_cancellation_are_typed_refusals() {
         )) if exceeded.configured_bound() == 0
     ));
     let stopped = FixtureContext::new().with_deadline();
-    let producer = read(
-        &world,
-        limits(),
-        IdentityLimits::default(),
-        stopped.bounds().cancel(),
-    );
+    let producer = read(&world, limits(), IdentityLimits::default(), stopped.bounds().cancel());
     assert!(matches!(
         producer,
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))

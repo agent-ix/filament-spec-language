@@ -32,7 +32,11 @@ fn utilization(num: &Numbers<'_>, subject: &ScheduleSubject) -> Analysed<Rationa
 
 /// `dbf(t) = sum of max(0, floor((t - D) / T) + 1) * C`.
 #[implements("FR-247-AC-1")]
-fn demand_bound(num: &Numbers<'_>, subject: &ScheduleSubject, t: &Rational) -> Analysed<Rational> {
+fn demand_bound(
+    num: &Numbers<'_>,
+    subject: &ScheduleSubject,
+    t: &Rational,
+) -> Analysed<Rational> {
     let mut sum = num.zero()?;
     for task in subject.task_set().tasks() {
         let ratio = quotient(

@@ -145,14 +145,11 @@ fn admitted_task_input_preserves_original_cancellation_and_live_storage() {
     )
     .expect("admit emitted task package");
     let original_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, original_storage) =
-        V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, original_bounds, &original_storage)
-            .expect("admitted identity rows");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, original_bounds, &original_storage)
-            .expect("admitted equality rows");
+    let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
+    let identities = fsl_package::identity_rows(&emission, &admitted, original_bounds, &original_storage)
+        .expect("admitted identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, original_bounds, &original_storage)
+        .expect("admitted equality rows");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

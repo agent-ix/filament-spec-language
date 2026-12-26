@@ -7,12 +7,12 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{Cancel, CancelCause};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_hybrid_reference::{ReferenceProvider, MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
 use fsl_replay::{
     ExpressionSite, HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, SolverBudget,
     UnsupportedConstruct,
 };
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::{CheckedFunctionRef, ModeIndex, VariableIndex};
 use ix_trace_rs::trace;
 
@@ -32,7 +32,7 @@ fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("the emitted original package has wire identities");
+        .expect("the emitted original package has wire identities");
     let graph = world.package.checker_record();
     let claim = &graph.hybrid_claims()[0];
     let request = HybridSolveRequest {

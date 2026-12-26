@@ -108,10 +108,8 @@ pub(super) fn assert_tuple_evaluator_parity(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, &packages, limits)
         .expect("the evaluator package admits");
-    let witness_bounds =
-        filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
-    let witness_storage =
-        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
@@ -414,10 +412,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the package admits without source");
-    let witness_bounds =
-        filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
-    let witness_storage =
-        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,

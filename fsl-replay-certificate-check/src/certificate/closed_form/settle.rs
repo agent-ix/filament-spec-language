@@ -77,7 +77,10 @@ impl ClosedFormSettlement {
         self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<(TerminalValue, ClosedFormOutcome, OccurrenceKey), (Self, Stop)> {
+    ) -> Result<
+        (TerminalValue, ClosedFormOutcome, OccurrenceKey),
+        (Self, Stop),
+    > {
         let Settled {
             value,
             outcome,

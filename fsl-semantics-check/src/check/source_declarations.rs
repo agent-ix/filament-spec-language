@@ -101,9 +101,7 @@ pub fn source_declarations_from_graph_with_composites<'a>(
     for declaration in &composites {
         if let Some(node) = graph.semantic_graph().composite_node(&declaration.key()) {
             if result.node_scope(node).is_some() {
-                if let Err(fault) =
-                    result.retain_node_alias(node, declaration.key(), bounds, storage)?
-                {
+                if let Err(fault) = result.retain_node_alias(node, declaration.key(), bounds, storage)? {
                     return Ok(Err(fault));
                 }
             }

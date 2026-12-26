@@ -20,9 +20,7 @@ fn ratio(n: i64, d: i64) -> filament_exact::Rational {
 }
 
 /// Move the certificate members out of a proof before assigning a different profile.
-fn take_base(
-    mut proof: fsl_replay::ProbabilityProofDocument,
-) -> fsl_replay::ProbabilityCertificateDocument {
+fn take_base(mut proof: fsl_replay::ProbabilityProofDocument) -> fsl_replay::ProbabilityCertificateDocument {
     let base = proof.document_mut();
     fsl_replay::ProbabilityCertificateDocument {
         cyclic_dtmc: base.cyclic_dtmc,
@@ -106,10 +104,7 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
     let key = |state| {
         fsl_replay::model_state_product_key(
             Some(&binding),
-            &system
-                .state_key(state, Default::default(), &exec)
-                .unwrap()
-                .0,
+            &system.state_key(state, Default::default(), &exec).unwrap().0,
         )
         .unwrap()
     };
@@ -225,14 +220,10 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         component.zero_weight = Some(fsl_replay::LongRunClassPair {
             value: ratio(1, 2),
             gain: ratio(0, 1),
-            bias: component
-                .bias
-                .iter()
-                .map(|row| fsl_replay::ExactProbabilityValue {
-                    state: row.state.clone(),
-                    value: row.value.fixture_copy(),
-                })
-                .collect(),
+            bias: component.bias.iter().map(|row| fsl_replay::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: row.value.fixture_copy(),
+            }).collect(),
             policy,
         });
         let bytes = fsl_replay::write_weighted_long_run_probability_certificate(
@@ -277,10 +268,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         .reference;
     let key_a = fsl_replay::model_state_product_key(
         Some(&binding),
-        &system
-            .state_key(&initial, Default::default(), &exec)
-            .unwrap()
-            .0,
+        &system.state_key(&initial, Default::default(), &exec).unwrap().0,
     )
     .unwrap();
     for name in ["Low", "High"] {
@@ -524,16 +512,15 @@ fn qsl4565_reward_upper_rejects_a_non_target_dead_end_before_properness() {
     });
     let limits = limits();
     let honest_bytes = produce(&world, "Control");
-    let honest = read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
-        .expect("the finite control has an exact document");
+    let honest =
+        read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
+            .expect("the finite control has an exact document");
     let dead_end = honest.document().targets[0].clone();
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let control = assemble_probability_proof_document(
-        take_base(
-            read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
-                .expect("the same finite control reads"),
-        ),
+        take_base(read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
+            .expect("the same finite control reads")),
         ProofProfile::CyclicMdp,
         vec![],
     );

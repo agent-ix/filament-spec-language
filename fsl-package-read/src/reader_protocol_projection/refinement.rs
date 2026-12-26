@@ -205,12 +205,7 @@ fn option_value(
     let payload_type = caller
         .copy_type(payload_type)
         .map_err(|_| caller.stopped())?;
-    match OptionValue::construct(
-        payload_type,
-        value,
-        caller.bounds(),
-        caller.storage_budget(),
-    ) {
+    match OptionValue::construct(payload_type, value, caller.bounds(), caller.storage_budget()) {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(stop) => Err(stopped(stop, caller)),
     }

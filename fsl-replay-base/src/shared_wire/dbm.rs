@@ -97,10 +97,7 @@ mod tests {
             ),
         ] {
             assert_eq!(entry.value(bounds, storage).unwrap(), written);
-            assert_eq!(
-                DbmBound::read(&written, bounds, storage).unwrap(),
-                Ok(entry)
-            );
+            assert_eq!(DbmBound::read(&written, bounds, storage).unwrap(), Ok(entry));
         }
         for (value, pointer, kind) in [
             (json!("inf"), "", WireDefectKind::WrongKind),

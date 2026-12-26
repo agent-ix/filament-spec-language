@@ -900,18 +900,8 @@ fn an_undefined_atom_decides_only_where_it_is_read() {
         (always, &[(2, true, 0)], 10, true),
         (always, &[(0, false, 0), (2, true, 1)], 10, true),
         (always, &[(0, true, 0), (2, false, 1)], 10, true),
-        (
-            always,
-            &[(0, true, 0), (0, false, 1), (2, false, 5)],
-            0,
-            false,
-        ),
-        (
-            eventually,
-            &[(0, true, 0), (0, false, 1), (2, false, 5)],
-            10,
-            false,
-        ),
+        (always, &[(0, true, 0), (0, false, 1), (2, false, 5)], 0, false),
+        (eventually, &[(0, true, 0), (0, false, 1), (2, false, 5)], 10, false),
     ];
     let level = |level: u8, go: bool| {
         format!(r#"{{"level":{{"integer":"{level}"}},"go":{{"boolean":{go}}}}}"#)
@@ -1149,7 +1139,12 @@ fn breaches_of_one_call_are_reported_in_position_order() {
         (true, false, 700),
         (false, false, 1000),
     ]);
-    let expected = vec![at(2, 0, 500), at(2, 1, 500), at(5, 3, 1000), at(5, 4, 1000)];
+    let expected = vec![
+        at(2, 0, 500),
+        at(2, 1, 500),
+        at(5, 3, 1000),
+        at(5, 4, 1000),
+    ];
     assert_eq!(breaches(SOURCE, "Ack", &rows), expected);
     assert_eq!(breaches(BREACHES, "Each", &rows), expected);
 }
@@ -1243,13 +1238,9 @@ fn ack_open<'a>(world: &'a World) -> MonitorOpen<'a> {
 #[trace("FR-643-AC-19", "FR-643-AC-4")]
 fn a_checkpoint_after_a_later_breach_resumes_with_its_open_requests() {
     let world = world_source(SOURCE);
-    let mut session = MonitorSession::open(
-        world.unit.package(),
-        ack_open(&world),
-        &limits(8),
-        &Cancel::new(),
-    )
-    .unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), ack_open(&world), &limits(8), &Cancel::new())
+            .unwrap();
     for (req, at) in [(true, 0), (false, 250), (true, 300), (true, 600)] {
         feed(&mut session, req, false, stamp(at, 1)).unwrap();
     }
@@ -1281,7 +1272,10 @@ fn a_checkpoint_after_a_later_breach_resumes_with_its_open_requests() {
         found.extend(reported(record, &kept));
     }
     assert_eq!(found, vec![at(1, 3, 900), at(3, 6, 1300)]);
-    assert_eq!(resumed.checkpoint().unwrap(), session.checkpoint().unwrap());
+    assert_eq!(
+        resumed.checkpoint().unwrap(),
+        session.checkpoint().unwrap()
+    );
 }
 
 /// FR-643-AC-19: a refused and a cancelled step after a breach change nothing,
@@ -1322,13 +1316,9 @@ fn a_limit_ends_the_reading_of_later_breaches_and_keeps_the_violation() {
     let world = world_source(SOURCE);
     let mut bound = limits(8);
     bound.retained_identities = 4;
-    let mut session = MonitorSession::open(
-        world.unit.package(),
-        ack_open(&world),
-        &bound,
-        &Cancel::new(),
-    )
-    .unwrap();
+    let mut session =
+        MonitorSession::open(world.unit.package(), ack_open(&world), &bound, &Cancel::new())
+            .unwrap();
     let mut found = Vec::new();
     for (record, (req, at)) in [
         (true, 0),

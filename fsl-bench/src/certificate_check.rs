@@ -220,8 +220,9 @@ fn zone(mutation: u8, index: usize) {
         .expect("timed seed checks");
     let system = ModelSystem::new(simulation(&world), &mut exec).expect("timed subject admits");
     let clock_limit = NonZeroU64::new(1).expect("one clock");
-    let timed = TimedSystem::with_max_clocks(&system, "M", clock_limit, &exec)
-        .expect("one-clock timed reading");
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", clock_limit, &exec)
+            .expect("one-clock timed reading");
     let node = world
         .package
         .checked()
@@ -260,33 +261,32 @@ fn zone(mutation: u8, index: usize) {
     };
     let mut certificate = *certificate;
     let provision = package_provision(&world);
-    let mut check =
-        |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
-            let certificate =
-                fsl_replay::read_stored_certificate(certificate, &exec).expect("a matrix");
-            fsl_replay::check_zone_certificate(
-                ZoneCertificateRequest {
-                    identity: system.identity_limits(),
-                    subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
-                        .expect("zone subject names its checked package"),
-                    package_provision: Ok(Some(&provision)),
-                    model: "M",
-                    max_clocks: clock_limit,
-                    item: CertifiedItem::Clause {
-                        claim: fsl_replay::node_occurrence(node),
-                    },
+    let mut check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
+        let certificate = fsl_replay::read_stored_certificate(certificate, &exec)
+            .expect("a matrix");
+        fsl_replay::check_zone_certificate(
+            ZoneCertificateRequest {
+                identity: system.identity_limits(),
+                subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
+                    .expect("zone subject names its checked package"),
+                package_provision: Ok(Some(&provision)),
+                model: "M",
+                max_clocks: clock_limit,
+                item: CertifiedItem::Clause {
+                    claim: fsl_replay::node_occurrence(node),
                 },
-                &certificate.obligation,
-                &certificate,
-                CertificateCheckLimits {
-                    max_certificate_edges: 256,
-                    max_certificate_bytes: DOCUMENT_BYTES,
-                    max_automaton_states: 16,
-                    ..Default::default()
-                },
-                &mut exec,
-            )
-        };
+            },
+            &certificate.obligation,
+            &certificate,
+            CertificateCheckLimits {
+                max_certificate_edges: 256,
+                max_certificate_bytes: DOCUMENT_BYTES,
+                max_automaton_states: 16,
+                ..Default::default()
+            },
+            &mut exec,
+        )
+    };
     assert!(matches!(
         check(&certificate),
         Ok(ZoneCertificateVerdict::Accepted)
@@ -338,8 +338,8 @@ fn probability(mutation: u8, index: usize, byte: u8) {
     let simulation = simulation(&world);
     let bounds = crate::route::bounds(crate::world::AMPLE);
     let mut exec = crate::route::root(&bounds);
-    let system =
-        ModelSystem::new(simulation.clone(), &mut exec).expect("probability subject admits");
+    let system = ModelSystem::new(simulation.clone(), &mut exec)
+        .expect("probability subject admits");
     let initial = system
         .try_initial(&mut exec)
         .expect("probability initial states build");

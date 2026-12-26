@@ -50,14 +50,15 @@ fn package_formula_retains_its_atom_owner_and_horizon_without_a_source_body() {
     let owner = claim("C");
     let predicate = key("predicate");
     let conditions = BTreeMap::from([(1, package_predicate(owner.clone(), predicate.clone(), 1))]);
-    let (formula, horizon) = package_temporal_formula(
-        &owner,
-        &[always(3, 1), holds()],
-        conditions,
-        crate::check::test_exact::bounds(),
-        crate::check::test_exact::storage(),
-    )
-    .unwrap();
+    let (formula, horizon) =
+        package_temporal_formula(
+            &owner,
+            &[always(3, 1), holds()],
+            conditions,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .unwrap();
     assert_eq!(horizon, 3);
     let condition = formula.condition(1).unwrap();
     assert_eq!(condition.package_node(), Some(&predicate));

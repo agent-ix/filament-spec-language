@@ -133,7 +133,10 @@ impl Cycles {
             // z²·(S² + 1/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
             let numerator = n.mul(&n.mul(z_upper, z_upper)?, &spread)?;
             let denominator = n.mul(
-                &n.mul(&n.mul(&n.mul(limit, limit)?, &mean_weight)?, &mean_weight)?,
+                &n.mul(
+                    &n.mul(&n.mul(limit, limit)?, &mean_weight)?,
+                    &mean_weight,
+                )?,
                 &count,
             )?;
             if n.gt(&numerator, &denominator)? {
@@ -142,7 +145,11 @@ impl Cycles {
         }
         let root = sqrt(&spread, n)?.upper;
         let root_n = sqrt(&count, n)?.lower;
-        let half_width = quotient(&n.mul(z_upper, &root)?, &n.mul(&mean_weight, &root_n)?, n)?;
+        let half_width = quotient(
+            &n.mul(z_upper, &root)?,
+            &n.mul(&mean_weight, &root_n)?,
+            n,
+        )?;
         Ok(Some(RatioInterval {
             estimate,
             half_width,

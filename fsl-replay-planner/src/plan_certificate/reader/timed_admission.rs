@@ -5,10 +5,10 @@ use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, CheckedTemporalClause, FormulaNode, TimeSourceKind,
     UnaryTemporal,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, PolicyStateError, TimedClaim,
 };
-use fsl_eval::context::EvalContext;
 
 use super::admit_visit;
 use crate::plan_certificate::RuleStop;
@@ -32,7 +32,10 @@ pub(super) fn admit_timed_policy(
     }
 }
 
-fn sampled_shape(clause: &CheckedTemporalClause, exec: &EvalContext<'_>) -> Result<(), RuleStop> {
+fn sampled_shape(
+    clause: &CheckedTemporalClause,
+    exec: &EvalContext<'_>,
+) -> Result<(), RuleStop> {
     let nodes = clause.formula().nodes();
     let mut only_past = Vec::new();
     grow_policy_storage(&mut only_past, nodes.len(), exec)?;

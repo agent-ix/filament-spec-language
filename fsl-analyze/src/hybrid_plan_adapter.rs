@@ -296,9 +296,7 @@ pub fn search_candidates<T, E>(
         };
         Some(*mode)
     }) else {
-        return Ok(HybridCandidateSearch::Exhausted {
-            counts: visits.counts,
-        });
+        return Ok(HybridCandidateSearch::Exhausted { counts: visits.counts });
     };
     if let Err(cause) = visits.admit_state() {
         return Ok(HybridCandidateSearch::Stopped {
@@ -603,19 +601,14 @@ pub fn validate_final_mode_candidate(
         filament_exact::StorageClass::Builder,
         read_limits.read_storage_bytes,
     );
-    admit_candidate(
-        package_bytes,
-        model_documents,
-        read_limits,
-        &bounds,
-        &storage,
-    )
-    .map_err(|failure| match failure {
-        HybridCandidateAdmissionFailure::Stopped(stop) => {
-            HybridCandidateValidationFailure::Stopped(stop)
-        }
-        HybridCandidateAdmissionFailure::Evidence | HybridCandidateAdmissionFailure::Admission => {
-            HybridCandidateValidationFailure::Admission
+    admit_candidate(package_bytes, model_documents, read_limits, &bounds, &storage).map_err(|failure| {
+        match failure {
+            HybridCandidateAdmissionFailure::Stopped(stop) => {
+                HybridCandidateValidationFailure::Stopped(stop)
+            }
+            HybridCandidateAdmissionFailure::Evidence | HybridCandidateAdmissionFailure::Admission => {
+                HybridCandidateValidationFailure::Admission
+            }
         }
     })?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
@@ -742,8 +735,10 @@ mod candidate_admission_tests {
     #[test]
     fn candidate_admission_rejects_non_package_bytes() {
         let read_limits = fsl_package_base::V2ReadLimits::fixture();
-        let bounds =
-            filament_exact::Bounds::new(read_limits.value_limits(), filament_exact::Cancel::new());
+        let bounds = filament_exact::Bounds::new(
+            read_limits.value_limits(),
+            filament_exact::Cancel::new(),
+        );
         let storage = filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
             read_limits.read_storage_bytes,

@@ -22,8 +22,8 @@ use ix_trace_rs::implements;
 use super::{PathConditionBuilder, RequirementRecord};
 use crate::check::exact_ops::Exact;
 use crate::check::key_order;
-use filament_checked::model::capability::Capability;
 use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_checked::model::capability::Capability;
 
 /// Requirement records keyed by occurrence and capability, iterated in
 /// ascending occurrence order.
@@ -251,7 +251,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use crate::check::test_exact::{bounds, exact, node_key_of, origin, storage};
-    use filament_exact::PathSegment;
+    use filament_exact::{PathSegment};
 
     use super::*;
     use crate::family::{ClaimExtent, Requirements};
@@ -298,7 +298,10 @@ mod tests {
         }
         let mut keys = Vec::new();
         for (at, node) in chain.into_iter().enumerate().rev() {
-            keys.push(OccurrenceKey::new(node.clone(), origin("expression", 0)));
+            keys.push(OccurrenceKey::new(
+                node.clone(),
+                origin("expression", 0),
+            ));
             if at % 3 == 0 {
                 keys.push(OccurrenceKey::new(node, origin("claim", 1)));
             }
@@ -329,10 +332,7 @@ mod tests {
         // A node renders through the map's table, not as a plain `BTreeMap` entry
         // would render it: the shape is the map's, one `origin` per key.
         let rendered = format!("{map:?}");
-        assert!(
-            rendered.starts_with('{') && rendered.ends_with('}'),
-            "{rendered}"
-        );
+        assert!(rendered.starts_with('{') && rendered.ends_with('}'), "{rendered}");
         assert_eq!(rendered.matches("origin: Origin").count(), expected.len());
     }
 

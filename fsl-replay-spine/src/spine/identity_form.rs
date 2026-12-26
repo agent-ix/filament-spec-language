@@ -413,14 +413,9 @@ mod effective_defect_tests {
         assert!(crate::test_support::is_effective_form(&leaf));
         assert!(!crate::test_support::is_effective_form(&Json::Null));
         let nested = json!({"owner_effective_type": leaf, "original": original});
-        let read = read_effective(
-            &nested,
-            &Path::new(),
-            exec.bounds(),
-            exec.storage().budget(),
-        )
-        .expect("the nested id is within bounds")
-        .expect("a nested id reads");
+        let read = read_effective(&nested, &Path::new(), exec.bounds(), exec.storage().budget())
+            .expect("the nested id is within bounds")
+            .expect("a nested id reads");
         assert_eq!(effective_form(&read), nested);
     }
 }

@@ -539,7 +539,11 @@ impl AllTrue {
 impl ModelLetters for AllTrue {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 

@@ -121,19 +121,11 @@ fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
     .unwrap();
     let fixture = FixtureContext::new();
     let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted_package,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .unwrap();
+        &emission, &admitted_package, fixture.bounds(), fixture.storage(),
+    ).unwrap();
     let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted_package,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .unwrap();
+        &emission, &admitted_package, fixture.bounds(), fixture.storage(),
+    ).unwrap();
     let bare = BarePackage::new(&admitted_package)
         .with_supply(
             BareSupply {

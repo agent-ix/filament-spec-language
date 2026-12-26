@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite MDP reward evidence checked in an analyzer-free process.
 use super::bounded::{
-    alter_keys, check_kernel_document, document, mutate, run, try_replace_kernel_source_and_rebind,
-    try_replace_source, try_request_with,
+    alter_keys, check_kernel_document, document, mutate, try_replace_kernel_source_and_rebind,
+    try_request_with, try_replace_source, run,
 };
 use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
@@ -25,8 +25,7 @@ fn source(wait: bool, a: &str, b: &str, bound: &str, target: &str) -> String {
     format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\nmodel M = \"test/link\";\npre A using v on M::Msg::send_a {{ self.attempts = 0 }}\npost AD using v on M::Msg::send_a {{ {apost} }}\npre B using v on M::Msg::send_b {{ self.attempts = 0 }}\npost BD using v on M::Msg::send_b {{ {bpost} }}\npre C using v on M::Msg::send_c {{ self.attempts > 0 }}\npost CD using v on M::Msg::send_c {{ self.attempts - (if pre(self.attempts) = 1 then 2 else 1) = 0 and self.delivered }}\nrandom Msg::send_a(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_b(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_c(lost) ~ {{ true: 1, false: 1 }};\nreward cost on Msg::send_a = {a};\nreward cost on Msg::send_b = {b};\nreward cost on Msg::send_c = 100;\nprobabilistic Likely using inf on M over (m: M::Msg) under every scheduler on origin {{ expected accumulate cost until holds({target}) {bound} }}\n")
 }
 fn proof(source: &str) -> Result<Value, Stop> {
-    let (request, settlement) =
-        try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) = try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     Ok(request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}\n{source}")))
 }
 fn non_target(doc: &Value) -> Value {
@@ -264,8 +263,8 @@ fn assert_mixed_native_proof(
 
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
 #[test]
-fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs() -> Result<(), Stop>
-{
+fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
+) -> Result<(), Stop> {
     let base = mixed_infinite_base();
     let (request, settlement) = mixed_request(&base, "finite base")?;
     let request = request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}"));
@@ -331,8 +330,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
 }
 #[trace("TC-1405", "FR-201-AC-43", "FR-201-AC-45")]
 #[test]
-fn checked_comparison_unit_converts_exactly_and_rejects_foreign_unit_identity() -> Result<(), Stop>
-{
+fn checked_comparison_unit_converts_exactly_and_rejects_foreign_unit_identity() -> Result<(), Stop> {
     let src = source(false, "1 ms", "2 ms", "<= 0.004 s", "m.delivered")
          .replace("reward cost on Msg::send_c = 100;", "reward cost on Msg::send_c = 100 ms;")
         + "\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(1000,1) * ms;\nunit other : Time = rational(1,1) * ms;\n";

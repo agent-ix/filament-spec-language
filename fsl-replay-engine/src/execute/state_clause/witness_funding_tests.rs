@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The funded copy and comparison of a replay result's separating records.
 
-use crate::result_fixtures::{agrees, record, regions};
-use filament_semantic_value::catalog::Category;
-use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
 use fsl_replay_base::identity::TracePosition;
+use crate::result_fixtures::{agrees, record, regions};
 use fsl_replay_base::result::*;
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::trace;
 
 /// FR-072-AC-3 (TC-191): a decisive `Witness`-arm result's nested
@@ -27,7 +27,10 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         projected_nodes: 1_000_000,
     });
     let bounds = fsl_replay_spine::route::test_bounds();
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let first = WitnessArmResult::settle(
         ReplayResultVerdict::from_category(Category::Success),
         ReplayResultVerdict::from_category(Category::Success),
@@ -39,8 +42,7 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
 
     // "Serialize": read the record's own typed fields back out.
     let read_back_record =
-        crate::execute::clone_witness_with_funding(first.record().unwrap(), &ctx, &mut owner)
-            .unwrap();
+        crate::execute::clone_witness_with_funding(first.record().unwrap(), &ctx, &mut owner).unwrap();
 
     // "Read": re-`settle` an independent, second result from exactly
     // those read-back fields -- not from the fixture's own constants --
@@ -50,10 +52,7 @@ fn tc_191_round_trips_the_fr351_record_and_compares_structurally() {
         ReplayResultVerdict::from_category(Category::Success),
         Category::Success,
         Some(EvaluatedValue::Boolean(true)),
-        agrees(
-            crate::execute::clone_witness_with_funding(&read_back_record, &ctx, &mut owner)
-                .unwrap(),
-        ),
+        agrees(crate::execute::clone_witness_with_funding(&read_back_record, &ctx, &mut owner).unwrap()),
         regions(),
     );
     assert!(crate::execute::separating_records_equal_with_funding(

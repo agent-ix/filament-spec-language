@@ -246,16 +246,9 @@ impl BarePackage<'_> {
         for _ in &model.views {
             preparation.poll()?;
         }
-        let operation = model
-            .operation_declaration(&owner, name)
-            .ok_or_else(malformed)?;
+        let operation = model.operation_declaration(&owner, name).ok_or_else(malformed)?;
         let has_result = kind == OperationClauseKind::Ensures && operation.result.is_some();
-        if operation
-            .parameters
-            .len()
-            .checked_add(1 + usize::from(has_result))
-            != Some(count)
-        {
+        if operation.parameters.len().checked_add(1 + usize::from(has_result)) != Some(count) {
             return Err(malformed());
         }
         native_row::effective(preparation, LOCUS, identity)?;
@@ -362,24 +355,24 @@ pub(super) fn prepared_projection_failure(
     failure: BareProtocolPreparationError,
 ) -> ImportedClauseFailure {
     match failure {
-        BareProtocolPreparationError::Selection(selection) => selection.into(),
-        BareProtocolPreparationError::Identity(error) => {
-            InputPreparationFailure::Codec(error).into()
-        }
-        BareProtocolPreparationError::Native(stop) => match *stop {
-            fsl_foundation::budget::DiagnosticStop::Allocation { requested } => {
-                // The reserved Rational literal kernel reports its integer
-                // limb allocation by requested bytes, without a Vec error.
-                InputPreparationFailure::Codec(WireGraphPreparationError::Integer(
-                    filament_exact::IntegerReserveError::Allocation { requested },
-                ))
-                .into()
+            BareProtocolPreparationError::Selection(selection) => selection.into(),
+            BareProtocolPreparationError::Identity(error) => {
+                InputPreparationFailure::Codec(error).into()
             }
-            fsl_foundation::budget::DiagnosticStop::Fault(original) => {
-                BareSelectionFailure::from(SlotSelectionFailure::Fault(original)).into()
-            }
-            _ => fault("imported-clause-literal-is-admitted").into(),
-        },
-        BareProtocolPreparationError::ForeignWorld => malformed(),
+            BareProtocolPreparationError::Native(stop) => match *stop {
+                fsl_foundation::budget::DiagnosticStop::Allocation { requested } => {
+                    // The reserved Rational literal kernel reports its integer
+                    // limb allocation by requested bytes, without a Vec error.
+                    InputPreparationFailure::Codec(WireGraphPreparationError::Integer(
+                        filament_exact::IntegerReserveError::Allocation { requested },
+                    ))
+                    .into()
+                }
+                fsl_foundation::budget::DiagnosticStop::Fault(original) => {
+                    BareSelectionFailure::from(SlotSelectionFailure::Fault(original)).into()
+                }
+                _ => fault("imported-clause-literal-is-admitted").into(),
+            },
+            BareProtocolPreparationError::ForeignWorld => malformed(),
     }
 }

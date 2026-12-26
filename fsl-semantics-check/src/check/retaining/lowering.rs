@@ -197,13 +197,7 @@ struct FairnessPlan {
 
 /// A `align skip` operation: its clause, source order, declaring type,
 /// declaration and site.
-type SkippedOperation<'a> = (
-    usize,
-    usize,
-    EffectiveId,
-    &'a OperationDeclaration,
-    Location,
-);
+type SkippedOperation<'a> = (usize, usize, EffectiveId, &'a OperationDeclaration, Location);
 
 /// A relation execution's declaring type, operation and site.
 type RelationOperation<'a> = (EffectiveId, &'a OperationDeclaration, Location);
@@ -1156,8 +1150,8 @@ fn operation_sites<'a>(work: &Work<'a>) -> Sites<'a> {
                     let operation = execution.operation();
                     let model = scope.declared_model(models, &relation.name, alias.as_str())?;
                     let declaring = model.effective_id(&operation.declaring)?;
-                    let declaration = scope
-                        .operation_declaration(declaring.clone(), operation.operation.as_str())?;
+                    let declaration =
+                        scope.operation_declaration(declaring.clone(), operation.operation.as_str())?;
                     let site = Site::RelationExecution(relation_index, execution_index);
                     Some((declaring, declaration, hyper_location(relation_index, site)))
                 })
@@ -1419,9 +1413,8 @@ fn lower_anchors(
                 location,
                 reference: location,
             };
-            let copied = lowering
-                .abstraction_operation_anchor(&anchor, location)
-                .and_then(|binding| {
+            let copied = lowering.abstraction_operation_anchor(&anchor, location).and_then(
+                |binding| {
                     let exact = lowering.exact();
                     let operation = operation
                         .checked_copy(exact.bounds(), exact.storage())
@@ -1430,7 +1423,8 @@ fn lower_anchors(
                         filament_checked::construct::clause_operation(declaring.clone(), operation),
                         binding,
                     ))
-                });
+                },
+            );
             match copied {
                 Ok(frame) => Some(frame),
                 Err(refusal) => {
@@ -2531,9 +2525,13 @@ fn lower_declarations(
         lowering.exec().storage(),
     )
     .map_err(|stop| {
-        crate::check::stage_exec::stop_refusal(&Location::root(Origin::Expression), &stop)
+        crate::check::stage_exec::stop_refusal(
+            &Location::root(Origin::Expression),
+            &stop)
     });
-    if let Err(refusal) = declared_units.and_then(|units| lowering.model_type_unit_nodes(&units)) {
+    if let Err(refusal) =
+        declared_units.and_then(|units| lowering.model_type_unit_nodes(&units))
+    {
         refusals.push(refusal);
         if cancel.tripped().is_some() {
             return Err(Halt);
@@ -2716,14 +2714,13 @@ fn settle<'w>(
         .collect();
     // FR-380: a population node's `Type` occurrences take their ordinals
     // in ascending source order, whichever writer recorded one first.
-    occurrences
-        .order_by(
-            family::OccurrenceRole::Type,
-            &lowered.population_nodes,
-            |location| regions.region(location).map(|region| region.start()),
-            exact,
-        )
-        .map_err(stopped)?;
+    occurrences.order_by(
+        family::OccurrenceRole::Type,
+        &lowered.population_nodes,
+        |location| regions.region(location).map(|region| region.start()),
+        exact,
+    )
+    .map_err(stopped)?;
     let parameter_spans = lowered.parameter_spans;
     let source_parameter_nodes = lowered.source_parameter_nodes;
     let source_value_member_nodes = lowered.source_value_member_nodes;

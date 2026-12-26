@@ -85,13 +85,8 @@ pub(in crate::check) fn check(
     // ADR-012 §13.5, ADR-011 E7: every admitted declaration's claims, keyed
     // by occurrence once lowering has recorded every occurrence.
     let mut claims: Vec<claims::ValueClaim> = Vec::new();
-    let type_nodes =
-        enum_type_nodes(&environment.scope, exec.bounds(), exec.storage()).map_err(|stop| {
-            vec![crate::check::stage_exec::stop_refusal(
-                &root(Origin::Expression),
-                &stop,
-            )]
-        })?;
+    let type_nodes = enum_type_nodes(&environment.scope, exec.bounds(), exec.storage())
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     // NFR-011: `node_count` is the ceiling claim classification walks under.
     // The work budget has no field here; the budget's context holds it.
     let contract_limits = crate::family::FamilyContractStageLimits {
@@ -259,10 +254,9 @@ pub(in crate::check) fn check(
                         .into_iter()
                         .map(|claim| claim.owned_by(&function.name)),
                 );
-                let signature = match signatures.as_slice()[index].checked_copy(
-                    budget.contract_exec.bounds(),
-                    budget.contract_exec.storage(),
-                ) {
+                let signature = match signatures.as_slice()[index]
+                    .checked_copy(budget.contract_exec.bounds(), budget.contract_exec.storage())
+                {
                     Ok(signature) => signature,
                     Err(stop) => {
                         refusals.push(crate::check::stage_exec::stop_refusal(&location, &stop));
@@ -394,12 +388,7 @@ fn seal_unions(
         .types()
         .units()
         .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
-        .map_err(|stop| {
-            vec![crate::check::stage_exec::stop_refusal(
-                &root(Origin::Expression),
-                &stop,
-            )]
-        })?;
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     let mut sealing_occurrences = family::DeclarationOccurrences::default();
     let mut sealing = lowering::Lowering::new_with_source_owners(
         &environment.scope,

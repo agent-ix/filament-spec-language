@@ -79,16 +79,11 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         equivalence.dimensions(),
         &[period.node().clone(), time.node().clone()]
     );
-    assert_eq!(
-        equivalence.root_scale(),
-        &Rational::from_parts(
-            &Integer::from(1_i64),
-            &Integer::from(1_i64),
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("unit ratio")
-    );
+    assert_eq!(equivalence.root_scale(), &Rational::from_parts(
+        &Integer::from(1_i64), &Integer::from(1_i64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("unit ratio"));
     let package: Value =
         serde_json::from_slice(admitted.package().bytes()).expect("the emitted package is JSON");
     let nodes = package["semantic_graph"]["nodes"]
@@ -188,14 +183,13 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
             declaration: equivalence.node().clone(),
         })
     );
-    let has_time_equivalence: Result<bool, filament_exact::Stop> = context
-        .dimension_equivalences()
-        .try_fold(false, |found, entry| {
-            if found {
-                Ok(true)
-            } else {
-                Ok(entry.node() == time.node())
-            }
+    let has_time_equivalence: Result<bool, filament_exact::Stop> =
+        context.dimension_equivalences().try_fold(false, |found, entry| {
+        if found {
+            Ok(true)
+        } else {
+            Ok(entry.node() == time.node())
+        }
         });
     assert_eq!(has_time_equivalence, Ok(false));
 }
@@ -240,26 +234,16 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
     let [scaled_equivalence] = scaled_equivalences.as_slice() else {
         panic!("one admitted equivalence");
     };
-    assert_eq!(
-        equal_equivalence.root_scale(),
-        &Rational::from_parts(
-            &Integer::from(1_i64),
-            &Integer::from(1_i64),
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("unit ratio")
-    );
-    assert_eq!(
-        scaled_equivalence.root_scale(),
-        &Rational::from_parts(
-            &Integer::from(2_i64),
-            &Integer::from(1_i64),
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .expect("scaled ratio")
-    );
+    assert_eq!(equal_equivalence.root_scale(), &Rational::from_parts(
+        &Integer::from(1_i64), &Integer::from(1_i64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("unit ratio"));
+    assert_eq!(scaled_equivalence.root_scale(), &Rational::from_parts(
+        &Integer::from(2_i64), &Integer::from(1_i64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("scaled ratio"));
     assert_eq!(equal_equivalence.node(), scaled_equivalence.node());
 
     // Both packages carry one package name and differ only in the ratio: the
@@ -330,8 +314,7 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
                 &Integer::from(2_i64),
                 fsl_replay_base::test_support::fixture_bounds(),
                 fsl_replay_base::test_support::fixture_storage(),
-            )
-            .expect("2 is a nonzero denominator")
+            ).expect("2 is a nonzero denominator")
         )
     );
 
@@ -373,5 +356,10 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
         .unit_table()
         .resolve(&quantity)
         .expect("s resolves in the unit table");
-    assert!(convert_bounded!(resolved, first.quantity_unit(), &QuantityTarget::Exact,).is_err());
+    assert!(convert_bounded!(
+        resolved,
+        first.quantity_unit(),
+        &QuantityTarget::Exact,
+    )
+    .is_err());
 }

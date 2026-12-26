@@ -107,7 +107,9 @@ pub(crate) fn check_timed_model_owner(
     preparation: &mut crate::input_preparation::InputPreparation<'_>,
 ) -> Result<(), BareTimedModelFailure> {
     for earlier in previous {
-        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+        preparation
+            .poll()
+            .map_err(BareTimedModelFailure::Stopped)?;
         if fsl_package_base::wire_id::compare_node_ids_native(
             &earlier.model,
             &root.model,
@@ -335,7 +337,9 @@ impl BarePackage<'_> {
             return Ok(());
         };
         let poll = |preparation: &mut crate::input_preparation::InputPreparation<'_>| {
-            preparation.poll().map_err(BareTimedModelFailure::Stopped)
+            preparation
+                .poll()
+                .map_err(BareTimedModelFailure::Stopped)
         };
         for place in &root.clock_places {
             poll(preparation)?;
@@ -404,10 +408,14 @@ impl BarePackage<'_> {
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
         owner: Option<&crate::source_model_availability::UnavailableSourceModels<'_>>,
     ) -> Result<DenseTimedTables, BareTimedModelFailure> {
-        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+        preparation
+            .poll()
+            .map_err(BareTimedModelFailure::Stopped)?;
         let Some(first) = roots.first().map(|root| &root.metadata.node_id) else {
             for node in &self.package().resolved_graph().nodes {
-                preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+                preparation
+                    .poll()
+                    .map_err(BareTimedModelFailure::Stopped)?;
                 if matches!(
                     self.package().node_kind(&node.node_id),
                     Some(CheckedNodeKind::TimedModel(_))
@@ -419,21 +427,31 @@ impl BarePackage<'_> {
         };
         let failure = || BareTimedModelFailure::Unread(first.clone());
         for root in roots {
-            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+            preparation
+                .poll()
+                .map_err(BareTimedModelFailure::Stopped)?;
             for guard in &root.guards {
-                preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+                preparation
+                    .poll()
+                    .map_err(BareTimedModelFailure::Stopped)?;
                 for part in &guard.parts {
-                    preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+                    preparation
+                        .poll()
+                        .map_err(BareTimedModelFailure::Stopped)?;
                     if !part.families.is_empty() {
                         preparation
                             .reserve_bytes(std::mem::size_of::<CheckedNodeId>() as u128)
                             .map_err(BareTimedModelFailure::Stopped)?;
                         for _ in &guard.metadata.node_id.path {
-                            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
                             preparation
-                                .reserve_bytes(std::mem::size_of::<
-                                    filament_contract_model::CheckedNodePathSegment,
-                                >() as u128)
+                                .poll()
+                                .map_err(BareTimedModelFailure::Stopped)?;
+                            preparation
+                                .reserve_bytes(
+                                    std::mem::size_of::<
+                                        filament_contract_model::CheckedNodePathSegment,
+                                    >() as u128,
+                                )
                                 .map_err(BareTimedModelFailure::Stopped)?;
                         }
                         return Err(BareTimedModelFailure::GuardFamilies(
@@ -466,7 +484,9 @@ impl BarePackage<'_> {
         let mut models = Vec::new();
         let mut sources = Vec::new();
         for (index, root) in roots.iter().enumerate() {
-            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+            preparation
+                .poll()
+                .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
             check_timed_model_owner(root, &roots[..index], preparation)?;
             let shared_region = if tables::has_shared_expressions(
@@ -527,16 +547,24 @@ impl BarePackage<'_> {
                 storage,
             )?;
             self.join_selected_model_clock_places(root, &graph_nodes, preparation)?;
-            let (places, place_clocks, joined) = self.timed_places(
-                root,
-                &model,
-                &declarations,
-                &clock_size_places,
-                bounds,
-                storage,
-            )?;
+            let (places, place_clocks, joined) =
+                self.timed_places(
+                    root,
+                    &model,
+                    &declarations,
+                    &clock_size_places,
+                    bounds,
+                    storage,
+                )?;
             let parameter_ranges =
-                self.timed_parameter_ranges(root, &model, tables, &state_clauses, bounds, storage)?;
+                self.timed_parameter_ranges(
+                    root,
+                    &model,
+                    tables,
+                    &state_clauses,
+                    bounds,
+                    storage,
+                )?;
             let clauses = clauses::TimedClauses {
                 package: self,
                 root,
@@ -616,7 +644,9 @@ impl BarePackage<'_> {
             sources.push(source);
         }
         for node in &self.package().resolved_graph().nodes {
-            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+            preparation
+                .poll()
+                .map_err(BareTimedModelFailure::Stopped)?;
             if let Some(CheckedNodeKind::TimedModel(form)) = self.package().node_kind(&node.node_id)
             {
                 if !consumed.contains(&node.node_id) {
@@ -626,7 +656,9 @@ impl BarePackage<'_> {
                     && tables::has_shared_expressions(&node.occurrences, preparation)?
                 {
                     for occurrence in &node.occurrences {
-                        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+                        preparation
+                            .poll()
+                            .map_err(BareTimedModelFailure::Stopped)?;
                         if occurrence.role == CheckedOccurrenceRole::Expression
                             && !consumed_source_occurrences.contains(
                                 &node.node_id,

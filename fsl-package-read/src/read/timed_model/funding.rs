@@ -29,10 +29,7 @@ impl From<InputPreparationStop> for TimedModelReadFailure {
 pub(super) struct Funding<'a, 'b> {
     preparation: RefCell<Option<&'a mut InputPreparation<'b>>>,
     /// The caller's bounds and storage owner; absent for a shape-only read.
-    exact: Option<(
-        &'b filament_exact::Bounds,
-        &'b filament_exact::StorageBudget,
-    )>,
+    exact: Option<(&'b filament_exact::Bounds, &'b filament_exact::StorageBudget)>,
     failure: RefCell<Option<TimedModelReadFailure>>,
 }
 

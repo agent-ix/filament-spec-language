@@ -1103,7 +1103,10 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                 .map_err(|refusal| vec![refusal])
                 .and_then(|(selection, document)| {
                     fsl_semantics::model::intake::read_domain_package(
-                        selection, &document, bounds, storage,
+                        selection,
+                        &document,
+                        bounds,
+                        storage,
                     )
                     .expect("the published domain package read completes")
                 });
@@ -1114,7 +1117,8 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
                         bounds,
                         storage,
-                    ) {
+                    )
+                    {
                         NormalizeOutcome::Completed(_) => Ok(()),
                         NormalizeOutcome::Refused(refusals) => {
                             Err(refusals.iter().cloned().collect())
@@ -1122,7 +1126,9 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                         NormalizeOutcome::Incomplete(incomplete) => {
                             panic!("published intake vector must complete: {incomplete:?}")
                         }
-                        NormalizeOutcome::Stopped(stop) => std::panic::panic_any(stop),
+                        NormalizeOutcome::Stopped(stop) => {
+                            std::panic::panic_any(stop)
+                        }
                     }
                 })
             }
@@ -1376,8 +1382,7 @@ fn refinement_internals_compile_matches_the_spine_composition() {
         };
         let source = fsl_foundation::SourceIdentity::new("agent-ix", "test:spine");
         let cancel = filament_exact::Cancel::new();
-        let context =
-            fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+        let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
         let limits = fsl_replay::spine::SpineLimits::default();
         let parse_requests = [fsl_replay::spine::ParseRequest {
             source: &source,
@@ -1394,7 +1399,8 @@ fn refinement_internals_compile_matches_the_spine_composition() {
             })
             .collect();
         let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-        let packages = crate::fixture_package_input(documents.iter().map(Vec::as_slice)).unwrap();
+        let packages =
+            crate::fixture_package_input(documents.iter().map(Vec::as_slice)).unwrap();
         let models = fsl_replay::spine::select_units(
             &admitted,
             &packages,

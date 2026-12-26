@@ -8,8 +8,9 @@ use filament_exact::{Cancel, CancelCause, Integer, Value};
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, Call, CallArgument, CallOutcome, CallValue, CheckedUnit, DependencyInput, EmittedUnit,
-    FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits, SuppliedLibrary,
+    self, Call, CallArgument, CallOutcome, CallValue, CheckedUnit,
+    DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::{compile_package, CompileUnit, OutcomeDocument, ReplayLimits, StageLimits};
 use fsl_replay_base::limits::default_value_limits;

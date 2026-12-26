@@ -719,8 +719,9 @@ fn two_abstraction_declarations_make_one_relation() {
         };
         assert!(matches!(key, AbstractionKey::Object(_)), "{label}");
         let rust_type = |binding: &AuthoredBinding| match binding {
-            AuthoredBinding::Object { value, .. }
-            | AuthoredBinding::ObjectWithViews { value, .. } => value.rust_type.as_str().to_owned(),
+            AuthoredBinding::Object { value, .. } | AuthoredBinding::ObjectWithViews { value, .. } => {
+                value.rust_type.as_str().to_owned()
+            }
             other => panic!("an object binding, not {other:?}"),
         };
         assert_eq!(rust_type(first), "store::Version", "{label}");

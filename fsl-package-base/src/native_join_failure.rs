@@ -119,9 +119,7 @@ impl NativeJoinFailure {
             Self::SourceEnum(error) => match error {
                 crate::SourceEnumCatalogError::Native(error) => match error.into_stop() {
                     Ok(stop) => Ok(stop),
-                    Err(error) => Err(Self::SourceEnum(crate::SourceEnumCatalogError::Native(
-                        error,
-                    ))),
+                    Err(error) => Err(Self::SourceEnum(crate::SourceEnumCatalogError::Native(error))),
                 },
                 error => Err(Self::SourceEnum(error)),
             },

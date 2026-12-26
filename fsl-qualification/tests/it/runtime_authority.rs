@@ -5,7 +5,7 @@ mod input;
 mod query_input;
 
 use filament_contract_model::CheckedPackageReadLimits;
-use filament_exact::{Cancel, Origin, Role, StorageBudget, StorageClass};
+use filament_exact::{Cancel, Origin, Role, StorageClass, StorageBudget};
 use fsl_analyze::monitor_root::{PlanAuthorityRefusal, PlanAuthorityValidationCaps};
 use fsl_qualification::runtime_authority::{
     admit_plan_authority, PlanAuthorityQualificationError, ProgressInput,
@@ -28,8 +28,10 @@ fn caps() -> PlanAuthorityValidationCaps {
 
 fn route_resources() -> (filament_exact::Bounds, StorageBudget) {
     let cancel = Cancel::new();
-    let bounds =
-        fsl_replay_spine::route::route_bounds(fsl_replay::CallerLimits::default().value, &cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
     let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
     (bounds, storage)
 }
@@ -109,10 +111,7 @@ fn raw_progress_and_independent_checked_claim_retain_the_original_tick_root() {
             .as_str(),
         original_unit_seconds_denominator
     );
-    assert_eq!(
-        retained_plan.activation_capacity(),
-        original_activation_capacity
-    );
+    assert_eq!(retained_plan.activation_capacity(), original_activation_capacity);
     assert_eq!(retained_plan.max_reading_gap(), original_max_reading_gap);
     assert_eq!(admitted.admitted_order(), original_order);
     assert_eq!(admitted.progress_context(), association);
@@ -135,15 +134,15 @@ fn independently_changed_claim_role_or_ordinal_cannot_gain_plan_authority() {
         let (bounds, storage) = route_resources();
         let origin = Origin::construct(
             if control == 1 {
-                Role::construct("other".to_owned(), &bounds, &storage).expect("fixture role")
+                Role::construct("other".to_owned(), &bounds, &storage)
+                    .expect("fixture role")
             } else {
                 original.role().clone()
             },
             original.ordinal() + u64::from(control == 2),
             &bounds,
             &storage,
-        )
-        .expect("fixture origin");
+        ).expect("fixture origin");
         let node = if control == 0 {
             fixture.model_node.clone()
         } else {

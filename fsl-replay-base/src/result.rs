@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use filament_exact::{compare_keys, Value};
+use fsl_foundation::identity_text::WireLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -25,7 +26,6 @@ use filament_semantic_value::value_path::{
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
 use fsl_eval::value::StopReport;
 use fsl_foundation::budget::OutputAdmission;
-use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::value_wire::{
     decode_element, encode_element, validate_element_shape, ValueWireContext,
@@ -129,7 +129,7 @@ impl ReplaySourceExt for ReplaySource {
             Self::Witness(witness) => witness.transcript().len(),
             Self::Input(assignments) => {
                 // Each assignment's value measure polls `bounds`.
-                return crate::witness::measured_assignments(assignments, bounds, storage);
+                return crate::witness::measured_assignments(assignments, bounds, storage)
             }
             Self::ClaimFree => 0,
             Self::ObservedTemporal(envelope) => envelope.measured_bytes(bounds, storage)?,
@@ -283,9 +283,7 @@ pub fn runtime_value_path_json(
         )
         .and_then(|bytes| bytes.checked_add(structure_bound))
         .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-    let mut held = w
-        .storage
-        .reserve(filament_exact::length_amount(materialization_bound))?;
+    let mut held = w.storage.reserve(filament_exact::length_amount(materialization_bound))?;
     let wire = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::of(path, w)?;
     reserve_projection_bytes(&mut held, wire.serialized_len()?)?;
     Ok(serde_json::to_value(wire)?)
@@ -344,14 +342,10 @@ pub fn projected_fields_json(
     let mut counter = Counter(0);
     w.bounds.poll()?;
     owner
-        .admit_projected_nodes(filament_exact::length_amount(
-            fields.len().saturating_add(1),
-        ))
+        .admit_projected_nodes(filament_exact::length_amount(fields.len().saturating_add(1)))
         .map_err(CauseCodecError::OutputAdmission)?;
     serde_json::to_writer(&mut counter, &ProjectedFieldsRef(fields))?;
-    let _held = w
-        .storage
-        .reserve(filament_exact::length_amount(counter.0))?;
+    let _held = w.storage.reserve(filament_exact::length_amount(counter.0))?;
     Ok(serde_json::to_value(ProjectedFieldsRef(fields))?)
 }
 
@@ -1033,7 +1027,9 @@ impl SeparatingWitnessRecord {
                         InvocationBinding::Result | InvocationBinding::Receiver => 1,
                     }
             }
-            ValuePathSubject::Population(universe) => 32 + node_text_bound(universe.root_type()),
+            ValuePathSubject::Population(universe) => {
+                32 + node_text_bound(universe.root_type())
+            }
             ValuePathSubject::Built(occurrence) => {
                 32 + occurrence.origin().role().as_str().len() + 8
             }
@@ -2013,11 +2009,7 @@ mod tests {
         let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
 
         assert!(matches!(
-            runtime_value_path_json(
-                &path,
-                Some(&mut owner),
-                &crate::id_text::WireLimits::new(crate::test_support::fixture_bounds(), &storage)
-            ),
+            runtime_value_path_json(&path, Some(&mut owner), &crate::id_text::WireLimits::new(crate::test_support::fixture_bounds(), &storage)),
             Err(CauseCodecError::Stopped(filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::WorkspaceLimit { bound: 1, .. }
             )))

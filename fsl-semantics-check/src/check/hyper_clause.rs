@@ -2003,9 +2003,7 @@ fn check_behaviours<'a>(
         exact.storage(),
     )
     .map_err(|failure| match failure {
-        ClassifyFailure::Limit(limit) => {
-            super::temporal_clause::located(limit, temporal, form.span)
-        }
+        ClassifyFailure::Limit(limit) => super::temporal_clause::located(limit, temporal, form.span),
         ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
         ClassifyFailure::Stopped(stop) => stopped(stop),
     })?;
@@ -4259,9 +4257,7 @@ fn check_relation(
         exact.storage(),
     )
     .map_err(|failure| match failure {
-        ClassifyFailure::Limit(limit) => {
-            super::temporal_clause::located(limit, temporal, form.span)
-        }
+        ClassifyFailure::Limit(limit) => super::temporal_clause::located(limit, temporal, form.span),
         ClassifyFailure::Fault(fault) => StageFailure::Fault(fault),
         ClassifyFailure::Stopped(stop) => stopped(stop),
     })?;
@@ -4425,13 +4421,14 @@ pub fn check_hyper_clauses(
             .iter()
             .filter_map(|function| {
                 let location = super::root_location();
-                let (parameters, result) = super::resolve_signature(
-                    &scope,
-                    function,
-                    &location,
-                    crate::check::exact_ops::Exact::new(bounds, storage),
-                )
-                .ok()?;
+                let (parameters, result) =
+                    super::resolve_signature(
+                        &scope,
+                        function,
+                        &location,
+                        crate::check::exact_ops::Exact::new(bounds, storage),
+                    )
+                    .ok()?;
                 Some(super::check::Signature {
                     name: function.name.clone(),
                     parameters,

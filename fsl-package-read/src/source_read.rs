@@ -58,9 +58,8 @@ mod hybrid;
 pub use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{decimal_range_type_with_native, float_rounding_type_with_native};
 pub use hybrid::{
-    read_hybrid_items, read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence,
-    HybridOccurrenceCount, HybridRead, HybridReadError, PackageHybridReader, ReadHybridClaim,
-    ReadHybridModel, SelectedHybrid, SelectedHybridReadError,
+    read_hybrid_items, read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence, HybridOccurrenceCount, HybridRead, HybridReadError,
+    PackageHybridReader, ReadHybridClaim, ReadHybridModel, SelectedHybrid, SelectedHybridReadError,
 };
 mod terminal;
 pub use terminal::{
@@ -95,20 +94,14 @@ pub(crate) fn compound_unit_with_native(
     exact: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
     construct: impl FnOnce(
         Vec<(filament_exact::NodeKey, filament_exact::Integer)>,
-    ) -> Result<
-        filament_exact::UnitId,
-        crate::reader_protocol_projection::TypeError,
-    >,
+    ) -> Result<filament_exact::UnitId, crate::reader_protocol_projection::TypeError>,
 ) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
     use crate::reader_protocol_projection::TypeError;
     use filament_contract_model::{CheckedBindingNameKind, CheckedLiteralValue, CheckedTerm};
     // The plain route builds under the walk's own bounds and storage owner.
     let plain = || {
         exact.ok_or_else(|| {
-            TypeError::Fault(InternalFault::new(
-                "FR-390",
-                "reader-type-reader-has-bounds",
-            ))
+            TypeError::Fault(InternalFault::new("FR-390", "reader-type-reader-has-bounds"))
         })
     };
     let work = |units| -> Result<(), TypeError> {
@@ -320,36 +313,36 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 WitnessSupplyFailure::Fault
             }
         };
-        let rows = crate::source_read::identity_rows::identity_rows(
-            &self.emission,
-            admitted,
-            bounds,
-            storage,
-        )
-        .map_err(|refusal| match refusal {
-            crate::IdentityFileRefusal::Native(native) => exhausted(*native),
-            crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
-            _ => WitnessSupplyFailure::Fault,
-        })?;
-        let identities =
-            rows.selected(admitted, bounds, storage)
+        let rows =
+            crate::source_read::identity_rows::identity_rows(
+                &self.emission,
+                admitted,
+                bounds,
+                storage,
+            )
                 .map_err(|refusal| match refusal {
-                    crate::IdentityJoinFailure::Witness(_) => WitnessSupplyFailure::Fault,
-                    crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
+                    crate::IdentityFileRefusal::Native(native) => exhausted(*native),
+                    crate::IdentityFileRefusal::Rows(rows) => WitnessSupplyFailure::Rows(rows),
+                    _ => WitnessSupplyFailure::Fault,
                 })?;
+        let identities = rows
+            .selected(admitted, bounds, storage)
+            .map_err(|refusal| match refusal {
+                crate::IdentityJoinFailure::Witness(_) => WitnessSupplyFailure::Fault,
+                crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
+            })?;
         // Identity rows already carry source tuples. Complete the selection
         // with model tuples, source units and source collection types, which
         // IR's whole-witness validation requires. Source enum rows use the
         // same identity-file join as the bytes route.
-        let join_failure =
-            |error: filament_contract_model::ExactTypeProjectionBoundedError| match error {
-                filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) => {
-                    WitnessSupplyFailure::Fault
-                }
-                filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
-                    WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop))
-                }
-            };
+        let join_failure = |error: filament_contract_model::ExactTypeProjectionBoundedError| match error {
+            filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) => {
+                WitnessSupplyFailure::Fault
+            }
+            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
+                WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop))
+            }
+        };
         let identities = identities
             .with_admitted_type_rows_bounded(
                 admitted,
@@ -420,8 +413,8 @@ pub fn read_evaluation_emission<'package>(
     let mut closure = reader.admitted;
     emissions.retain(|name, _| closure.contains_key(name));
     closure.insert(identity.clone(), Arc::clone(&read.admitted));
-    let reader_nodes = reader_node_keys(&read.admitted, &bounds, &storage).map_err(|error| {
-        ImportViewRefusal::Read {
+    let reader_nodes = reader_node_keys(&read.admitted, &bounds, &storage)
+        .map_err(|error| ImportViewRefusal::Read {
             package: identity,
             refusal: Box::new(match error {
                 WireIdError::Stopped(stop) => crate::read::stopped_stage_failure(stop),
@@ -430,8 +423,7 @@ pub fn read_evaluation_emission<'package>(
                     "admitted-reader-graph-has-structural-keys",
                 )),
             }),
-        }
-    })?;
+        })?;
     let admitted_identity = LibraryName::of_package(&read.admitted);
     Ok(AdmittedPackageRead {
         source: package,
@@ -657,9 +649,7 @@ impl AdmittedPackageRead<'_> {
                 return Err(native.stop.map_or_else(fault, ViewFailure::Stopped));
             }
             Err(WitnessSupplyFailure::Rows(rows)) => {
-                return Err(rows
-                    .into_stop()
-                    .map_or_else(|_| fault(), ViewFailure::Stopped));
+                return Err(rows.into_stop().map_or_else(|_| fault(), ViewFailure::Stopped));
             }
             Err(WitnessSupplyFailure::Fault) => return Err(fault()),
         };
@@ -716,9 +706,8 @@ impl AdmittedPackageRead<'_> {
         .map_err(|refusal| match refusal {
             PackageRefusal::Unsupported(view) => ViewFailure::Unsupported(Box::new(view)),
             PackageRefusal::Fault(fault) => ViewFailure::Fault(fault),
-            PackageRefusal::Exhausted(native) => native
-                .into_stop()
-                .map_or_else(|_| fault(), ViewFailure::Stopped),
+            PackageRefusal::Exhausted(native) =>
+                native.into_stop().map_or_else(|_| fault(), ViewFailure::Stopped),
         })?;
         Ok(crate::evaluation_view::AdmittedEvaluationView::reader(
             self, slots,
@@ -743,8 +732,7 @@ impl AdmittedPackageRead<'_> {
             };
             for body in crate::protocol_selection::slot_bodies(protocol) {
                 let location = body.root().location();
-                let root =
-                    crate::protocol_selection::root_node(self.source, body, bounds, storage)?;
+                let root = crate::protocol_selection::root_node(self.source, body, bounds, storage)?;
                 let (Some(origin), Some(root)) =
                     (crate::protocol_selection::slot_origin(body), root)
                 else {

@@ -77,9 +77,7 @@ impl ModelSystem<'_> {
         ctx: &EvalContext<'_>,
     ) -> Result<ValueBounds, ModelBasedTestError> {
         let mut bounds = ValueBounds::default();
-        for (node, path, value_type) in
-            self.member_domains(MemberDomainView::ModelBasedTest, ctx)?
-        {
+        for (node, path, value_type) in self.member_domains(MemberDomainView::ModelBasedTest, ctx)? {
             let kind = classify(&value_type, self.types, ctx.bounds(), ctx.builder())?;
             if kind.unsupported_quantity
                 || (kind.class_s && !matches!(value_type, ValueType::Integer))

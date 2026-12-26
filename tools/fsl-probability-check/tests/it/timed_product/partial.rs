@@ -78,10 +78,7 @@ fn assert_partial_mean_time_lower(
                     ..
                 },
             certification: fsl_replay::Certification::Certified,
-        } => Some(super::super::fixture_compare_rationals(
-            lower.value(),
-            &expected,
-        )),
+        } => Some(super::super::fixture_compare_rationals(lower.value(), &expected)),
         _ => None,
     };
     assert!(

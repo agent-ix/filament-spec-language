@@ -244,10 +244,7 @@ fn check_channel(
             ));
         }
     }
-    let carries = match resolve_form(
-        &scope.for_declaration(protocol, keys.exact()),
-        &channel.carries,
-    ) {
+    let carries = match resolve_form(&scope.for_declaration(protocol, keys.exact()), &channel.carries) {
         Ok(value @ ValueType::Reference(_)) if channel.via.is_some() => Some(value),
         Ok(ValueType::Reference(_) | ValueType::Population(_)) => {
             let name = match &channel.carries.head {
@@ -477,10 +474,7 @@ fn check_fifo(
 ) -> Option<CheckedOrdering> {
     let name = channel.name.name.as_str();
     let binder_type = match resolve_form(
-        &keys
-            .declarations
-            .scope
-            .for_declaration(protocol, keys.exact()),
+        &keys.declarations.scope.for_declaration(protocol, keys.exact()),
         &binder.value_type,
     ) {
         Ok(binder_type) => binder_type,
@@ -518,21 +512,15 @@ fn check_fifo(
     // The key is lowered into the channel's node, so its tree is rooted at
     // that channel's own key site (FR-096).
     let site = protocol_location(protocol, ProtocolSite::ChannelKey(name));
-    if let (Some(query), Some(profile), Some(span)) = (
-        keys.declarations.scope.authoring.as_ref(),
-        keys.profile,
-        key.spans.at(&[]),
-    ) {
-        if keys
-            .cx
-            .source_owner()
-            .is_none_or(|owner| owner == query.source().reference())
-        {
+    if let (Some(query), Some(profile), Some(span)) =
+        (keys.declarations.scope.authoring.as_ref(), keys.profile, key.spans.at(&[]))
+    {
+        if keys.cx.source_owner().is_none_or(|owner| owner == query.source().reference()) {
             query.direct_context(span, profile, profile);
             query.direct_context(binder.name.span, profile, profile);
-            query.definition_with(binder.name.span, || {
-                super::authoring::Target::Binder(super::authoring::binding_site(&site, 0))
-            });
+            query.definition_with(binder.name.span, || super::authoring::Target::Binder(
+                super::authoring::binding_site(&site, 0),
+            ));
         }
     }
     let body = match keys.type_key(key, &bound, Goal::Infer, &site) {
@@ -1280,7 +1268,10 @@ mod tests {
         let [base, delivery, tail, new] = recorded(&graph) else {
             panic!("four channels: {:?}", recorded(&graph));
         };
-        assert!(matches!(base.ordering(), super::CheckedOrdering::Unordered));
+        assert!(matches!(
+            base.ordering(),
+            super::CheckedOrdering::Unordered
+        ));
         assert_eq!(base.delivery(), ChannelDelivery::ExactlyOncePremise);
         assert_eq!(
             base.capacity(),
@@ -1320,7 +1311,10 @@ mod tests {
         assert_ne!(text(base), text(&same_but_place(delivery)));
         assert_ne!(text(base), text(&same_but_place(tail)));
         assert_ne!(text(base), text(&same_but_place(new)));
-        assert_ne!(text(&same_but_place(tail)), text(&same_but_place(new)));
+        assert_ne!(
+            text(&same_but_place(tail)),
+            text(&same_but_place(new))
+        );
     }
 
     /// FR-509-AC-2/AC-3 (TC-1304): valid u64 intervals are retained as

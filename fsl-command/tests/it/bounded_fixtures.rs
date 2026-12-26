@@ -24,7 +24,9 @@ pub(crate) fn read_wire_graph(bytes: &[u8]) -> fsl_replay::WireGraph {
         context.storage(),
     ) {
         Ok(graph) => graph,
-        Err(fsl_package::wire_id::BoundedWireGraphError::Stop(stop)) => std::panic::panic_any(stop),
+        Err(fsl_package::wire_id::BoundedWireGraphError::Stop(stop)) => {
+            std::panic::panic_any(stop)
+        }
         Err(fsl_package::wire_id::BoundedWireGraphError::Graph(error)) => {
             panic!("the package wire graph is admitted under the fixture bounds: {error:?}")
         }

@@ -59,15 +59,15 @@ impl PackageAbstractionBindings {
                 );
             }
             for relationship in relationships {
-                bindings
-                    .relationships
-                    .insert(relationship.relationship.clone(), relationship.clone());
+                bindings.relationships.insert(
+                    relationship.relationship.clone(),
+                    relationship.clone(),
+                );
             }
             for population in populations {
-                bindings.populations.insert(
-                    population.population.clone(),
-                    population.collection.join("::").into(),
-                );
+                bindings
+                    .populations
+                    .insert(population.population.clone(), population.collection.join("::").into());
             }
             for frame in frames {
                 let key = (frame.context.clone(), frame.operation.clone());
@@ -107,8 +107,7 @@ impl PackageAbstractionBindings {
     /// Whether an abstraction row binds this operation frame.
     #[implements("FR-940-AC-53")]
     pub fn binds_frame(&self, context: &CheckedNodeId, operation: &str) -> bool {
-        self.frames
-            .contains_key(&(context.clone(), operation.into()))
+        self.frames.contains_key(&(context.clone(), operation.into()))
     }
 
     /// The complete identity and rename member mapping for an object value.
@@ -140,7 +139,8 @@ impl PackageAbstractionBindings {
         context: &CheckedNodeId,
         operation: &str,
     ) -> Option<&CheckedAbstractionFrame> {
-        self.frames.get(&(context.clone(), operation.into()))
+        self.frames
+            .get(&(context.clone(), operation.into()))
     }
 }
 

@@ -82,24 +82,15 @@ const COUNTER: &str = "function unpack using v(n: Int[0,100001]): Integer pure d
 #[test]
 #[trace("FR-262-AC-1", "TC-734")]
 fn recursive_evaluation_completes_with_the_expected_value() {
-    std::thread::Builder::new()
-        .stack_size(512 * 1024)
-        .spawn(|| {
-            let checked =
-                check(COUNTER, &DependencyInput::default()).expect("decreasing recursion checks");
-            let value = call(
-                &checked,
-                "unpack",
-                vec![Value::Integer(fixture_integer_value(100_000))],
-            );
-            assert!(
-                matches!(value, Value::Integer(ref n) if *n == fixture_integer_value(100_007)),
-                "{value:?}"
-            );
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+        let checked = check(COUNTER, &DependencyInput::default()).expect("decreasing recursion checks");
+        let value = call(
+            &checked,
+            "unpack",
+            vec![Value::Integer(fixture_integer_value(100_000))],
+        );
+        assert!(matches!(value, Value::Integer(ref n) if *n == fixture_integer_value(100_007)), "{value:?}");
+    }).unwrap().join().unwrap();
 }
 
 #[test]

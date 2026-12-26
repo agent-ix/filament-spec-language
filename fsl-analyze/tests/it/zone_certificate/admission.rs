@@ -276,10 +276,7 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
             certification: fsl_replay::Certification::Certified,
         }
     ));
-    assert!(matches!(
-        accepted.verdict(),
-        ZoneCertificateVerdict::Accepted
-    ));
+    assert!(matches!(accepted.verdict(), ZoneCertificateVerdict::Accepted));
 
     let original = completed();
     let original_initial = original.request().subject.binding.initial.as_ptr();
@@ -290,31 +287,32 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
         projected_nodes: 10_000,
     });
-    let Err(failure) = fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
-        original,
-        &method,
-        1,
-        &reading,
-        None,
-        &mut exec,
-        &mut output,
-    ) else {
+    let Err(failure) =
+        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
+            original,
+            &method,
+            1,
+            &reading,
+            None,
+            &mut exec,
+            &mut output,
+        )
+    else {
         panic!("the bounded transfer-context retention stops");
     };
     let (returned, refusal) = *failure;
-    assert!(
-        matches!(
-            refusal,
-            fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Physical(
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::WorkspaceLimit {
                     class: filament_exact::StorageClass::Builder,
                     bound: 0,
                     ..
                 }
-            ))
-        ),
-        "the builder storage stop is preserved: {refusal:?}"
-    );
+            )
+        )
+    ), "the builder storage stop is preserved: {refusal:?}");
     assert_eq!(
         returned.request().subject.binding.initial.as_ptr(),
         original_initial
@@ -341,7 +339,9 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
             &method,
             1,
             &reading,
-            Some(Err(fsl_replay::ReplayRefusal::ValueMaterialization(stop))),
+            Some(Err(fsl_replay::ReplayRefusal::ValueMaterialization(
+                stop,
+            ))),
             &mut prior_exec,
             &mut prior_output,
         )
@@ -349,28 +349,25 @@ fn timed_graph_completion_preserves_original_on_bounded_retention_stop() {
         panic!("the prior replay stop must be returned");
     };
     let (returned, refusal) = *prior_failure;
-    assert!(
-        matches!(
-            refusal,
-            fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Physical(
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::WorkspaceLimit {
                     class: filament_exact::StorageClass::Builder,
                     bound: 0,
                     ..
                 }
-            ))
-        ),
-        "the original replay stop is preserved: {refusal:?}"
-    );
+            )
+        )
+    ), "the original replay stop is preserved: {refusal:?}");
     assert_eq!(
         returned.request().subject.binding.initial.as_ptr(),
         original_initial
     );
-    assert!(matches!(
-        returned.verdict(),
-        ZoneCertificateVerdict::Accepted
-    ));
+    assert!(matches!(returned.verdict(), ZoneCertificateVerdict::Accepted));
 }
+
 
 #[trace("FR-125-AC-4", "FR-125-AC-13", "FR-125-AC-23", "FR-245-AC-18")]
 #[test]

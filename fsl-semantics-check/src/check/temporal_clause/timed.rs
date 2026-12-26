@@ -258,10 +258,7 @@ pub(crate) fn timed_model_of<'m>(
 /// # Errors
 ///
 /// The kernel [`Stop`] of copying the period.
-pub(crate) fn copy_source(
-    source: &TimeSourceKind,
-    exact: Exact<'_>,
-) -> Result<TimeSourceKind, Stop> {
+pub(crate) fn copy_source(source: &TimeSourceKind, exact: Exact<'_>) -> Result<TimeSourceKind, Stop> {
     Ok(match source {
         TimeSourceKind::Dense => TimeSourceKind::Dense,
         TimeSourceKind::Tick { operation, period } => TimeSourceKind::Tick {
@@ -604,8 +601,8 @@ impl TimedReader<'_> {
     /// One bound converted exactly to the binding's unit.
     fn bound(&self, quantity: &QuantityForm) -> Result<Rational, IntervalFailure> {
         let ceiling = self.rational_bits;
-        let magnitude =
-            exact_value(&quantity.magnitude, ceiling, self.exact).map_err(|fault| match fault {
+        let magnitude = exact_value(&quantity.magnitude, ceiling, self.exact).map_err(|fault| {
+            match fault {
                 ExactFault::ZeroDenominator => {
                     IntervalFailure::Cause(TemporalCause::ZeroDenominator {
                         span: quantity.magnitude.span,
@@ -620,7 +617,8 @@ impl TimedReader<'_> {
                     })
                 }
                 ExactFault::Stopped(stop) => IntervalFailure::stopped(stop),
-            })?;
+            }
+        })?;
         self.units
             .convert(&magnitude, &quantity.unit.name, &self.target, self.exact)
             .map_err(|cause| match cause {

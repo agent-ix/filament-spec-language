@@ -21,8 +21,8 @@ use filament_exact::{Stop, StorageBox, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::catalog::{CatalogFailure, RefinementCatalogClass, RefinementCatalogNode};
-use super::protocol::MemoryStep;
 use crate::check::exact_ops::Exact;
+use super::protocol::MemoryStep;
 use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
 use filament_checked::model::protocol::{CheckedLifetime, CheckedProtocolNodeKeys, ProtocolNodeId};
 use filament_checked::model::refinement::CheckedMemoryStepKind;
@@ -655,9 +655,11 @@ impl ProtocolClasses {
             .collect();
         let trigger = match form.activation {
             ActivationForm::Each { .. } => match checked.slots.binders.get(1) {
-                Some(trigger) => {
-                    Some(exact.retain(binder_record(types, trigger.value_type(), exact)?)?)
-                }
+                Some(trigger) => Some(exact.retain(binder_record(
+                    types,
+                    trigger.value_type(),
+                    exact,
+                )?)?),
                 None => None,
             },
             ActivationForm::Origin => None,
@@ -707,11 +709,7 @@ impl ProtocolClasses {
                 )
                 .into());
             };
-            let binder_types = self
-                .records
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| none.clone());
+            let binder_types = self.records.get(name).cloned().unwrap_or_else(|| none.clone());
             let mut add_node =
                 |spelling: String,
                  binder_types: StorageBox<Vec<ValueType>>|

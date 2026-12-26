@@ -24,7 +24,7 @@ fn read_repeated(
         &witness_bounds,
         &witness_storage,
     )
-    .expect("the original identity rows join before the later predicate boundary");
+        .expect("the original identity rows join before the later predicate boundary");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
             crate::BareSupply {

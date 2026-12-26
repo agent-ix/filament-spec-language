@@ -9,8 +9,8 @@
 //! of `k.flag = 1` and the TP-1 claim `k.v <= 1` in place of `k.flag <= 1`.
 //! Its branches, channel premises and nodes are FR-212's.
 
-use crate::fill::CellStarts as _;
 use crate::route::TestRoot;
+use crate::fill::CellStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
@@ -18,14 +18,15 @@ use fsl_package::EmitLimits;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
-use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::ProtocolCheckRequest;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal};
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{
@@ -42,7 +43,6 @@ use fsl_replay::{
     ModelTraceReplayResult, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject,
     ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 
 use filament_checked::model::protocol::CheckedProtocolTarget;
 use fsl_semantics::check::{
@@ -131,7 +131,11 @@ struct AtV(fn(i64) -> bool);
 impl ModelLetters for AtV {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -382,12 +386,20 @@ fn package_clause_fairness(
         V2ReadLimits::fixture(),
     )
     .expect("the emitted package strictly admits");
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("identity rows join");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("equality rows join");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("identity rows join");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+        .expect("equality rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -403,8 +415,7 @@ fn package_clause_fairness(
         .expect("the temporal claim is admitted");
     let occurrence = OccurrenceKey::new(
         bare.node_key(&row.declaration, witness_bounds, &witness_storage)
-            .expect("claim node key fits")
-            .expect("claim node key"),
+            .expect("claim node key fits").expect("claim node key"),
         fixture_origin("claim", row.occurrence.ordinal),
     );
     let form = bare
@@ -581,17 +592,15 @@ fn scheduling_adversarial_admits_the_lasso_that_starves_a_branch() {
                         next,
                         &TestRoot::new().exec(),
                     )
-                    .expect("a key")
-                    .1 == step.post_state
+                        .expect("a key")
+                        .1
+                        == step.post_state
             })
             .expect("the step replays");
         state = next;
     }
     for at in &loop_states {
-        let enabled = system
-            .successors(at, &mut TestRoot::new().exec())
-            .expect("expands")
-            .successors;
+        let enabled = system.successors(at, &mut TestRoot::new().exec()).expect("expands").successors;
         assert!(enabled.iter().any(|(transition, _)| {
             transition.kind() == StepKind::Attempt
                 && transition.thread() == Some(&s)
@@ -708,9 +717,7 @@ pub(crate) fn check_refusal(body: &str) -> SemanticCheckRefusal {
     let document = document();
     let text = unit_text(body);
     let fixture = FixtureContext::new();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
-            .unwrap();
+    let packages = fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage()).unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "counter"),
@@ -1135,12 +1142,8 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let body = protocol_body.clone() + &claim;
         let model = single_object_document();
         let fixture = FixtureContext::new();
-        let packages = fsl_model_intake::package_input(
-            [model.as_slice()],
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("the fixture model admits");
+        let packages =
+            fsl_model_intake::package_input([model.as_slice()], fixture.bounds(), fixture.storage()).expect("the fixture model admits");
         let checked = package_over(
             model,
             "package",
@@ -1175,20 +1178,27 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         // checked source clause.
         use fsl_package::{AnalysisView, BarePackage, BareSupply, V2ReadLimits};
         let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let (_, witness_storage) =
-            V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+        let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
         let admitted = fsl_package::admit_checked_package(
             emission.package().bytes(),
             &packages,
             V2ReadLimits::fixture(),
         )
         .expect("the emitted package admits");
-        let identities =
-            fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-                .expect("identity rows join");
-        let equality =
-            fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-                .expect("equality rows join");
+        let identities = fsl_package::identity_rows(
+            &emission,
+            &admitted,
+            witness_bounds,
+            &witness_storage,
+        )
+            .expect("identity rows join");
+        let equality = fsl_package::equality_witness(
+            &emission,
+            &admitted,
+            witness_bounds,
+            &witness_storage,
+        )
+            .expect("equality rows join");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -1202,8 +1212,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
         let row = bare.claim_name("Live").expect("the claim is admitted");
         let occurrence = OccurrenceKey::new(
             bare.node_key(&row.declaration, witness_bounds, &witness_storage)
-                .expect("claim node key fits")
-                .expect("claim node key"),
+                .expect("claim node key fits").expect("claim node key"),
             fixture_origin("claim", row.occurrence.ordinal),
         );
         let package_form = bare
@@ -1229,11 +1238,7 @@ fn an_authored_constraint_targets_its_own_compensation_templates_node() {
                     .fairness_set_with_targets(evaluator.fairness(), evaluator.protocol_fairness())
                     .expect("source compensation targets resolve");
                 let package_system = ProtocolSystem::new_package(
-                    ModelSystem::new(
-                        package.model.simulation.clone(),
-                        &mut TestRoot::new().exec(),
-                    )
-                    .expect("package model"),
+                    ModelSystem::new(package.model.simulation.clone(), &mut TestRoot::new().exec()).expect("package model"),
                     package,
                     Sc,
                     &mut TestRoot::new().exec(),
@@ -1436,9 +1441,7 @@ fn component_checker_accepts_proof_under(fairness: &str) {
         let checked = fsl_replay::check_protocol_components(
             &request,
             certificate,
-            &ModelCheckLimits::default(),
-            &mut TestRoot::new().exec(),
-        );
+            &ModelCheckLimits::default(), &mut TestRoot::new().exec());
         assert!(
             matches!(checked, Ok(fsl_replay::TemporalCertificateCheck::Accepted)),
             "{fairness}: {checked:?}"
@@ -1575,9 +1578,19 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     .expect("the emitted package admits");
     let join_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, join_storage) = V2ReadLimits::fixture().execution_resources(join_bounds.cancel());
-    let identities = fsl_package::identity_rows(&emitted, &admitted, join_bounds, &join_storage)
+    let identities = fsl_package::identity_rows(
+        &emitted,
+        &admitted,
+        join_bounds,
+        &join_storage,
+    )
         .expect("the package identity rows join");
-    let equality = fsl_package::equality_witness(&emitted, &admitted, join_bounds, &join_storage)
+    let equality = fsl_package::equality_witness(
+        &emitted,
+        &admitted,
+        join_bounds,
+        &join_storage,
+    )
         .expect("the package equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_supply(
@@ -1645,22 +1658,12 @@ fn package_route_closure_refuses_a_forged_set_with_an_authored_branch_target() {
     };
     let evaluator_clause = chatter.clause();
     let fixture = FixtureContext::new();
-    let claim = fsl_replay::ClauseIdentity::of_admitted(
-        &bare,
-        &evaluator_clause,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the package declares the authored temporal clause")
-    .occurrence()
-    .clone();
+    let claim = fsl_replay::ClauseIdentity::of_admitted(&bare, &evaluator_clause, fixture.bounds(), fixture.storage())
+        .expect("the package declares the authored temporal clause")
+        .occurrence()
+        .clone();
     let (package_evaluator, _) = input
-        .temporal_clause_with_source(
-            &claim,
-            u64::MAX,
-            TestRoot::new().bounds(),
-            TestRoot::new().exec().builder(),
-        )
+        .temporal_clause_with_source(&claim, u64::MAX, TestRoot::new().bounds(), TestRoot::new().exec().builder())
         .unwrap_or_else(|refusal| {
             panic!("the package input resolves its emitted claim occurrence: {refusal:?}")
         });

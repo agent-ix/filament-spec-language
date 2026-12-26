@@ -263,10 +263,7 @@ impl Poly2 {
         while let Some(top) = remainder.degree().filter(|top| *top >= degree) {
             let factor = remainder.0[top].exact_div(lead, meter)?;
             let before = remainder.degree();
-            remainder = remainder.sub(
-                &divisor.raised(top - degree, meter)?.scale(&factor, meter)?,
-                meter,
-            )?;
+            remainder = remainder.sub(&divisor.raised(top - degree, meter)?.scale(&factor, meter)?, meter)?;
             quotient[top - degree] = factor;
             if remainder.degree() >= before {
                 // Not an exact quotient: the leading term did not cancel.
@@ -464,13 +461,7 @@ fn principal_subresultant(
         for (shifts, polynomial) in [(n - order, &at_a), (m - order, &at_b)] {
             for shift in (0..shifts).rev() {
                 // Column `c` is the power `m + n - order - 1 - c`.
-                rows.push(sylvester_row(
-                    polynomial,
-                    size,
-                    m + n - order - 1,
-                    shift,
-                    meter,
-                )?);
+                rows.push(sylvester_row(polynomial, size, m + n - order - 1, shift, meter)?);
             }
         }
         values.push(determinant(rows, meter)?);

@@ -20,12 +20,12 @@ use fsl_analyze::analyze::{
 use fsl_analyze::provider::{self, HybridAnswer, HybridVerdict, UnsupportedConstruct};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_replay::{
     CauseCodecError, DecidingElement, DisagreementCause, ExpressionSite, HybridTraceDisagreement,
     InconclusiveCause, ReplayResultVerdict, SeparatingWitnessRecord, TermLocus, TerminalRecord,
     TerminalValue, UnavailabilityCause, WitnessFailure,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{ModeIndex, VariableIndex};
 use ix_trace_rs::trace;
@@ -159,11 +159,17 @@ impl World {
             certification: Default::default(),
             invocation: None,
         };
-        let through_analyze = analyze(&self.package, &request, engines, limits, &Cancel::new())
-            .expect("the binding is admitted")
-            .into_value()
-            .records
-            .remove(0);
+        let through_analyze = analyze(
+            &self.package,
+            &request,
+            engines,
+            limits,
+            &Cancel::new(),
+        )
+        .expect("the binding is admitted")
+        .into_value()
+        .records
+        .remove(0);
         let through_run = provider::run(
             &self.package,
             &request.binding,
@@ -415,8 +421,7 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
     assert_eq!(cause.replayed(), None);
 
     let checked_model = &world.package.checker_record().hybrid_models()[0];
-    let wire_limits =
-        fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let text = cause
         .to_json(Some(checked_model), wire_limits)
         .expect("a hybrid trace is encoded with its checked model");
@@ -434,9 +439,8 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
                       "upper": {"numerator":"20", "denominator":"1"}}}),
         "the names resolve through the checked model: {wire}"
     );
-    let decoded =
-        DisagreementCause::from_json(&text, &world.package, Some(checked_model), wire_limits)
-            .expect("the checked model resolves the hybrid wire");
+    let decoded = DisagreementCause::from_json(&text, &world.package, Some(checked_model), wire_limits)
+        .expect("the checked model resolves the hybrid wire");
     assert_disagreement(&decoded, cause);
     assert!(matches!(
         cause.to_json(None, wire_limits),
@@ -448,13 +452,12 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
     ));
 
     let counterexample = match decoded {
-        DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced {
-            counterexample,
-        }) => counterexample,
+        DisagreementCause::HybridTrace(HybridTraceDisagreement::NotReproduced { counterexample }) => counterexample,
         _ => unreachable!(),
     };
-    let not_exact =
-        DisagreementCause::HybridTrace(HybridTraceDisagreement::NotExact { counterexample });
+    let not_exact = DisagreementCause::HybridTrace(HybridTraceDisagreement::NotExact {
+        counterexample,
+    });
     let not_exact_text = not_exact
         .to_json(Some(checked_model), wire_limits)
         .expect("not-exact has the same model-aware wire");
@@ -462,13 +465,8 @@ fn hybrid_disagreement_causes_round_trip_through_the_shared_codec() {
         serde_json::from_str(&not_exact_text).expect("the not-exact wire is JSON");
     assert_eq!(not_exact_wire["disagreement"]["type"], "not-exact");
     assert_disagreement(
-        &DisagreementCause::from_json(
-            &not_exact_text,
-            &world.package,
-            Some(checked_model),
-            wire_limits,
-        )
-        .expect("not-exact decodes through the checked model"),
+        &DisagreementCause::from_json(&not_exact_text, &world.package, Some(checked_model), wire_limits)
+            .expect("not-exact decodes through the checked model"),
         &not_exact,
     );
 

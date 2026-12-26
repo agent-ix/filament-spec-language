@@ -256,10 +256,7 @@ fn project_inner<O: ProjectionOperations>(
             .definition_key
             .as_deref()
             .map(|text| {
-                copies
-                    .as_mut()
-                    .expect("native request owns projection bounds")
-                    .text(text)
+                copies.as_mut().expect("native request owns projection bounds").text(text)
             })
             .transpose()?,
     };
@@ -279,8 +276,7 @@ fn project_inner<O: ProjectionOperations>(
     let Some(profile) = profile else {
         return Err(ProjectionRefusal::InvalidProfile(match &mut request {
             std::borrow::Cow::Owned(request) => request.profile.take().unwrap_or_default(),
-            std::borrow::Cow::Borrowed(request) => copies
-                .as_mut()
+            std::borrow::Cow::Borrowed(request) => copies.as_mut()
                 .expect("native request owns projection bounds")
                 .text(request.profile.as_deref().unwrap_or_default())?,
         }));
@@ -290,12 +286,7 @@ fn project_inner<O: ProjectionOperations>(
         std::borrow::Cow::Borrowed(request) => request
             .assessed_root
             .as_ref()
-            .map(|root| {
-                copies
-                    .as_mut()
-                    .expect("native request owns projection bounds")
-                    .root(root)
-            })
+            .map(|root| copies.as_mut().expect("native request owns projection bounds").root(root))
             .transpose()?,
     };
     let root = operations.assessed_root(root)?;

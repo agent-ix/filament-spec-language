@@ -17,8 +17,11 @@ fn certified(world: World) -> SimulationCertificate {
         panic!("expected a complete simulation: {outcome:?}");
     };
     let request = SimulationCertificateRequest {
-        concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
-            .expect("checked"),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(),
+            Vec::new(),
+        )
+        .expect("checked"),
         refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
         concrete_protocol_binding: Some(run_binding(&world)),

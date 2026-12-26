@@ -618,10 +618,9 @@ impl Built {
             if entry.kind() != Some(FormulaOperation::Aggregate) {
                 continue;
             }
-            if let (Some(number), Some(term)) = (
-                atom_numbers.get(position).copied().flatten(),
-                entry.aggregate,
-            ) {
+            if let (Some(number), Some(term)) =
+                (atom_numbers.get(position).copied().flatten(), entry.aggregate)
+            {
                 // An unreadable aggregate holds no atom: its reading faults
                 // where the evaluator reads it. A stop ends the build.
                 let atom = match aggregate_atom(term, numbers) {

@@ -88,10 +88,8 @@ fn canonical(package: &Value) -> ReplayPackage {
 /// one `dependencies` entry and no clock configuration in the request.
 fn request(package: &Value, program: &str) -> ReplayRequestWire {
     let name = package["name"].as_str().expect("a package name").to_owned();
-    let selected = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
-        "entry",
-    )])
-    .unwrap();
+    let selected =
+        QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
     // `call_site` emits with no clock selections, so the site is taken from
     // the same program over the library without its clause: the function's
     // key does not depend on the library's clauses, nor on the program's
@@ -187,8 +185,7 @@ fn clock_selection_cause(refusal: &CompileRefusal) -> Option<ClockSelectionCause
 }
 
 fn replay_fixture(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
-    let fixture =
-        fsl_replay_base::test_support::FixtureContext::new().with_limits(wire.value_limits);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_limits(wire.value_limits);
     let mut ctx = fsl_replay_spine::route::route_ctx(
         fixture.bounds(),
         filament_eval::StorageLimits::default(),

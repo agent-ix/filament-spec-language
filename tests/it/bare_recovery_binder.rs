@@ -79,13 +79,8 @@ fn read_recipe(
         fixture_storage(),
     )
     .expect("rows");
-    let equality = fsl_package::ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("rows");
+    let equality =
+        fsl_package::ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("rows");
     Recipe {
         _holder: holder,
         package,
@@ -143,9 +138,7 @@ impl Recipe {
 
     /// The `Total` quantity of `value` units of `U`.
     fn amount(&self, bare: &BarePackage<'_>, value: i64) -> Value {
-        let world = bare
-            .world(fixture_bounds(), fixture_storage())
-            .expect("world");
+        let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
         let declaration = world
             .types()
             .composites()
@@ -169,9 +162,7 @@ impl Recipe {
 
     /// `Recovery` carrying `receipts`, built from the package's own declaration.
     fn recovery(&self, bare: &BarePackage<'_>, receipts: &[i64]) -> Value {
-        let world = bare
-            .world(fixture_bounds(), fixture_storage())
-            .expect("world");
+        let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
         let types = world.types();
         let declaration = types
             .composites()
@@ -206,7 +197,10 @@ impl Recipe {
         types
             .record(
                 declaration.key(),
-                vec![("receipts", FieldValue::Present(receipts))],
+                vec![(
+                    "receipts",
+                    FieldValue::Present(receipts),
+                )],
                 fixture.bounds(),
                 fixture.storage(),
             )
@@ -229,11 +223,11 @@ impl Recipe {
             index: None,
         };
         let selected = bare
-            .select_protocol_slot(
-                &ProtocolSlotDescriptor::new(node, "recovery.predicate", None),
-                fixture_bounds(),
-                fixture_storage(),
-            )
+            .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                node,
+                "recovery.predicate",
+                None,
+            ), fixture_bounds(), fixture_storage())
             .map_err(|failure| format!("{failure:?}"))?;
         let values = [
             (format!("recovered{name}"), self.recovery(&bare, receipts)),
@@ -322,11 +316,11 @@ fn a_malformed_recovery_supply_is_refused() {
         index: None,
     };
     let selected = bare
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(node, "recovery.predicate", None),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            node,
+            "recovery.predicate",
+            None,
+        ), fixture_bounds(), fixture_storage())
         .expect("selects");
     let supply = |wrong_type: bool, omit: Option<&str>| {
         let values = [
@@ -379,11 +373,11 @@ fn a_malformed_recovery_supply_is_refused() {
 fn source_names(recipe: &Recipe) -> Vec<String> {
     let bare = recipe.bare();
     let node = recipe.compensation("Full");
-    bare.select_protocol_slot(
-        &ProtocolSlotDescriptor::new(node, "recovery.predicate", None),
-        fixture_bounds(),
-        fixture_storage(),
-    )
+    bare.select_protocol_slot(&ProtocolSlotDescriptor::new(
+        node,
+        "recovery.predicate",
+        None,
+    ), fixture_bounds(), fixture_storage())
     .expect("selects")
     .sources()
     .iter()
@@ -472,11 +466,11 @@ fn a_supply_for_an_introduced_binder_is_refused_as_unknown() {
         index: None,
     };
     let selected = bare
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(node, "recovery.predicate", None),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            node,
+            "recovery.predicate",
+            None,
+        ), fixture_bounds(), fixture_storage())
         .expect("selects");
     let nodes = &recipe.package.resolved_graph().nodes;
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
@@ -787,11 +781,11 @@ fn assert_case_arm_union(unrelated: &str) {
     };
     let view = fsl_package::evaluation_view::evaluation_view(source);
     let source_selected = view
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(source_slot.node.clone(), "recovery.predicate", None),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            source_slot.node.clone(),
+            "recovery.predicate",
+            None,
+        ), fixture_bounds(), fixture_storage())
         .expect("the source recovery predicate selects");
     let recipe = read_recipe(holder, &request);
     assert_eq!(
@@ -815,9 +809,7 @@ fn assert_case_arm_union(unrelated: &str) {
             assert_eq!(&*carried.payload, declared.positions());
         }
     }
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the admitted source unions project");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the admitted source unions project");
     for declaration in source.checked().scope().types().composites() {
         if matches!(
             declaration.shape(),
@@ -856,11 +848,11 @@ fn assert_case_arm_union(unrelated: &str) {
         )
         .expect("omitting union rows is a missing projection, not a malformed package");
     let selected = bare
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(bare_slot.node.clone(), "recovery.predicate", None),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            bare_slot.node.clone(),
+            "recovery.predicate",
+            None,
+        ), fixture_bounds(), fixture_storage())
         .expect("the admitted recovery predicate selects");
     let bare_names: Vec<&str> = selected
         .sources()
@@ -1071,11 +1063,11 @@ impl Recipe {
         let bare = self.bare();
         let node = self.compensation(name);
         let selected = bare
-            .select_protocol_slot(
-                &ProtocolSlotDescriptor::new(node.clone(), "recovery.predicate", None),
-                fixture_bounds(),
-                fixture_storage(),
-            )
+            .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                node.clone(),
+                "recovery.predicate",
+                None,
+            ), fixture_bounds(), fixture_storage())
             .unwrap_or_else(|failure| panic!("{name}: the slot is selected: {failure:?}"));
         let binder = format!("recovered{name}");
         let [source] = selected.sources() else {
@@ -1170,19 +1162,17 @@ fn a_supply_without_the_source_unit_rows_leaves_recovery_unrepresented() {
     let recipe = recipe();
     let equality = recipe.equality_with(Vec::new());
     let bare = recipe.bare_over(&equality).expect("the supply is admitted");
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("world");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
     assert!(world
         .types()
         .composites()
         .all(|record| !record.name().ends_with("Recovery")));
     let refused = bare
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(recipe.compensation("Full"), "recovery.predicate", None),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            recipe.compensation("Full"),
+            "recovery.predicate",
+            None,
+        ), fixture_bounds(), fixture_storage())
         .map(|selected| selected.sources().len())
         .unwrap_err();
     assert!(
@@ -1201,10 +1191,7 @@ impl Recipe {
         let equality = self.equality_with(rows);
         match self.bare_over(&equality) {
             Err(refusal) => Some(format!("{refusal:?}")),
-            Ok(bare) => bare
-                .world(fixture_bounds(), fixture_storage())
-                .err()
-                .map(|refusal| format!("{refusal:?}")),
+            Ok(bare) => bare.world(fixture_bounds(), fixture_storage()).err().map(|refusal| format!("{refusal:?}")),
         }
     }
 

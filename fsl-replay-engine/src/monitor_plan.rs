@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::temporal::{CheckedFormula, CheckedTemporalClause};
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula as EvaluatorFormula, FormulaNode, FormulaNodeId,
     UnaryTemporal,
 };
-use filament_checked::model::temporal::{CheckedFormula, CheckedTemporalClause};
 use filament_checked::CheckedBody;
 use filament_exact::{Bounds, NodeKey, Rational, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;

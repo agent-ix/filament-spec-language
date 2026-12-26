@@ -21,9 +21,7 @@ mod weighted_timed;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    Bounds, Cancel, CancelCause, Rational, RationalArithmetic, Stop as KernelStop,
-};
+use filament_exact::{Bounds, Cancel, CancelCause, Rational, RationalArithmetic, Stop as KernelStop};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,

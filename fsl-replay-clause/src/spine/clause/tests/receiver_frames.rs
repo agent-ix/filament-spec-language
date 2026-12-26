@@ -7,10 +7,11 @@
 use super::frame::identifier;
 use super::*;
 pub(crate) use crate::temporal_fixture::fixture;
-pub(super) use crate::temporal_fixture::{counter, snapshot, unit_and_packages};
-use crate::temporal_fixture::{population, type_of};
+pub(super) use crate::temporal_fixture::{unit_and_packages, counter, snapshot};
+use crate::temporal_fixture::{type_of, population};
 use fsl_replay_spine::spine::{CallOutcome, OperationName};
 use fsl_semantics::model::observation::{AdmissionFailure, FrameChange};
+
 
 /// Runs the `Frame` of `operation` over an invocation with `self` `c1` whose
 /// pre snapshot holds `c1` and `c2` at value 0 and whose post holds

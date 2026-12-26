@@ -27,8 +27,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 use crate::numbers::Numbers;
 use filament_exact::{Bounds, Cancel, Rational, Stop, StorageBudget};
-use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::context::EvalContext;
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     GuardedStep, ModelSimState, PlaceConstraint, TimedStop, TimedSystem,
 };
@@ -40,9 +40,8 @@ use num_integer::Integer as _;
 
 use super::concretise::{concretise_from, Concrete, NotConcretised, Stage, Target};
 use super::search::{
-    apply_step_clocks, constrain_at, copy_constraints, intersect, preimage_step_clocks, refusal_of,
-    refusal_of_stop, scaled, subtract, zone_bytes, Split, TimedStateGraph, ZoneCheckLimit,
-    ZoneCheckLimits, ZoneCheckRefusal, ZoneStop,
+    apply_step_clocks, constrain_at, intersect, preimage_step_clocks, refusal_of, refusal_of_stop,
+    copy_constraints, scaled, subtract, zone_bytes, Split, TimedStateGraph, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckRefusal, ZoneStop,
 };
 use super::state_graph::TimedStateGraphDecision;
 use super::Dbm;
@@ -949,7 +948,7 @@ impl<'r, 's, 'a, 'b> Zones<'r, 's, 'a, 'b> {
                 place + 1,
                 &scaled(&num, value, &scale).map_err(refusal_of_stop)?,
             )
-            .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
+                .map_err(|_| ZoneCheckRefusal::Fault("dbm-shape"))?;
         }
         self.settle(state, &mut zone, &scale)?;
         let mut at = state;

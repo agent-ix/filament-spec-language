@@ -979,9 +979,16 @@ pub(super) fn rows(
     let mut keys = ids.key_reader();
     let mut remap = |id: &CheckedNodeId| -> Result<CheckedNodeId, EmitRefusal> {
         emitted
-            .get(&keys.key(id, bounds, storage).map_err(|error| {
-                super::wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
-            })?)
+            .get(
+                &keys
+                    .key(id, bounds, storage)
+                    .map_err(|error| {
+                        super::wire_id_refusal(
+                            error,
+                            fsl_package_base::EmitRefusal::SourceMapInvariant,
+                        )
+                    })?,
+            )
             .cloned()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
     };
@@ -1199,9 +1206,16 @@ pub(super) fn frame_rows(
         .iter()
         .map(|frame| {
             let guard = emitted
-                .get(&keys.key(&frame.guard, bounds, storage).map_err(|error| {
-                    super::wire_id_refusal(error, fsl_package_base::EmitRefusal::SourceMapInvariant)
-                })?)
+                .get(
+                    &keys
+                        .key(&frame.guard, bounds, storage)
+                        .map_err(|error| {
+                            super::wire_id_refusal(
+                                error,
+                                fsl_package_base::EmitRefusal::SourceMapInvariant,
+                            )
+                        })?,
+                )
                 .cloned()
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
             Ok(PathConditionFrame {

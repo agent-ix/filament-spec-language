@@ -44,11 +44,8 @@ pub fn task_queue_bound_candidate_max_jobs(
         bounds,
         storage: storage.clone(),
     };
-    let (floor, remainder) = crate::certificate::exact_ops::floor_div_mod(
-        periods.numerator(),
-        periods.denominator(),
-        &route,
-    )?;
+    let (floor, remainder) =
+        crate::certificate::exact_ops::floor_div_mod(periods.numerator(), periods.denominator(), &route)?;
     let ceiling = if remainder.is_zero() {
         floor
     } else {
@@ -79,15 +76,14 @@ pub fn task_queue_bounds_from_evaluator_task_set(
 ) -> Result<Option<Vec<TaskQueueBound>>, Stop> {
     let copy = |value: &Rational| value.checked_copy(bounds, storage);
     let mut rows = Vec::new();
-    rows.try_reserve_exact(task_set.tasks().len())
-        .map_err(|_| {
-            Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                requested_bytes: task_set
-                    .tasks()
-                    .len()
-                    .saturating_mul(size_of::<TaskQueueBound>()),
-            })
-        })?;
+    rows.try_reserve_exact(task_set.tasks().len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: task_set
+                .tasks()
+                .len()
+                .saturating_mul(size_of::<TaskQueueBound>()),
+        })
+    })?;
     for task in task_set.tasks() {
         bounds.poll()?;
         let (arrival, interarrival) = match task.arrival() {
@@ -202,8 +198,7 @@ pub fn task_product_no_release_from_plan(
     if !plan.releases.is_empty() {
         return Ok(None);
     }
-    let Some(queue_bounds) =
-        task_queue_bounds_from_evaluator_task_set(plan.task_set, bounds, storage)?
+    let Some(queue_bounds) = task_queue_bounds_from_evaluator_task_set(plan.task_set, bounds, storage)?
     else {
         return Ok(None);
     };

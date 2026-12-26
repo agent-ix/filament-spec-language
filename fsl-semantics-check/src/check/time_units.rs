@@ -1049,14 +1049,7 @@ mod stack_safe {
             });
             Some(nodes)
         }
-        resolve(
-            start,
-            units,
-            dimension,
-            identity,
-            exact,
-            &mut BTreeSet::new(),
-        )
+        resolve(start, units, dimension, identity, exact, &mut BTreeSet::new())
     }
 
     /// Chains of up to four units over every combination of a good or bad

@@ -253,7 +253,7 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-        .expect("every operand slot names its emitted node");
+            .expect("every operand slot names its emitted node");
         let node = wire["semantic_graph"]["nodes"]
             .as_array()
             .unwrap()

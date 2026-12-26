@@ -106,11 +106,7 @@ impl Extended {
     }
 
     /// How `self` orders against `other`, under the check's bounds.
-    fn compare(
-        &self,
-        other: &Self,
-        meter: &HybridCheck<'_>,
-    ) -> Result<Ordering, HybridReplayRefusal> {
+    fn compare(&self, other: &Self, meter: &HybridCheck<'_>) -> Result<Ordering, HybridReplayRefusal> {
         Ok(match (self, other) {
             (Self::Finite(a), Self::Finite(b)) => meter.compare(a, b)?,
             (Self::NegativeInfinity, Self::NegativeInfinity)
@@ -267,10 +263,7 @@ impl Interval {
         self.lower
             .as_ref()
             .is_none_or(|q| sign(q) != Ordering::Greater)
-            && self
-                .upper
-                .as_ref()
-                .is_none_or(|q| sign(q) != Ordering::Less)
+            && self.upper.as_ref().is_none_or(|q| sign(q) != Ordering::Less)
     }
 
     /// The quotient, the whole line when the divisor contains 0.
@@ -495,10 +488,7 @@ fn truth(value: &IValue) -> Tri {
     }
 }
 
-fn whole_result(
-    result: &ResultKind,
-    meter: &HybridCheck<'_>,
-) -> Result<IValue, HybridReplayRefusal> {
+fn whole_result(result: &ResultKind, meter: &HybridCheck<'_>) -> Result<IValue, HybridReplayRefusal> {
     Ok(match result {
         ResultKind::Boolean => IValue::Boolean(Tri::Unknown),
         ResultKind::Number(range) => IValue::Number(Box::new(Interval::from_range(range, meter)?)),
@@ -838,9 +828,7 @@ impl<'e, 'g, 'b> IntervalEvaluator<'e, 'g, 'b> {
                             (IValue::Number(a), IValue::Number(b)) => {
                                 IValue::Number(Box::new(a.hull(&b, self.meter)?))
                             }
-                            (IValue::Boolean(a), IValue::Boolean(b)) if a == b => {
-                                IValue::Boolean(a)
-                            }
+                            (IValue::Boolean(a), IValue::Boolean(b)) if a == b => IValue::Boolean(a),
                             _ => IValue::Boolean(Tri::Unknown),
                         }),
                     };

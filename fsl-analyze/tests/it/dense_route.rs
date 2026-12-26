@@ -26,8 +26,12 @@ fn bounded_occurrence(
     storage: &filament_exact::StorageBudget,
 ) -> filament_semantic_value::provenance::OccurrenceKey {
     filament_semantic_value::provenance::OccurrenceKey::new(
-        fsl_foundation::node_wire::node_key_from_view(node.identity().view(), bounds, storage)
-            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            bounds,
+            storage,
+        )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
         filament_exact::Origin::construct(
             filament_exact::Role::construct(
                 node.claim().role().as_str().to_owned(),

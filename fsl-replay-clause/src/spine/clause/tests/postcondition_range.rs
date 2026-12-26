@@ -14,9 +14,7 @@ use super::*;
 use filament_exact::{Integer, ValueType};
 use fsl_foundation::QualifiedName;
 use fsl_replay_engine::spine::call_site;
-use fsl_replay_spine::spine::call_site::{
-    CallSite, CallSiteInputs, CallSiteRefusal, OperationSite,
-};
+use fsl_replay_spine::spine::call_site::{CallSite, CallSiteInputs, CallSiteRefusal, OperationSite};
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal, OperationName};
 
 const BANK: &str = "test/bank";
@@ -300,7 +298,7 @@ fn bank_site(bank: Bank, unit: &str) -> Result<CallSite<OperationSite>, Box<Call
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("fixture model packages admit");
+        .expect("fixture model packages admit");
     let dependencies = DependencyInput::default();
     let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
     let exec = fixture.exec();
@@ -1154,8 +1152,8 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         },
     );
     let model = ModelSystem::new(simulation, &mut ctx).expect("the subject admits");
-    let system =
-        ProtocolSystem::new(model, &subject, Sc, &mut ctx).expect("the protocol system builds");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut ctx)
+        .expect("the protocol system builds");
     let expanded = system
         .successors(
             &system.try_initial(&mut ctx).expect("initial states settle")[0],

@@ -2,8 +2,8 @@
 //! Original checked source fixture for direct term controls.
 
 use filament_exact::Cancel;
-use fsl_foundation::source::SourceIdentity;
 use fsl_replay_base::test_support::prelude::FixtureContext;
+use fsl_foundation::source::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 
 pub(super) fn graph() -> SourceCheckedGraph {
@@ -35,8 +35,8 @@ record Anchor { level: Boolean; }
         context.bounds(),
         context.storage(),
     )
-    .expect("the source has no model inputs")
-    .into_value();
+        .expect("the source has no model inputs")
+        .into_value();
     fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

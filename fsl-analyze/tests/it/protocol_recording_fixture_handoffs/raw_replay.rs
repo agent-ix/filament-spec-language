@@ -3,7 +3,7 @@
 
 use super::*;
 use fsl_analyze::protocol_analysis::conformance::{
-    replay_counterexample, ConformanceCounterexample, ConformanceReplay, ConformanceReplaySelection,
+    replay_counterexample, ConformanceReplaySelection, ConformanceCounterexample, ConformanceReplay,
 };
 use fsl_replay::ReplayLimits;
 
@@ -56,21 +56,14 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
                 "local_order":{"w":[0]}, "correlations":[], "closure":{"state":"open","premises":[]}});
             let replay = |recording: &Value, position, deciding_node| {
                 let root = crate::route::TestRoot::with_cancel(cancel);
-                replay_counterexample(
-                    ConformanceReplaySelection::Recording {
-                        subject,
-                        limits: ReplayLimits::default(),
-                        exec: &mut root.exec(),
-                        selected_execution_instance: Some(&execution),
-                        selected_workflow_bindings: None,
-                    },
-                    &ConformanceCounterexample::Recording {
+                replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: ReplayLimits::default(), exec: &mut root.exec(),
+                    selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
+                }, &ConformanceCounterexample::Recording {
                         recording: serde_json::to_vec(recording).expect("raw fixture recording"),
                         trace_position: position,
                         deciding_node,
-                    },
-                    &mut root.exec(),
-                )
+                    }, &mut root.exec())
             };
             assert_eq!(
                 replay(&observed, Some(0), work.clone()).expect(route),
@@ -145,21 +138,14 @@ fn genuine_source_and_package_raw_replay_checks_observed_and_absent_deciding_nod
             let recording = json!({"format":"filament.protocol-recording/1", "protocol":"R", "execution_instance":execution,
                 "observations":[], "local_order":{}, "correlations":[], "closure":{"state":"open","premises":[]}});
             let root = crate::route::TestRoot::with_cancel(cancel);
-            let refused = replay_counterexample(
-                ConformanceReplaySelection::Recording {
-                    subject,
-                    limits: ReplayLimits::default(),
-                    exec: &mut root.exec(),
-                    selected_execution_instance: Some(&execution),
-                    selected_workflow_bindings: None,
-                },
-                &ConformanceCounterexample::Recording {
+            let refused = replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: ReplayLimits::default(), exec: &mut root.exec(),
+                    selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
+                }, &ConformanceCounterexample::Recording {
                     recording: serde_json::to_vec(&recording).expect("valid original recording"),
                     trace_position: None,
                     deciding_node: finish,
-                },
-                &mut root.exec(),
-            )
+                }, &mut root.exec())
             .expect_err(
                 "the same original package owner has no invocation allowance in this phase",
             );
@@ -300,8 +286,7 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                 )
                 .unwrap_or_else(|error| panic!("{route}/{name}: original raw admission: {error}"));
                 assert_eq!(
-                    assessed.trace_position(),
-                    None,
+                    assessed.trace_position(), None,
                     "{route}/{name}: no observed separating position; rows={:?}",
                     assessed.obligations()
                 );
@@ -371,21 +356,14 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                 }
                 assert_eq!(actual_eligibility, eligible, "{route}/{name}");
                 let root = crate::route::TestRoot::with_cancel(cancel);
-                let actual = replay_counterexample(
-                    ConformanceReplaySelection::Recording {
-                        subject,
-                        limits: ReplayLimits::default(),
-                        exec: &mut root.exec(),
-                        selected_execution_instance: Some(&execution),
-                        selected_workflow_bindings: None,
-                    },
-                    &ConformanceCounterexample::Recording {
+                let actual = replay_counterexample(ConformanceReplaySelection::Recording {
+                    subject, limits: ReplayLimits::default(), exec: &mut root.exec(),
+                    selected_execution_instance: Some(&execution), selected_workflow_bindings: None,
+                }, &ConformanceCounterexample::Recording {
                         recording: bytes,
                         trace_position: None,
                         deciding_node: finish.clone(),
-                    },
-                    &mut root.exec(),
-                )
+                    }, &mut root.exec())
                 .unwrap();
                 if eligible {
                     assert_eq!(actual, ConformanceReplay::Reproduced, "{route}/{name}");

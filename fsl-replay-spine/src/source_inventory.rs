@@ -354,7 +354,8 @@ mod tests {
         )
         .expect("the source region is nonempty");
         Err(StageFailure::Limit(
-            LimitExceeded::new(Setting::S3Nodes, 4, 5).at(Some(Locus::Region(region))),
+            LimitExceeded::new(Setting::S3Nodes, 4, 5)
+                .at(Some(Locus::Region(region))),
         ))
     }
 
@@ -623,19 +624,15 @@ mod tests {
         let outcome =
             fsl_inventory(Some(&parsed), &stopped, &formal("NativeTypes0")).expect("an inventory");
         let rows = identities(&outcome);
-        assert_eq!(
-            rows.len(),
-            2,
-            "the inventory preserves its partial form rows"
-        );
-        assert!(rows
-            .iter()
-            .all(|row| matches!(row, SourceInventoryIdentity::RequirementForm(_))));
+        assert_eq!(rows.len(), 2, "the inventory preserves its partial form rows");
+        assert!(rows.iter().all(|row| matches!(row, SourceInventoryIdentity::RequirementForm(_))));
         assert!(matches!(
             outcome.completeness(),
-            SourceInventoryCompleteness::Incomplete(SourceInventoryIncompleteReason::EarlyStop {
-                owner: SourceInventoryOwner::Fsl
-            })
+            SourceInventoryCompleteness::Incomplete(
+                SourceInventoryIncompleteReason::EarlyStop {
+                    owner: SourceInventoryOwner::Fsl
+                }
+            )
         ));
     }
 
@@ -712,9 +709,11 @@ mod tests {
         assert!(outcome.items().is_empty());
         assert!(matches!(
             outcome.completeness(),
-            SourceInventoryCompleteness::Incomplete(SourceInventoryIncompleteReason::EarlyStop {
-                owner: SourceInventoryOwner::Fsl
-            })
+            SourceInventoryCompleteness::Incomplete(
+                SourceInventoryIncompleteReason::EarlyStop {
+                    owner: SourceInventoryOwner::Fsl
+                }
+            )
         ));
     }
 

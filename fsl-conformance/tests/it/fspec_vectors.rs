@@ -36,12 +36,10 @@ fn refusal_codes(document: &Value) -> Result<Vec<Code>, Stop> {
         Ok(admitted) => admitted,
         Err(refusal) => return Ok(vec![refusal.code]),
     };
-    Ok(
-        match read_records("acme/orders", &parsed, fixture.bounds(), fixture.storage())? {
-            Ok(_) => Vec::new(),
-            Err(refusals) => refusals.into_iter().map(|refusal| refusal.code).collect(),
-        },
-    )
+    Ok(match read_records("acme/orders", &parsed, fixture.bounds(), fixture.storage())? {
+        Ok(_) => Vec::new(),
+        Err(refusals) => refusals.into_iter().map(|refusal| refusal.code).collect(),
+    })
 }
 
 /// FSpec FR-154-AC-50: the published orders document types `Order.clock` by
@@ -54,9 +52,7 @@ fn the_published_orders_document_names_its_clock_map_and_reads() {
         document["types"][8]["fields"][18]["typeRef"],
         json!("ix://acme/orders/ClockMap")
     );
-    assert!(refusal_codes(&document)
-        .expect("bounded read completes")
-        .is_empty());
+    assert!(refusal_codes(&document).expect("bounded read completes").is_empty());
 }
 
 /// FSpec FR-154-AC-50: the same field typed by the rendered type text

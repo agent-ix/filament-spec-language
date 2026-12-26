@@ -505,11 +505,7 @@ mod tests {
         let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let exec = fixture.exec();
         let found = outcome(
-            vec![requirement(
-                "boolean",
-                exec.bounds(),
-                exec.storage().budget(),
-            )],
+            vec![requirement("boolean", exec.bounds(), exec.storage().budget())],
             None,
         );
         assert_eq!(
@@ -524,11 +520,7 @@ mod tests {
         let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let exec = fixture.exec();
         let stopped = outcome(
-            vec![requirement(
-                "integer",
-                exec.bounds(),
-                exec.storage().budget(),
-            )],
+            vec![requirement("integer", exec.bounds(), exec.storage().budget())],
             Some(SourceInventoryIncompleteReason::EarlyStop {
                 owner: SourceInventoryOwner::Fsl,
             }),

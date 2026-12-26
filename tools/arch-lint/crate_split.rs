@@ -486,10 +486,7 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
     if sources.is_empty() || sources.iter().all(|source| source.parsed.items.is_empty()) {
         return Err(Error::new(
             Code::Usage,
-            format!(
-                "no modules under {}: the source tree is empty",
-                src.display()
-            ),
+            format!("no modules under {}: the source tree is empty", src.display()),
         ));
     }
     Ok(sources)
@@ -1386,11 +1383,7 @@ fn item_report(
     let classes: BTreeMap<&str, &Classified> = table
         .item
         .iter()
-        .filter(|entry| {
-            entry.widened.is_none()
-                && entry.test_support.is_none()
-                && entry.preexisting_public.is_none()
-        })
+        .filter(|entry| entry.widened.is_none() && entry.test_support.is_none() && entry.preexisting_public.is_none())
         .map(|entry| (entry.item.as_str(), entry))
         .collect();
     let upward = items.iter().filter(|item| !item.sideways).count();
@@ -1414,11 +1407,11 @@ fn item_report(
             _ => {}
         }
     }
-    for entry in table.item.iter().filter(|entry| {
-        entry.widened.is_none()
-            && entry.test_support.is_none()
-            && entry.preexisting_public.is_none()
-    }) {
+    for entry in table
+        .item
+        .iter()
+        .filter(|entry| entry.widened.is_none() && entry.test_support.is_none() && entry.preexisting_public.is_none())
+    {
         if !CLASSES.contains(&entry.class.as_str()) {
             *passed = false;
             report.push_str(&format!(
@@ -1478,8 +1471,7 @@ fn item_report(
         .iter()
         .filter(|entry| {
             entry.widened.is_none()
-                && entry.test_support.is_none()
-                && entry.preexisting_public.is_none()
+                && entry.test_support.is_none() && entry.preexisting_public.is_none()
                 && !crossing.contains(entry.item.as_str())
         })
         .count();
@@ -1751,25 +1743,17 @@ fn widened_problems(root: &Path, policy: &Policy, table: &Table) -> Result<Vec<S
     let mut preserved = Vec::new();
     for entry in &table.item {
         if let Some(evidence) = &entry.preexisting_public {
-            if entry.widened.is_some()
-                || entry.test_support.is_some()
-                || !entry.class.is_empty()
-                || !entry.held_by.is_empty()
+            if entry.widened.is_some() || entry.test_support.is_some()
+                || !entry.class.is_empty() || !entry.held_by.is_empty()
             {
-                return Err(Error::new(
-                    Code::LayeringPolicy,
-                    format!(
-                        "{}: preexisting_public cannot also classify another crossing",
-                        entry.item
-                    ),
-                ));
+                return Err(Error::new(Code::LayeringPolicy,
+                    format!("{}: preexisting_public cannot also classify another crossing", entry.item)));
             }
             preserved.push((entry.item.as_str(), evidence));
         }
     }
-    let mut problems =
-        widened_items::check_widened(root, facade, &ranks, &facade_ranks, &rows, &preserved)
-            .map_err(|error| Error::new(Code::LayeringPolicy, error))?;
+    let mut problems = widened_items::check_widened(root, facade, &ranks, &facade_ranks, &rows, &preserved)
+        .map_err(|error| Error::new(Code::LayeringPolicy, error))?;
     let support_items: Vec<&str> = table
         .item
         .iter()

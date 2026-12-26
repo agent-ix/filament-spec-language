@@ -42,7 +42,12 @@ impl<'g, 'r> Reader<'g, 'r> {
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
-        Self::with_functions(Some(graph.checked().functions()), model, cancel, deadline)
+        Self::with_functions(
+            Some(graph.checked().functions()),
+            model,
+            cancel,
+            deadline,
+        )
     }
 
     pub(crate) fn with_functions(
@@ -270,15 +275,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         entry: usize,
         point: &[Rational],
     ) -> Result<bool, Stop> {
-        let bx = point
-            .iter()
-            .map(|value| {
-                interval::point(
-                    self.resources.numbers().copy_rational(value)?,
-                    &self.resources,
-                )
-            })
-            .collect::<Result<Vec<_>, Stop>>()?;
+        let bx = point.iter().map(|value| interval::point(self.resources.numbers().copy_rational(value)?, &self.resources)).collect::<Result<Vec<_>, Stop>>()?;
         let initial = &self.model.initial[entry];
         let condition = self.source.root(&initial.condition);
         let invariant = self
@@ -347,15 +344,12 @@ impl<'g, 'r> Reader<'g, 'r> {
                         &self.resources,
                     )?
                     .number();
-                    if interval::contains_zero(
-                        &interval::arithmetic(
-                            fsl_semantics::check::ArithmeticOp::Sub,
-                            &left,
-                            &right,
-                            &self.resources,
-                        )?,
+                    if interval::contains_zero(&interval::arithmetic(
+                        fsl_semantics::check::ArithmeticOp::Sub,
+                        &left,
+                        &right,
                         &self.resources,
-                    )? {
+                    )?, &self.resources)? {
                         return Ok(false);
                     }
                 }
@@ -453,9 +447,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         if self.admitted[mode] {
             return match self.contract_invariant(mode, region)? {
                 None => Ok(true),
-                Some(contracted) => {
-                    crate::box_arithmetic::box_within(&contracted, ap, &self.resources)
-                }
+                Some(contracted) => crate::box_arithmetic::box_within(&contracted, ap, &self.resources),
             };
         }
         if !self.rates_strictly_decided(mode, ap, false)? {
@@ -473,10 +465,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         h: &Rational,
     ) -> Result<Option<HybridBox>, Stop> {
         let rates = self.rates(mode, ap)?;
-        self.contract_invariant(
-            mode,
-            crate::box_arithmetic::box_advance(bx, h, &rates, &self.resources)?,
-        )
+        self.contract_invariant(mode, crate::box_arithmetic::box_advance(bx, h, &rates, &self.resources)?)
     }
 
     pub(crate) fn guard_defined(
@@ -570,8 +559,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                 image = Some(match image {
                     None => part,
                     Some(previous) => {
-                        let Some(meet) = interval::intersect(&previous, &part, &self.resources)?
-                        else {
+                        let Some(meet) = interval::intersect(&previous, &part, &self.resources)? else {
                             return Ok(None);
                         };
                         meet
@@ -681,19 +669,8 @@ impl<'g, 'r> Reader<'g, 'r> {
         transition: usize,
         pre: &[Rational],
     ) -> Result<Option<Vec<Rational>>, Stop> {
-        let bx = pre
-            .iter()
-            .map(|value| {
-                interval::point(
-                    self.resources.numbers().copy_rational(value)?,
-                    &self.resources,
-                )
-            })
-            .collect::<Result<Vec<_>, Stop>>()?;
-        let mut post = pre
-            .iter()
-            .map(|value| self.resources.numbers().copy_rational(value))
-            .collect::<Result<Vec<_>, _>>()?;
+        let bx = pre.iter().map(|value| interval::point(self.resources.numbers().copy_rational(value)?, &self.resources)).collect::<Result<Vec<_>, Stop>>()?;
+        let mut post = pre.iter().map(|value| self.resources.numbers().copy_rational(value)).collect::<Result<Vec<_>, _>>()?;
         for reset in &self.model.modes[mode].transitions[transition].resets {
             let cursor = self.source.root(&reset.value);
             if reset.relation != CompareOp::Eq || !self.defined(cursor, &bx)?.is_yes() {
@@ -754,4 +731,5 @@ impl<'g, 'r> Reader<'g, 'r> {
             .root(&self.model.modes[mode].transitions[transition].guard);
         super::flow::guard_instants(&mut self.source, guard, solution, &self.resources)
     }
+
 }

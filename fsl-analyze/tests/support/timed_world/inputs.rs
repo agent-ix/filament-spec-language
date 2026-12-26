@@ -708,8 +708,8 @@ fn world_built_in_with_protocol_selection_and_source(
         source_identity,
         checked_package,
     );
-    let prepared =
-        Prepared::check(declarations, mode, &ctx).unwrap_or_else(|failure| match failure {
+    let prepared = Prepared::check(declarations, mode, &ctx)
+        .unwrap_or_else(|failure| match failure {
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals) => {
                 if let Some(index) = refusals.iter().position(|refusal| {
                     matches!(
@@ -726,10 +726,12 @@ fn world_built_in_with_protocol_selection_and_source(
                 panic!("the unit checks: {refusals:?}")
             }
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
-                fsl_semantics::check::SourceUseRefusal::Budget(fsl_package::EmitRefusal::Stopped(
-                    stop,
-                )),
-            ) => std::panic::panic_any(*stop),
+                fsl_semantics::check::SourceUseRefusal::Budget(
+                    fsl_package::EmitRefusal::Stopped(stop),
+                ),
+            ) => {
+                std::panic::panic_any(*stop)
+            }
             fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
                 panic!("the explicit fixture capture allowance admits source: {refusal:?}")
             }
@@ -1063,17 +1065,14 @@ fn refining_from_units(
             match assembled {
                 Ok(declarations) => declarations,
                 Err(refusal) => {
-                    if let Some(stop) =
-                        refusal
-                            .errors()
-                            .iter()
-                            .find_map(|error| match &error.cause {
-                                fsl_semantics::check::AssemblyCause::Stopped(stop) => {
-                                    Some(stop.clone())
-                                }
-                                _ => None,
-                            })
-                    {
+                    if let Some(stop) = refusal.errors().iter().find_map(|error| {
+                        match &error.cause {
+                            fsl_semantics::check::AssemblyCause::Stopped(stop) => {
+                                Some(stop.clone())
+                            }
+                            _ => None,
+                        }
+                    }) {
                         std::panic::panic_any(stop);
                     }
                     panic!("the timed fixture source units assemble: {refusal:?}");

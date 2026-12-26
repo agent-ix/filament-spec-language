@@ -133,9 +133,7 @@ pub(super) fn replay(
         let activation = activation_instance(system, claim, evidence.instance.as_ref(), meter)?;
         let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
         let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
-        let initial = timed
-            .initial(&meter.ctx())
-            .map_err(|stop| expansion(stop, meter))?;
+        let initial = timed.initial(&meter.ctx()).map_err(|stop| expansion(stop, meter))?;
         let [current] = initial.as_slice() else {
             return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
         };

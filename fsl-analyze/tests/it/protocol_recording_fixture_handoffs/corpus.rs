@@ -172,13 +172,8 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
 fn inactive_replay_checkpoint(system: &super::ProtocolSystem<'_, super::Sc>) -> Value {
     let bounds = super::native_fixture_bounds(system);
     let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
-    let (selector, initial) = system
-        .try_initial(&mut ctx)
-        .expect("actual initial states")
-        .into_iter()
-        .enumerate()
-        .next()
-        .expect("actual initial selector");
+    let (selector, initial) = system.try_initial(&mut ctx).expect("actual initial states")
+        .into_iter().enumerate().next().expect("actual initial selector");
     let (attempt, after_attempt) = super::advance(system, &initial, |step| {
         step.kind() == super::StepKind::Attempt
     });
@@ -260,13 +255,8 @@ fn source_and_package_empty_origin_candidate_uses_actual_initial_selection() {
                 },
         );
         let root = crate::route::TestRoot::with_cancel(cancel);
-        let (selector, initial) = system
-            .try_initial(&mut root.exec())
-            .expect("actual initial states")
-            .into_iter()
-            .enumerate()
-            .next()
-            .expect("actual initial selector");
+        let (selector, initial) = system.try_initial(&mut root.exec()).expect("actual initial states")
+            .into_iter().enumerate().next().expect("actual initial selector");
         let native_instance = system
             .recording_instances(&initial)
             .next()

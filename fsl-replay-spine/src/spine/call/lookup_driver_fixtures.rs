@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::{Cancel, Integer, StorageBudget, StorageClass, Value};
-use fsl_foundation::SourceIdentity;
 use fsl_replay_spine::spine::{DependencyInput, SpineLimits};
+use fsl_foundation::SourceIdentity;
+use filament_exact::{Cancel, Integer, StorageBudget, StorageClass, Value};
 
 pub(crate) fn source() -> SourceIdentity {
     SourceIdentity::new("agent-ix", "spine-run-fixture")
 }
 
 /// One unit of the `fixture` package under this module's source identity.
-pub(crate) fn fixture_unit<'a>(
-    path: &'a str,
-    bytes: &'a str,
-) -> fsl_replay_spine::spine::compile::CompileUnit<'a> {
+pub(crate) fn fixture_unit<'a>(path: &'a str, bytes: &'a str) -> fsl_replay_spine::spine::compile::CompileUnit<'a> {
     fsl_replay_spine::spine::compile::CompileUnit {
         source: source(),
         package_name: "fixture".to_owned(),

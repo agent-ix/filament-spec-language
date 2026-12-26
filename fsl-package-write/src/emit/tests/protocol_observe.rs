@@ -163,21 +163,14 @@ fn the_package_records_the_observe_boundary() {
     // FR-322: a node id holds graph indexes, so the two packages compare
     // their nodes by structural key.
     use crate::wire_id::WireGraph;
-    let marked_graph =
-        WireGraph::of_package_value(&marked, &bounds, &storage).expect("the marked graph");
-    let plain_graph =
-        WireGraph::of_package_value(&plain, &bounds, &storage).expect("the plain graph");
-    let key_set =
-        |graph: &WireGraph, wire: &Value| -> std::collections::BTreeSet<filament_exact::NodeKey> {
-            nodes(wire)
-                .iter()
-                .map(|node| {
-                    graph
-                        .key_of_value(&node["node_id"], &bounds, &storage)
-                        .unwrap()
-                })
-                .collect()
-        };
+    let marked_graph = WireGraph::of_package_value(&marked, &bounds, &storage).expect("the marked graph");
+    let plain_graph = WireGraph::of_package_value(&plain, &bounds, &storage).expect("the plain graph");
+    let key_set = |graph: &WireGraph, wire: &Value| -> std::collections::BTreeSet<filament_exact::NodeKey> {
+        nodes(wire)
+            .iter()
+            .map(|node| graph.key_of_value(&node["node_id"], &bounds, &storage).unwrap())
+            .collect()
+    };
     assert_eq!(nodes(&marked).len(), nodes(&plain).len());
     assert_eq!(
         key_set(&marked_graph, &marked),
@@ -186,18 +179,10 @@ fn the_package_records_the_observe_boundary() {
 
     let changed_ids = [
         marked_graph
-            .key_of_value(
-                &node(&marked, &["Flow", "role", "Auditor"])["node_id"],
-                &bounds,
-                &storage,
-            )
+            .key_of_value(&node(&marked, &["Flow", "role", "Auditor"])["node_id"], &bounds, &storage)
             .unwrap(),
         marked_graph
-            .key_of_value(
-                &node(&marked, &["Flow", "run", "Review"])["node_id"],
-                &bounds,
-                &storage,
-            )
+            .key_of_value(&node(&marked, &["Flow", "run", "Review"])["node_id"], &bounds, &storage)
             .unwrap(),
     ];
     let body_of = |graph: &WireGraph, wire: &Value, node: &Value| {

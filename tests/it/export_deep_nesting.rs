@@ -65,10 +65,12 @@ pub(crate) enum ExpectedExportOutcome {
 
 impl DeepLimits {
     fn settings(self) -> std::collections::BTreeMap<fsl_foundation::Setting, u64> {
-        std::collections::BTreeMap::from([(
-            fsl_foundation::Setting::I2ReadStorageBytes,
-            self.read_storage_bytes,
-        )])
+        std::collections::BTreeMap::from([
+            (
+                fsl_foundation::Setting::I2ReadStorageBytes,
+                self.read_storage_bytes,
+            ),
+        ])
     }
 }
 

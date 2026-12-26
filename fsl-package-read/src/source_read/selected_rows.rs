@@ -100,7 +100,8 @@ pub fn selected_source_enum_rows(
                     break;
                 }
             }
-            let member = matching.ok_or_else(|| NativeRowError::incomplete_enum(locus))?;
+            let member = matching
+                .ok_or_else(|| NativeRowError::incomplete_enum(locus))?;
             members.push(member.clone());
         }
         rows.push(SelectedSourceEnumRow {

@@ -95,7 +95,7 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
                     fsl_replay_base::test_support::fixture_bounds(),
                     fsl_replay_base::test_support::fixture_storage(),
                 )
-                .expect("declared identity resolves"),
+                    .expect("declared identity resolves"),
                 *identity
             );
         }

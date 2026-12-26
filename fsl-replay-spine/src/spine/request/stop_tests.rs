@@ -73,9 +73,7 @@ fn an_unrecordable_physical_stop_is_preserved() {
         matches!(
             &error,
             ClauseReadError::KernelStop(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::Allocation {
-                    requested_bytes: 17
-                }
+                filament_exact::PhysicalStop::Allocation { requested_bytes: 17 }
             ))
         ),
         "the original physical Stop must remain visible: {error:?}"

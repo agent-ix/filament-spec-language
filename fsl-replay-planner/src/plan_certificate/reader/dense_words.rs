@@ -2,10 +2,11 @@
 //! Producer timed-negation letters on the original model history.
 
 use filament_checked::model::temporal::Activation;
+use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
 use fsl_eval::temporal::{
@@ -13,7 +14,6 @@ use fsl_eval::temporal::{
     UndefinedEvaluation,
 };
 use fsl_eval::value::TemporalUseFailure;
-use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 /// Read the original native word for each actual capture environment of
 /// one instance. The final letter is repeated by the caller's timed tail.
@@ -268,9 +268,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 return Ok(Vec::new());
             }
             let letters = self.prepared_policy_letters(policy, node, exec)?;
-            let negation = self
-                .timed_policies
-                .as_ref()
+            let negation = self.timed_policies.as_ref()
                 .and_then(|prepared| prepared.programs.get(policy))
                 .and_then(Option::as_ref)
                 .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid, exec))?;
@@ -284,9 +282,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
             );
             self.policy_letters[policy] = Some(letters);
             match result {
-                Err(RuleStop::TemporalOutcome(fsl_eval::temporal::TemporalOutcome::Undefined(
-                    _,
-                ))) if prefix => Ok(Vec::new()),
+                Err(RuleStop::TemporalOutcome(fsl_eval::temporal::TemporalOutcome::Undefined(_))) if prefix => Ok(Vec::new()),
                 result => result,
             }
         })();

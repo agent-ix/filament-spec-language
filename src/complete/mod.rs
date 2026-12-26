@@ -15,8 +15,9 @@ pub use edit::{
     apply_edit, apply_edit_with_catalog, apply_edits, apply_edits_with_catalog, SourceEdit,
 };
 pub use editor::{
-    analyze_document, complete_document, format_document, navigate_document, AuthoringDocument,
-    CheckedSourceSpan, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
+    analyze_document, complete_document, format_document, navigate_document,
+    AuthoringDocument, CheckedSourceSpan,
+    DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
     DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot, DocumentSymbol,
     FormatCorrespondence, FormatResponse, NavigationAnswer, PositionAnswer, PositionBinding,
     PositionResult,

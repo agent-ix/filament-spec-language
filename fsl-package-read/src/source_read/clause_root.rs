@@ -70,9 +70,7 @@ fn capture_parameters(
     let Ok(subject) = temporal_subject(package, declaration, bounds, storage)? else {
         return Ok(Err(NODE_ID_FAULT));
     };
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
-        NODE_ID_FAULT
-    })? {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };
@@ -213,12 +211,11 @@ pub fn validate_temporal_clock_selection(
 ) -> Stopped<Result<(), ClauseRootUnresolved>> {
     let stopped = std::cell::Cell::new(None);
     let checked = clock_selection(package, node, occurrence, selections, &|unit, timestamp| {
-        fsl_semantics::check::is_clock_unit_node(unit, timestamp, bounds, storage).unwrap_or_else(
-            |stop| {
+        fsl_semantics::check::is_clock_unit_node(unit, timestamp, bounds, storage)
+            .unwrap_or_else(|stop| {
                 stopped.set(Some(stop));
                 false
-            },
-        )
+            })
     });
     match stopped.into_inner() {
         Some(stop) => Err(stop),
@@ -331,9 +328,7 @@ pub fn clause_roots(
     // A hyper clause's body wrapper is a `temporal_clause` node that is no
     // clause root of its own (FR-488 "Outputs").
     let wrappers = super::hyper_wrappers(package);
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
-        NODE_ID_FAULT
-    })? {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };

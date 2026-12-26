@@ -2,8 +2,8 @@
 //! Reader-side plan-candidate rule applied to admitted package bytes.
 
 use alloc::vec;
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 use filament_exact::Stop;
+use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 
 /// The source-plan binder is a plan record, never its object grammar.
 /// Generic graph admission supplies identity and reference validity; this
@@ -89,7 +89,8 @@ pub fn plan_candidate_refusal_bounded(
             selected_function_name: None,
             clause_occurrence: None,
         };
-        return CheckedPackageRefusal::from_data(data, bounds, storage).map(Some);
+        return CheckedPackageRefusal::from_data(data, bounds, storage)
+            .map(Some);
     }
     Ok(None)
 }
@@ -135,16 +136,18 @@ pub fn locate_plan_candidate_refusal_bounded(
     let parse_bytes = u64::try_from(bytes.len())
         .unwrap_or(u64::MAX)
         .checked_mul(4)
-        .ok_or_else(|| {
-            filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                requested: filament_exact::Needed::Exact(u64::MAX),
-            })
-        })?;
+        .ok_or_else(|| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Exact(u64::MAX),
+        }))?;
     let _parse_lease = storage.reserve(parse_bytes)?;
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
         return Ok(refusal);
     };
-    let graph = match crate::wire_id::WireGraph::of_package_value(&wire, bounds, storage) {
+    let graph = match crate::wire_id::WireGraph::of_package_value(
+        &wire,
+        bounds,
+        storage,
+    ) {
         Ok(graph) => graph,
         Err(error) => return stop_or(error, refusal),
     };

@@ -83,7 +83,10 @@ const fn current_admission(item: &'static str, sites: usize) -> Allowance {
 const ALLOWED: [Allowance; 20] = [
     admission("check::assemble::refusal::AssemblyRefusal", 1),
     current_admission("check::hyper_clause::package_hyper_clause", 1),
-    current_admission("check::hyper_clause::PackageHyperForm", 2),
+    current_admission(
+        "check::hyper_clause::PackageHyperForm",
+        2,
+    ),
     current_admission(
         "check::probabilistic::claim::PackageProbabilityClaimForm",
         2,
@@ -1041,14 +1044,15 @@ mod tests {
                 1,
                 Class::PackageAdmission,
             ),
-            ("check::graph_facts::ClaimRef", 3, Class::PackageAdmission),
+            (
+                "check::graph_facts::ClaimRef",
+                3,
+                Class::PackageAdmission,
+            ),
         ] {
-            assert!(
-                ALLOWED.iter().any(|entry| {
-                    entry.item == item && entry.sites == sites && entry.class == class
-                }),
-                "missing exact allowance for {item}"
-            );
+            assert!(ALLOWED.iter().any(|entry| {
+                entry.item == item && entry.sites == sites && entry.class == class
+            }), "missing exact allowance for {item}");
         }
     }
 

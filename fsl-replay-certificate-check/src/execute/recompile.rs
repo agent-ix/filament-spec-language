@@ -13,9 +13,9 @@ use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal};
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
-use filament_exact::{Cancel, CancelCause, Stop, StorageBudget, StorageClass};
-use filament_semantic_value::catalog::InternalFault;
+use filament_exact::{Cancel, CancelCause, StorageBudget, StorageClass, Stop};
 use fsl_foundation::exec::Exec;
+use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::Setting;
 use fsl_foundation::SourceIdentity;
 use fsl_package_base::CheckedPackage;
@@ -329,8 +329,8 @@ mod unit {
             exec.bounds(),
             exec.storage().budget(),
         )
-        .map_err(|failure| refusal(exec, failure))?
-        .into_value();
+            .map_err(|failure| refusal(exec, failure))?
+            .into_value();
         let checked = check(
             spine::CheckSubject {
                 parsed: &parsed,
@@ -403,7 +403,7 @@ mod unit {
     mod stop_mapping_tests {
         use super::*;
         use filament_exact::{
-            Bounds, Cancel, CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageClass,
+            Bounds, Cancel, CancelCause, Needed, PhysicalStop, StorageBudget, StorageClass, Stop,
         };
         use fsl_foundation::diagnostic::StageFailure;
         use fsl_foundation::exec::StorageOwner;
@@ -411,7 +411,10 @@ mod unit {
 
         fn exec(bounds: &Bounds) -> Exec<'_> {
             let storage = StorageBudget::new(StorageClass::Builder, 64);
-            Exec::route_root(bounds, StorageOwner::new(storage, "storage.builder_bytes"))
+            Exec::route_root(
+                bounds,
+                StorageOwner::new(storage, "storage.builder_bytes"),
+            )
         }
 
         #[test]
@@ -436,7 +439,10 @@ mod unit {
         fn cancelled_stage_remains_a_cancelled_stop() {
             let bounds = Bounds::new(crate::exec_fixture::LIMITS, Cancel::new());
             let exec = exec(&bounds);
-            let refusal = super::refusal(&exec, StageFailure::Cancelled(CancelCause::Requested));
+            let refusal = super::refusal(
+                &exec,
+                StageFailure::Cancelled(CancelCause::Requested),
+            );
             assert!(matches!(
                 refusal,
                 ReplayRefusal::Stopped(record)
@@ -459,11 +465,11 @@ mod unit {
         }
     }
 }
-#[cfg(not(feature = "test-support"))]
-pub(crate) use unit::SpineUnit;
 pub(super) use unit::{compile_unit, UnitInputs};
 #[cfg(feature = "test-support")]
 pub use unit::{run_spine_with_temporal_selections_and_execution_points, SpineUnit};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use unit::SpineUnit;
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -754,24 +760,22 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         StorageClass::Workspace,
         limits.spine.imports.read_storage_bytes,
     );
-    let proved = request
-        .package()
-        .admit_bounded(
-            &evidence,
-            limits.spine.imports,
-            exec.bounds(),
-            &read_storage,
-        )
-        .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
-            refusal,
-            identity: request.sources().first().and_then(|source| {
-                fsl_foundation::source::provenance::RawSourceRef::new(
-                    source.authority().to_owned(),
-                    source.identity().to_owned(),
-                )
-                .ok()
-            }),
-        })?;
+    let proved = request.package().admit_bounded(
+        &evidence,
+        limits.spine.imports,
+        exec.bounds(),
+        &read_storage,
+    )
+    .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
+        refusal,
+        identity: request.sources().first().and_then(|source| {
+            fsl_foundation::source::provenance::RawSourceRef::new(
+                source.authority().to_owned(),
+                source.identity().to_owned(),
+            )
+            .ok()
+        }),
+    })?;
     Ok((compiled, proved))
 }
 
@@ -1219,8 +1223,8 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         exec.bounds(),
         exec.storage().budget(),
     )
-    .map_err(&refusal)?
-    .into_value();
+        .map_err(&refusal)?
+        .into_value();
     let check_selections: Vec<_> = match clocks {
         RecompileClocks::Explicit(selections) => selections.to_vec(),
         RecompileClocks::ByName(clocks) => admitted

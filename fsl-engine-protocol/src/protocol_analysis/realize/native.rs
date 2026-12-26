@@ -129,11 +129,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         &arena.names
     }
 
-    fn history(
-        &self,
-        roles: usize,
-        ctx: &EvalContext<'_>,
-    ) -> Result<Self::History, RealizabilityRefusal> {
+    fn history(&self, roles: usize, ctx: &EvalContext<'_>) -> Result<Self::History, RealizabilityRefusal> {
         Seen::new(roles, &WireLimits::new(ctx.bounds(), ctx.builder())).map_err(refusal_from_arena)
     }
 
@@ -160,9 +156,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         step: Option<&RoleStep>,
         ctx: &EvalContext<'_>,
     ) -> Result<Self::History, RealizabilityRefusal> {
-        history
-            .extended(step, &WireLimits::new(ctx.bounds(), ctx.builder()))
-            .map_err(refusal_from_arena)
+        history.extended(step, &WireLimits::new(ctx.bounds(), ctx.builder())).map_err(refusal_from_arena)
     }
 
     fn exceeds(&self, history: &Self::History, max_history: u64) -> bool {
@@ -176,9 +170,7 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         ctx: &EvalContext<'_>,
         storage: &mut StorageLease,
     ) -> Result<Vec<crate::protocol_analysis::ObservationClass>, RealizabilityRefusal> {
-        history
-            .observations(ctx.bounds(), storage)
-            .map_err(refusal_from_arena)
+        history.observations(ctx.bounds(), storage).map_err(refusal_from_arena)
     }
 
     #[implements("FR-571-AC-4")]

@@ -306,13 +306,15 @@ fn prepare_bounds(
     backend: &dyn SuppliedBackend,
     entries: &[EntrySelection],
 ) {
-    for (limits, setting) in [(
-        PrepareLimits {
-            code_bytes: 0,
-            ..PrepareLimits::default()
-        },
-        fsl_foundation::Setting::PrepareCodeBytes,
-    )] {
+    for (limits, setting) in [
+        (
+            PrepareLimits {
+                code_bytes: 0,
+                ..PrepareLimits::default()
+            },
+            fsl_foundation::Setting::PrepareCodeBytes,
+        ),
+    ] {
         let result = backend.prepare_entries(package, entries, &limits, &Cancel::new());
         if choice == ExecutionBackendChoice::Interpreter {
             assert!(result.is_ok(), "the interpreter translates nothing");
@@ -470,14 +472,11 @@ fn model_input(
     )
     .expect("universe key");
     let universe = UniverseId::construct(node, ctx.bounds(), storage).expect("universe");
-    let object =
-        ObjectId::construct("widget".to_owned(), ctx.bounds(), storage).expect("object identity");
+    let object = ObjectId::construct("widget".to_owned(), ctx.bounds(), storage)
+        .expect("object identity");
     let reference = ObjectReference::construct(
         universe,
-        clause
-            .context()
-            .checked_copy(ctx.bounds(), storage)
-            .expect("object type"),
+        clause.context().checked_copy(ctx.bounds(), storage).expect("object type"),
         object,
         ctx.bounds(),
         storage,

@@ -68,10 +68,6 @@ pub type SpineEvalLateCutoff = fsl_eval::temporal::LateCutoff;
 pub type SpineEvalValueInvariantEvaluation = fsl_eval::value::ValueInvariantEvaluation;
 
 // Inputs used by internal spine operations across the crate boundary.
-pub(crate) use fsl_eval::execution::{
-    PrepareLimits as SpinePrepareLimits, SuppliedBackends as SpineBackends,
-};
+pub(crate) use fsl_eval::execution::{PrepareLimits as SpinePrepareLimits, SuppliedBackends as SpineBackends};
 pub(crate) use fsl_eval::simulation::model::ClauseOutcome;
-pub(crate) use fsl_eval::temporal::{
-    ClockCover as SpineClockCover, TemporalTrace as SpineTrace, WindowEvaluation,
-};
+pub(crate) use fsl_eval::temporal::{ClockCover as SpineClockCover, TemporalTrace as SpineTrace, WindowEvaluation};

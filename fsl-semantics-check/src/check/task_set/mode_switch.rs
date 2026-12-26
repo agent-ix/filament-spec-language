@@ -44,35 +44,31 @@ pub(in crate::check) fn check_mode_switches(
                 },
             ));
         }
-        let operation = match input.operation(
-            &form.operation,
-            None,
-            input.seen_by_task_set(position),
-            exact,
-        ) {
-            // A stop ends the check: no later declaration is read.
-            Err(stop) => {
-                causes.push((position, TemporalCause::Stopped(stop)));
-                return causes;
-            }
-            Ok(Ok((operation, _))) => operation,
-            Ok(Err(fault)) => {
-                causes.push((
-                    position,
-                    match fault {
-                        Unresolved::Missing => TemporalCause::UnresolvedModeSwitchOperation {
-                            name: form.operation.name.clone(),
-                            span: form.operation.span,
+        let operation =
+            match input.operation(&form.operation, None, input.seen_by_task_set(position), exact) {
+                // A stop ends the check: no later declaration is read.
+                Err(stop) => {
+                    causes.push((position, TemporalCause::Stopped(stop)));
+                    return causes;
+                }
+                Ok(Ok((operation, _))) => operation,
+                Ok(Err(fault)) => {
+                    causes.push((
+                        position,
+                        match fault {
+                            Unresolved::Missing => TemporalCause::UnresolvedModeSwitchOperation {
+                                name: form.operation.name.clone(),
+                                span: form.operation.span,
+                            },
+                            Unresolved::Ambiguous => TemporalCause::AmbiguousModeSwitchOperation {
+                                name: form.operation.name.clone(),
+                                span: form.operation.span,
+                            },
                         },
-                        Unresolved::Ambiguous => TemporalCause::AmbiguousModeSwitchOperation {
-                            name: form.operation.name.clone(),
-                            span: form.operation.span,
-                        },
-                    },
-                ));
-                continue;
-            }
-        };
+                    ));
+                    continue;
+                }
+            };
         if !known {
             continue;
         }

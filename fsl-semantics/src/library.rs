@@ -3,8 +3,8 @@
 
 pub use fsl_semantics_library::library::{
     check_migration, resolve_libraries, ImportDeclaration, ImportPath, ImportView,
-    InvalidLibraryName, LibraryCause, LibraryFailure, LibraryLock, LibraryMigration, LibraryName,
-    LibraryPackage, LibraryRefusal, RefusalClass,
+    InvalidLibraryName, LibraryCause, LibraryLock, LibraryMigration, LibraryName, LibraryPackage,
+    LibraryFailure, LibraryRefusal, RefusalClass,
 };
 
 /// Dependency-closed definition bundles linked from a caller-supplied catalog.

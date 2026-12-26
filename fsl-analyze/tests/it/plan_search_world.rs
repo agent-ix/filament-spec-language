@@ -20,9 +20,9 @@ use std::sync::Arc;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -448,14 +448,11 @@ impl World {
         )
         .expect("the strict reader admits the bytes");
         let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let (_, witness_storage) =
-            fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-        let identities =
-            fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-                .expect("the identity rows");
-        let equality =
-            fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-                .expect("the equality rows");
+        let (_, witness_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+        let identities = fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the identity rows");
+        let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the equality rows");
         WorldHandoff {
             identity_bytes: identities
                 .to_bytes(&admitted, fixture_bounds(), fixture_storage())
@@ -542,20 +539,15 @@ impl World {
         keys: &[&str],
         counterexample: &TemporalCounterexample,
     ) -> Vec<ModelSimState> {
-        let system = ModelSystem::new(
-            self.subject(keys).simulation,
-            &mut crate::route::TestRoot::new().exec(),
-        )
-        .expect("the subject admits");
+        let system =
+            ModelSystem::new(self.subject(keys).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
         let mut current = system
             .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system
-                .successors(&current, &mut crate::route::TestRoot::new().exec())
-                .expect("the state expands");
+            let expansion = system.successors(&current, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -602,8 +594,8 @@ impl Letters {
     pub(crate) fn new(clause: &CheckedTemporalClause, atoms: Vec<Atom>) -> Self {
         let holds = translate(clause, 1 << 20, filament_exact::Cancel::new())
             .expect("the clause translates")
-            .atoms()
-            .to_vec();
+        .atoms()
+        .to_vec();
         assert_eq!(holds.len(), atoms.len(), "one predicate per `holds` atom");
         Self {
             holds,

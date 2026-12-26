@@ -446,11 +446,9 @@ fn with_routes<T>(
     let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
         .execution_resources(&filament_exact::Cancel::new());
     let identities =
-        fsl_package::identity_rows(&emission, admitted, &witness_bounds, &witness_storage)
-            .expect("identity rows");
-    let equality =
-        fsl_package::equality_witness(&emission, admitted, &witness_bounds, &witness_storage)
-            .expect("equality witness");
+        fsl_package::identity_rows(&emission, admitted, &witness_bounds, &witness_storage).expect("identity rows");
+    let equality = fsl_package::equality_witness(&emission, admitted, &witness_bounds, &witness_storage)
+        .expect("equality witness");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {

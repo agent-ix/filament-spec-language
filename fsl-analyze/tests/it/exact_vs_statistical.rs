@@ -8,9 +8,7 @@ use fsl_analyze::analyze::settle_exact_engine_report;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest, DEFAULT_MAX_WITNESSES};
 use fsl_replay::statistical::{Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome};
 use fsl_replay::{ModelCheckLimits, TerminalValue};
-use fsl_replay_base::test_support::{
-    fixture_add, fixture_less, fixture_rational, FixtureCheckedCopy,
-};
+use fsl_replay_base::test_support::{fixture_add, fixture_less, fixture_rational, FixtureCheckedCopy};
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};

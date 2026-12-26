@@ -1812,7 +1812,9 @@ impl<'p> BarePackage<'p> {
         let key = graph
             .try_key_native(&function.node, preparation)
             .map_err(InputPreparationFailure::from)?;
-        preparation.poll().map_err(InputPreparationFailure::from)?;
+        preparation
+            .poll()
+            .map_err(InputPreparationFailure::from)?;
         if !crate::wire_id::compare_node_keys_native(declaration.node(), &key, preparation)
             .map_err(InputPreparationFailure::from)?
             .is_eq()

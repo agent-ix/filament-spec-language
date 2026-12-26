@@ -202,9 +202,7 @@ fn collect_time_unit_scales(
 ) -> Result<BTreeMap<Box<str>, ClockScale>, Stop> {
     let held = |scale: &filament_exact::Rational| -> Result<ClockScale, Stop> {
         let scale = scale.checked_copy(bounds, storage)?;
-        Ok(ClockScale::PerSecond(StorageBox::admitted(
-            scale, bounds, storage,
-        )?))
+        Ok(ClockScale::PerSecond(StorageBox::admitted(scale, bounds, storage)?))
     };
     use filament_checked::model::time_unit::TimeUnitScale;
     let mut scales = BTreeMap::new();
@@ -387,8 +385,13 @@ impl<'p> EvidencePackage<'p> {
         let retained = bare.exact_type_projections();
         let mut complete = true;
         for row in &rows.names {
-            let subject = temporal_subject(bare.package(), &row.declaration, bounds, storage)
-                .map_err(PackageMismatch::Stopped)?;
+            let subject = temporal_subject(
+                bare.package(),
+                &row.declaration,
+                bounds,
+                storage,
+            )
+            .map_err(PackageMismatch::Stopped)?;
             // Unreadable clauses keep their existing subject-stage refusal.
             if let Ok(view) = subject {
                 if !view
@@ -414,9 +417,15 @@ impl<'p> EvidencePackage<'p> {
                 storage,
             )?)
         };
-        let time_unit_scales =
-            collect_time_unit_scales(bare.package(), &rows, None, Some(bare), bounds, storage)
-                .map_err(PackageMismatch::Stopped)?;
+        let time_unit_scales = collect_time_unit_scales(
+            bare.package(),
+            &rows,
+            None,
+            Some(bare),
+            bounds,
+            storage,
+        )
+        .map_err(PackageMismatch::Stopped)?;
         Ok(Self::assemble(
             bare.package(),
             bare.canonical_bytes(),
@@ -435,23 +444,28 @@ impl<'p> EvidencePackage<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
-        let identities =
-            match source.as_ref().map(|held| {
-                fsl_package_base::CheckedPackage::selected_rows(held.read.source())
-                    .exact_identities(held.read.admitted(), bounds, storage)
-            }) {
-                Some(Ok(identities)) => identities,
-                Some(Err(ExactTypeProjectionBoundedError::Stopped(stop))) => {
-                    return Err(PackageMismatch::Stopped(stop));
-                }
-                Some(Err(ExactTypeProjectionBoundedError::Refused(_))) | None => {
-                    SelectedExactIdentities::empty()
-                }
-            };
+        let identities = match source.as_ref().map(|held| {
+            fsl_package_base::CheckedPackage::selected_rows(held.read.source())
+                .exact_identities(held.read.admitted(), bounds, storage)
+        }) {
+            Some(Ok(identities)) => identities,
+            Some(Err(ExactTypeProjectionBoundedError::Stopped(stop))) => {
+                return Err(PackageMismatch::Stopped(stop));
+            }
+            Some(Err(ExactTypeProjectionBoundedError::Refused(_))) | None => {
+                SelectedExactIdentities::empty()
+            }
+        };
         let projections = Self::project_captures(package, &rows, &identities, bounds, storage)?;
-        let time_unit_scales =
-            collect_time_unit_scales(package, &rows, source.as_ref(), None, bounds, storage)
-                .map_err(PackageMismatch::Stopped)?;
+        let time_unit_scales = collect_time_unit_scales(
+            package,
+            &rows,
+            source.as_ref(),
+            None,
+            bounds,
+            storage,
+        )
+        .map_err(PackageMismatch::Stopped)?;
         Ok(Self::assemble(
             package,
             canonical_package_bytes,
@@ -474,8 +488,9 @@ impl<'p> EvidencePackage<'p> {
     > {
         let mut projections = BTreeMap::new();
         for row in &rows.names {
-            let subject = temporal_subject(package, &row.declaration, bounds, storage)
-                .map_err(PackageMismatch::Stopped)?;
+            let subject =
+                temporal_subject(package, &row.declaration, bounds, storage)
+                    .map_err(PackageMismatch::Stopped)?;
             let Ok(view) = subject else {
                 // Unreadable clauses keep their existing subject-stage refusal.
                 continue;
@@ -485,10 +500,7 @@ impl<'p> EvidencePackage<'p> {
                     continue;
                 }
                 let projection = match package.project_exact_type_bounded(
-                    initializer,
-                    identities,
-                    bounds,
-                    storage,
+                    initializer, identities, bounds, storage,
                 ) {
                     Ok(projection) => Ok(projection),
                     Err(ExactTypeProjectionBoundedError::Refused(refusal)) => Err(refusal),

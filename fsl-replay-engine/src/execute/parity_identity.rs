@@ -220,9 +220,7 @@ mod tests {
                 &bounds,
                 exec.storage().budget(),
             ),
-            Err(ParityIdentityError::Encode(
-                IdentityEncodeError::DuplicateKey { .. }
-            ))
+            Err(ParityIdentityError::Encode(IdentityEncodeError::DuplicateKey { .. }))
         ));
     }
 

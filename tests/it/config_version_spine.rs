@@ -1269,7 +1269,10 @@ fn clause_run_command_reports_select_admit_and_observation_limit_incomplete_clas
         );
         if let Some(limit) = incomplete_limit {
             assert_eq!(value["disposition"]["category"], "incomplete");
-            assert_eq!(value["disposition"]["refusal"]["fields"]["setting"], limit);
+            assert_eq!(
+                value["disposition"]["refusal"]["fields"]["setting"],
+                limit
+            );
         }
         assert_eq!(value["basis"], "unavailable");
     }

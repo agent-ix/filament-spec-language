@@ -33,21 +33,18 @@ fn a_later_temporal_refusal_keeps_the_state_clause_first_on_check_and_compile() 
     let expected_cause = checked[0].cause.cause();
     let packages = fsl_model_intake::package_input([MODEL_DOCUMENT], open_bounds(), storage())
         .expect("fixture packages");
-    let compiled = crate::compile_package(
-        crate::CompileRequest::new(
-            crate::spine::compile::CompileUnit {
-                source: identity(),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: unit.as_bytes(),
-            },
-            &packages,
-            &DependencyInput::default(),
-            StageLimits::default(),
-            ReplayLimits::default(),
-        ),
-        &fsl_replay_spine::route::route_exec(open_bounds()),
-    )
+    let compiled = crate::compile_package(crate::CompileRequest::new(
+        crate::spine::compile::CompileUnit {
+            source: identity(),
+            package_name: "fixture".to_owned(),
+            path: "unit.native",
+            bytes: unit.as_bytes(),
+        },
+        &packages,
+        &DependencyInput::default(),
+        StageLimits::default(),
+        ReplayLimits::default(),
+    ), &fsl_replay_spine::route::route_exec(open_bounds()))
     .expect_err("compile reaches the later temporal check");
     let refusal = match compiled {
         crate::ReplayRefusal::Recompile { refusal, .. }

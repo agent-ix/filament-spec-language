@@ -828,12 +828,8 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
     let mut explicit = prove_request(false);
     explicit["request"]["require_certified"] = json!(true);
     let explicit_path = _case.json("prove-source-require-certified.json", &explicit);
-    let explicit = command::prove(
-        &explicit_path,
-        &mut crate::negotiation::Fr290,
-        &Cancel::new(),
-    )
-    .expect("the explicit certification request is admitted");
+    let explicit = command::prove(&explicit_path, &mut crate::negotiation::Fr290, &Cancel::new())
+        .expect("the explicit certification request is admitted");
     assert_eq!(result.exit_code, explicit.exit_code);
     assert_eq!(
         result.outcome.to_bytes().unwrap(),

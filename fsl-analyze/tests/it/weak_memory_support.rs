@@ -22,9 +22,9 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::{
     classify_accesses, InstanceAccess, MemoryModel, MemorySelection, ProtocolRefusal,
     ProtocolSystem, ProtocolTransition, RestKind, ThreadPath, WeakAccesses,
@@ -434,8 +434,7 @@ impl Case {
             panic!("one declared clause");
         };
         let subject = self.subject(selection);
-        let context = SubjectContext::new(&subject.model, &TestRoot::new().exec())
-            .expect("the package emits");
+        let context = SubjectContext::new(&subject.model, &TestRoot::new().exec()).expect("the package emits");
         let mut written = ModelRequest::new();
         let index = context
             .author_clause(&mut written, clause)
@@ -909,7 +908,11 @@ pub(crate) struct NoBothZero;
 impl ModelLetters for NoBothZero {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 

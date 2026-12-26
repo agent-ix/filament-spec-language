@@ -3,13 +3,12 @@
 //! clause are checked nodes, evaluated through the one clause evaluator over
 //! ADR-023 section 8's vault (`crate::hyper_world`).
 
-use crate::route::TestRoot;
 use filament_checked::model::hyper::StepRead as EvaluatorStepRead;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Refusal, Undefined};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::context::EvalContext;
+use crate::route::TestRoot;
 use fsl_eval::hyper::{
     CheckedHyperLetters, CheckedStepMatch, HyperLetters, HyperSlot, MatchReading, StepLabel,
     StepMatch,
@@ -19,6 +18,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_eval::context::EvalContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::operation::operation_text;
 use ix_trace_rs::trace;
@@ -45,8 +45,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
 }
 
 fn system(world: &World) -> ModelSystem<'_> {
-    ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec())
-        .expect("the subject admits")
+    ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).expect("the subject admits")
 }
 
 /// The atom `atom` over the component states `states`, one per trace.
@@ -209,11 +208,7 @@ fn steps(world: &World) -> (ModelTransition, ModelTransition) {
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut found = [None, None];
-    for (transition, _) in system
-        .successors(&state, &mut TestRoot::new().exec())
-        .expect("expands")
-        .successors
-    {
+    for (transition, _) in system.successors(&state, &mut TestRoot::new().exec()).expect("expands").successors {
         match input_of(&StepLabel::Operation(&transition)) {
             Some(0) => found[0] = Some(transition),
             Some(1) => found[1] = Some(transition),
@@ -248,9 +243,8 @@ fn the_match_conjuncts_are_evaluated_in_order_and_short_circuit() {
     let (zero, one) = steps(&world);
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut both = |a: StepLabel<'_>, b: StepLabel<'_>| {
-        universal(&world, &[a, b], &mut exec).expect("complete")
-    };
+    let mut both =
+        |a: StepLabel<'_>, b: StepLabel<'_>| universal(&world, &[a, b], &mut exec).expect("complete");
     assert!(matches!(
         both(StepLabel::Operation(&zero), StepLabel::Operation(&zero)),
         MatchReading::Holds
@@ -428,10 +422,7 @@ fn the_lowered_operation_text_is_the_text_of_the_model_s_transitions() {
         .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
-    let successors = system
-        .successors(&state, &mut TestRoot::new().exec())
-        .expect("expands")
-        .successors;
+    let successors = system.successors(&state, &mut TestRoot::new().exec()).expect("expands").successors;
     assert!(!successors.is_empty());
     let Some(EvaluatorStepRead::Argument(read)) =
         world.extra.clause.mu_universal()[1].slots().first()

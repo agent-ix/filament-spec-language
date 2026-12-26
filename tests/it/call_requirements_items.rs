@@ -344,7 +344,10 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 frames.push((
                     filament_semantic_value::provenance::OccurrenceKey::new(
                         node_key(&row.guard).expect("the guard node is admitted"),
-                        fsl_replay_base::test_support::fixture_origin("expression", row.occurrence),
+                        fsl_replay_base::test_support::fixture_origin(
+                            "expression",
+                            row.occurrence,
+                        ),
                     ),
                     row.holds,
                 ));

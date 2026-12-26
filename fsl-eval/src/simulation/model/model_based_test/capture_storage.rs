@@ -68,10 +68,7 @@ pub(super) fn retain_capture(
         match lease {
             Some(held) if held.bytes() < admitted_bytes => held.resize(admitted_bytes),
             Some(_) => Ok(()),
-            None => ctx
-                .builder()
-                .reserve(admitted_bytes)
-                .map(|held| *lease = Some(held)),
+            None => ctx.builder().reserve(admitted_bytes).map(|held| *lease = Some(held)),
         }
         .map_err(|stop| LetterStop::of_kernel(ctx, stop))?;
         if values.try_reserve_exact(1).is_err() {

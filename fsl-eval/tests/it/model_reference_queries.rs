@@ -62,7 +62,7 @@ use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::population::{
-    admit_binding, admit_invocation, AdmissionOutcome, AdmissionSteps, InvocationContext,
+    admit_binding, admit_invocation, AdmissionSteps, AdmissionOutcome, InvocationContext,
     InvocationDelta, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
     PopulationMember,
 };

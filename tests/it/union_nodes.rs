@@ -103,7 +103,7 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     )
-    .expect("every operand slot names a row entry");
+        .expect("every operand slot names a row entry");
 
     let descriptor = BackendDescriptor::new(
         Candidate::new(BackendId::new("kani")),

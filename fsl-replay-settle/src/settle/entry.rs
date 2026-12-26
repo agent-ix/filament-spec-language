@@ -109,6 +109,7 @@ impl ClaimKind {
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
 use filament_exact::Needed;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_foundation::stop_record::{is_interruption, StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
@@ -120,7 +121,6 @@ use fsl_replay_base::proof_result::{
     child, name_order, Certification, DeclineCode, InconclusiveCause, PluginResultRefusal,
     ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
 };
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause};
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
@@ -714,11 +714,9 @@ fn analyze_record(
         }
         defect
     })?;
-    let limit_reached = record.get("cause").filter(|cause| {
-        cause
-            .get("kind")
-            .is_some_and(|kind| kind == "limit-reached")
-    });
+    let limit_reached = record
+        .get("cause")
+        .filter(|cause| cause.get("kind").is_some_and(|kind| kind == "limit-reached"));
     if let (Some(cause), Some(reached)) = (limit_reached, &result.stop) {
         if cause.get("required").is_some() {
             return Err(fault(
@@ -1379,10 +1377,7 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
 #[ix_trace_rs::string_edge]
 fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRecord, Defect> {
     let limit = read_text(member_of(members, "limit", base)?, &child(base, "limit"))?;
-    let setting = read_text(
-        member_of(members, "setting", base)?,
-        &child(base, "setting"),
-    )?;
+    let setting = read_text(member_of(members, "setting", base)?, &child(base, "setting"))?;
     let value = read_count(member_of(members, "value", base)?, &child(base, "value"))?;
     let needed = match members.get("required") {
         None => None,

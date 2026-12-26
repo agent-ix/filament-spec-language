@@ -27,12 +27,8 @@ fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let mut key = crate::check::test_exact::node_key_of(
-                "retained",
-                vec![PathSegment::Text("leaf".into())],
-                0,
-            )
-            .unwrap();
+            let mut key =
+                crate::check::test_exact::node_key_of("retained", vec![PathSegment::Text("leaf".into())], 0).unwrap();
             for ordinal in 0..1_000 {
                 key = crate::check::test_exact::node_key_of(
                     "retained",

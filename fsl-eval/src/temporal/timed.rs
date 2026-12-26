@@ -57,8 +57,8 @@ use super::position::{PositionRefusal, TemporalPosition};
 mod carry;
 mod prepare;
 
-use carry::Derived;
 pub use carry::{TimedCarry, TimedCarryMark};
+use carry::Derived;
 
 /// The positions and completeness boundary [`TimedTrace::cut_at`] set aside.
 pub(in crate::temporal) struct Rest {
@@ -933,14 +933,7 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     letters: &mut L,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
-    evaluate_node_at(
-        formula,
-        formula.root().index(),
-        trace,
-        position,
-        letters,
-        ctx,
-    )
+    evaluate_node_at(formula, formula.root().index(), trace, position, letters, ctx)
 }
 
 /// [`evaluate_timed_formula_at`] for the value of the node `target` of
@@ -1154,10 +1147,7 @@ fn evaluate<L: TemporalLetters>(
             evaluator.stamps = &evaluator.stamps[..admitted];
             evaluator.tail = None;
             evaluator.trace_through = None;
-            if matches!(
-                solve_formula(formula, target, evaluator, at),
-                Ok(Tri::False)
-            ) {
+            if matches!(solve_formula(formula, target, evaluator, at), Ok(Tri::False)) {
                 return Ok((Tri::False, read));
             }
         }
@@ -1211,10 +1201,7 @@ fn validate_stamps_from(
 ) -> Result<Option<TemporalRefusal>, filament_exact::Stop> {
     let zero = numbers.zero()?;
     let from = from.min(stamps.len());
-    let mut previous = from
-        .checked_sub(1)
-        .and_then(|before| stamps.get(before))
-        .unwrap_or(&zero);
+    let mut previous = from.checked_sub(1).and_then(|before| stamps.get(before)).unwrap_or(&zero);
     for (index, stamp) in stamps.iter().enumerate().skip(from) {
         if numbers.holds(OrderingOperator::Less, stamp, previous)? {
             let position = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));

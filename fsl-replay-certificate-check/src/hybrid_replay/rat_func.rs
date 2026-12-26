@@ -49,11 +49,7 @@ impl RatFunc {
             (numerator, denominator)
         };
         // A monic denominator keeps one representation per function.
-        let Some(lead) = denominator
-            .lead()
-            .map(|lead| meter.copy(lead))
-            .transpose()?
-        else {
+        let Some(lead) = denominator.lead().map(|lead| meter.copy(lead)).transpose()? else {
             return Ok(Self {
                 numerator,
                 denominator,

@@ -338,8 +338,7 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let system = world.system();
-    let timed =
-        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(
         timed
             .initial(&mut exec)

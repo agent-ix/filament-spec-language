@@ -108,7 +108,9 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
             },
         ];
         rows.sort_by(|left, right| left.state.cmp(&right.state));
-        let certificate = ExactProbabilityCertificate { values: rows };
+        let certificate = ExactProbabilityCertificate {
+            values: rows,
+        };
         let mut ranks = vec![(live.clone(), 1), (target.clone(), 0), (fail.clone(), 0)];
         ranks.sort();
         let system = ModelSystem::new(
@@ -120,17 +122,17 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
         let item = claim_identity(claim).unwrap();
         let claims = fixture.package.checked().probabilistic_model().claims();
         let root = crate::route::TestRoot::new();
-        let direct_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-            root.exec(),
-            limits().state_edge_visits,
-        );
-        let direct =
-            cyclic_mdp_proof_document(&system, claim, &item, &certificate, limits(), &direct_exec)
-                .unwrap();
-        let ordered_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-            root.exec(),
-            limits().state_edge_visits,
-        );
+        let direct_exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
+        let direct = cyclic_mdp_proof_document(
+            &system,
+            claim,
+            &item,
+            &certificate,
+            limits(),
+            &direct_exec,
+        )
+        .unwrap();
+        let ordered_exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
         let ordered = probability_proof_document(
             &system,
             claim,
@@ -208,8 +210,7 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
     let claim = fixture.claim("Likely");
     let item = claim_identity(claim).unwrap();
     let root = crate::route::TestRoot::new();
-    let exec =
-        fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     assert!(matches!(
         cyclic_mdp_proof_document(
             &system,

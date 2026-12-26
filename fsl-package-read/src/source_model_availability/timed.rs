@@ -128,7 +128,9 @@ impl UnavailableSourceModels<'_> {
                 }
             }));
         for node in members {
-            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+            preparation
+                .poll()
+                .map_err(BareTimedModelFailure::Stopped)?;
             let original = copy_id(preparation, 0, node)
                 .map_err(|original| BareTimedModelFailure::SourceInput(Box::new(original)))?;
             preparation

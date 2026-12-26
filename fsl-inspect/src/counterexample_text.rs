@@ -43,9 +43,9 @@ pub fn counterexample_lines(counterexample: &Value) -> Option<Vec<String>> {
                 continue;
             };
             for ((object, field), value) in &fields {
-                let unchanged = previous.as_ref().is_some_and(|before| {
-                    before.get(&(object.clone(), field.clone())) == Some(value)
-                });
+                let unchanged = previous
+                    .as_ref()
+                    .is_some_and(|before| before.get(&(object.clone(), field.clone())) == Some(value));
                 if !unchanged {
                     lines.push(format!("      {object}.{field} = {value}"));
                 }

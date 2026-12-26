@@ -608,9 +608,7 @@ impl TypedOperand {
 
     /// The operand's source type before an explicit equality conversion.
     pub(super) fn source_type(&self) -> &ValueType {
-        self.converted_from
-            .as_ref()
-            .unwrap_or(&self.node.value_type)
+        self.converted_from.as_ref().unwrap_or(&self.node.value_type)
     }
 
     /// Whether the operand is an explicit conversion, an identity
@@ -1163,9 +1161,7 @@ impl Typer<'_> {
         let domain = singleton(value.numerator()).and_then(|numerator| {
             RationalDomain::construct(numerator, singleton(value.denominator())?, bounds, storage)
         });
-        Ok(self
-            .literal_value(domain, location)?
-            .map(ValueType::Rational))
+        Ok(self.literal_value(domain, location)?.map(ValueType::Rational))
     }
 
     /// The singleton type after a rational conversion under the stage cap.
@@ -1849,8 +1845,7 @@ impl<'a> Typer<'a> {
                             bound: bound
                                 .canonical_bound(self.bounds(), self.storage())
                                 .map_err(stopped)?,
-                            expected: self
-                                .expected_type(&held.value_type, position)
+                            expected: self.expected_type(&held.value_type, position)
                                 .map_err(stopped)?,
                         },
                     ));
@@ -2233,9 +2228,7 @@ impl<'a> Typer<'a> {
             .nth(frame.selectors.len());
         if let Some((selector, at)) = next {
             let expected = match frame.owner.as_ref() {
-                Some(owner) => {
-                    self.clock_selector_type(owner, &frame.path, frame.selectors.len())?
-                }
+                Some(owner) => self.clock_selector_type(owner, &frame.path, frame.selectors.len())?,
                 None => None,
             };
             frames.push(Frame::ClockRef(frame));
@@ -2609,17 +2602,19 @@ impl<'a> Typer<'a> {
                 // from the expected result. IEEE rounding mode is contextual
                 // (FR-397-AC-24), including when negation is the outer node.
                 let operand = expression.at(*operand);
-                let operand_hint = hint.clone().filter(|each| match (&**each, operand.node()) {
-                    (ValueType::Decimal(_), ExprNode::DecimalValue { .. }) => true,
-                    (ValueType::Float(float), ExprNode::Float32(_)) => {
-                        float.width() == filament_exact::IeeeWidth::Binary32
-                    }
-                    (ValueType::Float(float), ExprNode::Float64(_)) => {
-                        float.width() == filament_exact::IeeeWidth::Binary64
-                    }
-                    (ValueType::Float(_), ExprNode::Negate(_)) => true,
-                    _ => false,
-                });
+                let operand_hint =
+                    hint.clone()
+                        .filter(|each| match (&**each, operand.node()) {
+                            (ValueType::Decimal(_), ExprNode::DecimalValue { .. }) => true,
+                            (ValueType::Float(float), ExprNode::Float32(_)) => {
+                                float.width() == filament_exact::IeeeWidth::Binary32
+                            }
+                            (ValueType::Float(float), ExprNode::Float64(_)) => {
+                                float.width() == filament_exact::IeeeWidth::Binary64
+                            }
+                            (ValueType::Float(_), ExprNode::Negate(_)) => true,
+                            _ => false,
+                        });
                 let goal = Goal::Infer(operand, operand_hint, location.child(0));
                 return Ok(Self::unary(Unary::Negate(hint), goal, location, frames));
             }
@@ -2634,7 +2629,12 @@ impl<'a> Typer<'a> {
                     .to_integer(self.bounds(), self.storage())
                     .map_err(|stop| self.stopped(&location, &stop))?;
                 let goal = Goal::Infer(expression.at(*base), None, location.child(0));
-                return Ok(Self::unary(Unary::Power(exponent), goal, location, frames));
+                return Ok(Self::unary(
+                    Unary::Power(exponent),
+                    goal,
+                    location,
+                    frames,
+                ));
             }
             ExprNode::Not(operand) => {
                 // `not (p = absent)` is `present(p)`, located at the
@@ -4366,12 +4366,14 @@ impl<'a> Typer<'a> {
                     .composite(declaration, self.bounds(), self.storage())
                     .map_err(|stop| self.stopped(&location, &stop))?
                     .and_then(|declaration| match declaration.shape() {
-                        filament_semantic_value::declaration::CompositeShape::Tuple(positions) => {
-                            Some(positions)
-                        }
-                        filament_semantic_value::declaration::CompositeShape::Record(_)
-                        | filament_semantic_value::declaration::CompositeShape::Union(_) => None,
-                    });
+                            filament_semantic_value::declaration::CompositeShape::Tuple(
+                                positions,
+                            ) => Some(positions),
+                            filament_semantic_value::declaration::CompositeShape::Record(_)
+                            | filament_semantic_value::declaration::CompositeShape::Union(_) => {
+                                None
+                            }
+                        });
                 let Some(positions) = positions else {
                     return Err(SemanticCheckRefusal::ill_typed(
                         &location,
@@ -4780,10 +4782,7 @@ impl<'a> Typer<'a> {
                             self.copy_type(&then.value_type, &location)?
                         } else if is_integer(&then.value_type) && is_integer(&otherwise.value_type)
                         {
-                            match (
-                                self.static_range(&then, &then.location)?,
-                                self.static_range(&otherwise, &otherwise.location)?,
-                            ) {
+                            match (self.static_range(&then, &then.location)?, self.static_range(&otherwise, &otherwise.location)?) {
                                 (
                                     Some((then_lower, then_upper)),
                                     Some((else_lower, else_upper)),
@@ -5115,9 +5114,9 @@ impl<'a> Typer<'a> {
                     if !is_integer(&left.value_type) || !is_integer(&right.value_type) {
                         return Err(mismatch(&location));
                     }
-                    let excludes_zero = self.static_range(&right, &right.location)?.is_some_and(
-                        |(lower, upper)| lower > Integer::zero() || upper < Integer::zero(),
-                    );
+                    let excludes_zero = self.static_range(&right, &right.location)?.is_some_and(|(lower, upper)| {
+                        lower > Integer::zero() || upper < Integer::zero()
+                    });
                     if self.protocol_capture_definedness && !excludes_zero {
                         return Err(refuse(&location, CheckCause::Unproved(Obligation::Nonzero)));
                     }
@@ -5223,9 +5222,7 @@ impl<'a> Typer<'a> {
                         ArithmeticOperator::Multiply | ArithmeticOperator::Divide
                     ) && matches!(&peer, ValueType::Quantity(_))
                     {
-                        let literal = match self
-                            .exact_rational_literal_type(second, &second_location)?
-                        {
+                        let literal = match self.exact_rational_literal_type(second, &second_location)? {
                             Some(literal) => Some(literal),
                             None => self.exact_decimal_literal_type(second, &second_location)?,
                         };
@@ -5451,10 +5448,9 @@ impl<'a> Typer<'a> {
                         ValueType::Int(interval),
                     ) = (&operand.kind, &**expected)
                     {
-                        let member =
-                            crate::check::exact_ops::Exact::new(self.bounds(), self.storage())
-                                .contains(interval, value)
-                                .map_err(|stop| self.stopped(&location, &stop))?;
+                        let member = crate::check::exact_ops::Exact::new(self.bounds(), self.storage())
+                            .contains(interval, value)
+                            .map_err(|stop| self.stopped(&location, &stop))?;
                         if !member {
                             return Err(mismatch(&location));
                         }
@@ -5465,10 +5461,8 @@ impl<'a> Typer<'a> {
                 } else {
                     operand
                 };
-                let payload = self.copy_type(
-                    payload_hint.as_deref().unwrap_or(&operand.value_type),
-                    &location,
-                )?;
+                let payload =
+                    self.copy_type(payload_hint.as_deref().unwrap_or(&operand.value_type), &location)?;
                 let value_type = ValueType::option(payload, self.bounds(), self.storage())
                     .map_err(|stop| self.stopped(&location, &stop))?;
                 Ok(node(
@@ -5739,8 +5733,10 @@ impl<'a> Typer<'a> {
                 } = *frame;
                 let value_type = match value_type {
                     Some(value_type) => value_type,
-                    None => step_sum_total(self, &body.value_type, &body.location)?
-                        .ok_or_else(|| mismatch(&body.location))?,
+                    None => {
+                        step_sum_total(self, &body.value_type, &body.location)?
+                            .ok_or_else(|| mismatch(&body.location))?
+                    }
                 };
                 if matches!(value_type, ValueType::Float(_)) && self.scope.ieee_profile.is_none() {
                     return Err(refuse(&location, CheckCause::IeeeProfileNotAdmitted));
@@ -6150,10 +6146,7 @@ impl<'a> Typer<'a> {
                     let value_type = if is_integer(&body.value_type) {
                         match (named, maximum, self.static_range(&body, &body.location)?) {
                             (true, Some(maximum), Some((low, high))) => {
-                                let ops = crate::check::exact_ops::Exact::new(
-                                    self.bounds(),
-                                    self.storage(),
-                                );
+                                let ops = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
                                 let stopped = |stop| self.stopped(location, &stop);
                                 let count = Integer::from(maximum);
                                 let zero = Integer::zero();
@@ -6205,10 +6198,7 @@ impl<'a> Typer<'a> {
                 }
                 let (binder_type, maximum) = seq_binder(
                     self,
-                    (
-                        self.static_range(&low, &low.location)?,
-                        self.static_range(&typed, &typed.location)?,
-                    ),
+                    (self.static_range(&low, &low.location)?, self.static_range(&typed, &typed.location)?),
                     &frame.location,
                 )?;
                 let slot = self.bind_declared(

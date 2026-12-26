@@ -7374,10 +7374,7 @@ mod tests {
         )
         .expect("impl-gated provider");
         let scan = scan_public_surface(root.path()).expect("impl-gated scan");
-        for (kind, name) in [
-            ("method", "inner::Holder::gated"),
-            ("reexport", "Holder::gated"),
-        ] {
+        for (kind, name) in [("method", "inner::Holder::gated"), ("reexport", "Holder::gated")] {
             let key = ApiKey {
                 package: "provider".into(),
                 kind: kind.into(),

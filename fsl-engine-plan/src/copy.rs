@@ -11,10 +11,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use crate::plan_search::{PlanOutcome, PlanScenario};
 
 /// A copy of `value`.
-pub(crate) fn rational(
-    value: &Rational,
-    ctx: &EvalContext<'_>,
-) -> Result<Rational, PolicyStateError> {
+pub(crate) fn rational(value: &Rational, ctx: &EvalContext<'_>) -> Result<Rational, PolicyStateError> {
     Ok(value.checked_copy(ctx.bounds(), ctx.builder())?)
 }
 
@@ -66,11 +63,7 @@ pub(crate) fn scenarios(
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<PlanScenario>, PolicyStateError> {
     let mut copied = Vec::new();
-    crate::route::growth(
-        &mut copied,
-        scenarios.len(),
-        &crate::route::RouteParts::of(ctx),
-    )?;
+    crate::route::growth(&mut copied, scenarios.len(), &crate::route::RouteParts::of(ctx))?;
     for item in scenarios {
         copied.push(scenario(item, system, ctx)?);
     }

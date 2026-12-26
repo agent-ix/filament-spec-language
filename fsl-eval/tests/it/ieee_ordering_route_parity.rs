@@ -220,12 +220,16 @@ fn evaluator_identity_rows_accept_roomy_bounds_and_report_zero_storage_refusal()
 
     let cancelled = route::cancelled(CancelCause::Requested);
     let cancelled_storage = route::builder(route::STORAGE_BYTES);
-    let error =
-        match fsl_package::identity_rows(&emission, admitted, &cancelled, &cancelled_storage) {
-            Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
-            Err(other) => panic!("a cancelled join returned the wrong refusal: {other:?}"),
-            Ok(_) => panic!("a cancelled handle admitted the I2 identity join"),
-        };
+    let error = match fsl_package::identity_rows(
+        &emission,
+        admitted,
+        &cancelled,
+        &cancelled_storage,
+    ) {
+        Err(fsl_package::IdentityFileRefusal::Rows(error)) => error,
+        Err(other) => panic!("a cancelled join returned the wrong refusal: {other:?}"),
+        Ok(_) => panic!("a cancelled handle admitted the I2 identity join"),
+    };
     assert!(
         matches!(
             error.stop(),
@@ -1043,9 +1047,8 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
     .expect("the bytes-only reader admits the emitted package");
     let admitted = read.admitted();
     let (supply_bounds, supply_storage) = native_resources();
-    let identities =
-        fsl_package::identity_rows(&emission, admitted, &supply_bounds, &supply_storage)
-            .expect("the source identity rows materialize");
+    let identities = fsl_package::identity_rows(&emission, admitted, &supply_bounds, &supply_storage)
+        .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -1381,9 +1384,8 @@ fn probe_a_source_field_read_on_both_routes() {
     .expect("the strict reader admits the emitted package");
     let admitted = read.admitted();
     let (native_bounds, native_storage) = native_resources();
-    let identities =
-        fsl_package::identity_rows(&emission, admitted, &native_bounds, &native_storage)
-            .expect("source-object identity rows materialize");
+    let identities = fsl_package::identity_rows(&emission, admitted, &native_bounds, &native_storage)
+        .expect("source-object identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -1492,9 +1494,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
     .expect("the checked bytes are admitted");
     let admitted = read.admitted();
     let (supply_bounds, supply_storage) = native_resources();
-    let identities =
-        fsl_package::identity_rows(&emission, admitted, &supply_bounds, &supply_storage)
-            .expect("the source identity rows materialize");
+    let identities = fsl_package::identity_rows(&emission, admitted, &supply_bounds, &supply_storage)
+        .expect("the source identity rows materialize");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -1572,14 +1573,8 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_stop
         .expect("the entry body ends before the ordinary refusal mapper")
         .0;
     assert!(!evaluator_entry.contains("u64::MAX"));
-    assert!(
-        evaluator_entry.contains("ctx: &mut EvalContext<'_>"),
-        "{evaluator_entry}"
-    );
-    assert!(
-        !evaluator_entry.contains("NativeJoinBudget"),
-        "{evaluator_entry}"
-    );
+    assert!(evaluator_entry.contains("ctx: &mut EvalContext<'_>"), "{evaluator_entry}");
+    assert!(!evaluator_entry.contains("NativeJoinBudget"), "{evaluator_entry}");
     assert!(!package_source.contains("u64::MAX"));
     assert!(!package_source.contains("NativeJoinBudget::new"));
     assert!(package_source.contains("#[derive(Debug)]\npub struct BarePackage"));

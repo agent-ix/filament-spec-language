@@ -517,10 +517,7 @@ pub(crate) fn state_fields(
             key: field_key(views, attribute)?,
             name: attribute.field().name().to_owned(),
             value_type: filament_exact::StorageBox::admitted(
-                attribute
-                    .field()
-                    .value_type()
-                    .checked_copy(bounds, storage)?,
+                attribute.field().value_type().checked_copy(bounds, storage)?,
                 bounds,
                 storage,
             )?,

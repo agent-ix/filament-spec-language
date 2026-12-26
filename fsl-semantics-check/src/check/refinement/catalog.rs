@@ -403,7 +403,10 @@ pub(super) fn add_model_operations(
         let Some(owner_name) =
             crate::model::intake::type_identity_segment(&owner_key.package, &owner_key.node)
         else {
-            return Err(fault("selected-model-object-has-alias-free-identity-segment").into());
+            return Err(fault(
+                "selected-model-object-has-alias-free-identity-segment",
+            )
+            .into());
         };
         let effective =
             operations.effective(types, owner.clone(), exact.bounds(), exact.storage())?;

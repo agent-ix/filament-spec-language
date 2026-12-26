@@ -120,9 +120,9 @@ pub use fsl_package_read::{
 };
 
 #[cfg(feature = "std")]
-pub use fsl_package_base::selected_source_collection_row_to_ir;
-#[cfg(feature = "std")]
 pub use fsl_package_base::{CheckedPackage, ResolvedDependency};
+#[cfg(feature = "std")]
+pub use fsl_package_base::selected_source_collection_row_to_ir;
 #[cfg(feature = "std")]
 pub use fsl_package_base::{EmitLimits, EmittedPackage, V2ReadLimits};
 #[cfg(feature = "std")]
@@ -199,8 +199,6 @@ pub use fsl_package_read::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;
-#[cfg(all(feature = "std", any(test, feature = "test-support")))]
-pub use fsl_package_write::read_evaluation_emission;
 #[cfg(feature = "std")]
 pub use fsl_package_write::write_operand_slots;
 #[cfg(feature = "std")]
@@ -219,6 +217,8 @@ pub use fsl_package_write::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::{Import, LinkRefusal};
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
+pub use fsl_package_write::read_evaluation_emission;
 
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
@@ -304,7 +304,8 @@ pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, Depen
 pub use fsl_package_read::internal::package_admission::{
     admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
     checked_package_evidence, incomplete_limit, read_checked_package_with_extensions_bounded,
-    PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+    PackageAdmissionReaderFailure,
+    PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_read::internal::test_support::package_admission::{

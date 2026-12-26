@@ -211,13 +211,7 @@ fn source_fixture(source: &str) -> (Fixture, Vec<Vec<fsl_package_base::SourceObj
 fn gate(fixture: &Fixture, supply: &AbstractModelJoinSupply) -> bool {
     let root = Root::new();
     let ctx = root.ctx();
-    bare_from_abstract_model_join_supply::<()>(
-        &fixture.package,
-        supply,
-        ctx.bounds(),
-        ctx.builder(),
-    )
-    .is_ok()
+    bare_from_abstract_model_join_supply::<()>(&fixture.package, supply, ctx.bounds(), ctx.builder()).is_ok()
 }
 
 fn identity_file(fixture: &Fixture) -> serde_json::Value {
@@ -238,12 +232,7 @@ fn read_identity_file(
     let bytes = serde_json::to_vec(file).expect("mutated identity rows serialize");
     let root = Root::new();
     let ctx = root.ctx();
-    fsl_package_read::bare::ReadIdentityRows::read(
-        &bytes,
-        &fixture.package,
-        ctx.bounds(),
-        ctx.builder(),
-    )
+    fsl_package_read::bare::ReadIdentityRows::read(&bytes, &fixture.package, ctx.bounds(), ctx.builder())
 }
 
 #[trace("FR-245-AC-16")]

@@ -8,8 +8,7 @@ use fsl_analyze::protocol_analysis::monitor_session::{
     ProtocolEvent, ProtocolMonitor, ProtocolMonitorLimits, ProtocolMonitorOpen, ProtocolRecord,
 };
 use fsl_analyze::protocol_analysis::recording::{
-    recording_assessment_package, recording_prefixes_package, RecordingAssessment, RecordingCause,
-    RecordingVerdict,
+    recording_assessment_package, recording_prefixes_package, RecordingAssessment, RecordingCause, RecordingVerdict,
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelCheckInput;
@@ -52,13 +51,10 @@ fn observation(
     correlates: Option<usize>,
     exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ProtocolEvent>, fsl_analyze::protocol_analysis::recording::RecordingRefusal> {
-    monitor.step(
-        ProtocolRecord::Observation {
-            observation: observation.clone(),
-            correlates,
-        },
-        exec,
-    )
+    monitor.step(ProtocolRecord::Observation {
+        observation: observation.clone(),
+        correlates,
+    }, exec)
 }
 
 fn close(
@@ -66,13 +62,10 @@ fn close(
     run: &Value,
     exec: &mut EvalContext<'_>,
 ) -> Result<Vec<ProtocolEvent>, fsl_analyze::protocol_analysis::recording::RecordingRefusal> {
-    monitor.step(
-        ProtocolRecord::Closure {
-            closure: run["closure"].clone(),
-            lifecycle: None,
-        },
-        exec,
-    )
+    monitor.step(ProtocolRecord::Closure {
+        closure: run["closure"].clone(),
+        lifecycle: None,
+    }, exec)
 }
 
 fn rows(assessment: &RecordingAssessment) -> Value {
@@ -246,13 +239,10 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
         let before = CALLS.load(Ordering::Relaxed);
         let sample = complete_observations()[0].clone();
         generic
-            .step(
-                SessionRecord::Observation {
-                    observation: sample.clone(),
-                    correlates: None,
-                },
-                &mut exec,
-            )
+            .step(SessionRecord::Observation {
+                observation: sample.clone(),
+                correlates: None,
+            }, &mut exec)
             .unwrap();
         assert!(
             CALLS.load(Ordering::Relaxed) > before,
@@ -274,13 +264,10 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
                 .is_some()
         );
         native
-            .step(
-                SessionRecord::Observation {
-                    observation: sample,
-                    correlates: None,
-                },
-                &mut exec,
-            )
+            .step(SessionRecord::Observation {
+                observation: sample,
+                correlates: None,
+            }, &mut exec)
             .unwrap();
         assert_ne!(
             native.assessment().global().label,
@@ -332,8 +319,8 @@ fn a_receive_before_its_send_is_refused_for_that_record_and_admitted_after() {
         let mut monitor = open(input, "Flow", &mut exec, ProtocolMonitorLimits::default());
         let [receive, send, case_yes, finish] = [0, 1, 2, 3].map(|at| &run["observations"][at]);
         let before = rows(&monitor.summary().assessment);
-        let refusal = observation(&mut monitor, receive, Some(0), &mut exec)
-            .expect_err("the send is not admitted yet");
+        let refusal =
+            observation(&mut monitor, receive, Some(0), &mut exec).expect_err("the send is not admitted yet");
         assert_eq!(refusal.pointer(), Some("/correlates"));
         assert_eq!(refusal.code().cause(), "invalid-value");
         assert_eq!(rows(&monitor.summary().assessment), before);
@@ -797,24 +784,20 @@ fn a_satisfied_row_that_becomes_violated_is_provisional_then_settled() {
                 })
                 .collect()
         };
-        let first = requirement_events(
-            observation(&mut monitor, &observations[0], None, &mut exec).unwrap(),
-        );
+        let first = requirement_events(observation(&mut monitor, &observations[0], None, &mut exec).unwrap());
         assert!(
             first
                 .iter()
                 .any(|(verdict, settled)| *verdict == RecordingVerdict::Satisfied && !settled),
             "{first:?}"
         );
-        let second = requirement_events(
-            observation(&mut monitor, &observations[1], Some(0), &mut exec).unwrap(),
-        );
+        let second =
+            requirement_events(observation(&mut monitor, &observations[1], Some(0), &mut exec).unwrap());
         assert!(
             second.is_empty(),
             "an unchanged row is not republished: {second:?}"
         );
-        let third =
-            requirement_events(observation(&mut monitor, &later, Some(0), &mut exec).unwrap());
+        let third = requirement_events(observation(&mut monitor, &later, Some(0), &mut exec).unwrap());
         assert_eq!(
             third
                 .iter()
@@ -861,9 +844,7 @@ fn a_fired_cancel_ends_a_step_and_a_requirement_evaluation_without_a_new_row() {
         assert!(matches!(
             refusal.native_prefix(),
             Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-                stop: filament_exact::Stop::Cancelled {
-                    cause: CancelCause::Requested
-                },
+                stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
                 ..
             })
         ));
@@ -883,9 +864,7 @@ fn a_fired_cancel_ends_a_step_and_a_requirement_evaluation_without_a_new_row() {
         assert!(matches!(
             finite.native_prefix(),
             Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-                stop: filament_exact::Stop::Cancelled {
-                    cause: CancelCause::Requested
-                },
+                stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
                 ..
             })
         ));
@@ -1166,9 +1145,7 @@ fn cancellation_at_the_requirement_step_checkpoint_ends_the_step_with_no_row() {
         assert!(matches!(
             refusal.native_prefix(),
             Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-                stop: filament_exact::Stop::Cancelled {
-                    cause: CancelCause::Requested
-                },
+                stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested },
                 ..
             })
         ));
@@ -1231,8 +1208,8 @@ fn an_await_stays_pending_through_unrelated_input_and_its_late_reading_settles_i
                 "after record {at}"
             );
         }
-        let events = observation(&mut monitor, &run["observations"][2], None, &mut exec)
-            .expect("the late reading");
+        let events =
+            observation(&mut monitor, &run["observations"][2], None, &mut exec).expect("the late reading");
         assert_eq!(
             w1_windows(&monitor.summary().assessment),
             [(
@@ -1401,23 +1378,12 @@ fn a_value_limit_is_a_typed_stop_and_only_an_absent_sample_is_missing() {
     let present = requirement_case("");
     let run = recording(complete_observations(), local_order(), "closed");
     let bytes = run.to_string();
-    let assert_value_stop =
-        |refusal: &fsl_analyze::protocol_analysis::recording::RecordingRefusal| {
-            assert!(
-                matches!(
-                    refusal.native_prefix(),
-                    Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-                        stop: filament_exact::Stop::ValueLimit {
-                            limit: filament_exact::LimitKind::ValueOccurrences,
-                            bound: 1,
-                            ..
-                        },
-                        ..
-                    })
-                ),
-                "{refusal:?}"
-            );
-        };
+    let assert_value_stop = |refusal: &fsl_analyze::protocol_analysis::recording::RecordingRefusal| {
+        assert!(matches!(refusal.native_prefix(), Some(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::ValueLimit { limit: filament_exact::LimitKind::ValueOccurrences, bound: 1, .. },
+            ..
+        })), "{refusal:?}");
+    };
     let refusal = source_under(&present, bytes.as_bytes(), small_value_limit())
         .expect_err("the source route stops at the value limit");
     assert_value_stop(&refusal);

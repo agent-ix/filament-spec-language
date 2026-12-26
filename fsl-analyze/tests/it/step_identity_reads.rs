@@ -13,16 +13,16 @@
 
 use std::collections::BTreeSet;
 
-use crate::route::TestRoot;
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{
     check_protocol, every_protocol_step_is_visible_for_test, ModelCheckRefusal,
     ProtocolCheckRequest,
 };
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::ClauseStepReads;
@@ -556,11 +556,8 @@ fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
 /// The outcome of `case`'s clause, read through the production letters.
 fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
-    let model = ModelSystem::new(
-        case.subject("Chat").model.simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("the subject admits");
+    let model =
+        ModelSystem::new(case.subject("Chat").model.simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &case.checked.checked().temporal_clauses()[0];
     let letters = model
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -677,10 +674,7 @@ fn a_refused_protocol_keeps_a_later_protocols_step_reads_available() {
     case.checked = package_with_protocol_results(&body);
     case.temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&case.checked);
     case.body = body;
-    assert_eq!(
-        case.checked.checker_record().protocol_order(),
-        ["Broken", "Chat"]
-    );
+    assert_eq!(case.checked.checker_record().protocol_order(), ["Broken", "Chat"]);
     assert_eq!(case.checked.checked().protocols().len(), 1);
     let refusal = match run_real(&case, None) {
         Err(refusal @ ModelCheckRefusal::Item(_)) => format!("{refusal:?}"),

@@ -46,6 +46,12 @@ mod hyper_support;
 mod hyper_world;
 #[path = "../support/letters.rs"]
 mod letters;
+#[allow(
+    dead_code,
+    reason = "shared fixture support spans split integration test binaries"
+)]
+#[path = "../support/route.rs"]
+mod route;
 mod litmus;
 #[allow(
     dead_code,
@@ -82,12 +88,6 @@ mod refinement_fixture;
 mod relation_claims;
 mod relation_claims_support;
 mod resource_exhausted_exit;
-#[allow(
-    dead_code,
-    reason = "shared fixture support spans split integration test binaries"
-)]
-#[path = "../support/route.rs"]
-mod route;
 mod route_parity;
 mod shared_world_contract;
 mod stack_safe_analysis_request;
@@ -104,3 +104,4 @@ mod timed_world;
 mod units;
 mod value_validity;
 mod value_validity_support;
+

@@ -151,13 +151,9 @@ fn execute(context: &Value, case: &Value) -> Value {
     let analysis = &case["expected"]["analysis"];
     let key = &analysis["key"];
     let fixture_context = fsl_replay_base::test_support::prelude::FixtureContext::new();
-    let root = read_assessed_root(
-        &case["assessed_root"],
-        fixture_context.bounds(),
-        fixture_context.storage(),
-    )
-    .expect("the authored request root fits fixture bounds")
-    .expect("the authored request root has structural identities");
+    let root = read_assessed_root(&case["assessed_root"], fixture_context.bounds(), fixture_context.storage())
+        .expect("the authored request root fits fixture bounds")
+        .expect("the authored request root has structural identities");
     let definition_key = Some(
         key["definition_key"]
             .as_str()
@@ -243,8 +239,7 @@ fn execute(context: &Value, case: &Value) -> Value {
         .protocol_analysis
         .as_ref()
         .expect("a served protocol result");
-    let record = artifact
-        .record(fixture_context.bounds(), fixture_context.storage())
+    let record = artifact.record(fixture_context.bounds(), fixture_context.storage())
         .expect("the artifact has a native result");
     let bytes = record.to_bytes().expect("the native result writes");
     let NativeRunResult::ProtocolAnalysis(read) =

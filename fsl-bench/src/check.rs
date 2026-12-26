@@ -67,8 +67,14 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let model_limits = ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX);
     let bounds = crate::route::bounds(SCALAR_UNLIMITED);
     let storage = crate::route::builder();
-    let models = admit_units(&selections, &packages, model_limits, &bounds, &storage)
-        .expect("the benchmark model admits");
+    let models = admit_units(
+        &selections,
+        &packages,
+        model_limits,
+        &bounds,
+        &storage,
+    )
+    .expect("the benchmark model admits");
     WideningAssemblyFixture {
         source: parsed.source().reference().clone(),
         unit,
@@ -280,9 +286,7 @@ pub fn enum_binding(members: usize) -> EnumBinding {
         .map(|case| {
             let member = EnumMemberPreimage::new(declaration.key(), case, &bounds, &storage)
                 .expect("a well-formed enum member preimage");
-            let key = member
-                .key(&bounds, &storage)
-                .expect("the member key builds");
+            let key = member.key(&bounds, &storage).expect("the member key builds");
             declaration
                 .admit_member(&member, key, &bounds, &storage)
                 .expect("the member admits")

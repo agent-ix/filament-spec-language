@@ -7200,9 +7200,7 @@ fn tied_pending_member(
                         ExactProbabilityGraphError::NativeConstruction(stop.into())
                     }
                     fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
-                        ExactProbabilityGraphError::NativeConstruction(
-                            fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
-                        )
+                        ExactProbabilityGraphError::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
                     }
                     _ => ExactProbabilityGraphError::InvalidDigitalKey,
                 })?;
@@ -11710,8 +11708,13 @@ mod deep_chain_tests {
                 let bounds = ProbabilityBounds::new(&limits, &Cancel::new());
                 let check = ProbabilityCheck::start(&bounds);
                 let mut out = Vec::new();
-                let result =
-                    weighted_orderings(&tied, &probability_fixture_integer(1), &mut out, 1, &check);
+                let result = weighted_orderings(
+                    &tied,
+                    &probability_fixture_integer(1),
+                    &mut out,
+                    1,
+                    &check,
+                );
                 assert!(matches!(
                     result,
                     Err(ProbabilityDocumentError::Limit {

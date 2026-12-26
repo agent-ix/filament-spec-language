@@ -87,20 +87,12 @@ impl Exact {
     }
 
     /// `left + right`.
-    pub(crate) fn int_add(
-        &self,
-        left: &Integer,
-        right: &Integer,
-    ) -> Result<Integer, ReferenceRefusal> {
+    pub(crate) fn int_add(&self, left: &Integer, right: &Integer) -> Result<Integer, ReferenceRefusal> {
         self.integer(IntegerArithmetic::Add(left, right))
     }
 
     /// `left - right`.
-    pub(crate) fn int_sub(
-        &self,
-        left: &Integer,
-        right: &Integer,
-    ) -> Result<Integer, ReferenceRefusal> {
+    pub(crate) fn int_sub(&self, left: &Integer, right: &Integer) -> Result<Integer, ReferenceRefusal> {
         self.integer(IntegerArithmetic::Subtract(left, right))
     }
 
@@ -151,51 +143,31 @@ impl Exact {
 
     /// A copy of `value`.
     pub(crate) fn copy(&self, value: &Rational) -> Result<Rational, ReferenceRefusal> {
-        value
-            .checked_copy(&self.bounds, &self.storage)
-            .map_err(stopped)
+        value.checked_copy(&self.bounds, &self.storage).map_err(stopped)
     }
 
     /// A copy of `value`.
     pub(crate) fn copy_value(&self, value: &Value) -> Result<Value, ReferenceRefusal> {
-        value
-            .checked_copy(&self.bounds, &self.storage)
-            .map_err(stopped)
+        value.checked_copy(&self.bounds, &self.storage).map_err(stopped)
     }
 
     /// `left + right`.
-    pub(crate) fn add(
-        &self,
-        left: &Rational,
-        right: &Rational,
-    ) -> Result<Rational, ReferenceRefusal> {
+    pub(crate) fn add(&self, left: &Rational, right: &Rational) -> Result<Rational, ReferenceRefusal> {
         self.rational(RationalArithmetic::Add(left, right))
     }
 
     /// `left - right`.
-    pub(crate) fn sub(
-        &self,
-        left: &Rational,
-        right: &Rational,
-    ) -> Result<Rational, ReferenceRefusal> {
+    pub(crate) fn sub(&self, left: &Rational, right: &Rational) -> Result<Rational, ReferenceRefusal> {
         self.rational(RationalArithmetic::Subtract(left, right))
     }
 
     /// `left * right`.
-    pub(crate) fn mul(
-        &self,
-        left: &Rational,
-        right: &Rational,
-    ) -> Result<Rational, ReferenceRefusal> {
+    pub(crate) fn mul(&self, left: &Rational, right: &Rational) -> Result<Rational, ReferenceRefusal> {
         self.rational(RationalArithmetic::Multiply(left, right))
     }
 
     /// `left / right`; a zero divisor is the kernel's stop.
-    pub(crate) fn div(
-        &self,
-        left: &Rational,
-        right: &Rational,
-    ) -> Result<Rational, ReferenceRefusal> {
+    pub(crate) fn div(&self, left: &Rational, right: &Rational) -> Result<Rational, ReferenceRefusal> {
         self.rational(RationalArithmetic::Divide(left, right))
     }
 
@@ -234,11 +206,7 @@ impl Exact {
     }
 
     /// The order of `left` and `right`.
-    pub(crate) fn cmp(
-        &self,
-        left: &Rational,
-        right: &Rational,
-    ) -> Result<Ordering, ReferenceRefusal> {
+    pub(crate) fn cmp(&self, left: &Rational, right: &Rational) -> Result<Ordering, ReferenceRefusal> {
         Ok(if self.lt(left, right)? {
             Ordering::Less
         } else if self.gt(left, right)? {
@@ -285,8 +253,5 @@ pub(crate) fn copy_all(values: &[Rational]) -> Result<Vec<Rational>, ReferenceRe
 
 /// Copies every value of `values`.
 pub(crate) fn copy_values(values: &[Value]) -> Result<Vec<Value>, ReferenceRefusal> {
-    values
-        .iter()
-        .map(|value| exact().copy_value(value))
-        .collect()
+    values.iter().map(|value| exact().copy_value(value)).collect()
 }

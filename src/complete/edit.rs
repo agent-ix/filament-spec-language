@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::CompleteParser;
-use fsl_cst::{
-    CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, ParsedSource, SyntaxLimits,
-};
+use fsl_cst::{CompleteCause, CompleteCode, CompleteDiagnostic, HostCause, SyntaxLimits, ParsedSource};
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::{Phase, SourceIdentity, Span, SyntaxLimit};
 use ix_trace_rs::implements;

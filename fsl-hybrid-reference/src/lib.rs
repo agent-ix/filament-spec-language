@@ -21,18 +21,17 @@ mod refute;
 mod solver;
 mod wire;
 
-#[cfg(test)]
-use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::implements;
 #[cfg(test)]
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
+#[cfg(test)]
+use fsl_replay_base::test_support::prelude::*;
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_replay::{
     HybridAnswer, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSolveRequest,
-    HybridPlanVerdict, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
-    SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop,
+    HybridPlanVerdict, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal, SolverCoverage, SolverMethod, SolverOutcome, SolverResult, SolverStop,
 };
 
 use fsl_semantics::check::SourceCheckedGraph;
@@ -73,13 +72,11 @@ impl HybridProvider for ReferenceProvider {
             // leaves the class unestablished: nothing is proved or refuted.
             Err(model_kernel::Stop::Cancelled(cause)) => solver::cancelled(cause, cancel),
             Err(model_kernel::Stop::Deadline) => solver::stopped(SolverStop::Time),
-            Err(model_kernel::Stop::Native(_) | model_kernel::Stop::Bounded(_)) => {
-                HybridAnswer::solved(SolverResult {
-                    method: SolverMethod::Unclassified,
-                    outcome: SolverOutcome::Unknown(None),
-                    coverage: SolverCoverage::Inductive,
-                })
-            }
+            Err(model_kernel::Stop::Native(_) | model_kernel::Stop::Bounded(_)) => HybridAnswer::solved(SolverResult {
+                method: SolverMethod::Unclassified,
+                outcome: SolverOutcome::Unknown(None),
+                coverage: SolverCoverage::Inductive,
+            }),
         }
     }
 
@@ -174,33 +171,21 @@ pub fn one_step_schedule(
     let state = schedule_initial_point(&mut reader)?;
     let box_state = state
         .iter()
-        .map(|value| -> Result<_, model_kernel::Stop> {
-            Ok(fsl_replay::HybridInterval {
-                lower: Some(reader.resources().numbers().copy_rational(value)?),
-                upper: Some(reader.resources().numbers().copy_rational(value)?),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(schedule_read_failure)?;
+        .map(|value| -> Result<_, model_kernel::Stop> { Ok(fsl_replay::HybridInterval {
+            lower: Some(reader.resources().numbers().copy_rational(value)?),
+            upper: Some(reader.resources().numbers().copy_rational(value)?),
+        }) }).collect::<Result<Vec<_>, _>>().map_err(schedule_read_failure)?;
     let rates = reader
         .rates(initial_mode, &box_state)
         .map_err(schedule_read_failure)?;
     let rates = rates
         .iter()
-        .map(|rate| -> Result<Option<Rational>, model_kernel::Stop> {
-            match (&rate.lower, &rate.upper) {
-                (Some(lower), Some(upper))
-                    if reader.resources().numbers().equal(lower, upper)? =>
-                {
-                    Ok(Some(reader.resources().numbers().copy_rational(lower)?))
-                }
-                _ => Ok(None),
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(schedule_read_failure)?
-        .into_iter()
-        .collect::<Option<Vec<_>>>()
+        .map(|rate| -> Result<Option<Rational>, model_kernel::Stop> { match (&rate.lower, &rate.upper) {
+            (Some(lower), Some(upper)) if reader.resources().numbers().equal(lower, upper)? => Ok(Some(reader.resources().numbers().copy_rational(lower)?)),
+            _ => Ok(None),
+        } })
+        .collect::<Result<Vec<_>, _>>().map_err(schedule_read_failure)?
+        .into_iter().collect::<Option<Vec<_>>>()
         .ok_or(ScheduleFailure::Unsupported)?;
     let mode = model
         .modes
@@ -244,18 +229,10 @@ pub fn one_step_schedule(
             unsupported = true;
             continue;
         };
-        let difference = reader
-            .resources()
-            .numbers()
-            .rational_arithmetic(filament_exact::RationalArithmetic::Subtract(
-                threshold, start,
-            ))
-            .map_err(schedule_exact_failure)?;
-        let Ok(dwell) = reader
-            .resources()
-            .numbers()
-            .divide_rational(&difference, rate)
-        else {
+        let difference = reader.resources().numbers().rational_arithmetic(
+            filament_exact::RationalArithmetic::Subtract(threshold, start),
+        ).map_err(schedule_exact_failure)?;
+        let Ok(dwell) = reader.resources().numbers().divide_rational(&difference, rate) else {
             unsupported = true;
             continue;
         };
@@ -265,30 +242,10 @@ pub fn one_step_schedule(
         }
         let crosses = match operator {
             CompareOp::Ge => {
-                !rate.numerator().is_negative()
-                    && !rate.numerator().is_zero()
-                    && reader
-                        .resources()
-                        .numbers()
-                        .compare(start, threshold, filament_exact::OrderingOperator::Less)
-                        .map_err(schedule_exact_failure)?
+                !rate.numerator().is_negative() && !rate.numerator().is_zero() && reader.resources().numbers().compare(start, threshold, filament_exact::OrderingOperator::Less).map_err(schedule_exact_failure)?
             }
-            CompareOp::Le => {
-                rate.numerator().is_negative()
-                    && reader
-                        .resources()
-                        .numbers()
-                        .compare(start, threshold, filament_exact::OrderingOperator::Greater)
-                        .map_err(schedule_exact_failure)?
-            }
-            CompareOp::Eq => {
-                !rate.numerator().is_zero()
-                    && !reader
-                        .resources()
-                        .numbers()
-                        .equal(start, threshold)
-                        .map_err(schedule_exact_failure)?
-            }
+            CompareOp::Le => rate.numerator().is_negative() && reader.resources().numbers().compare(start, threshold, filament_exact::OrderingOperator::Greater).map_err(schedule_exact_failure)?,
+            CompareOp::Eq => !rate.numerator().is_zero() && !reader.resources().numbers().equal(start, threshold).map_err(schedule_exact_failure)?,
             CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
         };
         if !crosses {
@@ -313,11 +270,7 @@ pub fn one_step_schedule(
         };
     };
     Ok(fsl_replay::HybridPlanSchedule {
-        dwells: vec![reader
-            .resources()
-            .numbers()
-            .copy_rational(dwell)
-            .map_err(schedule_exact_failure)?],
+        dwells: vec![reader.resources().numbers().copy_rational(dwell).map_err(schedule_exact_failure)?],
         target_modes: vec![goal],
     })
 }
@@ -350,48 +303,13 @@ fn schedule_initial_point(
     if !initial.defined {
         return Err(ScheduleFailure::Unsupported);
     }
-    let zero = reader
-        .resources()
-        .numbers()
-        .from_integer(&Integer::zero())
-        .map_err(schedule_exact_failure)?;
+    let zero = reader.resources().numbers().from_integer(&Integer::zero()).map_err(schedule_exact_failure)?;
     let mut point = Vec::with_capacity(initial.hull.len());
     for interval in &initial.hull {
-        let contains_zero = match &interval.lower {
-            Some(lower) => reader
-                .resources()
-                .numbers()
-                .compare(lower, &zero, filament_exact::OrderingOperator::LessOrEqual)
-                .map_err(schedule_exact_failure)?,
-            None => true,
-        } && match &interval.upper {
-            Some(upper) => reader
-                .resources()
-                .numbers()
-                .compare(
-                    upper,
-                    &zero,
-                    filament_exact::OrderingOperator::GreaterOrEqual,
-                )
-                .map_err(schedule_exact_failure)?,
-            None => true,
-        };
-        let value = if contains_zero {
-            &zero
-        } else if let Some(lower) = &interval.lower {
-            lower
-        } else if let Some(upper) = &interval.upper {
-            upper
-        } else {
-            &zero
-        };
-        point.push(
-            reader
-                .resources()
-                .numbers()
-                .copy_rational(value)
-                .map_err(schedule_exact_failure)?,
-        );
+        let contains_zero = match &interval.lower { Some(lower) => reader.resources().numbers().compare(lower, &zero, filament_exact::OrderingOperator::LessOrEqual).map_err(schedule_exact_failure)?, None => true }
+            && match &interval.upper { Some(upper) => reader.resources().numbers().compare(upper, &zero, filament_exact::OrderingOperator::GreaterOrEqual).map_err(schedule_exact_failure)?, None => true };
+        let value = if contains_zero { &zero } else if let Some(lower) = &interval.lower { lower } else if let Some(upper) = &interval.upper { upper } else { &zero };
+        point.push(reader.resources().numbers().copy_rational(value).map_err(schedule_exact_failure)?);
     }
     if reader
         .satisfies_initial(0, &point)
@@ -439,8 +357,8 @@ fn schedule_test_graph(initial: &str, rate: &str, guard: &str) -> SourceCheckedG
         context.bounds(),
         context.storage(),
     )
-    .expect("the hybrid source needs no external model")
-    .into_value();
+        .expect("the hybrid source needs no external model")
+        .into_value();
     fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

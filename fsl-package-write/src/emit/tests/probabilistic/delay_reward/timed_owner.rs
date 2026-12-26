@@ -410,10 +410,19 @@ fn prepared<R>(
 ) -> R {
     let (bounds, storage) = crate::emit::tests::execution();
     let identities =
-        crate::emit::identity_rows::identity_rows(emission, admitted, &bounds, &storage).unwrap();
-    let witness =
-        crate::emit::equality_reader::equality_witness(emission, admitted, &bounds, &storage)
-            .expect("the original admitted unit witness");
+        crate::emit::identity_rows::identity_rows(
+            emission,
+            admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
+    let witness = crate::emit::equality_reader::equality_witness(
+        emission,
+        admitted,
+        &bounds,
+        &storage,
+    )
+        .expect("the original admitted unit witness");
     let equality = crate::ReadEqualityRows::read(
         &witness.to_bytes(admitted, &bounds, &storage).unwrap(),
         admitted,

@@ -870,9 +870,7 @@ fn cad_actual_undefined_trace_settles_refuted_through_both_provider_paths() {
         ));
         assert_eq!(
             settled.counterexample,
-            Some(with_meter(|meter| super::copy_counterexample(
-                &found, meter
-            )))
+            Some(with_meter(|meter| super::copy_counterexample(&found, meter)))
         );
     }
 }

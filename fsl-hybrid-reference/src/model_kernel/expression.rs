@@ -87,9 +87,9 @@ fn whole_result(ty: &ValueType, resources: &Resources<'_>) -> Result<Scalar, Sto
 
 fn ranged(value: Scalar, ty: &ValueType, resources: &Resources<'_>) -> Result<Scalar, Stop> {
     Ok(match (value, interval::numeric_bounds(ty, resources)?) {
-        (Scalar::Number(value), Some(bound)) => Scalar::Number(
-            interval::intersect(&value, &bound, resources)?.unwrap_or_else(interval::whole),
-        ),
+        (Scalar::Number(value), Some(bound)) => {
+            Scalar::Number(interval::intersect(&value, &bound, resources)?.unwrap_or_else(interval::whole))
+        }
         (value, _) => value,
     })
 }
@@ -131,9 +131,7 @@ fn raw_inner<'a>(
         resources.poll()?;
         match task {
             Task::Eval(cursor, recursive) => match source.inspect(cursor, resources)? {
-                Instruction::Register(index) => {
-                    values.push(Some(copy_scalar(&registers[index], resources)?))
-                }
+                Instruction::Register(index) => values.push(Some(copy_scalar(&registers[index], resources)?)),
                 Instruction::Number(value) => {
                     values.push(Some(Scalar::Number(interval::point(value, resources)?)))
                 }
@@ -148,25 +146,19 @@ fn raw_inner<'a>(
                     } else {
                         reads.current.get(index)
                     }
-                    .map(|value| resources.numbers().copy_interval(value))
-                    .transpose()?
-                    .unwrap_or_else(interval::whole),
+                    .map(|value| resources.numbers().copy_interval(value)).transpose()?.unwrap_or_else(interval::whole),
                 ))),
                 Instruction::Activation(index) => values.push(Some(Scalar::Number(
                     reads
                         .activation
                         .get(index)
-                        .map(|value| resources.numbers().copy_interval(value))
-                        .transpose()?
-                        .unwrap_or_else(interval::whole),
+                        .map(|value| resources.numbers().copy_interval(value)).transpose()?.unwrap_or_else(interval::whole),
                 ))),
                 Instruction::Capture(index) => values.push(Some(
                     reads
                         .captures
                         .get(index)
-                        .map(|value| copy_scalar(value, resources))
-                        .transpose()?
-                        .unwrap_or_else(|| Scalar::Number(interval::whole())),
+                        .map(|value| copy_scalar(value, resources)).transpose()?.unwrap_or_else(|| Scalar::Number(interval::whole())),
                 )),
                 Instruction::Forward(value) => pending.push(Task::Eval(value, recursive)),
                 Instruction::Negate(value) => {
@@ -273,9 +265,11 @@ fn raw_inner<'a>(
                 }
             },
             Task::Right(op, left) => {
-                let value = values.pop().expect("one pending right operand").map(
-                    |right| -> Result<Scalar, Stop> {
-                        Ok(match op {
+                let value =
+                    values
+                        .pop()
+                        .expect("one pending right operand")
+                        .map(|right| -> Result<Scalar, Stop> { Ok(match op {
                             Binary::Arithmetic(op) => Scalar::Number(interval::arithmetic(
                                 op,
                                 &left.number(),
@@ -292,9 +286,7 @@ fn raw_inner<'a>(
                             Binary::Logic(op) => {
                                 Scalar::Boolean(interval::logic(op, left.truth(), right.truth()))
                             }
-                        })
-                    },
-                );
+                        }) });
                 let value = value.transpose()?;
                 values.push(value);
             }
@@ -370,8 +362,7 @@ fn raw_inner<'a>(
                     None => whole,
                     Some(Scalar::Number(value)) => match whole {
                         Scalar::Number(range) => Scalar::Number(
-                            interval::intersect(&value, &range, resources)?
-                                .unwrap_or_else(interval::whole),
+                            interval::intersect(&value, &range, resources)?.unwrap_or_else(interval::whole),
                         ),
                         Scalar::Boolean(_) => Scalar::Number(value),
                     },

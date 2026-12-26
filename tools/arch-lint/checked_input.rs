@@ -1302,13 +1302,11 @@ pub fn run(root: &Path) -> Result<String> {
         ));
         Ok(output)
     } else {
-        output.push_str(
-            &undisposed
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+        output.push_str(&undisposed
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"));
         Err(Error::new(Code::CheckedInput, output))
     }
 }
@@ -1451,6 +1449,7 @@ mod tests {
             })
             .collect()
     }
+
 
     fn finding(file: &str, line: usize, rule: Rule, function: &str, named: &str) -> Finding {
         Finding {

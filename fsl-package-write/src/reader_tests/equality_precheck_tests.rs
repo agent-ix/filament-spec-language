@@ -25,10 +25,14 @@ pub(super) mod tests {
             filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("authentic emitted equality is admitted: {other:?}"),
         };
-        let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-            &emission, &admitted, &bounds, &storage,
-        )
-        .unwrap();
+        let identities =
+            fsl_package_read::source_read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &bounds,
+                &storage,
+            )
+                .unwrap();
         let package = fsl_package_read::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package_read::BareSupply {
@@ -48,9 +52,7 @@ pub(super) mod tests {
             package.equality_decisions(),
             package.exact_type_projections(),
             package.dependency_views(),
-            &bounds,
-            &storage,
-        )
+         &bounds, &storage)
         .unwrap();
         let function = package
             .package()

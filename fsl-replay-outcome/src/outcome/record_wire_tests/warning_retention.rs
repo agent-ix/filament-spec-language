@@ -36,8 +36,9 @@ fn warning_retaining_canonical_wire_matches_owned_and_strict_read() {
             load: fsl_replay_base::shared_wire::TransitionIdentity::owned(transition("load")),
             store: fsl_replay_base::shared_wire::TransitionIdentity::owned(transition("store")),
         }]);
-    let retained_wire = OutcomeItem::wire_from_terminal_using(&retained, &mut output, &limits)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let retained_wire =
+        OutcomeItem::wire_from_terminal_using(&retained, &mut output, &limits)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let owned_wire = OutcomeItem::wire_from_terminal_using(&owned, &mut output, &limits)
         .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(retained_wire, owned_wire);
@@ -96,8 +97,9 @@ fn warning_retaining_deduplicates_decoded_identity_and_keeps_distinct_pairs() {
             AccountingError::Stopped(stop) => std::panic::panic_any(stop),
             other => std::panic::panic_any(other),
         });
-    let wire = OutcomeItem::wire_from_terminal_using(&terminal(source), &mut output, &limits)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let wire =
+        OutcomeItem::wire_from_terminal_using(&terminal(source), &mut output, &limits)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let decoded: RecordedWarning =
         serde_json::from_value(wire["accounting"]["warnings"][0].clone()).unwrap();
     let projected = output.projected_nodes();

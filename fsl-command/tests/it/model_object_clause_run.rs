@@ -386,6 +386,7 @@ fn public_compile_retains_external_object_member_shapes() {
     );
 }
 
+
 /// FR-093-AC-80: the package of a unit whose selected `Service` has a
 /// many-valued bounded-text member and bounded-integer members, and whose
 /// program names neither, emits with every node placed at a region.

@@ -8,7 +8,7 @@ use fsl_forms::{build_unit, AnchorSite, ProtocolDeclarationForm};
 use fsl_foundation::SourceIdentity;
 
 use super::super::{
-    CheckCause, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures, SourceCheckedGraph,
+    CheckCause, SourceCheckedGraph, PackageDeclarations, Scope, SemanticCheckRefusal, Signatures,
 };
 use crate::check::refusal::ProtocolAnchorCause;
 use filament_checked::model::protocol::ProtocolNodeId;
@@ -133,10 +133,7 @@ fn resolve_protocol(declarations: &str) -> (String, ProtocolDeclarationForm, Che
 /// profile, whose lowering is not their subject.
 fn check_refusals(
     declarations: &str,
-) -> (
-    String,
-    Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>,
-) {
+) -> (String, Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>>) {
     let (text, assembled) = assemble(declarations);
     let not_emission = |refusal: &SemanticCheckRefusal| {
         !matches!(

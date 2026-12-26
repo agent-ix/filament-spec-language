@@ -620,9 +620,13 @@ impl HeldCertificate {
         use fsl_package_base::wire_id::WireGraph;
 
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
-        let graph =
-            WireGraph::read_package_bytes_with_identity_bounds(package, identity, bounds, storage)
-                .map_err(graph_error)?;
+        let graph = WireGraph::read_package_bytes_with_identity_bounds(
+            package,
+            identity,
+            bounds,
+            storage,
+        )
+        .map_err(graph_error)?;
         let mut structural = graph
             .structural_value_with_identity_bounds(&self.document, identity, bounds, storage)
             .map_err(graph_error)?;
@@ -678,9 +682,7 @@ fn stop_error(stop: Stop) -> ProbabilityDocumentError {
 
 /// A graph read of the held package: its cancellation and kernel stops are
 /// carried, any other refusal leaves the held document malformed.
-fn graph_error(
-    error: fsl_package_base::wire_id::BoundedWireGraphError,
-) -> ProbabilityDocumentError {
+fn graph_error(error: fsl_package_base::wire_id::BoundedWireGraphError) -> ProbabilityDocumentError {
     use fsl_package_base::wire_id::BoundedWireGraphError;
     match error {
         BoundedWireGraphError::Stop(Stop::Cancelled { cause }) => {
@@ -757,7 +759,7 @@ mod tests {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-        .map(|bytes| String::from_utf8(bytes).expect("UTF-8"))
+            .map(|bytes| String::from_utf8(bytes).expect("UTF-8"))
     }
 
     /// FR-621-AC-16: a written certificate whose structural identity nests

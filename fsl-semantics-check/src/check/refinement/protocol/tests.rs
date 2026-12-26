@@ -144,12 +144,14 @@ fn abstract_model() -> SelectedModel {
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) = normalize(
-        &package,
-        ModelNormalizationLimits::UNLIMITED,
-        crate::check::test_exact::bounds(),
-        crate::check::test_exact::storage(),
-    ) else {
+    let NormalizeOutcome::Completed(view) =
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+    else {
         panic!("the abstract fixture normalizes");
     };
     SelectedModel {
@@ -1301,7 +1303,8 @@ fn account_model(
         ModelNormalizationLimits::UNLIMITED,
         crate::check::test_exact::bounds(),
         crate::check::test_exact::storage(),
-    ) else {
+    )
+    else {
         panic!("the account model normalizes");
     };
     SelectedModel {

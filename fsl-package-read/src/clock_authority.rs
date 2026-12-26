@@ -46,8 +46,7 @@ impl ClockDeclarations {
         storage: &filament_exact::StorageBudget,
     ) -> Result<PlaceTemplate, ClockDeclarationResolutionError> {
         let (steps, rows) = clock_rows(clock)?;
-        self.source
-            .clock_template_rows(&steps, &rows, bounds, storage)
+        self.source.clock_template_rows(&steps, &rows, bounds, storage)
     }
 
     /// Recover the original inline member chain from the admitted typed rows.
@@ -58,8 +57,7 @@ impl ClockDeclarations {
         storage: &filament_exact::StorageBudget,
     ) -> Result<ClockDeclarationOrigin, ClockDeclarationResolutionError> {
         let (steps, rows) = clock_rows(clock)?;
-        self.source
-            .clock_origin_rows(&steps, &rows, bounds, storage)
+        self.source.clock_origin_rows(&steps, &rows, bounds, storage)
     }
 
     /// Build atomically from actual admitted timed-model rows. Map places
@@ -252,9 +250,7 @@ impl BarePackage<'_> {
             }
         }
         let mut source = SourceDeclarations::from_facts(source, bounds, storage)
-            .map_err(BareSelectionFailure::stopped(
-                "admitted-source-declarations",
-            ))?
+            .map_err(BareSelectionFailure::stopped("admitted-source-declarations"))?
             .map_err(|_| fault("admitted-source-declaration-provenance-is-consistent"))?
             .with_model_declarations(models);
         let aliases = match self.witness() {

@@ -117,7 +117,11 @@ impl<'u, 'm> Section<'u, 'm> {
                 Some(Poly::new(coefficients))
             }
         };
-        Ok(Self { u, modulus, meter })
+        Ok(Self {
+            u,
+            modulus,
+            meter,
+        })
     }
 
     /// The sign of `p` at the point `(u, at)`.
@@ -381,7 +385,11 @@ impl<'u, 'm> Section<'u, 'm> {
     fn refine(&self, root: &mut Root2) -> Result<()> {
         self.visit()?;
         let middle = self.nonroot_between(&root.poly, &root.low, &root.high)?;
-        let left = self.count(&root.poly, &Bound::At(&root.low), &Bound::At(&middle))?;
+        let left = self.count(
+            &root.poly,
+            &Bound::At(&root.low),
+            &Bound::At(&middle),
+        )?;
         if left == 1 {
             root.high = middle;
         } else {
@@ -392,7 +400,12 @@ impl<'u, 'm> Section<'u, 'm> {
 
     /// The sign of `p` at the root `root`.
     fn sign_at_root(&self, p: &Poly2, root: &Root2) -> Result<Ordering> {
-        let value = self.tarski(&root.poly, p, &Bound::At(&root.low), &Bound::At(&root.high))?;
+        let value = self.tarski(
+            &root.poly,
+            p,
+            &Bound::At(&root.low),
+            &Bound::At(&root.high),
+        )?;
         Ok(value.cmp(&0))
     }
 
@@ -504,10 +517,8 @@ impl<'u, 'm> Section<'u, 'm> {
             return Ok(vec![Sample::Rational(zero())]);
         };
         let mut samples = Vec::new();
-        self.meter.growth(
-            &mut samples,
-            roots.len().saturating_mul(2).saturating_add(1),
-        )?;
+        self.meter
+            .growth(&mut samples, roots.len().saturating_mul(2).saturating_add(1))?;
         samples.push(Sample::Rational(self.meter.sub(&first.low, &one())?));
         for (index, root) in roots.iter().enumerate() {
             samples.push(Sample::Root(root.copy(self.meter)?));
@@ -602,10 +613,7 @@ mod deep_tests {
                 Poly::constant(one()),
             ]);
             let at = ExactReal::Rational(zero());
-            let roots = Section::new(&at, &meter)
-                .expect("a section")
-                .roots(&p)
-                .expect("two roots");
+            let roots = Section::new(&at, &meter).expect("a section").roots(&p).expect("two roots");
             assert_eq!(roots.len(), 2);
         });
     }

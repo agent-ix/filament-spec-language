@@ -7,7 +7,9 @@ use crate::{
     AdmittedPackageRead, BarePackage, BareSupply, DependencyArtifact, DependencyJoinRefusal,
     IdentityFileRefusal, NativeJoinFailure, NativeRowError, ReadEqualityRows, ReadIdentityRows,
 };
-use filament_contract_model::{CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{
+    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource,
+};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_package_read::equality_file::EqualityFileRefusal;
 use ix_trace_rs::implements;
@@ -43,8 +45,10 @@ fn rows(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(ReadIdentityRows, ReadEqualityRows), SourceSupplyRefusal> {
-    let identities = crate::read::source_read::identity_rows(emission, package, bounds, storage)
-        .map_err(|refusal| match refusal {
+    let identities = crate::read::source_read::identity_rows(
+        emission, package, bounds, storage,
+    ).map_err(
+        |refusal| match refusal {
             IdentityFileRefusal::Stopped(stop) => SourceSupplyRefusal::Native(
                 fsl_package_base::NativeJoinFailure::Rows(NativeRowError::stopped(
                     stop,
@@ -54,18 +58,23 @@ fn rows(
                     },
                 )),
             ),
-            IdentityFileRefusal::Native(native) => {
-                SourceSupplyRefusal::Native(fsl_package_base::NativeJoinFailure::from(*native))
-            }
-            IdentityFileRefusal::Rows(rows) => {
-                SourceSupplyRefusal::Native(fsl_package_base::NativeJoinFailure::Rows(rows))
-            }
+            IdentityFileRefusal::Native(native) => SourceSupplyRefusal::Native(
+                fsl_package_base::NativeJoinFailure::from(*native),
+            ),
+            IdentityFileRefusal::Rows(rows) => SourceSupplyRefusal::Native(
+                fsl_package_base::NativeJoinFailure::Rows(rows),
+            ),
             _ => SourceSupplyRefusal::Incomplete("the emission's identity rows join its package"),
-        })?;
-    let equality = crate::read::source_read::equality_witness(emission, package, bounds, storage)
+        },
+    )?;
+    let equality = crate::read::source_read::equality_witness(
+        emission, package, bounds, storage,
+    )
         .map_err(|rows| {
-        SourceSupplyRefusal::Native(fsl_package_base::NativeJoinFailure::Rows(rows))
-    })?;
+            SourceSupplyRefusal::Native(
+                fsl_package_base::NativeJoinFailure::Rows(rows),
+            )
+        })?;
     Ok((identities, equality))
 }
 
@@ -85,9 +94,9 @@ fn identity_bytes_refusal(
                 },
             )),
         ),
-        IdentityFileRefusal::Rows(rows) => {
-            SourceSupplyRefusal::Native(fsl_package_base::NativeJoinFailure::Rows(rows))
-        }
+        IdentityFileRefusal::Rows(rows) => SourceSupplyRefusal::Native(
+            fsl_package_base::NativeJoinFailure::Rows(rows),
+        ),
         _ => SourceSupplyRefusal::Incomplete(fault),
     }
 }
@@ -122,49 +131,51 @@ fn equality_bytes_refusal(
 /// admission is missing.
 #[implements("FR-1051-AC-43")]
 pub fn source_supply(
-    read: &AdmittedPackageRead<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<SourceSupply, SourceSupplyRefusal> {
-    let root = read.source();
-    let mut dependencies = Vec::new();
-    for selected in root.dependency_selections().keys() {
-        let Some((dependency, emission)) =
-            fsl_package_read::dependency_artifact::AdmittedDependencyPackage::from_source_read(
-                read, selected,
-            )
-        else {
-            return Err(SourceSupplyRefusal::Incomplete(
-                "a selected library's emission and admission",
+        read: &AdmittedPackageRead<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SourceSupply, SourceSupplyRefusal> {
+        let root = read.source();
+        let mut dependencies = Vec::new();
+        for selected in root.dependency_selections().keys() {
+            let Some((dependency, emission)) =
+                fsl_package_read::dependency_artifact::AdmittedDependencyPackage::from_source_read(
+                    read, selected,
+                )
+            else {
+                return Err(SourceSupplyRefusal::Incomplete(
+                    "a selected library's emission and admission",
+                ));
+            };
+            let package = dependency.package();
+            let (identities, equality) = rows(emission, package, bounds, storage)?;
+            let serialize = "a library witness serializes";
+            let identity_bytes: Arc<[u8]> = identities
+                .to_bytes(package, bounds, storage)
+                .map_err(|refusal| identity_bytes_refusal(refusal, serialize))?
+                .into();
+            let equality_bytes: Arc<[u8]> = equality
+                .to_bytes(package, bounds, storage)
+                .map_err(|refusal| equality_bytes_refusal(refusal, serialize))?
+                .into();
+            dependencies.push(DependencyArtifact::from_admission(
+                dependency,
+                (identity_bytes, identities),
+                (equality_bytes, equality),
             ));
-        };
-        let package = dependency.package();
-        let (identities, equality) = rows(emission, package, bounds, storage)?;
-        let serialize = "a library witness serializes";
-        let identity_bytes: Arc<[u8]> = identities
-            .to_bytes(package, bounds, storage)
-            .map_err(|refusal| identity_bytes_refusal(refusal, serialize))?
-            .into();
-        let equality_bytes: Arc<[u8]> = equality
-            .to_bytes(package, bounds, storage)
-            .map_err(|refusal| equality_bytes_refusal(refusal, serialize))?
-            .into();
-        dependencies.push(DependencyArtifact::from_admission(
-            dependency,
-            (identity_bytes, identities),
-            (equality_bytes, equality),
-        ));
-    }
-    let (identities, equality) = rows(read.emission(), read.admitted(), bounds, storage)?;
-    let identity_bytes = identities
-        .to_bytes(read.admitted(), bounds, storage)
-        .map_err(|refusal| identity_bytes_refusal(refusal, "the root witness serializes"))?;
-    Ok(SourceSupply {
-        dependencies,
-        identities,
-        equality,
-        identity_bytes,
-    })
+        }
+        let (identities, equality) = rows(read.emission(), read.admitted(), bounds, storage)?;
+        let identity_bytes = identities
+            .to_bytes(read.admitted(), bounds, storage)
+            .map_err(|refusal| {
+                identity_bytes_refusal(refusal, "the root witness serializes")
+            })?;
+        Ok(SourceSupply {
+            dependencies,
+            identities,
+            equality,
+            identity_bytes,
+        })
 }
 
 impl SourceSupply {
@@ -195,7 +206,9 @@ impl SourceSupply {
     ) -> Result<Vec<u8>, SourceSupplyRefusal> {
         self.equality
             .to_bytes(read.admitted(), bounds, storage)
-            .map_err(|refusal| equality_bytes_refusal(refusal, "the root witness serializes"))
+            .map_err(|refusal| {
+                equality_bytes_refusal(refusal, "the root witness serializes")
+            })
     }
 
     /// The bare package over `read`'s admitted package with this supply

@@ -198,9 +198,7 @@ fn run(
         let proof_bounds = match proof_bounds {
             Ok(bounds) => bounds,
             Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                    stop,
-                )))
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
             }
         };
         let concrete_protocol_binding = if let Some(selected) = &form.protocol {
@@ -239,11 +237,7 @@ fn run(
             .collect::<Result<Vec<_>, _>>();
         let proof_bounds = match proof_bounds {
             Ok(proof_bounds) => proof_bounds,
-            Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                    stop,
-                )))
-            }
+            Err(stop) => return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop))),
         };
         let checked = check_refinement_with_accounting(
             RefinementCheckRequest {
@@ -270,12 +264,7 @@ fn run(
             Err(ModelCheckRefusal::Fault(fault)) => {
                 let record = settle_refinement_refusal(&fault, &form.limits).record;
                 super::accounting::update(&mut accounting, |core| {
-                    super::settlement::accounting::model_parameters(
-                        core,
-                        &record,
-                        output_owner,
-                        &exec,
-                    )
+                    super::settlement::accounting::model_parameters(core, &record, output_owner, &exec)
                 });
                 return Ok(EngineReport::Refinement(Box::new(record), None, None, None));
             }
@@ -290,9 +279,7 @@ fn run(
         let proof_bounds = match proof_bounds {
             Ok(bounds) => bounds,
             Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
-                    stop,
-                )))
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
             }
         };
         let Some(mut checked) = super::checked_subject(concrete, proof_bounds) else {
@@ -333,16 +320,16 @@ fn run(
                 let visit =
                     |systems: RefinementSystems<'_>,
                      exec: &mut fsl_eval::context::EvalContext<'_>| {
-                        steps = Some(counterexample_steps(refinement, &systems, mapped, exec)?);
-                        output = super::reference_output::refinement(
-                            &systems,
-                            payload,
-                            steps.as_ref(),
-                            claim,
-                            exec,
-                        );
-                        Ok::<_, fsl_replay::ReplayRefusal>(())
-                    };
+                    steps = Some(counterexample_steps(refinement, &systems, mapped, exec)?);
+                    output = super::reference_output::refinement(
+                        &systems,
+                        payload,
+                        steps.as_ref(),
+                        claim,
+                        exec,
+                    );
+                    Ok::<_, fsl_replay::ReplayRefusal>(())
+                };
                 let reopened = with_source_abstract_world(refinement, concrete, package, |owner| {
                     with_bound_systems(
                         refinement,
@@ -373,12 +360,7 @@ fn run(
             }
         }
         super::accounting::update(&mut accounting, |core| {
-            super::settlement::accounting::model_parameters(
-                core,
-                &settled.record,
-                output_owner,
-                &exec,
-            )
+            super::settlement::accounting::model_parameters(core, &settled.record, output_owner, &exec)
         });
         Ok(match output {
             Ok(output) => EngineReport::Refinement(
@@ -547,11 +529,13 @@ impl<'a> PackageRefinementSubject<'a> {
                             ProtocolRoleModel::WholeModel(identity) => {
                                 selected.selection != identity
                             }
-                            ProtocolRoleModel::Type(model) => owner
-                                .protocol_role_model(model, bounds, storage)
-                                .map_or(true, |identity| {
+                            ProtocolRoleModel::Type(model) => {
+                                owner
+                                    .protocol_role_model(model, bounds, storage)
+                                    .map_or(true, |identity| {
                                     identity.original().package() != selected.selection
-                                }),
+                                    })
+                            }
                         }
                 })
             })
@@ -640,10 +624,7 @@ impl<'a> PackageRefinementSubject<'a> {
             en1::BACKEND_ID,
             move |cancel, _engine, _claim, _diagnostic, output_owner| {
                 let concrete = ModelSimulationRequest {
-                    input: self
-                        .input
-                        .input()
-                        .with_session_limits(self.limits.evaluation),
+                    input: self.input.input().with_session_limits(self.limits.evaluation),
                     packages: self.binding.packages,
                     snapshots: self.binding.snapshots,
                     initial: self.binding.initial.clone(),

@@ -43,7 +43,8 @@ pub(super) use awaits::Selections;
 pub(super) use coverage::{content, profile_uses};
 use filament_checked::construct;
 use filament_checked::model::protocol::{
-    CheckedControlTree, CheckedJoinPolicy, CheckedOutstanding, CheckedOwner, ProtocolNodeId,
+    CheckedControlTree, CheckedJoinPolicy, CheckedOutstanding, CheckedOwner,
+    ProtocolNodeId,
 };
 pub(crate) use graph::{dominates, repeat_body};
 pub(crate) use types::BoundAttempt;
@@ -571,9 +572,7 @@ fn check_predicate_joins(
                     actual_parameters: actual_parameters.into_boxed_slice(),
                     expected_result: Box::new(filament_exact::ValueType::Boolean),
                     actual_result: Box::new(
-                        signature
-                            .result
-                            .checked_copy(exact.bounds(), exact.storage())?,
+                        signature.result.checked_copy(exact.bounds(), exact.storage())?,
                     ),
                     span,
                 }),

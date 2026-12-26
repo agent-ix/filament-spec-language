@@ -77,13 +77,15 @@ impl PackageModelInput<'_> {
             return Ok(None);
         };
         preparation
-            .reserve_bytes(std::mem::size_of::<(
-                usize,
-                OccurrenceKey,
-                std::sync::Arc<
-                    [fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
-                >,
-            )>() as u128)
+            .reserve_bytes(
+                std::mem::size_of::<(
+                    usize,
+                    OccurrenceKey,
+                    std::sync::Arc<
+                        [fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
+                    >,
+                )>() as u128,
+            )
             .map_err(InputPreparationFailure::from)?;
         let entry_bytes = facts
             .len()

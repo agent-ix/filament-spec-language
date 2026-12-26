@@ -13,8 +13,11 @@ pub(crate) trait VisitFunding: NativeRowFunding {
     fn begin(&mut self, form: &'static str) -> Result<NativeJoinLocus, Self::Failure>;
     /// The occurrence `role`/`ordinal`, built under the invocation's bounds
     /// and storage owner.
-    fn origin(&mut self, role: &str, ordinal: u64)
-        -> Result<filament_exact::Origin, Self::Failure>;
+    fn origin(
+        &mut self,
+        role: &str,
+        ordinal: u64,
+    ) -> Result<filament_exact::Origin, Self::Failure>;
 }
 
 impl VisitFunding for NativeLedger<'_> {
@@ -95,9 +98,7 @@ impl VisitKeys<NativeLedger<'_>> for NativeKeys {
         let structural = package
             .structural_key(application)
             .ok_or(OccurrenceSourceRefusal::UnknownNode)?;
-        Ok(self
-            .keys
-            .try_key(structural, budget.bounds(), budget.owner(), locus)?)
+        Ok(self.keys.try_key(structural, budget.bounds(), budget.owner(), locus)?)
     }
 }
 

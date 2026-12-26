@@ -86,7 +86,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("integer range"),
+            .expect("integer range"),
     )
     .expect("proof bound");
     let plugin = BackendId::new("acme");

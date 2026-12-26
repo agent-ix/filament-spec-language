@@ -256,8 +256,10 @@ mod code_generation {
     #[trace("TC-2575", "FR-911-AC-2")]
     fn cf_cg_01_01_call_site_returns_the_selected_function_and_package() {
         let source = fsl_replay::SourceIdentity::new("consumer", "call-site");
-        let selected = fsl_replay::QualifiedName::new(vec![identifier("f").expect("identifier")])
-            .expect("qualified name");
+        let selected = fsl_replay::QualifiedName::new(vec![
+            identifier("f").expect("identifier")
+        ])
+        .expect("qualified name");
         let parser_context = fsl_cst::ParserContext::new();
         let site = call_site_in_route(
             &parser_context,
@@ -309,9 +311,10 @@ mod code_generation {
     #[test]
     #[trace("TC-2575", "FR-911-AC-2")]
     fn cf_cg_03_01_operation_site_exposes_its_obligation_identity() {
-        let function_selection =
-            fsl_replay::QualifiedName::new(vec![identifier("f").expect("function name")])
-                .expect("qualified function name");
+        let function_selection = fsl_replay::QualifiedName::new(vec![
+            identifier("f").expect("function name"),
+        ])
+        .expect("qualified function name");
         let function_parser_context = fsl_cst::ParserContext::new();
         let function = call_site_in_route(
             &function_parser_context,
@@ -366,9 +369,10 @@ taskset Ctl { task a periodic 4 ms deadline 4 ms wcet 1 ms priority 1 lo; }\n\
 schedulable CtlFp on Ctl under fixed_priority;\n\
 function f using v(x: Integer): Integer pure { x }\n";
         let source = fsl_replay::SourceIdentity::new("consumer", "closed-form-check");
-        let function =
-            fsl_replay::QualifiedName::new(vec![identifier("f").expect("function name")])
-                .expect("qualified function name");
+        let function = fsl_replay::QualifiedName::new(vec![
+            identifier("f").expect("function name")
+        ])
+        .expect("qualified function name");
         let parser_context = fsl_cst::ParserContext::new();
         let site = call_site_in_route(
             &parser_context,
@@ -399,75 +403,70 @@ function f using v(x: Integer): Integer pure { x }\n";
             .expect("claim ordinal fits the identity");
 
         let replay_limits = fsl_replay::ReplayLimits::default();
-        let make_request = || {
-            fsl_replay::decode_replay_request(
-                fsl_replay::ReplayRequestWire {
-                    certificate: None,
-                    package: fsl_replay::ReplayPackage::read(
-                        &site.package,
-                        replay_limits.input_bytes,
-                    )
+        let make_request = || fsl_replay::decode_replay_request(
+            fsl_replay::ReplayRequestWire {
+                certificate: None,
+                package: fsl_replay::ReplayPackage::read(&site.package, replay_limits.input_bytes)
                     .expect("read emitted package"),
-                    profile_selections: vec![],
-                    dependencies: vec![],
-                    replay_target: fsl_replay::RequestTargetWire::function(
-                        function_name(),
-                        site.site.declaration.clone(),
-                    ),
-                    source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(vec![
-                        fsl_replay::CanonicalAssignment {
-                            parameter: site.site.parameters[0].1.clone(),
-                            value: fsl_replay::WitnessValue::Integer(1),
-                        },
-                    ])),
-                    invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
+                profile_selections: vec![],
+                dependencies: vec![],
+                replay_target: fsl_replay::RequestTargetWire::function(
+                    function_name(),
+                    site.site.declaration.clone(),
+                ),
+                source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(vec![fsl_replay::CanonicalAssignment {
+                    parameter: site.site.parameters[0].1.clone(),
+                    value: fsl_replay::WitnessValue::Integer(1),
+                }])),
+                invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
+                    authority: "test".to_owned(),
+                    identity: "ix://test/invocation".to_owned(),
+                    revision_namespace: "test-revisions".to_owned(),
+                    revision: "test-revision-1".to_owned(),
+                }),
+                observation: Some(filament_semantic_value::value_path::ObservationIdentity {
+                    authority: "test".to_owned(),
+                    identity: "ix://test/observation".to_owned(),
+                }),
+                source_invocation: Some(
+                    filament_semantic_value::value_path::InvocationDocumentRef {
                         authority: "test".to_owned(),
                         identity: "ix://test/invocation".to_owned(),
                         revision_namespace: "test-revisions".to_owned(),
                         revision: "test-revision-1".to_owned(),
-                    }),
-                    observation: Some(filament_semantic_value::value_path::ObservationIdentity {
-                        authority: "test".to_owned(),
-                        identity: "ix://test/observation".to_owned(),
-                    }),
-                    source_invocation: Some(
-                        filament_semantic_value::value_path::InvocationDocumentRef {
-                            authority: "test".to_owned(),
-                            identity: "ix://test/invocation".to_owned(),
-                            revision_namespace: "test-revisions".to_owned(),
-                            revision: "test-revision-1".to_owned(),
-                        },
-                    ),
-                    obligation_identity: site.site.obligation_identity().clone(),
-                    backend: "kani-backend-1".to_owned(),
-                    state_environment: fsl_replay::StateEnvironment::new(vec![]),
-                    value_limits: filament_exact::ValueLimits {
-                        integer_bits: 1 << 20,
-                        decimal_digits: 1 << 20,
-                        scale_expansion: 1 << 20,
-                        text_input_bytes: 1 << 20,
-                        text_scalars: 1 << 20,
-                        normalized_scalars: 1 << 20,
-                        unit_edges: 1 << 10,
-                        value_occurrences: 1 << 20,
                     },
-                    stage_limits: std::collections::BTreeMap::new(),
-                    supplied_limits: None,
-                    object_environment: None,
-                    declared_domains: vec![],
-                    byte_provision: vec![(
-                        "consumer".to_owned(),
-                        "closed-form-check".to_owned(),
-                        unit.as_bytes().to_vec(),
-                    )],
-                    documents: vec![],
+                ),
+                obligation_identity: site.site.obligation_identity().clone(),
+                backend: "kani-backend-1".to_owned(),
+                state_environment: fsl_replay::StateEnvironment::new(vec![]),
+                value_limits: filament_exact::ValueLimits {
+                    integer_bits: 1 << 20,
+                    decimal_digits: 1 << 20,
+                    scale_expansion: 1 << 20,
+                    text_input_bytes: 1 << 20,
+                    text_scalars: 1 << 20,
+                    normalized_scalars: 1 << 20,
+                    unit_edges: 1 << 10,
+                    value_occurrences: 1 << 20,
                 },
-                replay_limits,
-            )
-            .expect("decode checked schedulability replay request")
-        };
+                stage_limits: std::collections::BTreeMap::new(),
+                supplied_limits: None,
+                object_environment: None,
+                declared_domains: vec![],
+                byte_provision: vec![(
+                    "consumer".to_owned(),
+                    "closed-form-check".to_owned(),
+                    unit.as_bytes().to_vec(),
+                )],
+                documents: vec![],
+            },
+            replay_limits,
+        )
+        .expect("decode checked schedulability replay request");
 
-        let rational = |value: i64| rational(value, 1).expect("bounded rational admits");
+        let rational = |value: i64| {
+            rational(value, 1).expect("bounded rational admits")
+        };
         // EN-7's input record: the checker admits its own subject from the package.
         let subject = fsl_replay::ScheduleSubject {
             task_set: fsl_replay::TaskSet {

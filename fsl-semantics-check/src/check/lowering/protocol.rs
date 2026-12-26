@@ -2876,7 +2876,9 @@ mod requirement_key_tests {
 mod stack_safe_protocol_object_type_tests {
     use super::object_type;
     use crate::small_stack::on_small_stack;
-    use filament_exact::{CollectionKind, CollectionType, EffectiveId, ValueType};
+    use filament_exact::{
+        CollectionKind, CollectionType, EffectiveId, ValueType,
+    };
     use ix_trace_rs::trace;
 
     /// The old recursive `object_type`.

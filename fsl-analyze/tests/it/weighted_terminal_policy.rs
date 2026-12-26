@@ -185,11 +185,7 @@ fn terminal_policy_enabledness_is_rebuilt_and_stutter_is_not_randomized() {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let state = system.try_initial(&mut exec).unwrap().remove(0);
-    let action = system
-        .actions(&state, &mut exec)
-        .unwrap()
-        .unwrap()
-        .remove(0);
+    let action = system.actions(&state, &mut exec).unwrap().unwrap().remove(0);
     let identity = ProductAction::Identity(Schedule::of(&system, &action.identity).unwrap());
     stopped_doc.certificate.components[0]
         .policy

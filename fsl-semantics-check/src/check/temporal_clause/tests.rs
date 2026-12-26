@@ -1079,9 +1079,9 @@ fn a_duration_window_lowers_to_quantities_of_its_unit() {
     };
     let ms = |value: i64| {
         (
-            Some(LiteralValue::Quantity(crate::check::test_exact::rational(
-                filament_exact::Integer::from(value),
-            ))),
+            Some(LiteralValue::Quantity(
+                crate::check::test_exact::rational(filament_exact::Integer::from(value)),
+            )),
             Some(unit.clone()),
         )
     };

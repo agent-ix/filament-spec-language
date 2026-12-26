@@ -58,10 +58,12 @@ fn bound_key(
 ) -> Result<BoundKey, filament_exact::Stop> {
     let finite = match bound.bound() {
         FiniteBound::Cardinality { maximum } => Bound::Cardinality(*maximum),
-        FiniteBound::IntegerRange(range) => Bound::IntegerRange(
-            range.lower().checked_copy(bounds, storage)?,
-            range.upper().checked_copy(bounds, storage)?,
-        ),
+        FiniteBound::IntegerRange(range) => {
+            Bound::IntegerRange(
+                range.lower().checked_copy(bounds, storage)?,
+                range.upper().checked_copy(bounds, storage)?,
+            )
+        }
         FiniteBound::Depth { maximum } => Bound::Depth(maximum.get()),
         FiniteBound::Variants { members } => Bound::Variants(members.clone()),
     };

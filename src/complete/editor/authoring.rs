@@ -461,10 +461,7 @@ mod tests {
             prepare_check_position(&path, &inputs, source.as_bytes(), &overlays, &cancel).unwrap(),
         );
         assert!(prepared.syntax().unwrap().is_admissible());
-        assert_eq!(
-            fsl_replay::spine::POSITION_UNIT_FINISHES.with(std::cell::Cell::get),
-            0
-        );
+        assert_eq!(fsl_replay::spine::POSITION_UNIT_FINISHES.with(std::cell::Cell::get), 0);
         OWNER_PARSER_RUNS.with(|runs| runs.set(0));
         let owner = AuthoringDocument::open_prepared(
             Arc::new(CompleteParser::new()),

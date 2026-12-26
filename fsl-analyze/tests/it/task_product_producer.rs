@@ -475,11 +475,7 @@ fn the_no_release_producer_preserves_source_limits_and_cancellation() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
     assert!(matches!(
-        no_release_emitted(
-            &world,
-            ZoneCheckLimits::default(),
-            fixture.bounds().cancel()
-        ),
+        no_release_emitted(&world, ZoneCheckLimits::default(), fixture.bounds().cancel()),
         Err(fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
             fsl_analyze::zone_check::ZoneStop::Cancelled
         ))

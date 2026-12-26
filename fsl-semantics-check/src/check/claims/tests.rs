@@ -12,9 +12,9 @@ use ix_trace_rs::trace;
 
 use super::*;
 use crate::check::declaration_copy;
+use crate::check::test_exact::{bounds, copied, exact, node_key_of, retained, storage};
 use crate::check::node_key::NodeTag;
 use crate::check::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
-use crate::check::test_exact::{bounds, copied, exact, node_key_of, retained, storage};
 use crate::check::{PackageDeclarations, SourceCheckedGraph};
 use filament_semantic_value::checking::CheckingLimits;
 
@@ -663,7 +663,7 @@ fn a_record_can_carry_a_guard_at_a_non_checked_node() {
     assert!(checked
         .graph
         .occurrences(bounds(), storage())
-        .expect("the occurrences rank")
+            .expect("the occurrences rank")
         .all(|(node, _, _)| wire(node.clone()) != *ghost.node()));
     let guard = PathGuard::new(ghost.clone(), false);
     let altered = record.clone().with_path_condition(vec![guard.clone()]);
@@ -731,7 +731,10 @@ fn tc_160_rr_16_keeps_conversion_context_per_occurrence() {
     assert_ne!(first.conversion_context(), second.conversion_context());
 
     let own_bound = check("function own using v(x: Int[0, 9]): Integer pure { x + 1 }");
-    assert_eq!(own_bound.record("x + 1", 0, ADD).conversion_context(), None);
+    assert_eq!(
+        own_bound.record("x + 1", 0, ADD).conversion_context(),
+        None
+    );
 }
 
 fn expression_map(
@@ -742,8 +745,7 @@ fn expression_map(
     for (node, origin, location) in checked
         .graph
         .occurrences(bounds(), storage())
-        .expect("the occurrences rank")
-    {
+        .expect("the occurrences rank") {
         if origin.role().as_str() != "expression" {
             continue;
         }
@@ -751,13 +753,8 @@ fn expression_map(
         if omit == Some(&occurrence) {
             continue;
         }
-        map.record(
-            node.clone(),
-            OccurrenceRole::Expression,
-            location.clone(),
-            exact(),
-        )
-        .expect("the occurrence records");
+        map.record(node.clone(), OccurrenceRole::Expression, location.clone(), exact())
+            .expect("the occurrence records");
     }
     map
 }
@@ -813,9 +810,7 @@ fn tc_160_narrowed_claim_with_zero_direct_narrows_faults() {
             vec![narrowed_claim(location, interval(0, 10))],
             &expressions,
             checked.graph.semantic_graph(),
-            &BTreeMap::new(),
-            exact()
-        )
+            &BTreeMap::new(), exact())
         .expect("keying completes"),
         Err(KeyFault::UnkeyableRequirements)
     );
@@ -847,22 +842,14 @@ fn tc_160_narrowed_claim_with_two_direct_narrows_faults() {
         .expect("the narrow occurrence has a location")
         .clone();
     let mut expressions = expression_map(&checked, None);
-    expressions
-        .record(
-            narrow_node,
-            OccurrenceRole::Expression,
-            narrow_location,
-            exact(),
-        )
-        .expect("the occurrence records");
+    expressions.record(narrow_node, OccurrenceRole::Expression, narrow_location, exact())
+            .expect("the occurrence records");
     assert_eq!(
         key_claims(
             vec![narrowed_claim(add_location, interval(0, 10))],
             &expressions,
             checked.graph.semantic_graph(),
-            &BTreeMap::new(),
-            exact()
-        )
+            &BTreeMap::new(), exact())
         .expect("keying completes"),
         Err(KeyFault::UnkeyableRequirements)
     );
@@ -899,22 +886,14 @@ fn tc_160_direct_context_excludes_outer_narrow() {
         .semantic_graph()
         .with_test_narrow_over(outer_node.clone(), direct_node);
     let mut expressions = expression_map(&checked, None);
-    expressions
-        .record(
-            outer_node,
-            OccurrenceRole::Expression,
-            location.clone(),
-            exact(),
-        )
-        .expect("the occurrence records");
+    expressions.record(outer_node, OccurrenceRole::Expression, location.clone(), exact())
+            .expect("the occurrence records");
     let records = key_claims(
         vec![narrowed_claim(location, interval(0, 10))],
         &expressions,
         &graph,
-        &BTreeMap::new(),
-        exact(),
-    )
-    .expect("keying completes")
+        &BTreeMap::new(), exact())
+        .expect("keying completes")
     .expect("the direct narrow supplies the claim context");
     let record = records
         .get(&add)
@@ -990,42 +969,18 @@ fn tc_160_an_unpaired_site_or_application_faults_instead_of_dropping() {
     let binders = BTreeMap::new();
 
     let mut paired = DeclarationOccurrences::default();
-    paired
-        .record(
-            add.clone(),
-            OccurrenceRole::Expression,
-            site.clone(),
-            exact(),
-        )
-        .expect("the occurrence records");
-    let records = key_claims(
-        vec![claim_at(site.clone())],
-        &paired,
-        graph,
-        &binders,
-        exact(),
-    )
-    .expect("keying completes")
-    .expect("the site pairs with its occurrence");
+    paired.record(add.clone(), OccurrenceRole::Expression, site.clone(), exact())
+            .expect("the occurrence records");
+    let records = key_claims(vec![claim_at(site.clone())], &paired, graph, &binders, exact())
+        .expect("keying completes")
+        .expect("the site pairs with its occurrence");
     assert_eq!(records.keys().collect::<Vec<_>>(), [&key]);
 
     let mut generated = DeclarationOccurrences::default();
-    generated
-        .record(
-            add.clone(),
-            OccurrenceRole::Generated,
-            site.clone(),
-            exact(),
-        )
-        .expect("the occurrence records");
+    generated.record(add.clone(), OccurrenceRole::Generated, site.clone(), exact())
+            .expect("the occurrence records");
     assert_eq!(
-        key_claims(
-            vec![claim_at(site.clone())],
-            &generated,
-            graph,
-            &binders,
-            exact()
-        )
+        key_claims(vec![claim_at(site.clone())], &generated, graph, &binders, exact())
         .expect("keying completes"),
         Err(KeyFault::UnkeyableRequirements)
     );
@@ -1033,12 +988,13 @@ fn tc_160_an_unpaired_site_or_application_faults_instead_of_dropping() {
     let elsewhere = body(0, &[9]);
     assert_eq!(
         key_claims(vec![claim_at(elsewhere)], &paired, graph, &binders, exact())
-            .expect("keying completes"),
+        .expect("keying completes"),
         Err(KeyFault::UnkeyableRequirements)
     );
 
     assert_eq!(
-        key_claims(Vec::new(), &paired, graph, &binders, exact()).expect("keying completes"),
+        key_claims(Vec::new(), &paired, graph, &binders, exact())
+        .expect("keying completes"),
         Err(KeyFault::UnkeyableRequirements)
     );
 }
@@ -1054,22 +1010,10 @@ fn tc_160_two_sites_of_one_node_pair_by_location_not_order() {
     let add = checked.occurrence("1 + 1", 0, Some(ADD)).node().clone();
     let (first, second) = (body(0, &[0]), body(0, &[1]));
     let mut occurrences = DeclarationOccurrences::default();
-    let first_origin = occurrences
-        .record(
-            add.clone(),
-            OccurrenceRole::Expression,
-            first.clone(),
-            exact(),
-        )
-        .expect("the occurrence records");
-    let second_origin = occurrences
-        .record(
-            add.clone(),
-            OccurrenceRole::Expression,
-            second.clone(),
-            exact(),
-        )
-        .expect("the occurrence records");
+    let first_origin = occurrences.record(add.clone(), OccurrenceRole::Expression, first.clone(), exact())
+            .expect("the occurrence records");
+    let second_origin = occurrences.record(add.clone(), OccurrenceRole::Expression, second.clone(), exact())
+            .expect("the occurrence records");
     let binders = BTreeMap::new();
     for claims in [
         vec![claim_at(first.clone()), claim_at(second.clone())],
@@ -1078,8 +1022,8 @@ fn tc_160_two_sites_of_one_node_pair_by_location_not_order() {
         let keyed = key_claims(claims, &occurrences, graph, &binders, exact())
             .expect("keying completes")
             .expect("each site pairs with its own occurrence");
-        let records =
-            RequirementMap::from_records(keyed, bounds(), storage()).expect("the records rank");
+        let records = RequirementMap::from_records(keyed, bounds(), storage())
+            .expect("the records rank");
         assert_eq!(
             records.keys().cloned().collect::<Vec<_>>(),
             [

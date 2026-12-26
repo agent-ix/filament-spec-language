@@ -166,11 +166,8 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
         panic!("the actual fairness warning");
     };
     let subject = world.unlimited();
-    let system = fsl_eval::simulation::model::ModelSystem::new(
-        subject.simulation,
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("the original ConfigVersion model");
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec())
+        .expect("the original ConfigVersion model");
     let operations =
         fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
     decoded.identity = decoded.identity.map(|identity| {
@@ -326,7 +323,10 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
     let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, settlement_outcome, is_one);
     assert!(matches!(record.value(), TerminalValue::Refuted));
-    assert_eq!(record.counterexample(), Some(counterexample.as_ref()));
+    assert_eq!(
+        record.counterexample(),
+        Some(counterexample.as_ref())
+    );
     assert_eq!(record.hints(), hints);
     assert_eq!(hints.len(), 1, "{hints:?}");
     let hint = &hints[0];
@@ -378,7 +378,10 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, settlement_outcome, is_one);
     assert!(matches!(record.value(), TerminalValue::Refuted));
-    assert_eq!(record.counterexample(), Some(counterexample.as_ref()));
+    assert_eq!(
+        record.counterexample(),
+        Some(counterexample.as_ref())
+    );
     assert_eq!(record.hints(), hints);
     assert_eq!(hints.len(), 1, "{hints:?}");
     let hint = &hints[0];
@@ -465,12 +468,7 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     )
     .expect("its own native graph");
     decoded
-        .validate_accounting_references(
-            &graph,
-            &std::collections::BTreeMap::new(),
-            context.bounds(),
-            context.storage(),
-        )
+        .validate_accounting_references(&graph, &std::collections::BTreeMap::new(), context.bounds(), context.storage())
         .expect("the bounded reference validation runs")
         .expect("warning identities stay in the actual item graph scope");
     let filament_exact::ValueType::Reference(over_type) = &fixture.clauses[0].over().1 else {
@@ -689,8 +687,7 @@ fn operation_names(base_name: &str, reversed: bool, admitted: &str) -> (Vec<Stri
             fixture.initial.clone(),
             &fixture.keys,
         )
-        .simulation,
-        &mut crate::route::TestRoot::new().exec(),
+        .simulation, &mut crate::route::TestRoot::new().exec(),
     )
     .expect("admits");
     // The ids of the declaring types of `zap` and of the inherited `inc`

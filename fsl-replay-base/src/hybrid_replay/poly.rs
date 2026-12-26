@@ -111,10 +111,7 @@ pub trait ExactOps {
         let two = self.integer(2)?;
         let mut steps = vec![one()];
         loop {
-            let next = self.mul(
-                steps.last().unwrap_or_else(|| unreachable!("one step")),
-                &two,
-            )?;
+            let next = self.mul(steps.last().unwrap_or_else(|| unreachable!("one step")), &two)?;
             if self.compare(&next, q)? == Ordering::Greater {
                 break;
             }
@@ -163,7 +160,9 @@ pub fn sign(value: &Rational) -> Ordering {
 
 /// The rational `n`, for a count or an index.
 fn count_rational<O: ExactOps + ?Sized>(n: usize, ops: &O) -> Res<Rational, O> {
-    ops.integer(i64::try_from(n).unwrap_or_else(|_| unreachable!("a vector length fits in an i64")))
+    ops.integer(
+        i64::try_from(n).unwrap_or_else(|_| unreachable!("a vector length fits in an i64")),
+    )
 }
 
 /// A polynomial in one variable with exact rational coefficients, lowest
@@ -247,10 +246,7 @@ impl Poly {
         let Some((_, rest)) = self.0.split_last() else {
             return Ok(one());
         };
-        let lead = self
-            .0
-            .last()
-            .unwrap_or_else(|| unreachable!("a nonempty split"));
+        let lead = self.0.last().unwrap_or_else(|| unreachable!("a nonempty split"));
         let mut bound = zero();
         for c in rest {
             let ratio = ops.div(c, lead)?;
@@ -714,9 +710,7 @@ impl Poly {
         ops: &O,
     ) -> Res<ExactReal, O> {
         if self.degree() == Some(1) {
-            return Ok(ExactReal::Rational(
-                ops.div(&ops.neg(&self.0[0])?, &self.0[1])?,
-            ));
+            return Ok(ExactReal::Rational(ops.div(&ops.neg(&self.0[0])?, &self.0[1])?));
         }
         let mut p = self.copy(ops)?;
         if p.eval(a, ops)?.is_zero() {
@@ -801,12 +795,7 @@ pub(super) mod test_ops {
             self.run(RationalArithmetic::Negate(a))
         }
         fn integer(&self, n: i64) -> Result<Rational, Stop> {
-            Rational::from_parts(
-                &Integer::from(n),
-                &Integer::one(),
-                &self.bounds,
-                &self.storage,
-            )
+            Rational::from_parts(&Integer::from(n), &Integer::one(), &self.bounds, &self.storage)
         }
     }
 
@@ -843,13 +832,10 @@ mod deep_tests {
             let double = ops.add(&tiny, &tiny).expect("a sum");
             let p = Poly::new(vec![
                 ops.mul(&double, &tiny).expect("a product"),
-                ops.neg(&ops.add(&tiny, &double).expect("a sum"))
-                    .expect("a negation"),
+                ops.neg(&ops.add(&tiny, &double).expect("a sum")).expect("a negation"),
                 one(),
             ]);
-            let roots = p
-                .roots_in(&n(-1), &n(1), &ops)
-                .expect("the roots are isolated");
+            let roots = p.roots_in(&n(-1), &n(1), &ops).expect("the roots are isolated");
             assert_eq!(roots.len(), 2);
             assert!(matches!(&roots[0], ExactReal::Rational(q) if *q == tiny));
             assert!(matches!(&roots[1], ExactReal::Rational(q) if *q == double));

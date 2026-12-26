@@ -180,9 +180,7 @@ pub(crate) type Lookup<'a, 'w> = dyn Fn(&CheckedNodeId) -> Option<&'w CheckedSem
 
 /// The caller's bounded walk owner: its bounds, cancellation handle and live
 /// storage owner, observed before each step and reserved for each copy.
-pub(crate) trait BinderBudget:
-    filament_contract_model::CheckedTraversalBudget<Error = Stop>
-{
+pub(crate) trait BinderBudget: filament_contract_model::CheckedTraversalBudget<Error = Stop> {
     /// Observe cancellation before the next step.
     fn step(&mut self) -> Result<(), Stop>;
     /// Reserve `bytes` the walk retains.
@@ -211,10 +209,7 @@ impl BinderBudget for crate::native_row::NativeLedger<'_> {
 // actual caller. It creates no allowance, work scope, defaults or counter.
 enum BinderProvision<'budget, B: ?Sized> {
     /// The ordinary walk; it reads parameter names under these bounds.
-    Existing(
-        &'budget filament_exact::Bounds,
-        &'budget filament_exact::StorageBudget,
-    ),
+    Existing(&'budget filament_exact::Bounds, &'budget filament_exact::StorageBudget),
     Caller(&'budget mut B),
 }
 
@@ -593,8 +588,7 @@ pub(crate) fn reach_term<'a, 'w>(
     storage: &filament_exact::StorageBudget,
 ) -> Result<(), Stop> {
     let mut provision = BinderProvision::<dyn BinderBudget>::Existing(bounds, storage);
-    let mut lookup =
-        |id: &CheckedNodeId, _: &mut BinderProvision<'_, dyn BinderBudget>| Ok(lookup(id));
+    let mut lookup = |id: &CheckedNodeId, _: &mut BinderProvision<'_, dyn BinderBudget>| Ok(lookup(id));
     let mut report = |node, _: &mut BinderProvision<'_, dyn BinderBudget>| {
         on_parameter(node);
         Ok(())

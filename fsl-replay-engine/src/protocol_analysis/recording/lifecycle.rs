@@ -679,9 +679,19 @@ fn admit_carrier(
 ) -> Result<bool, RecordingRefusal> {
     // Structural-only tests never construct native authority.
     let bounds = fsl_replay_spine::route::test_bounds();
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let mut funds = super::RouteFunds::new(&ctx);
-    admit_carrier_with(document, indices, count, selected, lifecycle, &mut funds)
+    admit_carrier_with(
+        document,
+        indices,
+        count,
+        selected,
+        lifecycle,
+        &mut funds,
+    )
 }
 #[implements("FR-895-AC-58")]
 pub(super) fn metadata_text(
@@ -1451,7 +1461,10 @@ fn prepare_structural(
 ) -> Result<Option<PreparedLifecycle>, RecordingRefusal> {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let mut funds = super::RouteFunds::new(&ctx);
     prepare_with(
         document,
@@ -1464,7 +1477,7 @@ fn prepare_structural(
                 exec.bounds(),
                 exec.storage().budget(),
             )
-            .map_err(|_| fail("invalid-value", pointer))
+                .map_err(|_| fail("invalid-value", pointer))
         },
         &mut |value, pointer| {
             fsl_replay_base::outcome::counterexample::read_protocol_step_owned(value, pointer)

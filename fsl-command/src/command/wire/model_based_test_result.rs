@@ -76,8 +76,7 @@ impl ModelBasedTestDocument {
         root.insert("format".to_owned(), json(&self.format)?);
         root.insert(
             "model_based_test".to_owned(),
-            self.model_based_test
-                .to_json_bounded(bounds, output, storage)?,
+            self.model_based_test.to_json_bounded(bounds, output, storage)?,
         );
         Ok(serde_json::Value::Object(root))
     }
@@ -104,10 +103,7 @@ impl ModelBasedTestResultRecord {
         body.insert("profile".to_owned(), json(&record.profile)?);
         body.insert("result".to_owned(), json(&record.result)?);
         if let Some(cause) = &record.cause {
-            body.insert(
-                "cause".to_owned(),
-                cause_json(cause, bounds, output, storage)?,
-            );
+            body.insert("cause".to_owned(), cause_json(cause, bounds, output, storage)?);
         }
         if let Some(diagnostic) = &record.diagnostic {
             body.insert("diagnostic".to_owned(), json(diagnostic)?);
@@ -916,7 +912,8 @@ impl<'de> Deserialize<'de> for Counterexample {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         use serde::de::{Error as _, IntoDeserializer as _};
         let value = serde_json::Value::deserialize(deserializer)?;
-        if value.get("type").and_then(serde_json::Value::as_str) == Some("contract-counterexample")
+        if value.get("type").and_then(serde_json::Value::as_str)
+            == Some("contract-counterexample")
         {
             let wire: ContractCounterexampleWire =
                 serde_json::from_value(value).map_err(D::Error::custom)?;
@@ -977,9 +974,7 @@ fn wire_node_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Wir
     read_wire_node(&value).map_err(|stop| D::Error::custom(format_args!("{stop:?}")))
 }
 
-fn document_locus<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<DocumentLocus, D::Error> {
+fn document_locus<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<DocumentLocus, D::Error> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Wire {

@@ -38,12 +38,14 @@ use crate::nodes_fixture::{
 use crate::temporal_fixture::{config_version_document_ref, document_ref_and_bytes};
 use filament_eval::CallFailure;
 use filament_eval::FamilyOutcome;
-use filament_exact::{EffectiveId, FieldValue, NodeKey, ObjectReference, Outcome, Value};
+use filament_exact::{
+    EffectiveId, FieldValue, NodeKey, ObjectReference, Outcome, Value,
+};
+use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -60,7 +62,9 @@ use super::{
     ProgramCompilationRequest, ValueInvariantsBatchRequest,
 };
 use fsl_replay_spine::spine::Call;
-use fsl_replay_spine::spine::{CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary};
+use fsl_replay_spine::spine::{
+    CompileRefusal, DependencyInput, SpineLimits, SuppliedLibrary,
+};
 
 /// Convert a composition result for a test that expects a compile refusal.
 /// Unexpected cancellation, kernel stops and faults remain visible as test
@@ -92,7 +96,9 @@ fn fixture_output_owner() -> fsl_foundation::budget::OutputAdmission {
 
 fn write_run_result(report: &super::ClauseRunReport) -> Vec<u8> {
     fsl_replay_spine::spine::write_clause_run_result(report).unwrap_or_else(|error| match error {
-        fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => std::panic::panic_any(stop),
+        fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+            std::panic::panic_any(stop)
+        }
         other => panic!("the fixture clause result is representable: {other:?}"),
     })
 }
@@ -106,17 +112,14 @@ fn private_clause_source_generators_keep_format_identity() {
         ("step2.native", config_version_step2_unit_and_packages()),
         ("step3.native", config_version_step3_unit_and_packages()),
     ] {
-        expect_composed(
-            compose(
-                source(),
-                path,
-                unit.as_bytes(),
-                &packages,
-                &DependencyInput::default(),
-                SpineLimits::default(),
-            ),
-            &format!("{path}: original fixture refuses"),
-        );
+        expect_composed(compose(
+            source(),
+            path,
+            unit.as_bytes(),
+            &packages,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+        ), &format!("{path}: original fixture refuses"));
     }
 }
 
@@ -125,20 +128,17 @@ fn private_clause_source_generators_keep_format_identity() {
 /// (FR-107), so one arbitrary universe for the whole environment suffices.
 fn node_reference(node_effective: EffectiveId, key: &str) -> ObjectReference {
     fsl_replay_base::test_support::fixture_object_reference(
-        crate::fixture_ids::universe(7),
-        node_effective,
-        key,
+        crate::fixture_ids::universe(7), node_effective, key,
     )
 }
 
 fn fixture_name(value: &str) -> QualifiedName {
     let fixture = FixtureContext::new();
-    QualifiedName::unqualified(value, fixture.bounds(), fixture.storage()).unwrap_or_else(|error| {
-        match error {
+    QualifiedName::unqualified(value, fixture.bounds(), fixture.storage())
+        .unwrap_or_else(|error| match error {
             fsl_foundation::QualifiedNameError::Stopped(stop) => std::panic::panic_any(stop),
             other => panic!("fixture clause name is valid: {other:?}"),
-        }
-    })
+        })
 }
 
 /// An [`ObjectEnvironment`] of `Node` objects along `chain`, each pointing
@@ -414,7 +414,9 @@ fn evaluate_clause_is_deterministic() {
             .evaluate_clause(&name, &observations, &mut context)
             .unwrap()
             .evaluation;
-        (boolean_outcome(evaluation),)
+        (
+            boolean_outcome(evaluation),
+        )
     };
     // Every `test/nodes` case that reaches S6a (TC-467 step 3): the
     // acyclic chain (`Completed(true)`) and a two-node cycle
@@ -496,6 +498,7 @@ fn run_clause_evaluates_a_clause_selection() {
     );
     assert_eq!(report.disposition.truth(), Some(true));
     assert_eq!(report.disposition.category().exit_code(), 0);
+
 }
 
 #[test]
@@ -974,9 +977,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let document = domain_document();
     let fixture = FixtureContext::new();
     let packages = match fsl_model_intake::package_input(
-        [document.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
+        [document.as_slice()], fixture.bounds(), fixture.storage(),
     ) {
         Ok(packages) => packages,
         Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
@@ -1001,10 +1002,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
     let (package_ref, package_document) =
         admitted.into_iter().next().expect("one admitted package");
     let records = fsl_semantics::model::intake::read_records(
-        &package_ref.identity,
-        &package_document,
-        fixture.bounds(),
-        fixture.storage(),
+        &package_ref.identity, &package_document, fixture.bounds(), fixture.storage(),
     )
     .unwrap_or_else(|stop| std::panic::panic_any(stop))
     .unwrap_or_else(|refusals| panic!("the fixture package reads cleanly: {refusals:?}"));
@@ -1012,10 +1010,7 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         fsl_semantics::model::domain_package::DomainPackage::new(package_ref, records);
     let limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
     let view = match fsl_semantics::model::normalize::normalize(
-        &domain_package,
-        limits,
-        fixture.bounds(),
-        fixture.storage(),
+        &domain_package, limits, fixture.bounds(), fixture.storage(),
     ) {
         fsl_semantics::model::normalize::NormalizeOutcome::Completed(view) => view,
         fsl_semantics::model::normalize::NormalizeOutcome::Stopped(stop) => {
@@ -1050,13 +1045,12 @@ fn population_universe_for_agrees_with_normalize_s_own_universe_assignment() {
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
             std::panic::panic_any(stop)
         }
-        other => {
-            panic!("population_universe_for resolves the same object type's universe: {other:?}")
-        }
+        other => panic!("population_universe_for resolves the same object type's universe: {other:?}"),
     });
 
     assert_eq!(
-        admitted_universe, expected_universe,
+        admitted_universe,
+        expected_universe,
         "admission's own universe resolution must agree with normalize's"
     );
 }
@@ -1523,7 +1517,7 @@ fn checked_invariant_and_call_fault_both_report_the_same_internal_failure_shape(
         outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
             filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
                 filament_exact::Refusal::CheckedInvariant {
-                    cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
+                cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
                 },
             )),
         )),
@@ -1663,6 +1657,7 @@ fn convert_outcome_drives_the_disposition_for_every_general_outcome_kind() {
     );
     assert_eq!(disposition.truth(), Some(false));
     assert_eq!(disposition.category().exit_code(), 10);
+
 }
 
 /// FR-285: an admission refusal exits by its record code's category, so
@@ -2043,9 +2038,7 @@ fn config_version_step3_domain_document() -> Vec<u8> {
 fn config_version_step3_packages() -> fsl_semantics::model::intake::ModelPackageInput {
     let fixture = FixtureContext::new();
     match fsl_model_intake::package_input(
-        [config_version_step3_domain_document().as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
+        [config_version_step3_domain_document().as_slice()], fixture.bounds(), fixture.storage(),
     ) {
         Ok(packages) => packages,
         Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
@@ -2563,17 +2556,14 @@ fn run_clause_refuses_an_extracted_body_with_a_syntax_error_at_the_source() {
 
 fn config_version_compiled() -> ComposedUnit {
     let (unit, packages) = config_version_unit_and_packages();
-    expect_composed(
-        compose(
-            source(),
-            "clause-run-config-version.native",
-            unit.as_bytes(),
-            &packages,
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        ),
-        "compile refused",
-    )
+    expect_composed(compose(
+        source(),
+        "clause-run-config-version.native",
+        unit.as_bytes(),
+        &packages,
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    ), "compile refused")
 }
 
 /// `node`'s body, expecting a `filament.op.state.clause` application, and the
@@ -3184,8 +3174,12 @@ fn find_field_read_member<'g>(
 /// `key`'s wire `node_id` object: the structural `{package, path, ordinal}` form.
 fn wire_node_id(key: impl std::borrow::Borrow<NodeKey>) -> serde_json::Value {
     let fixture = FixtureContext::new();
-    fsl_foundation::node_wire::node_key_to_json(key.borrow(), fixture.bounds(), fixture.storage())
-        .expect("a node id encodes")
+    fsl_foundation::node_wire::node_key_to_json(
+        key.borrow(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("a node id encodes")
 }
 
 /// Every occurrence of `key` as a `(role, ordinal)` pair (`claim`, `anchor`,
@@ -3235,16 +3229,15 @@ fn emitted_dependencies_of(compiled: &ComposedUnit, key: NodeKey) -> Vec<serde_j
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("every operand slot names a row entry");
+        .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic_graph.nodes is an array");
-    let wire_graph = fsl_package_base::wire_id::WireGraph::of_package_value(
-        &wire,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the emitted graph");
+    let wire_graph =
+        fsl_package_base::wire_id::WireGraph::of_package_value(
+            &wire, fixture.bounds(), fixture.storage(),
+        )
+        .expect("the emitted graph");
     let at = wire_graph
         .index_of(&key)
         .unwrap_or_else(|| panic!("node {key:?} is in the emitted wire"));
@@ -3663,17 +3656,14 @@ fn compile_config_version_unit(
     unit: &str,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> ComposedUnit {
-    expect_composed(
-        compose(
-            source(),
-            "clause-run-config-version.native",
-            unit.as_bytes(),
-            packages,
-            &DependencyInput::default(),
-            SpineLimits::default(),
-        ),
-        &format!("compile refused:\n{unit}"),
-    )
+    expect_composed(compose(
+        source(),
+        "clause-run-config-version.native",
+        unit.as_bytes(),
+        packages,
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    ), &format!("compile refused:\n{unit}"))
 }
 
 /// `unit` with its one occurrence of `from` replaced by `to`.
@@ -4052,9 +4042,7 @@ fn a_refused_dependency_protocol_precedes_the_importing_units_s3_check() {
     let document = domain_document();
     let fixture = FixtureContext::new();
     let packages = match fsl_model_intake::package_input(
-        [document.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
+        [document.as_slice()], fixture.bounds(), fixture.storage(),
     ) {
         Ok(packages) => packages,
         Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
@@ -4162,22 +4150,21 @@ fn tc_792_a_reference_completion_is_not_a_clause_truth() {
     let mut report = run_clause(request).expect("the fixture compiles");
     let fixture = FixtureContext::new();
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
-    report.disposition =
-        ClauseDisposition::Evaluate(super::CallOutcome::Completed(super::CallValue::Reference(
+    report.disposition = ClauseDisposition::Evaluate(super::CallOutcome::Completed(
+        super::CallValue::Reference(
             filament_exact::ObjectReference::construct(
                 crate::fixture_ids::universe(1),
                 crate::fixture_ids::effective(2),
                 filament_exact::ObjectId::construct(
-                    "o".to_owned(),
-                    fixture.bounds(),
-                    fixture.storage(),
+                    "o".to_owned(), fixture.bounds(), fixture.storage(),
                 )
                 .expect("fixture object identity is bounded"),
                 fixture.bounds(),
                 fixture.storage(),
             )
             .expect("fixture object reference is bounded"),
-        )));
+        ),
+    ));
     assert_eq!(
         report.disposition.category(),
         filament_semantic_value::catalog::Category::InternalFailure

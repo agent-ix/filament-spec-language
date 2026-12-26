@@ -186,9 +186,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             }
             ProtocolRecord::End => SessionRecord::End,
         };
-        let events = self
-            .session
-            .step_with_checkpoint(record, checkpoint, exec)?;
+        let events = self.session.step_with_checkpoint(record, checkpoint, exec)?;
         if let Some(completion) = self.session.take_native_completion() {
             self.terminal =
                 fsl_replay::settle::protocol_analysis::settle_recording_native(completion, None)

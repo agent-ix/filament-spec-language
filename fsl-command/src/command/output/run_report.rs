@@ -20,13 +20,11 @@ pub(super) fn spine_run_document(
 ) -> super::super::Result<RunResult> {
     use fsl_replay::spine::{CallOutcome, CallRefusal};
     let call_category = outcome.category();
-    let wire =
-        fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.storage().budget());
+    let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.storage().budget());
     let lifecycle = fsl_replay::OutcomeDocument::from_call(
         &mut outcome,
         output_admission.as_deref_mut().map(|owner| (owner, &wire)),
-    )
-    .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
+    ).map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
     // FR-963: the run's category is the most severe of the call's and
     // every settled item's, the call's on a tie.
     let category = settled.as_ref().map_or(call_category, |settled| {
@@ -136,7 +134,13 @@ pub(super) fn spine_run_document(
                 .map_err(|error| RunCause::clause_output(NativeRunResultError::Witness(error)))?;
             let value_path = cause
                 .source_value_path()
-                .map(|path| fsl_replay::runtime_value_path_json(path, output_admission, &wire))
+                .map(|path| {
+                    fsl_replay::runtime_value_path_json(
+                        path,
+                        output_admission,
+                        &wire,
+                    )
+                })
                 .transpose()
                 .map_err(NativeRunResultError::Witness)
                 .map_err(RunCause::clause_output)?;

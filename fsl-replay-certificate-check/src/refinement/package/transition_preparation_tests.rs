@@ -145,12 +145,10 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
     let fixture = crate::exec_fixture::Root::new();
     let exec = fixture.exec();
     let (bounds, storage) = (exec.bounds(), exec.storage().budget());
-    let identities =
-        fsl_package_read::source_read::identity_rows(&emitted, admitted, bounds, storage)
-            .expect("original identities");
-    let equality =
-        fsl_package_read::source_read::equality_witness(&emitted, admitted, bounds, storage)
-            .expect("original equality");
+    let identities = fsl_package_read::source_read::identity_rows(&emitted, admitted, bounds, storage)
+        .expect("original identities");
+    let equality = fsl_package_read::source_read::equality_witness(&emitted, admitted, bounds, storage)
+        .expect("original equality");
     let bare = BarePackage::new(admitted)
         .with_supply(
             fsl_package_read::bare::BareSupply {
@@ -207,8 +205,8 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         .bounds()
         .cancel()
         .cancel(filament_exact::CancelCause::Requested);
-    let Err(ImportedClauseFailure::Preparation(failure)) = bare
-        .first_unread_protocol_refinement_form_bounded(
+    let Err(ImportedClauseFailure::Preparation(failure)) =
+        bare.first_unread_protocol_refinement_form_bounded(
             &[view],
             None,
             interrupted.bounds(),

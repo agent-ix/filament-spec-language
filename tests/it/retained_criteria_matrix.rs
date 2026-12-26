@@ -81,8 +81,8 @@ fn every_retained_criterion_has_a_tagged_checked_package_successor_test() {
                     "fsl-eval/",
                     "fsl-replay/",
                 ]
-                .iter()
-                .any(|root| binder.starts_with(root))
+                    .iter()
+                    .any(|root| binder.starts_with(root))
             }),
             "{criterion} is tagged only outside the spine crates: {binders}"
         );

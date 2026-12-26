@@ -107,11 +107,14 @@ fn push_raw_supply(
     constraint: &FairnessConstraint,
 ) -> Result<(), PackageCompositionRefusal> {
     let text = work.text(&supply.operation)?;
-    let operation = filament_exact::Identifier::construct(text, work.bounds, work.storage)
-        .map_err(|stop| match stop {
-            Stop::Semantic(SemanticStop::InvalidIdentifier) => PackageCompositionRefusal::Member,
-            stop => work.stopped(stop),
-        })?;
+    let operation =
+        filament_exact::Identifier::construct(text, work.bounds, work.storage)
+            .map_err(|stop| match stop {
+                Stop::Semantic(SemanticStop::InvalidIdentifier) => {
+                    PackageCompositionRefusal::Member
+                }
+                stop => work.stopped(stop),
+            })?;
     work.room(&mut result.raw_supplies)?;
     result.raw_supplies.push(RawSupply {
         context: context.node().clone(),
@@ -223,7 +226,9 @@ impl Work<'_> {
         leased.map_err(|stop| self.stopped(stop))
     }
     fn visit(&mut self) -> Result<(), PackageCompositionRefusal> {
-        self.bounds.poll().map_err(|stop| self.stopped(stop))
+        self.bounds
+            .poll()
+            .map_err(|stop| self.stopped(stop))
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), PackageCompositionRefusal> {
         if list.len() == list.capacity() {
@@ -803,18 +808,24 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 });
             }
         }
-        let rows = composition_cycle_rows(guarantees.len(), &edges, work.bounds, work.storage)
-            .map_err(|error| match error {
-                CompositionCycleRefusal::Graph(error) => PackageCompositionRefusal::Graph(error),
-                CompositionCycleRefusal::Stopped { stop, locus } => {
-                    PackageCompositionRefusal::Stopped {
-                        stop,
-                        locus: Some(locus),
+        let rows = composition_cycle_rows(
+            guarantees.len(),
+            &edges,
+            work.bounds,
+            work.storage,
+        )
+        .map_err(|error| {
+                match error {
+                    CompositionCycleRefusal::Graph(error) => {
+                        PackageCompositionRefusal::Graph(error)
                     }
-                }
-                CompositionCycleRefusal::InvalidEdge { .. }
-                | CompositionCycleRefusal::SourceEdgeIndex { .. } => {
-                    PackageCompositionRefusal::Member
+                    CompositionCycleRefusal::Stopped { stop, locus } => {
+                        PackageCompositionRefusal::Stopped { stop, locus: Some(locus) }
+                    }
+                    CompositionCycleRefusal::InvalidEdge { .. }
+                    | CompositionCycleRefusal::SourceEdgeIndex { .. } => {
+                        PackageCompositionRefusal::Member
+                    }
                 }
             })?;
         let mut cycles = Vec::new();
@@ -876,10 +887,9 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             if indices.is_empty() {
                 continue;
             }
-            let forms =
-                component
-                    .owner
-                    .temporal_clause_forms_bounded(&names, work.bounds, work.storage)?;
+            let forms = component
+                .owner
+                .temporal_clause_forms_bounded(&names, work.bounds, work.storage)?;
             if forms.len() != indices.len() {
                 return Err(PackageCompositionRefusal::Member);
             }
@@ -889,10 +899,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                     .map_err(|failure| match failure {
                         PackagePropertyRefusal::Stopped { stop, locus }
                         | PackagePropertyRefusal::Storage { stop, locus } => {
-                            PackageCompositionRefusal::Stopped {
-                                stop,
-                                locus: Some(locus),
-                            }
+                            PackageCompositionRefusal::Stopped { stop, locus: Some(locus) }
                         }
                         other => PackageCompositionRefusal::PropertyForm(other),
                     })?;
@@ -968,9 +975,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 .form
                 .as_ref()
                 .ok_or(PackageCompositionRefusal::Member)?;
-            let fairness =
-                key_build::fairness_keys_bounded(&form.fairness, work.bounds, work.storage)
-                    .map_err(key_error)?;
+            let fairness = key_build::fairness_keys_bounded(&form.fairness, work.bounds, work.storage)
+                .map_err(key_error)?;
             let origin = work.claim_origin()?;
             let mut key = key_build::item_key(
                 ItemKeyInput {
@@ -1106,8 +1112,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             match member.value {
                 CompositionMemberValue::Supply(supply) => {
                     let targets = view.supply_contexts(supply, work.bounds, work.storage)?;
-                    let context =
-                        root.model_context_bounded(&targets, work.bounds, work.storage)?;
+                    let context = root.model_context_bounded(&targets, work.bounds, work.storage)?;
                     let constraint = supplied(&context, supply, &result.clauses, &mut work)?;
                     push_raw_supply(&mut work, &mut result, &context, supply, &constraint)?;
                     work.room(&mut result.supplies)?;
@@ -1116,10 +1121,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                 CompositionMemberValue::Environment(environment) => {
                     let supplies = match &environment.supplies {
                         CheckedEnvironmentSupplies::Fairness(supply) => {
-                            let targets =
-                                view.supply_contexts(supply, work.bounds, work.storage)?;
-                            let context =
-                                root.model_context_bounded(&targets, work.bounds, work.storage)?;
+                            let targets = view.supply_contexts(supply, work.bounds, work.storage)?;
+                            let context = root.model_context_bounded(&targets, work.bounds, work.storage)?;
                             let constraint =
                                 supplied(&context, supply, &result.clauses, &mut work)?;
                             // FSpec FR-176 "Fairness": an environment
@@ -1135,11 +1138,8 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                             })
                         }
                         CheckedEnvironmentSupplies::Assumption(_) => {
-                            let target = view.environment_assumption(
-                                environment,
-                                work.bounds,
-                                work.storage,
-                            )?;
+                            let target =
+                                view.environment_assumption(environment, work.bounds, work.storage)?;
                             EnvSupplies::Assumption(work.key(
                                 target.owner(),
                                 target.node(),
@@ -1215,9 +1215,8 @@ fn supplied(
         work.effective_cost(identity)?;
         constraint.operation().declaring_type()
     } else {
-        let display =
-            key_build::node_display_text(context.node(), Some((work.bounds, work.storage)))
-                .map_err(key_error)?;
+        let display = key_build::node_display_text(context.node(), Some((work.bounds, work.storage)))
+            .map_err(key_error)?;
         let package = work.text(context.node().package())?;
         let (bounds, storage) = (work.bounds, work.storage);
         OriginalDeclarationKey::construct(package, display, bounds, storage)
@@ -1257,9 +1256,8 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("bounded admitted view");
-        let projected =
-            PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
-                .expect("actual admitted premise projection");
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
+            .expect("actual admitted premise projection");
         assert!(projected.cycles().is_empty());
         let source = fixture
             .source
@@ -1372,9 +1370,8 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
-        let projected =
-            PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
-                .expect("actual supply projection");
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
+            .expect("actual supply projection");
         let source = fixture
             .source
             .checker_record()
@@ -1392,11 +1389,9 @@ mod tests {
             .map(|c| super::super::key::FairnessKey::of(c).expect("source canonical bytes"))
             .collect::<Vec<_>>();
         let actual_bytes = key_build::fairness_keys_bounded(
-            projected.supplies(),
-            budget.bounds(),
-            budget.storage(),
+            projected.supplies(), budget.bounds(), budget.storage(),
         )
-        .expect("native canonical bytes");
+            .expect("native canonical bytes");
         assert_eq!(actual_bytes, expected_bytes);
         let supply = source
             .supplies()
@@ -1450,9 +1445,8 @@ mod tests {
             let view = bare
                 .composition(&named.declaration, budget.bounds(), budget.storage())
                 .expect("actual view");
-            let projected =
-                PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
-                    .expect("complete authenticated facts");
+            let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
+                .expect("complete authenticated facts");
             let source = fixture
                 .source
                 .checker_record()
@@ -1505,9 +1499,8 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
-        let projected =
-            PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
-                .expect("bounded run form remains supported");
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
+            .expect("bounded run form remains supported");
         let source = fixture
             .source
             .checker_record()
@@ -1554,9 +1547,8 @@ mod tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("actual view");
-        let projected =
-            PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
-                .expect("actual cycle projection");
+        let projected = PackageComposition::from_view(&bare, &view, budget.bounds(), budget.storage())
+            .expect("actual cycle projection");
         let source = fixture
             .source
             .checker_record()
@@ -1620,8 +1612,7 @@ mod tests {
             .expect("view");
         let measured = execution(10_000_000);
         let actual =
-            PackageComposition::from_view(&bare, &view, measured.bounds(), measured.storage())
-                .expect("projection");
+            PackageComposition::from_view(&bare, &view, measured.bounds(), measured.storage()).expect("projection");
         assert!(!actual.slots().is_empty());
         drop(actual);
         assert_eq!(
@@ -1632,11 +1623,10 @@ mod tests {
         // No storage room: the first retained member row stops with the
         // kernel storage stop, never a member or wire refusal.
         let short = execution(0);
-        let error =
-            match PackageComposition::from_view(&bare, &view, short.bounds(), short.storage()) {
-                Err(error) => error,
-                Ok(_) => panic!("no storage for the projection"),
-            };
+        let error = match PackageComposition::from_view(&bare, &view, short.bounds(), short.storage()) {
+            Err(error) => error,
+            Ok(_) => panic!("no storage for the projection"),
+        };
         assert!(
             matches!(
                 &error,

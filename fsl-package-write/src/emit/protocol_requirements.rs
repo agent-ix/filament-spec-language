@@ -3,7 +3,9 @@
 
 use super::use_locations::{heap_order, reserve_slot};
 use super::{checked_occurrence, EmitRefusal, SourceCheckedGraph, UseEmissionBudget};
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, ProtocolRequirementOccurrenceRow};
+use filament_contract_model::{
+    CheckedNodeId, CheckedPackageV2, ProtocolRequirementOccurrenceRow,
+};
 use filament_exact::NodeKey;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_package_base::wire_id::{compare_node_ids_native, NativeWireGraphError};

@@ -52,8 +52,7 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
             &serde_json::to_vec(&raw).unwrap(),
         )
         .unwrap();
-        let models =
-            crate::read::TimedModelNodes::from_admitted(&admitted, &bounds, &storage).unwrap();
+        let models = crate::read::TimedModelNodes::from_admitted(&admitted, &bounds, &storage).unwrap();
         let written =
             crate::emit::emit_timed_models(&admitted, &models, crate::EmitLimits::fixture())
                 .unwrap();
@@ -73,15 +72,9 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
                     .nodes
                     .iter()
                     .map(|node| &node.node_id),
-                &bounds,
-                &storage,
-            )
+             &bounds, &storage)
             .unwrap()
-            .key(
-                &reread.resolved_graph().nodes[94].node_id,
-                &bounds,
-                &storage,
-            )
+            .key(&reread.resolved_graph().nodes[94].node_id, &bounds, &storage)
             .unwrap();
             assert!(
                 child_zero_keys.insert(key),
@@ -169,12 +162,8 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
                 .map(|index| reread.resolved_graph().nodes[index].node_id.clone())
         });
         let mut expected_wire = written_wire.clone();
-        fsl_package_base::wire_id::resolve_operand_slots_bounded(
-            &mut expected_wire,
-            &bounds,
-            &storage,
-        )
-        .unwrap();
+        fsl_package_base::wire_id::resolve_operand_slots_bounded(&mut expected_wire, &bounds, &storage)
+            .unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["body"] =
             serde_json::to_value(&expected.body).unwrap();
         expected_wire["semantic_graph"]["nodes"][output_index]["node_id"] = old_layout;
@@ -210,9 +199,7 @@ fn assert_timed_reference_correspondence(
         .zip(written)
         .map(|(old, new)| (old.node_id.clone(), new.node_id.clone()))
         .collect();
-    let keys =
-        crate::wire_id::WireGraph::new(written.iter().map(|node| &node.node_id), &bounds, &storage)
-            .unwrap();
+    let keys = crate::wire_id::WireGraph::new(written.iter().map(|node| &node.node_id), &bounds, &storage).unwrap();
     for (index, (old, new)) in original.iter().zip(written).enumerate() {
         if old.semantic_form.as_ref() == "clock_guard"
             && old.node_id.path.iter().any(|segment| matches!(segment,
@@ -530,9 +517,7 @@ fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
         alternate["dependencies"]
             .as_array_mut()
             .unwrap()
-            .sort_by_key(|value| {
-                node_key_from_json(value, &bounds, &storage).expect("dependency identity")
-            });
+            .sort_by_key(|value| node_key_from_json(value, &bounds, &storage).expect("dependency identity"));
         alternate["occurrences"][0]["ordinal"] = json!(1);
         let alternate_id = alternate["node_id"].clone();
         nodes.push(alternate);

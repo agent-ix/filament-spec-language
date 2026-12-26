@@ -34,9 +34,8 @@ fn universal_parity(bound: u64, expected: &str) {
     }
     let (members, bytes) = package_selection(&ws, &request_members(Some(items)));
     let model = std::fs::read(ws.path("model.json")).expect("domain fixture");
-    let models =
-        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
-            .expect("domain admits");
+    let models = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
+        .expect("domain admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, limits).expect("package admits");
@@ -51,10 +50,7 @@ fn universal_parity(bound: u64, expected: &str) {
     .expect("identities admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| {
-            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
-                .expect("equality admits")
-        });
+        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage).expect("equality admits"));
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -77,9 +73,7 @@ fn universal_parity(bound: u64, expected: &str) {
         .expect("existing universal package form is readable");
     let (rebuilt, rebuilt_facts) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world(fixture_bounds(), fixture_storage())
-            .expect("package world")
-            .types(),
+        bare.world(fixture_bounds(), fixture_storage()).expect("package world").types(),
         1_000_000,
         fixture_bounds(),
         fixture_storage(),
@@ -102,9 +96,7 @@ fn universal_parity(bound: u64, expected: &str) {
             .expect("the tight claim's form is readable");
         fsl_semantics::source::package_hyper_clause(
             form,
-            bare.world(fixture_bounds(), fixture_storage())
-                .expect("package world")
-                .types(),
+            bare.world(fixture_bounds(), fixture_storage()).expect("package world").types(),
             1_000_000,
             fixture_bounds(),
             fixture_storage(),
@@ -561,7 +553,7 @@ fn check_universal_atoms_and_certificate<'a>(
         bounds,
         storage,
     )
-    .expect("source-free input");
+        .expect("source-free input");
     let simulation = ModelSimulationRequest {
         input: input.input(),
         packages,
@@ -577,10 +569,16 @@ fn check_universal_atoms_and_certificate<'a>(
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let package_system = ModelSystem::new(simulation.clone(), &mut exec).expect("package system");
+    let package_system = ModelSystem::new(
+        simulation.clone(),
+        &mut exec,
+    )
+    .expect("package system");
     let mut source_simulation = simulation.clone();
     source_simulation.input = ModelCheckInput::source(source);
-    let source_system = ModelSystem::new(source_simulation, &mut exec).expect("source system");
+    let source_system =
+        ModelSystem::new(source_simulation, &mut exec)
+            .expect("source system");
     let package_letters = CheckedHyperLetters::for_evaluator(
         bare,
         evaluator_clause,
@@ -597,18 +595,11 @@ fn check_universal_atoms_and_certificate<'a>(
     .expect("source letters");
     let parameter = &clause.parameters()[0];
     let object = parameter.object();
-    let owner = object
-        .checked_owner_effective_type(exec.bounds(), exec.builder())
+    let owner = object.checked_owner_effective_type(exec.bounds(), exec.builder())
         .expect("the parameter owner fits");
-    let reference = ValueType::Reference(
-        filament_exact::EffectiveId::construct(
-            owner.as_ref(),
-            object.original().clone(),
-            exec.bounds(),
-            exec.builder(),
-        )
-        .expect("the parameter identity fits"),
-    );
+    let reference = ValueType::Reference(filament_exact::EffectiveId::construct(
+        owner.as_ref(), object.original().clone(), exec.bounds(), exec.builder(),
+    ).expect("the parameter identity fits"));
     let instance = package_system
         .instances(&reference, exec.bounds(), exec.builder())
         .expect("instances")
@@ -627,8 +618,7 @@ fn check_universal_atoms_and_certificate<'a>(
         .expect("initial state");
     let initial_key = package_system
         .state_key(&initial, Default::default(), &exec)
-        .expect("initial key")
-        .1;
+        .expect("initial key").1;
     let mut seen = StateKeySet::default();
     seen.insert(initial_key);
     let mut states = vec![initial];
@@ -642,8 +632,7 @@ fn check_universal_atoms_and_certificate<'a>(
             if seen.insert(
                 package_system
                     .state_key(&next, Default::default(), &exec)
-                    .expect("state key")
-                    .1,
+                    .expect("state key").1,
             ) {
                 assert!(states.len() < 4, "the bounded Counter has only four states");
                 states.push(next);
@@ -688,15 +677,8 @@ fn check_universal_atoms_and_certificate<'a>(
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(
-                        &subject.simulation,
-                        subject
-                            .proof_bounds
-                            .iter()
-                            .map(FixtureCheckedCopy::fixture_copy)
-                            .collect(),
-                    )
-                    .expect("native package subject")
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
+                        .expect("native package subject")
                 })
                 .collect(),
             claim: clause.occurrence().expect("occurrence").clone(),
@@ -714,11 +696,7 @@ fn check_universal_atoms_and_certificate<'a>(
                 .iter()
                 .map(|subject| ModelSubject {
                     simulation: subject.simulation.clone(),
-                    proof_bounds: subject
-                        .proof_bounds
-                        .iter()
-                        .map(FixtureCheckedCopy::fixture_copy)
-                        .collect(),
+                    proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                 })
                 .collect(),
             letters: &package_letters,
@@ -782,11 +760,7 @@ fn check_universal_atoms_and_certificate<'a>(
                         .map(|subject| {
                             fsl_replay::checked_subject(
                                 &subject.simulation,
-                                subject
-                                    .proof_bounds
-                                    .iter()
-                                    .map(FixtureCheckedCopy::fixture_copy)
-                                    .collect(),
+                                subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                             )
                             .expect("native package subject")
                         })
@@ -897,9 +871,7 @@ fn secure_det_emission_keeps_original_consuming_source_regions() {
     let (package, model, source) = secure_det_package_with_source_owner(declaration);
     let emission = fsl_package::original_source_operation(&package)
         .and_then(|mut operation| {
-            operation.emit(&fsl_package::EmitRequest::new(
-                fsl_package::EmitLimits::fixture(),
-            ))
+            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
         })
         .expect("the secure-det package emits through its original source owner");
     let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("emission JSON");

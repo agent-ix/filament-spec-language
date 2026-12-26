@@ -72,9 +72,7 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
         fsl_forms::build_unit(&parsed).expect("the unit forms"),
         Vec::new(),
         Vec::new(),
-        &bounds,
-        &storage,
-    )
+     &bounds, &storage)
     .expect("the unit assembles");
     let checked = crate::CheckedPackage::link(
         declarations
@@ -96,12 +94,20 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
         crate::V2ReadLimits::fixture(),
     )
     .expect("the emission admits");
-    let identities =
-        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
-            .expect("identity rows");
-    let equality =
-        crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
-            .expect("equality rows");
+    let identities = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+        .expect("identity rows");
+    let equality = crate::emit::equality_reader::equality_witness(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+        .expect("equality rows");
     Owner {
         package,
         identities,
@@ -126,10 +132,7 @@ fn joined(owner: &Owner) -> BarePackage<'_> {
 /// Both public world constructors over `bare`.
 fn worlds(bare: &BarePackage<'_>) -> [Result<BareWorld, BareSelectionFailure>; 2] {
     let (bounds, storage) = crate::emit::tests::execution();
-    [
-        bare.world(&bounds, &storage),
-        bare.world_with_source_objects(&bounds, &storage),
-    ]
+    [bare.world(&bounds, &storage), bare.world_with_source_objects(&bounds, &storage)]
 }
 
 /// Both constructors refuse `bare` with the unit-agreement fault.
@@ -156,9 +159,7 @@ fn unequal_definitions_for_one_unit_key_are_a_world_fault() {
 
     let alone = worlds(&joined(&thousand)).map(|world| world.expect("one view forms a world"));
     let mut equal = joined(&thousand);
-    equal
-        .dependency_views_mut_for_test()
-        .push(joined(&thousand));
+    equal.dependency_views_mut_for_test().push(joined(&thousand));
     for (world, alone) in worlds(&equal).into_iter().zip(alone) {
         let world = world.expect("equal definitions form one world");
         assert_eq!(world.types().units(), alone.types().units());
@@ -170,8 +171,7 @@ fn unequal_definitions_for_one_unit_key_are_a_world_fault() {
         (&other_root, vec![&thousand, &two_thousand]),
     ] {
         let mut bare = joined(root);
-        bare.dependency_views_mut_for_test()
-            .extend(views.into_iter().map(joined));
+        bare.dependency_views_mut_for_test().extend(views.into_iter().map(joined));
         assert_disagreement(&bare, root.package.name());
     }
 }
@@ -226,7 +226,8 @@ fn owning_world_refuses_without_storage_and_on_cancellation() {
     bare.world(&bounds, &storage)
         .expect("the owning world fits the storage budget");
 
-    let no_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let no_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     assert!(matches!(
         bare.world(&bounds, &no_storage),
         Err(BareSelectionFailure::NativeJoin(failure))
@@ -236,9 +237,7 @@ fn owning_world_refuses_without_storage_and_on_cancellation() {
     ));
     assert_eq!(no_storage.live(), 0);
 
-    bounds
-        .cancel()
-        .cancel(filament_exact::CancelCause::Requested);
+    bounds.cancel().cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         bare.world(&bounds, &storage),
         Err(BareSelectionFailure::NativeJoin(failure))

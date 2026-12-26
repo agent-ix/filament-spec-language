@@ -177,7 +177,8 @@ fn deep_option_keys(stack: usize) -> Vec<KeyShape> {
             let parameter = (0..100_000).fold(boolean(), |inner, _| {
                 TypeForm::builtin(BuiltinType::Option, SPAN).with_arguments(vec![inner])
             });
-            let limits = CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX);
+            let limits = CheckingLimits::new(u64::MAX)
+                .with_input_bytes(u64::MAX);
             let checked = PackageDeclarations {
                 functions: vec![function(
                     "p",

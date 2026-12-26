@@ -397,10 +397,7 @@ impl<'g> Reader<'g> {
     /// `unique path`: a known node where `from` holds with two paths, else a
     /// known one with none, else an undefined evaluation, else `Holds` on a
     /// complete run.
-    fn unique_path(
-        &self,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<StateGraphOutcome, ModelCheckRefusal> {
+    fn unique_path(&self, ctx: &mut EvalContext<'_>) -> Result<StateGraphOutcome, ModelCheckRefusal> {
         let to: Vec<usize> = self.nodes_where(PredicateRole::Target);
         let is_to = {
             let mut flags = vec![false; self.count()];
@@ -824,60 +821,58 @@ mod tests {
     #[test]
     fn a_refused_reading_opens_its_node_for_its_own_instance_only() {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let graph = ExploredStateGraph {
-                nodes: vec![GraphNode {
-                    key: Some(StateKey::from_canonical_bytes(b"0".to_vec())),
-                    identity: None,
-                    depth: 0,
-                    labels: vec![PredicateLabel {
-                        item: 0,
-                        instance: 0,
-                        role: PredicateRole::Target,
-                        reading: PredicateReading::Refused(std::sync::Arc::new(
-                            ClauseOutcome::NotBoolean,
-                        )),
-                    }],
+        let graph = ExploredStateGraph {
+            nodes: vec![GraphNode {
+                key: Some(StateKey::from_canonical_bytes(b"0".to_vec())),
+                identity: None,
+                depth: 0,
+                labels: vec![PredicateLabel {
+                    item: 0,
+                    instance: 0,
+                    role: PredicateRole::Target,
+                    reading: PredicateReading::Refused(std::sync::Arc::new(
+                        ClauseOutcome::NotBoolean,
+                    )),
                 }],
-                edges: Vec::new(),
-                transitions: Vec::new(),
-                open: BTreeMap::new(),
-                end: RunEnd::Completed,
-                stats: GraphStats::default(),
-                outgoing: vec![Vec::new()],
-                parent: vec![None],
-                root: vec![0],
-                initial: vec![StateGraphNodeIndex(0)],
-                subject_undefined: None,
-                fingerprint: None,
-            };
-            let form = StateGraphFormKind::Possible;
-            let paths = vec![GraphWitness {
-                path: ModelPath {
-                    initial: 0,
-                    steps: Vec::new(),
-                },
-                source: WitnessSource::Explored,
-            }];
-            let StateGraphOutcome::WitnessedUnchecked {
-                paths: unchecked,
-                end,
-                open,
-            } = decide_with_replay(&graph, form, &view(0), Vec::new(), None, None, ctx)
-                .expect("decides")
-            else {
-                panic!("the refused reading must remain an unchecked witness");
-            };
-            assert_eq!(unchecked, paths);
-            assert!(matches!(end, RunEnd::Completed));
-            assert_eq!(open, BTreeSet::from([OpenCause::UndecidedSuccessor]));
-            let StateGraphOutcome::Witnessed {
-                paths: witnessed, ..
-            } = decide_with_replay(&graph, form, &view(1), Vec::new(), None, None, ctx)
-                .expect("decides")
-            else {
-                panic!("item 1 is witnessed");
-            };
-            assert_eq!(witnessed, paths);
+            }],
+            edges: Vec::new(),
+            transitions: Vec::new(),
+            open: BTreeMap::new(),
+            end: RunEnd::Completed,
+            stats: GraphStats::default(),
+            outgoing: vec![Vec::new()],
+            parent: vec![None],
+            root: vec![0],
+            initial: vec![StateGraphNodeIndex(0)],
+            subject_undefined: None,
+            fingerprint: None,
+        };
+        let form = StateGraphFormKind::Possible;
+        let paths = vec![GraphWitness {
+            path: ModelPath {
+                initial: 0,
+                steps: Vec::new(),
+            },
+            source: WitnessSource::Explored,
+        }];
+        let StateGraphOutcome::WitnessedUnchecked {
+            paths: unchecked,
+            end,
+            open,
+        } = decide_with_replay(&graph, form, &view(0), Vec::new(), None, None, ctx).expect("decides")
+        else {
+            panic!("the refused reading must remain an unchecked witness");
+        };
+        assert_eq!(unchecked, paths);
+        assert!(matches!(end, RunEnd::Completed));
+        assert_eq!(open, BTreeSet::from([OpenCause::UndecidedSuccessor]));
+        let StateGraphOutcome::Witnessed {
+            paths: witnessed, ..
+        } = decide_with_replay(&graph, form, &view(1), Vec::new(), None, None, ctx).expect("decides")
+        else {
+            panic!("item 1 is witnessed");
+        };
+        assert_eq!(witnessed, paths);
         });
     }
 
@@ -1085,66 +1080,65 @@ mod tests {
     #[test]
     fn a_holding_certificate_orders_a_cycle_by_its_member_order() {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let mut graph = graph_of(5, &[(0, 4), (1, 2), (1, 4), (2, 3), (3, 1)]);
-            for (index, node) in graph.nodes.iter_mut().enumerate() {
-                let reading = |holds| {
-                    if holds {
-                        PredicateReading::True
-                    } else {
-                        PredicateReading::False
-                    }
-                };
-                node.labels = [
-                    (PredicateRole::From, reading(index == 0)),
-                    (PredicateRole::Target, reading(index == 4)),
-                ]
-                .map(|(role, reading)| PredicateLabel {
-                    item: 0,
-                    instance: 0,
-                    role,
-                    reading,
-                })
-                .to_vec();
-            }
-            // The reading comes from the labels above: the claim only marks both
-            // predicates as written.
-            let world = crate::timed_world::world(
-                &crate::timed_world::document(&["x"], &[("first", &["phase", "x"])]),
-                "profile tt = \"filament.temporal.timed/v1\";\n",
-                &format!(
-                    "{}\
+        let mut graph = graph_of(5, &[(0, 4), (1, 2), (1, 4), (2, 3), (3, 1)]);
+        for (index, node) in graph.nodes.iter_mut().enumerate() {
+            let reading = |holds| {
+                if holds {
+                    PredicateReading::True
+                } else {
+                    PredicateReading::False
+                }
+            };
+            node.labels = [
+                (PredicateRole::From, reading(index == 0)),
+                (PredicateRole::Target, reading(index == 4)),
+            ]
+            .map(|(role, reading)| PredicateLabel {
+                item: 0,
+                instance: 0,
+                role,
+                reading,
+            })
+            .to_vec();
+        }
+        // The reading comes from the labels above: the claim only marks both
+        // predicates as written.
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("first", &["phase", "x"])]),
+            "profile tt = \"filament.temporal.timed/v1\";\n",
+            &format!(
+                "{}\
                  pre First using v on M::Call::first {{ self.phase = 0 }}\n\
                  post FirstDone using v on M::Call::first {{ self.phase = 1 and self.x = 0 ms }}\n\
                  unique path OnlyWay using v over (c: M::Call) \
                  from (c.phase = 1) to (c.phase >= 2);\n",
-                    crate::timed_world::DENSE
-                ),
-            );
-            let written = world
-                .package
-                .checked()
-                .state_graph_claims()
-                .iter()
-                .find(|claim| claim.name() == "OnlyWay")
-                .expect("the authored claim");
-            let view = InstanceView {
-                predicates: vec![
-                    (PredicateRole::From, Some(written)),
-                    (PredicateRole::Target, Some(written)),
-                ],
-                ..view(0)
-            };
-            let form = StateGraphFormKind::UniquePath;
-            let StateGraphOutcome::Holds { certificate } =
-                decide_with_replay(&graph, form, &view, Vec::new(), None, None, ctx)
-                    .expect("decides")
-            else {
-                panic!("one path leaves the only `from` node");
-            };
-            assert_eq!(
-                certificate.counts,
-                vec![(0, 1, 1), (1, 2, 2), (2, 2, 4), (3, 2, 3), (4, 1, 0)]
-            );
+                crate::timed_world::DENSE
+            ),
+        );
+        let written = world
+            .package
+            .checked()
+            .state_graph_claims()
+            .iter()
+            .find(|claim| claim.name() == "OnlyWay")
+            .expect("the authored claim");
+        let view = InstanceView {
+            predicates: vec![
+                (PredicateRole::From, Some(written)),
+                (PredicateRole::Target, Some(written)),
+            ],
+            ..view(0)
+        };
+        let form = StateGraphFormKind::UniquePath;
+        let StateGraphOutcome::Holds { certificate } =
+            decide_with_replay(&graph, form, &view, Vec::new(), None, None, ctx).expect("decides")
+        else {
+            panic!("one path leaves the only `from` node");
+        };
+        assert_eq!(
+            certificate.counts,
+            vec![(0, 1, 1), (1, 2, 2), (2, 2, 4), (3, 2, 3), (4, 1, 0)]
+        );
         });
     }
 }

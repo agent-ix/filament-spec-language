@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::CheckedInterval;
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_forms::{
     build_unit, DeclarationForm, ExactValueKind, OperatorInterval, TemporalNodeForm,
     TimeSourceSyntax, TimedUpper,
@@ -12,7 +13,6 @@ use fsl_foundation::{SourceIdentity, Span};
 use fsl_replay::spine::{
     check, parse, select, CompileRefusal, DependencyInput, ParseRequest, SpineLimits,
 };
-use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -57,8 +57,7 @@ fn forms(text: &str) -> fsl_forms::ParsedUnit {
 
 fn model_bytes() -> Vec<u8> {
     let fixture = FixtureContext::new();
-    let base = fsl_model_intake::package_input([MODEL], fixture.bounds(), fixture.storage())
-        .expect("the base domain model admits");
+    let base = fsl_model_intake::package_input([MODEL], fixture.bounds(), fixture.storage()).expect("the base domain model admits");
     let mut document: serde_json::Value = serde_json::from_slice(
         &base
             .get("acme/timed-counter")
@@ -94,8 +93,7 @@ fn s3_result(text: &str) -> Result<fsl_replay::spine::CheckedUnit, Box<CompileRe
     .into_value();
     let bytes = model_bytes();
     let packages =
-        fsl_model_intake::package_input([bytes.as_slice()], fixture.bounds(), fixture.storage())
-            .expect("the model fixture admits");
+        fsl_model_intake::package_input([bytes.as_slice()], fixture.bounds(), fixture.storage()).expect("the model fixture admits");
     let models = select(
         &parsed,
         &packages,

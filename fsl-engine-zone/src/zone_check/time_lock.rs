@@ -35,11 +35,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::numbers::Numbers;
 use filament_checked::model::task::ClockOp;
+use crate::numbers::Numbers;
+use num_bigint::BigInt;
 use fsl_eval::simulation::model::PlaceConstraint;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, TemporalCounterexample};
-use num_bigint::BigInt;
 
 use super::concretise::{Concrete, Stage, Target};
 use super::search::{constrain_at, uncovered, zone_bytes, Halt, Run};

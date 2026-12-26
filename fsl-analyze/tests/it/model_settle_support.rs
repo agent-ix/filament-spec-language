@@ -144,12 +144,20 @@ pub(crate) fn handoff_package(
         .expect("the strict reader admits the bytes");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("the identity rows");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("the equality rows");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("the identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+        .expect("the equality rows");
     Handoff {
         identity_bytes: identities
             .to_bytes(&admitted, witness_bounds, &witness_storage)

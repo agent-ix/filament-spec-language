@@ -145,9 +145,11 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
 
     let request = command::read_clause_run_request(&success_path).expect("the request is admitted");
     let cancel = request.cancel.clone();
-    let (report, selection) =
-        fsl_replay_clause::spine::clause::run_clause_retaining_selection(request, &cancel)
-            .expect("the in-process clause request runs");
+    let (report, selection) = fsl_replay_clause::spine::clause::run_clause_retaining_selection(
+        request,
+        &cancel,
+    )
+    .expect("the in-process clause request runs");
     let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
         .expect("the in-process report writes as native-run-result/2");
     let command_bytes = command::run(&mut fsl_command::command::RunRequest::new(

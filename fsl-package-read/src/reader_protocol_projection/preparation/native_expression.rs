@@ -106,9 +106,11 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             // The native owner retains its first cause until its outer
             // boundary; the projection carries a stop as that stop.
             return Some(match original {
-                InputPreparationFailure::Stop(stop) => BareProtocolPreparationError::Identity(
-                    WireGraphPreparationError::Stopped(stop.clone()),
-                ),
+                InputPreparationFailure::Stop(stop) => {
+                    BareProtocolPreparationError::Identity(WireGraphPreparationError::Stopped(
+                        stop.clone(),
+                    ))
+                }
                 _ => BareProtocolPreparationError::Selection(
                     crate::SlotSelectionFailure::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -335,7 +337,12 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         index: &super::super::WireIndex<'_>,
     ) -> Result<Option<filament_exact::Value>, AdmissionStopped> {
         self.check()?;
-        let result = super::super::literal_value_using(value, type_id, index, Some(self));
+        let result = super::super::literal_value_using(
+            value,
+            type_id,
+            index,
+            Some(self),
+        );
         self.check()?;
         match result {
             Some(Ok(value)) => Ok(Some(value)),
@@ -381,15 +388,14 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         &self,
         reader: filament_contract_model::CheckedMemberTypeReader<'a>,
     ) -> Result<filament_contract_model::CheckedMemberTypeView<'a>, AdmissionStopped> {
-        reader
-            .read(
-                &mut super::body::Traversal(self),
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "reader_field_member_type",
-                },
-            )
-            .map_err(|stop| self.stop(stop))
+        reader.read(
+            &mut super::body::Traversal(self),
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "reader_field_member_type",
+            },
+        )
+        .map_err(|stop| self.stop(stop))
     }
 
     #[implements("FR-940-AC-67")]

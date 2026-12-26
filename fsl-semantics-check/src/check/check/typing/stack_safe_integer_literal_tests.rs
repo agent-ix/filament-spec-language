@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 use crate::check::check::{Signatures, Typer};
+use filament_semantic_value::checking::CheckingLimits;
+use filament_semantic_value::location::{ExpressionLocation as Location, ExpressionOwner as Origin};
+use fsl_forms::{ClauseKind, IntegerLiteral};
 use crate::check::test_exact::{exact, scope_over, type_environment};
 use crate::small_stack::on_small_stack;
-use filament_semantic_value::checking::CheckingLimits;
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
-};
 use fsl_forms::ExpressionBuilder;
-use fsl_forms::{ClauseKind, IntegerLiteral};
 use ix_trace_rs::trace;
 
 /// The old recursive `integer_literal`.

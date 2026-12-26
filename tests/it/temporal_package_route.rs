@@ -956,10 +956,7 @@ fn temporal_declared_bound_population_returns_only_well_formed_assessments() {
         }
     }
     assert_eq!(cases, 384);
-    assert!(
-        assessed > 0,
-        "the boundary population must reach evaluation"
-    );
+    assert!(assessed > 0, "the boundary population must reach evaluation");
 }
 
 /// The result of an `Ok` call; the sibling check of every refusal test.
@@ -1047,22 +1044,10 @@ fn both_routes_hold_the_emissions_rows_and_ids() {
         assert_eq!(emitted.rows().names(), back.rows().names());
 
         for clause in clause_ids(&emitted) {
-            let left = emitted
-                .temporal_subject(
-                    &clause,
-                    evidence_context.bounds(),
-                    evidence_context.builder(),
-                )
-                .expect("the bounded view read finishes")
-                .expect("the clause reads");
-            let right = back
-                .temporal_subject(
-                    &clause,
-                    evidence_context.bounds(),
-                    evidence_context.builder(),
-                )
-                .expect("the bounded view read finishes")
-                .expect("the clause reads");
+            let left = emitted.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the clause reads");
+            let right = back.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the clause reads");
             assert_eq!(emitted.profile(&left), back.profile(&right));
             assert_eq!(emitted.profile(&left), Some(left.profile()));
             assert_eq!(emitted.clock(&left), back.clock(&right));
@@ -1109,12 +1094,8 @@ fn both_routes_give_the_evaluator_the_same_formula() {
         )
         .expect("the read-back package");
         for clause in clause_ids(&emitted) {
-            let left = emitted
-                .subject(&clause, None, &evidence_context)
-                .expect("the clause reads");
-            let right = back
-                .subject(&clause, None, &evidence_context)
-                .expect("the clause reads");
+            let left = emitted.subject(&clause, None, &evidence_context).expect("the clause reads");
+            let right = back.subject(&clause, None, &evidence_context).expect("the clause reads");
             assert_eq!(left.facts, right.facts);
             assert_eq!(left.instance_bound, right.instance_bound);
             let name = left.facts.name();
@@ -1138,9 +1119,12 @@ fn both_routes_give_the_evaluator_the_same_formula() {
     // with one operand naming the holds entry has two nodes.
     let built = recipe("event_position");
     let read = built.read(&built.emission);
-    let back =
-        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder())
-            .expect("the read-back package");
+    let back = EvidencePackage::from_read(
+        &read,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the read-back package");
     let due = clause_ids(&back)
         .into_iter()
         .find_map(|clause| {
@@ -1150,10 +1134,8 @@ fn both_routes_give_the_evaluator_the_same_formula() {
             (subject.facts.name() == "Due").then_some(clause)
         })
         .expect("Due");
-    let view = back
-        .temporal_subject(&due, evidence_context.bounds(), evidence_context.builder())
-        .expect("the bounded view read finishes")
-        .expect("Due reads");
+    let view = back.temporal_subject(&due, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("Due reads");
     assert_eq!(
         view.formula_graph()
             .iter()
@@ -1217,9 +1199,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
         )
         .expect("the read-back package");
         for clause in clause_ids(&emitted) {
-            let subject = emitted
-                .subject(&clause, None, &evidence_context)
-                .expect("the clause reads");
+            let subject = emitted.subject(&clause, None, &evidence_context).expect("the clause reads");
             if !matches!(subject.facts.name(), "Due" | "DueSample" | "DueTimestamp") {
                 continue;
             }
@@ -1253,9 +1233,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             // One `CheckedNodeId`.
             let mut other = clause.clone();
             other.ordinal += 1;
-            let mut changed = emitted
-                .subject(&clause, None, &evidence_context)
-                .expect("reads");
+            let mut changed = emitted.subject(&clause, None, &evidence_context).expect("reads");
             changed.declaration = &other;
             let moved = evaluated(call(&changed));
             assert_ne!(
@@ -1264,9 +1242,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             );
             // One instance-bound atom.
             let atom = 0_u64;
-            let mut changed = back
-                .subject(&clause, None, &evidence_context)
-                .expect("reads");
+            let mut changed = back.subject(&clause, None, &evidence_context).expect("reads");
             changed.instance_bound.insert(atom);
             let bound = evaluated(call(&changed));
             assert_ne!(format!("{bound:?}"), format!("{left:?}"));
@@ -1304,9 +1280,7 @@ fn the_call_gives_equal_results_over_both_routes_and_any_replaced_input_differs(
             // One clock row: the same row under another clock name.
             let mut replaced = subject.occurrences[0].clock.expect("a row").clone();
             replaced.clock_name = "another-clock".into();
-            let mut changed = emitted
-                .subject(&clause, None, &evidence_context)
-                .expect("reads");
+            let mut changed = emitted.subject(&clause, None, &evidence_context).expect("reads");
             changed.occurrences[0].clock = Some(&replaced);
             match call(&changed) {
                 Err(failure) => assert_eq!(cause(&failure), "binding-mismatch"),
@@ -1340,9 +1314,12 @@ fn each_clause_pairs_with_its_own_clock_row() {
         evidence_context.builder(),
     )
     .expect("the emission");
-    let back =
-        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder())
-            .expect("the read-back package");
+    let back = EvidencePackage::from_read(
+        &read,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the read-back package");
     let ids = clause_ids(&emitted);
     assert_eq!(ids.len(), 2, "two nodes");
     for package in [&emitted, &back] {
@@ -1518,15 +1495,16 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
     let evidence_context = evidence_context();
     let built = twins();
     let read = built.read(&built.emission);
-    let back =
-        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder())
-            .expect("the read-back package");
+    let back = EvidencePackage::from_read(
+        &read,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the read-back package");
     let [node] = clause_ids(&back).try_into().expect("one shared node");
 
-    let view = back
-        .temporal_subject(&node, evidence_context.bounds(), evidence_context.builder())
-        .expect("the bounded view read finishes")
-        .expect("the twins read");
+    let view = back.temporal_subject(&node, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the twins read");
     let ordinals: Vec<_> = view
         .occurrences()
         .iter()
@@ -1600,9 +1578,12 @@ fn twins_pair_their_rows_by_key_over_the_read_back_route() {
         &[("Only", "only-authority")],
     );
     let read = single.read(&single.emission);
-    let package =
-        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder())
-            .expect("the read-back package");
+    let package = EvidencePackage::from_read(
+        &read,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = request(&package, &clause, None, 3);
     asked.occurrence = None;
@@ -1643,12 +1624,8 @@ fn instance_bound_atoms_are_derived_and_equal_over_both_routes() {
         )
         .expect("the read-back package");
         let [clause] = clause_ids(&emitted).try_into().expect("one clause");
-        let left = emitted
-            .subject(&clause, None, &evidence_context)
-            .expect("reads");
-        let right = back
-            .subject(&clause, None, &evidence_context)
-            .expect("reads");
+        let left = emitted.subject(&clause, None, &evidence_context).expect("reads");
+        let right = back.subject(&clause, None, &evidence_context).expect("reads");
         assert_eq!(left.instance_bound, right.instance_bound);
         left.instance_bound.clone()
     };
@@ -1737,15 +1714,16 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
     let read = built.read(&built.emission);
     let bare =
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
-    let back =
-        EvidencePackage::from_package(&bare, evidence_context.bounds(), evidence_context.builder())
-            .expect("the bare package");
+    let back = EvidencePackage::from_package(
+        &bare,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the bare package");
     let [node] = clause_ids(&back).try_into().expect("one shared node");
 
-    let view = back
-        .temporal_subject(&node, evidence_context.bounds(), evidence_context.builder())
-        .expect("the bounded view read finishes")
-        .expect("the twins read");
+    let view = back.temporal_subject(&node, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("the twins read");
     let ordinals: Vec<_> = view
         .occurrences()
         .iter()
@@ -1819,9 +1797,12 @@ fn twins_pair_their_rows_by_key_over_the_bytes_only_route() {
         &[("Only", "only-authority")],
     );
     let read = single.read(&single.emission);
-    let package =
-        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder())
-            .expect("the read-back package");
+    let package = EvidencePackage::from_read(
+        &read,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = request(&package, &clause, None, 3);
     asked.occurrence = None;
@@ -1849,9 +1830,12 @@ fn each_clause_pairs_with_its_own_clock_row_over_the_bytes_only_route() {
     .expect("the emission");
     let bare =
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
-    let back =
-        EvidencePackage::from_package(&bare, evidence_context.bounds(), evidence_context.builder())
-            .expect("the bare package");
+    let back = EvidencePackage::from_package(
+        &bare,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the bare package");
     let ids = clause_ids(&emitted);
     assert_eq!(ids.len(), 2, "two nodes");
     for package in [&emitted, &back] {

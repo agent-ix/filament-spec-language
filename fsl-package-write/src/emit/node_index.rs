@@ -57,7 +57,8 @@ impl NodeIndex {
                 pending.pop();
                 step();
                 let hash = self.shallow_hash(&operand);
-                self.operands.insert(Arc::as_ptr(&operand), (operand, hash));
+                self.operands
+                    .insert(Arc::as_ptr(&operand), (operand, hash));
             }
         }
         self.shallow_hash(id)

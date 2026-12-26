@@ -62,13 +62,7 @@ impl<'a> Files<'a> {
             self.bounds.poll().map_err(Error::Stopped)?;
             contents.extend_from_slice(chunk);
         }
-        self.insert_file(
-            path,
-            File {
-                contents,
-                _storage: storage,
-            },
-        )
+        self.insert_file(path, File { contents, _storage: storage })
     }
 
     /// Add `contents` at `path`, which must stay inside the directory. A name
@@ -77,13 +71,7 @@ impl<'a> Files<'a> {
     #[implements("FR-517-AC-35")]
     pub(super) fn insert(&mut self, path: &str, contents: Vec<u8>) -> Result<(), Error> {
         let storage = self.reserve(contents.capacity())?;
-        self.insert_file(
-            path,
-            File {
-                contents,
-                _storage: storage,
-            },
-        )
+        self.insert_file(path, File { contents, _storage: storage })
     }
 
     fn insert_file(&mut self, path: &str, file: File) -> Result<(), Error> {
@@ -111,9 +99,7 @@ impl<'a> Files<'a> {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&String, &[u8])> {
-        self.files
-            .iter()
-            .map(|(path, file)| (path, file.contents.as_slice()))
+        self.files.iter().map(|(path, file)| (path, file.contents.as_slice()))
     }
 }
 

@@ -681,7 +681,11 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
             trace_state
         } else {
             product
-                .delay(&trace_state, &boundary.final_delay, &mut exec)
+                .delay(
+                    &trace_state,
+                    &boundary.final_delay,
+                    &mut exec,
+                )
                 .expect("frontier tail delay is admitted")
                 .expect("frontier tail delay reaches the recorded node")
         };

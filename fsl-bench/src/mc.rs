@@ -34,10 +34,10 @@ use fsl_analyze::model_check::{
     ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ProtocolSubject, RoleBinding,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
 use fsl_eval::simulation::TransitionSystem;
@@ -857,7 +857,10 @@ pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<Wor
 ///
 /// [`AxisError`] when the subject has no initial state or the key has no
 /// encoding.
-pub fn run_encode(system: &ModelSystem<'_>, ctx: &mut EvalContext<'_>) -> Result<Work, AxisError> {
+pub fn run_encode(
+    system: &ModelSystem<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Work, AxisError> {
     let initial = system
         .try_initial(ctx)
         .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
@@ -1307,8 +1310,7 @@ mod tests {
         let world = keys(1, 1, &parser).expect("the state builds");
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
-        let system =
-            ModelSystem::new(world.simulation(), &mut context).expect("the subject admits");
+        let system = ModelSystem::new(world.simulation(), &mut context).expect("the subject admits");
         assert_eq!(
             run_encode(&system, &mut context).expect("runs"),
             Work {
@@ -1320,8 +1322,7 @@ mod tests {
         let larger = keys(2, 1, &parser).expect("the state builds");
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
-        let system =
-            ModelSystem::new(larger.simulation(), &mut context).expect("the subject admits");
+        let system = ModelSystem::new(larger.simulation(), &mut context).expect("the subject admits");
         assert!(run_encode(&system, &mut context).expect("runs").key_bytes > 845);
     }
 

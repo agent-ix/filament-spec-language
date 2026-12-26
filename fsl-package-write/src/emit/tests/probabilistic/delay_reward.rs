@@ -977,7 +977,12 @@ pub(super) fn projected_bounded_claim(
     let (admitted, _) = admitted_of(read);
     let (bounds, storage) = crate::emit::tests::execution();
     let identities =
-        crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage).unwrap();
+        crate::emit::identity_rows::identity_rows(
+            &emission,
+            &admitted,
+            &bounds,
+            &storage,
+        ).unwrap();
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
@@ -1228,7 +1233,12 @@ pub(super) fn mixed_long_run_profiles_read_each_claims_own_selection() {
             let (admitted, _) = admitted_of(read);
             let (bounds, storage) = crate::emit::tests::execution();
             let identities =
-                crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+                crate::emit::identity_rows::identity_rows(
+                    &emission,
+                    &admitted,
+                    &bounds,
+                    &storage,
+                )
                     .unwrap();
             let bare = crate::BarePackage::new(&admitted)
                 .with_supply(
@@ -1955,7 +1965,12 @@ pub(super) fn a_source_random_parameter_and_workload_are_read_back_equal() {
     let emission = emit_checked(&package).expect("the package emits");
     let evidence = read_evidence(&emission);
     let (admitted, _) = admitted_of(read_with(&emission, &evidence));
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &admitted,
+        &bounds,
+        &storage,
+    )
         .expect("the identity rows join the package");
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(

@@ -56,9 +56,12 @@ fn prepared_unit() -> (
     .expect("S1 and S2 admit the fixture")
     .into_value();
     let model = model_bytes();
-    let packages =
-        fsl_model_intake::package_input([model.as_slice()], fixture.bounds(), fixture.storage())
-            .expect("the domain package admits");
+    let packages = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the domain package admits");
     let models = select(
         &parsed,
         &packages,
@@ -73,9 +76,8 @@ fn prepared_unit() -> (
 
 fn model_bytes() -> Vec<u8> {
     let fixture = FixtureContext::new();
-    let input =
-        fsl_model_intake::package_input([MODEL_SOURCE], fixture.bounds(), fixture.storage())
-            .expect("the base domain package compiles");
+    let input = fsl_model_intake::package_input([MODEL_SOURCE], fixture.bounds(), fixture.storage())
+        .expect("the base domain package compiles");
     let mut document: serde_json::Value = serde_json::from_slice(
         &input
             .get("acme/rpc")

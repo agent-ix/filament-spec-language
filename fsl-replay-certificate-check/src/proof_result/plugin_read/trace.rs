@@ -11,10 +11,10 @@ use super::{
     child, first_undefined, invalid, member, read_plugin_inconclusive_cause, settled,
     unknown_member, wrong_kind, PluginRead, ReadFailure,
 };
+use fsl_foundation::identity_text::WireLimits;
 use crate::hybrid_replay::{HybridCounterexample, UndefinedPackage};
 use crate::proof_result::vocabulary::PluginResultRefusal;
 use crate::proof_result::InconclusiveCause;
-use fsl_foundation::identity_text::WireLimits;
 use fsl_semantics::check::CheckedHybridModel;
 
 /// Read a provider's FR-331 `hybrid-counterexample` for a hybrid claim.

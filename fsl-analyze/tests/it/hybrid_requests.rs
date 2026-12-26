@@ -3421,8 +3421,13 @@ fn dwell_scope_request(
 #[test]
 #[trace("FR-1021-AC-4")]
 fn a_hybrid_plan_past_its_request_deadline_settles_incomplete_with_that_cause() {
-    let (_workspace, request) =
-        dwell_scope_request("request-deadline", "h >= 0 and h <= 1", "1", "h = 1", 2);
+    let (_workspace, request) = dwell_scope_request(
+        "request-deadline",
+        "h >= 0 and h <= 1",
+        "1",
+        "h = 1",
+        2,
+    );
     let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
         cancel: Some(&filament_exact::Cancel::new()),

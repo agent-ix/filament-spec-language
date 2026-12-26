@@ -151,7 +151,9 @@ impl UnitDefinitions {
                         break;
                     }
                     Ok(_) => {}
-                    Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => return Err(stop),
+                    Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                        return Err(stop)
+                    }
                     Err(_) => {}
                 }
             }
@@ -175,10 +177,9 @@ impl UnitDefinitions {
             let Ok(region) = crate::read::source_region(region) else {
                 return Ok(None);
             };
-            let (Ok(start), Ok(end)) = (
-                usize::try_from(region.start()),
-                usize::try_from(region.end()),
-            ) else {
+            let (Ok(start), Ok(end)) =
+                (usize::try_from(region.start()), usize::try_from(region.end()))
+            else {
                 return Ok(None);
             };
             Ok(Some(TimeNominalOrigin::Source {
@@ -233,11 +234,7 @@ impl UnitDefinitions {
             let Some(target) = target else {
                 break;
             };
-            let Some(next) = self
-                .units
-                .iter()
-                .find(|(_, candidate)| candidate == &target)
-            else {
+            let Some(next) = self.units.iter().find(|(_, candidate)| candidate == &target) else {
                 return Ok(None);
             };
             current = (&next.0, &next.1);
@@ -251,8 +248,7 @@ impl UnitDefinitions {
             if let Some(target) = target {
                 dependencies.push(target);
             }
-            let Some(origin) =
-                origin(&key, definition.owner(), definition.qualified_declaration())?
+            let Some(origin) = origin(&key, definition.owner(), definition.qualified_declaration())?
             else {
                 return Ok(None);
             };
@@ -374,10 +370,8 @@ pub fn rational(
     let Some(parsed) = crate::exact::ratio(&numerator, &denominator, bounds, storage)? else {
         return Ok(None);
     };
-    Ok(
-        (*parsed.numerator() == numerator && *parsed.denominator() == denominator)
-            .then_some(parsed),
-    )
+    Ok((*parsed.numerator() == numerator && *parsed.denominator() == denominator)
+        .then_some(parsed))
 }
 
 /// The preimage owner of a source-owned node; only a source owns a unit or
@@ -462,12 +456,11 @@ pub fn read_unit_table(
             declaration,
             identity: NominalIdentity::Unit(&row.unit_id),
         });
-        crate::native_row::node(&mut preparation, locus, &row.structural_node).map_err(
-            |failure| match failure.into_stop() {
+        crate::native_row::node(&mut preparation, locus, &row.structural_node)
+            .map_err(|failure| match failure.into_stop() {
                 Ok(stop) => UnitTableReadFailure::Stopped(stop),
                 Err(_) => Unjoined.into(),
-            },
-        )?;
+            })?;
         requested.push(row.structural_node.clone());
     }
     let read = package
@@ -477,13 +470,15 @@ pub fn read_unit_table(
             NominalReadBoundedError::Refused(refusal) => Read(refusal.code).into(),
         })?;
     let graph = wire_graph(package, bounds, storage).map_err(wire)?;
-    let key =
-        |id: &filament_contract_model::CheckedNodeId| graph.key(id, bounds, storage).map_err(wire);
+    let key = |id: &filament_contract_model::CheckedNodeId| {
+        graph.key(id, bounds, storage).map_err(wire)
+    };
     let mut dimensions = Vec::new();
     for dimension in &read.dimensions {
         let mut terms = Vec::new();
         for term in dimension.terms {
-            let exponent = crate::exact::integer(&term.exponent, bounds, storage)?.ok_or(Graph)?;
+            let exponent =
+                crate::exact::integer(&term.exponent, bounds, storage)?.ok_or(Graph)?;
             terms.push((key(&term.dimension_node_id)?, exponent));
         }
         terms.sort_by(|left, right| left.0.cmp(&right.0));

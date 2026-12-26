@@ -305,10 +305,7 @@ impl Dbm {
         let Some(dim) = self.dim.checked_add(1) else {
             return Ok(None);
         };
-        if dim
-            .checked_mul(dim)
-            .is_none_or(|count| count > storage.capacity())
-        {
+        if dim.checked_mul(dim).is_none_or(|count| count > storage.capacity()) {
             return Ok(None);
         }
         storage.clear();
@@ -320,10 +317,7 @@ impl Dbm {
         }
         storage.extend(std::iter::repeat_n(Bound::Infinite, self.dim));
         storage.push(Bound::zero_le());
-        let mut extended = Self {
-            dim,
-            bounds: storage,
-        };
+        let mut extended = Self { dim, bounds: storage };
         if self.is_empty() {
             extended.set_empty();
         }

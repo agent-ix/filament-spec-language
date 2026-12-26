@@ -22,11 +22,11 @@ mod subject;
 
 pub use hyper::BareHyperTerm;
 pub(crate) use subject::formula_graph_with_predicates;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use subject::{ClauseBodies, ClauseBodyRefusal};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use subject::{ClauseBodies, ClauseBody, ClauseBodyRefusal};
-#[cfg(not(feature = "test-support"))]
-pub(crate) use subject::{ClauseBodies, ClauseBodyRefusal};
 
 pub use crate::protocol_occurrence::SubjectKind;
 pub use mapping::{
@@ -59,12 +59,10 @@ pub fn subject_kinds(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<RuntimeBindingRequirement>, OccurrenceRefusal> {
-    Ok(
-        crate::protocol_occurrence_schemas_from_read(package, bounds, storage)?
-            .into_iter()
-            .flat_map(|protocol| protocol.requirements)
-            .collect(),
-    )
+    Ok(crate::protocol_occurrence_schemas_from_read(package, bounds, storage)?
+        .into_iter()
+        .flat_map(|protocol| protocol.requirements)
+        .collect())
 }
 
 /// Why a view was not read: a closed set, so a caller branches on the

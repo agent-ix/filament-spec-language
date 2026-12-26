@@ -473,15 +473,17 @@ mod generated {
                     let world = &world;
                     scope.spawn(move || {
                         let candidate = match run(subject, world, skew, selection) {
-                            Ok(ModelCheckOutcome::Violated { counterexample, .. }) => Some(
-                                counterexample
-                                    .as_ref()
-                                    .copy_within(
-                                        fsl_replay_base::test_support::fixture_bounds(),
-                                        fsl_replay_base::test_support::fixture_storage(),
-                                    )
-                                    .expect("the temporal witness fits fixture limits"),
-                            ),
+                            Ok(ModelCheckOutcome::Violated { counterexample, .. }) => {
+                                Some(
+                                    counterexample
+                                        .as_ref()
+                                        .copy_within(
+                                            fsl_replay_base::test_support::fixture_bounds(),
+                                            fsl_replay_base::test_support::fixture_storage(),
+                                        )
+                                        .expect("the temporal witness fits fixture limits"),
+                                )
+                            }
                             Ok(
                                 ModelCheckOutcome::Holds { .. }
                                 | ModelCheckOutcome::HoldsReduced { .. },

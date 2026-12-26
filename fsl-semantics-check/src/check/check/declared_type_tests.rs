@@ -231,7 +231,8 @@ fn declared_types_admit_float_keyed_collections_and_keep_missing_declaration_ref
             filament_exact::IeeeWidth::Binary64,
         ))
     };
-    let collection = |kind, element| collection_of(CollectionType::new(kind, element, None));
+    let collection =
+        |kind, element| collection_of(CollectionType::new(kind, element, None));
     let map_of = |values| {
         crate::check::test_exact::map_of(
             filament_exact::MapType::new(ValueType::Integer, values, None).expect("a leaf key"),

@@ -205,7 +205,13 @@ fn assert_rows_read_back_at_their_terms(package: &CheckedPackage, wire: &Value, 
         let occurrence = serde_json::from_value(row["occurrence"].clone()).unwrap();
         let term_ordinal = row["term_ordinal"].as_u64().unwrap();
         let read = admitted
-            .protocol_location_bounded(&application, &occurrence, term_ordinal, &bounds, &storage)
+            .protocol_location_bounded(
+                &application,
+                &occurrence,
+                term_ordinal,
+                &bounds,
+                &storage,
+            )
             .expect("the reader returns the row by its key");
         let filament_contract_model::CheckedProtocolLocationOrigin::TypeDeclaration { name } =
             &read.location.origin
@@ -763,13 +769,14 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
     let expected = locations
         .iter()
         .map(|at| {
-            let mut occurrences = package
-                .checker_record()
-                .occurrences(&bounds, &storage)
-                .expect("the generous fixture allowance admits")
-                .filter(|(_, origin, location)| {
-                    origin.role().as_str() == "expression" && *location == at
-                });
+            let mut occurrences =
+                package
+                    .checker_record()
+                    .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
+                    .filter(|(_, origin, location)| {
+                        origin.role().as_str() == "expression" && *location == at
+                    });
             let (node, origin, _) = occurrences
                 .next()
                 .expect("the authored expression is recorded");
@@ -1142,7 +1149,8 @@ fn deep_projection(
                 .expect("the deep unit assembles")
                 .check(
                     CheckMode::Linked,
-                    CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
+                    CheckingLimits::new(u64::MAX)
+                        .with_input_bytes(u64::MAX),
                     &fsl_semantics::check::test_support::ZeroRewardEvaluator,
                 )
                 .expect("the deep unit checks");
@@ -1412,10 +1420,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         reason(&|_, bounds, storage| {
             let rows = crate::emit::identity_rows::identity_rows(&emission, other, bounds, storage)
                 .expect("other rows");
-            Some(
-                rows.selected(other, bounds, storage)
-                    .expect("other identities"),
-            )
+            Some(rows.selected(other, bounds, storage).expect("other identities"))
         }),
         UnsupportedReason::ForeignIdentityWitness
     );

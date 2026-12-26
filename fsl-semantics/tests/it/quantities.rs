@@ -122,14 +122,10 @@ fn compare_quantity(
 
 /// The structural key of a dimension preimage.
 fn dimension_key(preimage: &Value) -> NodeKey {
-    DimensionPreimage::from_json(
-        preimage.clone(),
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    )
-    .unwrap()
-    .key(&crate::kernel::bounds(), &crate::kernel::storage())
-    .unwrap()
+    DimensionPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+        .unwrap()
+        .key(&crate::kernel::bounds(), &crate::kernel::storage())
+        .unwrap()
 }
 
 fn check_quantity_scale_source(
@@ -137,6 +133,7 @@ fn check_quantity_scale_source(
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    
 
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -216,14 +213,10 @@ fn quantity_times_text_refuses() {
 
 /// The structural key of a unit preimage.
 fn unit_key(preimage: &Value) -> NodeKey {
-    UnitPreimage::from_json(
-        preimage.clone(),
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    )
-    .unwrap()
-    .key(&crate::kernel::bounds(), &crate::kernel::storage())
-    .unwrap()
+    UnitPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+        .unwrap()
+        .key(&crate::kernel::bounds(), &crate::kernel::storage())
+        .unwrap()
 }
 
 // ---- graph fixtures --------------------------------------------------------
@@ -245,12 +238,7 @@ fn owners() -> OwnerSelection {
 }
 
 fn node_id(key: NodeKey) -> Value {
-    fsl_foundation::node_wire::node_key_to_json(
-        &key,
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    )
-    .unwrap()
+    fsl_foundation::node_wire::node_key_to_json(&key, &crate::kernel::bounds(), &crate::kernel::storage()).unwrap()
 }
 
 fn base_dimension(identity: &str, name: &str) -> Value {
@@ -314,12 +302,8 @@ impl Nodes {
             .iter()
             .map(|(preimage, key)| {
                 Ok((
-                    DimensionPreimage::from_json(
-                        preimage.clone(),
-                        &crate::kernel::bounds(),
-                        &crate::kernel::storage(),
-                    )
-                    .map_err(invalid_graph)?,
+                    DimensionPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+                        .map_err(invalid_graph)?,
                     key.clone(),
                 ))
             })
@@ -329,24 +313,13 @@ impl Nodes {
             .iter()
             .map(|(preimage, key)| {
                 Ok((
-                    UnitPreimage::from_json(
-                        preimage.clone(),
-                        &crate::kernel::bounds(),
-                        &crate::kernel::storage(),
-                    )
-                    .map_err(invalid_graph)?,
+                    UnitPreimage::from_json(preimage.clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+                        .map_err(invalid_graph)?,
                     key.clone(),
                 ))
             })
             .collect();
-        admit_unit_graph(
-            dimensions?,
-            units?,
-            &owners(),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
-        .map_err(invalid_graph)
+        admit_unit_graph(dimensions?, units?, &owners(), &crate::kernel::bounds(), &crate::kernel::storage()).map_err(invalid_graph)
     }
 }
 
@@ -577,11 +550,7 @@ fn compound(terms: &[(NodeKey, &str)]) -> CompoundUnitPreimage {
         .iter()
         .map(|(key, exponent)| json!({"unit_node_id": node_id(key.clone()), "exponent": exponent}))
         .collect();
-    CompoundUnitPreimage::from_json(
-        json!({"version": "filament.value.compound-unit/v1", "terms": terms}),
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    )
+    CompoundUnitPreimage::from_json(json!({"version": "filament.value.compound-unit/v1", "terms": terms}), &crate::kernel::bounds(), &crate::kernel::storage())
     .unwrap()
 }
 
@@ -906,12 +875,8 @@ fn dimension_node_versioned_base_field_is_canonical() {
     legacy_with_base["base"] = Value::Null;
     assert_eq!(
         invalid_graph(
-            DimensionPreimage::from_json(
-                legacy_with_base,
-                &crate::kernel::bounds(),
-                &crate::kernel::storage()
-            )
-            .unwrap_err(),
+            DimensionPreimage::from_json(legacy_with_base, &crate::kernel::bounds(), &crate::kernel::storage())
+                .unwrap_err(),
         )
         .cause,
         SemanticGraphCause::NonCanonicalPreimage
@@ -921,12 +886,8 @@ fn dimension_node_versioned_base_field_is_canonical() {
     v2_without_base["version"] = json!("filament.dimension-node/v2");
     assert_eq!(
         invalid_graph(
-            DimensionPreimage::from_json(
-                v2_without_base,
-                &crate::kernel::bounds(),
-                &crate::kernel::storage()
-            )
-            .unwrap_err(),
+            DimensionPreimage::from_json(v2_without_base, &crate::kernel::bounds(), &crate::kernel::storage())
+                .unwrap_err(),
         )
         .cause,
         SemanticGraphCause::NonCanonicalPreimage
@@ -990,12 +951,7 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
         (dimensionless_preimage.clone(), true),
         (per_time_preimage.clone(), false),
     ] {
-        let parsed = CompoundUnitPreimage::from_json(
-            preimage,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
-        .unwrap();
+        let parsed = CompoundUnitPreimage::from_json(preimage, &crate::kernel::bounds(), &crate::kernel::storage()).unwrap();
         let unit = graph.compound(parsed.terms()).unwrap();
         assert_eq!(preimage_id(&parsed), unit.unit_id());
         assert_eq!(unit.unit_id().domain(), UnitDomain::Compound);
@@ -1050,11 +1006,7 @@ fn compound_unit_preimages_identify_by_terms_and_mutations_refuse() {
     let noncanonical =
         json!({"version": "filament.value.compound-unit/v1", "terms": [], "extra": 1});
     assert_eq!(
-        CompoundUnitPreimage::from_json(
-            noncanonical,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        ),
+        CompoundUnitPreimage::from_json(noncanonical, &crate::kernel::bounds(), &crate::kernel::storage()),
         Err(CompoundUnitError::Invalid(InvalidCompoundUnit {
             cause: CompoundUnitCause::NonCanonicalPreimage
         }))
@@ -1110,18 +1062,9 @@ fn published_compound_unit_vectors_admit_and_each_mutation_is_refused_by_its_nam
     let admitted = vectors["vectors"].as_array().expect("vectors");
     assert!(!admitted.is_empty());
     for vector in admitted {
-        let preimage = CompoundUnitPreimage::from_json(
-            vector["identity"].clone(),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
-        .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", vector["name"]));
-        assert_eq!(
-            preimage_id(&preimage).domain(),
-            UnitDomain::Compound,
-            "{}",
-            vector["name"]
-        );
+        let preimage = CompoundUnitPreimage::from_json(vector["identity"].clone(), &crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", vector["name"]));
+        assert_eq!(preimage_id(&preimage).domain(), UnitDomain::Compound, "{}", vector["name"]);
     }
 
     let mutations = vectors["invalid_mutations"].as_array().expect("mutations");
@@ -1135,23 +1078,15 @@ fn published_compound_unit_vectors_admit_and_each_mutation_is_refused_by_its_nam
         let mutated = patched(&base["identity"], &mutation["patch"]);
         match mutation["refused_by"].as_str().expect("refused_by") {
             "schema" => assert_eq!(
-                CompoundUnitPreimage::from_json(
-                    mutated,
-                    &crate::kernel::bounds(),
-                    &crate::kernel::storage()
-                ),
+                CompoundUnitPreimage::from_json(mutated, &crate::kernel::bounds(), &crate::kernel::storage()),
                 Err(CompoundUnitError::Invalid(InvalidCompoundUnit {
                     cause: CompoundUnitCause::NonCanonicalPreimage
                 })),
                 "{name}"
             ),
             "semantic" => {
-                let preimage = CompoundUnitPreimage::from_json(
-                    mutated,
-                    &crate::kernel::bounds(),
-                    &crate::kernel::storage(),
-                )
-                .unwrap_or_else(|refusal| panic!("{name} is schema-valid: {refusal:?}"));
+                let preimage = CompoundUnitPreimage::from_json(mutated, &crate::kernel::bounds(), &crate::kernel::storage())
+                    .unwrap_or_else(|refusal| panic!("{name} is schema-valid: {refusal:?}"));
                 let cause = graph.compound(preimage.terms()).expect_err(name).cause;
                 let expected = match name {
                     "zero-exponent" => CompoundUnitCause::ZeroExponent,
@@ -1218,14 +1153,10 @@ fn tc_411_unit_ids_are_declared_node_keys_or_compound_digests() {
     );
     // C-26 carries the id into the kernel type unchanged.
     assert_eq!(
-        to_kernel_value_type(
-            &filament_checked::construct::checked_type_node_scalar(
-                m,
-                ScalarShape::Quantity(metre.clone()),
-            ),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        ),
+        to_kernel_value_type(&filament_checked::construct::checked_type_node_scalar(
+            m,
+            ScalarShape::Quantity(metre.clone()),
+        ), &crate::kernel::bounds(), &crate::kernel::storage()),
         Ok(filament_exact::ValueType::Quantity(metre))
     );
     // C-30 admits only a unit's node key.
@@ -1789,14 +1720,11 @@ fn u12_multiplication_division_and_power_use_compound_units() {
     assert_eq!(per_second.domain(), UnitDomain::Compound);
     assert_eq!(
         per_second.clone(),
-        preimage_id(
-            &CompoundUnitPreimage::from_json(
-                compound_preimage(&[(f.m.clone(), "1"), (f.s.clone(), "-1")]),
-                &crate::kernel::bounds(),
-                &crate::kernel::storage()
-            )
-            .unwrap()
-        )
+        preimage_id(&CompoundUnitPreimage::from_json(compound_preimage(&[
+            (f.m.clone(), "1"),
+            (f.s.clone(), "-1")
+        ]), &crate::kernel::bounds(), &crate::kernel::storage())
+        .unwrap())
     );
     let dimensionless = exact(evaluated(
         QuantityOperation::Divide(f.at(&five_m), f.at(&five_m)),
@@ -1807,14 +1735,8 @@ fn u12_multiplication_division_and_power_use_compound_units() {
     assert_eq!(dimensionless.domain(), UnitDomain::Compound);
     assert_eq!(
         dimensionless.clone(),
-        preimage_id(
-            &CompoundUnitPreimage::from_json(
-                compound_preimage(&[]),
-                &crate::kernel::bounds(),
-                &crate::kernel::storage()
-            )
-            .unwrap()
-        )
+        preimage_id(&CompoundUnitPreimage::from_json(compound_preimage(&[]), &crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap())
     );
     assert!(compound_unit(&f, &[]).dimension().is_dimensionless());
 

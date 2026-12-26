@@ -7,10 +7,7 @@ use filament_exact::Value;
 use fsl_definitional_reference::{
     ReferenceFiniteState, ReferenceModel, ReferenceObject, ReferenceOperation,
 };
-use fsl_replay_base::test_support::{
-    fixture_integer_value, fixture_key, fixture_object_reference,
-    prelude::{FixtureContext, FixtureNumberExt},
-};
+use fsl_replay_base::test_support::{fixture_integer_value, fixture_key, fixture_object_reference, prelude::{FixtureContext, FixtureNumberExt}};
 use ix_trace_rs::trace;
 
 use crate::graph_world::World;
@@ -233,17 +230,14 @@ fn framed_successors(
         .state_clause("Any")
         .expect("the postcondition");
     let fixture = FixtureContext::new();
-    let owner = clause
-        .context()
-        .checked_owner_effective_type(fixture.bounds(), fixture.storage())
+    let owner = clause.context().checked_owner_effective_type(fixture.bounds(), fixture.storage())
         .expect("the coin context fits the fixture bounds");
     let context = EffectiveId::construct(
         owner.as_ref(),
         clause.context().original().clone(),
         fixture.bounds(),
         fixture.storage(),
-    )
-    .expect("the coin context retains its original identity");
+    ).expect("the coin context retains its original identity");
     let node = fixture_key("test/tossed", vec![PathSegment::Text("Coin".to_owned())], 0);
     let universe = UniverseId::construct(node, fixture.bounds(), fixture.storage())
         .expect("a receiver identity");

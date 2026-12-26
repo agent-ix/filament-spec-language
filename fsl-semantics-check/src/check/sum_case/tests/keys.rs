@@ -11,7 +11,7 @@ use ix_trace_rs::trace;
 
 use super::*;
 use crate::check::test_exact::{bounds, storage};
-use crate::check::{SemanticNode, SourceCheckedGraph};
+use crate::check::{SourceCheckedGraph, SemanticNode};
 
 const SHAPE_DECL: &str = "union Shape { Empty, Circle(Integer), Rect(Integer, Integer) }\n";
 

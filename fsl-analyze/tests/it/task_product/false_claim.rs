@@ -2,7 +2,9 @@
 //! FR-1051-AC-16, route R-53 (task-product trace replay): a deadline-miss
 //! trace forged for a schedulable task is refused by the replay.
 
-use fsl_analyze::zone_check::{check_task_product, TaskProductSearchOutcome};
+use fsl_analyze::zone_check::{
+    check_task_product, TaskProductSearchOutcome,
+};
 use fsl_eval::simulation::model::{
     TaskProductReplayRefusal, TaskProductSystem, TaskProductTrace, TaskProductTraceStep,
     TimedSystem,

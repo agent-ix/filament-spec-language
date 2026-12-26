@@ -6,13 +6,12 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use crate::{monitor, run_package_temporal};
 use filament_exact::{Cancel, CancelCause, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal, MonitorRequest,
-    MonitorTrace, MonitorVerdict, TRACE_FORMAT,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
+    MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
@@ -20,9 +19,9 @@ use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompl
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput, OverObject, ParseRequest,
-    SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason, TemporalVerdict,
-    TimestampedMissingValuation, TimestampedObservation,
+    self, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
+    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
+    TemporalVerdict, TimestampedMissingValuation, TimestampedObservation,
 };
 use fsl_replay::ItemLabel;
 use fsl_replay_base::test_support::prelude::*;
@@ -31,6 +30,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::{monitor, run_package_temporal};
 
 use crate::counter::document;
 
@@ -1271,13 +1271,14 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
     let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
     let other_bytes = crate::litmus::document();
     let fixture = FixtureContext::new();
-    let other_document = fsl_model_intake::parse_document(
-        &other_bytes,
-        fsl_model_intake::IntakeLimits::default(),
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the other model is a valid domain document");
+    let other_document =
+        fsl_model_intake::parse_document(
+            &other_bytes,
+            fsl_model_intake::IntakeLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+            .expect("the other model is a valid domain document");
     assert_ne!(other_document.tree()["package"]["identity"], identity);
     another
         .insert(

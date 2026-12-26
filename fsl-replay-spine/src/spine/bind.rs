@@ -13,18 +13,19 @@
 
 use crate::spine::lifecycle::AdmittedModelsExt as _;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageEvidence, CheckedPackageV2, CheckedParameterDeclarationError,
+    CheckedNodeId, CheckedPackageEvidence,
+    CheckedPackageV2, CheckedParameterDeclarationError,
     CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
     CheckedScalarOperandRange,
 };
 use filament_exact::NodeKey;
 use filament_exact::{Integer, Value, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_foundation::exec::Exec;
-use fsl_package_base::wire_id::WireGraph;
 use fsl_package_base::CheckedPackage;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;
@@ -34,9 +35,9 @@ use super::call::{
     select, stop_refusal,
 };
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
+use crate::spine::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::walk::{applies, in_body};
 use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
-use crate::spine::call_site::value_identity::callable_parameter_keys;
 
 /// The scalar claim's location (FR-357 Inputs, operator level).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -105,9 +106,7 @@ pub fn admission_evidence<W: super::SourceWriter>(
 fn read_stop(stop: filament_exact::Stop) -> Box<RunRefusal> {
     use fsl_foundation::{diagnostic::LimitExceeded, Setting};
     if let Some(limit) = LimitExceeded::of_storage_stop(Setting::I2ReadStorageBytes, &stop) {
-        return Box::new(RunRefusal::Compile(Box::new(super::CompileRefusal::Limit(
-            limit,
-        ))));
+        return Box::new(RunRefusal::Compile(Box::new(super::CompileRefusal::Limit(limit))));
     }
     Box::new(match stop {
         filament_exact::Stop::Cancelled { cause } => RunRefusal::Cancelled(cause),
@@ -387,14 +386,7 @@ fn bind<W: super::SourceWriter>(
         exec.storage().budget(),
     )
     .map_err(|stop| stop_refusal(exec, stop))?;
-    admit_unit_bounds(
-        &composite,
-        types,
-        selected.parameters,
-        &arguments,
-        None,
-        exec,
-    )?;
+    admit_unit_bounds(&composite, types, selected.parameters, &arguments, None, exec)?;
     admit_values(selected.parameters, &arguments, call, objects, types, exec)?;
     let (application, origin) = locate::<W>(checked, package.graph, call, occurrence)?;
     let operands = package
@@ -430,10 +422,8 @@ fn admit_values(
         storage.clone(),
     )
     .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?;
-    fsl_eval::value::admit_arguments(
-        parameters, arguments, objects, types, &mut run, bounds, storage,
-    )
-    .map_err(|failure| convert_call_failure(failure, exec))?;
+    fsl_eval::value::admit_arguments(parameters, arguments, objects, types, &mut run, bounds, storage)
+        .map_err(|failure| convert_call_failure(failure, exec))?;
     match cancel.tripped() {
         Some(cause) => Err(cancelled(cause)),
         None => Ok(()),

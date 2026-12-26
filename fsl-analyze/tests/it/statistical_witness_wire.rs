@@ -58,7 +58,7 @@ fn item(world: &World, claim: &str, max_witnesses: u32) -> Value {
         &mut output_admission,
         &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
     )
-    .expect("the item serializes")
+        .expect("the item serializes")
 }
 
 fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses: u32) -> Value {
@@ -96,7 +96,7 @@ fn timed_item(world: &crate::timed_world::World, claim_name: &str, max_witnesses
         &mut output_admission,
         &fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage()),
     )
-    .expect("the item serializes")
+        .expect("the item serializes")
 }
 
 /// The FSpec FR-181 reference of the object whose identity bytes are `hex` and

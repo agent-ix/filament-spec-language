@@ -228,7 +228,9 @@ fn every_generated_unit_compiles() {
     for spec in generator::cases() {
         if let Err(error) = spec.try_record() {
             match error {
-                RecordFailure::Stopped(stop) => std::panic::panic_any(*stop),
+                RecordFailure::Stopped(stop) => {
+                    std::panic::panic_any(*stop)
+                }
                 RecordFailure::Other(error) => refused.push(error),
             }
         }

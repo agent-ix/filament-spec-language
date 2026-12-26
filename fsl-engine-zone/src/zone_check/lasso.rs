@@ -391,8 +391,7 @@ pub(super) fn solve_loop(
         infeasible: false,
     };
     for (k, stage) in stages.iter().enumerate() {
-        let delay =
-            Form::prefix(num, m, Some(k))?.minus(num, &Form::prefix(num, m, k.checked_sub(1))?)?;
+        let delay = Form::prefix(num, m, Some(k))?.minus(num, &Form::prefix(num, m, k.checked_sub(1))?)?;
         // `d_k >= 0`, and `= 0` where time cannot pass.
         system.push(delay.negated(num)?, false);
         if !stage.elapses {
@@ -584,13 +583,7 @@ mod tests {
             vec![(0, exact(0, 1))],
         )];
         assert!(matches!(
-            solve_loop(
-                &crate::zone_check::test_exec::numbers(),
-                &loop_,
-                &BigInt::from(1),
-                true,
-                u64::MAX
-            ),
+            solve_loop(&crate::zone_check::test_exec::numbers(), &loop_, &BigInt::from(1), true, u64::MAX),
             Err(NotConcretised::Infeasible)
         ));
     }
@@ -613,14 +606,8 @@ mod tests {
         );
         loop_.carries.push((0, 1));
         assert_eq!(
-            solve_loop(
-                &crate::zone_check::test_exec::numbers(),
-                &[loop_],
-                &BigInt::from(1),
-                true,
-                u64::MAX
-            )
-            .expect("the carried-clock loop is feasible"),
+            solve_loop(&crate::zone_check::test_exec::numbers(), &[loop_], &BigInt::from(1), true, u64::MAX)
+                .expect("the carried-clock loop is feasible"),
             [exact(3, 2)]
         );
     }
@@ -640,14 +627,7 @@ mod tests {
             vec![(0, exact(0, 1))],
         )];
         assert_eq!(
-            solve_loop(
-                &crate::zone_check::test_exec::numbers(),
-                &closed,
-                &BigInt::from(1),
-                true,
-                u64::MAX
-            )
-            .expect("solved"),
+            solve_loop(&crate::zone_check::test_exec::numbers(), &closed, &BigInt::from(1), true, u64::MAX).expect("solved"),
             [exact(1, 1)]
         );
         let open = [stage(
@@ -658,28 +638,14 @@ mod tests {
             vec![(0, exact(0, 1))],
         )];
         assert_eq!(
-            solve_loop(
-                &crate::zone_check::test_exec::numbers(),
-                &open,
-                &BigInt::from(1),
-                true,
-                u64::MAX
-            )
-            .expect("solved"),
+            solve_loop(&crate::zone_check::test_exec::numbers(), &open, &BigInt::from(1), true, u64::MAX).expect("solved"),
             [exact(3, 2)]
         );
         let never = [stage(
             vec![PlaceConstraint::new(0, ClockOp::LessOrEqual, exact(5, 1))],
             Vec::new(),
         )];
-        assert!(solve_loop(
-            &crate::zone_check::test_exec::numbers(),
-            &never,
-            &BigInt::from(1),
-            true,
-            u64::MAX
-        )
-        .is_err());
+        assert!(solve_loop(&crate::zone_check::test_exec::numbers(), &never, &BigInt::from(1), true, u64::MAX).is_err());
     }
 
     /// SR-1643001 FND-003: an elimination that needs more constraints than
@@ -694,13 +660,7 @@ mod tests {
             vec![(0, exact(0, 1))],
         )];
         assert!(matches!(
-            solve_loop(
-                &crate::zone_check::test_exec::numbers(),
-                &open,
-                &BigInt::from(1),
-                true,
-                0
-            ),
+            solve_loop(&crate::zone_check::test_exec::numbers(), &open, &BigInt::from(1), true, 0),
             Err(NotConcretised::Exhausted)
         ));
     }

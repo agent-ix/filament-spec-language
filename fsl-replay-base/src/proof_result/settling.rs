@@ -42,10 +42,7 @@ pub enum SettlementWrite {
     /// The completed native protocol's shared structural key and decisive root.
     ProtocolMetadata(
         super::SharedOutput<super::protocol_key::ProtocolAnalysisKey>,
-        Option<(
-            filament_semantic_value::value_path::RuntimeValuePath,
-            filament_exact::StorageLease,
-        )>,
+        Option<(filament_semantic_value::value_path::RuntimeValuePath, filament_exact::StorageLease)>,
     ),
     /// Original checked transfer premise and its unchanged settlement value.
     TransferContext(std::sync::Arc<super::transfer_context::TransferContextInput>),

@@ -128,7 +128,10 @@ mod tests {
         assert_eq!(value.denominator.as_ref(), "2");
         assert_eq!(live, 2);
         let (short, live) = copy(1);
-        assert!(matches!(short, Err(PlanAuthorityRefusal::Stopped(_))));
+        assert!(matches!(
+            short,
+            Err(PlanAuthorityRefusal::Stopped(_))
+        ));
         assert_eq!(live, 0);
     }
 }

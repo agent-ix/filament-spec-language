@@ -926,8 +926,7 @@ impl Product<'_, '_> {
                 Err(_) => {
                     run.poll()?;
                     let reached = StopRecord::search_limit(
-                        fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
-                            .setting(),
+                        fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
                         self.abstract_system.max_candidates(),
                         u128::from(self.abstract_system.max_candidates()) + 1,
                     );
@@ -1123,8 +1122,7 @@ impl Product<'_, '_> {
                 Err(_) => {
                     run.poll()?;
                     let reached = StopRecord::search_limit(
-                        fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
-                            .setting(),
+                        fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
                         self.abstract_system.max_candidates(),
                         u128::from(self.abstract_system.max_candidates()) + 1,
                     );

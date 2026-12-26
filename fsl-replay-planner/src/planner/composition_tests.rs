@@ -52,10 +52,7 @@ fn guarantee_key(package: &str, label: &str, fairness: &[FairnessConstraint]) ->
     ItemKey {
         component_package: Some(package.to_owned()),
         assumptions: Vec::new(),
-        claim: OccurrenceKey::new(
-            node_in(package, label),
-            super::test_values::origin("claim", 0),
-        ),
+        claim: OccurrenceKey::new(node_in(package, label), super::test_values::origin("claim", 0)),
         kind: ClaimKind::TemporalSatisfaction,
         temporal: Some(TemporalKey {
             subject: subject(package),

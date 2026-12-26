@@ -340,7 +340,9 @@ fn declaration_requirement(v: &Value) -> Option<Made> {
         })?
         .get("ordinal")?
         .clone();
-    let temporal_declaration_position = ids.iter().position(|id| id == &to)?;
+    let temporal_declaration_position = ids
+        .iter()
+        .position(|id| id == &to)?;
     let temporal_declaration_position = json!(temporal_declaration_position);
     let temporal_occurrence = json!({"role": "claim", "ordinal": temporal_ordinal});
     let node = w
@@ -356,10 +358,13 @@ fn declaration_requirement(v: &Value) -> Option<Made> {
         .get_mut("protocol_requirement_occurrences")?
         .as_array_mut()?;
     for row in carrier_rows {
-        if row.get("protocol") == Some(protocol_id) && row.get("required_temporal") == Some(&from) {
+        if row.get("protocol") == Some(protocol_id)
+            && row.get("required_temporal") == Some(&from)
+        {
             *row.get_mut("required_temporal")? = to.clone();
             *row.get_mut("temporal_occurrence")? = temporal_occurrence.clone();
-            *row.get_mut("temporal_declaration_position")? = temporal_declaration_position.clone();
+            *row.get_mut("temporal_declaration_position")? =
+                temporal_declaration_position.clone();
         }
     }
     ok(w, Expected::Selection(SelectionAxis::ClauseRequirement))
@@ -457,9 +462,9 @@ fn profile_law(v: &Value, value: &str, axis: SelectionAxis) -> Option<Made> {
                     .is_none_or(|id| !compensations.contains(id))
             });
     }
-    let first_profile = nodes(v)?
-        .iter()
-        .position(|node| node.pointer("/body/temporal_profile").is_some())?;
+    let first_profile = nodes(v)?.iter().position(|node| {
+        node.pointer("/body/temporal_profile").is_some()
+    })?;
     let expected = match axis {
         SelectionAxis::DefinitionAuthority => Expected::Selection(axis),
         _ => reader(
@@ -971,9 +976,11 @@ fn build_cases(
     )
     .map_err(|error| match error {
         fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
-        fsl_package_base::wire_id::BoundedWireGraphError::Graph(detail) => Error::ReadBackDiffers {
-            detail: detail.to_string(),
-        },
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(detail) => {
+            Error::ReadBackDiffers {
+                detail: detail.to_string(),
+            }
+        }
     })?;
     let mut manifest_cases = Vec::new();
     let mut files = Vec::new();
@@ -985,16 +992,7 @@ fn build_cases(
             what: "mutations case",
             source,
         })?;
-        verify(
-            &case,
-            &made,
-            &bytes,
-            base,
-            selection,
-            evidence,
-            environment,
-            exec,
-        )?;
+        verify(&case, &made, &bytes, base, selection, evidence, environment, exec)?;
         let file = format!("mutations/{}.json", case.identity);
         manifest_cases.push(json!({
             "identity": case.identity,
@@ -1036,13 +1034,7 @@ fn verify(
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let result = environment
-        .read(
-            bytes,
-            limits,
-            evidence,
-            exec.bounds(),
-            exec.storage().budget(),
-        )
+        .read(bytes, limits, evidence, exec.bounds(), exec.storage().budget())
         .map_err(Error::Stopped)?;
     match &made.expected {
         Expected::Reader(declared) => {
@@ -1080,7 +1072,7 @@ mod tests {
 
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageRefusal,
-        CheckedPackageRefusalCode, CheckedPackageRefusalData, CheckedPackageRefusalLocation,
+        CheckedPackageRefusalData, CheckedPackageRefusalLocation, CheckedPackageRefusalCode,
         CheckedPackageV2,
     };
     use serde_json::{json, Value};

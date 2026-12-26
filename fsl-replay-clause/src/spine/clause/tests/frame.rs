@@ -4,10 +4,12 @@
 //! frame modifies exactly `versionNumber` and creates and deletes nothing.
 
 use super::*;
-use crate::frame_fixture::{changed_version, link_report, operation};
-pub(super) use crate::frame_fixture::{frame_input, identifier, object, run, snapshot};
+pub(super) use crate::frame_fixture::{identifier, object, snapshot, frame_input, run};
+use crate::frame_fixture::{operation, changed_version, link_report};
 use fsl_replay_spine::spine::OperationName;
-use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord, FrameChange};
+use fsl_semantics::model::observation::{
+    AdmissionFailure, AdmissionRecord, FrameChange,
+};
 
 /// The admission record of a stage-`admit` refusal or incomplete.
 fn admit_record(report: &super::super::ClauseRunReport) -> &AdmissionRecord {
@@ -18,6 +20,7 @@ fn admit_record(report: &super::super::ClauseRunReport) -> &AdmissionRecord {
         other => panic!("expected an admit disposition, got {other:?}"),
     }
 }
+
 
 /// FR-267-AC-11 and FR-115-AC-7: every frame change and its checked grant
 /// survive the `/2` wire, and each assigned closed member is enforced.
@@ -103,10 +106,9 @@ fn native_result_two_frame_refuses_top_level_separating_witness() {
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     value["basis"] = json!("decisive-counterexample");
     value["witness"] = super::witness::decisive_witness_wire();
-    let error =
-        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
-            .err()
-            .expect("frame violation must refuse a top-level separating witness");
+    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+        .err()
+        .expect("frame violation must refuse a top-level separating witness");
     assert!(error.to_string().contains("basis"), "{error}");
 }
 
@@ -137,10 +139,9 @@ fn native_result_two_refuses_broken_frame_witness_members() {
         let mut edited = valid.clone();
         let witness = &mut edited[path[0]][path[1]][path[2]];
         witness.as_object_mut().unwrap().remove(member);
-        let error =
-            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-                .err()
-                .expect("missing frame member must refuse");
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+            .err()
+            .expect("missing frame member must refuse");
         assert!(
             error.to_string().contains("frame_witness"),
             "{member}: {error}"
@@ -152,10 +153,9 @@ fn native_result_two_refuses_broken_frame_witness_members() {
             .as_object_mut()
             .unwrap()
             .remove(member);
-        let error =
-            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-                .err()
-                .expect("missing change member must refuse");
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+            .err()
+            .expect("missing change member must refuse");
         assert!(error.to_string().contains("change"), "{member}: {error}");
     }
     type MemberEdit = (&'static str, fn(&mut serde_json::Value));
@@ -189,10 +189,9 @@ fn native_result_two_refuses_broken_frame_witness_members() {
     for (name, edit) in edits {
         let mut edited = valid.clone();
         edit(&mut edited);
-        let error =
-            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-                .err()
-                .expect("malformed frame witness must refuse");
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+            .err()
+            .expect("malformed frame witness must refuse");
         assert!(
             error.to_string().contains("frame_witness"),
             "{name}: {error}"
@@ -203,16 +202,15 @@ fn native_result_two_refuses_broken_frame_witness_members() {
         .as_object_mut()
         .unwrap()
         .remove("frame_witness");
-    assert!(fsl_replay_spine::spine::read_native_run_result(
-        &serde_json::to_vec(&missing).unwrap()
-    )
-    .err()
-    .expect("missing frame witness must refuse")
-    .to_string()
-    .contains("frame_witness"));
+    assert!(
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&missing).unwrap())
+            .err()
+            .expect("missing frame witness must refuse")
+            .to_string()
+            .contains("frame_witness")
+    );
 
-    let other_bytes =
-        fsl_replay_spine::spine::write_clause_run_result(&run(changed_version())).unwrap();
+    let other_bytes = fsl_replay_spine::spine::write_clause_run_result(&run(changed_version())).unwrap();
     let mut other: serde_json::Value = serde_json::from_slice(&other_bytes).unwrap();
     other["disposition"]["refusal"] = valid["disposition"]["refusal"].clone();
     assert!(
@@ -280,8 +278,7 @@ fn native_result_two_refuses_broken_link_changes() {
     use fsl_semantics::model::observation::LinkDifference;
 
     let bytes =
-        fsl_replay_spine::spine::write_clause_run_result(&link_report(LinkDifference::Removed))
-            .unwrap();
+        fsl_replay_spine::spine::write_clause_run_result(&link_report(LinkDifference::Removed)).unwrap();
     let valid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     type Edit = (String, Box<dyn Fn(&mut serde_json::Value)>);
     let mut edits: Vec<Edit> = Vec::new();
@@ -348,16 +345,16 @@ fn native_result_two_refuses_broken_link_changes() {
     for (name, edit) in &edits {
         let mut edited = valid.clone();
         edit(&mut edited);
-        let error =
-            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-                .err()
-                .expect("a broken link change must refuse");
+        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+            .err()
+            .expect("a broken link change must refuse");
         assert!(
             error.to_string().contains("frame_witness"),
             "{name}: {error}"
         );
     }
 }
+
 
 /// TC-514 step 2 (FR-115 Behavior, "the created or deleted object and its
 /// type"): a post that drops `c2` from `config_history` is a violation
@@ -696,9 +693,12 @@ fn each_model_alias_resolves_its_own_packages_object_type() {
         .into_bytes();
     let (unit, mut packages) = config_version_unit_and_packages_for(original);
     let fixture = FixtureContext::new();
-    let copy_packages =
-        fsl_model_intake::package_input([copy.as_slice()], fixture.bounds(), fixture.storage())
-            .unwrap();
+    let copy_packages = fsl_model_intake::package_input(
+        [copy.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     assert_eq!(copy_packages.iter().count(), 1, "one supplied document");
     let (header, declarations) = unit
         .split_once("invariant ParentOrder")

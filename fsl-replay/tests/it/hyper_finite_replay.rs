@@ -58,9 +58,15 @@ impl Native {
         .expect("the authored native finite clause parses")
         .into_value();
         let packages = ModelPackageInput::new();
-        let models = spine::select(&parsed, &packages, limits.model, &bounds, fixture_storage())
-            .expect("the native record domain needs no fabricated model subject")
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.model,
+            &bounds,
+            fixture_storage(),
+        )
+        .expect("the native record domain needs no fabricated model subject")
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(

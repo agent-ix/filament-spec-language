@@ -1051,10 +1051,7 @@ mod tests {
         let incomplete =
             run_with_replay_context_kernel(&source, CallerLimits::default(), &limited_call);
         let CallOutcome::Incomplete(refusal) = incomplete.outcome() else {
-            panic!(
-                "expected an incomplete outcome, got {:?}",
-                incomplete.outcome()
-            );
+            panic!("expected an incomplete outcome, got {:?}", incomplete.outcome());
         };
         assert_eq!(refusal.stop.cause.as_str(), "value-limit");
         assert_eq!(refusal.stop.setting, Some("value.integer_bits"));

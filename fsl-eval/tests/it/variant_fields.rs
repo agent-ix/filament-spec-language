@@ -137,30 +137,15 @@ fn selected_model_enum_values_match_source_and_bare_evaluation() {
             fsl_package::SourceWitnessSupplier::new(&emission),
         )
         .expect("source route admits the same package");
-        let identities = fsl_package::identity_rows(
-            &emission,
-            read.admitted(),
-            &witness_bounds,
-            &witness_storage,
-        )
-        .unwrap();
+        let identities =
+            fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
         let identity_bytes = identities
             .to_bytes(read.admitted(), &bounds(), &storage())
             .unwrap();
-        let identities = ReadIdentityRows::read(
-            &identity_bytes,
-            read.admitted(),
-            &witness_bounds,
-            &witness_storage,
-        )
-        .unwrap();
-        let equality = fsl_package::equality_witness(
-            &emission,
-            read.admitted(),
-            &witness_bounds,
-            &witness_storage,
-        )
-        .unwrap();
+        let identities =
+            ReadIdentityRows::read(&identity_bytes, read.admitted(), &witness_bounds, &witness_storage).unwrap();
+        let equality =
+            fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
         let equality_bytes = equality
             .to_bytes(read.admitted(), &bounds(), &storage())
             .unwrap();
@@ -955,23 +940,12 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("source route admits the same package");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        read.admitted(),
-        &witness_bounds,
-        &witness_storage,
-    )
-    .unwrap();
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
     let identity_bytes = identities
         .to_bytes(read.admitted(), &bounds(), &storage())
         .unwrap();
-    let identities = ReadIdentityRows::read(
-        &identity_bytes,
-        read.admitted(),
-        &witness_bounds,
-        &witness_storage,
-    )
-    .unwrap();
+    let identities =
+        ReadIdentityRows::read(&identity_bytes, read.admitted(), &witness_bounds, &witness_storage).unwrap();
     // Native metadata, not the canonical value, tells a Clock payload from a
     // nullary case: both hold no Exact data, but only `Armed` is a Clock.
     {
@@ -1002,13 +976,8 @@ fn selected_model_union_values_match_source_and_bare_evaluation() {
         assert_eq!((idle.name.as_ref(), idle.rank), ("Idle", 1));
         assert!(matches!(idle.payload, Payload::None));
     }
-    let equality = fsl_package::equality_witness(
-        &emission,
-        read.admitted(),
-        &witness_bounds,
-        &witness_storage,
-    )
-    .unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage).unwrap();
     let equality_bytes = equality
         .to_bytes(read.admitted(), &bounds(), &storage())
         .unwrap();

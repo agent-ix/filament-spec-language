@@ -210,13 +210,10 @@ fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let foreign = locate("foreign", &text);
     let foreign_parameter = foreign.site.parameters[0].1.clone();
     let mut wire = request("positive", &[("x", WitnessValue::Integer(0))]);
-    wire.source = std::sync::Arc::new(
-        EnvelopeSource::Input(vec![CanonicalAssignment {
-            parameter: foreign_parameter.clone(),
-            value: WitnessValue::Integer(0),
-        }])
-        .into(),
-    );
+    wire.source = std::sync::Arc::new(EnvelopeSource::Input(vec![CanonicalAssignment {
+        parameter: foreign_parameter.clone(),
+        value: WitnessValue::Integer(0),
+    }]).into());
     let refusal =
         crate::support::replay_with_model_input(wire, ReplayLimits::default()).unwrap_err();
     assert!(

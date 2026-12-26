@@ -580,20 +580,20 @@ mod tests {
         let first = first.into_reference_origin_indices();
         let overlaid = ObjectEnvironment::default()
             .with_reference_origin_indices_delta_with_budget(
-                &first,
-                vec![
-                    (holder.clone(), "o".into(), field_a.clone(), origin(&chosen)),
-                    (
-                        holder.clone(),
-                        "o".into(),
-                        field_a.clone(),
-                        ReferenceOrigins::default(),
-                    ),
-                ],
-                &bounds,
-                &storage,
-            )
-            .unwrap();
+            &first,
+            vec![
+                (holder.clone(), "o".into(), field_a.clone(), origin(&chosen)),
+                (
+                    holder.clone(),
+                    "o".into(),
+                    field_a.clone(),
+                    ReferenceOrigins::default(),
+                ),
+            ],
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert!(Arc::ptr_eq(
             overlaid.field_origins.as_ref().expect("original base"),
             base.fields.as_ref().expect("base")

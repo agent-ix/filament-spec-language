@@ -72,8 +72,7 @@ pub(super) fn protocol_classes(
             ))
         })
         .map(|(form, attempts, checked)| {
-            let mut classes =
-                refinement::ProtocolClasses::of(form, checked, attempts, types, exact)?;
+            let mut classes = refinement::ProtocolClasses::of(form, checked, attempts, types, exact)?;
             if let Some(keys) = lowered_protocol_members
                 .iter()
                 .find(|(name, _)| *name == &form.name.name)

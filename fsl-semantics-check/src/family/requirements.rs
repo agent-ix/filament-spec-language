@@ -525,9 +525,7 @@ pub fn classify_extent_at(
         types_only.push(*value_type);
     }
     let mut domains = BTreeMap::new();
-    for ((root, path), kind) in
-        classify_domains(&types_only, types, position_limit, bounds, storage)?
-    {
+    for ((root, path), kind) in classify_domains(&types_only, types, position_limit, bounds, storage)? {
         bounds.poll().map_err(ClassifyFailure::Stopped)?;
         let Some((node, base, _)) = roots.get(root) else {
             return Err(ClassifyFailure::Fault(InternalFault::new(
@@ -705,11 +703,13 @@ fn child<'t>(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use crate::check::test_exact as fixture;
-    use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Integer, Presence};
+    use filament_exact::{
+        CardinalityBound, CollectionKind, CollectionType, Integer, Presence,
+    };
     use filament_semantic_value::declaration::{CompositeDeclaration, FieldDeclaration};
     use fsl_foundation::bound::FiniteBoundKind;
     use fsl_foundation::diagnostic::LimitKind;
+    use crate::check::test_exact as fixture;
     use ix_trace_rs::trace;
 
     /// The budgeted population path retains ordinary requires-bound keys,
@@ -732,12 +732,8 @@ mod tests {
             .iter()
             .map(|key| {
                 (
-                    crate::model::key::population_node_key(
-                        key,
-                        fixture::bounds(),
-                        fixture::storage(),
-                    )
-                    .unwrap(),
+                    crate::model::key::population_node_key(key, fixture::bounds(), fixture::storage())
+                        .unwrap(),
                     Vec::new(),
                     &population,
                 )
@@ -791,11 +787,7 @@ mod tests {
         assert_eq!(listed, expected_domains);
         drop(listed);
         drop(domains);
-        assert_eq!(
-            storage.live(),
-            0,
-            "every reservation is released with its result"
-        );
+        assert_eq!(storage.live(), 0, "every reservation is released with its result");
         let tiny = StorageBudget::new(StorageClass::Workspace, 0);
         let error = classify_unbounded_populations_with(&populations, &bounds, &tiny).unwrap_err();
         assert!(
@@ -1038,7 +1030,8 @@ mod tests {
     #[test]
     fn tc_437_a_composite_outside_the_environment_is_a_fault() {
         let missing = ValueType::Composite(node(9));
-        let Err(ClassifyFailure::Fault(fault)) = classify(&[(node(7), &missing)], &types(), LIMIT)
+        let Err(ClassifyFailure::Fault(fault)) =
+            classify(&[(node(7), &missing)], &types(), LIMIT)
         else {
             panic!("expected a fault");
         };
@@ -1127,21 +1120,19 @@ mod tests {
                 .iter()
                 .map(|(node, value_type)| (node.clone(), value_type))
                 .collect();
-            let extent =
-                classify(&roots, cx.declarations(), cx.limits().node_count).map_err(|failure| {
-                    match failure {
-                        // FR-096's family-`check` row: the declaration's region.
-                        ClassifyFailure::Limit(exceeded) => {
-                            fsl_foundation::diagnostic::StageFailure::Limit(exceeded.at(Some(
-                                fsl_foundation::diagnostic::Locus::Region(form.region.clone()),
-                            )))
-                        }
-                        ClassifyFailure::Fault(fault) => {
-                            fsl_foundation::diagnostic::StageFailure::Refused(fault)
-                        }
-                        ClassifyFailure::Stopped(stop) => {
-                            fsl_foundation::diagnostic::StageFailure::Stopped(stop)
-                        }
+            let extent = classify(&roots, cx.declarations(), cx.limits().node_count)
+                .map_err(|failure| match failure {
+                    // FR-096's family-`check` row: the declaration's region.
+                    ClassifyFailure::Limit(exceeded) => {
+                        fsl_foundation::diagnostic::StageFailure::Limit(exceeded.at(Some(
+                            fsl_foundation::diagnostic::Locus::Region(form.region.clone()),
+                        )))
+                    }
+                    ClassifyFailure::Fault(fault) => {
+                        fsl_foundation::diagnostic::StageFailure::Refused(fault)
+                    }
+                    ClassifyFailure::Stopped(stop) => {
+                        fsl_foundation::diagnostic::StageFailure::Stopped(stop)
                     }
                 })?;
             Ok(fsl_foundation::diagnostic::Staged::new(CheckedClaim {

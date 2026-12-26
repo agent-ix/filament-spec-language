@@ -4,7 +4,8 @@
 use std::borrow::Borrow;
 use std::sync::Arc;
 
-pub(super) type ReplayReferenceBudget = Option<fsl_eval::simulation::model::ReferenceBudget>;
+pub(super) type ReplayReferenceBudget =
+    Option<fsl_eval::simulation::model::ReferenceBudget>;
 
 pub(crate) fn packages_for_wire(
     wire: &fsl_replay::ReplayRequestWire,

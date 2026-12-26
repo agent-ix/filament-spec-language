@@ -406,9 +406,7 @@ fn source_model_alias_names_preserve_nominal_units_and_member_bounds() {
             .expect("each original alias constraint");
         assert_eq!(retained.constraint.node, node(&format!("D/{keyword}")));
         assert_eq!(
-            crate::kernel::built(
-                retained.canonical_bound(&crate::kernel::bounds(), &crate::kernel::storage())
-            ),
+            crate::kernel::built(retained.canonical_bound(&crate::kernel::bounds(), &crate::kernel::storage())),
             endpoint.to_string()
         );
         assert!(crate::kernel::built(retained.admits(
@@ -496,9 +494,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
                     .to_owned(),
                 member.constraint.node.clone(),
                 member.keyword(),
-                crate::kernel::built(
-                    member.canonical_bound(&crate::kernel::bounds(), &crate::kernel::storage()),
-                ),
+                crate::kernel::built(member.canonical_bound(&crate::kernel::bounds(), &crate::kernel::storage())),
             )
         })
         .collect();
@@ -547,12 +543,7 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
                 member.constraint.node == constraint && member.member.node.ends_with("/ds")
             })
             .expect("a ds bound")
-            .violation(
-                &sequence,
-                graph.scope().types(),
-                &crate::kernel::bounds(),
-                &crate::kernel::storage(),
-            )
+            .violation(&sequence, graph.scope().types(), &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("the roomy test limits stop nothing")
     };
     assert_eq!(at(&on_d), Some(vec![PathStep::Index(1)]));
@@ -562,22 +553,12 @@ fn unit_bounds_bound_the_members_of_their_unit_or_alias() {
         .find(|member| member.member.node.ends_with("/a"))
         .expect("a's bound");
     assert_eq!(
-        crate::kernel::built(on_a.violation(
-            &quantity(3),
-            graph.scope().types(),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(on_a.violation(&quantity(3), graph.scope().types(), &crate::kernel::bounds(), &crate::kernel::storage())),
         None,
         "equality satisfies"
     );
     assert_eq!(
-        crate::kernel::built(on_a.violation(
-            &quantity(4),
-            graph.scope().types(),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(on_a.violation(&quantity(4), graph.scope().types(), &crate::kernel::bounds(), &crate::kernel::storage())),
         Some(vec![])
     );
 
@@ -1128,20 +1109,17 @@ fn a_unit_bound_reaches_inherited_record_fields_and_map_values() {
             )
             .expect("a scalar key"),
             vec![
+                (crate::kernel::built(filament_exact::Value::string(
+                    "a",
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )), quantity(1)),
                 (
                     crate::kernel::built(filament_exact::Value::string(
-                        "a",
-                        &crate::kernel::bounds(),
-                        &crate::kernel::storage(),
-                    )),
-                    quantity(1),
-                ),
-                (
-                    crate::kernel::built(filament_exact::Value::string(
-                        "b",
-                        &crate::kernel::bounds(),
-                        &crate::kernel::storage(),
-                    )),
+                    "b",
+                    &crate::kernel::bounds(),
+                    &crate::kernel::storage(),
+                )),
                     quantity(second),
                 ),
             ],
@@ -1151,21 +1129,11 @@ fn a_unit_bound_reaches_inherited_record_fields_and_map_values() {
     };
     let types = graph.scope().types();
     assert_eq!(
-        crate::kernel::built(on_map.violation(
-            &map(4),
-            types,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(on_map.violation(&map(4), types, &crate::kernel::bounds(), &crate::kernel::storage())),
         Some(vec![PathStep::Index(1)])
     );
     assert_eq!(
-        crate::kernel::built(on_map.violation(
-            &map(3),
-            types,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(on_map.violation(&map(3), types, &crate::kernel::bounds(), &crate::kernel::storage())),
         None
     );
 }
@@ -1819,39 +1787,22 @@ fn a_call_of_a_model_operation_from_a_function_is_refused_by_the_source_today() 
 #[trace("TC-234", "FSpec-FR-154-AC-31")]
 #[test]
 fn the_bounded_quantity_spelling_covers_a_keyed_and_an_unkeyed_unit() {
+    
     use fsl_semantics::model::spelling::bounded_quantity_spelling;
     let (zero, ten) = (
         crate::kernel::whole(0_i64.into()),
         crate::kernel::whole(10_i64.into()),
     );
     assert_eq!(
-        crate::kernel::built(bounded_quantity_spelling(
-            "ms",
-            Some(&zero),
-            Some(&ten),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(bounded_quantity_spelling("ms", Some(&zero), Some(&ten), &crate::kernel::bounds(), &crate::kernel::storage())),
         "Quantity<ms>[0 ms, 10 ms]"
     );
     assert_eq!(
-        crate::kernel::built(bounded_quantity_spelling(
-            "ms",
-            None,
-            Some(&ten),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(bounded_quantity_spelling("ms", None, Some(&ten), &crate::kernel::bounds(), &crate::kernel::storage())),
         "Quantity<ms>[*, 10 ms]"
     );
     assert_eq!(
-        crate::kernel::built(bounded_quantity_spelling(
-            "",
-            Some(&zero),
-            None,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )),
+        crate::kernel::built(bounded_quantity_spelling("", Some(&zero), None, &crate::kernel::bounds(), &crate::kernel::storage())),
         "Quantity<>[0, *]"
     );
 }

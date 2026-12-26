@@ -521,11 +521,8 @@ mod diagnostic_messages_have_no_debug_text {
             json!({"argv": ["check", "--markdown", "agent-ix", "doc", "spec.md"]}).to_string(),
         )
         .unwrap();
-        let result = command::run(&mut command::RunRequest::new(
-            &path,
-            &mut crate::negotiation::Fr290,
-        ))
-        .expect("the check runs");
+        let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
+            .expect("the check runs");
         (result.exit_code, result.value.as_value().clone())
     }
 

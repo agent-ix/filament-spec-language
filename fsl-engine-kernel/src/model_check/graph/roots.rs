@@ -222,7 +222,7 @@ impl Seeds {
                         stats: graph.stats(0),
                         frontier: Vec::new(),
                         cause,
-                    }));
+                    }))
                 }
             };
             let bytes = key(&state)?;

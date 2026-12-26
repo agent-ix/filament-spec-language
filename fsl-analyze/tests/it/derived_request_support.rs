@@ -126,8 +126,7 @@ pub(crate) fn derived_items_borrowed<'s, S: Eq>(
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
             (
-                item.checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("bounded request item"),
+                item.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded request item"),
                 ItemObligation {
                     subject: obligation.subject,
                     kind: obligation.kind.clone(),
@@ -178,11 +177,7 @@ pub(crate) fn items_of_kind<S: Clone + Eq>(
         .filter(|item| item.item_kind() == Some(kind))
         .map(|item| {
             let obligation = written.obligation(item.index()).expect("its obligation");
-            (
-                item.checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("bounded request item"),
-                owned_obligation(obligation),
-            )
+            (item.checked_copy(fixture_bounds(), fixture_storage()).expect("bounded request item"), owned_obligation(obligation))
         })
         .collect()
 }
@@ -277,8 +272,7 @@ pub(crate) fn derived_deadlock(item: ModelItem<'_>) -> AnalyzeItem<'_> {
     let (derived, obligation) = {
         let context = subject_context(&item.request.subject);
         let written = written(&item.request.subject, &context, &DerivedLimits::default());
-        let derived = written.items()[1]
-            .checked_copy(fixture_bounds(), fixture_storage())
+        let derived = written.items()[1].checked_copy(fixture_bounds(), fixture_storage())
             .expect("bounded derived request item");
         let obligation = model_obligation(
             written.obligation(derived.index()).expect("its obligation"),

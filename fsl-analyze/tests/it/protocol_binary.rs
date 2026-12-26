@@ -3,10 +3,10 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
-#[path = "../support/route.rs"]
-mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 mod capture_vectors;
@@ -43,11 +43,11 @@ mod protocol_counted_support;
 mod protocol_docs_examples;
 mod protocol_footprint_support;
 mod protocol_footprints;
-mod protocol_monitor_session;
 mod protocol_outcomes;
 mod protocol_projection;
 mod protocol_read_back;
 mod protocol_realizability;
+mod protocol_monitor_session;
 mod protocol_recording;
 mod protocol_replay_mode;
 mod protocol_role_support;
@@ -79,3 +79,4 @@ mod weak_memory_support;
 )]
 #[path = "zone_support.rs"]
 mod zone_support;
+

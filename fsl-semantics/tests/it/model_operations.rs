@@ -1293,9 +1293,13 @@ fn inherited_members_resolve_through_a_second_alias() {
         &storage,
     )
     .expect("the native clock's original identity is admitted");
-    let native_clock =
-        filament_exact::EffectiveId::construct(None, original_clock, &bounds, &storage)
-            .expect("the native clock identity is admitted");
+    let native_clock = filament_exact::EffectiveId::construct(
+        None,
+        original_clock,
+        &bounds,
+        &storage,
+    )
+    .expect("the native clock identity is admitted");
     let clock_type = declarations
         .types
         .object_type(native_clock.clone())

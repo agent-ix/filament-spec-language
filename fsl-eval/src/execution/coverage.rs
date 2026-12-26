@@ -69,15 +69,7 @@ fn first_outside_body(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<OutsideCoverage>, PrepareFailure> {
-    first_outside_body_with_calls(
-        graph,
-        parameters,
-        body,
-        coverage,
-        bounds,
-        storage,
-        |_, _| {},
-    )
+    first_outside_body_with_calls(graph, parameters, body, coverage, bounds, storage, |_, _| {})
 }
 
 /// Visit the calls preceding the first local coverage failure in clause-node
@@ -279,8 +271,7 @@ fn lists_type_inner(
                 if !visited.insert(key.clone()) {
                     continue;
                 }
-                let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
-                else {
+                let Some(declaration) = graph.scope().types().composite(key, bounds, storage)? else {
                     return Ok(false);
                 };
                 match declaration.shape() {
@@ -369,9 +360,7 @@ fn outside_node(
         && !coverage.lists_type(graph, node.value_type(), bounds, storage)?
     {
         let value_type = node.value_type().checked_copy(bounds, storage)?;
-        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
-            value_type,
-        ))));
+        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
     }
     for child in node.children_iter() {
         bounds.poll()?;
@@ -379,9 +368,7 @@ fn outside_node(
             && !coverage.lists_type(graph, child.value_type(), bounds, storage)?
         {
             let value_type = child.value_type().checked_copy(bounds, storage)?;
-            return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
-                value_type,
-            ))));
+            return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
         }
     }
     let Some(operation) = operation_of(graph, node, bounds, storage)? else {
@@ -491,7 +478,8 @@ fn operation_of(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<CoverageOperation>, Stop> {
-    let coverage_type = |value_type: &ValueType| coverage_type(graph, value_type, bounds, storage);
+    let coverage_type =
+        |value_type: &ValueType| coverage_type(graph, value_type, bounds, storage);
     if let NodeKind::Query { visit, source, .. } = node.kind() {
         let source = node.at(*source);
         return Ok(Some(CoverageOperation {

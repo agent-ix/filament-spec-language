@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed native admission for preparing the invocation's existing inputs.
 
-use filament_contract_model::{
-    CheckedNodeComparisonError, CheckedTraversalBudget, NativeJoinLocus,
-};
-use filament_exact::{
-    Bounds, CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
-};
+use filament_contract_model::{CheckedNodeComparisonError, CheckedTraversalBudget, NativeJoinLocus};
+use filament_exact::{Bounds, CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 /// The unchanged first stop of the original input-preparation context: the
@@ -287,7 +283,11 @@ impl crate::native_row::NativeRowFunding for InputPreparation<'_> {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-76", "FR-940-AC-77")]
-    fn row_reserve(&mut self, _locus: NativeJoinLocus, bytes: u128) -> Result<(), Self::Error> {
+    fn row_reserve(
+        &mut self,
+        _locus: NativeJoinLocus,
+        bytes: u128,
+    ) -> Result<(), Self::Error> {
         self.reserve_bytes(bytes)
     }
 }

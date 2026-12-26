@@ -10,11 +10,11 @@ use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionK
 use fsl_analyze::analyze::{claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay::{
     read_probability_proof_document, BoundedFairProbabilityPhase, ExactProbabilityCertificateCheck,
     ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
 };
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 
 const CLAIM: &str = "probabilistic Likely using ev on M over (m: M::Msg) under every scheduler fair weak Msg::send_a fair strong each Msg::send_b on origin { probability >= 0.95 [ eventually[0,2] holds(m.delivered) ] }\n";
@@ -54,12 +54,10 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     assert_ne!(item, claim_identity(valid.claim("Likely")).unwrap());
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut document =
-        read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
+    let mut document = read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
-        fsl_replay::write_probability_proof_document(&document, limits(), root.bounds().cancel())
-            .unwrap();
+        fsl_replay::write_probability_proof_document(&document, limits(), root.bounds().cancel()).unwrap();
     let binding = crate::prob_world::fixture_claim_binding(&system, claim)
         .expect("the fixture has an `over` binding");
     let ProbForm::Probability {
@@ -108,11 +106,9 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     let world = World::new(&prob_world::link(CLAIM));
     let bytes = produce(&world, "Likely");
     let fixture = FixtureContext::new();
-    assert!(
-        read_probability_proof_document(&bytes, limits(), fixture.bounds().cancel())
-            .unwrap()
-            .is_bounded_fair()
-    );
+    assert!(read_probability_proof_document(&bytes, limits(), fixture.bounds().cancel())
+        .unwrap()
+        .is_bounded_fair());
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
     let claims = world.package.checked().probabilistic_model().claims();
@@ -125,14 +121,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_bounded_fair_observing(
-                claims,
-                &item,
-                &bytes,
-                limits(),
-                fixture.bounds().cancel(),
-                &mut probe,
-            )
+            .check_bounded_fair_observing(claims, &item, &bytes, limits(), fixture.bounds().cancel(), &mut probe)
             .unwrap();
         assert!(probe.has_reached(phase));
         assert!(matches!(
@@ -164,8 +153,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             4 => narrow.scalar_bits = 0,
             _ => unreachable!(),
         }
-        let stopped =
-            subject.check_document(claims, &item, &bytes, narrow, fixture.bounds().cancel());
+        let stopped = subject.check_document(claims, &item, &bytes, narrow, fixture.bounds().cancel());
         assert!(
             matches!(
                 stopped,
@@ -340,7 +328,10 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let initial = system
         .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs");
-    let actions = system.actions(&initial[0], &mut exec).unwrap().unwrap();
+    let actions = system
+        .actions(&initial[0], &mut exec)
+        .unwrap()
+        .unwrap();
     assert_eq!(actions.len(), 4);
     let receivers: std::collections::BTreeSet<_> = actions
         .iter()

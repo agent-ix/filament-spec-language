@@ -3,10 +3,10 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
-#[path = "../support/route.rs"]
-mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 #[allow(

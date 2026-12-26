@@ -8,9 +8,9 @@
 //! provided document: the executor admits the document by FR-106
 //! (FR-098).
 
-pub use crate::request::ObjectEnvironmentRef;
 use fsl_foundation::Code;
 use fsl_semantics::model::observation::write_environment_document;
+pub use crate::request::ObjectEnvironmentRef;
 pub use fsl_semantics::model::observation::{
     EnvironmentLabels, EnvironmentModel, EnvironmentObject, EnvironmentPopulation,
 };
@@ -68,6 +68,7 @@ impl ObjectEnvironmentRefusal {
         }
     }
 }
+
 
 fn path(inner: &str) -> String {
     format!("{MEMBER}.{inner}")

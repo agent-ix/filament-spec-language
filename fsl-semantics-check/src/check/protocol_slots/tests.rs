@@ -488,13 +488,12 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     let text = workers("scope");
     let graph = checks(&text);
     let CheckedLifetime::Scope(held) = graph
-        .checked()
-        .protocol("Workers")
-        .expect("checked")
-        .slots()
-        .replicated_roles()[0]
-        .lifetime()
-    else {
+            .checked()
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime() else {
         panic!("a scope lifetime");
     };
     assert_eq!(held, &Some(node_id(&text, "S")));
@@ -505,13 +504,12 @@ fn readers_are_recorded_and_a_scope_role_records_its_region() {
     );
     let graph = checks(&text);
     let CheckedLifetime::Scope(held) = graph
-        .checked()
-        .protocol("Workers")
-        .expect("checked")
-        .slots()
-        .replicated_roles()[0]
-        .lifetime()
-    else {
+            .checked()
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime() else {
         panic!("a scope lifetime");
     };
     assert_eq!(held, &Some(node_id(&text, "Main")));
@@ -626,13 +624,12 @@ fn send_and_receive_are_owned_by_their_channel_roles_and_count_in_the_region() {
         );
     let graph = checks(&scoped);
     let CheckedLifetime::Scope(held) = graph
-        .checked()
-        .protocol("Workers")
-        .expect("checked")
-        .slots()
-        .replicated_roles()[0]
-        .lifetime()
-    else {
+            .checked()
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime() else {
         panic!("a scope lifetime");
     };
     assert_eq!(held, &Some(node_id(&scoped, "Main")));
@@ -792,13 +789,12 @@ fn a_commit_by_a_scope_role_counts_in_its_region() {
     );
     let graph = checks(&text);
     let CheckedLifetime::Scope(held) = graph
-        .checked()
-        .protocol("Workers")
-        .expect("checked")
-        .slots()
-        .replicated_roles()[0]
-        .lifetime()
-    else {
+            .checked()
+            .protocol("Workers")
+            .expect("checked")
+            .slots()
+            .replicated_roles()[0]
+            .lifetime() else {
         panic!("a scope lifetime");
     };
     assert_eq!(held, &Some(node_id(&text, "Main")));

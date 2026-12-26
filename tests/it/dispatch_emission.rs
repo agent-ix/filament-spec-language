@@ -577,11 +577,15 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
 #[test]
 fn an_omitted_optional_parameter_matches_an_explicit_absent_call() {
     let document = optional_parameter_model();
-    let (omitted_checked, omitted_cancel) =
-        compile_with_model(document.clone(), &optional_note_source(""));
+    let (omitted_checked, omitted_cancel) = compile_with_model(
+        document.clone(),
+        &optional_note_source(""),
+    );
     let omitted = emit_checked(&omitted_checked, &omitted_cancel);
-    let (explicit_checked, explicit_cancel) =
-        compile_with_model(document, &optional_note_source("absent"));
+    let (explicit_checked, explicit_cancel) = compile_with_model(
+        document,
+        &optional_note_source("absent"),
+    );
     let explicit_absent = emit_checked(&explicit_checked, &explicit_cancel);
     let omitted_wire: Value = serde_json::from_slice(&omitted).expect("omitted package JSON");
     let explicit_wire: Value =

@@ -83,7 +83,14 @@ pub(super) fn admit_initial<T, K: RootKey, P, E, I, C: ?Sized>(
     ctx: &mut C,
 ) -> Result<Vec<(usize, P)>, Refused<E, I>> {
     if let Some(bytes) = ceiling {
-        return admit_bounded_initial(max_states, bytes, |_, ctx| next(ctx), key, declaration, ctx);
+        return admit_bounded_initial(
+            max_states,
+            bytes,
+            |_, ctx| next(ctx),
+            key,
+            declaration,
+            ctx,
+        );
     }
     let mut roots = BTreeMap::new();
     let mut index = 0_usize;
@@ -123,9 +130,7 @@ pub(super) fn admit_bounded_initial<T, K: RootKey, P, E, I, C: ?Sized>(
     let result = (|| {
         let mut roots = Vec::new();
         for index in 0.. {
-            let Some(state) = next(&roots, ctx) else {
-                break;
-            };
+            let Some(state) = next(&roots, ctx) else { break };
             let state = state.map_err(Refused::Construction)?;
             #[cfg(feature = "test-support")]
             KEYED.with(|keyed| keyed.set(keyed.get().saturating_add(1)));

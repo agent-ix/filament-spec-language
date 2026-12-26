@@ -173,7 +173,12 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
 }
 
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
-fn source_clock_comparison_admits_its_operand_sizes<'model, S: Scenario<'model>>(scenario: &mut S) {
+fn source_clock_comparison_admits_its_operand_sizes<
+    'model,
+    S: Scenario<'model>,
+>(
+    scenario: &mut S,
+) {
     let (request, claim, _) = scenario.fixture(0);
     let setup = shared(Cancel::new());
     let system = ModelSystem::new(request, &mut setup.ctx_mut()).expect("the system admits");

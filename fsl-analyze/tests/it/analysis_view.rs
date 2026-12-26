@@ -30,9 +30,8 @@ fn both_views_read_equal_facts_for_the_counter_package() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let domain =
-        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
-            .expect("the Counter domain package admits");
+    let domain = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
+        .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new(UNIT).expect("a library name"),
@@ -83,11 +82,9 @@ fn both_views_read_equal_facts_for_the_counter_package() {
         .iter()
         .any(|(name, _)| name == "Noop"));
     for row in bytes.clause_names() {
-        let source_subject = source
-            .temporal_subject(&row.declaration, fixture_bounds(), fixture_storage())
+        let source_subject = source.temporal_subject(&row.declaration, fixture_bounds(), fixture_storage())
             .expect("the source subject read fits");
-        let byte_subject = bytes
-            .temporal_subject(&row.declaration, fixture_bounds(), fixture_storage())
+        let byte_subject = bytes.temporal_subject(&row.declaration, fixture_bounds(), fixture_storage())
             .expect("the package subject read fits");
         let over_source = format!("{source_subject:?}");
         let over_bytes = format!("{byte_subject:?}");
@@ -116,9 +113,7 @@ fn value_record_views_and_observed_applications_equal_the_source() {
             ("AtMostTwo", "", "always holds(c.value <= 2)"),
         ],
     );
-    let domain =
-        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
-            .unwrap();
+    let domain = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage()).unwrap();
     let mixed = fsl_package::read_evaluation_package(
         &package,
         fsl_semantics::library::LibraryName::new(UNIT).unwrap(),
@@ -149,12 +144,7 @@ fn value_record_views_and_observed_applications_equal_the_source() {
          function Other using v(x: Int[0, 9]): Integer pure { x + 1 }\n\
          function Ready using v(s: Status): Boolean pure { s = Status::MID }",
     );
-    let domain = fsl_model_intake::package_input(
-        std::iter::empty::<&[u8]>(),
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .unwrap();
+    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), fixture_bounds(), fixture_storage()).unwrap();
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("package").unwrap(),
@@ -171,20 +161,8 @@ fn value_record_views_and_observed_applications_equal_the_source() {
     .unwrap();
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities = fsl_package::identity_rows(
-        &read.emission(),
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .unwrap();
-    let equality = fsl_package::equality_witness(
-        &read.emission(),
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .unwrap();
+    let identities = fsl_package::identity_rows(&read.emission(), &admitted, witness_bounds, &witness_storage).unwrap();
+    let equality = fsl_package::equality_witness(&read.emission(), &admitted, witness_bounds, &witness_storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -220,24 +198,14 @@ fn value_record_views_and_observed_applications_equal_the_source() {
         assert_eq!(record.occurrence, row.occurrence.ordinal);
         assert_eq!(read.package().path_condition(record).len(), 1);
         assert!(!record.extent_roots.is_empty());
-        assert!(bare
-            .node_key(&record.result_bound, fixture_bounds(), fixture_storage())
-            .unwrap()
-            .is_some());
+        assert!(bare.node_key(&record.result_bound, fixture_bounds(), fixture_storage()).unwrap().is_some());
         let claim = fsl_replay::OccurrenceKey::new(
-            bare.node_key(&row.claim, fixture_bounds(), fixture_storage())
-                .unwrap()
-                .unwrap(),
+            bare.node_key(&row.claim, fixture_bounds(), fixture_storage()).unwrap().unwrap(),
             fsl_replay_base::test_support::fixture_origin("expression", row.occurrence.ordinal),
         );
         let source_target = fsl_replay::value_check::ValueTarget::select(
-            &source,
-            "Guarded",
-            &claim,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .unwrap();
+            &source, "Guarded", &claim, fixture_bounds(), fixture_storage(),
+        ).unwrap();
         let package_target = fsl_replay::value_check::ValueTarget::select_package(
             &bare,
             &bare.value_function("Guarded").unwrap(),
@@ -251,37 +219,28 @@ fn value_record_views_and_observed_applications_equal_the_source() {
             fsl_replay::value_check::ClaimForm::ScalarOperation
         );
         for flag in [false, true] {
-            let assignment = [
-                Value::Integer(fixture_integer_value(3)),
-                Value::Boolean(flag),
-            ];
+            let assignment = [Value::Integer(fixture_integer_value(3)), Value::Boolean(flag)];
             assert_eq!(
                 package_target
                     .evaluate(&assignment, &mut crate::route::TestRoot::new().exec())
                     .unwrap(),
-                source_target
-                    .evaluate(&assignment, &mut crate::route::TestRoot::new().exec())
-                    .unwrap()
+                source_target.evaluate(&assignment, &mut crate::route::TestRoot::new().exec()).unwrap()
             );
         }
     }
     let world = bare.world(fixture_bounds(), fixture_storage()).unwrap();
-    let ready_body = bare
-        .function_body("Ready", fixture_bounds(), fixture_storage())
-        .unwrap()
-        .unwrap();
+    let ready_body = bare.function_body("Ready", fixture_bounds(), fixture_storage())
+        .unwrap().unwrap();
     let ready = fsl_replay::value_check::ValueTarget::select_package(
-        &bare,
-        &bare.value_function("Ready").unwrap(),
-        ready_body
-            .occurrences
-            .iter()
-            .find(|key| matches!(key.origin().role().as_str(), "claim" | "declaration"))
-            .unwrap(),
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .unwrap();
+            &bare,
+            &bare.value_function("Ready").unwrap(),
+            ready_body.occurrences
+                .iter()
+                .find(|key| matches!(key.origin().role().as_str(), "claim" | "declaration"))
+                .unwrap(),
+            fixture_bounds(),
+            fixture_storage(),
+        ).unwrap();
     let fsl_replay::value_check::ParameterDomain::Values(enums) = ready.parameters()[0].domain()
     else {
         panic!("enum parameter")
@@ -290,17 +249,11 @@ fn value_record_views_and_observed_applications_equal_the_source() {
     for (name, arguments) in [
         (
             "Guarded",
-            vec![
-                Value::Integer(fixture_integer_value(3)),
-                Value::Boolean(false),
-            ],
+            vec![Value::Integer(fixture_integer_value(3)), Value::Boolean(false)],
         ),
         (
             "Guarded",
-            vec![
-                Value::Integer(fixture_integer_value(3)),
-                Value::Boolean(true),
-            ],
+            vec![Value::Integer(fixture_integer_value(3)), Value::Boolean(true)],
         ),
         ("Other", vec![Value::Integer(fixture_integer_value(3))]),
         (
@@ -330,8 +283,13 @@ fn value_record_views_and_observed_applications_equal_the_source() {
             &mut root.exec(),
             options,
         );
-        let right =
-            bare.call_observing_applications(&name, arguments, &objects, &mut root.exec(), options);
+        let right = bare.call_observing_applications(
+            &name,
+            arguments,
+            &objects,
+            &mut root.exec(),
+            options,
+        );
         assert_eq!(right.observed.len(), left.observed.len());
         for ((right_location, right_value), (left_location, left_value)) in
             right.observed.iter().zip(&left.observed)

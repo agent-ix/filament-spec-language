@@ -201,7 +201,11 @@ fn clip(request: &HybridSolveRequest<'_>) -> Option<ClippedTimeout> {
 
 fn clip_budget(time_seconds: Option<u64>, deadline_ms: Option<u64>) -> Option<ClippedTimeout> {
     let remaining = deadline_ms.map(Duration::from_millis);
-    Timeout::clip_optional(Setting::HybridMaxSolverTime, time_seconds, remaining)
+    Timeout::clip_optional(
+        Setting::HybridMaxSolverTime,
+        time_seconds,
+        remaining,
+    )
 }
 
 /// The existing request budget produces one absolute solver deadline.

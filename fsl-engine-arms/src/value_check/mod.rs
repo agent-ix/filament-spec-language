@@ -441,7 +441,9 @@ fn halted<E>(halt: Halt, ctx: &EvalContext<'_>) -> Result<ValueOutcome<E>, Value
         Halt::Stop(stop) => ctx
             .portable_stop(stop, None)
             .map(|record| ValueOutcome::Stopped(Stop::Stopped(record)))
-            .map_err(|fsl_foundation::stop_record::NotAStop(stop)| ValueRefusal::KernelStop(stop)),
+            .map_err(|fsl_foundation::stop_record::NotAStop(stop)| {
+                ValueRefusal::KernelStop(stop)
+            }),
         Halt::Fault(fault) => Err(ValueRefusal::Fault(fault)),
     }
 }

@@ -55,7 +55,10 @@ pub fn read_supplied_limits(
     let serde_json::Value::Object(members) = value else {
         return Err(SuppliedLimitsRefusal::NotAnObject);
     };
-    if let Some(name) = members.keys().find(|name| name.as_str() != MAGNITUDE) {
+    if let Some(name) = members
+        .keys()
+        .find(|name| name.as_str() != MAGNITUDE)
+    {
         return Err(SuppliedLimitsRefusal::UnknownMember { name: name.clone() });
     }
     let magnitude = members

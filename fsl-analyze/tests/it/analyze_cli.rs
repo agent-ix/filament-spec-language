@@ -1299,7 +1299,11 @@ fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_lim
     for (limit, value) in fsl_replay::ModelCheckLimits::default().used() {
         assert_eq!(accounting["limits"][limit.as_str()], value);
     }
-    for absent in ["seed", "witness_samples", "load_buffering_diagnostics"] {
+    for absent in [
+        "seed",
+        "witness_samples",
+        "load_buffering_diagnostics",
+    ] {
         assert!(accounting.get(absent).is_none(), "{item}");
     }
     assert_eq!(run.exit, 22);

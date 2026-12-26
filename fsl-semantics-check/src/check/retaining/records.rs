@@ -231,12 +231,7 @@ pub(in crate::check) fn check(
         &binders,
         exact,
     )
-    .map_err(|stop| {
-        vec![crate::check::stage_exec::stop_refusal(
-            &root(Origin::Expression),
-            &stop,
-        )]
-    })?
+    .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?
     .map_err(|fault| {
         vec![SemanticCheckRefusal {
             location: root(Origin::Expression),
@@ -536,12 +531,7 @@ fn classify_accesses(
     let types = scope
         .types()
         .checked_copy(exact.bounds(), exact.storage())
-        .map_err(|stop| {
-            vec![crate::check::stage_exec::stop_refusal(
-                &root(Origin::Expression),
-                &stop,
-            )]
-        })?;
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&root(Origin::Expression), &stop)])?;
     let model = crate::model::state::StateModel::from_views(
         views,
         types,
@@ -999,9 +989,7 @@ fn publish_temporal(
                         references::ModelReferences::new(objects.clone(), [], None),
                         reading.exact,
                     )
-                    .map_err(|stop| {
-                        vec![crate::check::stage_exec::stop_refusal(&location, &stop)]
-                    })?;
+                    .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?;
                     match requirements.entry(OccurrenceKey::new(
                         claims::wire(temporal_key.clone()),
                         claim.clone(),

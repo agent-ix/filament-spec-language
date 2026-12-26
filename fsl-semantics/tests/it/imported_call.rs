@@ -85,12 +85,7 @@ pub(crate) fn admitted_library(
     };
     Ok(AdmittedImport {
         identity: library,
-        view: ImportView::of(
-            &package,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
-        .expect("a valid import view"),
+        view: ImportView::of(&package, &crate::kernel::bounds(), &crate::kernel::storage()).expect("a valid import view"),
         graph: Arc::new(graph),
     })
 }

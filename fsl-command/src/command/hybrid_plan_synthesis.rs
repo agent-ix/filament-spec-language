@@ -100,7 +100,7 @@ fn has_hybrid_provider(settle: &super::settle::Settle<'_, '_>) -> bool {
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
 #[implements("FR-1010-AC-3")]
 fn settle_generated_claim(
-    context: GeneratedClaimContext<'_, '_, '_>,
+    context: GeneratedClaimContext<'_, '_ , '_>,
     generated: &str,
     claim: &str,
 ) -> super::Result<Option<SettledRun>> {
@@ -154,9 +154,7 @@ fn settle_generated_claim(
         ctx.builder(),
     )
     .map_err(|failure| match failure {
-        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => {
-            super::RunCause::NativeStop(stop)
-        }
+        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => super::RunCause::NativeStop(stop),
         adapter::HybridCandidateAdmissionFailure::Admission
         | adapter::HybridCandidateAdmissionFailure::Evidence => super::RunCause::AnalyzeFault,
     })?;
@@ -415,7 +413,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
 
 #[implements("FR-1021-AC-1")]
 fn provider_validates_final_mode_candidate(
-    context: GeneratedClaimContext<'_, '_, '_>,
+    context: GeneratedClaimContext<'_, '_ , '_>,
     generated: &str,
     claim: &str,
     synthesis: &CheckedHybridSynthesis,
@@ -624,7 +622,7 @@ fn hybrid_plan_states(
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
 #[implements("FR-1037-AC-4")]
-pub(super) fn run(context: HybridPlanRun<'_, '_, '_>) -> super::Result<super::RunResult> {
+pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::RunResult> {
     let HybridPlanRun {
         directory,
         source,
@@ -1041,8 +1039,9 @@ mod tests {
     #[test]
     fn a_candidate_cancellation_keeps_its_cause_at_every_checkpoint() {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let native =
-                super::super::RunCause::NativeStop(filament_exact::Stop::Cancelled { cause });
+            let native = super::super::RunCause::NativeStop(filament_exact::Stop::Cancelled {
+                cause,
+            });
             let spine = super::super::RunCause::SpineRun(Box::new(
                 fsl_replay::spine::RunRefusal::Cancelled(cause),
             ));

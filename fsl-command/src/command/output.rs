@@ -924,9 +924,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 Some("unsupported-selection")
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
-            RunCause::NativeStop(stop) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
-            }
+            RunCause::NativeStop(stop) => Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1),
             RunCause::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
                 Some(CatalogCoded::catalog_code(error.as_ref()).cause())

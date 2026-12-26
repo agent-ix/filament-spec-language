@@ -76,7 +76,8 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
             .over_type
             .checked_copy(ctx.bounds(), ctx.builder())
             .expect("the fixture type fits");
-        let ValueType::Reference(ty) = &over_type else {
+        let ValueType::Reference(ty) = &over_type
+        else {
             panic!("reference over")
         };
         let mut effective_type: Option<EffectiveId> = None;

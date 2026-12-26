@@ -613,11 +613,7 @@ fn bound_literal(form: &TypeForm, index: usize) -> Result<IntegerLiteral, TypeFo
     IntegerLiteral::parse(bound_text(form, index)?).ok_or_else(|| malformed(form))
 }
 
-fn bound_integer(
-    form: &TypeForm,
-    index: usize,
-    exact: Exact<'_>,
-) -> Result<Integer, TypeFormError> {
+fn bound_integer(form: &TypeForm, index: usize, exact: Exact<'_>) -> Result<Integer, TypeFormError> {
     bound_literal(form, index)?
         .to_integer(exact.bounds(), exact.storage())
         .map_err(|stop| stopped(form, stop))
@@ -664,11 +660,7 @@ fn only_argument(form: &TypeForm) -> Result<&TypeForm, TypeFormError> {
     }
 }
 
-fn interval(
-    form: &TypeForm,
-    lower: usize,
-    exact: Exact<'_>,
-) -> Result<IntegerInterval, TypeFormError> {
+fn interval(form: &TypeForm, lower: usize, exact: Exact<'_>) -> Result<IntegerInterval, TypeFormError> {
     IntegerInterval::construct(
         bound_integer(form, lower, exact)?,
         bound_integer(form, lower + 1, exact)?,
@@ -870,19 +862,16 @@ fn quantity_bound(
             span: bound.unit.span,
         }
     })?;
-    let magnitude =
-        super::probabilistic::exact_value(&bound.magnitude, 65_536, exact).map_err(|fault| {
-            TypeFormError {
-                fault: match fault {
-                    super::probabilistic::ExactFault::Stopped(stop) => TypeFormFault::Stopped(stop),
-                    super::probabilistic::ExactFault::ZeroDenominator
-                    | super::probabilistic::ExactFault::AboveCeiling { .. } => {
-                        TypeFormFault::Malformed
-                    }
-                },
-                span: bound.magnitude.span,
-            }
-        })?;
+    let magnitude = super::probabilistic::exact_value(&bound.magnitude, 65_536, exact).map_err(
+        |fault| TypeFormError {
+            fault: match fault {
+                super::probabilistic::ExactFault::Stopped(stop) => TypeFormFault::Stopped(stop),
+                super::probabilistic::ExactFault::ZeroDenominator
+                | super::probabilistic::ExactFault::AboveCeiling { .. } => TypeFormFault::Malformed,
+            },
+            span: bound.magnitude.span,
+        },
+    )?;
     let source_quantity = Quantity::new(magnitude, source_id);
     let error = |fault| TypeFormError {
         fault,
@@ -1457,8 +1446,7 @@ mod tests {
         assert_eq!(
             resolved.key(),
             &ValueType::Int(
-                crate::check::test_exact::exact()
-                    .interval(Integer::from(0_i64), Integer::from(3_i64))
+                crate::check::test_exact::exact().interval(Integer::from(0_i64), Integer::from(3_i64))
                     .expect("ordered bounds"),
             )
         );
@@ -1506,11 +1494,7 @@ mod tests {
     }
 
     fn resolve_in(scope: &Scope, form: &TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
-        resolve_type_form(
-            &scope.in_source(None, crate::check::test_exact::exact()),
-            form,
-            &root_location(),
-        )
+        resolve_type_form(&scope.in_source(None, crate::check::test_exact::exact()), form, &root_location())
     }
 
     fn resolve(form: &TypeForm) -> Result<ValueType, SemanticCheckRefusal> {
@@ -1538,6 +1522,7 @@ mod tests {
                 Vec::new(),
             )],
         )
+        
     }
 
     /// FR-091-OQ-4 (TC-405): `Float32[mode]`/`Float64[mode]` resolve to a
@@ -1649,8 +1634,7 @@ mod tests {
         assert_eq!(
             exact.carrier(),
             &QuantityCarrier::Integer {
-                domain: crate::check::test_exact::exact()
-                    .interval(Integer::from(-2_i64), Integer::from(2_i64))
+                domain: crate::check::test_exact::exact().interval(Integer::from(-2_i64), Integer::from(2_i64))
                     .expect("ordered bounds"),
                 rounding: RoundingMode::Exact,
             }
@@ -1922,9 +1906,7 @@ mod tests {
         let scope = scope_with(object_type("M::A"), Vec::new());
         assert_eq!(
             resolve_in(&scope, &reference("M::A")).expect("M::A is declared"),
-            ValueType::Reference(crate::check::test_exact::effective_id(
-                None, "fixture", "o7"
-            ))
+            ValueType::Reference(crate::check::test_exact::effective_id(None, "fixture", "o7"))
         );
         let refusal = resolve_in(&scope, &reference("M::B")).unwrap_err();
         assert!(
@@ -2123,7 +2105,10 @@ mod stack_safe_type_form_carried_tests {
         let names = OneUnit::new(metre());
         let (mut accepted, mut refused) = (0, 0);
         for form in carriers() {
-            let new = format!("{:?}", carried_quantity_type(metre(), &form, names.exact()));
+            let new = format!(
+                "{:?}",
+                carried_quantity_type(metre(), &form, names.exact())
+            );
             let old = format!(
                 "{:?}",
                 carried_quantity_type_recursive(&names, metre(), &form)

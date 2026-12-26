@@ -751,7 +751,12 @@ fn try_read_back(
         .insert_domain_package_document(package_identity(document), document)
         .expect("a fresh evidence key");
     let (admitted, _) = admitted_of(read_with(&emission, &evidence));
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &admitted,
+        &bounds,
+        &storage,
+    )
         .expect("the identity rows join the package");
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(

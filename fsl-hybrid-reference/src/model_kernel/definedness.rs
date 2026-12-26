@@ -214,8 +214,7 @@ fn raw_inner<'a>(
                     continue;
                 }
                 let found = expression::raw(source, value, reads, delta, resources)?.number();
-                let bound = interval::numeric_bounds(ty, resources)?
-                    .expect("source guards have numeric ranges");
+                let bound = interval::numeric_bounds(ty, resources)?.expect("source guards have numeric ranges");
                 let numbers = resources.numbers();
                 let below = matches!((&bound.lower, &found.upper), (Some(lower), Some(upper)) if numbers.compare(upper, lower, filament_exact::OrderingOperator::Less)?);
                 let above = matches!((&bound.upper, &found.lower), (Some(upper), Some(lower)) if numbers.compare(lower, upper, filament_exact::OrderingOperator::Greater)?);
@@ -236,27 +235,20 @@ fn raw_inner<'a>(
                     });
                     continue;
                 }
-                let inside = match bound.lower.as_ref() {
-                    None => true,
-                    Some(lower) => match found.lower.as_ref() {
-                        Some(value) => numbers.compare(
-                            value,
-                            lower,
-                            filament_exact::OrderingOperator::GreaterOrEqual,
-                        )?,
-                        None => false,
-                    },
-                } && match bound.upper.as_ref() {
-                    None => true,
-                    Some(upper) => match found.upper.as_ref() {
-                        Some(value) => numbers.compare(
-                            value,
-                            upper,
-                            filament_exact::OrderingOperator::LessOrEqual,
-                        )?,
-                        None => false,
-                    },
-                };
+                let inside =
+                    match bound.lower.as_ref() {
+                        None => true,
+                        Some(lower) => match found.lower.as_ref() {
+                            Some(value) => numbers.compare(value, lower, filament_exact::OrderingOperator::GreaterOrEqual)?,
+                            None => false,
+                        }
+                    } && match bound.upper.as_ref() {
+                        None => true,
+                        Some(upper) => match found.upper.as_ref() {
+                            Some(value) => numbers.compare(value, upper, filament_exact::OrderingOperator::LessOrEqual)?,
+                            None => false,
+                        }
+                    };
                 values.push(if inside { definition } else { Def::Maybe });
             }
         }
@@ -317,13 +309,10 @@ mod tests {
             Box::new(HybridTerm::Boolean(false)),
             Box::new(HybridTerm::Compare(
                 fsl_semantics::check::CompareOp::Eq,
-                Box::new(
-                    bad.checked_copy(
-                        fsl_replay_base::test_support::fixture_bounds(),
-                        fsl_replay_base::test_support::fixture_storage(),
-                    )
-                    .expect("bounded term copy"),
-                ),
+                Box::new(bad.checked_copy(
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                ).expect("bounded term copy")),
                 Box::new(number(0_i64)),
             )),
         );

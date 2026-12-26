@@ -102,14 +102,17 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             &storage,
         )
         .unwrap();
-    let expected =
-        super::super::runtime_authority_observation::observe(&Ok(direct), &bounds, &storage)
-            .unwrap_or_else(|failure| {
-                panic!(
-                    "fixture ingress: {}",
-                    serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
-                )
-            });
+    let expected = super::super::runtime_authority_observation::observe(
+        &Ok(direct),
+        &bounds,
+        &storage,
+    )
+        .unwrap_or_else(|failure| {
+            panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            )
+        });
     let mut compilation = SpineLimits::default();
     compilation.imports.work = 100000000;
     let expected = Expected::Value { value: expected };

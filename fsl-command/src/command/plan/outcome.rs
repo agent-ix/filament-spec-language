@@ -346,18 +346,12 @@ fn result_value(
             value
         }
         PlanResult::Analysis(record) => {
-            let wire = fsl_foundation::identity_text::WireLimits::new(
-                route_ctx.bounds(),
-                route_ctx.builder(),
-            );
-            let mut entry =
-                fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner, &wire)
-                    .map_err(|error| match error {
-                        fsl_replay::CauseCodecError::Stopped(stop) => {
-                            super::super::ctx_stop(route_ctx, stop)
-                        }
-                        error => RunCause::clause_output(NativeRunResultError::from(error)),
-                    })?;
+            let wire = fsl_foundation::identity_text::WireLimits::new(route_ctx.bounds(), route_ctx.builder());
+            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner, &wire)
+                .map_err(|error| match error {
+                    fsl_replay::CauseCodecError::Stopped(stop) => super::super::ctx_stop(route_ctx, stop),
+                    error => RunCause::clause_output(NativeRunResultError::from(error)),
+                })?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -392,12 +386,8 @@ fn result_value(
             super::super::model_based_test::result_record(record, package, route_ctx)?
                 .to_json_bounded(route_ctx.bounds(), output_owner, route_ctx.builder())
                 .map_err(|error| match error {
-                    BoundedModelResultWriteError::Stopped(stop) => {
-                        super::super::ctx_stop(route_ctx, stop)
-                    }
-                    BoundedModelResultWriteError::ProjectedNodes(failure) => {
-                        RunCause::PlanOutputAdmission(failure)
-                    }
+                    BoundedModelResultWriteError::Stopped(stop) => super::super::ctx_stop(route_ctx, stop),
+                    BoundedModelResultWriteError::ProjectedNodes(failure) => RunCause::PlanOutputAdmission(failure),
                     BoundedModelResultWriteError::Json(error) => json_error(error),
                 })?
         }

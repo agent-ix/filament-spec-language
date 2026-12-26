@@ -30,13 +30,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::model_check::exec;
-#[cfg(test)]
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, Vertex};
 use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
 use fsl_foundation::exec::Exec;
+#[cfg(test)]
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
 #[cfg(test)]
 use fsl_foundation::exec::StorageOwner;
 use fsl_foundation::stop_record::StopRecord;

@@ -56,11 +56,7 @@ pub(super) fn admit_instance(
 }
 
 #[implements("FR-1051-AC-43")]
-fn text(
-    value: &str,
-    held: &mut StorageLease,
-    ctx: &fsl_eval::context::EvalContext<'_>,
-) -> Result<String, ReplayRefusal> {
+fn text(value: &str, held: &mut StorageLease, ctx: &fsl_eval::context::EvalContext<'_>) -> Result<String, ReplayRefusal> {
     reserve_scratch(ctx, held, value.len())?;
     let mut result = String::new();
     result.try_reserve_exact(value.len()).map_err(|_| {
@@ -80,10 +76,7 @@ pub(super) fn checked_scope(
     owner: &mut OutputAdmission,
     ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<serde_json::Value, ReplayRefusal> {
-    let mut held = ctx
-        .builder()
-        .reserve(0)
-        .map_err(|stop| stop_refusal(ctx, stop))?;
+    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
     let mut initial = BTreeSet::new();
     for document in &subject.binding.initial {
         reserve_scratch(ctx, &mut held, std::mem::size_of::<(String, String)>())?;
@@ -95,11 +88,7 @@ pub(super) fn checked_scope(
     let mut universes: BTreeMap<DeclarationKey, Vec<String>> = BTreeMap::new();
     for universe in &subject.binding.universes {
         if !universes.contains_key(&universe.population) {
-            reserve_scratch(
-                ctx,
-                &mut held,
-                std::mem::size_of::<(DeclarationKey, Vec<String>)>(),
-            )?;
+            reserve_scratch(ctx, &mut held, std::mem::size_of::<(DeclarationKey, Vec<String>)>())?;
             universes.insert(
                 DeclarationKey {
                     package: text(&universe.population.package, &mut held, ctx)?,
@@ -139,9 +128,7 @@ pub(super) fn checked_scope(
         .map_err(|_| ReplayRefusal::ReplayMaterializationHostAllocationFailed { requested })?;
     bounds.extend(subject.proof_bounds.iter());
     order_bounds(&mut bounds, ctx)?;
-    ctx.bounds()
-        .poll()
-        .map_err(|stop| stop_refusal(ctx, stop))?;
+    ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
     bounds.dedup();
     project_settlement_scope(
         &initial,
@@ -182,9 +169,7 @@ fn order_bounds(
     for index in 1..bounds.len() {
         let mut at = index;
         while at > 0 {
-            ctx.bounds()
-                .poll()
-                .map_err(|stop| stop_refusal(ctx, stop))?;
+            ctx.bounds().poll().map_err(|stop| stop_refusal(ctx, stop))?;
             let (earlier, later) = (bounds[at - 1], bounds[at]);
             if (earlier.domain(), earlier.kind(), earlier.bound())
                 <= (later.domain(), later.kind(), later.bound())

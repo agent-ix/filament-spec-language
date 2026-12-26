@@ -295,8 +295,7 @@ fn missing_relation_owner_fact_is_a_typed_refusal_before_contract_checker() {
 
     let model = config_version().document();
     let packages =
-        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
-            .expect("the selected model admits");
+        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage()).expect("the selected model admits");
     let admitted = fsl_package::admit_checked_package(
         &malformed,
         &packages,
@@ -305,11 +304,7 @@ fn missing_relation_owner_fact_is_a_typed_refusal_before_contract_checker() {
     .expect("legacy omission is admitted before typed form selection");
     let bare = BarePackage::new(&admitted);
     let form_refusal = bare
-        .model_relation_form(
-            &bare.claim_name("Det").expect("relation claim row"),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .model_relation_form(&bare.claim_name("Det").expect("relation claim row"), fixture_bounds(), fixture_storage())
         .expect_err("the missing owner fact gets a typed form refusal");
     assert!(matches!(
         form_refusal,

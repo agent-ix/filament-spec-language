@@ -39,7 +39,11 @@ fn dense_failure(
     .unwrap();
     let roots = crate::TimedModelNodes::from_admitted_funded(admitted, &mut preparation).unwrap();
     let operations = state
-        .operation_table(&std::collections::BTreeMap::new(), bounds, storage)
+        .operation_table(
+            &std::collections::BTreeMap::new(),
+            bounds,
+            storage,
+        )
         .unwrap();
     crate::BarePackage::new(admitted)
         .direct_dense_tables(state, &operations, &roots, &keys, &mut preparation)
@@ -295,8 +299,8 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         filament_semantic_value::declaration::TypeEnvironment::default(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     );
-    let (bounds, storage) =
-        V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
     let mut checked = 0;
     for case in vectors["reader_cases"].as_array().unwrap() {
         if case["expected"] != "admitted" {

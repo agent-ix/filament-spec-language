@@ -38,7 +38,11 @@ fn member(name: &str) -> ValuePathStep {
     ValuePathStep::Member(name.to_owned())
 }
 
-fn evaluate(unit: &Unit, clause: &str, observations: &AdmittedObservations) -> ClauseEvaluation {
+fn evaluate(
+    unit: &Unit,
+    clause: &str,
+    observations: &AdmittedObservations,
+) -> ClauseEvaluation {
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let name = QualifiedName::unqualified(clause, fixture.bounds(), fixture.storage())

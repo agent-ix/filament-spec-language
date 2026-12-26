@@ -88,7 +88,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
             crate::test_support::fixture_bounds(),
             crate::test_support::fixture_storage(),
         )
-        .expect("the empty environment is valid"),
+            .expect("the empty environment is valid"),
     );
     let identity = |name: &str| {
         ModelTransition::new(
@@ -100,9 +100,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         .expect("a canonical transition")
     };
     let (reply, timeout) = (identity("reply"), identity("timeout"));
-    let delay = |identity: &ModelTransition,
-                 choice: Option<u32>,
-                 delay: filament_exact::StorageBox<Rational>| Draw {
+    let delay = |identity: &ModelTransition, choice: Option<u32>, delay: filament_exact::StorageBox<Rational>| Draw {
         choice,
         value: DrawValue::Delay {
             identity: identity.clone(),
@@ -202,10 +200,7 @@ fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
         .get("end")
         .is_none());
 
-    let mut missing_horizon = witness(
-        vec![raced.clone(), stutter.clone()],
-        Some(SampleEnd::Complete),
-    );
+    let mut missing_horizon = witness(vec![raced.clone(), stutter.clone()], Some(SampleEnd::Complete));
     missing_horizon.value = WitnessValue::Measure(MeasureValue::Censored { horizon: None });
     assert_eq!(
         spelled(&missing_horizon, &types)

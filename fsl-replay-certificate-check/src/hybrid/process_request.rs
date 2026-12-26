@@ -7,9 +7,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
-    read_checked_package, read_checked_package_bounded, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, NativeJoinLocus,
-    NativeJoinLocusSource, TemporalForm,
+    read_checked_package, read_checked_package_bounded,
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
 };
 use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -264,24 +264,15 @@ impl ProcessValidation<'_> {
         context: &HybridProcessPackageContext,
     ) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
         let result = read_checked_package_bounded(
-            bytes,
-            context.limits,
-            &context.evidence,
-            self.bounds,
-            self.storage,
+            bytes, context.limits, &context.evidence, self.bounds, self.storage,
         );
         if !matches!(&result, CheckedPackageDispatchResult::Stopped(_)) {
-            self.bounds
-                .poll()
-                .map_err(|stop| HybridProcessRequestRefusal::Stopped(Box::new(stop)))?;
+            self.bounds.poll().map_err(|stop| HybridProcessRequestRefusal::Stopped(Box::new(stop)))?;
         }
         map_dispatch_result(result)
     }
 
-    fn decode(
-        text: &str,
-        input: &mut InputPreparation<'_>,
-    ) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
+    fn decode(text: &str, input: &mut InputPreparation<'_>) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
         input.reserve_bytes(text.len() as u128)?;
         decode_wire_package(text)
     }

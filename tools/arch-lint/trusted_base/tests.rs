@@ -90,13 +90,10 @@ fn retained_premise_path_changes_are_named_by_spec_consistency() {
         item: "fsl_replay_planner::planner::transfer::settle_transfer",
         takes: "GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0",
     }];
-    let differences = spec::differences(
-        &requirement,
-        &Policy {
-            entries: SYNTHETIC,
-            ..data::FSL
-        },
-    );
+    let differences = spec::differences(&requirement, &Policy {
+        entries: SYNTHETIC,
+        ..data::FSL
+    });
     assert!(has(&differences, "O-10 retained premise paths: the data has fsl_replay_planner::planner::transfer::settle_transfer GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0, FR-1051 does not"), "{differences:#?}");
 }
 
@@ -2970,25 +2967,13 @@ fn the_requirement_and_the_data_agree() {
 fn exact_kernel_and_profile_grants_detect_substitutions() {
     let requirement = read(REQUIREMENT);
     for (item, subject) in [
-        (
-            "fsl_eval_kernel::timed::PlaceConstraint::new",
-            "B-14 kernel data constructors",
-        ),
-        (
-            "fsl_replay_engine::source_finite_subject::profile_reads",
-            "B-16 temporal profile vocabulary",
-        ),
+        ("fsl_eval_kernel::timed::PlaceConstraint::new", "B-14 kernel data constructors"),
+        ("fsl_replay_engine::source_finite_subject::profile_reads", "B-16 temporal profile vocabulary"),
     ] {
         let changed = requirement.replace(item, "producer::derive");
         let differences = spec::differences(&changed, &data::FSL);
-        assert!(has(
-            &differences,
-            &format!("{subject}: FR-1051 has producer::derive, the data does not")
-        ));
-        assert!(has(
-            &differences,
-            &format!("{subject}: the data has {item}, FR-1051 does not")
-        ));
+        assert!(has(&differences, &format!("{subject}: FR-1051 has producer::derive, the data does not")));
+        assert!(has(&differences, &format!("{subject}: the data has {item}, FR-1051 does not")));
     }
 }
 
@@ -3019,17 +3004,11 @@ fn a_route_owner_must_be_unique() {
     ] {
         let changed = requirement.replace(row, &row.replace(owner, &replacement));
         let differences = spec::differences(&changed, &data::FSL);
-        assert!(has(
-            &differences,
-            "route rule model-trace: expected exactly one owner"
-        ));
+        assert!(has(&differences, "route rule model-trace: expected exactly one owner"));
     }
     let duplicate = requirement.replace(row, &format!("{row}\n{row}"));
     let differences = spec::differences(&duplicate, &data::FSL);
-    assert!(has(
-        &differences,
-        "route rule model-trace: duplicate owner row"
-    ));
+    assert!(has(&differences, "route rule model-trace: duplicate owner row"));
 }
 
 #[trace("FR-1051-AC-9")]
@@ -3100,15 +3079,13 @@ fn plan_certificate_base_items_match_the_requirement() {
     assert!(all_items.contains(
         &"fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions"
     ));
-    assert!(!all_items
-        .iter()
-        .any(|item| item.contains("read_clocked_word")
-            || item.contains("with_each_activation_atom")
-            || item.contains("elapsed_objective_increases")
-            || item.contains("plan_time_boundaries")
-            || item.contains("partition_goal_comparisons")
-            || item.ends_with("::weighted_plan_regions")
-            || item.ends_with("::collect_supports")));
+    assert!(!all_items.iter().any(|item| item.contains("read_clocked_word")
+        || item.contains("with_each_activation_atom")
+        || item.contains("elapsed_objective_increases")
+        || item.contains("plan_time_boundaries")
+        || item.contains("partition_goal_comparisons")
+        || item.ends_with("::weighted_plan_regions")
+        || item.ends_with("::collect_supports")));
 
     let differences = spec::differences(&read(REQUIREMENT), &data::FSL)
         .into_iter()

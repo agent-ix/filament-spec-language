@@ -72,13 +72,8 @@ pub fn settle_task_counterexample(
         SubjectPackage::Package(input) => input.package().package().name(),
     };
     let storage = crate::settling::reserve_transfer_context(
-        package,
-        claim,
-        &subject.binding,
-        None,
-        resources.exec.builder(),
-    )
-    .map_err(TaskTerminalRefusal::Stopped)?;
+        package, claim, &subject.binding, None, resources.exec.builder(),
+    ).map_err(TaskTerminalRefusal::Stopped)?;
     let owner = match subject.package {
         SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
         SubjectPackage::Package(input) => TransferOwner::Admitted {

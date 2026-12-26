@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A concrete protocol whose second branch implements the required abstract step.
 use crate::refinement_aux::{Unit, World};
-use crate::route::TestRoot;
 use filament_exact::Cancel;
+use crate::route::TestRoot;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, RoleBinding};
 use fsl_eval::simulation::protocol::{FairnessOrigin, ResolvedMemory};
@@ -273,8 +273,8 @@ fn two_protocol_bindings_replay_in_owner_order() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     let mut request = two_protocol_request(&unit, &world);
-    let replay = replay_refinement_trace(&request, &counterexample, &mut exec)
-        .expect("paired protocol replay");
+    let replay =
+        replay_refinement_trace(&request, &counterexample, &mut exec).expect("paired protocol replay");
     assert!(
         matches!(&replay, fsl_replay::RefinementTraceSettlement::Reproduced {failure, ..} if Some(failure) == counterexample.refinement.as_ref()),
         "{replay:?}"

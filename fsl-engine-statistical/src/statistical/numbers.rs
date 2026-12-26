@@ -18,8 +18,8 @@
 use std::cmp::Ordering;
 
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
-    Cancel, DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, LimitKind,
+    Cancel, divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
+    DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, LimitKind,
     OrderedOperands, OrderingOperator, Outcome, PhysicalStop, Rational, RationalArithmetic,
     SemanticStop, Stop, StorageBox, StorageBudget, Undefined,
 };
@@ -400,8 +400,7 @@ impl<'c> Numbers<'c> {
     /// The kernel stop of the admission or of a step of the construction.
     pub fn integer(&self, value: &BigInt) -> Result<Integer, Stop> {
         self.bounds.poll()?;
-        self.bounds
-            .check(LimitKind::IntegerBits, value.bits().max(1))?;
+        self.bounds.check(LimitKind::IntegerBits, value.bits().max(1))?;
         let word = Integer::from(1_i128 << 64);
         let mut built = Integer::zero();
         for digit in value.magnitude().to_u64_digits().into_iter().rev() {

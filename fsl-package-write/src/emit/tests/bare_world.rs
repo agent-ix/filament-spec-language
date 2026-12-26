@@ -13,8 +13,13 @@ fn ieee_flags(package: &CheckedPackage) -> (bool, bool) {
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("the emitted package reads back");
     };
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
-        .expect("final identity rows");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &admitted,
+        &bounds,
+        &storage,
+    )
+    .expect("final identity rows");
     let world = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

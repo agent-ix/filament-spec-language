@@ -80,13 +80,7 @@ pub(super) fn simulation_facts(
             name,
             anchor,
         }));
-        open.push(open_argument_types(
-            input,
-            &lifting,
-            &row.target,
-            bounds,
-            storage,
-        )?);
+        open.push(open_argument_types(input, &lifting, &row.target, bounds, storage)?);
     }
     let shared = shared_domains(view, input, refinement, bounds, storage)?;
     let mut extents = vec![ClaimExtent::from_domains(shared.clone())];
@@ -95,15 +89,7 @@ pub(super) fn simulation_facts(
             continue;
         };
         let mut domains = shared.clone();
-        operation_type_domains(
-            input,
-            identity,
-            open,
-            position_limit,
-            &mut domains,
-            bounds,
-            storage,
-        )?;
+        operation_type_domains(input, identity, open, position_limit, &mut domains, bounds, storage)?;
         extents.push(ClaimExtent::from_domains(domains));
     }
     Ok(SimulationFacts {
@@ -160,18 +146,10 @@ fn open_argument_types(
     let RefinementKey::Local(node) = operation else {
         return Err(OperationContractFact::ExternalAbstractOwner.into());
     };
-    let (declaring, name) = operation_of(
-        input.package(),
-        input.refinement_model(),
-        node,
-        bounds,
-        storage,
-    )?;
+    let (declaring, name) = operation_of(input.package(), input.refinement_model(), node, bounds, storage)?;
     let model_input = input.input();
     let OperationLookup::Declared { operation, .. } =
-        model_input
-            .operations
-            .resolve(model_input.types, declaring, &name, bounds, storage)?
+        model_input.operations.resolve(model_input.types, declaring, &name, bounds, storage)?
     else {
         return Err(OperationContractFact::AbstractOperationSignature.into());
     };
@@ -192,14 +170,7 @@ fn lift(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ValueType, PackageInputError> {
-    fold(
-        &mut Lift {
-            lifting,
-            bounds,
-            storage,
-        },
-        value_type,
-    )
+    fold(&mut Lift { lifting, bounds, storage }, value_type)
 }
 
 /// [`lift`] on an explicit heap stack, so a type nested to any depth lifts in
@@ -225,7 +196,10 @@ impl<'v> Fold for Lift<'v> {
     ) -> Result<Entered<&'v ValueType, ValueType>, PackageInputError> {
         match value_type {
             ValueType::Reference(object) => Ok(Entered::Done(ValueType::Reference(
-                self.lifting.get(object).unwrap_or(object).clone(),
+                self.lifting
+                    .get(object)
+                    .unwrap_or(object)
+                    .clone(),
             ))),
             ValueType::Option(payload) => {
                 kids.push(payload);
@@ -239,9 +213,7 @@ impl<'v> Fold for Lift<'v> {
                 kids.extend([map.key(), map.values()]);
                 Ok(Entered::Open(value_type))
             }
-            other => Ok(Entered::Done(
-                other.checked_copy(self.bounds, self.storage)?,
-            )),
+            other => Ok(Entered::Done(other.checked_copy(self.bounds, self.storage)?)),
         }
     }
 
@@ -306,35 +278,19 @@ fn shared_domains(
     }
     for field in view.objects().iter().flat_map(|object| &object.fields) {
         let projection = package
-            .project_refinement_row(
-                &field.expression,
-                region,
-                input.refinement_world(),
-                bounds,
-                storage,
-            )
+            .project_refinement_row(&field.expression, region, input.refinement_world(), bounds, storage)
             .map_err(|failure| {
                 use fsl_package::RefinementRowRefusal;
                 match failure {
                     RefinementRowRefusal::Preparation(failure) => failure
                         .stop()
                         .map(|stop| PackageInputError::Stopped(stop.clone()))
-                        .unwrap_or_else(|| {
-                            PackageInputError::Fact(
-                                OperationContractFact::SimulationMappingProjection,
-                            )
-                        }),
+                        .unwrap_or_else(|| PackageInputError::Fact(OperationContractFact::SimulationMappingProjection)),
                     RefinementRowRefusal::Projection(failure) => failure
                         .stop()
                         .map(|stop| PackageInputError::Stopped(stop.clone()))
-                        .unwrap_or_else(|| {
-                            PackageInputError::Fact(
-                                OperationContractFact::SimulationMappingProjection,
-                            )
-                        }),
-                    _ => {
-                        PackageInputError::Fact(OperationContractFact::SimulationMappingProjection)
-                    }
+                        .unwrap_or_else(|| PackageInputError::Fact(OperationContractFact::SimulationMappingProjection)),
+                    _ => PackageInputError::Fact(OperationContractFact::SimulationMappingProjection),
                 }
             })?;
         add_projection_populations(
@@ -553,7 +509,7 @@ mod lift_tests {
     use filament_exact::{CollectionKind, CollectionType, EffectiveId, MapType, ValueType};
     use ix_trace_rs::trace;
 
-    use super::{lift, OperationContractFact, PackageInputError};
+    use super::{lift, PackageInputError, OperationContractFact};
 
     /// The recursive rebuild [`lift`] replaced, kept as its oracle.
     fn recursive(
@@ -564,7 +520,10 @@ mod lift_tests {
     ) -> Result<ValueType, PackageInputError> {
         match value_type {
             ValueType::Reference(object) => Ok(ValueType::Reference(
-                lifting.get(object).unwrap_or(object).clone(),
+                lifting
+                    .get(object)
+                    .unwrap_or(object)
+                    .clone(),
             )),
             ValueType::Option(payload) => Ok(ValueType::option(
                 recursive(lifting, payload, bounds, storage)?,
@@ -673,7 +632,10 @@ mod lift_tests {
                 Err(PackageInputError::Stopped(stop)) => std::panic::panic_any(stop),
                 Err(failure) => std::panic::panic_any(failure),
             };
-            assert_eq!(lifted, rebuilt,);
+            assert_eq!(
+                lifted,
+                rebuilt,
+            );
         }
     }
 

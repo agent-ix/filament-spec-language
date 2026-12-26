@@ -6,12 +6,12 @@ use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
-use super::exact_ops::Exact;
-use super::facts::{ArgumentShape, CallEdgeKind, CallSite};
+use super::facts::{ArgumentShape, CallSite, CallEdgeKind};
 use super::refusal::{CheckCause, MeasureObligation, SemanticCheckRefusal};
 use filament_checked::node::Slot;
 use filament_checked::CheckedNode;
 use filament_exact::{Stop, ValueType};
+use super::exact_ops::Exact;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
 /// One element of a measure, naming the parameter it measures.

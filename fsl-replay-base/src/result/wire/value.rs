@@ -66,11 +66,7 @@ mod tests {
     fn native_string_values_round_trip_in_the_closed_canonical_form() {
         let package = package();
         for text in ["ascii", "λ雪", "", "550e8400-e29b-41d4-a716-446655440000"] {
-            let encoded = encode_element(
-                &Value::string(text, fixture_bounds(), fixture_storage()).unwrap(),
-                &limits(),
-            )
-            .unwrap();
+            let encoded = encode_element(&Value::string(text, fixture_bounds(), fixture_storage()).unwrap(), &limits()).unwrap();
             let expected = String::from_utf8(
                 filament_canonical::to_vec(
                     &serde_json::json!({"kind": "string", "text": text}),
@@ -246,8 +242,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                filament_exact::compare_keys(&decoded, &value, fixture_bounds(), fixture_storage())
-                    .unwrap(),
+                filament_exact::compare_keys(&decoded, &value, fixture_bounds(), fixture_storage()).unwrap(),
                 Some(std::cmp::Ordering::Equal),
                 "the decoded value is the encoded one"
             );

@@ -503,7 +503,11 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
 
     let identities = checked
         .selected_rows()
-        .exact_identities(&admitted, &bounds, &storage)
+        .exact_identities(
+            &admitted,
+            &bounds,
+            &storage,
+        )
         .expect("selected declarations join the admitted model");
     let projected = admitted
         .project_selected_type_declarations_bounded(

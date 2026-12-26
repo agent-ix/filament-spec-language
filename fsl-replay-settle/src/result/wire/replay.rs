@@ -124,13 +124,8 @@ fn retain_replay_output(
     wire: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<ReplayResultJson, CauseCodecError> {
     wire.bounds.poll()?;
-    let storage = wire
-        .storage
-        .reserve(filament_exact::length_amount(text.capacity()))?;
-    Ok(ReplayResultJson {
-        text,
-        _storage: storage,
-    })
+    let storage = wire.storage.reserve(filament_exact::length_amount(text.capacity()))?;
+    Ok(ReplayResultJson { text, _storage: storage })
 }
 
 /// The `limit` member of a row a bound stopped: the stop record's cause, the
@@ -504,8 +499,10 @@ mod tests {
             ))
             .with_pre_call(Box::new(stop));
             let fixture = fsl_replay_base::test_support::FixtureContext::new();
-            let wire_limits =
-                fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
+            let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+                fixture.bounds(),
+                fixture.storage(),
+            );
             let encoded = replay_result_function_json(&result, None, &wire_limits).unwrap();
             let repeated = replay_result_function_json(&result, None, &wire_limits).unwrap();
             assert_eq!(&*encoded, &*repeated);

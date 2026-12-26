@@ -18,10 +18,16 @@ use ix_trace_rs::trace;
 pub(super) fn known_roots(world: &World, name: &str) -> Vec<ProbabilityProductKey> {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = ModelSystem::new(world.subject().simulation, &mut exec).expect("admitted subject");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut exec,
+    )
+    .expect("admitted subject");
     let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
         .map(|binding| binding.reference);
-    let initials = system.try_initial(&mut exec).expect("authored initials");
+    let initials = system
+        .try_initial(&mut exec)
+        .expect("authored initials");
     initials
         .iter()
         .map(|state| {
@@ -204,19 +210,15 @@ fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
             )
             .expect("bounded settlement")
             .is_none());
-            assert!(
-                ProofBasis::from_exact_probability(&upper, None, None, &exec)
-                    .expect("bounded settlement")
-                    .is_none()
-            );
+            assert!(ProofBasis::from_exact_probability(&upper, None, None, &exec)
+                .expect("bounded settlement")
+                .is_none());
 
             let record = run(&world, "Floor", |_| {});
             let exact = checked(&world, "Floor", &proved(&record).1, CertificateRole::Claim);
-            assert!(
-                ProofBasis::from_exact_probability(&exact, None, None, &exec)
-                    .expect("bounded settlement")
-                    .is_some()
-            );
+            assert!(ProofBasis::from_exact_probability(&exact, None, None, &exec)
+                .expect("bounded settlement")
+                .is_some());
             assert!(pair(&exact, &counterpart, method).is_none());
             assert!(ProofBasis::from_partial_probability_bounds(
                 &exact,

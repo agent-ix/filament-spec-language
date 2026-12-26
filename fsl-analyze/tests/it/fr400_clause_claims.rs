@@ -74,15 +74,13 @@ fn twin_clauses_each_read_their_own_source_facts() {
         activation: "on origin",
         formula: "always[0,2] holds(c.value = 0)",
     };
-    let build = || {
-        World::new(
-            model_world::counter(),
-            "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
-            BOUNDED,
-            &[twin(), twin()],
-            &[("a", json!({"value": {"integer": "0"}}))],
-        )
-    };
+    let build = || World::new(
+        model_world::counter(),
+        "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
+        BOUNDED,
+        &[twin(), twin()],
+        &[("a", json!({"value": {"integer": "0"}}))],
+    );
     let world = build();
     let rebuilt = build();
     let graph = world.package.checker_record();
@@ -97,10 +95,7 @@ fn twin_clauses_each_read_their_own_source_facts() {
     let [rebuilt_first, rebuilt_second] = rebuilt.package.checked().temporal_clauses() else {
         panic!("two independently checked clauses");
     };
-    for (node, rebuilt, own) in [
-        (first, rebuilt_first, first_facts),
-        (second, rebuilt_second, second_facts),
-    ] {
+    for (node, rebuilt, own) in [(first, rebuilt_first, first_facts), (second, rebuilt_second, second_facts)] {
         for held in [node, rebuilt] {
             let found = graph.temporal_clause_facts_of(held).expect("its facts");
             assert_eq!(found.span(), own.span(), "{}", node.clause().name());

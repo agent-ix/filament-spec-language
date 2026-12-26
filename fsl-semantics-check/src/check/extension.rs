@@ -1029,9 +1029,7 @@ mod stack_safe_extension_spelling_tests {
         match value_type {
             ValueType::Boolean => "Boolean".to_owned(),
             ValueType::Integer => "Integer".to_owned(),
-            ValueType::Int(interval) => {
-                integer_spelling(interval, exact()).expect("within the fixture limits")
-            }
+            ValueType::Int(interval) => integer_spelling(interval, exact()).expect("within the fixture limits"),
             ValueType::Rational(_) => "Rational".to_owned(),
             ValueType::Decimal(_) => "Decimal".to_owned(),
             ValueType::Float(_) => "Float".to_owned(),

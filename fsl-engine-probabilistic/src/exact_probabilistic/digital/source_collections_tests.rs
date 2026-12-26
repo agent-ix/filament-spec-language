@@ -367,10 +367,7 @@ fn direct_context_map_exact_short_growth_and_storage_exhausted_removal_use_origi
         let live_before = item.storage().live();
         // The clone allocates nothing and keeps the value's lease held when a
         // refused insert drops its argument.
-        match (
-            short,
-            direct_insert(&mut map, 3, value.clone(), &mut admission),
-        ) {
+        match (short, direct_insert(&mut map, 3, value.clone(), &mut admission)) {
             (false, Ok(None)) => {}
             (true, Err(error)) if is_storage_limit(&error) => {}
             (_, other) => std::panic::panic_any(other),

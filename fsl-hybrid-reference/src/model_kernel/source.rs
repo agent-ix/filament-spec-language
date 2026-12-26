@@ -323,8 +323,7 @@ impl<'a> Source<'a> {
         resources: &Resources<'_>,
     ) -> Result<Cursor<'a>, Stop> {
         if interval::numeric_bounds(ty, resources)?
-            .is_none_or(|range| range.lower.is_none() && range.upper.is_none())
-        {
+            .is_none_or(|range| range.lower.is_none() && range.upper.is_none()) {
             return Ok(value);
         }
         let index = self.guards.len();
@@ -350,9 +349,7 @@ impl<'a> Source<'a> {
                 Instruction::Ranged(guard.value, guard.ty, guard.role)
             }
             Origin::Term(term) => match term {
-                HybridTerm::Constant(value) => {
-                    Instruction::Number(resources.numbers().copy_rational(value)?)
-                }
+                HybridTerm::Constant(value) => Instruction::Number(resources.numbers().copy_rational(value)?),
                 HybridTerm::Boolean(value) => Instruction::Boolean(*value),
                 HybridTerm::Variable(index) => Instruction::Variable(index.get()),
                 HybridTerm::ActivationVariable(index) => Instruction::Activation(index.get()),
@@ -404,14 +401,10 @@ impl<'a> Source<'a> {
                         Value::Integer(value) => {
                             Instruction::Number(resources.numbers().from_integer(value)?)
                         }
-                        Value::Rational(value) => {
-                            Instruction::Number(resources.numbers().copy_rational(value)?)
+                        Value::Rational(value) => Instruction::Number(resources.numbers().copy_rational(value)?),
+                        Value::Decimal(value) => {
+                            Instruction::Number(value.normalized().to_rational(resources.bounds(), resources.storage())?)
                         }
-                        Value::Decimal(value) => Instruction::Number(
-                            value
-                                .normalized()
-                                .to_rational(resources.bounds(), resources.storage())?,
-                        ),
                         _ => return Err(unsupported.into()),
                     },
                     NodeKind::Local(slot) => Instruction::Forward(

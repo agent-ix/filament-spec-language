@@ -40,8 +40,8 @@ use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
-use crate::route::TestRoot;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+use crate::route::TestRoot;
 
 pub(crate) const PACKAGE: &str = "test/fill";
 
@@ -786,8 +786,11 @@ pub(crate) fn source_memory(package: &CheckedPackage, protocol: &str) -> Resolve
 pub(crate) fn concrete_sc_system<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSystem<'a, Sc> {
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let model =
-        ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("the subject admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut exec,
+    )
+    .expect("the subject admits");
     ProtocolSystem::new(model, subject, Sc, &mut exec).expect("the protocol system builds")
 }
 
@@ -821,9 +824,12 @@ pub(crate) fn compiled_with(
 ) -> Result<fsl_replay::EmittedUnit, fsl_replay::ReplayRefusal> {
     let document = document();
     let fixture = FixtureContext::new();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
-            .expect("fixture model packages admit");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
     fsl_replay::compile_package(
         fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {

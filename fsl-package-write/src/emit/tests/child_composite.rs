@@ -163,10 +163,19 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
     let record_node = record_row.structural_node.clone();
     let witnesses = checked
         .selected_rows()
-        .exact_identities(&admitted, &bounds, &storage)
+        .exact_identities(
+            &admitted,
+            &bounds,
+            &storage,
+        )
         .expect("record and inherited field rows join IR admission");
     let projection = admitted
-        .project_exact_type_bounded(&record_node, &witnesses, &bounds, &storage)
+        .project_exact_type_bounded(
+            &record_node,
+            &witnesses,
+            &bounds,
+            &storage,
+        )
         .expect("the selected record has a complete Exact view");
     let view = projection.record_view().expect("the record projection");
     let projected_fields: std::collections::BTreeSet<_> = view
@@ -204,7 +213,12 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
     )
     .expect("remaining producer rows still join");
     let refusal = admitted
-        .project_exact_type_bounded(&record_node, &missing, &bounds, &storage)
+        .project_exact_type_bounded(
+            &record_node,
+            &missing,
+            &bounds,
+            &storage,
+        )
         .expect_err("a missing inherited-field witness refuses the whole view");
     assert!(matches!(
         refusal,

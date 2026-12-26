@@ -173,11 +173,8 @@ impl BarePackage<'_> {
                     == Some(CheckedNodeKind::Claim(ClaimForm::SynthesisRequest))
             })
             .ok_or_else(bad)?;
-        let domain_id =
-            reference(binding(&node.body, "domain").ok_or_else(bad)?).ok_or_else(bad)?;
-        let grammar_id = binding(&node.body, "grammar")
-            .and_then(reference)
-            .ok_or_else(bad)?;
+        let domain_id = reference(binding(&node.body, "domain").ok_or_else(bad)?).ok_or_else(bad)?;
+        let grammar_id = binding(&node.body, "grammar").and_then(reference).ok_or_else(bad)?;
         let candidate_id =
             reference(binding(&node.body, "candidate").ok_or_else(bad)?).ok_or_else(bad)?;
         let satisfies_id =
@@ -217,7 +214,9 @@ impl BarePackage<'_> {
         .map_err(crate::BareSelectionFailure::walker(
             "bare-walker-indexes-the-package",
         ))?;
-        let domain = walker.declared_type(domain_id).map_err(type_failure)?;
+        let domain = walker
+            .declared_type(domain_id)
+            .map_err(type_failure)?;
         let owner = ExpressionOwner::Expression;
         let satisfies = walker
             .project_term(
@@ -226,9 +225,13 @@ impl BarePackage<'_> {
                 owner.clone(),
             )
             .map_err(walk_failure)?;
-        let candidate_slot = satisfies.local_slot(&candidate).ok_or_else(bad)?;
+        let candidate_slot = satisfies
+            .local_slot(&candidate)
+            .ok_or_else(bad)?;
         let world = self.world(bounds, storage)?;
-        let grammar = walker.declared_type(grammar_id).map_err(type_failure)?;
+        let grammar = walker
+            .declared_type(grammar_id)
+            .map_err(type_failure)?;
         if !fsl_semantics::check::synthesis_domain_converts(
             world.types(),
             &domain,
@@ -345,15 +348,10 @@ fn parse_objective<'t>(
         else {
             return Ok(None);
         };
-        Ok(
-            match term
-                .literal_read(bounds, storage)?
-                .map(|literal| literal.value)
-            {
-                Some(filament_contract_model::CheckedLiteralValue::Text(value)) => Some(value),
-                _ => None,
-            },
-        )
+        Ok(match term.literal_read(bounds, storage)?.map(|literal| literal.value) {
+            Some(filament_contract_model::CheckedLiteralValue::Text(value)) => Some(value),
+            _ => None,
+        })
     };
     let (Some(direction), Some(text)) = (text("direction")?, text("text")?) else {
         return Ok(None);

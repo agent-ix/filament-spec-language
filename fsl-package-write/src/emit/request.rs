@@ -12,20 +12,15 @@ struct LatestEmission(RwLock<Option<Arc<Emission>>>);
 #[implements("FR-640-AC-16")]
 fn remember_emission(package: &CheckedPackage, emission: &Arc<Emission>) {
     let cache = checked_data::writer_state::<LatestEmission>(package);
-    *cache
-        .0
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(emission));
+    *cache.0.write().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some(Arc::clone(emission));
 }
 
 /// The last emission the writer recorded on this checked graph.
 #[implements("FR-640-AC-16", "FR-640-AC-17")]
 pub fn remembered_emission(package: &CheckedPackage) -> Option<Arc<Emission>> {
     let cache = checked_data::writer_state::<LatestEmission>(package);
-    let held = cache
-        .0
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let held = cache.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
     held.clone()
 }
 
@@ -45,9 +40,7 @@ pub fn dependency_emission<'a>(
     package: &'a CheckedPackage,
     identity: &LibraryName,
 ) -> Option<&'a Arc<Emission>> {
-    checked_data::link_snapshot::<LinkSnapshot>(package)?
-        .0
-        .get(identity)
+    checked_data::link_snapshot::<LinkSnapshot>(package)?.0.get(identity)
 }
 
 /// Places each occurrence `check` recorded at a source region.
@@ -429,8 +422,10 @@ impl purpose::Run for Package<'_> {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
                     if let Some(emission) = remembered_emission(package) {
-                        let (bounds, storage) =
-                            execution(&UseEmissionBudget::new(limits, &Cancel::new()));
+                        let (bounds, storage) = execution(&UseEmissionBudget::new(
+                            limits,
+                            &Cancel::new(),
+                        ));
                         return remembered_within(
                             &emission,
                             limits,

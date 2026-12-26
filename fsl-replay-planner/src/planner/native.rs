@@ -18,9 +18,7 @@ use super::ag1::RunBinding;
 use super::declaration::{ItemRole, PlannerDeclaration, SlotBacking};
 use super::item::PremiseItem;
 use super::key::SlotKey;
-use super::request::{
-    ItemRef, PremiseRecord, PremiseResult, RequestSlot, SettlementRequest, SlotFill,
-};
+use super::request::{ItemRef, PremiseRecord, PremiseResult, RequestSlot, SettlementRequest, SlotFill};
 use super::settle::{settle_declared_under, Budget, PlannerResult, SettleRefusal};
 
 /// The backend that answers an `assume-guarantee` composition item natively.

@@ -25,8 +25,9 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
+    ModelTraceObservation,
     AppliedReduction, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome,
-    HyperReductionCause, ModelCheckLimits, ModelTraceObservation,
+    HyperReductionCause, ModelCheckLimits,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
@@ -293,9 +294,7 @@ fn assert_lockstep_behaviours(world: &World, counterexample: &HyperCounterexampl
         assert_eq!(inputs(counterexample, index).len(), length);
     }
     assert!(matches!(
-        world
-            .replay(counterexample)
-            .map(fsl_replay::ModelTraceSettlement::into_observation),
+        world.replay(counterexample).map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
 }

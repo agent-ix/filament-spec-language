@@ -7,12 +7,9 @@ use super::*;
 fn binding() -> PopulationBinding {
     let (bounds, storage) = fsl_semantics_value::test_context::context();
     let package = domain_package();
-    let NormalizeOutcome::Completed(view) = normalize(
-        &package,
-        ModelNormalizationLimits::UNLIMITED,
-        &bounds,
-        &storage,
-    ) else {
+    let NormalizeOutcome::Completed(view) =
+        normalize(&package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
+    else {
         panic!("fixture normalizes");
     };
     let AdmissionOutcome::Admitted(binding) = admit_binding(
@@ -21,9 +18,7 @@ fn binding() -> PopulationBinding {
         &DeclarationKey::fixture("model.pop"),
         GeneralizationClosure::Closed,
         None,
-        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
-        &bounds,
-        &storage,
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
     ) else {
         panic!("fixture binding admits");
     };

@@ -53,14 +53,7 @@ pub fn serve_request(
     match check_statistical(request, ctx) {
         Ok(outcome) => {
             let value_limits = ctx.bounds().limits();
-            settle_statistical(
-                outcome,
-                SubjectLimits {
-                    expansion,
-                    meter: value_limits,
-                },
-                ctx.route(),
-            )
+            settle_statistical(outcome, SubjectLimits { expansion, meter: value_limits }, ctx.route())
         }
         Err(refusal) => settle_statistical_refusal(refusal, ctx.route()),
     }

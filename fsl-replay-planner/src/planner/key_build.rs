@@ -5,9 +5,7 @@ use std::cell::RefCell;
 
 use filament_canonical::{Encode, Sink, Writer};
 use filament_contract_model::NativeJoinLocus;
-use filament_exact::{
-    Bounds, Needed, NodeKey, NodePathIter, PhysicalStop, Stop, StorageBudget, StorageLease,
-};
+use filament_exact::{Bounds, Needed, NodeKey, NodePathIter, PhysicalStop, Stop, StorageBudget, StorageLease};
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
@@ -453,9 +451,9 @@ fn item(mut input: ItemKeyInput<'_>, scope: &Scope<'_>) -> Result<ItemKey, KeyBu
         None
     };
     if !input.assumptions.is_empty() {
-        scope.finish(
-            scope.reserve((input.assumptions.len() * std::mem::size_of::<u64>()) as u128),
-        )?;
+        scope.finish(scope.reserve(
+            (input.assumptions.len() * std::mem::size_of::<u64>()) as u128,
+        ))?;
         scope.finish(scope.poll())?;
     }
     Ok(ItemKey {

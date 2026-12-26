@@ -305,13 +305,20 @@ impl PlanRoot {
             TimeSourceKind::Tick { period, .. } => match admitted_period {
                 Some(admitted) => Some(PeriodEncoding::Admitted(admitted)),
                 None => Some(PeriodEncoding::Kernel {
-                    numerator: period.numerator().to_decimal_text(bounds, storage)?,
-                    denominator: period.denominator().to_decimal_text(bounds, storage)?,
+                    numerator: period
+                        .numerator()
+                        .to_decimal_text(bounds, storage)
+                        ?,
+                    denominator: period
+                        .denominator()
+                        .to_decimal_text(bounds, storage)
+                        ?,
                 }),
             },
         };
-        let value =
-            order_value::<_, ModelStepOrderRefusal>(source, period, |key| Ok(OriginalNode(key)))?;
+        let value = order_value::<_, ModelStepOrderRefusal>(source, period, |key| {
+            Ok(OriginalNode(key))
+        })?;
         let bytes = filament_canonical::to_vec(&value, limits).map_err(|encoding| {
             ModelStepOrderRefusal {
                 code: ModelStepOrderRefusalCode::Encoding,

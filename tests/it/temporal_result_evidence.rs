@@ -29,8 +29,12 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
 
 fn read_back<'a>(read: &'a AdmittedPackageRead<'a>) -> EvidencePackage<'a> {
     let evidence_context = evidence_context();
-    EvidencePackage::from_read(read, evidence_context.bounds(), evidence_context.builder())
-        .expect("the read-back package")
+    EvidencePackage::from_read(
+        read,
+        evidence_context.bounds(),
+        evidence_context.builder(),
+    )
+    .expect("the read-back package")
 }
 
 /// The subject the package and the selected occurrence give.
@@ -101,14 +105,8 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
         let read = built.read(&built.emission);
         let package = read_back(&read);
         for clause in clause_ids(&package) {
-            let view = package
-                .temporal_subject(
-                    &clause,
-                    evidence_context.bounds(),
-                    evidence_context.builder(),
-                )
-                .expect("the bounded view read finishes")
-                .expect("reads");
+            let view = package.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("reads");
             let [only] = view.occurrences() else {
                 continue;
             };

@@ -610,8 +610,7 @@ fn generated_members_match_the_law_oracle_domains_and_every_cancellation() {
 #[test]
 fn only_the_exposed_member_must_lie_in_the_consumer_domain() {
     let one_to_ten = IntegerDomain::Bounded(crate::kernel::interval(big(1), big(10)).unwrap());
-    let minus_ten_to_five =
-        IntegerDomain::Bounded(crate::kernel::interval(big(-10), big(5)).unwrap());
+    let minus_ten_to_five = IntegerDomain::Bounded(crate::kernel::interval(big(-10), big(5)).unwrap());
     for profile in DivisionProfile::ALL {
         assert_eq!(
             completed(run(profile, DivisionMember::Quotient, 10, 5, &one_to_ten)),

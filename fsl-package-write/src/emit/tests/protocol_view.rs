@@ -84,11 +84,11 @@ fn package_protocol_forms_checker_proofs_keep_binders_and_application_provenance
     for member in ["proof.invariant", "proof.variant"] {
         assert!(
             matches!(
-                bare.select_protocol_slot(
-                    &crate::ProtocolSlotDescriptor::new(key.clone(), member, None),
-                    &bounds,
-                    &storage
-                ),
+                bare.select_protocol_slot(&crate::ProtocolSlotDescriptor::new(
+                    key.clone(),
+                    member,
+                    None
+                ), &bounds, &storage),
                 Err(crate::BareSelectionFailure::Slot(_))
             ),
             "checker premises are not ProtocolSlots"
@@ -159,9 +159,9 @@ fn fixture_over(text: &str) -> Fixture {
     .unwrap_or_else(|refusals| panic!("the workflow checks: {refusals:?}"));
     let selections = tc134_selections(&graph);
     assert_eq!(graph.checked().protocols().len(), 1, "one protocol");
-    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
-    let activation_rows =
-        fsl_package_read::protocol_activation::protocol_activation_relation(&package);
+    let package =
+        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the package emits");
@@ -183,9 +183,13 @@ fn fixture_over(text: &str) -> Fixture {
     else {
         panic!("FSL's I2 reader admits the package");
     };
-    let identity_rows =
-        crate::emit::identity_rows::identity_rows(&emission, &fsl_read, &bounds, &storage)
-            .expect("final identity rows");
+    let identity_rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &fsl_read,
+        &bounds,
+        &storage,
+    )
+    .expect("final identity rows");
     Fixture {
         wire: wire(&emission),
         admitted,
@@ -583,8 +587,7 @@ fn the_protocol_view_lists_the_nodes_the_checked_clause_rebuilds() {
     );
 
     // The activation rows are the in-process rows, node for node.
-    let graph =
-        crate::wire_id::WireGraph::of_package_value(&fixture.wire, &bounds, &storage).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&fixture.wire, &bounds, &storage).unwrap();
     let structural = |id: &CheckedNodeId| {
         crate::wire_id::structural_id(
             &graph

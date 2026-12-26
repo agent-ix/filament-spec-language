@@ -564,8 +564,7 @@ fn witness_wire(
         "value": value,
     });
     if let Some(end) = &witness.end {
-        written["end"] =
-            sampled_end_wire(end, declarations, w).map_err(|ended| ended.under("/end"))?;
+        written["end"] = sampled_end_wire(end, declarations, w).map_err(|ended| ended.under("/end"))?;
     }
     Ok(written)
 }

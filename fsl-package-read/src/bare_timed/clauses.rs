@@ -53,10 +53,7 @@ impl TimedClauses<'_, '_> {
                 .package
                 .project_state_clause(clause_node, clause, self.value_bounds, self.storage)
                 .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
-            let receiver = original
-                .binders()
-                .first()
-                .and_then(|key| self.graph_ids_by_key.get(key));
+            let receiver = original.binders().first().and_then(|key| self.graph_ids_by_key.get(key));
             return Ok((original.owner_index(), receiver));
         }
         let bad = || BareTimedModelFailure::Unread(self.root.metadata.node_id.clone());
@@ -72,9 +69,7 @@ impl TimedClauses<'_, '_> {
             return Err(bad());
         };
         let index = crate::bare_term::declaration_index(
-            self.package.package(),
-            identity,
-            StateForm::StateClause.as_wire(),
+            self.package.package(), identity, StateForm::StateClause.as_wire(),
         )
         .map_err(|original| {
             BareTimedModelFailure::SourceInput(Box::new(
@@ -351,7 +346,8 @@ impl TimedClauses<'_, '_> {
                         {
                             return Err(bad());
                         }
-                        let bindings = package.timed_family_binders(
+                        let bindings =
+                            package.timed_family_binders(
                             root,
                             &part.binders,
                             &part.constraints,
@@ -515,13 +511,14 @@ impl TimedClauses<'_, '_> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let mut invariants = Vec::new();
         for invariant in &root.invariants {
-            let bindings = package.timed_family_binders(
-                root,
-                &invariant.binders,
-                &invariant.bounds,
-                self.value_bounds,
-                self.storage,
-            )?;
+            let bindings =
+                package.timed_family_binders(
+                    root,
+                    &invariant.binders,
+                    &invariant.bounds,
+                    self.value_bounds,
+                    self.storage,
+                )?;
             let context = invariant_context.clone();
             let data = package
                 .timed_self_predicate(

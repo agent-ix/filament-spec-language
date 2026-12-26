@@ -70,8 +70,8 @@ use filament_exact::{
 };
 use fsl_foundation::diagnostic::{Code, JsonPointer};
 use fsl_foundation::source::SourceCoordinates;
-use fsl_foundation::IntakeLimits;
 use fsl_foundation::{eval_storage::LeasedVec, exec::StorageOwner};
+use fsl_foundation::IntakeLimits;
 use ix_trace_rs::implements;
 
 /// The declared-unit name an `ix://filament/unit/<name>` reference names, `None`
@@ -154,12 +154,12 @@ pub fn selected_exact_identities_from_rows(
     field_rows: &[SelectedExactFieldRow],
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<filament_contract_model::SelectedExactIdentities, ExactTypeProjectionBoundedError> {
+) -> Result<
+    filament_contract_model::SelectedExactIdentities,
+    ExactTypeProjectionBoundedError,
+> {
     let nodes = &package.resolved_graph().nodes;
-    let storage_owner = StorageOwner::new(
-        storage.clone(),
-        fsl_foundation::eval_storage::BUILDER_BYTES_SETTING,
-    );
+    let storage_owner = StorageOwner::new(storage.clone(), fsl_foundation::eval_storage::BUILDER_BYTES_SETTING);
     let declarations = select_identity_rows(
         declaration_rows,
         nodes,
@@ -179,18 +179,14 @@ pub fn selected_exact_identities_from_rows(
     let mut copy_bytes = 0usize;
     let path_size = std::mem::size_of::<CheckedNodePathSegment>();
     for row in declarations.as_slice() {
-        bounds
-            .poll()
-            .map_err(ExactTypeProjectionBoundedError::Stopped)?;
+        bounds.poll().map_err(ExactTypeProjectionBoundedError::Stopped)?;
         copy_bytes = copy_bytes
             .saturating_add(row.structural_node.path.len().saturating_mul(path_size))
             .saturating_add(row.selected_document.len())
             .saturating_add(row.original_identity.len());
     }
     for row in fields.as_slice() {
-        bounds
-            .poll()
-            .map_err(ExactTypeProjectionBoundedError::Stopped)?;
+        bounds.poll().map_err(ExactTypeProjectionBoundedError::Stopped)?;
         copy_bytes = copy_bytes
             .saturating_add(row.record_node.path.len().saturating_mul(path_size))
             .saturating_add(row.selected_document.len())
@@ -260,8 +256,9 @@ pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub use unit::SelectedModelsParts;
 pub use unit::{
-    admit_unit, admit_units, NormalizedModel, OperationClauseFailure, SelectedExactRows,
-    SelectedModel, SelectedModels, TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
+    admit_unit, admit_units, NormalizedModel,
+    OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels, TypeInvariantFailure,
+    UnitIntakeCause, UnitIntakeRefusal,
 };
 pub(crate) use unit::{normalize_model_with_provenance, NormalizedModelProvenance};
 
@@ -1326,12 +1323,10 @@ fn read_operation_parameter(
     let ctx = NodeCtx::new(param, at);
     let node = ctx.str_field("identity")?;
     let Some(tail) = member_identity_name(owner_identity, node) else {
-        return Err(ctx
-            .malformed_in(
-                "identity",
-                format!("{node:?} is not {owner_identity}/<name>"),
-            )
-            .into());
+        return Err(ctx.malformed_in(
+            "identity",
+            format!("{node:?} is not {owner_identity}/<name>"),
+        ).into());
     };
     let declared_name = if names == OperationNames::Validated {
         Some(param.get("name").and_then(Value::as_str).ok_or_else(|| {
@@ -1345,12 +1340,10 @@ fn read_operation_parameter(
     };
     if let Some(name) = declared_name {
         if name != tail {
-            return Err(owner
-                .malformed_member(
-                    MemberPath::from_document_location(at).child("name"),
-                    format!("{name:?} is not the final segment {tail:?} of the identity {node:?}"),
-                )
-                .into());
+            return Err(owner.malformed_member(
+                MemberPath::from_document_location(at).child("name"),
+                format!("{name:?} is not the final segment {tail:?} of the identity {node:?}"),
+            ).into());
         }
         if name == RESULT_PARAMETER {
             return Err(ModelRefusal {
@@ -1373,17 +1366,15 @@ fn read_operation_parameter(
         Some("required") => Presence::Required,
         Some("optional") => Presence::Optional,
         other => {
-            return Err(owner
-                .malformed_member(
-                    MemberPath::new(MemberRoot::Operation)
-                        .name("params")
-                        .index(position)
-                        .name("presence"),
-                    format!(
+            return Err(owner.malformed_member(
+                MemberPath::new(MemberRoot::Operation)
+                    .name("params")
+                    .index(position)
+                    .name("presence"),
+                format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-                )
-                .into())
+            ).into())
         }
     };
     Ok(OperationParameterRecord {
@@ -1526,12 +1517,10 @@ pub(super) fn read_operation_member(
     let at = ctx.at.as_str();
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
-        return Err(ctx
-            .malformed_in(
-                "identity",
-                format!("{node:?} is not {owner_identity}/<name>"),
-            )
-            .into());
+        return Err(ctx.malformed_in(
+            "identity",
+            format!("{node:?} is not {owner_identity}/<name>"),
+        ).into());
     }
     let params_at = format!("{at}.params");
     let parameters = ctx.array_field("params")?;
@@ -1546,9 +1535,7 @@ pub(super) fn read_operation_member(
                 param,
                 &format!("{params_at}[{position}]"),
                 names,
-                position,
-                bounds,
-                storage,
+                position, bounds, storage,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1609,9 +1596,7 @@ pub(super) fn read_operation_member(
             .keys()
             .find(|member| !FRAME_MEMBERS.contains(&member.as_str()))
         {
-            return Err(ctx
-                .malformed_in(&format!("frame.{unnamed}"), "not a frame member")
-                .into());
+            return Err(ctx.malformed_in(&format!("frame.{unnamed}"), "not a frame member").into());
         }
         let modifies = frame_entries(ctx, frame, &frame_at, "modifies", true)?;
         let creates = frame_entries(ctx, frame, &frame_at, "creates", true)?;
@@ -1624,20 +1609,16 @@ pub(super) fn read_operation_member(
         // entry is read.
         if receiver == OperationReceiver::NoObject {
             if !modifies_receiver.is_empty() {
-                return Err(ctx
-                    .malformed_in(
-                        "frame.modifies_receiver",
-                        "the receiver of this operation is not an object",
-                    )
-                    .into());
+                return Err(ctx.malformed_in(
+                    "frame.modifies_receiver",
+                    "the receiver of this operation is not an object",
+                ).into());
             }
             if deletes_receiver {
-                return Err(ctx
-                    .malformed_in(
-                        "frame.deletes_receiver",
-                        "the receiver of this operation is not an object",
-                    )
-                    .into());
+                return Err(ctx.malformed_in(
+                    "frame.deletes_receiver",
+                    "the receiver of this operation is not an object",
+                ).into());
             }
         }
         if !(modifies.is_empty()
@@ -1812,37 +1793,28 @@ pub(super) fn read_persistence_interface(
             &ctx.at,
             MemberPath::from_document_location(&ctx.at).child("supertypes"),
             PERSISTENCE_INTERFACE_SUPERTYPES.as_str().to_owned(),
-        )
-        .into());
+        ).into());
     }
     for forbidden in ["fields", "relationships", "identityFields"] {
         if let Some(member) = ctx.array_field(forbidden)?.first() {
             let at = format!("{}.{}[0]", ctx.at, forbidden);
-            return Err(NodeCtx::new(member, at)
-                .malformed(
-                    "a persistence interface owns no fields, relationships or identity fields",
-                )
-                .into());
+            return Err(NodeCtx::new(member, at).malformed(
+                "a persistence interface owns no fields, relationships or identity fields",
+            ).into());
         }
     }
     let persists = ctx.identity_keys(package, "persists")?;
     if persists.is_empty() {
-        return Err(ctx
-            .malformed_in(
-                "persists",
-                "a persistence interface names one or more object types",
-            )
-            .into());
+        return Err(ctx.malformed_in(
+            "persists",
+            "a persistence interface names one or more object types",
+        ).into());
     }
     for (position, target) in persists.iter().enumerate() {
         let target_at = NodeCtx::new(ctx.value, format!("{}.persists[{position}]", ctx.at));
         match type_meanings.get(target.node.as_str()) {
             Some(&meaning::OBJECT_TYPE) => {}
-            Some(_) => {
-                return Err(target_at
-                    .malformed("persists: target is not an object type")
-                    .into())
-            }
+            Some(_) => return Err(target_at.malformed("persists: target is not an object type").into()),
             None => {
                 return Err(ModelRefusal {
                     code: Code::DanglingReference,
@@ -1854,19 +1826,16 @@ pub(super) fn read_persistence_interface(
                         "{}.persists[{position}]: names no type of this domain package: {}",
                         ctx.at, target.node
                     ),
-                }
-                .into());
+                }.into());
             }
         }
     }
     let operations = ctx.array_field("operations")?;
     if operations.is_empty() {
-        return Err(ctx
-            .malformed_in(
-                "operations",
-                "a persistence interface declares one or more operations",
-            )
-            .into());
+        return Err(ctx.malformed_in(
+            "operations",
+            "a persistence interface declares one or more operations",
+        ).into());
     }
     let operations_at = format!("{}.operations", ctx.at);
     refuse_repeated_identity(package, &[(operations, &operations_at)], None)?;
@@ -1880,8 +1849,7 @@ pub(super) fn read_persistence_interface(
                     &operation_at,
                     MemberPath::new(MemberRoot::Operation).name("pre"),
                     format!("{}:operation-pre", meaning::PERSISTENCE_INTERFACE),
-                )
-                .into());
+                ).into());
             }
         }
         records.push(DomainPackageRecord::OperationMember(read_operation_member(
@@ -1891,9 +1859,7 @@ pub(super) fn read_persistence_interface(
             &NodeCtx::new(operation, operation_at),
             OperationReceiver::NoObject,
             OperationNames::Validated,
-            pending,
-            bounds,
-            storage,
+            pending, bounds, storage,
         )?));
     }
     for (position, clause) in ctx.array_field("clauses")?.iter().enumerate() {
@@ -1903,8 +1869,7 @@ pub(super) fn read_persistence_interface(
                 clause,
                 &clause_ctx.at,
                 format!("{}:clauses", meaning::PERSISTENCE_INTERFACE),
-            )
-            .into());
+            ).into());
         }
     }
     records.push(DomainPackageRecord::PersistenceInterface(
@@ -2204,12 +2169,10 @@ fn read_value_bounds(
             "max" => true,
             "min" => false,
             other => {
-                return Err(constraint_ctx
-                    .malformed_in(
-                        "keyword",
-                        format!("{other:?} states no bound on a clock or a quantity"),
-                    )
-                    .into());
+                return Err(constraint_ctx.malformed_in(
+                    "keyword",
+                    format!("{other:?} states no bound on a clock or a quantity"),
+                ).into());
             }
         };
         let spelled = constraint
@@ -2340,12 +2303,11 @@ fn read_decimal_value_type(
 
     let (mut lower, mut upper, scale) = if let Some(base) = base {
         if ctx.value.get("decimal").is_some() {
-            return Err(ctx
-                .malformed_in(
-                    "decimal",
-                    "an alias carries a policy only when it directly targets native Decimal",
-                )
-                .into());
+            return Err(ctx.malformed_in(
+                "decimal",
+                "an alias carries a policy only when it directly targets native Decimal",
+            )
+            .into());
         }
         (
             base.lower().checked_copy(bounds, storage)?,
@@ -2429,11 +2391,11 @@ fn read_decimal_value_type(
             None => None,
         };
         let operand = operand.ok_or_else(|| {
-            constraint_ctx.malformed_in(
-                "operands.value",
-                format!("{keyword}: expected a canonical Decimal value at scale {scale}"),
-            )
-        })?;
+                constraint_ctx.malformed_in(
+                    "operands.value",
+                    format!("{keyword}: expected a canonical Decimal value at scale {scale}"),
+                )
+            })?;
         let one = Integer::one();
         match keyword {
             "min" | "exclusiveMin" => {
@@ -2490,16 +2452,10 @@ fn read_decimal_value_type(
             )
             .into());
     }
-    Ok(DecimalType::from_bounds(
-        lower,
-        upper,
-        scale,
-        scale,
-        RoundingMode::Exact,
-        bounds,
-        storage,
-    )?
-    .map_err(|_| ctx.malformed_in("constraints", "invalid Decimal coefficient bounds"))?)
+    Ok(
+        DecimalType::from_bounds(lower, upper, scale, scale, RoundingMode::Exact, bounds, storage)?
+            .map_err(|_| ctx.malformed_in("constraints", "invalid Decimal coefficient bounds"))?,
+    )
 }
 
 /// Convert a canonical decimal string into its coefficient at `scale`,
@@ -2562,12 +2518,10 @@ fn read_field_member(
     }
     let node = ctx.str_field("identity")?;
     if member_identity_name(owner_identity, node).is_none() {
-        return Err(ctx
-            .malformed_in(
-                "identity",
-                format!("{node:?} is not {owner_identity}/<name>"),
-            )
-            .into());
+        return Err(ctx.malformed_in(
+            "identity",
+            format!("{node:?} is not {owner_identity}/<name>"),
+        ).into());
     }
     let type_ref = ctx.str_field("typeRef")?;
     // FR-230 models Clock as a place, so only a field reader can admit it;
@@ -2583,14 +2537,12 @@ fn read_field_member(
         "required" => Presence::Required,
         "optional" => Presence::Optional,
         other => {
-            return Err(ctx
-                .malformed_in(
-                    "presence",
-                    format!(
+            return Err(ctx.malformed_in(
+                "presence",
+                format!(
                     "{other:?} is not required/optional, the only presences this reader recognizes"
                 ),
-                )
-                .into())
+            ).into())
         }
     };
     let subsets = ctx.identity_keys(package, "subsets")?;
@@ -2665,9 +2617,7 @@ pub(super) fn read_object_type(
             node,
             field,
             &format!("{fields_at}[{position}]"),
-            position,
-            bounds,
-            storage,
+            position, bounds, storage,
         )?));
     }
     refuse_repeated_operation_name(package, operations, &operations_at)?;
@@ -2679,9 +2629,7 @@ pub(super) fn read_object_type(
             &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             receiver,
             OperationNames::Validated,
-            pending,
-            bounds,
-            storage,
+            pending, bounds, storage,
         )?));
     }
     // A type's own inline `relationships[]` is FSpec's Relationship
@@ -2791,9 +2739,7 @@ pub(super) fn read_record_value_type(
             node,
             field,
             &format!("{fields_at}[{position}]"),
-            position,
-            bounds,
-            storage,
+            position, bounds, storage,
         )?));
     }
     if names == OperationNames::Validated {
@@ -2807,9 +2753,7 @@ pub(super) fn read_record_value_type(
             &NodeCtx::new(operation, format!("{operations_at}[{position}]")),
             OperationReceiver::NoObject,
             names,
-            pending,
-            bounds,
-            storage,
+            pending, bounds, storage,
         )?));
     }
     let relationships_at = format!("{at}.relationships");
@@ -2991,30 +2935,23 @@ pub fn read_value_type(
             operation,
             &operation_at,
             format!("{}:operations", meaning::VALUE_TYPE),
-        )
-        .into());
+        ).into());
     }
     if let Some(relationship) = ctx.array_field("relationships")?.first() {
         return Err(NodeCtx::new(relationship, format!("{at}.relationships[0]"))
-            .malformed("a value type owns no relationship")
-            .into());
+            .malformed("a value type owns no relationship").into());
     }
     if let Some(supertype) = ctx.array_field("supertypes")?.first() {
         return Err(NodeCtx::new(supertype, format!("{at}.supertypes[0]"))
-            .malformed("a value type declares no supertype")
-            .into());
+            .malformed("a value type declares no supertype").into());
     }
     if let Some(target) = type_value.get("target").and_then(Value::as_str) {
         if type_value.get("scalar").is_some() {
-            return Err(ctx
-                .malformed_in("scalar", "a native-target value type declares no scalar")
-                .into());
+            return Err(ctx.malformed_in("scalar", "a native-target value type declares no scalar").into());
         }
         let value_type = read_value_type_ref(package, &ctx, target, false)?;
         let ValueTypeRef::Native(native) = value_type else {
-            return Err(ctx
-                .malformed_in("target", "an FSL value alias names a native value type")
-                .into());
+            return Err(ctx.malformed_in("target", "an FSL value alias names a native value type").into());
         };
         if native == NativeValueType::Decimal && type_value.get("decimal").is_some() {
             return Err(ctx.malformed_in(
@@ -3023,12 +2960,12 @@ pub fn read_value_type(
             ).into());
         }
         if let Some(constraint) = ctx.array_field("constraints")?.first() {
-            return Err(NodeCtx::new(constraint, format!("{at}.constraints[0]"))
-                .malformed_in(
+            return Err(
+                NodeCtx::new(constraint, format!("{at}.constraints[0]")).malformed_in(
                     "keyword",
                     "a native-target value type carries no constraint",
-                )
-                .into());
+                ).into(),
+            );
         }
         return Ok(ScalarTypeRecord {
             key: declaration_key(package, node),
@@ -3037,9 +2974,7 @@ pub fn read_value_type(
     }
     let scalar = ctx.str_field("scalar")?;
     if scalar != "rational" && type_value.get("unit").is_some() {
-        return Err(ctx
-            .malformed_in("unit", "unit is supported only by a rational value type")
-            .into());
+        return Err(ctx.malformed_in("unit", "unit is supported only by a rational value type").into());
     }
     if scalar == "string" {
         return Ok(read_text_value_type(package, node, &ctx, at)?);
@@ -3062,8 +2997,7 @@ pub fn read_value_type(
             type_value,
             at,
             format!("{}:scalar={scalar}", meaning::VALUE_TYPE),
-        )
-        .into());
+        ).into());
     }
     let constraints = ctx.array_field("constraints")?;
     // FCD FR-144's unbounded integer subject is still an FSL integer domain: the
@@ -3080,9 +3014,9 @@ pub fn read_value_type(
         let constraint_ctx = NodeCtx::new(constraint, constraint_at.clone());
         let keyword = constraint_ctx.str_field("keyword")?;
         if !seen.insert(keyword) {
-            return Err(constraint_ctx
-                .malformed_in("keyword", format!("{keyword:?} is declared twice"))
-                .into());
+            return Err(
+                constraint_ctx.malformed_in("keyword", format!("{keyword:?} is declared twice")).into()
+            );
         }
         let bound = || {
             let operand = constraint
@@ -3134,20 +3068,17 @@ pub fn read_value_type(
                     constraint,
                     &constraint_at,
                     format!("{}:constraints:{other}", meaning::VALUE_TYPE),
-                )
-                .into());
+                ).into());
             }
         }
     }
     let lower = lower.unwrap_or(-SAFE_INTEGER_BOUND);
     let upper = upper.unwrap_or(SAFE_INTEGER_BOUND);
     if lower > upper {
-        return Err(ctx
-            .malformed_in(
-                "constraints",
-                format!("lower bound {lower} is greater than upper bound {upper}"),
-            )
-            .into());
+        return Err(ctx.malformed_in(
+            "constraints",
+            format!("lower bound {lower} is greater than upper bound {upper}"),
+        ).into());
     }
     Ok(ScalarTypeRecord {
         key: declaration_key(package, node),
@@ -4639,9 +4570,7 @@ fn read_type_node(
                 raw_types,
                 type_positions,
                 decimal_type_cache,
-                applies_to,
-                bounds,
-                storage,
+                applies_to, bounds, storage,
             )?
             .is_some()
         {
@@ -4727,15 +4656,9 @@ fn read_type_node(
         })]);
     }
     if type_value.get("kind").and_then(Value::as_str) == Some("alias") {
-        if let Some(decimal) = decimal_type_for_identity(
-            package,
-            raw_types,
-            type_positions,
-            decimal_type_cache,
-            node,
-            bounds,
-            storage,
-        )? {
+        if let Some(decimal) =
+            decimal_type_for_identity(package, raw_types, type_positions, decimal_type_cache, node, bounds, storage)?
+        {
             if !ctx.array_field("fields")?.is_empty()
                 || !ctx.array_field("operations")?.is_empty()
                 || !ctx.array_field("relationships")?.is_empty()
@@ -4819,16 +4742,7 @@ fn read_type_node(
         // An alias's `min`/`max` constraints bound the clocks or the
         // quantities it types (FR-230 "Clock constraints on a type", FSpec
         // FR-154 "Unit bounds").
-        let bounds = read_value_bounds(
-            package,
-            &ctx,
-            at,
-            node,
-            Some((&key, &target)),
-            &|_| false,
-            bounds,
-            storage,
-        )?;
+        let bounds = read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false, bounds, storage)?;
         let mut records = vec![DomainPackageRecord::AliasType(AliasTypeRecord {
             key,
             target,
@@ -4944,16 +4858,9 @@ fn read_type_node(
     // constraints on a type", FSpec FR-154 "Unit bounds"). A value type reads
     // its own, and a population entry in `types[]` is refused below.
     let carried = || -> Result<Vec<DomainPackageRecord>, ReadFailure> {
-        read_value_bounds(
-            package,
-            &ctx,
-            at,
-            node,
-            None,
-            &|identity| names_bounded_alias(raw_types, type_positions, identity),
-            bounds,
-            storage,
-        )
+        read_value_bounds(package, &ctx, at, node, None, &|identity| {
+            names_bounded_alias(raw_types, type_positions, identity)
+        }, bounds, storage)
     };
     let binding_result = {
         let mut context = super::meaning_dispatch::MeaningBindingContext {
@@ -4988,9 +4895,7 @@ fn read_type_node(
                 at,
                 ObjectShape::Object,
                 &mut records,
-                pending,
-                bounds,
-                storage,
+                pending, bounds, storage,
             )?;
             read_clauses(package, node, &ctx, &mut records)?;
         }
@@ -5002,9 +4907,7 @@ fn read_type_node(
                 at,
                 ObjectShape::Interface,
                 &mut records,
-                pending,
-                bounds,
-                storage,
+                pending, bounds, storage,
             )?;
             read_clauses(package, node, &ctx, &mut records)?;
         }
@@ -5025,16 +4928,8 @@ fn read_type_node(
                     }
                 }
                 let target = ValueTypeRef::Clock;
-                let bounds = read_value_bounds(
-                    package,
-                    &ctx,
-                    at,
-                    node,
-                    Some((&key, &target)),
-                    &|_| false,
-                    bounds,
-                    storage,
-                )?;
+                let bounds =
+                    read_value_bounds(package, &ctx, at, node, Some((&key, &target)), &|_| false, bounds, storage)?;
                 records.push(DomainPackageRecord::AliasType(AliasTypeRecord {
                     key,
                     target,
@@ -5495,13 +5390,7 @@ pub fn read_records(
             "accepted semantic-IR document has no readable type array",
         )]));
     };
-    read_nodes_with_semantic(
-        package_identity,
-        &document.tree,
-        Some(semantic),
-        bounds,
-        storage,
-    )
+    read_nodes_with_semantic(package_identity, &document.tree, Some(semantic), bounds, storage)
 }
 
 /// Read an admitted document with every declaration's original construct
@@ -5788,7 +5677,8 @@ pub fn read_domain_package(
         .into_iter()
         .flatten()
     {
-        if let Some(dimension) = read_package_dimension(&selection.identity, node, bounds, storage)?
+        if let Some(dimension) =
+            read_package_dimension(&selection.identity, node, bounds, storage)?
         {
             dimensions.push(dimension);
         }
@@ -7225,14 +7115,7 @@ fn read_nodes_partial(
     }
     inherit_process_identity_fields(&mut records);
     check_rational_member_constraints(types, &rational_types, document, &mut refusals);
-    prefer_key_refusals(
-        package_identity,
-        types,
-        &records,
-        &mut refusals,
-        bounds,
-        storage,
-    )?;
+    prefer_key_refusals(package_identity, types, &records, &mut refusals, bounds, storage)?;
     if refusals.is_empty() {
         check_alias_chains(types, &mut records, &mut refusals, bounds, storage)?;
         resolve_clock_reference_types(types, &mut records, &mut refusals, bounds, storage)?;
@@ -7953,9 +7836,7 @@ fn check_map_types(
         }) else {
             continue;
         };
-        refusals.extend(map_key_refusal(
-            records, node, position, &map.keys, bounds, storage,
-        )?);
+        refusals.extend(map_key_refusal(records, node, position, &map.keys, bounds, storage)?);
     }
     Ok(())
 }

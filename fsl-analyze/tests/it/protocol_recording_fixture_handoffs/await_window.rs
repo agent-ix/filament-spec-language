@@ -32,11 +32,8 @@ finish Done as (d: Boolean) { d };
 pub(super) fn checkpoint(system: &ProtocolSystem<'_, Sc>, matched: bool, closed: bool) -> Value {
     let bounds = native_fixture_bounds(system);
     let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
-    let mut initial = system
-        .try_initial(&mut ctx)
-        .expect("the actual initial states")
-        .into_iter()
-        .enumerate();
+    let mut initial = system.try_initial(&mut ctx).expect("the actual initial states")
+        .into_iter().enumerate();
     let (selector, mut state) = initial.next().expect("the genuine origin initial state");
     assert!(initial.next().is_none(), "one original initial selector");
     drop(initial);

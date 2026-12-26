@@ -3,12 +3,13 @@
 //! QSL-3501), checked against record octets written from FR-201's record
 //! form for four fair profiles, then compared with the checker-path
 //! document only here.
+use crate::route::TestRoot;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use crate::route::TestRoot;
 use crate::timed_world;
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_exact::Cancel;
+use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use fsl_analyze::analyze::{
     admit_fair_profile, fairness_records, long_run_document, long_run_subject,
     write_timed_fair_document,
@@ -16,9 +17,10 @@ use fsl_analyze::analyze::{
 use fsl_analyze::exact_probabilistic::ItemExec;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
-use fsl_replay::{FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimits};
+use fsl_replay::{
+    FairnessRecord, ProbabilityDocumentError, ProbabilityDocumentLimits,
+};
 use fsl_replay_base::test_support::prelude::FixtureContext;
-use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use ix_trace_rs::trace;
 
 /// FR-201's canonical record: `{fairness_kind, granularity, target:
@@ -55,7 +57,12 @@ fn derive(
     let limits = limits();
     let root = TestRoot::with_cancel(cancel);
     let exec = ItemExec::new(root.exec(), limits.state_edge_visits);
-    fairness_records(system, claim, limits, &exec)
+    fairness_records(
+        system,
+        claim,
+        limits,
+        &exec,
+    )
 }
 
 /// A fairness record read from its canonical octets under a probability check
@@ -87,8 +94,7 @@ fn bounded_fair_records_are_canonical_sorted_and_deduplicated() {
         ),
     ] {
         let world = World::new(&prob_world::link(&claim));
-        let system =
-            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let claim = world.claim("Likely");
         let (package, node) = declaring(&system, claim.claim());
         assert_eq!(
@@ -201,9 +207,12 @@ fn elapsed_document(
 ) -> fsl_replay::ProbabilityCertificateDocument {
     let root = TestRoot::new();
     let exec = root.exec();
-    let timed =
-        fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject().alias, &exec)
-            .unwrap_or_else(|_| panic!("a timed subject"));
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        system,
+        &claim.subject().alias,
+        &exec,
+    )
+        .unwrap_or_else(|_| panic!("a timed subject"));
     fsl_replay::ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: fsl_analyze::analyze::claim_identity(claim).unwrap(),
@@ -259,7 +268,8 @@ fn timed_fair_writer_carries_the_records() {
         filament_canonical::Limits::new(u64::MAX),
     )
     .unwrap();
-    let decoded = read_record(&octets, limits, &cancel, &mut 0).unwrap();
+    let decoded =
+        read_record(&octets, limits, &cancel, &mut 0).unwrap();
     let expected = read_record(
         &record("strong", "whole", &package, &node, "send"),
         limits,
@@ -349,11 +359,18 @@ fn long_run_subject_refusals() {
     let cancel = Cancel::new();
     let limits = limits();
     let read = |world: &World, name: &str, cancel: &Cancel| {
-        let system =
-            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let root = TestRoot::with_cancel(cancel);
         let exec = ItemExec::new(root.exec(), limits.state_edge_visits);
-        long_run_subject(&system, world.claim(name), limits, cancel, &exec, &mut 0).map(|subject| {
+        long_run_subject(
+            &system,
+            world.claim(name),
+            limits,
+            cancel,
+            &exec,
+            &mut 0,
+        )
+        .map(|subject| {
             (
                 subject.workload.is_some(),
                 subject
@@ -496,21 +513,12 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     let limits = limits();
     let root = TestRoot::with_cancel(&cancel);
     let exec = ItemExec::new(root.exec(), limits.state_edge_visits);
-    let document = long_run_document(
-        &system,
-        claim,
-        &item,
-        vec![],
-        vec![],
-        limits,
-        &cancel,
-        &exec,
-    )
-    .unwrap();
+    let document =
+        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, &exec).unwrap();
     // Hand-written: the reached `level = 99` state is the post-state of the
     // initial state's one action.
-    let binding =
-        crate::prob_world::fixture_claim_binding(&system, claim).expect("an `over` binding");
+    let binding = crate::prob_world::fixture_claim_binding(&system, claim)
+        .expect("an `over` binding");
     let initial = system
         .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
@@ -531,9 +539,7 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     let raw = system
         .state_key(
             grown,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &TestRoot::new().exec(),
-        )
+            filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
         .unwrap()
         .0;
     let grown = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
@@ -556,10 +562,9 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     );
     // The checker's accepted document for the same claim.
     let certificate_bytes = super::long_run_certificate::produce(&world, "Growth");
-    let read_accepted = || {
-        fsl_replay::read_long_run_probability_certificate(&certificate_bytes, limits, &cancel)
-            .unwrap()
-    };
+    let read_accepted = || fsl_replay::read_long_run_probability_certificate(
+        &certificate_bytes, limits, &cancel,
+    ).unwrap();
     let accepted = read_accepted();
     assert_eq!(accepted.identity, document.identity);
     assert_eq!(accepted.optimization, document.optimization);
@@ -620,8 +625,7 @@ fn weighted_long_run_document_carries_the_reward_objective() {
     let weighted = growth(
         "probabilistic Growth using inf on M over (s: M::Server) under Steady on origin { long_run_fraction holds(s.level = 99) weighted by cost >= rational(1,2) }",
     );
-    let system =
-        ModelSystem::new(weighted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(weighted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = weighted.claim("Growth");
     let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
     let cancel = Cancel::new();
@@ -654,21 +658,11 @@ fn weighted_long_run_document_carries_the_reward_objective() {
         fsl_replay::LongRunOptimization::Workload
     );
     assert!(matches!(
-        long_run_document(
-            &system,
-            claim,
-            &item,
-            vec![],
-            vec![],
-            limits,
-            &cancel,
-            &exec
-        ),
+        long_run_document(&system, claim, &item, vec![], vec![], limits, &cancel, &exec),
         Err(ProbabilityDocumentError::Unsupported)
     ));
     let unweighted = growth(FAIR_GROWTH);
-    let system =
-        ModelSystem::new(unweighted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(unweighted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let claim = unweighted.claim("Growth");
     let item = fsl_analyze::analyze::claim_identity(claim).unwrap();
     assert!(matches!(
@@ -699,13 +693,18 @@ fn producer_octets_read_back_as_the_checkers_record() {
     let cancel = Cancel::new();
     let limits = limits();
     let mut storage = 0;
-    let record = read_record(&octets[0], limits, &cancel, &mut storage).unwrap();
+    let record =
+        read_record(&octets[0], limits, &cancel, &mut storage)
+            .unwrap();
     // Re-reading the same octets yields an equal record, one type.
-    let again = read_record(&octets[0], limits, &cancel, &mut storage).unwrap();
+    let again =
+        read_record(&octets[0], limits, &cancel, &mut storage)
+            .unwrap();
     assert_eq!(record, again);
     assert_ne!(
         record,
-        read_record(&octets[1], limits, &cancel, &mut storage).unwrap()
+        read_record(&octets[1], limits, &cancel, &mut storage)
+            .unwrap()
     );
     for bad in [&b"[]"[..], b"{}", b"not json", &[0xff][..]] {
         assert!(matches!(
@@ -714,3 +713,4 @@ fn producer_octets_read_back_as_the_checkers_record() {
         ));
     }
 }
+

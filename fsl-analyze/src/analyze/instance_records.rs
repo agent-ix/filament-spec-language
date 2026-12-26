@@ -48,9 +48,9 @@ pub(super) fn single_existential_item(
         Ok(chosen) => chosen,
         Err(stop) => return EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
     };
-    let proved = records.get(chosen).is_some_and(|record| {
-        matches!(record.value().native_value(), TerminalValue::Proved { .. })
-    });
+    let proved = records
+        .get(chosen)
+        .is_some_and(|record| matches!(record.value().native_value(), TerminalValue::Proved { .. }));
     if proved {
         // Every proof of an instance replayed a witness.
         let Some(arms) = reports

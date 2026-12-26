@@ -326,8 +326,10 @@ mod tests {
             overrides: &RequestOverrides<'_>,
         ) -> Result<RunResult> {
             let cancel = filament_exact::Cancel::new();
-            let deadline =
-                super::super::RouteDeadline::start(&cancel, std::time::Duration::from_secs(30));
+            let deadline = super::super::RouteDeadline::start(
+                &cancel,
+                std::time::Duration::from_secs(30),
+            );
             super::super::run_selected_bytes(
                 self.directory.path(),
                 bytes,

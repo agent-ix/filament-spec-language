@@ -605,7 +605,12 @@ fn optional<T, E>(
 /// Read the closed corpus request encoding into the public request carrier;
 /// package, target and semantic admission remain with the native request reader.
 #[ix_trace_rs::string_edge]
-#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7", "FR-862-AC-2", "FR-862-AC-9")]
+#[implements(
+    "FR-071-AC-33",
+    "FSpec-FR-336-AC-7",
+    "FR-862-AC-2",
+    "FR-862-AC-9"
+)]
 fn decode<E>(
     value: &Value,
     mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
@@ -931,44 +936,38 @@ fn decode_target_wire<E>(
         arguments: target["arguments"]
             .as_bool()
             .ok_or_else(|| RequestDefect::new("/replay_target/arguments", "expected a Boolean"))?,
-        occurrence_key: optional(
-            &target["occurrence_key"],
-            |value| -> Result<_, ReplayRequestReadError<E>> {
-                let role = fsl_replay::Role::construct(
-                    text(&value["role"], "/replay_target/occurrence_key/role")?.to_owned(),
-                    read.bounds,
-                    read.storage,
-                )
-                .map_err(ReplayRequestReadError::Stopped)?;
-                let origin = fsl_replay::Origin::construct(
-                    role,
-                    unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
-                    read.bounds,
-                    read.storage,
-                )
-                .map_err(ReplayRequestReadError::Stopped)?;
-                Ok(fsl_replay::OccurrenceKey::new(
-                    node(
-                        &value["node_id"],
-                        "/replay_target/occurrence_key/node_id",
-                        graph,
-                        read,
-                    )?,
-                    origin,
-                ))
-            },
-        )?,
-        over: optional(
-            &target["over"],
-            |value| -> Result<_, ReplayRequestReadError<E>> {
-                Ok(fsl_replay::ReplayOverBinding {
-                    population: fsl_semantics::model::key::PopulationKey::decode(
-                        text(&value["population"], "/replay_target/over/population")?.to_owned(),
-                    ),
-                    key: text(&value["key"], "/replay_target/over/key")?.to_owned(),
-                })
-            },
-        )?,
+        occurrence_key: optional(&target["occurrence_key"], |value| -> Result<_, ReplayRequestReadError<E>> {
+            let role = fsl_replay::Role::construct(
+                text(&value["role"], "/replay_target/occurrence_key/role")?.to_owned(),
+                read.bounds,
+                read.storage,
+            )
+            .map_err(ReplayRequestReadError::Stopped)?;
+            let origin = fsl_replay::Origin::construct(
+                role,
+                unsigned(&value["ordinal"], "/replay_target/occurrence_key/ordinal")?,
+                read.bounds,
+                read.storage,
+            )
+            .map_err(ReplayRequestReadError::Stopped)?;
+            Ok(fsl_replay::OccurrenceKey::new(
+                node(
+                    &value["node_id"],
+                    "/replay_target/occurrence_key/node_id",
+                    graph,
+                    read,
+                )?,
+                origin,
+            ))
+        })?,
+        over: optional(&target["over"], |value| -> Result<_, ReplayRequestReadError<E>> {
+            Ok(fsl_replay::ReplayOverBinding {
+                population: fsl_semantics::model::key::PopulationKey::decode(
+                    text(&value["population"], "/replay_target/over/population")?.to_owned(),
+                ),
+                key: text(&value["key"], "/replay_target/over/key")?.to_owned(),
+            })
+        })?,
     };
     let function_target = target_wire.members.function.is_some();
     Ok((target_wire, function_target))
@@ -1215,8 +1214,14 @@ fn witness_with(
                 other => LeafFailure::Request(RequestDefect::new(pointer, other.to_string())),
             })?;
             read.poll()?;
-            WitnessValue::from_wire_bytes_bounded(&bytes, read.limits, &read.bounds, &read.storage)
-                .map_err(|error| match error {
+            WitnessValue::from_wire_bytes_bounded(
+                &bytes,
+                read.limits,
+                &read.bounds,
+                &read.storage,
+            )
+            .map_err(
+                |error| match error {
                     fsl_replay::BoundedWitnessReadError::Bound(bound) => LeafFailure::Bound(bound),
                     fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
                         LeafFailure::Stopped(stop)
@@ -1238,7 +1243,8 @@ fn witness_with(
                     fsl_replay::BoundedWitnessReadError::Stopped(stop) => {
                         LeafFailure::Stopped(stop)
                     }
-                })
+                },
+            )
         }
     }
 }
@@ -1820,7 +1826,8 @@ mod tests {
         ] {
             let refused = super::witness(&value, "/value", &graph).err().unwrap();
             assert_eq!(
-                refused.message, "invalid type: null, expected a flat node ID object",
+                refused.message,
+                "invalid type: null, expected a flat node ID object",
                 "tuple and union declarations still refuse before child intake"
             );
         }

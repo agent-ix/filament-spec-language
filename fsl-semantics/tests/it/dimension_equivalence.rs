@@ -502,18 +502,16 @@ fn dimension_equivalences_are_decided_by_fr_142_steps() {
     );
     let errors = assembled.expect_err("the turns refuse");
     assert!(
-        errors.iter().any(
-            |error| matches!(& error.cause, AssemblyCause::UnitGraphTopology {
-                    fault: TopologyFault::ZeroScale,
-                    retained,
-                } if retained == &[
-                    TopologyRetained::Unit { name: "z".to_owned(), key: None },
-                    TopologyRetained::Scale(crate::kernel::boxed(crate::kernel::whole(
-                        filament_exact::Integer::zero(),
-                    ))),
-                ]
-            )
-        ),
+        errors.iter().any(|error| matches!(& error.cause, AssemblyCause::UnitGraphTopology {
+                fault: TopologyFault::ZeroScale,
+                retained,
+            } if retained == &[
+                TopologyRetained::Unit { name: "z".to_owned(), key: None },
+                TopologyRetained::Scale(crate::kernel::boxed(crate::kernel::whole(
+                    filament_exact::Integer::zero(),
+                ))),
+            ]
+        )),
         "{errors:?}"
     );
     assert!(
@@ -590,11 +588,8 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [equivalence] = equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = crate::kernel::built(EquivalenceClasses::new(
-        &equivalences,
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    ));
+    let classes =
+        crate::kernel::built(EquivalenceClasses::new(&equivalences, &crate::kernel::bounds(), &crate::kernel::storage()));
     let [least, greater] = equivalence.dimensions.clone();
     assert!(least < greater);
     let unit_scale = || crate::kernel::boxed(crate::kernel::whole(filament_exact::Integer::one()));
@@ -617,11 +612,8 @@ fn an_equivalence_derives_one_class_with_the_least_key_as_root() {
     let [q12] = package.dimension_equivalences.as_slice() else {
         panic!("one equivalence");
     };
-    let classes = crate::kernel::built(EquivalenceClasses::new(
-        &package.dimension_equivalences,
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    ));
+    let classes =
+        crate::kernel::built(EquivalenceClasses::new(&package.dimension_equivalences, &crate::kernel::bounds(), &crate::kernel::storage()));
     let [least, greater] = q12.dimensions.clone();
     let class = |dimension| {
         crate::kernel::built(classes.class(
@@ -724,8 +716,7 @@ fn a_package_dimension_node_is_model_owned_with_no_declaration() {
             .path()
             .map(|segment| match segment {
                 filament_exact::PathSegmentView::Text(text) => text,
-                filament_exact::PathSegmentView::Node(node) =>
-                    panic!("a text segment: {}", node.package()),
+                filament_exact::PathSegmentView::Node(node) => panic!("a text segment: {}", node.package()),
             })
             .collect::<Vec<_>>(),
         ["scalar_type", "dimension", "ix://acme/rpc/dimension/Time"]
@@ -853,15 +844,9 @@ fn package_units_and_dimensions_resolve_in_source_unit_graphs() {
             .unwrap_or_else(|| panic!("unit {name} has a retained declaration span"))
     };
     let tick = assembled.units.unit(unit_key("tick")).expect("tick");
-    assert_eq!(
-        crate::kernel::rational_text(tick.canonical().scale()),
-        "1/2"
-    );
+    assert_eq!(crate::kernel::rational_text(tick.canonical().scale()), "1/2");
     let tock = assembled.units.unit(unit_key("tock")).expect("tock");
-    assert_eq!(
-        crate::kernel::rational_text(tock.canonical().scale()),
-        "3/2"
-    );
+    assert_eq!(crate::kernel::rational_text(tock.canonical().scale()), "3/2");
 
     let (_, assembled) = assemble_selected_as(
         ("agent-ix", "example"),

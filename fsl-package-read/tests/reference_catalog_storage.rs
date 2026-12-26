@@ -103,11 +103,7 @@ fn catalog_holds_its_storage_lease_until_it_drops() {
     );
 
     drop(catalog);
-    assert_eq!(
-        storage.live(),
-        0,
-        "dropping the catalog releases every byte"
-    );
+    assert_eq!(storage.live(), 0, "dropping the catalog releases every byte");
 }
 
 #[test]

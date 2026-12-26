@@ -143,8 +143,7 @@ fn check_admitted_inventory(
         alias,
     };
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
-    let context =
-        crate::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
+    let context = crate::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
     check_fences::<fsl_package::UseEmissionBudget>(&request, limits, &context)
         .map(|staged| staged.into_value())
 }
@@ -529,19 +528,19 @@ fn package_owned_unit_and_type_argument_keep_their_meaning_under_importer_aliase
         "identity": second, "name": "s", "dimension": time, "scale": "1", "offset": "0",
         "origin": origin,
     }]);
-    document["types"]
-        .as_array_mut()
-        .expect("types")
-        .push(json!({
-            "identity": measure, "displayName": "MeasureType", "kind": "alias", "roles": [],
-            "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject",
-            "target": "ix://filament/unit/s",
-        }));
+    document["types"].as_array_mut().expect("types").push(json!({
+        "identity": measure, "displayName": "MeasureType", "kind": "alias", "roles": [],
+        "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject",
+        "target": "ix://filament/unit/s",
+    }));
     let bytes = serde_json::to_vec(&document).expect("neutral bytes");
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
-    admitted.input =
-        fsl_model_intake::package_input([bytes.as_slice()], fixture.bounds(), fixture.storage())
-            .expect("neutral intake");
+    admitted.input = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("neutral intake");
 
     for alias in ["Accounts", "Shop", "External"] {
         let checked = check_carried_package(&admitted.input, alias, limits, &cancel)
@@ -1041,8 +1040,13 @@ fn pre_cancelled_inventory_preflight_and_intake_return_typed_failures() {
         .expect("live inventory admission completes");
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let intake =
-        check_admitted_inventory(&entries, &admitted, CheckLimits::default(), &cancel, "Shop");
+    let intake = check_admitted_inventory(
+        &entries,
+        &admitted,
+        CheckLimits::default(),
+        &cancel,
+        "Shop",
+    );
     assert!(matches!(
         intake,
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
@@ -1069,7 +1073,9 @@ fn whole_failure_ref_preserves_raw_stop_and_reports_incomplete() {
         StageFailure::Stopped(actual) if actual == stop
     ));
 
-    let report =
-        crate::spine::front_end_report::front_end_failure_report(Operation::CheckFences, &failure);
+    let report = crate::spine::front_end_report::front_end_failure_report(
+        Operation::CheckFences,
+        &failure,
+    );
     assert_eq!(report.category, Category::Incomplete);
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The run and emission requests the temporal tests share.
 
-use super::*;
 use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
+use super::*;
 
 pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> ClauseRunReport {
     let unit = request.source.unit();

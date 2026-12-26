@@ -139,8 +139,11 @@ fn a_stage_limit_is_admitted_with_its_setting() {
 #[trace("TC-903")]
 #[test]
 fn an_unlocated_limit_refusal_is_admitted_with_its_setting() {
-    let refusal =
-        fsl_replay::spine::CompileRefusal::Limit(LimitExceeded::new(Setting::S3Steps, 4096, 4097));
+    let refusal = fsl_replay::spine::CompileRefusal::Limit(LimitExceeded::new(
+        Setting::S3Steps,
+        4096,
+        4097,
+    ));
     assert!(refusal.limit().is_some());
     assert!(refusal.region().is_none());
     match refused(refusal) {

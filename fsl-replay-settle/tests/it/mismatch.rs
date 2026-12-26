@@ -418,10 +418,7 @@ fn package_mismatch_terminal_preserves_source_parity_and_propagates_cancellation
             composition.node().clone(),
             fsl_replay_base::test_support::fixture_origin("claim", 0),
         );
-        let bounds = Bounds::new(
-            fsl_replay_base::test_support::scalar_limits(),
-            Cancel::new(),
-        );
+        let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), Cancel::new());
         let storage = StorageBudget::new(StorageClass::Workspace, 10_000_000);
         let (bounds, storage) = (&bounds, &storage);
         let bare = fixture

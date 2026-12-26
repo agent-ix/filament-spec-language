@@ -1307,8 +1307,13 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     let CheckedPackageV2ReadResult::Admitted(package) = read else {
         panic!("QC-30 intake admits source object package: {read:?}");
     };
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
-        .expect("source identity rows join");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("source identity rows join");
     let bytes = rows
         .to_bytes(&package, &bounds, &storage)
         .expect("identity rows encode");
@@ -1380,8 +1385,13 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
     assert_eq!(member["member_type"], Value::Null);
     assert_eq!(member["collections"], json!([]));
 
-    let read = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage)
-        .expect("QC-30 reads source identity rows");
+    let read = crate::ReadIdentityRows::read(
+        &bytes,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("QC-30 reads source identity rows");
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
     assert_eq!(read.source_objects().len(), 1);
@@ -1419,8 +1429,13 @@ fn source_object_identity_rows_roundtrip_through_qc30_intake() {
         serde_json::to_vec(&misspelt).unwrap(),
         repeated.into_bytes(),
     ] {
-        let refusal = crate::ReadIdentityRows::read(&forged, &package, &bounds, &storage)
-            .expect_err("a malformed `operations` member is refused");
+        let refusal = crate::ReadIdentityRows::read(
+            &forged,
+            &package,
+            &bounds,
+            &storage,
+        )
+        .expect_err("a malformed `operations` member is refused");
         assert!(
             matches!(
                 refusal,
@@ -1466,8 +1481,13 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
     let CheckedPackageV2ReadResult::Admitted(package) = read else {
         panic!("QC-30 intake admits source object package: {read:?}");
     };
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
-        .expect("source identity rows join");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("source identity rows join");
     let bytes = rows
         .to_bytes(&package, &bounds, &storage)
         .expect("identity rows encode");
@@ -1490,8 +1510,13 @@ fn source_object_operations_roundtrip_through_qc30_intake() {
         row("Sub")["operations"],
         json!([{"identity": "Sub::size", "query": true, "clock_parameters": [], "parameters": []}])
     );
-    let read = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage)
-        .expect("QC-30 reads source identity rows");
+    let read = crate::ReadIdentityRows::read(
+        &bytes,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("QC-30 reads source identity rows");
     assert_eq!(read, rows);
     assert_eq!(
         read.source_object_operations(),
@@ -2435,8 +2460,13 @@ fn admitted_identity_file(unit: &str) -> (Value, CheckedPackageV2, Vec<u8>) {
     assert_published_checked_package_schema(emission.package().bytes());
     let wire = wire(&emission);
     let package = strict_read(emission.package().bytes(), &wire);
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
-        .expect("source identity rows join");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("source identity rows join");
     let bytes = rows
         .to_bytes(&package, &bounds, &storage)
         .expect("identity rows encode");
@@ -2490,7 +2520,12 @@ fn read_identity_file(
     let (bounds, storage) = crate::emit::tests::execution();
     let mut text = serde_json::to_vec_pretty(file).expect("identity JSON writes");
     text.push(b'\n');
-    crate::ReadIdentityRows::read(&text, package, &bounds, &storage)
+    crate::ReadIdentityRows::read(
+        &text,
+        package,
+        &bounds,
+        &storage,
+    )
 }
 
 /// The identity row named `name` in the `member` list of `file`.

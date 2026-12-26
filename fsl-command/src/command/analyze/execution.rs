@@ -369,7 +369,13 @@ impl<'a> AnalyzeInputs<'a> {
             .and_then(|setting| setting.rsplit('.').next());
         let expected = ["check", "temporal", "hybrid", "probabilistic"]
             .iter()
-            .find_map(|family| request.get(*family)?.get("limits")?.get(limit?)?.as_u64())
+            .find_map(|family| {
+                request
+                    .get(*family)?
+                    .get("limits")?
+                    .get(limit?)?
+                    .as_u64()
+            })
             .or_else(|| {
                 meaning_settings(&self.limits)
                     .get(reached.setting?)

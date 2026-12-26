@@ -7,12 +7,15 @@ use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::model::temporal::AggregateKind;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{
-    CancelCause, ComparisonOperator, EffectiveId, FieldValue, Integer, ObjectReference, Presence,
-    Rational, RationalDomain, Undefined, Value, ValueType,
+    ComparisonOperator, EffectiveId, FieldValue, Integer,
+    CancelCause, ObjectReference, Presence, Rational, RationalDomain,
+    Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
+use filament_semantic_value::declaration::{
+    FieldDeclaration, ObjectTypeDeclaration,
+};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::temporal::{
     evaluate, AggregateAtom, AggregateTerm, AtomReading, HoldsStop, InsufficientData, LetterStop,
@@ -22,8 +25,8 @@ use fsl_eval::temporal::{
     DEFAULT_MAX_WINDOW_VALUES, MAX_WINDOW_VALUES_SETTING,
 };
 use fsl_forms::{BinaryOperator, Expression};
-use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::SourceIdentity;
+use fsl_foundation::stop_record::StopCause;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{check_clauses, PackageDeclarations};
 use fsl_semantics::model::intake::SelectedModels;
@@ -33,8 +36,7 @@ use ix_trace_rs::trace;
 const UNLIMITED: u64 = u64::MAX;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero")
+    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
 }
 
 fn whole(value: i64) -> Rational {
@@ -118,14 +120,7 @@ impl WindowSource for Rows {
 }
 
 fn term(kind: AggregateKind, window: PastWindow, min_count: u64) -> AggregateTerm {
-    AggregateTerm::new(
-        kind,
-        window,
-        min_count,
-        crate::shared_bounds(),
-        &crate::builder(),
-    )
-    .expect("a well-formed term")
+    AggregateTerm::new(kind, window, min_count, crate::shared_bounds(), &crate::builder()).expect("a well-formed term")
 }
 
 fn seconds(a: i64, b: i64) -> PastWindow {
@@ -180,10 +175,7 @@ fn responses(unit: i64) -> (WindowTrace, Rows) {
         latencies.into_iter().map(|ms| ratio(ms, unit)).collect(),
         vec![true; 20],
     );
-    (
-        WindowTrace::timed(stamps, &crate::ctx()).expect("ordered"),
-        rows,
-    )
+    (WindowTrace::timed(stamps, &crate::ctx()).expect("ordered"), rows)
 }
 
 /// FR-194-AC-1: the nearest-rank 95th percentile of the 20 latencies is the
@@ -199,11 +191,7 @@ fn a_timestamped_quantile_takes_the_nearest_rank_value_in_either_prescaled_unit(
     for (unit, threshold) in [(1, whole(5)), (1000, ratio(5, 1000))] {
         for (q, expected) in [(ratio(95, 100), false), (ratio(9, 10), true)] {
             let atom = AggregateAtom::new(
-                term(
-                    AggregateKind::Quantile(crate::num::copy(&q)),
-                    seconds(0, 300),
-                    1,
-                ),
+                term(AggregateKind::Quantile(crate::num::copy(&q)), seconds(0, 300), 1),
                 ComparisonOperator::LessOrEqual,
                 crate::num::copy(&threshold),
             );
@@ -251,11 +239,7 @@ fn an_event_position_window_reads_back_from_the_current_position_only() {
         whole(2),
     );
     let errors: Vec<bool> = (0..16).map(|position| position % 5 == 0).collect();
-    let mut rows = Rows::new(
-        errors,
-        (0..16).map(|_| whole(0)).collect::<Vec<_>>(),
-        vec![false; 16],
-    );
+    let mut rows = Rows::new(errors, (0..16).map(|_| whole(0)).collect::<Vec<_>>(), vec![false; 16]);
     // Errors at 0 and 5 within 0..=4 and 0..=5: count 1 at position 4.
     assert!(truth(read(&atom, &trace, &mut rows, UNLIMITED, 4)));
     assert_eq!(rows.visited, [0, 1, 2, 3, 4]);
@@ -464,13 +448,7 @@ fn a_cancelled_handle_stops_the_aggregate_without_a_value() {
 fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
     assert!(matches!(
-        AggregateTerm::new(
-            AggregateKind::Quantile(whole(1)),
-            positions(),
-            1,
-            crate::shared_bounds(),
-            &crate::builder()
-        ),
+        AggregateTerm::new(AggregateKind::Quantile(whole(1)), positions(), 1, crate::shared_bounds(), &crate::builder()),
         Err(TermError::Refused(TermRefusal::QuantileOutOfRange))
     ));
     for kind in [
@@ -480,25 +458,12 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
         AggregateKind::Quantile(ratio(1, 2)),
     ] {
         assert!(matches!(
-            AggregateTerm::new(
-                kind,
-                positions(),
-                0,
-                crate::shared_bounds(),
-                &crate::builder()
-            ),
+            AggregateTerm::new(kind, positions(), 0, crate::shared_bounds(), &crate::builder()),
             Err(TermError::Refused(TermRefusal::ZeroMinCount))
         ));
     }
     for kind in [AggregateKind::Count, AggregateKind::Sum] {
-        assert!(AggregateTerm::new(
-            kind,
-            positions(),
-            0,
-            crate::shared_bounds(),
-            &crate::builder()
-        )
-        .is_ok());
+        assert!(AggregateTerm::new(kind, positions(), 0, crate::shared_bounds(), &crate::builder()).is_ok());
     }
 }
 
@@ -509,13 +474,7 @@ fn a_quantile_of_one_and_a_zero_min_count_are_refused() {
 fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
     let positions = || PastWindow::Positions { a: 0, b: 3 };
     assert!(matches!(
-        AggregateTerm::new(
-            AggregateKind::Quantile(whole(0)),
-            positions(),
-            1,
-            crate::shared_bounds(),
-            &crate::builder()
-        ),
+        AggregateTerm::new(AggregateKind::Quantile(whole(0)), positions(), 1, crate::shared_bounds(), &crate::builder()),
         Err(TermError::Refused(TermRefusal::QuantileOutOfRange))
     ));
     assert!(matches!(
@@ -529,13 +488,7 @@ fn other_ill_formed_terms_and_unreadable_windows_are_refused() {
         Err(TermError::Refused(TermRefusal::EmptyWindow))
     ));
     assert!(matches!(
-        AggregateTerm::new(
-            AggregateKind::Count,
-            seconds(-1, 3),
-            1,
-            crate::shared_bounds(),
-            &crate::builder()
-        ),
+        AggregateTerm::new(AggregateKind::Count, seconds(-1, 3), 1, crate::shared_bounds(), &crate::builder()),
         Err(TermError::Refused(TermRefusal::NegativeDuration))
     ));
 
@@ -671,11 +624,7 @@ fn run(
     let mut letters = Derived::new(
         atom,
         &trace,
-        Rows::new(
-            errors,
-            (0..len).map(|_| whole(0)).collect::<Vec<_>>(),
-            vec![false; len],
-        ),
+        Rows::new(errors, (0..len).map(|_| whole(0)).collect::<Vec<_>>(), vec![false; len]),
         limit,
     );
     let mut ctx = crate::support::route::root(bounds);
@@ -951,17 +900,10 @@ impl Observed {
 /// The rational type of `6 / e.x`.
 fn quotient() -> ValueType {
     let interval = |lower: i64, upper: i64| {
-        crate::support::kernel::interval(Integer::from(lower), Integer::from(upper))
-            .expect("an interval")
+        crate::support::kernel::interval(Integer::from(lower), Integer::from(upper)).expect("an interval")
     };
     ValueType::Rational(
-        RationalDomain::construct(
-            interval(-100, 100),
-            interval(1, 100),
-            crate::shared_bounds(),
-            &crate::builder(),
-        )
-        .expect("a domain"),
+        RationalDomain::construct(interval(-100, 100), interval(1, 100), crate::shared_bounds(), &crate::builder()).expect("a domain"),
     )
 }
 
@@ -1261,11 +1203,7 @@ fn the_window_is_read_oldest_first_and_visits_only_the_positions_it_needs() {
         whole(0),
     );
     let half: Vec<bool> = (0..20).map(|position| position % 2 == 0).collect();
-    let mut filtered = Rows::new(
-        half,
-        (0..20).map(|_| whole(1)).collect::<Vec<_>>(),
-        vec![false; 20],
-    );
+    let mut filtered = Rows::new(half, (0..20).map(|_| whole(1)).collect::<Vec<_>>(), vec![false; 20]);
     wide.evaluate(
         &WindowTrace::positions(20),
         &mut filtered,
@@ -1373,17 +1311,10 @@ fn the_observed_source_reads_numbers_and_faults_on_anything_else() {
     // A result the kernel refuses: 6 / 1 is outside the rational domain
     // [-5, 5] / [1, 5].
     let interval = |lower: i64, upper: i64| {
-        crate::support::kernel::interval(Integer::from(lower), Integer::from(upper))
-            .expect("an interval")
+        crate::support::kernel::interval(Integer::from(lower), Integer::from(upper)).expect("an interval")
     };
     let narrow = ValueType::Rational(
-        RationalDomain::construct(
-            interval(-5, 5),
-            interval(1, 5),
-            crate::shared_bounds(),
-            &crate::builder(),
-        )
-        .expect("a domain"),
+        RationalDomain::construct(interval(-5, 5), interval(1, 5), crate::shared_bounds(), &crate::builder()).expect("a domain"),
     );
     let quotient = observed.check(&six_over_x(), Some(&narrow));
     let refusing = ObservedWindowExpressions {
@@ -1454,8 +1385,7 @@ fn an_undefined_position_at_the_limit_is_undefined_and_not_an_overflow() {
 }
 
 fn stamped(stamps: &[i64]) -> (WindowTrace, Rows) {
-    let trace = WindowTrace::timed(stamps.iter().copied().map(whole).collect(), &crate::ctx())
-        .expect("ordered");
+    let trace = WindowTrace::timed(stamps.iter().copied().map(whole).collect(), &crate::ctx()).expect("ordered");
     (trace, Rows::values(&vec![1; stamps.len()]))
 }
 

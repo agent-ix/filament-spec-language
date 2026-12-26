@@ -31,10 +31,14 @@ mod tests {
                 }
                 other => panic!("emitted function is admitted: {other:?}"),
             };
-            let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-                &emission, &admitted, &bounds, &storage,
-            )
-            .unwrap();
+            let identities =
+                fsl_package_read::source_read::identity_rows::identity_rows(
+                    &emission,
+                    &admitted,
+                    &bounds,
+                    &storage,
+                )
+                    .unwrap();
             let package = fsl_package_read::BarePackage::new(&admitted)
                 .with_supply(
                     fsl_package_read::BareSupply {
@@ -45,10 +49,7 @@ mod tests {
                     &storage,
                 )
                 .unwrap();
-            let mut projection = package
-                .project_function("f", &bounds, &storage)
-                .unwrap()
-                .expect("body");
+            let mut projection = package.project_function("f", &bounds, &storage).unwrap().expect("body");
             for node in &mut projection.nodes {
                 node.location = None;
             }
@@ -97,13 +98,14 @@ mod tests {
             other => panic!("authentic emitted function is admitted: {other:?}"),
         };
         let (input_bounds, input_storage) = crate::emit::tests::execution();
-        let identities = fsl_package_read::source_read::identity_rows::identity_rows(
-            &emission,
-            &admitted,
-            &input_bounds,
-            &input_storage,
-        )
-        .unwrap();
+        let identities =
+            fsl_package_read::source_read::identity_rows::identity_rows(
+                &emission,
+                &admitted,
+                &input_bounds,
+                &input_storage,
+            )
+                .unwrap();
         let package = fsl_package_read::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package_read::BareSupply {
@@ -153,8 +155,7 @@ mod tests {
             for node in &mut projection.nodes {
                 node.location = None;
             }
-            let caller =
-                filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
+            let caller = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
             let result = projection.locate_under_with(owner, &caller);
             if result.is_ok() {
                 for (index, location, occurrence) in expected {
@@ -172,9 +173,7 @@ mod tests {
         let none = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
         assert!(run(&bounds, &none).is_err());
         assert_eq!(none.live(), 0);
-        bounds
-            .cancel()
-            .cancel(filament_exact::CancelCause::Requested);
+        bounds.cancel().cancel(filament_exact::CancelCause::Requested);
         assert!(run(&bounds, &storage).is_err());
     }
 }

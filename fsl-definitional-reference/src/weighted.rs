@@ -13,11 +13,11 @@ use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
-use crate::exact::{copy_values, exact};
 use crate::interpreter::{
     evaluate_boolean, operation_frame_allows_transition, ReferenceFiniteState,
 };
 use crate::model::{data_states, ReferenceObject, ReferenceOperation};
+use crate::exact::{copy_values, exact};
 use crate::ReferenceRefusal;
 
 /// The product of valuations the post-state search reads per draw.

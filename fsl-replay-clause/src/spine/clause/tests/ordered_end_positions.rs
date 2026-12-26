@@ -10,8 +10,8 @@
 //! `Sequence<Reference<Pump>>[0,3]`; `Pump` has the field `n: Integer`.
 
 use super::*;
-use filament_semantic_value::catalog::Category;
 use fsl_replay_base::test_support::prelude::*;
+use filament_semantic_value::catalog::Category;
 use fsl_semantics::model::intake::meaning;
 
 const PACKAGE: &str = "test/ordered";

@@ -430,10 +430,7 @@ pub fn encode_scalar_smt_query(
         .reserve(filament_exact::length_amount(script.rendered_len()))
         .map_err(ScalarSmtEncodingRefusal::Stopped)?;
     let bytes = filament_exact::StorageBox::admitted(
-        QueryBytes {
-            bytes: script.render(),
-            _storage: held,
-        },
+        QueryBytes { bytes: script.render(), _storage: held },
         ctx.bounds(),
         ctx.builder(),
     )

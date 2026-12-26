@@ -3,11 +3,11 @@
 //! integration test binaries.
 
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::BackendId;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::value_wire::ValueWireError;
-use fsl_foundation::BackendId;
-use fsl_replay::CauseCodecError;
 use fsl_replay::{OutcomeItem, RequestIndex, TerminalRecord, TerminalValue};
+use fsl_replay::CauseCodecError;
 use serde_json::json;
 
 /// The `cause` the outcome writer writes for an item settled `value`, under

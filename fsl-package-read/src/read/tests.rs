@@ -29,8 +29,8 @@ use fsl_semantics::check::test_support::ImportedNames;
 use fsl_semantics::check::CheckCause;
 use fsl_semantics::library::{ImportView, LibraryName};
 
-mod guard_families;
 mod protocol_corpus;
+mod guard_families;
 mod protocol_mutation_manifest;
 mod read_limit_successors;
 
@@ -331,9 +331,7 @@ fn strict_read_preserves_the_request_owners_storage_stop() {
     let limits = V2ReadLimits::fixture();
     let bounds = Bounds::new(limits.value_limits(), Cancel::new());
     let storage = StorageBudget::new(StorageClass::Retained, 32);
-    let reserved = storage
-        .reserve(32)
-        .expect("an earlier read holds the capacity");
+    let reserved = storage.reserve(32).expect("an earlier read holds the capacity");
     let outcome = super::read_checked_package_v2_at(
         &bytes,
         identity("pkg"),
@@ -1073,7 +1071,7 @@ fn resolved_fixture(value: &Value) -> Value {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         bounds.cancel(),
     )
-    .expect("valid fixture operand rows resolve in their holders");
+        .expect("valid fixture operand rows resolve in their holders");
     resolved
 }
 

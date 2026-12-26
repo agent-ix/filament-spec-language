@@ -184,8 +184,7 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
     assert!(members
         .iter()
         .all(|node| node["recursion_group"] == members[0]["recursion_group"]));
-    let wire_graph = WireGraph::of_package_value(&wire, &bounds, &storage)
-        .expect("the emitted wire graph parses");
+    let wire_graph = WireGraph::of_package_value(&wire, &bounds, &storage).expect("the emitted wire graph parses");
     let group_keys: BTreeSet<_> = members
         .iter()
         .map(|member| {
@@ -547,26 +546,16 @@ fn checked_large_text(
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &bounds,
-        &storage,
-    )
+     &bounds, &storage)
     .expect("the spine model admits");
-    let graph = PackageDeclarations::assemble(
-        raw,
-        "pkg".to_owned(),
-        unit,
-        models,
-        Vec::new(),
-        &bounds,
-        &storage,
-    )
-    .expect("the unit assembles")
-    .check(
-        CheckMode::Linked,
-        limits,
-        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-    )
-    .unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
+    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, models, Vec::new(), &bounds, &storage)
+        .expect("the unit assembles")
+        .check(
+            CheckMode::Linked,
+            limits,
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("unit checks: {refusals:?}"));
     (graph, identity)
 }
 
@@ -603,7 +592,8 @@ fn mixed_protocol_cycle_identity_is_independent_of_declaration_order() {
 fn emitted_100000_member_cycle() -> (Emission, String) {
     const CHECKS: usize = 100_000;
     let text = mixed_cycle_text(CHECKS, false);
-    let limits = CheckingLimits::new(500_000).with_input_bytes(8_000_000);
+    let limits = CheckingLimits::new(500_000)
+        .with_input_bytes(8_000_000);
     let (graph, model_digest) = checked_large_text(&text, limits);
     let group = recursion_group(&graph);
     assert!(
@@ -714,7 +704,8 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
         text
     };
     let check_large = |text: &str| {
-        let limits = CheckingLimits::new(500_000).with_input_bytes(8_000_000);
+        let limits = CheckingLimits::new(500_000)
+            .with_input_bytes(8_000_000);
         let (graph, model_digest) = checked_large_text(text, limits);
         let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits the protocol");
         assert!(emission.omitted().is_empty());

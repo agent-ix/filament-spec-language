@@ -28,7 +28,7 @@ use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::EffectiveView;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef};
 use fsl_semantics::model::population::{
-    admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits, PopulationDocument,
+    admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
 use ix_trace_rs::trace;

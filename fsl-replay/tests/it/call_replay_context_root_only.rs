@@ -121,14 +121,15 @@ fn a_consumer_runs_builds_and_settles_through_the_crate_root() {
     );
 
     let index = RequestIndex::new(99);
-    let built: Result<ReplayRequestWire, PluginReplayRefusal> = context.request(
-        context.run_token(),
-        index,
-        &bounds,
-        &plugin,
-        assignments(&node),
-        &exec,
-    );
+    let built: Result<ReplayRequestWire, PluginReplayRefusal> =
+        context.request(
+            context.run_token(),
+            index,
+            &bounds,
+            &plugin,
+            assignments(&node),
+            &exec,
+        );
     let refusal = built.err().expect("no such item");
     assert_eq!(
         refusal,

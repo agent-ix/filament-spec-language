@@ -1030,15 +1030,21 @@ fn supplied_hyper(
 ) {
     let (bounds, storage) = crate::emit::tests::execution();
     let identities =
-        crate::emit::identity_rows::identity_rows(&built.emission, admitted, &bounds, &storage)
+        crate::emit::identity_rows::identity_rows(
+            &built.emission,
+            admitted,
+            &bounds,
+            &storage,
+        )
             .expect("the producer identity rows admit");
-    let equality = crate::emit::equality_reader::equality_witness(
-        &built.emission,
-        admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("the producer equality rows admit");
+    let equality =
+        crate::emit::equality_reader::equality_witness(
+            &built.emission,
+            admitted,
+            &bounds,
+            &storage,
+        )
+            .expect("the producer equality rows admit");
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
             crate::BareSupply {

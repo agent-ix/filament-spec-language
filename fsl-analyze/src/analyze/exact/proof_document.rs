@@ -1031,8 +1031,9 @@ fn chain_eventual(
     }
     stop_at_targets(&mut graph, cx)?;
     let (limits, cancel) = (cx.limits, cx.exec.cancel());
-    let ranks =
-        cx.with_scope(|item, scope| reward_admission::progress_ranks(&graph, limits, item, scope))?;
+    let ranks = cx.with_scope(|item, scope| {
+        reward_admission::progress_ranks(&graph, limits, item, scope)
+    })?;
     Ok((graph, ranks))
 }
 

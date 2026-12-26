@@ -5,8 +5,8 @@
     reason = "cold refusal path; ModelRefusalCause carries DeclarationKeys inline for typed model-admission failures"
 )]
 
-use crate::model::intake::ReadFailure;
 use crate::model::intake::{read_record_value_type, OperationNames};
+use crate::model::intake::ReadFailure;
 
 use super::meaning_dispatch::MeaningBindingContext;
 

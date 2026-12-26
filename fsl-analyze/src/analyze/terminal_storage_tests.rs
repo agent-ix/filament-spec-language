@@ -34,11 +34,12 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     let wire_cancel = Cancel::new();
     let wire_root = output_limits.route_root(&wire_cancel);
     let wire_exec = wire_root.exec();
-    let wire_limits =
-        fsl_foundation::identity_text::WireLimits::new(wire_exec.bounds(), wire_exec.builder());
-    let expected_wire =
-        OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner, &wire_limits)
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        wire_exec.bounds(),
+        wire_exec.builder(),
+    );
+    let expected_wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_owner, &wire_limits)
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let outcome = OutcomeItem::from_terminal_using(&mut terminal, &mut output_owner, &wire_limits)
         .unwrap_or_else(|error| std::panic::panic_any(error));
     let expected_label = outcome.result();
@@ -203,7 +204,10 @@ fn original_native_terminal_moves_inline_without_losing_analysis_or_projection_f
     assert_eq!(item.request_index(), expected_index);
     assert_eq!(item.certification(), expected_certification);
     assert_eq!(item.clause(), expected_clause.as_deref());
-    assert_eq!(output_owner.projected_nodes(), output_usage);
+    assert_eq!(
+        output_owner.projected_nodes(),
+        output_usage
+    );
     assert_eq!(owner.usage().retained_bytes, 0);
     // Supplemental DTO schema parity follows the native field/diagnostic
     // assertions above; it does not stand in for native source equality.
@@ -358,10 +362,12 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
         let expected_result = item.result();
         let mut record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
         record.precomputed_outcome = Some(Ok(item));
-        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
+        let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 0,
+        });
         let cancel = filament_exact::Cancel::new();
-        let route_root =
-            super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded).route_root(&cancel);
+        let route_root = super::AnalyzeLimits::published(super::DeadlineSupply::Unbounded)
+            .route_root(&cancel);
         let exec = route_root.exec();
 
         let returned = record

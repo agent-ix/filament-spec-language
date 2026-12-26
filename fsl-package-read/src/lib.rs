@@ -209,8 +209,8 @@ pub use source_operation::SourceOperationClause;
 
 #[cfg(feature = "std")]
 pub use fsl_package_base::{
-    ClosureProvision, ObligationIdentity, ObligationIdentityError, SourceMapDefect,
-    UnsupportedWire, V2ReadLimits, V2ReadRefusal,
+    ClosureProvision, ObligationIdentity, ObligationIdentityError,
+    SourceMapDefect, UnsupportedWire, V2ReadLimits, V2ReadRefusal,
 };
 
 #[cfg(feature = "std")]
@@ -252,18 +252,18 @@ pub(crate) use reader_protocol_projection::*;
 pub(crate) use refinement_view::*;
 #[cfg(feature = "std")]
 pub(crate) use source_enum_catalog::SourceEnumCatalog;
-#[cfg(all(feature = "std", feature = "test-support"))]
-#[doc(hidden)]
-pub use source_read::tests;
-#[cfg(feature = "std")]
-#[doc(hidden)]
-pub use source_read::*;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub use source_read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, raw_source_ref,
     source_region, wire_graph, wire_graph_with,
 };
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use source_read::*;
+#[cfg(all(feature = "std", feature = "test-support"))]
+#[doc(hidden)]
+pub use source_read::tests;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -275,9 +275,8 @@ pub mod internal {
         };
         pub use crate::package_admission::{
             admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
-            checked_package_evidence, incomplete_limit,
-            read_checked_package_with_extensions_bounded, stopped_refusal,
-            PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+            checked_package_evidence, incomplete_limit, read_checked_package_with_extensions_bounded,
+            stopped_refusal, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
         };
     }
     pub mod plan_candidate {
@@ -300,7 +299,8 @@ pub mod internal {
         pub mod package_admission {
             pub use crate::package_admission::{
                 admit_checked_package, admit_checked_package_with_dependencies, cause_spelling,
-                CauseSpellingSerializer, PackageDocumentSource,
+                CauseSpellingSerializer,
+                PackageDocumentSource,
             };
         }
         #[cfg(feature = "test-support")]
@@ -406,10 +406,7 @@ pub mod internal {
             bounds: &filament_exact::Bounds,
             storage: &filament_exact::StorageBudget,
         ) -> Result<
-            Result<
-                Option<filament_exact::NodeKey>,
-                filament_semantic_value::catalog::InternalFault,
-            >,
+            Result<Option<filament_exact::NodeKey>, filament_semantic_value::catalog::InternalFault>,
             filament_exact::Stop,
         > {
             crate::read::emitted_hyper_wrapper(graph, holder, node, bounds, storage)

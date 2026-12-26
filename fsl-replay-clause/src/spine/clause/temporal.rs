@@ -2445,9 +2445,7 @@ fn admit_and_evaluate(
                 carry.reset();
             }
         }
-        let held = carried
-            .as_deref()
-            .map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
+        let held = carried.as_deref().map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
         let (stamps, loop_start, through) =
             match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), held, ctx) {
                 Ok(timing) => timing,

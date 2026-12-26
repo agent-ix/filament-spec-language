@@ -163,8 +163,7 @@ fn a_probabilistic_claim_over_a_source_object_package_settles_as_derived() {
 #[trace("FR-940-AC-28")]
 #[test]
 fn a_source_operation_with_a_rational_parameter_preserves_the_contract_item() {
-    let declarations =
-        "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \
+    let declarations = "object O { n: Integer; operation odd(r: Rational[0, 4; 1, 4]) modifies self.n; \
                   operation plain(k: Int[1, 3]) modifies self.n; }\n\
                   random O::plain(k) ~ { 1: 1, 3: 3 };\n\
                   workload W on O { weight O::odd = 1; weight O::plain = 1; }\n\
@@ -194,11 +193,7 @@ fn a_source_operation_with_a_rational_parameter_preserves_the_contract_item() {
         "unbounded-extent"
     );
     let item = source.item(1);
-    assert_eq!(
-        crate::analyze_cli_support::label(&item),
-        "inconclusive",
-        "{item}"
-    );
+    assert_eq!(crate::analyze_cli_support::label(&item), "inconclusive", "{item}");
     assert!(!item["request"]["claim"].is_null(), "{item}");
     assert_eq!(package.item(1), item, "the whole operation contract item");
     assert_eq!(package.exit, source.exit);

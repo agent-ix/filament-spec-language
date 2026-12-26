@@ -9,11 +9,11 @@
 //! feature; `cargo test --all-features` turns it on. Gating the `mod` line
 //! keeps a default-feature build from compiling them at all.
 
-#[path = "../../../tests/support/cargo_artifacts.rs"]
-mod cargo_artifacts;
 #[path = "../support/kernel.rs"]
 #[allow(dead_code, reason = "shared by several test binaries")]
 mod kernel;
+#[path = "../../../tests/support/cargo_artifacts.rs"]
+mod cargo_artifacts;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 #[path = "../support/reward_evaluator.rs"]

@@ -209,7 +209,9 @@ mod tests {
             ParameterDomain::Union(cases) => Derived::Union(
                 cases
                     .iter()
-                    .map(|(member, children)| (member, children.iter().map(mirrored).collect()))
+                    .map(|(member, children)| {
+                        (member, children.iter().map(mirrored).collect())
+                    })
                     .collect(),
             ),
             ParameterDomain::Unbounded => Derived::Unbounded,

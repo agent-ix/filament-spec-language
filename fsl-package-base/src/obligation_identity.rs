@@ -246,9 +246,7 @@ impl ObligationIdentity {
 
 impl fmt::Display for ObligationIdentity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&fsl_foundation::identity_text::node_for_message(
-            &self.0.node,
-        ))?;
+        f.write_str(&fsl_foundation::identity_text::node_for_message(&self.0.node))?;
         if let Some(model) = &self.0.model {
             write!(f, "@{}", model.as_str())?;
         }

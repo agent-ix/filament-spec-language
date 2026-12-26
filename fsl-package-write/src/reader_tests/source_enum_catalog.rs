@@ -113,7 +113,11 @@ mod tests {
         NativeLedger::new(bounds, storage).expect("an empty reservation is admitted")
     }
 
-    fn build(fixture: &Fixture, bounds: &Bounds, storage: &StorageBudget) -> SourceEnumCatalog {
+    fn build(
+        fixture: &Fixture,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> SourceEnumCatalog {
         let sources = fsl_package_read::source_read::selected_rows::selected_source_enum_rows(
             &fixture.emission,
             &mut ledger(bounds, storage),
@@ -247,9 +251,8 @@ mod tests {
             row["declaration"]["shape"]["variants"][0][field] = replacement.clone();
             row["members"][0]["variant"][field] = replacement;
             let bytes = serde_json::to_vec(&changed).unwrap();
-            let reread =
-                crate::ReadIdentityRows::read(&bytes, &fixture.admitted, &bounds, &storage)
-                    .expect("paired claims still satisfy the pinned IR structural join");
+            let reread = crate::ReadIdentityRows::read(&bytes, &fixture.admitted, &bounds, &storage)
+                .expect("paired claims still satisfy the pinned IR structural join");
             let joined = reread
                 .selected(&fixture.admitted, &bounds, &storage)
                 .expect("the real native join accepts the paired shape/member mutation");
@@ -304,10 +307,7 @@ mod tests {
             .unwrap();
         let joined = SelectedExactIdentities::empty()
             .with_source_enum_rows_bounded(
-                &fixture.admitted,
-                sources.iter().cloned(),
-                &bounds,
-                &storage,
+                &fixture.admitted, sources.iter().cloned(), &bounds, &storage,
             )
             .unwrap()
             .with_admitted_model_enum_rows_bounded(
@@ -455,10 +455,7 @@ mod tests {
         };
         assert!(matches!(
             error.stop(),
-            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                bound: 0,
-                ..
-            }))
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
         ));
         assert_eq!(error.locus(), Some(locus(0, "source_enum_catalog")));
     }
@@ -503,15 +500,10 @@ mod tests {
             ["Reach", "M", "Op"]
         );
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows_bounded(
-                &fixture.admitted,
-                rows.iter().cloned(),
-                &bounds,
-                &storage,
-            )
+            .with_source_enum_rows_bounded(&fixture.admitted, rows.iter().cloned(), &bounds, &storage)
             .unwrap();
-        let catalog =
-            SourceEnumCatalog::from_joined(&joined, &[], &mut ledger(&bounds, &storage)).unwrap();
+        let catalog = SourceEnumCatalog::from_joined(&joined, &[], &mut ledger(&bounds, &storage))
+            .unwrap();
         let EnumScope::UnsupportedSourceScope {
             declaration,
             qualified_declaration,
@@ -600,10 +592,7 @@ mod tests {
         };
         assert!(matches!(
             error.stop(),
-            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                bound: 0,
-                ..
-            }))
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
         ));
         assert_eq!(error.locus(), Some(locus(7, "source_enum_nested_identity")));
         assert_eq!(none.live(), 0);

@@ -748,14 +748,12 @@ impl PreparedEntries for InterpreterPrepared<'_> {
 /// stop names the argument it stopped on.
 fn copy_arguments(arguments: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, CallFailure> {
     let mut copied = Vec::new();
-    copied
-        .try_reserve_exact(arguments.len())
-        .map_err(|_| CallFailure::Storage {
-            parameter: 0,
-            stop: Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                requested_bytes: arguments.len().saturating_mul(std::mem::size_of::<Value>()),
-            }),
-        })?;
+    copied.try_reserve_exact(arguments.len()).map_err(|_| CallFailure::Storage {
+        parameter: 0,
+        stop: Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: arguments.len().saturating_mul(std::mem::size_of::<Value>()),
+        }),
+    })?;
     for (parameter, argument) in arguments.iter().enumerate() {
         copied.push(
             argument

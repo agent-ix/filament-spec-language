@@ -3529,12 +3529,7 @@ mod conversion_budget_tests {
         let graph = units();
         let source = graph.scope().unit_named(None, "s").unwrap();
         let target = graph.scope().unit_named(None, "ms").unwrap();
-        let quantity = Quantity::new(
-            crate::check::test_exact::exact()
-                .of_integer(&Integer::from(2_i64))
-                .unwrap(),
-            source,
-        );
+        let quantity = Quantity::new(crate::check::test_exact::exact().of_integer(&Integer::from(2_i64)).unwrap(), source);
         let units = graph.scope().types().units();
         let from = units.resolve(&quantity).unwrap();
         let to = units.get(target).unwrap();

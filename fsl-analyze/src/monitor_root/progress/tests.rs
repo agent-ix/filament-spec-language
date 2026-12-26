@@ -24,15 +24,11 @@ fn integer_text(value: &Integer) -> String {
 fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::ClaimOccurrence) {
     let root = crate::test_context::TestRoot::new();
     let context = root.exec();
-    let packages = package_input(
-        [include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../examples/config-version/model.semantic-ir.json"
-        ))
-        .as_slice()],
-        context.bounds(),
-        context.builder(),
-    )
+    let packages = package_input([include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../examples/config-version/model.semantic-ir.json"
+    ))
+    .as_slice()], context.bounds(), context.builder())
     .unwrap();
     let time = if digital {
         "time M tick M::ConfigVersion::attemptUpdate period 2 ms unit ms;"
@@ -66,15 +62,9 @@ fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::C
     )
     .unwrap_or_else(|error| panic!("parse fixture source: {error:?}"))
     .into_value();
-    let admitted = select(
-        &parsed,
-        &packages,
-        limits.model,
-        context.bounds(),
-        context.builder(),
-    )
-    .unwrap_or_else(|error| panic!("admit fixture model: {error:?}"))
-    .into_value();
+    let admitted = select(&parsed, &packages, limits.model, context.bounds(), context.builder())
+        .unwrap_or_else(|error| panic!("admit fixture model: {error:?}"))
+        .into_value();
     let unit = check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(

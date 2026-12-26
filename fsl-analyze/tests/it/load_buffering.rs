@@ -586,7 +586,7 @@ fn completed_shapes(
         output_admission,
         &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
     )
-    .expect("the original outcome projects under its request owner");
+        .expect("the original outcome projects under its request owner");
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("the actual produced terminal writes");
@@ -638,12 +638,20 @@ fn with_strict_package_input<Output>(
     .expect("strict package admission");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("identity supply");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("equality supply");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("identity supply");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("equality supply");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

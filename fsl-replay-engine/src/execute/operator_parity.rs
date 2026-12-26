@@ -311,7 +311,13 @@ pub fn replay_operator_parity(
     };
     let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let result = match settle(&request, packages, &identity, replay_limits, &ctx) {
+    let result = match settle(
+        &request,
+        packages,
+        &identity,
+        replay_limits,
+        &ctx,
+    ) {
         Ok(result) => result,
         Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
     };

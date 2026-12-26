@@ -95,7 +95,7 @@ fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageDispatchResult {
         fixture.bounds(),
         fixture.storage(),
     )
-    .expect("the vault documents");
+        .expect("the vault documents");
     for (identity, domain) in packages.iter() {
         evidence
             .insert_domain_package_document(

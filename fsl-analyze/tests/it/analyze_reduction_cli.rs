@@ -242,7 +242,8 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
     assert_eq!(valid["record"]["result"], "refuted", "{valid}");
     assert_eq!(valid["replay"]["reproduced"], true, "{valid}");
     assert_eq!(
-        valid["request"]["reductions"]["constraint"], low_key,
+        valid["request"]["reductions"]["constraint"],
+        low_key,
         "the request echoes Low's canonical node key: {valid}"
     );
     let run_invalid = |name: &str, constraint: Value| {
@@ -308,7 +309,8 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         let diagnostic_name = &invalid["record"]["diagnostic"]["detail"]["name"];
         if name == "state-constraint-invariant-key" {
             assert_eq!(
-                diagnostic_name, &wide_key,
+                diagnostic_name,
+                &wide_key,
                 "the refusal names the canonical node key for Wide: {invalid}"
             );
         } else {

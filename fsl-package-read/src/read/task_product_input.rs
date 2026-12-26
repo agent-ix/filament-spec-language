@@ -331,7 +331,9 @@ impl BarePackage<'_> {
                 ),
                 context,
             )?;
-            context.reserve_bytes(0)?;
+            context.reserve_bytes(
+                0,
+            )?;
             let release = package_task_release(claim.task_set(), binding.task_name(), operation);
             let mut duplicate = false;
             for earlier in &releases {
@@ -366,7 +368,8 @@ impl BarePackage<'_> {
             let switch = package_task_mode_switch(claim.task_set(), operation);
             let mut duplicate = false;
             for earlier in &switches {
-                context.poll()?;
+                context
+                    .poll()?;
                 operation_comparison(context, earlier.operation())?;
                 operation_comparison(context, switch.operation())?;
                 if earlier == &switch {

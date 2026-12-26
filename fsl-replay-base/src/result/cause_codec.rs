@@ -186,9 +186,13 @@ pub struct DecisiveWire {
 
 impl DecisiveWire {
     #[doc(hidden)]
-    pub fn of(decisive: &TemporalDecisive, w: &WireLimits<'_>) -> Result<Self, CauseCodecError> {
-        let occurrence =
-            |key: Option<&OccurrenceKey>| key.map(|key| OccurrenceWire::of(key, w)).transpose();
+    pub fn of(
+        decisive: &TemporalDecisive,
+        w: &WireLimits<'_>,
+    ) -> Result<Self, CauseCodecError> {
+        let occurrence = |key: Option<&OccurrenceKey>| {
+            key.map(|key| OccurrenceWire::of(key, w)).transpose()
+        };
         Ok(Self {
             quantifier: occurrence(decisive.quantifier.as_ref())?,
             element: encode_element(&decisive.element, w)?,

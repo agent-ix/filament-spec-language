@@ -171,10 +171,7 @@ impl<'a> Provision<'a> {
     }
 
     pub(super) fn compare(&self, left: &str, right: &str) -> Result<std::cmp::Ordering, Fault> {
-        self.admit(
-            ProvisionKind::Traversal,
-            left.len() as u128 + right.len() as u128,
-        )?;
+        self.admit(ProvisionKind::Traversal, left.len() as u128 + right.len() as u128)?;
         Ok(left.cmp(right))
     }
 
@@ -317,12 +314,8 @@ enum Supply<'p, 'a> {
 impl Reservation for Supply<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         match self {
-            Self::Graph(owner) => {
-                owner.remember(owner.admit(ProvisionKind::Storage, bytes as u128))
-            }
-            Self::Output(owner) => {
-                owner.remember(owner.admit(ProvisionKind::Storage, bytes as u128))
-            }
+            Self::Graph(owner) => owner.remember(owner.admit(ProvisionKind::Storage, bytes as u128)),
+            Self::Output(owner) => owner.remember(owner.admit(ProvisionKind::Storage, bytes as u128)),
         }
     }
 
@@ -331,12 +324,8 @@ impl Reservation for Supply<'_, '_> {
             ReservationRequest::Capacity { bytes }
             | ReservationRequest::Initialized { bytes, .. } => self.reserve(bytes),
             ReservationRequest::Work { units, .. } => match self {
-                Self::Graph(owner) => {
-                    owner.remember(owner.admit(ProvisionKind::Traversal, units as u128))
-                }
-                Self::Output(owner) => {
-                    owner.remember(owner.admit(ProvisionKind::Traversal, units as u128))
-                }
+                Self::Graph(owner) => owner.remember(owner.admit(ProvisionKind::Traversal, units as u128)),
+                Self::Output(owner) => owner.remember(owner.admit(ProvisionKind::Traversal, units as u128)),
             },
             _ => Err(ReservationDenied),
         }
@@ -352,10 +341,7 @@ struct Compare<'p, 'a> {
 impl Sink for Compare<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.owner
-            .remember(
-                self.owner
-                    .admit(ProvisionKind::Traversal, bytes.len() as u128),
-            )
+            .remember(self.owner.admit(ProvisionKind::Traversal, bytes.len() as u128))
             .map_err(|_| Error::ReservationDenied {
                 requested: bytes.len(),
             })?;

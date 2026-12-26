@@ -57,12 +57,10 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
             .expect("strict admission permits equal task-set display labels");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("the original genuine identity witnesses still join");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("the original genuine equality witnesses still join");
+    let identities = fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+        .expect("the original genuine identity witnesses still join");
+    let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+        .expect("the original genuine equality witnesses still join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -107,8 +105,7 @@ fn equal_task_set_labels_keep_each_admitted_claims_own_tasks_and_releases() {
         ("TaskClaim", 1, 2, "reply"),
         ("OtherClaim", 3, 1, "timeout"),
     ] {
-        let plan =
-            TaskProductPlan::new(&timed, name, &exec).expect("claim-specific public task plan");
+        let plan = TaskProductPlan::new(&timed, name, &exec).expect("claim-specific public task plan");
         let row = admitted
             .claim_names()
             .unwrap()

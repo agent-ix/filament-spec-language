@@ -281,7 +281,8 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = system.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(system.model().source_package(), exec, output_owner);
+    let outcome =
+        record.outcome_item_using(system.model().source_package(), exec, output_owner);
     let mut observation_reservation =
         (record.recording_identity.is_some() && applicable).then(|| {
             DiagnosticStreamReservation::new_for_recording_observation(
@@ -469,7 +470,9 @@ mod tests {
             let stream = DiagnosticWarningStream::Incomplete {
                 warnings: Vec::new(),
                 cause,
-                usage: DiagnosticUsage { retained_bytes: 0 },
+                usage: DiagnosticUsage {
+                    retained_bytes: 0,
+                },
             };
             let terminal = TerminalRecord::incomplete(
                 index,

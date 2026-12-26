@@ -33,12 +33,7 @@ fn id(text: &str) -> Identity {
     Identity::new(text)
 }
 fn ratio(numerator: i64, denominator: i64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
-    Rational::from_parts(
-        &Integer::from(numerator),
-        &Integer::from(denominator),
-        bounds,
-        storage,
-    )
+    Rational::from_parts(&Integer::from(numerator), &Integer::from(denominator), bounds, storage)
     .expect("fixture rational fits route bounds")
 }
 fn hex(digest: &[u8; 32]) -> String {
@@ -75,11 +70,17 @@ pub(super) fn assets() -> (Vec<u8>, &'static str) {
 pub(super) fn fixture() -> Fixture {
     let (model_bytes, text) = assets();
     let cancel = Cancel::new();
-    let bounds =
-        fsl_replay_spine::route::route_bounds(fsl_replay::CallerLimits::default().value, &cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay::CallerLimits::default().value,
+        &cancel,
+    );
     let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()], &bounds, &storage)
-        .expect("fixture model package admits");
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &bounds,
+        &storage,
+    )
+    .expect("fixture model package admits");
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let target = MonitorTarget {
         counter: "counter".to_owned(),

@@ -207,13 +207,16 @@ fn selected_model_identity_rows_back_reference_projection_and_missing_rows_refus
     let mut witnessed = false;
     let mut refused_without_rows = false;
     for node in &admitted.resolved_graph().nodes {
-        let projected =
-            match admitted.project_exact_type_bounded(&node.node_id, identities, &bounds, &storage)
-            {
-                Ok(projected) => projected,
-                Err(Refused(_)) => continue,
-                Err(Stopped(stop)) => panic!("the fixture projection stopped: {stop:?}"),
-            };
+        let projected = match admitted.project_exact_type_bounded(
+            &node.node_id,
+            identities,
+            &bounds,
+            &storage,
+        ) {
+            Ok(projected) => projected,
+            Err(Refused(_)) => continue,
+            Err(Stopped(stop)) => panic!("the fixture projection stopped: {stop:?}"),
+        };
         if matches!(
             projected.value_type(),
             filament_exact::ValueType::Reference(_)

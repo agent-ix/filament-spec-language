@@ -2,7 +2,8 @@
 //! Evidence required up front by the shared-package refinement checker.
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm, ScalarTypeForm, StateForm,
+    CheckedNodeKind, CheckedNodeOwner, CompositeTypeForm, ModelForm,
+    ScalarTypeForm, StateForm,
 };
 use filament_exact::Bounds;
 use ix_trace_rs::implements;

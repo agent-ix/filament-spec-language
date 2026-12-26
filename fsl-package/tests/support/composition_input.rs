@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
 use filament_exact::{Bounds, StorageBudget};
+use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
     admit_checked_package_with_dependencies, emit, read_evaluation_emission, read_import_view,
@@ -271,7 +271,10 @@ fn witnesses(
         .to_bytes(admitted, bounds, storage)
         .unwrap()
         .into();
-    let equality_bytes: Arc<[u8]> = equality.to_bytes(admitted, bounds, storage).unwrap().into();
+    let equality_bytes: Arc<[u8]> = equality
+        .to_bytes(admitted, bounds, storage)
+        .unwrap()
+        .into();
     let identities = ReadIdentityRows::read(&identity_bytes, admitted, bounds, storage)
         .expect("the genuine serialized identity evidence reads against its owner");
     let equality = ReadEqualityRows::read(&equality_bytes, admitted, bounds, storage)

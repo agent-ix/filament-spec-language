@@ -609,10 +609,7 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
         &pick("Pick >= 3", "minimize Pick"),
         json!({"declaration": "Pick", "limits": {"max_steps": 4}}),
     );
-    assert_eq!(
-        exit, 0,
-        "the check is not charged to max_steps: {last_unit}"
-    );
+    assert_eq!(exit, 0, "the check is not charged to max_steps: {last_unit}");
     assert_eq!(last_unit["synthesis"]["check"], "validated", "{last_unit}");
     assert_eq!(last_unit["synthesis"]["explored"]["work"], 4, "{last_unit}");
     let (exit, limited_objective) = run(

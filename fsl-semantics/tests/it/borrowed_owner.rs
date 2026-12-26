@@ -62,12 +62,14 @@ fn borrowed_owner_lookups_take_no_heap_and_reject_foreign_owners() {
     let bounds = filament_exact::Bounds::new(limits, filament_exact::Cancel::new());
     let storage =
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
-    let NormalizeOutcome::Completed(view) = normalize(
-        &package(),
-        ModelNormalizationLimits::UNLIMITED,
-        &bounds,
-        &storage,
-    ) else {
+    let NormalizeOutcome::Completed(view) =
+        normalize(
+            &package(),
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        )
+    else {
         panic!("the package normalizes");
     };
     let declarations = view.declarations();

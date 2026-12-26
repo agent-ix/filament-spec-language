@@ -132,9 +132,13 @@ fn emitted_unit_retains_the_same_static_subject() {
     let cancel = Cancel::new();
     let checked = checked_with_cancel(SOURCE, MODEL, SpineLimits::default(), vec![], &cancel);
     let before = checked.static_subject().unwrap().clone();
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
-        .expect("emit")
-        .into_value();
+    let emitted = spine::package(
+        &checked,
+        spine::PackageEmissionLimits::default(),
+        &cancel,
+    )
+    .expect("emit")
+    .into_value();
     assert_eq!(&before, emitted.static_subject().unwrap());
     assert!(before
         .differences(emitted.static_subject().unwrap())

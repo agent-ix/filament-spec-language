@@ -25,8 +25,8 @@ fn activation_rows(
 ) -> Vec<filament_contract_model::CheckedProtocolActivationRow> {
     let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{CheckedProtocolActivation, CheckedProtocolActivationRow};
-    let graph = crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage)
-        .expect("the emitted graph");
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage).expect("the emitted graph");
     let structural = |id: &CheckedNodeId| {
         crate::wire_id::structural_id(&graph.key(id, &bounds, &storage).expect("an emitted node"))
     };
@@ -215,8 +215,7 @@ fn requirement_wire_mutations_refuse() {
         })
         .expect("a non-temporal node")["node_id"]
         .clone();
-    let graph =
-        crate::wire_id::WireGraph::of_package_value(&valid.wire, &bounds, &storage).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&valid.wire, &bounds, &storage).unwrap();
     let retarget = |replacement: Value| {
         let original = original_target.clone();
         let graph = graph.clone();
@@ -296,15 +295,10 @@ fn requirement_order_does_not_change_the_emitted_set() {
     let requirements = clause_argument(clause, "requirements")["members"]
         .as_array()
         .unwrap();
-    let graph =
-        crate::wire_id::WireGraph::of_package_value(&first.wire, &bounds, &storage).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&first.wire, &bounds, &storage).unwrap();
     let keys: Vec<_> = requirements
         .iter()
-        .map(|reference| {
-            graph
-                .key_of_value(&reference["target"], &bounds, &storage)
-                .unwrap()
-        })
+        .map(|reference| graph.key_of_value(&reference["target"], &bounds, &storage).unwrap())
         .collect();
     assert_eq!(requirements.len(), 2);
     // The expected order comes from the wire's own temporal nodes, sorted
@@ -314,11 +308,7 @@ fn requirement_order_does_not_change_the_emitted_set() {
         .unwrap()
         .iter()
         .filter(|node| node["semantic_form"] == "temporal_clause")
-        .map(|node| {
-            graph
-                .key_of_value(&node["node_id"], &bounds, &storage)
-                .unwrap()
-        })
+        .map(|node| graph.key_of_value(&node["node_id"], &bounds, &storage).unwrap())
         .collect();
     temporal_keys.sort_unstable();
     assert_eq!(temporal_keys.len(), 2);
@@ -350,11 +340,7 @@ fn requirement_order_does_not_change_the_emitted_set() {
         .all(|pair| pair[0].required_temporal < pair[1].required_temporal));
     // A row names the clause by its structural id; the wire writes the owner
     // operand in the clause path as a graph index.
-    let clause_id = checked_node_id_of(
-        &graph
-            .key_of_value(&clause["node_id"], &bounds, &storage)
-            .unwrap(),
-    );
+    let clause_id = checked_node_id_of(&graph.key_of_value(&clause["node_id"], &bounds, &storage).unwrap());
     for row in rows {
         assert_eq!(row.clause, clause_id);
         assert_eq!(
@@ -668,8 +654,7 @@ fn activation_relation_is_derived_and_each_invalid_node_or_envelope_refuses_at_r
         );
     }
 
-    let graph =
-        crate::wire_id::WireGraph::of_package_value(&valid.wire, &bounds, &storage).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&valid.wire, &bounds, &storage).unwrap();
     let foreign = valid.wire["semantic_graph"]["nodes"]
         .as_array()
         .unwrap()
@@ -792,8 +777,7 @@ fn assert_activation_target_refusals(valid: &Lowered, document: &[u8]) {
     assert_eq!(activation_rows(valid).len(), 1);
     let index = protocol_clause_index(&valid.wire);
     let base = format!("/semantic_graph/nodes/{index}");
-    let graph =
-        crate::wire_id::WireGraph::of_package_value(&valid.wire, &bounds, &storage).unwrap();
+    let graph = crate::wire_id::WireGraph::of_package_value(&valid.wire, &bounds, &storage).unwrap();
     for (target_path, missing_path) in [
         ("/body/arguments/7/value/members/0/target", "requirements"),
         ("/body/arguments/1/value/members/1/value/target", "trigger"),

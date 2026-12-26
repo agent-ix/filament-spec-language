@@ -314,8 +314,8 @@ pub fn use_source(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<OccurrenceSource, UseSourceRefusal> {
-    let mut ledger =
-        NativeLedger::new(bounds, storage).map_err(crate::row_ledger::stopped("use_source"))?;
+    let mut ledger = NativeLedger::new(bounds, storage)
+        .map_err(crate::row_ledger::stopped("use_source"))?;
     let budget = &mut ledger;
     let selected = admitted_use_rows(package, coordinate.root, budget)?;
     let index = usize::try_from(coordinate.visit).map_err(|_| {
@@ -375,8 +375,9 @@ impl UsePathState {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<filament_semantic_value::location::ExpressionLocation, UseSourceRefusal> {
-        let mut ledger = NativeLedger::new(bounds, storage)
-            .map_err(crate::row_ledger::stopped("consuming_use_path"))?;
+        let mut ledger =
+            NativeLedger::new(bounds, storage)
+                .map_err(crate::row_ledger::stopped("consuming_use_path"))?;
         self.advance_with(delta, &mut ledger)
     }
 
@@ -511,13 +512,8 @@ pub(crate) fn composition_occurrence_source(
     let mut work = Metered { budget, locus };
     let role = occurrence.role.as_wire();
     work.text(role)?;
-    let origin = crate::exact::origin(
-        role,
-        occurrence.ordinal,
-        work.budget.bounds(),
-        work.budget.owner(),
-    )
-    .map_err(crate::row_ledger::stopped("component_composition"))?;
+    let origin = crate::exact::origin(role, occurrence.ordinal, work.budget.bounds(), work.budget.owner())
+        .map_err(crate::row_ledger::stopped("component_composition"))?;
     let key = OccurrenceKey::new(node.clone(), origin);
     source_for_key(package, application, occurrence, key, None, &mut work)
 }
@@ -608,13 +604,9 @@ pub(crate) fn occurrence_key(
         }
         Err(_) => return Err(OccurrenceSourceRefusal::UnknownNode),
     };
-    let origin = crate::exact::origin(
-        occurrence.role.as_wire(),
-        occurrence.ordinal,
-        bounds,
-        storage,
-    )
-    .map_err(OccurrenceSourceRefusal::Stopped)?;
+    let origin =
+        crate::exact::origin(occurrence.role.as_wire(), occurrence.ordinal, bounds, storage)
+            .map_err(OccurrenceSourceRefusal::Stopped)?;
     Ok(OccurrenceKey::new(node, origin))
 }
 

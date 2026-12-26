@@ -27,9 +27,12 @@ fn package_over(document: &serde_json::Value, alias: &str) -> CheckedPackage {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages =
-        fsl_model_intake::package_input([bytes.as_slice()], &bounds, exec.storage().budget())
-            .unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &bounds,
+        exec.storage().budget(),
+    )
+    .unwrap();
     assert_eq!(packages.iter().count(), 1, "one model package");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -139,15 +142,12 @@ fn member_of(declaration: &fsl_semantics::check::VariantTypeDeclaration, case: &
         .iter()
         .position(|candidate| candidate.name() == case)
         .expect("the case is declared");
-    Value::Enum(
-        EnumMember::construct(
-            declaration.cases()[rank].variant(),
-            u32::try_from(rank).unwrap(),
-            &bounds,
-            exec.storage().budget(),
-        )
-        .unwrap(),
-    )
+    Value::Enum(EnumMember::construct(
+        declaration.cases()[rank].variant(),
+        u32::try_from(rank).unwrap(),
+        &bounds,
+        exec.storage().budget(),
+    ).unwrap())
 }
 
 /// A witness enum value naming the variant type's checked node and a declared

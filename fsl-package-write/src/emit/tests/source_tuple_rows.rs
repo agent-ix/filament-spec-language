@@ -46,8 +46,8 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
         .expect("original tuples");
     assert_eq!(rows.source_tuples(), emission.selected_source_tuple_rows());
     let bytes = rows.to_bytes(&admitted, &bounds, &storage).unwrap();
-    let reread = ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage)
-        .expect("authentic tuple channel");
+    let reread =
+        ReadIdentityRows::read(&bytes, &admitted, &bounds, &storage).expect("authentic tuple channel");
     assert_eq!(reread, rows);
     let world = BarePackage::new(&admitted)
         .with_supply(
@@ -80,8 +80,7 @@ fn source_tuple_identity_carrier_round_trips_and_requires_every_position_member(
                 ReadIdentityRows::read(
                     &serde_json::to_vec(&missing).unwrap(),
                     &admitted,
-                    &bounds,
-                    &storage
+                    &bounds, &storage
                 ),
                 Err(IdentityFileRefusal::Malformed { .. })
             ),
@@ -204,7 +203,12 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
         )
         .expect("IR joins the emitted tuple rows");
     let projected = admitted
-        .project_exact_type_bounded(&row.structural_node, &joined, &bounds, &storage)
+        .project_exact_type_bounded(
+            &row.structural_node,
+            &joined,
+            &bounds,
+            &storage,
+        )
         .expect("the tuple projects");
     assert_eq!(
         projected.value_type(),
@@ -238,7 +242,12 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
     renumbered.positions[1].ordinal = 2;
     for bad in [misordered, short, extra, wrong_node, renumbered] {
         let error = SelectedExactIdentities::empty()
-            .with_source_tuple_rows_bounded(&admitted, [bad], &bounds, &storage)
+            .with_source_tuple_rows_bounded(
+                &admitted,
+                [bad],
+                &bounds,
+                &storage,
+            )
             .expect_err("a row that disagrees with the admitted tuple is refused");
         let filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) = error
         else {
@@ -292,15 +301,8 @@ fn positions_that_disagree_with_the_declaration_are_a_writer_fault() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (package, _, _) = emitted(TUPLES);
     let (declared, nodes, emitted) = guard_inputs(&package);
-    let rows = crate::emit::tuple_position_rows(
-        &declared,
-        nodes.clone(),
-        &emitted,
-        None,
-        &bounds,
-        &storage,
-    )
-    .expect("they agree");
+    let rows = crate::emit::tuple_position_rows(&declared, nodes.clone(), &emitted, None, &bounds, &storage)
+        .expect("they agree");
     assert_eq!(rows.len(), 3);
 
     let mut fewer = nodes.clone();
@@ -310,14 +312,7 @@ fn positions_that_disagree_with_the_declaration_are_a_writer_fault() {
         Err(EmitRefusal::SourceMapInvariant)
     );
     assert_eq!(
-        crate::emit::tuple_position_rows(
-            &declared,
-            nodes,
-            &HashMap::new(),
-            None,
-            &bounds,
-            &storage
-        ),
+        crate::emit::tuple_position_rows(&declared, nodes, &HashMap::new(), None, &bounds, &storage),
         Err(EmitRefusal::SourceMapInvariant),
         "a type node that was not emitted"
     );
@@ -390,7 +385,7 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
     let rows = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
         &mut fsl_package_base::NativeLedger::new(&bounds, &storage)
-            .expect("an empty reservation is admitted"),
+        .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows");
     assert_eq!(rows.len(), 2);
@@ -423,7 +418,12 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
         }
 
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows_bounded(&admitted, rows.clone(), &bounds, &storage)
+            .with_source_enum_rows_bounded(
+                &admitted,
+                rows.clone(),
+                &bounds,
+                &storage,
+            )
             .expect("IR joins the emitted enum rows");
         let projected = admitted
             .project_exact_type_bounded(
@@ -447,7 +447,7 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
     let level = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
         &mut fsl_package_base::NativeLedger::new(&bounds, &storage)
-            .expect("an empty reservation is admitted"),
+        .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows")
     .into_iter()
@@ -463,11 +463,11 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
     swapped_variants.members[1].variant = first;
     let mut flipped = level.clone();
     let variants = level.declaration.shape.variants().cloned();
-    flipped.declaration.shape =
-        filament_exact::EnumShape::construct(false, variants.collect(), &bounds, &storage)
-            .expect("a well-formed shape");
+    flipped.declaration.shape = filament_exact::EnumShape::construct(false, variants.collect(), &bounds, &storage)
+        .expect("a well-formed shape");
     let mut short_shape = level.clone();
-    short_shape.declaration.shape = filament_exact::EnumShape::construct(
+    short_shape.declaration.shape =
+        filament_exact::EnumShape::construct(
         true,
         level
             .declaration
@@ -482,7 +482,12 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
     .expect("a well-formed shape");
     for bad in [reordered, missing, swapped_variants, flipped, short_shape] {
         let error = SelectedExactIdentities::empty()
-            .with_source_enum_rows_bounded(&admitted, [bad], &bounds, &storage)
+            .with_source_enum_rows_bounded(
+                &admitted,
+                [bad],
+                &bounds,
+                &storage,
+            )
             .expect_err("a row that disagrees with the admitted enum is refused");
         let filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) = error
         else {
@@ -547,7 +552,7 @@ fn nested_enum_tuple_and_collection_elements_are_paired_with_their_final_nodes()
     let enum_row = &crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
         &mut fsl_package_base::NativeLedger::new(&bounds, &storage)
-            .expect("an empty reservation is admitted"),
+        .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows")[0];
     let color = enum_row.declaration.structural_node.clone();
@@ -923,9 +928,7 @@ pub(super) fn map_record_package() -> CheckedPackage {
                 bound.map(|(lower, upper)| CardinalityBound::new(lower, upper).expect("a bound")),
             )
             .expect("a leaf key"),
-            &bounds,
-            &storage,
-        )
+         &bounds, &storage)
     };
     let digit = ValueType::Int(
         filament_exact::IntegerInterval::construct(
@@ -942,15 +945,10 @@ pub(super) fn map_record_package() -> CheckedPackage {
         CompositeShape::Record(vec![
             FieldDeclaration::new(
                 "m",
-                map(ValueType::Boolean, Some((1, 4)))
-                    .expect("the generous fixture allowance admits"),
+                map(ValueType::Boolean, Some((1, 4))).expect("the generous fixture allowance admits"),
                 Presence::Required,
             ),
-            FieldDeclaration::new(
-                "n",
-                map(digit, None).expect("the generous fixture allowance admits"),
-                Presence::Required,
-            ),
+            FieldDeclaration::new("n", map(digit, None).expect("the generous fixture allowance admits"), Presence::Required),
         ]),
     );
     let span = fsl_foundation::Span { start: 0, end: 0 };

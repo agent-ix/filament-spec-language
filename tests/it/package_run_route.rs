@@ -204,14 +204,9 @@ fn a_context_population_bound_is_preserved_without_reachability() {
     let (package_exit, package_value) = run(directory.path(), package_request.clone());
     assert_eq!(source_exit, 0, "source at the bound: {source_value}");
     assert_eq!(package_exit, 0, "package at the bound: {package_value}");
-    assert_eq!(
-        package_value["disposition"]["outcome"],
-        source_value["disposition"]["outcome"]
-    );
+    assert_eq!(package_value["disposition"]["outcome"], source_value["disposition"]["outcome"]);
 
-    let objects = snapshot["populations"][0]["objects"]
-        .as_array_mut()
-        .unwrap();
+    let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
     assert_eq!(objects.len(), 2);
     let mut third = objects[0].clone();
     third["key"] = json!("third");
@@ -222,11 +217,13 @@ fn a_context_population_bound_is_preserved_without_reachability() {
     let (source_exit, source_value) = run(directory.path(), source_request);
     assert_eq!(source_exit, 20, "source route: {source_value}");
     assert_eq!(
-        source_value["disposition"]["outcome"]["code"], "cardinality_out_of_bound",
+        source_value["disposition"]["outcome"]["code"],
+        "cardinality_out_of_bound",
         "{source_value}"
     );
     assert_eq!(
-        source_value["disposition"]["outcome"]["cause"], "above-maximum",
+        source_value["disposition"]["outcome"]["cause"],
+        "above-maximum",
         "{source_value}"
     );
 

@@ -206,9 +206,7 @@ fn a_cancelled_position_preserves_its_stop_and_leaves_the_stream_unchanged() {
     let mut stream = ClauseStream::open(&fixture.clause, &mut meter)
         .expect("a position profile")
         .expect("the live context opens the stream");
-    let before = stream
-        .to_state()
-        .expect("the initial stream has a state form");
+    let before = stream.to_state().expect("the initial stream has a state form");
     let mut letters = Letters::new(&fixture, counters(&[0]));
     let cancelled = crate::support::route::cancelled(filament_exact::CancelCause::Requested);
     let stopped = stream.push(

@@ -2346,10 +2346,7 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
             fixture_bounds().cancel(),
         );
         assert!(
-            matches!(
-                replayed,
-                Err(fsl_replay::ProbabilityWitnessError::Stopped(_))
-            ),
+            matches!(replayed, Err(fsl_replay::ProbabilityWitnessError::Stopped(_))),
             "storage {bytes}: the stop is kept: {:?}",
             replayed.as_ref().err()
         );

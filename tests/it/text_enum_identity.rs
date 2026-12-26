@@ -7,8 +7,8 @@
 
 use filament_exact::{
     admit_text, compare_text, Bounds, Cancel, ComparisonOperator, EmptyTextBounds, IllTyped,
-    IllTypedCause, Needed, SemanticStop, Stop, StorageBudget, StorageClass, Text, TextPayload,
-    TextProfile, TextProvenance, TextType, ValueLimits,
+    IllTypedCause, Needed, SemanticStop, Stop, StorageBudget, StorageClass, Text,
+    TextPayload, TextProfile, TextProvenance, TextType, ValueLimits,
 };
 use filament_exact::{CancelCause, LimitKind, Outcome, Refusal};
 use filament_semantic_value::enumeration::{compare_enum, EnumValue};
@@ -158,9 +158,7 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit(E_ACUTE, &text_type(2, 2, BinaryUtf8))
             .completed()
             .unwrap()
-            .payload()
-            .as_str()
-            .len(),
+            .payload().as_str().len(),
         2
     );
 
@@ -168,10 +166,7 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit("", &text_type(0, 0, Nfc))
             .completed()
             .unwrap()
-            .payload()
-            .as_str()
-            .chars()
-            .count(),
+            .payload().as_str().chars().count(),
         0
     );
     assert!(matches!(
@@ -184,10 +179,7 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit("a", &text_type(1, 1, Nfc))
             .completed()
             .unwrap()
-            .payload()
-            .as_str()
-            .chars()
-            .count(),
+            .payload().as_str().chars().count(),
         1
     );
     assert_eq!(
@@ -237,9 +229,7 @@ fn t05b_text_without_bounds_is_invalid_syntax_at_source_recognition() {
 #[test]
 fn t06_t06b_utf8_reader_refuses_invalid_bytes_and_payloads_keep_provenance() {
     assert_eq!(
-        std::str::from_utf8(&[0xc3, 0x28])
-            .unwrap_err()
-            .valid_up_to(),
+        std::str::from_utf8(&[0xc3, 0x28]).unwrap_err().valid_up_to(),
         0
     );
     // Lone surrogates are not scalars and refuse at the source literal too.
@@ -419,9 +409,7 @@ fn member(declaration: &AdmittedEnumDeclaration, case: &str) -> EnumValue {
     let storage = fsl_replay_base::test_support::fixture_storage();
     let preimage = EnumMemberPreimage::new(declaration.key(), case, bounds, storage).unwrap();
     let key = preimage.key(bounds, storage).unwrap();
-    declaration
-        .admit_member(&preimage, key, bounds, storage)
-        .unwrap()
+    declaration.admit_member(&preimage, key, bounds, storage).unwrap()
 }
 
 fn declaration_preimage(

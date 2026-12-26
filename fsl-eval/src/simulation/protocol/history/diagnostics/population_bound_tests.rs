@@ -181,9 +181,10 @@ invariant SkipWalk using v on M::ConfigVersion at current {
                 &owner,
             )
             .expect("establish package point authority");
-            add_package_projection_points(&mut package_points, projection, &owner).unwrap_or_else(
-                |error| panic!("prepare original package projection points: {error:?}"),
-            );
+            add_package_projection_points(&mut package_points, projection, &owner)
+                .unwrap_or_else(|error| {
+                    panic!("prepare original package projection points: {error:?}")
+                });
             let declarations = bare
                 .clock_declaration_table(&kit.0, &kit.1)
                 .expect("package declarations");

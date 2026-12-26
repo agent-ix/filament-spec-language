@@ -6,22 +6,24 @@
 //! (`replay_state_clause`) both call [`derive_separating_witness`],
 //! so producer and replay derive the record the same way.
 
+
 use super::CarriedStop;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_semantics::model::intake::ModelPackageInput;
 
-use crate::spine::clause::ClauseDisposition;
-use fsl_foundation::Code;
-use fsl_replay_base::bounds::ReplayLimits;
+
 use fsl_replay_base::result::SeparatingWitnessRecord;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_engine::execute::separation_refusal;
 use fsl_replay_base::result::SeparationRefusal;
-use fsl_replay_base::result::StateClauseCounterexample;
-use fsl_replay_base::witness::WitnessEnvelope;
+use fsl_replay_spine::spine::{CallOutcome, CallValue};
+use crate::spine::clause::ClauseDisposition;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_engine::execute::separation_refusal;
-use fsl_replay_spine::spine::{CallOutcome, CallValue};
+use fsl_replay_base::result::StateClauseCounterexample;
+use fsl_replay_base::witness::WitnessEnvelope;
+use fsl_foundation::Code;
 use fsl_semantics::model::observation::OutOfRange;
 use std::borrow::Cow;
 
@@ -139,9 +141,9 @@ pub(crate) fn derive_state_clause_witness(
                 fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
                     DerivationRefusal::Fault(fault)
                 }
-                refusal => {
-                    DerivationRefusal::Replay(ReplayRefusal::PackageEvidence(Box::new(refusal)))
-                }
+                refusal => DerivationRefusal::Replay(ReplayRefusal::PackageEvidence(Box::new(
+                    refusal,
+                ))),
             },
         });
     }
@@ -275,8 +277,10 @@ mod tests {
         .expect("the fixture observation fits storage");
         let object_type = fsl_replay_base::test_support::fixture_effective(31);
         let bounds = fsl_replay_spine::route::test_bounds();
-        let storage =
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
+        );
         let range_violation = OutOfRange {
             object: fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
@@ -290,11 +294,11 @@ mod tests {
             index: None,
             range: filament_exact::StorageBox::admitted(
                 filament_exact::IntegerInterval::construct(
-                    filament_exact::Integer::from(0_i64),
-                    filament_exact::Integer::from(1000_i64),
-                    &bounds,
-                    &storage,
-                )
+                filament_exact::Integer::from(0_i64),
+                filament_exact::Integer::from(1000_i64),
+                &bounds,
+                &storage,
+            )
                 .unwrap(),
                 &bounds,
                 &storage,

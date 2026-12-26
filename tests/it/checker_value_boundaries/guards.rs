@@ -114,9 +114,7 @@ fn accepted_three_variable_guards_never_admit_an_absent_unwrap() {
                             &[None]
                         };
                         for payload in payloads {
-                            let value = payload.map(|value| {
-                                Value::Integer(fixture_integer_value(i128::from(value)))
-                            });
+                            let value = payload.map(|value| Value::Integer(fixture_integer_value(i128::from(value))));
                             let x = fsl_eval::value::stop::into_stop(OptionValue::construct(
                                 ValueType::Integer,
                                 value,

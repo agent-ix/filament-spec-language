@@ -5,17 +5,19 @@ use super::*;
 #[cfg(test)]
 use crate::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 #[cfg(test)]
-use crate::test_support::fixture_bounds;
-#[cfg(test)]
 use crate::{RequestIndex, UnavailabilityCause};
 use filament_exact::{StorageBudget, StorageClass};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+#[cfg(test)]
+use crate::test_support::fixture_bounds;
 #[cfg(test)]
 use ix_trace_rs::trace;
 
 /// Create the fixture's projected-node owner.
 pub fn owner(projected_nodes: u64) -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits { projected_nodes })
+    OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes,
+    })
 }
 
 /// Create the fixture's live retained storage owner.
@@ -93,9 +95,7 @@ fn warning_retaining_one_source_survives_native_drop_and_reuses_owner() {
     let warning = source.iter().next().unwrap();
     let used = storage.live();
     assert!(used > 0);
-    let (native, _, _, second) = native
-        .try_split_with_value(value, fixture_bounds(), &storage)
-        .unwrap();
+    let (native, _, _, second) = native.try_split_with_value(value, fixture_bounds(), &storage).unwrap();
     assert!(std::sync::Arc::ptr_eq(&source.0, &second.unwrap().0));
     assert_eq!(storage.live(), used);
     drop(native);
@@ -127,28 +127,15 @@ fn warning_retaining_comparison_denial_keeps_existing_accounting() {
     let mut accounting =
         ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result).unwrap();
     accounting
-        .push_warning_once(
-            source.iter().next().unwrap(),
-            &mut output,
-            &bounds,
-            &storage,
-        )
+        .push_warning_once(source.iter().next().unwrap(), &mut output, &bounds, &storage)
         .unwrap();
     cancel.cancel(CancelCause::Requested);
     let failure = accounting
-        .push_warning_once(
-            source.iter().next().unwrap(),
-            &mut output,
-            &bounds,
-            &storage,
-        )
+        .push_warning_once(source.iter().next().unwrap(), &mut output, &bounds, &storage)
         .unwrap_err();
-    assert!(matches!(
-        failure,
-        AccountingError::Stopped(Stop::Cancelled {
-            cause: CancelCause::Requested
-        })
-    ));
+    assert!(
+        matches!(failure, AccountingError::Stopped(Stop::Cancelled { cause: CancelCause::Requested }))
+    );
     assert_eq!(
         serde_json::to_value(&accounting).unwrap()["warnings"]
             .as_array()
@@ -172,12 +159,9 @@ fn warning_retaining_comparator_observes_receiver_and_ordered_arguments() {
         .unwrap()
     }
     let original = with_fields(Some("1"), &["2", "3"]);
-    assert!(transitions_equal(
-        &original,
-        &with_fields(Some("1"), &["2", "3"]),
-        fixture_bounds()
-    )
-    .unwrap());
+    assert!(
+        transitions_equal(&original, &with_fields(Some("1"), &["2", "3"]), fixture_bounds()).unwrap()
+    );
     for other in [
         with_fields(None, &["2", "3"]),
         with_fields(Some("4"), &["2", "3"]),

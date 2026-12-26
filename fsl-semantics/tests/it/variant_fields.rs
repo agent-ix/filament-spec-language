@@ -516,16 +516,7 @@ fn a_second_alias_names_the_same_variant_record_and_object_types() {
     assert!(matches!(&read[0], ValueType::Composite(_)), "{read:?}");
     assert_eq!(read_result, tier);
     assert_eq!(signature("gold").0, std::slice::from_ref(&tier));
-    assert_eq!(
-        signature("standard"),
-        (
-            vec![tier
-                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
-                .expect("copied")],
-            tier.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
-                .expect("copied")
-        )
-    );
+    assert_eq!(signature("standard"), (vec![tier.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")], tier.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")));
     let (same, _) = signature("same");
     assert!(matches!(&same[0], ValueType::Reference(_)), "{same:?}");
     assert_eq!(same[0], same[1]);
@@ -565,9 +556,12 @@ fn assemble_fixture_units(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected =
-        crate::kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
-            .expect("the one package admits under every unit's alias");
+    let selected = crate::kernel::admit_units(
+        &selections,
+        &packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the one package admits under every unit's alias");
     crate::kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
@@ -747,9 +741,7 @@ impl Checked {
             .check_expression(
                 parameters
                     .iter()
-                    .map(|(name, value_type)| {
-                        ((*name).to_owned(), crate::kernel::type_copy(value_type))
-                    })
+                    .map(|(name, value_type)| ((*name).to_owned(), crate::kernel::type_copy(value_type)))
                     .collect(),
                 expression,
                 expected,
@@ -1433,7 +1425,7 @@ impl Replay {
             .map(|value| match value {
                 FieldValue::Present(value) => FieldValue::Present(
                     value
-                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
                         .expect("copied"),
                 ),
                 FieldValue::Absent => FieldValue::Absent,
@@ -1465,12 +1457,7 @@ impl Replay {
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same_value(left: &Datum, right: &Datum) -> bool {
-    filament_exact::compare_keys(
-        left,
-        right,
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    ) == Ok(Some(std::cmp::Ordering::Equal))
+    filament_exact::compare_keys(left, right, &crate::kernel::bounds(), &crate::kernel::storage()) == Ok(Some(std::cmp::Ordering::Equal))
 }
 
 fn variant_json(type_node: &str, case_name: &str) -> serde_json::Value {
@@ -2194,22 +2181,14 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         .map(VariantTypeDeclaration::shape)
         .expect("Tier is declared");
     let present = encoder
-        .encode(
-            &filament_exact::OptionValue::construct_admitted(
-                ValueType::Enum(tier_shape),
-                Some(
-                    backup
-                        .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
-                        .expect("copied"),
-                ),
-                &crate::kernel::bounds(),
-                &crate::kernel::storage(),
-            )
-            .completed()
-            .expect("the option forms"),
+        .encode(&filament_exact::OptionValue::construct_admitted(
+            ValueType::Enum(tier_shape),
+            Some(backup.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         )
+        .completed()
+        .expect("the option forms"), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("an Option of a variant encodes")
         .expect("encodable");
     assert_eq!(
@@ -2221,11 +2200,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         panic!("present");
     };
     let written_history = encoder
-        .encode(
-            &history,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
+        .encode(&history, &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a sequence encodes")
         .expect("encodable")
         .to_json()
@@ -2287,11 +2262,7 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
         .expect("Settings constructs");
     assert_eq!(
         encoder
-            .encode(
-                &settings,
-                &crate::kernel::bounds(),
-                &crate::kernel::storage()
-            )
+            .encode(&settings, &crate::kernel::bounds(), &crate::kernel::storage())
             .expect("a record encodes")
             .expect("encodable")
             .to_json()
@@ -2304,14 +2275,10 @@ fn an_admitted_variant_value_encodes_as_its_form_and_decodes_to_itself() {
 
     // A value of no variant type does not encode.
     assert!(encoder
-        .encode(
-            &Datum::Enum(crate::kernel::enum_member(
-                crate::kernel::variant_id(fixture_key(9), "case").expect("a nonempty case"),
-                0
-            )),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage()
-        )
+        .encode(&Datum::Enum(crate::kernel::enum_member(
+            crate::kernel::variant_id(fixture_key(9), "case").expect("a nonempty case"),
+            0
+        )), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("the roomy test limits stop nothing")
         .is_none());
 }
@@ -2371,13 +2338,8 @@ fn a_variant_type_with_non_identifier_cases_has_an_enum_shape_over_the_exact_nam
     for case in odd.cases() {
         assert_eq!(
             case.variant(),
-            fsl_semantics::value::enumeration::mint_variant_id(
-                odd.node(),
-                case.name(),
-                &crate::kernel::bounds(),
-                &crate::kernel::storage()
-            )
-            .expect("a declared case has a name"),
+            fsl_semantics::value::enumeration::mint_variant_id(odd.node(), case.name(), &crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("a declared case has a name"),
             "{}",
             case.name()
         );
@@ -2492,11 +2454,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
     let bag = encoder
         // The kernel keeps the first spelling of a bag member, here the
         // decomposed one, once per occurrence.
-        .encode(
-            &form(CollectionKind::Bag, vec![decomposed(), composed()]),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
+        .encode(&form(CollectionKind::Bag, vec![decomposed(), composed()]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a bag of Text encodes")
         .expect("encodable");
     assert_eq!(
@@ -2504,11 +2462,10 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         json!({"bag": [element("\u{e9}"), element("\u{e9}")]})
     );
     let sequence = encoder
-        .encode(
-            &form(CollectionKind::Sequence, vec![composed(), decomposed()]),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
+        .encode(&form(
+            CollectionKind::Sequence,
+            vec![composed(), decomposed()],
+        ), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a sequence of Text encodes")
         .expect("encodable");
     assert_eq!(
@@ -2536,11 +2493,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
             .collect::<Vec<_>>())
     };
     let set = encoder
-        .encode(
-            &integers(CollectionKind::Set, &["9", "10"]),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
+        .encode(&integers(CollectionKind::Set, &["9", "10"]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a set of integers encodes")
         .expect("encodable");
     assert_eq!(
@@ -2548,11 +2501,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         json!({"set": written(&["10", "9"])})
     );
     let bag = encoder
-        .encode(
-            &integers(CollectionKind::Bag, &["9", "10", "9"]),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
+        .encode(&integers(CollectionKind::Bag, &["9", "10", "9"]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("a bag of integers encodes")
         .expect("encodable");
     assert_eq!(
@@ -2560,11 +2509,7 @@ fn the_encoder_writes_set_and_bag_elements_in_canonical_form() {
         json!({"bag": written(&["10", "9", "9"])})
     );
     let ordered = encoder
-        .encode(
-            &integers(CollectionKind::OrderedSet, &["9", "10"]),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        )
+        .encode(&integers(CollectionKind::OrderedSet, &["9", "10"]), &crate::kernel::bounds(), &crate::kernel::storage())
         .expect("an ordered set of integers encodes")
         .expect("encodable");
     assert_eq!(

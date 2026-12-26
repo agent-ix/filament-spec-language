@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedStep, ClosedVerdict,
 };
 use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind,
@@ -385,14 +385,12 @@ impl Run<'_, '_> {
             ConstraintReading::Stopped(ClosedVerdict::Undefined(found)) => Err(Stop::Outcome(
                 Box::new(self.undefined_outcome(inputs.instance, &paths, *found, totals, ctx)?),
             )),
-            ConstraintReading::Stopped(verdict) => {
-                match self.stopped_reading(verdict, totals, ctx)? {
-                    Reading::Ended(outcome) => Err(Stop::Outcome(Box::new(outcome))),
-                    Reading::Continue | Reading::Refuted(_) | Reading::Undefined { .. } => {
-                        Err(fault("a-stopped-prefix-admission-ends-the-item").into())
-                    }
+            ConstraintReading::Stopped(verdict) => match self.stopped_reading(verdict, totals, ctx)? {
+                Reading::Ended(outcome) => Err(Stop::Outcome(Box::new(outcome))),
+                Reading::Continue | Reading::Refuted(_) | Reading::Undefined { .. } => {
+                    Err(fault("a-stopped-prefix-admission-ends-the-item").into())
                 }
-            }
+            },
         }
     }
 }

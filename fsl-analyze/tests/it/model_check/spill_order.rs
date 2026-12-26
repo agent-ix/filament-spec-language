@@ -19,7 +19,12 @@ fn parity(
                 spill_memory_ceiling_bytes,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: subject(package, &world.documents, world.initial.clone(), keys),
+                subject: subject(
+                    package,
+                    &world.documents,
+                    world.initial.clone(),
+                    keys,
+                ),
                 item,
                 max_depth: None,
                 limits: ModelCheckLimits::default(),

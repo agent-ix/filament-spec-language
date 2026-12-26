@@ -1183,8 +1183,7 @@ impl ClauseLetters<'_, '_> {
                     key.push(b'c');
                     return Ok(());
                 }
-                let declaration =
-                    fsl_foundation::identity_text::node_for_message(record.declaration());
+                let declaration = fsl_foundation::identity_text::node_for_message(record.declaration());
                 key.push(b'c');
                 key.extend_from_slice(&(declaration.len() as u64).to_le_bytes());
                 key.extend_from_slice(declaration.as_bytes());

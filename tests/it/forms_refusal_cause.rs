@@ -9,8 +9,8 @@ use filament_exact::Cancel;
 use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
-use fsl_replay::OutcomeDocument;
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

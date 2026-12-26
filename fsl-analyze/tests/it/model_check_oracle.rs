@@ -14,8 +14,8 @@ use crate::analyze_cli_support::{analyze, bounded, counter_request, label, Works
 mod catalogue_verdicts {
     use std::collections::{BTreeSet, VecDeque};
 
-    use crate::route::TestRoot;
     use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+    use crate::route::TestRoot;
     use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::{InvariantClause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
@@ -96,9 +96,7 @@ mod catalogue_verdicts {
         };
         let mut reference = vec![project(&current)];
         for step in &counterexample.prefix {
-            let expansion = system
-                .successors(&current, &mut exec)
-                .expect("the state expands");
+            let expansion = system.successors(&current, &mut exec).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -341,8 +339,7 @@ mod catalogue_verdicts {
         let finite_replay = replay_with_fsl_replay(
             &world,
             &[],
-            finite
-                .copy_within(fixture_bounds(), fixture_storage())
+            finite.copy_within(fixture_bounds(), fixture_storage())
                 .expect("the finite witness fits fixture storage"),
             invariant_node,
             invariant_occurrence,
@@ -380,8 +377,7 @@ mod catalogue_verdicts {
         let deadlock_replay = replay_with_fsl_replay(
             &world,
             &[],
-            deadlock
-                .copy_within(fixture_bounds(), fixture_storage())
+            deadlock.copy_within(fixture_bounds(), fixture_storage())
                 .expect("the deadlock witness fits fixture storage"),
             deadlock_node,
             deadlock_occurrence,
@@ -460,8 +456,7 @@ mod catalogue_verdicts {
         let liveness_replay = replay_with_fsl_replay(
             &world,
             &selections,
-            lasso
-                .copy_within(fixture_bounds(), fixture_storage())
+            lasso.copy_within(fixture_bounds(), fixture_storage())
                 .expect("the lasso witness fits fixture storage"),
             liveness_node.clone(),
             liveness_occurrence,
@@ -627,10 +622,10 @@ mod catalogue_verdicts {
     #[trace("FR-126-AC-3")]
     #[test]
     fn liveness_verdicts_equal_the_lasso_enumerator() {
-        use fsl_eval::context::EvalContext;
         use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
         use fsl_eval::simulation::model::ModelSimState;
         use fsl_eval::temporal::AtomReading;
+        use fsl_eval::context::EvalContext;
         use fsl_replay::ModelCheckItem;
 
         struct RingLetters<'a> {

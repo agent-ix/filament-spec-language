@@ -925,7 +925,6 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
 #[trace("TC-636", "FR-201-AC-22", "FR-282-AC-17")]
 #[test]
 fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_work() {
-    use super::bounded::with_route;
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::model::{
@@ -934,6 +933,7 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::spine::SpineLimits;
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
+    use super::bounded::with_route;
     let source = claim(
         &draws("2 * (if lost then 1 else 3)"),
         "every scheduler",
@@ -974,7 +974,10 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
     let live = Cancel::new();
     let (system, initial, ordinary) = with_route(&live, |ctx| {
         let system = ModelSystem::new(simulation.clone(), ctx).unwrap();
-        let initial = system.try_initial(ctx).expect("initial states").remove(0);
+        let initial = system
+            .try_initial(ctx)
+            .expect("initial states")
+            .remove(0);
         let ordinary = system.actions(&initial, ctx).unwrap().unwrap();
         (system, initial, ordinary)
     });

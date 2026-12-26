@@ -211,9 +211,13 @@ fn compile_seed(
     )
     .map_err(|error| format!("{name}: check {error:?}"))?
     .into_value();
-    let emitted = spine::package(&checked, PackageEmissionLimits::default(), bounds.cancel())
-        .map_err(|error| format!("{name}: emit {error:?}"))?
-        .into_value();
+    let emitted = spine::package(
+        &checked,
+        PackageEmissionLimits::default(),
+        bounds.cancel(),
+    )
+    .map_err(|error| format!("{name}: emit {error:?}"))?
+    .into_value();
     Ok(Seed {
         name,
         function,

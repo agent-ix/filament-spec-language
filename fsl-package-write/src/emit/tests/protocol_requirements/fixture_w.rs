@@ -1009,10 +1009,7 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|member| {
-                fsl_foundation::node_wire::node_key_from_json(&member["target"], &bounds, &storage)
-                    .unwrap()
-            })
+            .map(|member| fsl_foundation::node_wire::node_key_from_json(&member["target"], &bounds, &storage).unwrap())
             .collect();
         let mut expected: Vec<_> = lowered.wire["semantic_graph"]["nodes"]
             .as_array()
@@ -1021,10 +1018,7 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
             .filter(|node| {
                 node["node_tag"] == "relation" && node["semantic_form"] == "relationship"
             })
-            .map(|node| {
-                fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage)
-                    .unwrap()
-            })
+            .map(|node| fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage).unwrap())
             .collect();
         expected.sort_unstable();
         assert_eq!(expected.len(), 2);
@@ -1726,7 +1720,8 @@ fn tc134_template_without_a_written_node_writes_no_row() {
             },
         )
     };
-    let rows = rows_of(&[]).expect("no written node needs no selection");
+    let rows = rows_of(&[])
+        .expect("no written node needs no selection");
     assert!(rows.bindings.is_empty() && rows.names.is_empty());
     assert!(matches!(
         rows_of(&selections),
@@ -1822,9 +1817,7 @@ fn w_closure(
     let mut own = BTreeMap::new();
     let mut pending = vec![clause];
     while let Some(node) = pending.pop() {
-        let key = graph
-            .key_of_value(&node["node_id"], &bounds, &storage)
-            .expect("an emitted id");
+        let key = graph.key_of_value(&node["node_id"], &bounds, &storage).expect("an emitted id");
         let id = crate::wire_id::structural_id(&key);
         if !reached.insert(id.clone()) {
             continue;

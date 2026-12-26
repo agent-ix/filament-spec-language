@@ -226,7 +226,10 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
             obligation_identity: Some(wire.obligation_identity.clone()),
             occurrence_key: Some(payload.occurrence.clone()),
             clause_node: Some(payload.frame.clone()),
-            replay_target: wire.replay_target.members.clone(),
+            replay_target: wire
+                .replay_target
+                .members
+                .clone(),
             profile_selections: Some(vec![]),
             run_limits: Some(fsl_replay_base::limits::default_value_limits()),
             declared_domains: Some(vec![]),
@@ -670,8 +673,7 @@ fn frame_proved_package_read_obeys_exact_live_storage_boundary() {
     let limits = V2ReadLimits::fixture();
     let admit = |bytes| {
         let storage = StorageBudget::new(StorageClass::Workspace, bytes);
-        wire.package
-            .admit_bounded(&evidence, limits, fixture_bounds(), &storage)
+        wire.package.admit_bounded(&evidence, limits, fixture_bounds(), &storage)
     };
     let (mut lower, mut upper) = (0, limits.read_storage_bytes);
     assert!(admit(upper).is_ok());
@@ -686,9 +688,7 @@ fn frame_proved_package_read_obeys_exact_live_storage_boundary() {
     assert!(lower > 0);
     assert!(admit(lower).is_ok());
     let refusal = admit(lower - 1).expect_err("the proved read needs one more live byte");
-    let limit = refusal
-        .limit()
-        .expect("the original native read-storage limit");
+    let limit = refusal.limit().expect("the original native read-storage limit");
     assert_eq!(limit.setting(), fsl_foundation::Setting::I2ReadStorageBytes);
     assert_eq!(limit.configured_bound(), lower - 1);
     assert!(limit.actual() > u128::from(lower - 1));

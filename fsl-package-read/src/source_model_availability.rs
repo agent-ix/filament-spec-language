@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use crate::source_model_read::{SourceModel, SourceModelFault};
 use crate::BarePackage;
-use filament_contract_model::{CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{
+    CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource,
+};
 use filament_exact::NodeKey;
 use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -47,7 +49,9 @@ fn locus(row: usize) -> NativeJoinLocus {
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
-fn poll(preparation: &mut InputPreparation<'_>) -> Result<(), SourceModelInputReadError> {
+fn poll(
+    preparation: &mut InputPreparation<'_>,
+) -> Result<(), SourceModelInputReadError> {
     preparation
         .poll()
         .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))
@@ -177,21 +181,14 @@ impl<'p> UnavailableSourceModels<'p> {
                 declarations.push(copy_id(&mut preparation, row, declaration)?);
             }
             room(&mut preparation, row, &mut units)?;
-            units.push((
-                copy_text(&mut preparation, row, &group.identity)?,
-                declarations,
-            ));
+            units.push((copy_text(&mut preparation, row, &group.identity)?, declarations));
             let input = match group.input {
                 Ok(model) if retain_unavailable && !model.unread.is_empty() => {
                     let unread = &model.unread[0];
                     native_row::text_length(
                         &mut preparation,
                         locus(row),
-                        unread
-                            .object
-                            .len()
-                            .saturating_add(2)
-                            .saturating_add(unread.operation.len()),
+                        unread.object.len().saturating_add(2).saturating_add(unread.operation.len()),
                     )
                     .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
                     Err(SourceModelFault::UnreadParameter {
@@ -328,10 +325,7 @@ impl<'p> UnavailableSourceModels<'p> {
         retain_rows(
             &mut nodes.random_parameters,
             &mut preparation,
-            |row, preparation| {
-                self.contains_funded(&row.declaring, preparation)
-                    .map(|denied| !denied)
-            },
+            |row, preparation| self.contains_funded(&row.declaring, preparation).map(|denied| !denied),
         )?;
         retain_rows(
             &mut nodes.workloads,
@@ -350,12 +344,10 @@ impl<'p> UnavailableSourceModels<'p> {
             },
         )?;
         retain_rows(&mut nodes.delays, &mut preparation, |row, preparation| {
-            self.contains_funded(&row.declaring, preparation)
-                .map(|denied| !denied)
+            self.contains_funded(&row.declaring, preparation).map(|denied| !denied)
         })?;
         retain_rows(&mut nodes.rewards, &mut preparation, |row, preparation| {
-            self.contains_funded(&row.declaring, preparation)
-                .map(|denied| !denied)
+            self.contains_funded(&row.declaring, preparation).map(|denied| !denied)
         })?;
         Ok(())
     }

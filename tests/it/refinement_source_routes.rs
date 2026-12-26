@@ -221,12 +221,8 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
         .identity()
         .label(SourceLabel::Identity)
         .to_owned();
-    let source = command::analyze(
-        &source_request,
-        &mut crate::negotiation::Fr290,
-        &Cancel::new(),
-    )
-    .expect("source refinement analysis settles before package comparison");
+    let source = command::analyze(&source_request, &mut crate::negotiation::Fr290, &Cancel::new())
+        .expect("source refinement analysis settles before package comparison");
     let source_value = source.value.as_value().clone();
     if item_kind == "refinement" {
         assert_eq!(source.exit_code, 0, "source fixture: {source_value}");
@@ -288,14 +284,11 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
     request["request"]["package"] = json!({"directory": "handoff"});
     let package_request = directory.path().join("package-request.json");
     std::fs::write(&package_request, serde_json::to_vec(&request).unwrap()).unwrap();
-    let (package_exit, package_value) = match command::analyze(
-        &package_request,
-        &mut crate::negotiation::Fr290,
-        &Cancel::new(),
-    ) {
-        Ok(output) => (output.exit_code, output.value.as_value().clone()),
-        Err(error) => (error.category().exit_code(), error.value().unwrap()),
-    };
+    let (package_exit, package_value) =
+        match command::analyze(&package_request, &mut crate::negotiation::Fr290, &Cancel::new()) {
+            Ok(output) => (output.exit_code, output.value.as_value().clone()),
+            Err(error) => (error.category().exit_code(), error.value().unwrap()),
+        };
     assert_eq!(
         package_exit, source.exit_code,
         "source: {source_value}; package: {package_value}"

@@ -3,10 +3,10 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
-#[path = "../support/route.rs"]
-mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 mod bounded_closure;
@@ -90,3 +90,4 @@ mod units;
 mod weighted_long_run_certificate;
 mod weighted_terminal_policy;
 mod weighted_zero_pairs;
+

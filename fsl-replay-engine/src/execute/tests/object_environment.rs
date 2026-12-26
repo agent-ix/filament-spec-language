@@ -13,21 +13,20 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::graph_fixture::identity;
-pub(crate) use crate::graph_fixture::{domain_document, PACKAGE};
-use filament_checked::key::DeclarationKey;
-use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
-use fsl_replay_base::test_support::prelude::*;
-use fsl_replay_base::witness::{
-    DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType,
-};
 use fsl_replay_spine::object_environment::{
     read_object_environment, write_object_environment, EnvironmentLabels, EnvironmentModel,
     EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentRef, ObjectEnvironmentRefusal,
 };
+use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::witness::{DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType};
+use fsl_semantics::model::observation::SnapshotValue;
 use fsl_replay_spine::object_reference_witness::{object_reference_witness, ObjectReferenceError};
 use fsl_replay_spine::spine::lifecycle::AdmittedModelsExt as _;
-use fsl_semantics::model::observation::SnapshotValue;
+use filament_checked::key::DeclarationKey;
+pub(crate) use crate::graph_fixture::{domain_document, PACKAGE};
+use crate::graph_fixture::identity;
+
 
 /// A snapshot document of the environment.
 struct Document {
@@ -378,9 +377,7 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     let graph = graph();
     let s1 = graph.s1();
     let wire = environment(graph.input("fa", graph.node("a")), &s1, false);
-    let request =
-        fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default())
-            .expect("constructs");
+    let request = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).expect("constructs");
     let named = request.object_environment().expect("the member");
     assert_eq!(named.identity(), &labels());
     assert_eq!(&read_object_environment(&named.to_value()).unwrap(), named);
@@ -451,7 +448,10 @@ fn universe_lit(universe: &UniverseId, context: &FixtureContext) -> String {
     quoted(
         &fsl_replay_base::id_text::universe_text(
             universe,
-            &fsl_replay_base::id_text::WireLimits::new(context.bounds(), context.storage()),
+            &fsl_replay_base::id_text::WireLimits::new(
+                context.bounds(),
+                context.storage(),
+            ),
         )
         .expect("a universe spells"),
     )
@@ -469,17 +469,11 @@ fn reference_text(universe: &str, object_type: &str, identity: &str) -> String {
 
 fn decode_entry(text: &str) -> Result<Vec<WitnessValue>, DecodeRefusal> {
     let parameter = fsl_replay_base::test_support::fixture_node(9);
-    let transcript = format!(
-        "<<<assertion|f|c|{}={text}>>>",
-        fsl_replay_base::test_support::pn(&parameter)
-    );
-    super::decode_test_witness(
-        &Witness::parse(transcript).unwrap(),
-        &[WitnessBinding {
+    let transcript = format!("<<<assertion|f|c|{}={text}>>>", fsl_replay_base::test_support::pn(&parameter));
+    super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[WitnessBinding {
             parameter,
             value_type: WitnessValueType::Canonical,
-        }],
-    )
+        }])
 }
 
 /// Row 6: the one reference spelling decodes, the empty identity too.
@@ -491,7 +485,8 @@ fn tc_1042_row_06_a_reference_entry_decodes() {
         fsl_replay_base::test_support::fixture_universe(0x11),
         fsl_replay_base::test_support::fixture_effective(0x22),
     );
-    let (universe_text, type_text) = (universe_lit(&universe, &context), type_lit(&object_type));
+    let (universe_text, type_text) =
+        (universe_lit(&universe, &context), type_lit(&object_type));
     let decoded = decode_entry(&reference_text(&universe_text, &type_text, "61")).unwrap();
     assert_eq!(
         decoded,
@@ -517,10 +512,7 @@ fn tc_1042_row_06_a_reference_entry_decodes() {
 #[test]
 fn tc_1042_row_07_a_malformed_reference_entry_is_refused() {
     let context = FixtureContext::new();
-    let universe = universe_lit(
-        &fsl_replay_base::test_support::fixture_universe(0x11),
-        &context,
-    );
+    let universe = universe_lit(&fsl_replay_base::test_support::fixture_universe(0x11), &context);
     let object_type = type_lit(&fsl_replay_base::test_support::fixture_effective(0x22));
     let texts = [
         reference_text(&quoted("not a universe"), &object_type, "61"),
@@ -1162,18 +1154,15 @@ fn an_admission_fault_stays_a_fault() {
         TerminalValue::from(&refusal),
         TerminalValue::Failed
     ));
-    let refused = environment_refusal(
-        AdmissionFailure::Refused(Box::new(AdmissionRecord {
-            catalog: filament_semantic_value::catalog::CatalogCode::new(
-                Code::WrongSnapshot.as_str(),
-                "wrong-observation",
-            ),
-            fields: BTreeMap::new(),
-            path: Vec::new(),
-            kernel: None,
-        })),
-        &context,
-    );
+    let refused = environment_refusal(AdmissionFailure::Refused(Box::new(AdmissionRecord {
+        catalog: filament_semantic_value::catalog::CatalogCode::new(
+            Code::WrongSnapshot.as_str(),
+            "wrong-observation",
+        ),
+        fields: BTreeMap::new(),
+        path: Vec::new(),
+        kernel: None,
+    })), &context);
     assert!(matches!(refused, ReplayRefusal::ObjectEnvironment(_)));
 }
 

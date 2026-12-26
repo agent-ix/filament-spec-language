@@ -130,8 +130,8 @@ pub fn run(root: &Path) -> Result<(String, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::run;
     use ix_trace_rs::trace;
+    use super::run;
     use std::{fs, path::Path};
 
     fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {

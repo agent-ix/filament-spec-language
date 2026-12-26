@@ -53,11 +53,9 @@ pub(crate) fn slot_value(
         (StepRead::Operation { .. }, StepLabel::Stutter) => {
             Ok(Value::string(STUTTER_TEXT, ctx.bounds(), ctx.builder())?)
         }
-        (StepRead::Operation { .. }, StepLabel::Operation(step)) => Ok(Value::string(
-            step.operation(),
-            ctx.bounds(),
-            ctx.builder(),
-        )?),
+        (StepRead::Operation { .. }, StepLabel::Operation(step)) => {
+            Ok(Value::string(step.operation(), ctx.bounds(), ctx.builder())?)
+        }
         (StepRead::Receiver { object, .. }, label) => {
             let payload = ValueType::Reference(object.clone());
             let present = match label {

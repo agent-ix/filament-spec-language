@@ -772,13 +772,7 @@ fn a_derived_item_with_max_depth_is_invalid_before_kind_as_the_source_route() {
 #[trace("FR-850-AC-5")]
 fn a_loop_item_without_a_protocol_resolves_known_names_as_the_source_route() {
     for (name, target, code, cause, exit) in [
-        (
-            "model",
-            PACKAGE,
-            "invalid_capability",
-            "inapplicable-kind",
-            20,
-        ),
+        ("model", PACKAGE, "invalid_capability", "inapplicable-kind", 20),
         (
             "clause",
             "Plain",
@@ -786,13 +780,7 @@ fn a_loop_item_without_a_protocol_resolves_known_names_as_the_source_route() {
             "not-yet-implemented",
             21,
         ),
-        (
-            "missing",
-            "Missing",
-            "invalid_capability",
-            "unknown-claim",
-            20,
-        ),
+        ("missing", "Missing", "invalid_capability", "unknown-claim", 20),
     ] {
         let (source, package) = both_routes(
             &format!("package-loop-without-protocol-{name}"),

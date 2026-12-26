@@ -44,12 +44,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::node_key::{LeafTerm, LiteralValue};
 
-use super::exact_ops::Exact;
 pub(crate) use catalog::CatalogFailure;
 pub use catalog::{
     KeyedCatalogClass, KeyedClassCatalog, KeyedMemoryClass, RefinementCatalogClass,
     RefinementCatalogNode, RefinementClassCatalog,
 };
+use super::exact_ops::Exact;
 use filament_exact::{
     Bounds, CollectionKind, EffectiveId, IllTypedCause, Integer, IntegerInterval, NodeKey,
     Presence, Stop, StorageBudget, ValueType,
@@ -92,9 +92,9 @@ use super::ir::static_integer_range;
 use super::lowering::AdmittedModel;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{observation_of, ClauseDeclarations};
-use crate::check::observations_of;
 use crate::family::CheckContext;
 use crate::model::domain_package::PopulationRecord;
+use crate::check::observations_of;
 use crate::model::intake::type_identity_segment;
 use crate::model::state::MemberBound;
 use crate::value::layer::HeaderLayer;
@@ -466,6 +466,7 @@ impl RowDraft {
     pub(crate) fn body(&self) -> CheckedNode<'_> {
         self.body.root()
     }
+
 }
 
 /// A row whose result is a population-size-dependent value (FR-139).
@@ -483,6 +484,7 @@ pub(crate) struct UseDraft {
     pub(crate) value: PopulationValue,
     pub(crate) required: ValueType,
 }
+
 
 impl RefinementDraft {
     /// FR-375: the class catalog of a model-abstract refinement, rebuilt
@@ -722,7 +724,8 @@ pub(crate) struct StepRowDraft {
     pub(crate) roots: Option<RowRoots>,
 }
 
-impl StepRowDraft {}
+impl StepRowDraft {
+}
 
 /// FR-146 "Claim extent": what an operation row's `Step` record ranges over
 /// besides the populations its contract clauses and the state mapping walk.
@@ -1477,11 +1480,7 @@ impl LiftedPairing<'_> {
     /// The walk is a fold (FR-356-AC-9): the native stack does not grow with
     /// the nesting of the types, and the path text is built once, at the
     /// first mismatch, from the components above it.
-    fn mismatch(
-        &mut self,
-        actual: &ValueType,
-        required: &ValueType,
-    ) -> Result<Option<String>, Stop> {
+    fn mismatch(&mut self, actual: &ValueType, required: &ValueType) -> Result<Option<String>, Stop> {
         let mut walk = PairWalk {
             site: self,
             path: Vec::new(),
@@ -1882,7 +1881,8 @@ fn references_mapped(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &
         match node {
             ValueType::Reference(object) => return lifting.contains_key(object),
             // A map key is a leaf: a reference key needs its row.
-            ValueType::Map(map) if matches!(map.key(), ValueType::Reference(object) if !lifting.contains_key(object)) =>
+            ValueType::Map(map)
+                if matches!(map.key(), ValueType::Reference(object) if !lifting.contains_key(object)) =>
             {
                 return false;
             }
@@ -2090,14 +2090,7 @@ pub(crate) fn check_refinement<'f: 'c, 'a, 'c>(
         let history = checker.history_rows(headers, cx)?;
         let concrete_fairness = checker.fairness(form, FairnessSide::Assume)?;
         let abstract_fairness = checker.fairness(form, FairnessSide::Ensure)?;
-        Ok((
-            populations,
-            objects,
-            steps,
-            history,
-            concrete_fairness,
-            abstract_fairness,
-        ))
+        Ok((populations, objects, steps, history, concrete_fairness, abstract_fairness))
     })();
     let (
         populations,
@@ -2878,10 +2871,7 @@ impl<'c, 'a> Checker<'c, 'a> {
                 // bound (FR-135, FSpec FR-375).
                 let mut admitting: Vec<&Population<'_>> = Vec::new();
                 for population in &abstract_populations {
-                    if self
-                        .admitted(population, &abstract_types)?
-                        .contains(&target.id)
-                    {
+                    if self.admitted(population, &abstract_types)?.contains(&target.id) {
                         admitting.push(population);
                     }
                 }
@@ -3524,10 +3514,11 @@ impl<'c, 'a> Checker<'c, 'a> {
                 continue;
             }
             first_rows.insert((declaring.clone(), concrete.name().to_owned()), row.span);
-            let clause_operation = filament_checked::construct::clause_operation(
-                declaring.clone(),
-                super::declaration_copy::operation(concrete, &self.bounds, &self.storage)?,
-            );
+            let clause_operation =
+                filament_checked::construct::clause_operation(
+                    declaring.clone(),
+                    super::declaration_copy::operation(concrete, &self.bounds, &self.storage)?,
+                );
             let Some(key) = self.concrete_side.model.operation_key(&clause_operation) else {
                 self.fault("concrete-operation-has-a-declaration-key");
                 continue;
@@ -3640,10 +3631,7 @@ impl<'c, 'a> Checker<'c, 'a> {
     > {
         let scope = self.declarations.scope;
         let object = split_member(&name.name).and_then(|(type_name, member)| {
-            Some((
-                types.iter().find(|object| object.name == type_name)?,
-                member,
-            ))
+            Some((types.iter().find(|object| object.name == type_name)?, member))
         });
         let lookup = match object {
             Some((object, member)) => Some((
@@ -3785,12 +3773,8 @@ impl<'c, 'a> Checker<'c, 'a> {
                             let cause = RefinementCause::NodeArgumentType {
                                 node: node.name.clone(),
                                 position,
-                                expected: Box::new(
-                                    field.checked_copy(exact.bounds(), exact.storage())?,
-                                ),
-                                actual: Box::new(
-                                    actual.checked_copy(exact.bounds(), exact.storage())?,
-                                ),
+                                expected: Box::new(field.checked_copy(exact.bounds(), exact.storage())?),
+                                actual: Box::new(actual.checked_copy(exact.bounds(), exact.storage())?),
                             };
                             match expression.spans.at(&[]) {
                                 Some(span) => self.findings.refuse(span, cause),
@@ -3874,8 +3858,10 @@ impl<'c, 'a> Checker<'c, 'a> {
         let receiver_type = ValueType::Reference(target_type.id.clone());
         let receiver = match &arguments[0] {
             ArgumentForm::Expression(expression) => {
+                {
                 let parameters = copy_parameters(&context_parameters, self.exact())?;
                 self.check_row(expression, &receiver_type, context(parameters), cx)
+            }
             }
             ArgumentForm::Open { .. } => None,
         };
@@ -4065,9 +4051,7 @@ fn catalog_refusal(failure: CatalogFailure) -> SemanticCheckRefusal {
     match failure {
         CatalogFailure::Fault(fault) => SemanticCheckRefusal {
             location,
-            cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                fault,
-            )))),
+            cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(fault)))),
         },
         CatalogFailure::Stopped(stop) => super::stage_exec::stop_refusal(&location, &stop),
     }
@@ -4327,7 +4311,9 @@ pub(crate) fn not_emitted(name: String, span: Span) -> SemanticCheckRefusal {
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use filament_exact::{CollectionKind, CollectionType, NodeKey, PathSegment, Presence};
+    use filament_exact::{
+        CollectionKind, CollectionType, NodeKey, PathSegment, Presence,
+    };
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, ObjectTypeDeclaration,
     };
@@ -4346,8 +4332,7 @@ mod tests {
     }
 
     fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
-        super::conforms(types, actual, required, fixture::exact())
-            .expect("within the fixture limits")
+        super::conforms(types, actual, required, fixture::exact()).expect("within the fixture limits")
     }
 
     fn conforms_lifted(
@@ -4469,9 +4454,7 @@ mod tests {
     }
 
     fn map_of(values: ValueType, bound: Option<filament_exact::CardinalityBound>) -> ValueType {
-        fixture::map_of(
-            filament_exact::MapType::new(ValueType::String, values, bound).expect("a leaf key"),
-        )
+        fixture::map_of(filament_exact::MapType::new(ValueType::String, values, bound).expect("a leaf key"))
     }
 
     /// ADR-020 RM-3: the object map lifts a reference at any depth in a map's
@@ -4707,8 +4690,8 @@ mod tests {
 #[cfg(test)]
 mod stack_safe {
     use filament_exact::{
-        CardinalityBound, CollectionKind, CollectionType, EffectiveId, MapType, NodeKey,
-        PathSegment, Presence,
+        CardinalityBound, CollectionKind, CollectionType, EffectiveId, MapType,
+        NodeKey, PathSegment, Presence,
     };
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -4718,14 +4701,13 @@ mod stack_safe {
     use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
-    use crate::check::test_exact::{self as fixture, copied};
     use crate::small_stack::on_small_stack;
+    use crate::check::test_exact::{self as fixture, copied};
 
     const DEPTH: usize = 100_000;
 
     fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
-        super::conforms(types, actual, required, fixture::exact())
-            .expect("within the fixture limits")
+        super::conforms(types, actual, required, fixture::exact()).expect("within the fixture limits")
     }
 
     fn lift(lifting: &BTreeMap<EffectiveId, EffectiveId>, value_type: &ValueType) -> ValueType {
@@ -4770,15 +4752,11 @@ mod stack_safe {
             0 => fixture::option_of(inner),
             1 => sequence(inner),
             2 => fixture::collection_of(CollectionType::new(CollectionKind::Set, inner, None)),
-            3 => {
-                fixture::collection_of(CollectionType::new(CollectionKind::Sequence, inner, bound))
-            }
+            3 => fixture::collection_of(CollectionType::new(CollectionKind::Sequence, inner, bound)),
             4 => map(ValueType::String, inner),
             5 => map(reference(1), inner),
             6 => map(composite(1), inner),
-            _ => {
-                fixture::map_of(MapType::new(ValueType::String, inner, bound).expect("a leaf key"))
-            }
+            _ => fixture::map_of(MapType::new(ValueType::String, inner, bound).expect("a leaf key")),
         }
     }
 
@@ -4804,7 +4782,10 @@ mod stack_safe {
                     members
                         .into_iter()
                         .map(|(tag, positions)| {
-                            UnionMemberDeclaration::resolved(fixture::identifier(tag), positions)
+                            UnionMemberDeclaration::resolved(
+                                fixture::identifier(tag),
+                                positions,
+                            )
                         })
                         .collect(),
                 ),
@@ -4961,14 +4942,15 @@ mod stack_safe {
             required: &ValueType,
         ) -> Option<String> {
             match (actual, required) {
-                (ValueType::Reference(actual), ValueType::Reference(required)) => {
-                    (!self.lifting.get(required).is_some_and(|mapped| {
+                (ValueType::Reference(actual), ValueType::Reference(required)) => (!self
+                    .lifting
+                    .get(required)
+                    .is_some_and(|mapped| {
                         self.types
                             .conforms(actual, mapped, fixture::bounds(), fixture::storage())
                             .expect("within the fixture limits")
                     }))
-                    .then(String::new)
-                }
+                .then(String::new),
                 (ValueType::Option(actual), ValueType::Option(required)) => {
                     self.mismatch_recursive(actual, required)
                 }
@@ -5275,19 +5257,9 @@ mod stack_safe {
                 exact: fixture::exact(),
                 paired: BTreeSet::new(),
             };
-            assert_eq!(
-                pairing
-                    .mismatch(&actual, &required)
-                    .expect("within the fixture limits"),
-                Some(path)
-            );
+            assert_eq!(pairing.mismatch(&actual, &required).expect("within the fixture limits"), Some(path));
             let (same, _) = chain(ValueType::Integer, DEPTH);
-            assert_eq!(
-                pairing
-                    .mismatch(&actual, &same)
-                    .expect("within the fixture limits"),
-                None
-            );
+            assert_eq!(pairing.mismatch(&actual, &same).expect("within the fixture limits"), None);
         });
     }
 
@@ -5400,12 +5372,11 @@ mod stack_safe {
     /// kinds, where the relaxed pairing differs from plain conformance.
     fn types_for_relaxed() -> Vec<ValueType> {
         let bounded = ValueType::Int(
-            fixture::exact()
-                .interval(
-                    filament_exact::Integer::from(0_i64),
-                    filament_exact::Integer::from(9_i64),
+            fixture::exact().interval(
+                filament_exact::Integer::from(0_i64),
+                filament_exact::Integer::from(9_i64),
                 )
-                .expect("an interval"),
+            .expect("an interval"),
         );
         let leaves = [ValueType::Integer, bounded, ValueType::String];
         let mut all: Vec<ValueType> = leaves.iter().map(copied).collect();
@@ -5432,12 +5403,11 @@ mod stack_safe {
                 deep
             };
             let bounded = ValueType::Int(
-                fixture::exact()
-                    .interval(
-                        filament_exact::Integer::from(0_i64),
-                        filament_exact::Integer::from(9_i64),
+                fixture::exact().interval(
+                    filament_exact::Integer::from(0_i64),
+                    filament_exact::Integer::from(9_i64),
                     )
-                    .expect("an interval"),
+                .expect("an interval"),
             );
             assert!(relaxed_conforms(
                 &types,

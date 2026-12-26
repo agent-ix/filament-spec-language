@@ -19,9 +19,12 @@ fn request() -> ReplayRequestWire {
     let source = b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = \"example/config-version\";\npre Guard using v on Config::ConfigVersion::attemptUpdate { true }\n";
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    let models =
-        fsl_model_intake::package_input([model.as_slice()], &bounds, exec.storage().budget())
-            .unwrap();
+    let models = fsl_model_intake::package_input(
+        [model.as_slice()],
+        &bounds,
+        exec.storage().budget(),
+    )
+    .unwrap();
     let dependencies = DependencyInput::default();
     let clocks = RequestClocks::default();
     let site = crate::spine::call_site(
@@ -36,7 +39,11 @@ fn request() -> ReplayRequestWire {
         &OperationName {
             model: Identifier::construct("Config".into(), &bounds, exec.storage().budget())
                 .unwrap(),
-            object: Identifier::construct("ConfigVersion".into(), &bounds, exec.storage().budget())
+            object: Identifier::construct(
+                "ConfigVersion".into(),
+                &bounds,
+                exec.storage().budget(),
+            )
                 .unwrap(),
             operation: Identifier::construct(
                 "attemptUpdate".into(),
@@ -101,10 +108,9 @@ fn association_walk_cancels_before_remaining_genuine_proved_rows() {
             }
         });
         let result = prepare_frame_replay_selection(&wire, &caller, &cancel);
-        assert!(matches!(
-            result,
-            Err(FrameReplayPreparationRefusal::Stopped(_))
-        ));
+        assert!(
+            matches!(result, Err(FrameReplayPreparationRefusal::Stopped(_)))
+        );
         assert_eq!(
             visited.get(),
             2,

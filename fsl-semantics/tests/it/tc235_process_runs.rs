@@ -18,7 +18,7 @@ use fsl_semantics::model::domain_package::{
     DomainPackageRecord, OperationMemberRecord, ValueTypeRef,
 };
 use fsl_semantics::model::population::{
-    admit_binding, all_instances, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome,
+    admit_binding, all_instances, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
     PopulationAdmissionLimits, PopulationDocument, PopulationMember, ReferenceKey,
 };
 use ix_trace_rs::trace;

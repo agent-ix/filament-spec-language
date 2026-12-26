@@ -17,8 +17,7 @@ pub(crate) fn copy_verdict(verdict: &ProviderVerdict) -> ProviderVerdict {
             counterexample: counterexample
                 .iter()
                 .map(|value| {
-                    value
-                        .checked_copy(fixture_bounds(), fixture_storage())
+                    value.checked_copy(fixture_bounds(), fixture_storage())
                         .expect("the fixture assignment fits")
                 })
                 .collect(),
@@ -26,17 +25,19 @@ pub(crate) fn copy_verdict(verdict: &ProviderVerdict) -> ProviderVerdict {
         ProviderVerdict::RefutedContract { counterexample } => ProviderVerdict::RefutedContract {
             counterexample: counterexample.clone(),
         },
-        ProviderVerdict::RefutedUnusable { reason } => {
-            ProviderVerdict::RefutedUnusable { reason: *reason }
-        }
+        ProviderVerdict::RefutedUnusable { reason } => ProviderVerdict::RefutedUnusable {
+            reason: *reason,
+        },
         ProviderVerdict::Failed { limit, cause } => ProviderVerdict::Failed {
             limit: *limit,
             cause: *cause,
         },
-        ProviderVerdict::ProcessFailed { cause } => {
-            ProviderVerdict::ProcessFailed { cause: *cause }
-        }
-        ProviderVerdict::ToolFailed { cause } => ProviderVerdict::ToolFailed { cause: *cause },
+        ProviderVerdict::ProcessFailed { cause } => ProviderVerdict::ProcessFailed {
+            cause: *cause,
+        },
+        ProviderVerdict::ToolFailed { cause } => ProviderVerdict::ToolFailed {
+            cause: *cause,
+        },
         ProviderVerdict::TimedOut => ProviderVerdict::TimedOut,
         ProviderVerdict::Unknown => ProviderVerdict::Unknown,
     }

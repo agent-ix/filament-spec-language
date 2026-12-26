@@ -42,10 +42,7 @@ impl Definedness<'_> {
     ) -> Result<(), SemanticCheckRefusal> {
         let exact = self.exact;
         if !matches!(
-            Self::completed(
-                node,
-                classify(operand.value_type(), node.value_type(), exact)
-            )?,
+            Self::completed(node, classify(operand.value_type(), node.value_type(), exact))?,
             Some(Class::RangeNarrowing | Class::RationalNarrowing)
         ) {
             return Ok(());

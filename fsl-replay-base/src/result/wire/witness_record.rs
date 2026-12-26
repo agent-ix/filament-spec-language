@@ -522,7 +522,11 @@ impl ProtocolWitnessWire {
         bounds.poll()?;
         let authority_equal = text_equal(path.authority, &observation.authority, bounds)?;
         let observation_equal = text_equal(path.identity, &observation.identity, bounds)?;
-        let object_equal = text_equal(path.object_identity, object.object().as_str(), bounds)?;
+        let object_equal = text_equal(
+            path.object_identity,
+            object.object().as_str(),
+            bounds,
+        )?;
         Ok(node_equal
             && position_equal
             && universe_equal
@@ -571,12 +575,10 @@ fn read_protocol_universe(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::NodeKey, CauseCodecError> {
-    filament_exact::node_wire::node_key_from_text(text, bounds, storage).map_err(
-        |stop| match stop {
-            filament_exact::Stop::Semantic(_) => CauseCodecError::Shape("universe"),
-            stop => CauseCodecError::IdentityComparison(stop),
-        },
-    )
+    filament_exact::node_wire::node_key_from_text(text, bounds, storage).map_err(|stop| match stop {
+        filament_exact::Stop::Semantic(_) => CauseCodecError::Shape("universe"),
+        stop => CauseCodecError::IdentityComparison(stop),
+    })
 }
 
 impl RecordWire<ElementSlot> {

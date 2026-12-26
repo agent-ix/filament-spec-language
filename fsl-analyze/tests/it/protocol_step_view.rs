@@ -123,8 +123,7 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let system = protocol_new(model, &subject, &mut crate::route::TestRoot::new().exec())
-        .expect("the system builds");
+    let system = protocol_new(model, &subject, &mut crate::route::TestRoot::new().exec()).expect("the system builds");
     for step in &view.steps {
         assert!(step.from.0 < view.states && step.to.0 < view.states);
         let communicates = matches!(step.kind, StepKind::Send | StepKind::Receive);
@@ -143,14 +142,8 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
 
     // A `parallel`'s fork names its control and carries no record.
     let (case, package) = litmus(1);
-    let forked = match protocol_step_view(
-        &package,
-        &clause(&package),
-        &case.subject(&[]),
-        LIMIT,
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("the view is built")
+    let forked = match protocol_step_view(&package, &clause(&package), &case.subject(&[]), LIMIT, &mut crate::route::TestRoot::new().exec())
+        .expect("the view is built")
     {
         ProtocolStepView::Steps(steps) => steps,
         ProtocolStepView::Unsupported(found) => panic!("expected steps: {found:?}"),
@@ -168,16 +161,12 @@ fn the_view_labels_every_step_of_the_fsl_eval_system() {
     let initial = std::iter::from_fn(|| stream.next_with(&mut exec))
         .collect::<Result<Vec<_>, _>>()
         .expect("initial states settle");
-    let expected: Vec<_> = protocol_successors(
-        &system,
-        &initial[0],
-        &mut crate::route::TestRoot::new().exec(),
-    )
-    .expect("the initial state expands")
-    .successors
-    .into_iter()
-    .map(|(transition, _)| transition)
-    .collect();
+    let expected: Vec<_> = protocol_successors(&system, &initial[0], &mut crate::route::TestRoot::new().exec())
+        .expect("the initial state expands")
+        .successors
+        .into_iter()
+        .map(|(transition, _)| transition)
+        .collect();
     let taken: Vec<_> = view
         .steps
         .iter()
@@ -208,8 +197,7 @@ fn the_view_carries_final_states_and_assumptions() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the model admits");
-    let system = protocol_new(model, &subject, &mut crate::route::TestRoot::new().exec())
-        .expect("the system builds");
+    let system = protocol_new(model, &subject, &mut crate::route::TestRoot::new().exec()).expect("the system builds");
     assert_eq!(
         view.assumptions,
         protocol_assumption_fairness(&system).expect("the assumptions resolve")
@@ -300,53 +288,23 @@ fn the_refinement_witness_is_the_protocol_family_record() {
     };
     let position = history_a.steps.len().max(history_b.steps.len()) - 1;
     let root = AssessedRoot::new(Some(assessed_root())).expect("the root is complete");
-    let witness = RefinementWitness::new(
-        &root,
-        &obligation,
-        position,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the record builds");
+    let witness = RefinementWitness::new(&root, &obligation, position, fixture_bounds(), fixture_storage()).expect("the record builds");
     assert!(witness
-        .is(
-            &separating_witness,
-            &mut owner,
-            fixture_bounds(),
-            fixture_storage()
-        )
+        .is(&separating_witness, &mut owner, fixture_bounds(), fixture_storage())
         .expect("the original owner funds native witness comparison"));
     assert_eq!(witness.deciding_node(), Some(obligation.clone()));
     assert_eq!(witness.trace_position(), u64::try_from(position).ok());
 
     let bytes = witness.to_bytes().expect("the record encodes");
-    let read_witness = RefinementWitness::from_bytes(&bytes, fixture_bounds(), fixture_storage())
-        .expect("the record reads");
+    let read_witness = RefinementWitness::from_bytes(&bytes, fixture_bounds(), fixture_storage()).expect("the record reads");
     assert!(read_witness
-        .is(
-            &separating_witness,
-            &mut owner,
-            fixture_bounds(),
-            fixture_storage()
-        )
+        .is(&separating_witness, &mut owner, fixture_bounds(), fixture_storage())
         .expect("the native round-trip comparison is funded"));
     assert_eq!(read_witness.deciding_node(), witness.deciding_node());
     assert_eq!(read_witness.trace_position(), witness.trace_position());
-    let elsewhere = RefinementWitness::new(
-        &root,
-        &obligation,
-        position + 1,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("builds");
+    let elsewhere = RefinementWitness::new(&root, &obligation, position + 1, fixture_bounds(), fixture_storage()).expect("builds");
     assert!(!elsewhere
-        .is(
-            &separating_witness,
-            &mut owner,
-            fixture_bounds(),
-            fixture_storage()
-        )
+        .is(&separating_witness, &mut owner, fixture_bounds(), fixture_storage())
         .expect("the original owner funds native witness comparison"));
     let read: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
     assert_eq!(
@@ -365,14 +323,8 @@ fn the_refinement_witness_is_the_protocol_family_record() {
 fn the_refinement_witness_reader_refuses_repairs() {
     let fixture = worked("exactly-once-premise", PICK, "");
     let root = AssessedRoot::new(Some(assessed_root())).expect("the root is complete");
-    let witness = RefinementWitness::new(
-        &root,
-        &fixture.named("Done"),
-        3,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the record builds");
+    let witness =
+        RefinementWitness::new(&root, &fixture.named("Done"), 3, fixture_bounds(), fixture_storage()).expect("the record builds");
     let bytes = witness.to_bytes().expect("the record encodes");
     let text = String::from_utf8(bytes.clone()).expect("JSON is UTF-8");
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
@@ -384,10 +336,7 @@ fn the_refinement_witness_reader_refuses_repairs() {
     ));
 
     let padded = text.replace("\"trace_position\":\"3\"", "\"trace_position\":\"03\"");
-    assert!(
-        RefinementWitness::from_bytes(padded.as_bytes(), fixture_bounds(), fixture_storage())
-            .is_err()
-    );
+    assert!(RefinementWitness::from_bytes(padded.as_bytes(), fixture_bounds(), fixture_storage()).is_err());
 
     value["index"] = serde_json::json!(0);
     let indexed = serde_json::to_vec(&value).expect("JSON");
@@ -434,26 +383,13 @@ fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
     let initial = vec![documents.start("s0", &[("c", 2)])];
     let package = admitted(&checked, fill::PACKAGE, &fill::document());
     let subject = fill::subject(&checked, &documents, initial, "P", "c");
-    let undefined = protocol_step_view(
-        &package,
-        &clause(&package),
-        &subject,
-        LIMIT,
-        &mut crate::route::TestRoot::new().exec(),
-    );
+    let undefined = protocol_step_view(&package, &clause(&package), &subject, LIMIT, &mut crate::route::TestRoot::new().exec());
     assert!(
         matches!(undefined, Err(StepViewRefusal::Undetermined(StateIndex(0)))),
         "{undefined:?}"
     );
     assert!(matches!(
-        protocol_refinement_view(
-            &package,
-            &clause(&package),
-            &subject,
-            &[],
-            LIMIT,
-            &mut crate::route::TestRoot::new().exec()
-        ),
+        protocol_refinement_view(&package, &clause(&package), &subject, &[], LIMIT, &mut crate::route::TestRoot::new().exec()),
         Err(StepViewRefusal::Undetermined(StateIndex(0)))
     ));
 
@@ -461,23 +397,10 @@ fn undetermined_cut_and_unnamed_steps_refuse_the_view() {
     // of four under `tso`.
     let (case, package) = litmus(5);
     let tso = [select("SB::Both", MemoryModelName::Tso)];
-    let cut = protocol_step_view(
-        &package,
-        &clause(&package),
-        &case.subject(&tso),
-        LIMIT,
-        &mut crate::route::TestRoot::new().exec(),
-    );
+    let cut = protocol_step_view(&package, &clause(&package), &case.subject(&tso), LIMIT, &mut crate::route::TestRoot::new().exec());
     assert!(matches!(cut, Err(StepViewRefusal::Cut(_))), "{cut:?}");
     assert!(matches!(
-        protocol_refinement_view(
-            &package,
-            &clause(&package),
-            &case.subject(&tso),
-            &[],
-            LIMIT,
-            &mut crate::route::TestRoot::new().exec()
-        ),
+        protocol_refinement_view(&package, &clause(&package), &case.subject(&tso), &[], LIMIT, &mut crate::route::TestRoot::new().exec()),
         Err(StepViewRefusal::Cut(_))
     ));
 

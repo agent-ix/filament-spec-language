@@ -30,11 +30,7 @@ fn strings<'a>(config: &'a toml::Table, key: &str) -> Vec<&'a str> {
         .and_then(toml::Value::as_array)
         .unwrap_or_else(|| panic!("`{key}` is an array"))
         .iter()
-        .map(|entry| {
-            entry
-                .as_str()
-                .unwrap_or_else(|| panic!("`{key}` holds strings"))
-        })
+        .map(|entry| entry.as_str().unwrap_or_else(|| panic!("`{key}` holds strings")))
         .collect()
 }
 
@@ -136,15 +132,9 @@ fn mutants_target_is_manual_and_caps_build_concurrency() {
 fn mutants_config_rejects_a_glob_matching_no_file() {
     let error = resolve(
         &workspace(),
-        &[
-            "fsl-cst/src/parser.rs",
-            "fsl-cst/src/no_such_module/**/*.rs",
-        ],
+        &["fsl-cst/src/parser.rs", "fsl-cst/src/no_such_module/**/*.rs"],
     )
     .expect_err("a glob that matches no file must fail");
-    assert!(
-        error.contains("fsl-cst/src/no_such_module/**/*.rs"),
-        "{error}"
-    );
+    assert!(error.contains("fsl-cst/src/no_such_module/**/*.rs"), "{error}");
     assert!(!error.contains("parser.rs"), "{error}");
 }

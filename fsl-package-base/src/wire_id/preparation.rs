@@ -765,8 +765,7 @@ impl NodeIdentitySink for KeyComparison<'_> {
                 .ok_or(Self::Error::SizeOverflow)?,
         );
         self.ledger.poll()?;
-        self.ledger
-            .reserve_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
+        self.ledger.reserve_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
         stack.try_reserve_exact(1)?;
         stack.push(path);
         Ok(())

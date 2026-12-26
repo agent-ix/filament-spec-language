@@ -20,8 +20,8 @@ use super::super::lowering::AdmittedModel;
 use super::super::model_spelling::ModelSpellings;
 use super::super::time_units::TimeUnits;
 use super::reading::Declarations;
-use super::{ClockFieldDraft, Clocks, Located};
 use crate::check::test_exact::{bounds, exact, storage};
+use super::{ClockFieldDraft, Clocks, Located};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use crate::model::normalize::{normalize, NormalizeOutcome};
@@ -54,12 +54,14 @@ impl Fixture {
                 supertypes: Vec::new(),
             })],
         );
-        let NormalizeOutcome::Completed(view) = normalize(
+        let NormalizeOutcome::Completed(view) =
+            normalize(
             &package,
             ModelNormalizationLimits::UNLIMITED,
             bounds(),
             storage(),
-        ) else {
+        )
+        else {
             panic!("the package normalizes");
         };
         let model = AdmittedModel::new(&package, &view, bounds(), storage())

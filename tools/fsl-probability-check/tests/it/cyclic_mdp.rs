@@ -67,7 +67,10 @@ fn a_partial_mdp_reward_lower_checks_every_enabled_action() -> Result<(), Stop> 
                     ..
                 },
             certification: fsl_replay::Certification::Certified,
-        } => Some(super::fixture_compare_rationals(lower.value(), &expected)),
+        } => Some(super::fixture_compare_rationals(
+            lower.value(),
+            &expected,
+        )),
         _ => None,
     };
     assert!(

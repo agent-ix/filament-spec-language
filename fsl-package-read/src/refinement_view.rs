@@ -338,9 +338,7 @@ impl crate::BarePackage<'_> {
         let package = self.package();
         let root = self
             .node_key(target, bounds, storage)
-            .map_err(crate::BareSelectionFailure::stopped(
-                "refinement-row-root-key",
-            ))
+            .map_err(crate::BareSelectionFailure::stopped("refinement-row-root-key"))
             .map_err(RefinementRowRefusal::Projection)?
             .ok_or_else(|| unsupported(Code::Expression, "mapping expression identity"))?;
         let sources: Vec<_> = package
@@ -450,9 +448,7 @@ impl crate::BarePackage<'_> {
         for node in &binders {
             let key = self
                 .node_key(node, bounds, storage)
-                .map_err(crate::BareSelectionFailure::stopped(
-                    "refinement-row-binder-key",
-                ))
+                .map_err(crate::BareSelectionFailure::stopped("refinement-row-binder-key"))
                 .map_err(RefinementRowRefusal::Projection)?
                 .ok_or_else(|| unsupported(Code::Expression, "mapping binder identity"))?;
             binder_keys.push(key);

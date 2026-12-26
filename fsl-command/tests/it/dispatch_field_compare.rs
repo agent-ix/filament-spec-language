@@ -74,10 +74,7 @@ fn run(weight: &str, comparison: &str) -> (u8, Value) {
             "observations": {"current": "data/current.json"}}}});
     let path = dir.join("run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match command::run(&mut command::RunRequest::new(
-        &path,
-        &mut crate::negotiation::Fr290,
-    )) {
+    match command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290)) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }

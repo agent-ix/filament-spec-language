@@ -3,8 +3,8 @@
 
 use super::*;
 use filament_checked::model::temporal::{AggregateKind, AggregateWindow, CheckedAggregate};
-use filament_contract_model::CheckedTerm;
 use filament_contract_model::{CheckedLiteralValue, CheckedUseLocationSlot as Slot};
+use filament_contract_model::CheckedTerm;
 use filament_exact::NodeKey;
 
 #[implements("FR-531-AC-76", "FR-531-AC-77")]

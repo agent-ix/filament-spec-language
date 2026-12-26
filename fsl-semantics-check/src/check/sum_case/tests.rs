@@ -24,10 +24,10 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::mint_union_member_key;
-use super::{ExhaustivenessObligation, SumCaseCause};
-use crate::check::check::{bind_parameters, Scope, Signatures, Typer};
 use crate::check::declaration_copy;
 use crate::check::test_exact::{bounds, copied, node_key_of, storage};
+use super::{ExhaustivenessObligation, SumCaseCause};
+use crate::check::check::{bind_parameters, Scope, Signatures, Typer};
 use crate::check::{
     CheckCause, CheckingLimitKind, EnumBinding, PackageDeclarations, QualifiedCandidate,
     SemanticCheckRefusal,
@@ -917,10 +917,8 @@ fn a_union_member_variant_id_is_its_member_key_and_selects_only_its_union() {
     // the declared position, and its member key sits under the union.
     let shape = final_of(unit.key("Shape"));
     for (position, member) in ["Empty", "Circle", "Rect"].into_iter().enumerate() {
-        let variant = mint_union_variant_id(shape.clone(), member, bounds(), storage())
-            .expect("a member name");
-        let member_key =
-            mint_union_member_key(&shape, member, bounds(), storage()).expect("a member key");
+        let variant = mint_union_variant_id(shape.clone(), member, bounds(), storage()).expect("a member name");
+        let member_key = mint_union_member_key(&shape, member, bounds(), storage()).expect("a member key");
         assert!(
             matches!(
                 member_key.view().path().last(),
@@ -947,22 +945,30 @@ fn a_union_member_variant_id_is_its_member_key_and_selects_only_its_union() {
     assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
 
     // A `VariantId` selects only its own union's member.
-    assert!(types
-        .union_member(&unit.key("A"), &ids[0], bounds())
-        .expect("the lookup completes")
-        .is_some());
-    assert!(types
-        .union_member(&unit.key("A"), &ids[1], bounds())
-        .expect("the lookup completes")
-        .is_none());
-    assert!(types
-        .union_member(&unit.key("A"), &ids[2], bounds())
-        .expect("the lookup completes")
-        .is_none());
-    assert!(types
-        .union_member(&unit.key("B"), &ids[0], bounds())
-        .expect("the lookup completes")
-        .is_none());
+    assert!(
+        types
+            .union_member(&unit.key("A"), &ids[0], bounds())
+            .expect("the lookup completes")
+            .is_some()
+    );
+    assert!(
+        types
+            .union_member(&unit.key("A"), &ids[1], bounds())
+            .expect("the lookup completes")
+            .is_none()
+    );
+    assert!(
+        types
+            .union_member(&unit.key("A"), &ids[2], bounds())
+            .expect("the lookup completes")
+            .is_none()
+    );
+    assert!(
+        types
+            .union_member(&unit.key("B"), &ids[0], bounds())
+            .expect("the lookup completes")
+            .is_none()
+    );
 }
 
 #[trace("FR-319-AC-3", "TC-826")]

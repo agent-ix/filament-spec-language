@@ -534,14 +534,16 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             .find(|row| row.name.as_ref() == name)
             .unwrap();
         let key = owner
-            .prepare_node_key(&bare, &row.declaration, fixture.bounds(), fixture.storage())
+            .prepare_node_key(
+                &bare,
+                &row.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
             .expect("the bounded policy node key remains available");
         (
             &row.declaration,
-            OccurrenceKey::new(
-                key,
-                fsl_replay_base::test_support::fixture_origin("claim", row.occurrence),
-            ),
+            OccurrenceKey::new(key, fsl_replay_base::test_support::fixture_origin("claim", row.occurrence)),
         )
     };
     let reject = occurrence("Reject");
@@ -592,20 +594,17 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             },
             entries: Vec::new(),
         };
-        check_plan_certificate(
-            PlanCertificateCheckRequest {
-                subject: &subject,
-                selection: &PlanCertificateSelection::Package {
-                    package,
-                    declaration,
-                    policies,
-                },
-                transport,
-                budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
-                plan_value: None,
+        check_plan_certificate(PlanCertificateCheckRequest {
+            subject: &subject,
+            selection: &PlanCertificateSelection::Package {
+                package,
+                declaration,
+                policies,
             },
-            &mut eval,
-        )
+            transport,
+            budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
+            plan_value: None,
+        }, &mut eval)
     };
     assert_eq!(
         check(&bare, declaration, std::slice::from_ref(&reject)).unwrap(),
@@ -1765,26 +1764,23 @@ fn directly_check_policy_admission(
         },
     );
     let mut check = |subject: &_, selection: &_| {
-        check_plan_certificate(
-            PlanCertificateCheckRequest {
-                subject,
-                selection,
-                transport: PlanCertificateTransport {
-                    kind: CertificateKind::Closure,
-                    objective: CertificateObjective::General,
-                    merges: false,
-                    config: PlanCertificateCheckConfig {
-                        min_length: length,
-                        max_length: length,
-                        max_state_key_bytes: 1 << 20,
-                    },
-                    entries: Vec::new(),
+        check_plan_certificate(PlanCertificateCheckRequest {
+            subject,
+            selection,
+            transport: PlanCertificateTransport {
+                kind: CertificateKind::Closure,
+                objective: CertificateObjective::General,
+                merges: false,
+                config: PlanCertificateCheckConfig {
+                    min_length: length,
+                    max_length: length,
+                    max_state_key_bytes: 1 << 20,
                 },
-                budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
-                plan_value: None,
+                entries: Vec::new(),
             },
-            &mut eval,
-        )
+            budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
+            plan_value: None,
+        }, &mut eval)
     };
     let source_policies = [source_policy];
     let package_policies = [(&policy.declaration, occurrence)];

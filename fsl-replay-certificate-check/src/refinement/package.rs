@@ -693,10 +693,14 @@ step Impl::Counter::retryB -> stutter;
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let (bounds, storage) = (fixture.bounds(), fixture.storage());
         let identities =
-            fsl_package_read::source_read::identity_rows(&emitted, admitted, bounds, storage)
+            fsl_package_read::source_read::identity_rows(
+                &emitted, admitted, bounds, storage,
+            )
                 .expect("original identities");
         let equality =
-            fsl_package_read::source_read::equality_witness(&emitted, admitted, bounds, storage)
+            fsl_package_read::source_read::equality_witness(
+                &emitted, admitted, bounds, storage,
+            )
                 .expect("original equality");
         let bare = BarePackage::new(admitted)
             .with_supply(

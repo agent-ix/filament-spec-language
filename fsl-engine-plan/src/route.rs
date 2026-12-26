@@ -3,10 +3,9 @@
 //! route's value bounds and builder storage. None creates a context.
 
 use filament_exact::{
-    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds,
-    DivisionMember, DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, Needed,
-    OrderedOperands, OrderingOperator, Outcome, PhysicalStop, Rational, RationalArithmetic,
-    SemanticStop, Stop, StorageBudget,
+    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers, Bounds, DivisionMember, DivisionProfile,
+    Integer, IntegerArithmetic, IntegerDomain, Needed, OrderedOperands, OrderingOperator, Outcome,
+    PhysicalStop, Rational, RationalArithmetic, SemanticStop, Stop, StorageBudget,
 };
 use fsl_eval::context::EvalContext;
 use num_bigint::BigInt;
@@ -264,9 +263,7 @@ pub(crate) fn rational_text(value: &Rational, route: &RouteParts<'_>) -> Result<
 /// the route parts over them.
 #[cfg(test)]
 pub(crate) mod fixture {
-    use filament_exact::{
-        Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits,
-    };
+    use filament_exact::{Bounds, Cancel, Integer, Rational, StorageBudget, StorageClass, ValueLimits};
 
     use super::RouteParts;
 

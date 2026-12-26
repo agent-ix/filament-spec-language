@@ -3,12 +3,12 @@
 
 #![allow(unreachable_pub)]
 
-#[cfg(feature = "test-support")]
-use filament_contract_model::CheckedPackageRefusalCode;
 use filament_contract_model::{
     CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
     CheckedPackageEvidenceInsertionError,
 };
+#[cfg(feature = "test-support")]
+use filament_contract_model::CheckedPackageRefusalCode;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_semantics::library::LibraryName;
 use serde_json::Value;
@@ -123,14 +123,18 @@ pub fn admitted_fixture_bytes(
         .map_err(FixtureSupportError::SourceIdentity)?;
     let limits = super::V2ReadLimits::fixture();
     let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
-    Ok(
-        super::read_checked_package_v2_at(
-            bytes, name, source, limits, &evidence, &bounds, &storage,
-        )
-        .map_err(FixtureSupportError::Read)?
-        .into_value()
-        .admitted,
+    Ok(super::read_checked_package_v2_at(
+        bytes,
+        name,
+        source,
+        limits,
+        &evidence,
+        &bounds,
+        &storage,
     )
+    .map_err(FixtureSupportError::Read)?
+    .into_value()
+    .admitted)
 }
 
 #[cfg(feature = "test-support")]

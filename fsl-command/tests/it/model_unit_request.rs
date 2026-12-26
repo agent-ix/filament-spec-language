@@ -18,14 +18,9 @@ fn package_records(
     document: &fsl_semantics::model::intake::ModelPackageDocument,
 ) -> Vec<fsl_semantics::model::domain_package::DomainPackageRecord> {
     let fixture = FixtureContext::new();
-    fsl_semantics::model::intake::read_records(
-        identity,
-        document,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the fixture model read fits the execution context")
-    .expect("the admitted model document supplies its records")
+    fsl_semantics::model::intake::read_records(identity, document, fixture.bounds(), fixture.storage())
+        .expect("the fixture model read fits the execution context")
+        .expect("the admitted model document supplies its records")
 }
 
 /// FR-710-AC-1's model unit.
@@ -90,7 +85,8 @@ fn original_effective_identity_reaches_native_requests() {
     )
     .unwrap();
     let packages =
-        crate::fixture_package_input_from_sources([("example/identity", &model_source)]).unwrap();
+        crate::fixture_package_input_from_sources([("example/identity", &model_source)])
+            .unwrap();
     std::fs::write(
         directory.path().join("model.json"),
         package_document_bytes(&packages, "example/identity"),
@@ -909,8 +905,8 @@ fn assert_selected_model_format_refusal(error: &command::RunError, file: &str, r
 #[test]
 #[trace("TC-2998", "FR-710-AC-6")]
 fn a_package_input_compiles_a_model_unit_under_its_domain_identity() {
-    let packages =
-        crate::fixture_package_input([SHOP.as_bytes()]).expect("a model unit is a package input");
+    let packages = crate::fixture_package_input([SHOP.as_bytes()])
+        .expect("a model unit is a package input");
     assert!(packages.get("example/shop").is_some(), "{packages:?}");
     let document = packages
         .get("example/shop")
@@ -1672,7 +1668,8 @@ fn check_takes_a_model_unit_as_a_selection_and_as_its_source() {
     let checked = check_document(&command::check_outcome(&rule, &inputs));
     assert_eq!(checked["category"], "success", "{checked}");
     assert_eq!(checked["last_stage"], "S4", "{checked}");
-    let document = crate::fixture_package_input([SHOP.as_bytes()]).expect("the compiled document");
+    let document =
+        crate::fixture_package_input([SHOP.as_bytes()]).expect("the compiled document");
     let document_bytes = package_document_bytes(&document, "example/shop");
     let document_path = directory.path().join("shop.semantic-ir.json");
     std::fs::write(&document_path, document_bytes).unwrap();
@@ -2187,11 +2184,8 @@ fn model_unit_object_invariant_selectable_by_name() {
     });
     let execute = |request: &Value| {
         let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
-        command::run(&mut command::RunRequest::new(
-            &path,
-            &mut crate::negotiation::Fr290,
-        ))
-        .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
+        command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
+            .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
     };
     std::fs::write(
         dir.join("current.json"),
@@ -2305,11 +2299,8 @@ fn model_unit_file_with_parent_segment_inside_root() {
         "program.fsl",
         native_entry.clone(),
     );
-    let ordinary = command::run(&mut command::RunRequest::new(
-        &path,
-        &mut crate::negotiation::Fr290,
-    ))
-    .expect("the ordinary-path native model runs");
+    let ordinary = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
+        .expect("the ordinary-path native model runs");
     assert_eq!(ordinary.exit_code, 0, "{:?}", ordinary.value);
     let expected = ordinary.value.as_value().clone();
 
@@ -2333,21 +2324,15 @@ fn model_unit_file_with_parent_segment_inside_root() {
         "program.fsl",
         json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]),
     );
-    let document = command::run(&mut command::RunRequest::new(
-        &path,
-        &mut crate::negotiation::Fr290,
-    ))
-    .expect("the compiled-document control runs");
+    let document = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
+        .expect("the compiled-document control runs");
     assert_eq!(document.exit_code, 0, "{:?}", document.value);
     assert_eq!(document.value.as_value(), &expected);
 
     let mut parent_entry = native_entry;
     parent_entry[0]["source"]["file"] = json!("sub/../shop.fsl");
     let path = run_request(dir, &[], "program.fsl", parent_entry);
-    let result = command::run(&mut command::RunRequest::new(
-        &path,
-        &mut crate::negotiation::Fr290,
-    ));
+    let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290));
     let sources = match &result {
         Ok(result) => result.sources(),
         Err(error) => error.sources(),
@@ -2410,11 +2395,8 @@ fn model_unit_file_with_parent_segment_inside_root() {
             "format": "native-model-unit/1", "source": absolute_source,
         }]),
     );
-    let absolute = command::run(&mut command::RunRequest::new(
-        &path,
-        &mut crate::negotiation::Fr290,
-    ))
-    .expect("FR-026-AC-5 also admits absolute model file operands");
+    let absolute = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
+        .expect("FR-026-AC-5 also admits absolute model file operands");
     assert_eq!(absolute.exit_code, 0, "{:?}", absolute.value);
     assert_eq!(absolute.value.as_value(), &expected);
     let authored = absolute
@@ -2452,11 +2434,8 @@ fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
                 "format": "native-model-unit/1", "source": selected,
             }]),
         );
-        let result = command::run(&mut command::RunRequest::new(
-            &path,
-            &mut crate::negotiation::Fr290,
-        ))
-        .expect("the request layer admits the local model operand");
+        let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
+            .expect("the request layer admits the local model operand");
         assert_eq!(result.exit_code, 0, "{:?}", result.value);
         let source = result
             .sources()
@@ -2529,20 +2508,20 @@ fn model_unit_operation_bounded_int_parameter() {
     });
     let execute = |request: &Value| {
         let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
-        command::run(&mut command::RunRequest::new(
-            &path,
-            &mut crate::negotiation::Fr290,
-        ))
-        .unwrap_or_else(|error| {
-            panic!(
-                "bounded-operation run refused: {}",
-                String::from_utf8(
-                    fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document(),)
+        command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290)).unwrap_or_else(
+            |error| {
+                panic!(
+                    "bounded-operation run refused: {}",
+                    String::from_utf8(
+                        fsl_command::outcome_format::outcome_document_bytes(
+                            &error.outcome_document(),
+                        )
                         .unwrap(),
+                    )
+                    .unwrap()
                 )
-                .unwrap()
-            )
-        })
+            },
+        )
     };
     std::fs::write(dir.join("shop.fsl"), model.replace("Int[0,9]", "Integer")).unwrap();
     let unbounded = execute(&request);
@@ -2573,7 +2552,10 @@ fn model_unit_operation_bounded_int_parameter() {
         .expect("the model unit compiles")
     };
     let compiled = compile();
-    assert_eq!(compiled.bytes(), compile().bytes());
+    assert_eq!(
+        compiled.bytes(),
+        compile().bytes()
+    );
     let document: Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let types = document["types"].as_array().unwrap();
     let order = types

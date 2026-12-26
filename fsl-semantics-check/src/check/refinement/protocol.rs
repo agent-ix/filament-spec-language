@@ -13,8 +13,8 @@
 //! every step class has exactly one row. A refused clause is reported by the
 //! clause's own checks alone.
 
-use crate::check::Edge;
 use ix_trace_rs::implements;
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::EffectiveId;
@@ -1083,7 +1083,10 @@ fn applied_operation<'c>(
                 .attempts
                 .iter()
                 .find(|bound| bound.declaration == node.index())?;
-            Some((bound.receiver.clone(), bound.operation.declaration()))
+            Some((
+                bound.receiver.clone(),
+                bound.operation.declaration(),
+            ))
         }
         CheckedStepClass::CompensationAttempt(name) => {
             let template = clause

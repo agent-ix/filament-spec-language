@@ -76,17 +76,17 @@ fn a_trace_and_a_formula_counterexample_read_back_to_themselves() {
     for trace in [plain, with_delta, finite] {
         assert_eq!(
             read_trace(&write_trace(&trace, model), model),
-            Ok(copy_trace(
-                &trace,
-                &HybridCheck::replay(&HybridReplayBounds::unlimited())
-            ))
+            Ok(copy_trace(&trace, &HybridCheck::replay(&HybridReplayBounds::unlimited())))
         );
         let counterexample = HybridCounterexample {
             kind: HybridCounterexampleKind::Formula,
             trace,
         };
         let wire = write_counterexample(&counterexample, model);
-        assert_eq!(read_counterexample(&wire, model), Ok(counterexample));
+        assert_eq!(
+            read_counterexample(&wire, model),
+            Ok(counterexample)
+        );
     }
 }
 
@@ -201,7 +201,11 @@ fn each_trace_member_mutation_is_refused_at_its_pointer() {
         ),
     ];
     for (wire, expected) in cases {
-        assert_eq!(read_trace(&wire, model), Err(expected), "{wire}");
+        assert_eq!(
+            read_trace(&wire, model),
+            Err(expected),
+            "{wire}"
+        );
     }
 }
 
@@ -269,8 +273,8 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
         crate::ReplayLimits::default(),
     ))
     .expect("the unit compiles");
-    let graph_value: Value =
-        serde_json::from_slice(compiled.package().bytes()).expect("the emitted graph document");
+    let graph_value: Value = serde_json::from_slice(compiled.package().bytes())
+        .expect("the emitted graph document");
     let wire = with_wire(|limits| {
         fsl_package_base::wire_id::WireGraph::of_package_value(
             &graph_value,
@@ -303,11 +307,7 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
         claim: index,
         wire: &wire,
     };
-    let base = with_wire(|limits| {
-        found
-            .to_wire(model, &|_| locus.clone(), limits)
-            .expect("found fits")
-    });
+    let base = with_wire(|limits| found.to_wire(model, &|_| locus.clone(), limits).expect("found fits"));
     let round_trip = read_counterexample_with_package(&base, model, Some(&package))
         .expect("the undefined counterexample reads back");
     assert_eq!(round_trip.kind, found.kind);

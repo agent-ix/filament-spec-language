@@ -34,9 +34,9 @@ use std::{
 
 use filament_contract_model::{
     encode_checked_package_v2, read_checked_package_bounded, BoundedDomainForm, CheckedNodeId,
-    CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef,
-    CheckedPackageV2, CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
+    CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeFormHead};
@@ -282,16 +282,8 @@ fn assemble(
         storage,
     )
     .map_err(|refusal| stage("I1")(format!("{refusal:?}")))?;
-    PackageDeclarations::assemble(
-        raw,
-        "spine-model".into(),
-        unit,
-        models,
-        Vec::new(),
-        bounds,
-        storage,
-    )
-    .map_err(|refusal| stage("assemble")(format!("{refusal:?}")))
+    PackageDeclarations::assemble(raw, "spine-model".into(), unit, models, Vec::new(), bounds, storage)
+        .map_err(|refusal| stage("assemble")(format!("{refusal:?}")))
 }
 
 /// One case: the v2 bytes the emitter wrote for a bound list and the node

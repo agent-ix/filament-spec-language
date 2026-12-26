@@ -62,9 +62,7 @@ fn witness(entries: &[(NodeKey, &str)]) -> Witness {
 
 /// `value` written as an entry text and read back through `decode`.
 fn round_trip(value: &WitnessValue) -> WitnessValue {
-    let text = value
-        .to_value_text(fixture_bounds(), fixture_storage())
-        .unwrap();
+    let text = value.to_value_text(fixture_bounds(), fixture_storage()).unwrap();
     let mut decoded = witness(&[(id(1), &text)])
         .decode(&[canonical(id(1))], fixture_bounds(), fixture_storage())
         .unwrap();
@@ -74,8 +72,7 @@ fn round_trip(value: &WitnessValue) -> WitnessValue {
 
 /// The fault `text` refuses with as the one `Canonical` entry of a witness.
 fn fault(text: &str) -> EntryFault {
-    match witness(&[(id(1), text)]).decode(&[canonical(id(1))], fixture_bounds(), fixture_storage())
-    {
+    match witness(&[(id(1), text)]).decode(&[canonical(id(1))], fixture_bounds(), fixture_storage()) {
         Err(DecodeRefusal::Malformed {
             parameter,
             value_type: WitnessValueType::Canonical,
@@ -181,15 +178,9 @@ fn tc_905_a_nested_composite_decodes_exactly_beside_a_scalar() {
             ),
         ],
     };
-    let text = value
-        .to_value_text(fixture_bounds(), fixture_storage())
-        .unwrap();
+    let text = value.to_value_text(fixture_bounds(), fixture_storage()).unwrap();
     let decoded = witness(&[(id(1), &text), (id(2), "7")])
-        .decode(
-            &[canonical(id(1)), scalar(id(2))],
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .decode(&[canonical(id(1)), scalar(id(2))], fixture_bounds(), fixture_storage())
         .unwrap();
     assert_eq!(decoded, vec![value, WitnessValue::Integer(7)]);
 }
@@ -295,11 +286,7 @@ fn tc_905_a_refused_entry_leaves_no_partial_result() {
         (id(1), r#"{"type":"boolean","value":true}"#),
         (id(2), r#"{"type":"map"}"#),
     ]);
-    let refused = witness.decode(
-        &[canonical(id(1)), canonical(id(2))],
-        fixture_bounds(),
-        fixture_storage(),
-    );
+    let refused = witness.decode(&[canonical(id(1)), canonical(id(2))], fixture_bounds(), fixture_storage());
     assert!(
         matches!(
             refused,
@@ -314,9 +301,8 @@ fn tc_905_a_refused_entry_leaves_no_partial_result() {
 #[trace("TC-905", "FR-070-AC-11")]
 #[test]
 fn tc_905_each_leaf_family_decodes_exactly() {
-    let integer = WitnessValue::ExactInteger(crate::test_support::fixture_integer(
-        "-170141183460469231731687303715884105728",
-    ));
+    let integer =
+        WitnessValue::ExactInteger(crate::test_support::fixture_integer("-170141183460469231731687303715884105728"));
     assert_eq!(round_trip(&integer), integer);
     let enum_member = WitnessValue::Enum {
         declaration: id(0xe1),
@@ -363,18 +349,12 @@ fn tc_905_each_leaf_family_decodes_exactly() {
 #[test]
 fn tc_905_a_text_with_delimiters_is_escaped_and_decodes_exactly() {
     let text = WitnessValue::Text("a;b=c<<<d>>>e%f".to_owned());
-    let escaped = text
-        .to_value_text(fixture_bounds(), fixture_storage())
-        .unwrap();
+    let escaped = text.to_value_text(fixture_bounds(), fixture_storage()).unwrap();
     assert_eq!(
         escaped,
         r#"{"type":"text","value":"a%3Bb=c%3C%3C%3Cd%3E%3E%3Ee%25f"}"#
     );
-    assert_eq!(
-        text.value_text_len(fixture_bounds(), fixture_storage())
-            .unwrap(),
-        escaped.len()
-    );
+    assert_eq!(text.value_text_len(fixture_bounds(), fixture_storage()).unwrap(), escaped.len());
     assert_eq!(round_trip(&text), text);
     let sequence = WitnessValue::Sequence(vec![
         WitnessValue::Text("x;y".to_owned()),
@@ -390,32 +370,18 @@ fn tc_905_a_text_with_delimiters_is_escaped_and_decodes_exactly() {
 #[test]
 fn tc_905_an_input_value_counts_at_its_escaped_text_length() {
     let text = WitnessValue::Text("a;b".to_owned());
-    let expected = 32
-        + text
-            .to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap()
-            .len();
+    let expected = 32 + text.to_value_text(fixture_bounds(), fixture_storage()).unwrap().len();
     let source = ReplaySource::Input(vec![crate::CanonicalAssignment {
         parameter: id(1),
         value: text,
     }]);
-    assert_eq!(
-        source
-            .measured_bytes(fixture_bounds(), fixture_storage())
-            .unwrap(),
-        expected
-    );
+    assert_eq!(source.measured_bytes(fixture_bounds(), fixture_storage()).unwrap(), expected);
     let scalar_source = ReplaySource::Input(vec![crate::CanonicalAssignment {
         parameter: id(1),
         value: WitnessValue::Integer(1),
     }]);
     // An i128 integer is charged its 16 bytes.
-    assert_eq!(
-        scalar_source
-            .measured_bytes(fixture_bounds(), fixture_storage())
-            .unwrap(),
-        32 + 16
-    );
+    assert_eq!(scalar_source.measured_bytes(fixture_bounds(), fixture_storage()).unwrap(), 32 + 16);
 }
 
 /// FR-070-AC-12 (TC-905): entries for `0a..` and `0b..` in that order
@@ -428,21 +394,13 @@ fn tc_905_entries_must_ascend_by_parameter_node_id() {
     let ascending = witness(&[(a.clone(), "1"), (b.clone(), "2")]);
     assert_eq!(
         ascending
-            .decode(
-                &[scalar(a.clone()), scalar(b.clone())],
-                fixture_bounds(),
-                fixture_storage()
-            )
+            .decode(&[scalar(a.clone()), scalar(b.clone())], fixture_bounds(), fixture_storage())
             .unwrap(),
         vec![WitnessValue::Integer(1), WitnessValue::Integer(2)]
     );
     let descending = witness(&[(b.clone(), "2"), (a.clone(), "1")]);
     assert_eq!(
-        descending.decode(
-            &[scalar(a.clone()), scalar(b.clone())],
-            fixture_bounds(),
-            fixture_storage()
-        ),
+        descending.decode(&[scalar(a.clone()), scalar(b.clone())], fixture_bounds(), fixture_storage()),
         Err(DecodeRefusal::EntryOrder(
             fsl_foundation::node_wire::node_key_to_text(&a, fixture_bounds(), fixture_storage())
                 .unwrap()
@@ -452,11 +410,7 @@ fn tc_905_entries_must_ascend_by_parameter_node_id() {
     );
     let repeated = witness(&[(a.clone(), "1"), (a.clone(), "2")]);
     assert_eq!(
-        repeated.decode(
-            &[scalar(a.clone()), scalar(b)],
-            fixture_bounds(),
-            fixture_storage()
-        ),
+        repeated.decode(&[scalar(a.clone()), scalar(b)], fixture_bounds(), fixture_storage()),
         Err(DecodeRefusal::Duplicate(a))
     );
 }
@@ -503,9 +457,7 @@ fn on_small_stack(body: impl FnOnce() + Send + 'static) {
 fn tc_736_a_100000_long_list_decodes_and_walks_on_a_small_stack() {
     on_small_stack(|| {
         let value = list(100_000, "head", "tail");
-        let text = value
-            .to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap();
+        let text = value.to_value_text(fixture_bounds(), fixture_storage()).unwrap();
         let transcript = format!(
             "<<<assertion|h|c|{}={text}>>>",
             crate::test_support::pn(&id(1))
@@ -551,10 +503,7 @@ fn tc_736_a_100000_long_list_decodes_and_walks_on_a_small_stack() {
         let crate::EnvelopeSource::Witness(carried) = envelope.source() else {
             panic!("a witness source");
         };
-        let decoded = carried
-            .decode(&[canonical(id(1))], fixture_bounds(), fixture_storage())
-            .unwrap()
-            .remove(0);
+        let decoded = carried.decode(&[canonical(id(1))], fixture_bounds(), fixture_storage()).unwrap().remove(0);
         assert_eq!(decoded.node_count(), 200_000);
         let copy = decoded
             .checked_copy(fixture_bounds(), fixture_storage())
@@ -589,9 +538,7 @@ fn work_of(value: &WitnessValue) -> Result<(u64, usize), filament_exact::Stop> {
     ) {
         Ok(encoded) => encoded,
         Err(super::ValueTextError::Stopped(stop)) => return Err(stop),
-        Err(error @ super::ValueTextError::Canonical(_)) => {
-            panic!("work measurement failed: {error}")
-        }
+        Err(error @ super::ValueTextError::Canonical(_)) => panic!("work measurement failed: {error}"),
     };
     let mut chunks = super::Chunks::new(&arena, 0);
     let mut length = 0;
@@ -654,23 +601,10 @@ fn tc_905_encoding_work_is_linear_in_depth() {
             );
         }
         let value = nested_sets(DEPTH);
-        let text = value
-            .to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap();
-        assert_eq!(
-            value
-                .value_text_len(fixture_bounds(), fixture_storage())
-                .unwrap(),
-            text.len()
-        );
-        let decoded =
-            WitnessValue::from_value_text(&text, fixture_bounds(), fixture_storage()).unwrap();
-        assert_eq!(
-            decoded
-                .to_value_text(fixture_bounds(), fixture_storage())
-                .unwrap(),
-            text
-        );
+        let text = value.to_value_text(fixture_bounds(), fixture_storage()).unwrap();
+        assert_eq!(value.value_text_len(fixture_bounds(), fixture_storage()).unwrap(), text.len());
+        let decoded = WitnessValue::from_value_text(&text, fixture_bounds(), fixture_storage()).unwrap();
+        assert_eq!(decoded.to_value_text(fixture_bounds(), fixture_storage()).unwrap(), text);
         drop(decoded);
         drop(value);
     });
@@ -687,24 +621,9 @@ fn tc_905_encoding_work_is_linear_in_depth() {
 #[test]
 fn tc_905_value_text_len_counts_from_the_finished_bytes() {
     let value = WitnessValue::Text(";".repeat(1_000_000));
-    assert_eq!(
-        value
-            .value_text_len(fixture_bounds(), fixture_storage())
-            .unwrap(),
-        3_000_026
-    );
-    assert_eq!(
-        value
-            .to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap()
-            .len(),
-        3_000_026
-    );
-    let (arena, _) = super::encode_pieces(
-        &value,
-        &crate::id_text::WireLimits::new(fixture_bounds(), fixture_storage()),
-    )
-    .unwrap();
+    assert_eq!(value.value_text_len(fixture_bounds(), fixture_storage()).unwrap(), 3_000_026);
+    assert_eq!(value.to_value_text(fixture_bounds(), fixture_storage()).unwrap().len(), 3_000_026);
+    let (arena, _) = super::encode_pieces(&value, &crate::id_text::WireLimits::new(fixture_bounds(), fixture_storage())).unwrap();
     let held: Vec<usize> = arena
         .iter()
         .flatten()
@@ -733,9 +652,7 @@ fn tc_905_the_element_order_check_reads_spans() {
     let collection = |kind: &str, elements: &[&str]| {
         format!(r#"{{"elements":[{}],"type":"{kind}"}}"#, elements.join(","))
     };
-    let decodes = |json: &str| {
-        WitnessValue::from_value_text(json, fixture_bounds(), fixture_storage()).map(|_| ())
-    };
+    let decodes = |json: &str| WitnessValue::from_value_text(json, fixture_bounds(), fixture_storage()).map(|_| ());
     assert_eq!(decodes(&collection("set", &[&a, &b])), Ok(()));
     assert_eq!(decodes(&collection("bag", &[&a, &a, &b])), Ok(()));
     assert_eq!(decodes(&collection("ordered-set", &[&b, &a])), Ok(()));
@@ -762,10 +679,7 @@ fn tc_905_the_element_order_check_reads_spans() {
     let outer = collection("set", &[&bad, &a]);
     let sound = collection("set", &[&collection("set", &[&a, &b]), &a]);
     assert_eq!(decodes(&sound), Ok(()));
-    assert_eq!(
-        decodes(&outer),
-        Err(super::EntryReadError::Fault(EntryFault::Elements))
-    );
+    assert_eq!(decodes(&outer), Err(super::EntryReadError::Fault(EntryFault::Elements)));
 }
 
 /// TC-1028: a native UUID and Timestamp are written as their payload text
@@ -777,15 +691,12 @@ fn tc_905_the_element_order_check_reads_spans() {
 fn tc_1028_native_payloads_round_trip_in_the_value_text() {
     let uuid = WitnessValue::Uuid("00112233-4455-6677-8899-aabbccddeeff".to_owned());
     assert_eq!(
-        uuid.to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap(),
+        uuid.to_value_text(fixture_bounds(), fixture_storage()).unwrap(),
         r#"{"kind":"uuid","text":"00112233-4455-6677-8899-aabbccddeeff"}"#
     );
     let timestamp = WitnessValue::Timestamp("-1".to_owned());
     assert_eq!(
-        timestamp
-            .to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap(),
+        timestamp.to_value_text(fixture_bounds(), fixture_storage()).unwrap(),
         r#"{"kind":"timestamp","nanoseconds":"-1"}"#
     );
     let uppercase = WitnessValue::Uuid("00112233-4455-6677-8899-AABBCCDDEEFF".to_owned());
@@ -875,11 +786,7 @@ fn tc_905_string_and_text_entries_decode_exactly() {
     // `P` then `Q`, each the String `a;b>>>c`: one block, two values.
     let entry = r#"{"kind":"string","text":"a%3Bb%3E%3E%3Ec"}"#;
     let pair = witness(&[(id(1), entry), (id(2), entry)])
-        .decode(
-            &[canonical(id(1)), canonical(id(2))],
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .decode(&[canonical(id(1)), canonical(id(2))], fixture_bounds(), fixture_storage())
         .unwrap();
     assert_eq!(
         pair,
@@ -904,16 +811,9 @@ fn tc_905_a_string_encodes_to_its_escaped_entry() {
         ),
     ] {
         let string = WitnessValue::String(value.to_owned());
-        let text = string
-            .to_value_text(fixture_bounds(), fixture_storage())
-            .unwrap();
+        let text = string.to_value_text(fixture_bounds(), fixture_storage()).unwrap();
         assert_eq!(text, entry);
-        assert_eq!(
-            string
-                .value_text_len(fixture_bounds(), fixture_storage())
-                .unwrap(),
-            entry.len()
-        );
+        assert_eq!(string.value_text_len(fixture_bounds(), fixture_storage()).unwrap(), entry.len());
         assert_eq!(round_trip(&string), string);
     }
 }

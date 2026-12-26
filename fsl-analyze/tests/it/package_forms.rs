@@ -13,14 +13,14 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeMap;
 
-use crate::route::TestRoot;
 use filament_exact::Value;
 use filament_semantic_value::value_path::ObservationIdentity;
-use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
-use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_replay_base::test_support::{
     fixture_bounds, fixture_identifier, fixture_integer_value, fixture_storage,
 };
+use crate::route::TestRoot;
+use fsl_eval::value::{CheckedPackageEvaluation, HoldsAtom, HoldsBinders};
+use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 
 use fsl_semantics::check::StateModelAssembly;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -109,12 +109,7 @@ fn package_union_function_call_matches_source() {
             other => panic!("constructor returns a union value: {other:?}"),
         };
         let source_result = source
-            .call(
-                &name("isCircle"),
-                vec![copy_value(&argument)],
-                &objects,
-                &mut exec,
-            )
+            .call(&name("isCircle"), vec![copy_value(&argument)], &objects, &mut exec)
             .expect("source function accepts the union argument");
         let package_result = bare
             .call(&name("isCircle"), vec![argument], &objects, &mut exec)
@@ -145,8 +140,7 @@ fn source_and_package_enum_members_preserve_order() {
         function pickSecond using v(): Second pure { Second::SHARED }\n\
         function firstOrdered using v(): Boolean pure { First::ZED < First::ALPHA }\n\
         function secondOrdered using v(): Boolean pure { Second::SHARED < Second::ALPHA }\n";
-    let (_ws, handoff, witness_bounds, witness_storage) =
-        handoff_of("enum-member-parity", DECLARATIONS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("enum-member-parity", DECLARATIONS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -170,9 +164,7 @@ fn source_and_package_enum_members_preserve_order() {
         let source_result = source
             .call(&name(function), vec![], &objects, &mut exec)
             .unwrap();
-        let package_result = bare
-            .call(&name(function), vec![], &objects, &mut exec)
-            .unwrap();
+        let package_result = bare.call(&name(function), vec![], &objects, &mut exec).unwrap();
         assert_eq!(
             format!("{:?}", source_result.outcome),
             format!("{:?}", package_result.outcome)
@@ -227,9 +219,13 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identity_path = ws.path(&format!("{HANDOFF}/identities.json"));
     let identity_bytes = std::fs::read(&identity_path).unwrap();
-    let identities =
-        ReadIdentityRows::read(&identity_bytes, &admitted, witness_bounds, &witness_storage)
-            .unwrap();
+    let identities = ReadIdentityRows::read(
+        &identity_bytes,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .unwrap();
     assert_eq!(identities.model_unions().len(), 1);
     assert_eq!(identities.model_tuples().len(), 1);
     let bare = BarePackage::new(&admitted)
@@ -250,16 +246,9 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
         let arguments = vec![Value::Integer(fixture_integer_value(1))];
         let source = compiled
             .checked()
-            .call(
-                &function,
-                arguments.iter().map(copy_value).collect(),
-                &objects,
-                &mut exec,
-            )
+            .call(&function, arguments.iter().map(copy_value).collect(), &objects, &mut exec)
             .unwrap();
-        let package = bare
-            .call(&function, arguments, &objects, &mut exec)
-            .unwrap();
+        let package = bare.call(&function, arguments, &objects, &mut exec).unwrap();
         assert_eq!(
             format!("{:?}", source.outcome),
             format!("{:?}", package.outcome)
@@ -359,8 +348,7 @@ fn source_tuple_positions_have_source_values() {
     const DECLARATIONS: &str = "tuple Pair(Integer, Boolean);\n\
         function sourceFirst using v(x: Int[0, 3]): Integer pure { Pair(x, true)[0] }\n\
         function sourceFlag using v(x: Int[0, 3]): Boolean pure { Pair(x, true)[1] }\n";
-    let (_ws, handoff, witness_bounds, witness_storage) =
-        handoff_of("source-tuple-positions", DECLARATIONS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("source-tuple-positions", DECLARATIONS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -380,12 +368,7 @@ fn source_tuple_positions_have_source_values() {
         let source = handoff
             .compiled
             .checked()
-            .call(
-                &name,
-                arguments.iter().map(copy_value).collect(),
-                &objects,
-                &mut exec,
-            )
+            .call(&name, arguments.iter().map(copy_value).collect(), &objects, &mut exec)
             .unwrap();
         let package = bare.call(&name, arguments, &objects, &mut exec).unwrap();
         assert_eq!(
@@ -510,9 +493,12 @@ fn handoff_of(
     let compiled = fsl_command::checked_handoff::compile(&directory)
         .expect("the handoff compiles back to its source package");
     let model = document(false);
-    let supplied =
-        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
-            .expect("the Counter domain package admits");
+    let supplied = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+        .expect("the Counter domain package admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &supplied, limits)
         .expect("the strict reader admits the handoff package");
@@ -753,8 +739,7 @@ fn bounded_step_interval_atoms_match_source() {
             format!("temporal Window{index} using t0 over (c: M::Counter) clock \"model-steps\" on origin {{ {operator}[1,2] holds(c.value <= 2) }}\n")
         })
         .collect();
-    let (_ws, handoff, witness_bounds, witness_storage) =
-        handoff_of("package-step-interval-charges", &claims);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("package-step-interval-charges", &claims);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -813,7 +798,7 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
         fixture_bounds(),
         fixture_storage(),
     )
-    .expect("the timed domain admits");
+        .expect("the timed domain admits");
     let emission = fsl_package::emit(
         &world.package,
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
@@ -823,9 +808,13 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     let admitted = fsl_package::admit_checked_package(emission.package().bytes(), &domain, limits)
         .expect("the emitted timed bytes admit");
     let (witness_bounds, witness_storage) = limits.execution_resources(fixture_bounds().cancel());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
-            .expect("the emission's identity rows join");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+        .expect("the emission's identity rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -1118,16 +1107,11 @@ fn package_operations(
     bare: &BarePackage<'_>,
     handoff: &Handoff,
 ) -> filament_checked::model::operation::OperationTable {
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package's declarations read");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
     let selections = fsl_package::AnalysisView::model_selections(bare);
     fsl_semantics::model::state::StateModel::new_retaining(
         fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-        world
-            .types()
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("bounded type environment"),
+        world.types().checked_copy(fixture_bounds(), fixture_storage()).expect("bounded type environment"),
         handoff.compiled.packages(),
         ModelNormalizationLimits::default(),
         fixture_bounds(),
@@ -1208,9 +1192,8 @@ fn package_holds_equals_source_holds_where_undefined() {
          on origin {{ always holds(part(c.value) = 0) }}\n"
     );
     let source = package_with_mode(&model, &body, CheckMode::Kernel);
-    let domain =
-        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
-            .expect("the Counter domain package admits");
+    let domain = fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
+        .expect("the Counter domain package admits");
     let read = fsl_package::read_evaluation_package(
         &source,
         fsl_semantics::library::LibraryName::new("package").expect("a library name"),
@@ -1225,7 +1208,7 @@ fn package_holds_equals_source_holds_where_undefined() {
         fixture_bounds(),
         fixture_storage(),
     )
-    .expect("identity rows join the package");
+        .expect("identity rows join the package");
     let equality = fsl_package::equality_witness(
         &read.emission(),
         read.admitted(),
@@ -1527,18 +1510,13 @@ fn package_state_clauses_equal_their_source_forms() {
         let pre_obs = &cases[precondition].1;
         let post_obs = &cases[postcondition].1;
         let set = [
+            (QualifiedName::unqualified("Inc", exec.bounds(), exec.builder()).expect("a name"), post_obs),
             (
-                QualifiedName::unqualified("Inc", exec.bounds(), exec.builder()).expect("a name"),
-                post_obs,
-            ),
-            (
-                QualifiedName::unqualified("CanInc", exec.bounds(), exec.builder())
-                    .expect("a name"),
+                QualifiedName::unqualified("CanInc", exec.bounds(), exec.builder()).expect("a name"),
                 pre_obs,
             ),
             (
-                QualifiedName::unqualified("NotAboveThree", exec.bounds(), exec.builder())
-                    .expect("a name"),
+                QualifiedName::unqualified("NotAboveThree", exec.bounds(), exec.builder()).expect("a name"),
                 &cases[0].1,
             ),
         ];
@@ -1584,16 +1562,11 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
             fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package's declarations read");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
     let selections = fsl_package::AnalysisView::model_selections(&bare);
     let mut model = fsl_semantics::model::state::StateModel::new_retaining(
         fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-        world
-            .types()
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("bounded type environment"),
+        world.types().checked_copy(fixture_bounds(), fixture_storage()).expect("bounded type environment"),
         handoff.compiled.packages(),
         ModelNormalizationLimits::default(),
         fixture_bounds(),
@@ -1605,27 +1578,18 @@ fn the_package_form_of_each_temporal_clause_equals_its_source_form() {
     assert_eq!(clauses.len(), 4);
     for source in clauses {
         let mut form = bare
-            .temporal_clause_form(
-                &filament_semantic_value::provenance::OccurrenceKey::new(
-                    source.identity().clone(),
-                    source.claim().clone(),
-                ),
-                fixture_bounds(),
-                fixture_storage(),
-            )
+            .temporal_clause_form(&filament_semantic_value::provenance::OccurrenceKey::new(
+                source.identity().clone(),
+                source.claim().clone(),
+            ), fixture_bounds(), fixture_storage())
             .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", source.clause().name()));
         if let filament_exact::ValueType::Reference(object) = &form.over.1 {
-            form.populations = model
-                .overlapping_populations(object, fixture_bounds(), fixture_storage())
-                .expect("bounded population overlap");
+            form.populations = model.overlapping_populations(object, fixture_bounds(), fixture_storage()).expect("bounded population overlap");
         }
         let (package, package_facts) = fsl_semantics::source::package_clause(
             form,
             world.types(),
-            filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+            filament_semantic_value::checking::CheckingLimits::default().nodes(), fixture_bounds(), fixture_storage())
         .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.clause().name()));
         // FSpec FR-322 "Clause declaration regions": the name row carries the
         // whole declaration's region, so every field, span included, is the
@@ -1673,8 +1637,7 @@ fn graph_predicates(
 #[trace("TC-3034", "FR-940-AC-11")]
 #[test]
 fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
-    let (_ws, handoff, witness_bounds, witness_storage) =
-        handoff_of("package-forms-state-graph", STATE_GRAPH_CLAIMS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("package-forms-state-graph", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1685,9 +1648,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
             fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package's declarations read");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
     let sources = handoff.compiled.checked().checked().state_graph_claims();
     assert_eq!(sources.len(), 4);
     for source in sources {
@@ -1698,10 +1659,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
         let (package, package_facts) = fsl_semantics::source::package_state_graph_claim(
             form,
             world.types(),
-            filament_semantic_value::checking::CheckingLimits::default().nodes(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+            filament_semantic_value::checking::CheckingLimits::default().nodes(), fixture_bounds(), fixture_storage())
         .unwrap_or_else(|refusal| panic!("{}: {refusal}", source.name()));
         let name = source.name();
         assert_eq!(package.name(), name);
@@ -1761,8 +1719,7 @@ fn the_package_form_of_each_state_graph_claim_equals_its_source_claim() {
 fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
     use filament_checked::model::state_graph::PredicateRole;
     use fsl_eval::simulation::model::ModelEvaluator;
-    let (_ws, handoff, witness_bounds, witness_storage) =
-        handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
+    let (_ws, handoff, witness_bounds, witness_storage) = handoff_of("package-forms-port-roles", STATE_GRAPH_CLAIMS);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
@@ -1773,16 +1730,11 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
             fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package's declarations read");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
     let selections = fsl_package::AnalysisView::model_selections(&bare);
     let model = fsl_semantics::model::state::StateModel::new_retaining(
         fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-        world
-            .types()
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("bounded type environment"),
+        world.types().checked_copy(fixture_bounds(), fixture_storage()).expect("bounded type environment"),
         handoff.compiled.packages(),
         ModelNormalizationLimits::default(),
         fixture_bounds(),
@@ -1809,20 +1761,8 @@ fn the_port_evaluates_each_state_graph_role_alike_at_each_explored_state() {
             };
             assert!(predicate.body().is_some(), "{name} {role:?}");
             assert_eq!(
-                package.state_graph_reads(
-                    &model,
-                    occurrence,
-                    role,
-                    fixture_bounds(),
-                    fixture_storage()
-                ),
-                source.state_graph_reads(
-                    &model,
-                    occurrence,
-                    role,
-                    fixture_bounds(),
-                    fixture_storage()
-                ),
+                package.state_graph_reads(&model, occurrence, role, fixture_bounds(), fixture_storage()),
+                source.state_graph_reads(&model, occurrence, role, fixture_bounds(), fixture_storage()),
                 "{name} {role:?}"
             );
             for value in 0..=3 {
@@ -1885,9 +1825,7 @@ fn a_state_graph_predicate_evaluates_as_the_source() {
             fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package's declarations read");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
     let source: &dyn ModelEvaluator = handoff.compiled.checked();
     let package: &dyn ModelEvaluator = &bare;
     let root = TestRoot::new();
@@ -1964,16 +1902,11 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             fixture_storage(),
         )
         .expect("the handoff's supply joins the package");
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package's declarations read");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("the package's declarations read");
     let selections = fsl_package::AnalysisView::model_selections(&bare);
     let model = fsl_semantics::model::state::StateModel::new_retaining(
         fsl_semantics::model::observation::ModelSelections::new(&selections, &[]),
-        world
-            .types()
-            .checked_copy(fixture_bounds(), fixture_storage())
-            .expect("bounded type environment"),
+        world.types().checked_copy(fixture_bounds(), fixture_storage()).expect("bounded type environment"),
         handoff.compiled.packages(),
         ModelNormalizationLimits::default(),
         fixture_bounds(),
@@ -1992,34 +1925,13 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             let OperationLookup::Declared {
                 declaring,
                 operation,
-            } = operations
-                .resolve(
-                    world.types(),
-                    copy_effective(receiver),
-                    name,
-                    fixture_bounds(),
-                    fixture_storage(),
-                )
-                .expect("bounded operation lookup")
+            } = operations.resolve(world.types(), copy_effective(receiver), name, fixture_bounds(), fixture_storage()).expect("bounded operation lookup")
             else {
                 continue;
             };
-            let from_package = package.footprint(
-                &model,
-                copy_effective(receiver),
-                (copy_effective(&declaring), operation),
-                &[],
-                fixture_bounds(),
-                fixture_storage(),
-            );
-            let from_source = source.footprint(
-                &model,
-                copy_effective(receiver),
-                (declaring, operation),
-                &[],
-                fixture_bounds(),
-                fixture_storage(),
-            );
+            let from_package =
+                package.footprint(&model, copy_effective(receiver), (copy_effective(&declaring), operation), &[], fixture_bounds(), fixture_storage());
+            let from_source = source.footprint(&model, copy_effective(receiver), (declaring, operation), &[], fixture_bounds(), fixture_storage());
             assert!(from_source.is_ok(), "{name}: {from_source:?}");
             assert_eq!(from_package, from_source, "{name}");
             footprints += 1;
@@ -2035,9 +1947,7 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
             .constraint_reads(&model, "NotAboveThree", fixture_bounds(), fixture_storage())
             .expect("the source declares the invariant"),
     );
-    assert!(package
-        .constraint_reads(&model, "Missing", fixture_bounds(), fixture_storage())
-        .is_none());
+    assert!(package.constraint_reads(&model, "Missing", fixture_bounds(), fixture_storage()).is_none());
 
     let graph = handoff.compiled.checked().checker_record();
     let mut atoms = 0;
@@ -2062,23 +1972,11 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .conditions()
                 .get(&source_id.index())
                 .expect("a holds atom has a condition");
-            let expected = derive_atom_reads(
-                graph,
-                &model,
-                clause.clause().over(),
-                condition.root(),
-                fixture_bounds(),
-                fixture_storage(),
-            )
-            .expect("the source atom reads");
+            let expected =
+                derive_atom_reads(graph, &model, clause.clause().over(), condition.root(), fixture_bounds(), fixture_storage())
+                    .expect("the source atom reads");
             let read = package
-                .holds_reads(
-                    &model,
-                    &key,
-                    atom.position,
-                    fixture_bounds(),
-                    fixture_storage(),
-                )
+                .holds_reads(&model, &key, atom.position, fixture_bounds(), fixture_storage())
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()));
             assert_eq!(read.reads, expected, "{}", clause.clause().name());
             atoms += 1;
@@ -2092,15 +1990,8 @@ fn the_port_derives_the_package_footprints_the_source_derives() {
                 .map(|(name, value_type)| (name.as_str(), value_type)),
         );
         if let Some((guard, _)) = clause.guard() {
-            let expected = derive_guard_reads(
-                graph,
-                &model,
-                &binders,
-                guard.root(),
-                fixture_bounds(),
-                fixture_storage(),
-            )
-            .expect("the source guard reads");
+            let expected = derive_guard_reads(graph, &model, &binders, guard.root(), fixture_bounds(), fixture_storage())
+                .expect("the source guard reads");
             let read = package
                 .activation_guard_reads(&model, &key, fixture_bounds(), fixture_storage())
                 .unwrap_or_else(|refusal| panic!("{}: {refusal:?}", clause.clause().name()))

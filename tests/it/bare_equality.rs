@@ -77,11 +77,7 @@ fn select(
             fixture_storage(),
         )
         .expect("the fixture budget admits the supply")
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(node, member, index),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(node, member, index), fixture_bounds(), fixture_storage())
 }
 
 /// FR-531-AC-14, FR-517-AC-21: the directory written for fixture E holds
@@ -106,16 +102,11 @@ fn the_directory_for_fixture_e_holds_the_equality_file_a_slot_call_reads() {
             "{member} holds the integer equality rows"
         );
     }
-    let rows = ReadEqualityRows::read(file, &package, fixture_bounds(), fixture_storage())
-        .expect("the file reads");
+    let rows = ReadEqualityRows::read(file, &package, fixture_bounds(), fixture_storage()).expect("the file reads");
     // The emitter produces no selected source-unit row for fixture E (it
     // declares no unit), so FR-517-AC-21's non-empty `source_units` is not met.
     assert!(text["source_units"].as_array().is_some_and(Vec::is_empty));
-    assert_eq!(
-        rows.to_bytes(&package, fixture_bounds(), fixture_storage())
-            .expect("encodes"),
-        *file
-    );
+    assert_eq!(rows.to_bytes(&package, fixture_bounds(), fixture_storage()).expect("encodes"), *file);
     let again = holder.path().join("again");
     write(&request, &again).expect("a second write");
     assert_eq!(
@@ -181,9 +172,7 @@ fn the_equality_witness_refusals_are_missing_foreign_and_unknown() {
     let other = request_other_package();
     assert_eq!(refusal(Some(&other)), EqualityWitnessRefusal::Foreign);
     // Rows that join no equality application of this package.
-    let empty =
-        ReadEqualityRows::read(&empty_file(), &package, fixture_bounds(), fixture_storage())
-            .expect("empty rows read");
+    let empty = ReadEqualityRows::read(&empty_file(), &package, fixture_bounds(), fixture_storage()).expect("empty rows read");
     assert_eq!(refusal(Some(&empty)), EqualityWitnessRefusal::Unknown);
 }
 
@@ -199,13 +188,7 @@ fn request_other_package() -> ReadEqualityRows {
     write(&request, &out).expect("written");
     let files = tree(&out);
     let package = read(&request, &files["checked-package.json"]);
-    ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("reads")
+    ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("reads")
 }
 
 /// FR-517-AC-21 (second half): a unit with no `==` or `!=` application
@@ -232,8 +215,7 @@ fn the_equality_file_reader_refuses_as_the_spec_closes_it() {
     let (_holder, request, files) = handoff(tc1070::SOURCE);
     let package = read(&request, &files["checked-package.json"]);
     let good: Value = serde_json::from_slice(&files["equality.json"]).expect("JSON");
-    let read =
-        |bytes: &[u8]| ReadEqualityRows::read(bytes, &package, fixture_bounds(), fixture_storage());
+    let read = |bytes: &[u8]| ReadEqualityRows::read(bytes, &package, fixture_bounds(), fixture_storage());
     let json = |value: &Value| serde_json::to_vec(value).expect("bytes");
     assert!(matches!(
         read(b"not json"),
@@ -386,18 +368,13 @@ fn projection_refusal(
         )
         .expect("the fixture budget admits the supply");
     let slot = bare
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(
-                node_key(package, "Pipeline", control),
-                member.to_owned(),
-                Some(index),
-            ),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            node_key(package, "Pipeline", control),
+            member.to_owned(),
+            Some(index),
+        ), fixture_bounds(), fixture_storage())
         .expect("the slot selects");
-    bare.project_protocol_slot(&slot, fixture_bounds(), fixture_storage())
-        .err()
+    bare.project_protocol_slot(&slot, fixture_bounds(), fixture_storage()).err()
 }
 
 /// FR-533-AC-11, FR-383-AC-63: a slot is selected by (control node, member,
@@ -548,11 +525,11 @@ fn related_calls_are_named_by_record_position() {
             index: Some(0),
         };
         let selected = bare
-            .select_protocol_slot(
-                &ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index),
-                fixture_bounds(),
-                fixture_storage(),
-            )
+            .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                slot.node.clone(),
+                slot.member.clone(),
+                slot.index,
+            ), fixture_bounds(), fixture_storage())
             .expect("the related call selects");
         assert_eq!(
             selected.origin(),
@@ -733,21 +710,15 @@ fn equal_related_ends_of_distinct_records_take_their_own_origin() {
     let mut locations = Vec::new();
     for index in 0..2 {
         let slot = bare
-            .select_protocol_slot(
-                &ProtocolSlotDescriptor::new(
-                    node_key(&package, "Pipeline", "Got"),
-                    "related.from".to_owned(),
-                    Some(index),
-                ),
-                fixture_bounds(),
-                fixture_storage(),
-            )
+            .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                node_key(&package, "Pipeline", "Got"),
+                "related.from".to_owned(),
+                Some(index),
+            ), fixture_bounds(), fixture_storage())
             .expect("selects");
         let name = format!("protocol Pipeline run Main Got related {index} from");
         assert_eq!(slot.origin(), Some(name.as_str()));
-        let projection = bare
-            .project_protocol_slot(&slot, fixture_bounds(), fixture_storage())
-            .expect("projects");
+        let projection = bare.project_protocol_slot(&slot, fixture_bounds(), fixture_storage()).expect("projects");
         let location = projection
             .location(projection.root())
             .expect("the call is located")
@@ -866,18 +837,13 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 fixture_storage(),
             )
             .expect("the fixture budget admits the supply");
-        let world = bare
-            .world(fixture_bounds(), fixture_storage())
-            .expect("world");
+        let world = bare.world(fixture_bounds(), fixture_storage()).expect("world");
         let got = record(
             world.types(),
             "Flag",
             vec![
                 ("ready", filament_exact::Value::Boolean(true)),
-                (
-                    "count",
-                    filament_exact::Value::Integer(fixture_integer_value(0)),
-                ),
+                ("count", filament_exact::Value::Integer(fixture_integer_value(0))),
             ],
         );
         let fixture = FixtureContext::new();
@@ -894,15 +860,11 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 index: Some(index),
             };
             let selected = bare
-                .select_protocol_slot(
-                    &ProtocolSlotDescriptor::new(
-                        slot.node.clone(),
-                        slot.member.clone(),
-                        slot.index,
-                    ),
-                    fixture_bounds(),
-                    fixture_storage(),
-                )
+                .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                    slot.node.clone(),
+                    slot.member.clone(),
+                    slot.index,
+                ), fixture_bounds(), fixture_storage())
                 .expect("tied slot selects");
             assert_eq!(
                 selected.origin(),
@@ -926,9 +888,7 @@ fn tied_case_guards_take_their_own_origin_in_either_label_order() {
                 evaluation.location, None,
                 "a completed evaluation has no stop location"
             );
-            let projection = bare
-                .project_protocol_slot(&selected, fixture_bounds(), fixture_storage())
-                .expect("projects");
+            let projection = bare.project_protocol_slot(&selected, fixture_bounds(), fixture_storage()).expect("projects");
             let expected_location = filament_semantic_value::location::ExpressionLocation::at(
                 filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
                     name: format!("{CASE}{label} guard"),
@@ -1138,13 +1098,7 @@ fn a_slot_is_named_by_control_node_member_and_index() {
 fn an_equality_witness_refusal_is_reported_before_a_node_refusal() {
     let (_holder, request, files) = handoff(tc1070::SOURCE);
     let package = read(&request, &files["checked-package.json"]);
-    let rows = ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("rows");
+    let rows = ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("rows");
     let mut stripped: Value = serde_json::from_slice(&files["identities.json"]).expect("JSON");
     stripped["fields"] = Value::Array(Vec::new());
     let identities = ReadIdentityRows::read(
@@ -1179,9 +1133,7 @@ fn an_equality_witness_refusal_is_reported_before_a_node_refusal() {
     assert_eq!(relation(None), Err("equality Missing".to_owned()));
     let other = request_other_package();
     assert_eq!(relation(Some(&other)), Err("equality Foreign".to_owned()));
-    let empty =
-        ReadEqualityRows::read(&empty_file(), &package, fixture_bounds(), fixture_storage())
-            .expect("empty rows read");
+    let empty = ReadEqualityRows::read(&empty_file(), &package, fixture_bounds(), fixture_storage()).expect("empty rows read");
     assert_eq!(relation(Some(&empty)), Err("equality Unknown".to_owned()));
 }
 
@@ -1223,13 +1175,7 @@ fn an_equality_inside_a_called_function_is_part_of_the_slots_walk() {
         fixture_storage(),
     )
     .expect("rows");
-    let rows = ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("rows");
+    let rows = ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("rows");
     let guard = |name: &str, equality: Option<&ReadEqualityRows>| {
         select(
             &package,
@@ -1340,13 +1286,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
         fixture_storage(),
     )
     .expect("rows");
-    let rows = ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("rows");
+    let rows = ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("rows");
     let with_rows = BarePackage::new(&package)
         .with_supply(
             BareSupply {
@@ -1367,9 +1307,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             fixture_storage(),
         )
         .expect("the fixture budget admits the supply");
-    let world = with_rows
-        .world(fixture_bounds(), fixture_storage())
-        .expect("the package declares its records");
+    let world = with_rows.world(fixture_bounds(), fixture_storage()).expect("the package declares its records");
     let types = world.types();
     let refund = node_key(&package, "Refunds", "Refund");
     let relation = |earlier: i64, later: i64| {
@@ -1379,11 +1317,11 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             index: None,
         };
         let selected = with_rows
-            .select_protocol_slot(
-                &ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index),
-                fixture_bounds(),
-                fixture_storage(),
-            )
+            .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                slot.node.clone(),
+                slot.member.clone(),
+                slot.index,
+            ), fixture_bounds(), fixture_storage())
             .expect("selects");
         let attempt = |tally: i64| {
             record(
@@ -1400,10 +1338,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             vec![
                 ("earlier", attempt(earlier)),
                 ("later", attempt(later)),
-                (
-                    "wanted",
-                    filament_exact::Value::Integer(fixture_integer_value(5)),
-                ),
+                ("wanted", filament_exact::Value::Integer(fixture_integer_value(5))),
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
@@ -1443,31 +1378,25 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
         index: None,
     };
     let selected = without_rows
-        .select_protocol_slot(
-            &ProtocolSlotDescriptor::new(guard.node.clone(), guard.member.clone(), guard.index),
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .select_protocol_slot(&ProtocolSlotDescriptor::new(
+            guard.node.clone(),
+            guard.member.clone(),
+            guard.index,
+        ), fixture_bounds(), fixture_storage())
         .expect("selects");
     let flag = record(
         types,
         "Flag",
         vec![
             ("ready", filament_exact::Value::Boolean(false)),
-            (
-                "count",
-                filament_exact::Value::Integer(fixture_integer_value(0)),
-            ),
+            ("count", filament_exact::Value::Integer(fixture_integer_value(0))),
         ],
     );
     let given = supply_of(
         &selected,
         vec![
             ("trigger", flag),
-            (
-                "wanted",
-                filament_exact::Value::Integer(fixture_integer_value(5)),
-            ),
+            ("wanted", filament_exact::Value::Integer(fixture_integer_value(5))),
         ],
     );
     let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
@@ -1489,13 +1418,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
 fn a_package_refusal_found_after_a_node_refusal_in_the_walk_is_reported_first() {
     let (_holder, request, files) = handoff(tc1070::SOURCE);
     let package = read(&request, &files["checked-package.json"]);
-    let rows = ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("rows");
+    let rows = ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("rows");
     let full = ReadIdentityRows::read(
         &files["identities.json"],
         &package,
@@ -1550,9 +1473,7 @@ fn a_package_refusal_found_after_a_node_refusal_in_the_walk_is_reported_first() 
     assert_eq!(project(None), Err("equality Missing".to_owned()));
     let other = request_other_package();
     assert_eq!(project(Some(&other)), Err("equality Foreign".to_owned()));
-    let empty =
-        ReadEqualityRows::read(&empty_file(), &package, fixture_bounds(), fixture_storage())
-            .expect("empty rows read");
+    let empty = ReadEqualityRows::read(&empty_file(), &package, fixture_bounds(), fixture_storage()).expect("empty rows read");
     assert_eq!(project(Some(&empty)), Err("equality Unknown".to_owned()));
 }
 
@@ -1570,19 +1491,18 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
         fixture_storage(),
     )
     .expect("original identities");
-    let equality = ReadEqualityRows::read(
-        &files["equality.json"],
-        &package,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("original equality");
+    let equality =
+        ReadEqualityRows::read(&files["equality.json"], &package, fixture_bounds(), fixture_storage()).expect("original equality");
     let supply = BareSupply {
         identities: &identities,
         equality: Some(&equality),
     };
     let bare = BarePackage::new(&package)
-        .with_supply(supply, fixture_bounds(), fixture_storage())
+        .with_supply(
+            supply,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("bounded read budget admits");
     let descriptor = ProtocolSlotDescriptor::new(
         node_key(&package, "Refunds", "Refund"),
@@ -1663,9 +1583,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
         filament_semantic_value::declaration::EqualityOperator::Equal
     );
     assert_eq!(actual.as_ref(), expected);
-    let world = bare
-        .world(fixture_bounds(), fixture_storage())
-        .expect("original admitted record declarations");
+    let world = bare.world(fixture_bounds(), fixture_storage()).expect("original admitted record declarations");
     let protocol_slot = fsl_eval::value::ProtocolSlot {
         node: descriptor.node().clone(),
         member: "retry.relation".to_owned(),
@@ -1708,10 +1626,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
                     record(
                         world.types(),
                         "Attempt",
-                        vec![(
-                            "tally",
-                            filament_exact::Value::Integer(fixture_integer_value(1)),
-                        )],
+                        vec![("tally", filament_exact::Value::Integer(fixture_integer_value(1)))],
                     ),
                 ),
                 (
@@ -1721,16 +1636,11 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
                         "Attempt",
                         vec![(
                             "tally",
-                            filament_exact::Value::Integer(fixture_integer_value(i128::from(
-                                later,
-                            ))),
+                            filament_exact::Value::Integer(fixture_integer_value(i128::from(later))),
                         )],
                     ),
                 ),
-                (
-                    "wanted",
-                    filament_exact::Value::Integer(fixture_integer_value(5)),
-                ),
+                ("wanted", filament_exact::Value::Integer(fixture_integer_value(5))),
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );

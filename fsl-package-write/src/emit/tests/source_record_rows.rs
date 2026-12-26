@@ -299,24 +299,43 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     ) else {
         panic!("the genuine record package admits");
     };
-    let rows = crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
-        .expect("final producer rows");
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("final producer rows");
     assert_eq!(rows.source_records().len(), 2);
     let bytes = rows
         .to_bytes(&package, &bounds, &storage)
         .expect("the required carrier encodes");
-    let read = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage)
-        .expect("native joins accept the rows");
+    let read = crate::ReadIdentityRows::read(
+        &bytes,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .expect("native joins accept the rows");
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
     drop(rows);
     drop(emission);
     let selected = read
-        .selected(&package, &bounds, &storage)
+        .selected(
+            &package,
+            &bounds,
+            &storage,
+        )
         .expect("the native record witness");
     for row in read.source_records() {
         let projection = package
-            .project_exact_type_bounded(&row.structural_node, &selected, &bounds, &storage)
+            .project_exact_type_bounded(
+                &row.structural_node,
+                &selected,
+                &bounds,
+                &storage,
+            )
             .expect("native source record projects");
         assert_eq!(projection.source_record_view(), Some(row));
         assert_eq!(
@@ -369,8 +388,13 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     ) else {
         panic!("the genuine package admits");
     };
-    let rows =
-        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage).unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let bytes = rows.to_bytes(&package, &bounds, &storage).unwrap();
     let good: Value = serde_json::from_slice(&bytes).unwrap();
     let mut missing = good.clone();
@@ -379,8 +403,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&missing).unwrap(),
             &package,
-            &bounds,
-            &storage
+            &bounds, &storage
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::SourceRecords,
@@ -441,10 +464,21 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         &storage,
     )
     .expect("a carrier read is not a whole-witness validator");
-    let incomplete = missing.selected(&package, &bounds, &storage).unwrap();
+    let incomplete = missing
+        .selected(
+            &package,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
     let requested = &rows.source_records()[0].structural_node;
     let refusal = package
-        .project_exact_type_bounded(requested, &incomplete, &bounds, &storage)
+        .project_exact_type_bounded(
+            requested,
+            &incomplete,
+            &bounds,
+            &storage,
+        )
         .expect_err("the actual missing record request refuses natively");
     assert!(matches!(
         refusal,
@@ -484,8 +518,13 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
     ) else {
         panic!("the genuine record package admits");
     };
-    let rows =
-        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage).unwrap();
+    let rows = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let mut key = crate::emit::tests::node_key(
         "deep-original",
         vec![filament_exact::PathSegment::Text("leaf".into())],
@@ -512,7 +551,11 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
     let input = good.replace(original.as_str(), &deep);
     assert!(
         matches!(
-            crate::ReadIdentityRows::read(input.as_bytes(), &package, &bounds, &storage),
+            crate::ReadIdentityRows::read(
+                input.as_bytes(),
+                &package,
+                &bounds, &storage
+            ),
             Err(crate::IdentityFileRefusal::Malformed { .. })
         ),
         "a deeply nested input returns a typed refusal"

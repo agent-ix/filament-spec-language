@@ -134,9 +134,7 @@ pub(crate) fn refinement_provisions(
         .expect("the abstract package has a library identity");
     let mut admitted = fsl_package::AdmittedPackages::default();
     let join_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, join_storage) = limits
-        .read_limits()
-        .execution_resources(join_bounds.cancel());
+    let (_, join_storage) = limits.read_limits().execution_resources(join_bounds.cancel());
     fsl_package::test_support::read_import_view(
         emission.package(),
         emission.artifact_identity().clone(),
@@ -152,12 +150,20 @@ pub(crate) fn refinement_provisions(
     let admitted_package = admitted
         .package(&identity)
         .expect("the abstract package is admitted");
-    let identities =
-        fsl_package::identity_rows(emission, admitted_package, join_bounds, &join_storage)
-            .expect("the abstract package identity rows read");
-    let equality =
-        fsl_package::equality_witness(emission, admitted_package, join_bounds, &join_storage)
-            .expect("the abstract package equality rows read");
+    let identities = fsl_package::identity_rows(
+        emission,
+        admitted_package,
+        join_bounds,
+        &join_storage,
+    )
+        .expect("the abstract package identity rows read");
+    let equality = fsl_package::equality_witness(
+        emission,
+        admitted_package,
+        join_bounds,
+        &join_storage,
+    )
+        .expect("the abstract package equality rows read");
     let supply = fsl_replay::AbstractModelJoinSupply {
         identities,
         equality,

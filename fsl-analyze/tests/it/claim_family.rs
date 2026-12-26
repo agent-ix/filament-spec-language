@@ -593,14 +593,12 @@ fn a_boolean_value_clause_is_read_on_its_expression_node() {
         .occurrences(fixture_bounds(), fixture_storage())
         .expect("the package occurrence traversal fits the route bounds")
         .filter_map(|(node, origin, _)| {
-            (origin.role().as_str() == "claim"
-                && graph
-                    .semantic_graph()
-                    .node(node.clone())
-                    .is_some_and(|node| {
-                        node.node_tag() == fsl_semantics::check::NodeTag::Expression
-                    }))
-            .then_some(node)
+        (origin.role().as_str() == "claim"
+            && graph
+                .semantic_graph()
+                .node(node.clone())
+                .is_some_and(|node| node.node_tag() == fsl_semantics::check::NodeTag::Expression))
+        .then_some(node)
         });
     let clause = claims.next().expect("a Boolean expression claim");
     assert!(claims.next().is_none(), "one Boolean expression claim");

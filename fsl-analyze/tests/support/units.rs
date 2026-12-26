@@ -16,9 +16,9 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
@@ -325,7 +325,7 @@ impl<'w> Atoms<'w> {
             1 << 20,
             filament_exact::Cancel::new(),
         )
-        .expect("the clause translates");
+            .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),

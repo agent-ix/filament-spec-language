@@ -45,8 +45,8 @@ fn refusal(stop: ReadStop) -> RunRefusal {
 #[test]
 fn front_end_refusal_or_fault_preserves_each_stop_kind() {
     use super::{refusal_or_fault, FrontEndFailure, FrontEndStop};
-    use filament_exact::{CancelCause, PhysicalStop, Stop};
     use fsl_foundation::diagnostic::StageFailure;
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
 
     let cancelled: FrontEndFailure = StageFailure::Cancelled(CancelCause::Deadline);
     assert!(matches!(
@@ -82,10 +82,7 @@ fn an_integer_one_digit_over_the_limit_stops_the_read_and_one_at_it_reads() {
     };
     let bounds = route_bounds(limits, &Cancel::new());
     let exec = route_exec(&bounds);
-    assert!(matches!(
-        read_integer(&exec, "12345"),
-        Ok(Value::Integer(_))
-    ));
+    assert!(matches!(read_integer(&exec, "12345"), Ok(Value::Integer(_))));
     let RunRefusal::Stopped(record) = refusal(read_integer(&exec, "123456").unwrap_err()) else {
         panic!("a value past its limit stops the read")
     };

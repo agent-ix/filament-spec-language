@@ -7,9 +7,7 @@ use fsl_analyze::exact_probabilistic::{
     decide_bounded_event, ExactProbLimits, FhResult, MonitorVerdict, ProbEdge, ProbKey,
     ProbProduct, ProductAction, ProductKind,
 };
-use fsl_replay_base::test_support::{
-    fixture_bounds, fixture_boxed_rational, fixture_storage, prelude::*,
-};
+use fsl_replay_base::test_support::{fixture_boxed_rational, fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 const CHAIN: usize = 100_000;

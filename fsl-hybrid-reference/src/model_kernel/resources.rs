@@ -4,11 +4,9 @@
 use ix_trace_rs::implements;
 use std::time::Instant;
 
-use filament_exact::{
-    Bounds, Cancel, CancelCause, Stop as KernelStop, StorageBudget, StorageClass,
-};
-use fsl_foundation::Setting;
+use filament_exact::{Bounds, Cancel, CancelCause, Stop as KernelStop, StorageBudget, StorageClass};
 use fsl_replay::{ExpansionGap, HybridReadStop, HybridReplayRefusal};
+use fsl_foundation::Setting;
 
 /// A direct read stops without turning cancellation into a model fault or a
 /// limit denial. The caller retains the final settlement policy.

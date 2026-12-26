@@ -730,7 +730,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
             match (case, error) {
                 (2, error) => assert!(storage_stop_at(&error, prefix), "{error:?}"),
                 (4 | 5, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
-                (_, error) => std::panic::panic_any(error),
+                    (_, error) => std::panic::panic_any(error),
             }
         }
         assert!(builder.source.product.edges.is_empty());

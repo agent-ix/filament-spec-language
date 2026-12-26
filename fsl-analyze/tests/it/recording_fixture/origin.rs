@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Genuine source/package owner routes and authored origin checkpoints.
 
-use super::native_fixture_bounds;
 use crate::analyze_cli_support::{package_selection, request_over, Workspace, HANDOFF};
 use crate::fill::CellStarts as _;
 use filament_exact::{Cancel, FieldValue, NodeKey, Value as NativeValue};
@@ -17,6 +16,7 @@ use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits};
 use fsl_replay_base::test_support::prelude::{FixtureContext, FixtureNumberExt};
 use serde_json::{json, Value};
 use std::sync::Arc;
+use super::native_fixture_bounds;
 
 // This supplied runtime identity is independent of all native ordinals.
 pub(crate) const EXECUTION_INSTANCE: &[u8] = b"w-1";
@@ -54,8 +54,10 @@ finish Done as (d: Boolean) { d };
 
 pub(crate) fn original_controls() -> (ReferenceBudget, Cancel) {
     let fixture = FixtureContext::new();
-    let storage =
-        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1_000_000_000);
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        1_000_000_000,
+    );
     (
         (
             Arc::new(ReferenceExecution::new(fixture.bounds(), &storage)),
@@ -300,8 +302,8 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
         .with_reference_budget(Arc::clone(&source_budget.0), source_budget.1);
     let source_root = crate::route::TestRoot::with_cancel(&source_cancel);
     let mut source_exec = source_root.exec();
-    let source_model =
-        ModelSystem::new(source.model.simulation.clone(), &mut source_exec).expect("source model");
+    let source_model = ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
+        .expect("source model");
     let source_system = ProtocolSystem::new(source_model, &source, Sc, &mut source_exec)
         .expect("source protocol")
         .with_identity_limits(source_budget.1);
@@ -386,10 +388,9 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
     let mut package_exec = package_root.exec();
     let package_model = ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
         .expect("package model");
-    let package_system =
-        ProtocolSystem::new_package(package_model, &package, Sc, &mut package_exec)
-            .expect("package protocol")
-            .with_identity_limits(package_budget.1);
+    let package_system = ProtocolSystem::new_package(package_model, &package, Sc, &mut package_exec)
+        .expect("package protocol")
+        .with_identity_limits(package_budget.1);
     inspect(
         "package",
         &ws,
@@ -537,9 +538,7 @@ fn authored_checkpoint_with_retry(
     let root = crate::route::TestRoot::with_cancel(cancel);
     let mut exec = root.exec();
     let selector = 0;
-    let mut state = system
-        .initial_iter()
-        .next_with(&mut exec)
+    let mut state = system.initial_iter().next_with(&mut exec)
         .expect("an enumerated initial selector")
         .expect("authentic initial state");
     let mut instances = system.recording_instances(&state);

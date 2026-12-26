@@ -443,12 +443,8 @@ impl PackageProbabilisticStateModel for StateModel {
         let mut model = ProbabilisticModelDraft::default();
         let mut declared = 0;
         for parameter in &read.random_parameters {
-            let operation = self.operation(
-                operations,
-                &parameter.declaring,
-                &parameter.operation,
-                exact,
-            )?;
+            let operation =
+                self.operation(operations, &parameter.declaring, &parameter.operation, exact)?;
             model
                 .random_parameters
                 .push(self.random_parameter(declared, operation, parameter, exact)?);
@@ -486,8 +482,7 @@ impl PackageProbabilisticStateModel for StateModel {
                     PackageDelayFamily::Discrete(rows) => {
                         let mut copied = Vec::with_capacity(rows.len());
                         for (delay, weight) in rows {
-                            copied
-                                .push((exact.copy_rational(delay)?, exact.copy_rational(weight)?));
+                            copied.push((exact.copy_rational(delay)?, exact.copy_rational(weight)?));
                         }
                         DelayDistribution::Discrete(copied)
                     }
@@ -684,9 +679,7 @@ impl PackageProbabilisticStateModel for StateModel {
             .map(|support| {
                 let probability = exact.rational_div(&support.weight, &total)?;
                 Ok(construct::support_value(
-                    CheckedLiteral(
-                        value_of(&support.value, value_type, exact)?.ok_or_else(outside)?,
-                    ),
+                    CheckedLiteral(value_of(&support.value, value_type, exact)?.ok_or_else(outside)?),
                     exact.copy_rational(&support.weight)?,
                     probability,
                 ))
@@ -740,7 +733,10 @@ impl PackageProbabilisticStateModel for StateModel {
 /// The FR-253 rule `family` breaks, if any: the checks S3 makes of a written
 /// distribution, repeated on the read-back so a package from another producer
 /// rebuilds no record S3 could not have checked.
-fn delay_fault(family: &PackageDelayFamily, exact: Exact<'_>) -> Result<Option<DelayFault>, Stop> {
+fn delay_fault(
+    family: &PackageDelayFamily,
+    exact: Exact<'_>,
+) -> Result<Option<DelayFault>, Stop> {
     let positive = |value: &Rational| !value.is_zero() && !value.numerator().is_negative();
     Ok(match family {
         PackageDelayFamily::Uniform => None,

@@ -28,14 +28,11 @@ fn with_input(body: &str, run: impl FnOnce(&BarePackage<'_>, &PackageModelInput<
     )
     .expect("strict authentic task admission");
     let original_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, original_storage) =
-        V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, original_bounds, &original_storage)
-            .expect("original identity witnesses");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, original_bounds, &original_storage)
-            .expect("original equality witnesses");
+    let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
+    let identities = fsl_package::identity_rows(&emission, &admitted, original_bounds, &original_storage)
+        .expect("original identity witnesses");
+    let equality = fsl_package::equality_witness(&emission, &admitted, original_bounds, &original_storage)
+        .expect("original equality witnesses");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -78,8 +75,7 @@ fn one_selected_task_occurrence_respects_the_original_live_storage() {
         let selected = [(&row.declaration, row.occurrence.ordinal)];
         let input = owner.input();
         let original_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let (_, original_storage) =
-            V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
+        let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
         let (tasks, faults, identities) = bare
             .task_product_inputs_for_occurrences(
                 owner.refinement_model(),
@@ -138,15 +134,11 @@ fn task_occurrence_lookup_matches_the_original_occurrence_only() {
             .unwrap();
         let fixture = FixtureContext::new();
         let occurrence = OccurrenceKey::new(
-            bare.node_key(&row.declaration, fixture.bounds(), fixture.storage())
-                .unwrap()
-                .unwrap(),
+            bare.node_key(&row.declaration, fixture.bounds(), fixture.storage()).unwrap().unwrap(),
             fixture_origin("claim", row.occurrence.ordinal),
         );
         let input = owner.input();
-        let selected = input
-            .task_sets_for(&occurrence)
-            .expect("the original task occurrence");
+        let selected = input.task_sets_for(&occurrence).expect("the original task occurrence");
         assert_eq!(selected.claims()[0].name(), "TaskClaim");
         let missing = OccurrenceKey::new(
             fsl_foundation::node_wire::node_key_from_view(
@@ -189,11 +181,9 @@ fn single_selected_task_input_observes_its_deadline() {
         );
         assert!(matches!(
             result,
-            Err(TaskInputRefusal::Preparation(
-                InputPreparationStop::Cancelled {
-                    cause: CancelCause::Deadline,
-                }
-            ))
+            Err(TaskInputRefusal::Preparation(InputPreparationStop::Cancelled {
+                cause: CancelCause::Deadline,
+            }))
         ));
     });
 }
@@ -224,8 +214,7 @@ fn direct_source_task_selection_keeps_original_occurrence_and_observes_cancellat
     .unwrap()
     .unwrap();
     let run = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
-        let mut context =
-            fsl_package::input_preparation::InputPreparation::new(bounds, storage, locus());
+        let mut context = fsl_package::input_preparation::InputPreparation::new(bounds, storage, locus());
         input.prepare_task_occurrence(&occurrence, &mut context)
     };
     let fixture = FixtureContext::new();

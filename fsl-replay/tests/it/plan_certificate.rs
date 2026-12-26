@@ -222,41 +222,42 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
         .0;
 
     let budget = Budget::from_settings(&IntakeLimits::default(), &cancel);
-    let selection =
-        PlanCertificateSelection::Source(SourcePlanSelection::new(&package, synthesis, &[]));
+    let selection = PlanCertificateSelection::Source(
+        SourcePlanSelection::new(&package, synthesis, &[]),
+    );
     let result = check_plan_certificate(
         PlanCertificateCheckRequest {
-            subject: &subject,
-            selection: &selection,
-            transport: PlanCertificateTransport {
-                kind: CertificateKind::Closure,
-                objective: CertificateObjective::General,
-                merges: false,
-                config: PlanCertificateCheckConfig {
-                    min_length,
-                    max_length,
-                    max_state_key_bytes: 1 << 20,
-                },
-                entries: vec![PlanCertificateEntry {
-                    key: CertificateNodeKey {
-                        state: state_key,
-                        monitors: Vec::new(),
-                        depth: 0,
-                        accumulated: None,
-                        prefix: None,
-                    },
-                    state: initial,
-                    scenarios: Vec::new(),
-                    monitors: Vec::new(),
-                    timed_cells: Vec::new(),
-                    weighted_clock_cell: None,
-                    parent: None,
-                    value: None,
-                    successors: Vec::new(),
-                }],
+        subject: &subject,
+        selection: &selection,
+        transport: PlanCertificateTransport {
+            kind: CertificateKind::Closure,
+            objective: CertificateObjective::General,
+            merges: false,
+            config: PlanCertificateCheckConfig {
+                min_length,
+                max_length,
+                max_state_key_bytes: 1 << 20,
             },
-            budget,
-            plan_value: None,
+            entries: vec![PlanCertificateEntry {
+                key: CertificateNodeKey {
+                    state: state_key,
+                    monitors: Vec::new(),
+                    depth: 0,
+                    accumulated: None,
+                    prefix: None,
+                },
+                state: initial,
+                scenarios: Vec::new(),
+                monitors: Vec::new(),
+                timed_cells: Vec::new(),
+                weighted_clock_cell: None,
+                parent: None,
+                value: None,
+                successors: Vec::new(),
+            }],
+        },
+        budget,
+        plan_value: None,
         },
         &mut ctx,
     );

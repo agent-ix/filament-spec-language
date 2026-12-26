@@ -3,9 +3,9 @@
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_spec_language::complete::{
-    self, AuthoringDocument, CheckedSourceSpan, DocumentAnswer, DocumentBinding, DocumentFailure,
-    DocumentPositionRequest, DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot,
-    FormatResponse, NavigationAnswer, PositionAnswer, PositionBinding, PositionResult, SourceEdit,
+    self, AuthoringDocument, CheckedSourceSpan, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
+    DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot, FormatResponse,
+    NavigationAnswer, PositionAnswer, PositionBinding, PositionResult, SourceEdit,
 };
 use fsl_cst::SyntaxLimits;
 use fsl_foundation::{
@@ -1319,7 +1319,9 @@ fn hyper_behaviour_same_spelling_roles(
     let reference_type = |index: usize| {
         ResolvedDeclarationType::AdmittedValue(
             filament_exact::StorageBox::admitted(
-                filament_exact::ValueType::Reference(clause.parameters()[index].object().clone()),
+                filament_exact::ValueType::Reference(
+                    clause.parameters()[index].object().clone(),
+                ),
                 fixture.bounds(),
                 fixture.storage(),
             )

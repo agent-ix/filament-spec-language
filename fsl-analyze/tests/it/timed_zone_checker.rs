@@ -78,8 +78,7 @@ pub(crate) fn stored_of(zone: &fsl_replay::Zone) -> fsl_replay::StoredZone {
     let ctx = root.exec();
     let bounds = (0..dim * dim)
         .map(|at| {
-            zone.bound(at / dim, at % dim, &ctx)
-                .unwrap_or_else(|error| std::panic::panic_any(error))
+            zone.bound(at / dim, at % dim, &ctx).unwrap_or_else(|error| std::panic::panic_any(error))
         })
         .collect();
     fsl_replay::StoredZone::new(dim, bounds).expect("a matrix")

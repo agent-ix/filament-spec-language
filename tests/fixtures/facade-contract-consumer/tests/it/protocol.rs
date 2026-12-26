@@ -7,53 +7,56 @@ use filament_contract_model::{
 
 fn protocol_emission(model: &[u8]) -> std::sync::Arc<fsl_package::Emission> {
     with_route(|exec| {
-        let qsl3309_parser_context = fsl_cst::ParserContext::new();
-        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-        use fsl_semantics::check::PackageDeclarations;
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use fsl_semantics::check::PackageDeclarations;
 
-        let source = fsl_foundation::SourceIdentity::new("consumer", "protocol-contract");
-        let parsed = fsl_cst::parse(
-            &qsl3309_parser_context,
-            source,
-            "protocol.native",
-            UNIT.as_bytes(),
-            fsl_cst::SyntaxLimits::default(),
-        )
-        .expect("protocol parses");
-        let raw_source = parsed.source().reference().clone();
-        let built = fsl_forms::build_unit(&parsed).expect("protocol forms build");
-        let models =
-            fsl_model_intake::package_input([model], exec.bounds(), exec.storage().budget())
-                .expect("model intake");
-        let selected = fsl_semantics::model::intake::admit_unit(
-            &built.selections().models,
-            &models,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            exec.bounds(),
-            exec.storage().budget(),
-        )
-        .expect("model selections admit");
-        let graph = PackageDeclarations::assemble(
-            raw_source,
-            "protocol-consumer".into(),
-            built,
-            selected,
-            Vec::new(),
-            exec.bounds(),
-            exec.storage().budget(),
-        )
-        .expect("protocol assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("protocol checks");
-        let source = graph.source().clone();
-        let clock = filament_contract_model::ClockConfiguration::Timed {
-            unit: "ticks".into(),
-        };
-        let selections = graph
+    let source = fsl_foundation::SourceIdentity::new("consumer", "protocol-contract");
+    let parsed = fsl_cst::parse(
+        &qsl3309_parser_context,
+        source,
+        "protocol.native",
+        UNIT.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("protocol parses");
+    let raw_source = parsed.source().reference().clone();
+    let built = fsl_forms::build_unit(&parsed).expect("protocol forms build");
+    let models = fsl_model_intake::package_input(
+        [model],
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("model intake");
+    let selected = fsl_semantics::model::intake::admit_unit(
+        &built.selections().models,
+        &models,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("model selections admit");
+    let graph = PackageDeclarations::assemble(
+        raw_source,
+        "protocol-consumer".into(),
+        built,
+        selected,
+        Vec::new(),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("protocol assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("protocol checks");
+    let source = graph.source().clone();
+    let clock = filament_contract_model::ClockConfiguration::Timed {
+        unit: "ticks".into(),
+    };
+    let selections = graph
             .checked().protocols()
             .iter()
             .zip(graph.protocol_facts())
@@ -95,15 +98,15 @@ fn protocol_emission(model: &[u8]) -> std::sync::Arc<fsl_package::Emission> {
                 fsl_package::temporal_clock_selection(source.clone(), span, clock.clone())
             })
             .collect::<Vec<_>>();
-        let package = fsl_package::CheckedPackage::link(graph);
-        fsl_package::emit(
-            &package,
-            &fsl_package::EmitRequest {
-                temporal_selections: Some(&selections),
-                ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 20))
-            },
-        )
-        .expect("protocol package emits")
+    let package = fsl_package::CheckedPackage::link(graph);
+    fsl_package::emit(
+        &package,
+        &fsl_package::EmitRequest {
+            temporal_selections: Some(&selections),
+            ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::new(1 << 20))
+        },
+    )
+    .expect("protocol package emits")
     })
 }
 

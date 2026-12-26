@@ -18,8 +18,8 @@ use std::{
 use crate::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{
-    CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CheckedTraversalBudget, CompositeTypeForm,
-    ScalarTypeForm, TemporalForm, ValueForm,
+    CheckedNodeKind, CheckedSemanticNodeV2, CheckedTerm, CheckedTraversalBudget,
+    CompositeTypeForm, ScalarTypeForm, TemporalForm, ValueForm,
 };
 use filament_exact::{Bounds, Rational, Stop, StorageBudget};
 use ix_trace_rs::implements;
@@ -355,10 +355,7 @@ fn formula_nodes(
 /// emission, re-keyed to the nodes this writer renames, so a consumer of the
 /// plan root never rebuilds or re-acquires them.
 #[implements("FR-277-AC-4")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "The emitter and strict reader share the caller's execution resources."
-)]
+#[allow(clippy::too_many_arguments, reason = "The emitter and strict reader share the caller's execution resources.")]
 pub fn emit_monitor_plan_over(
     retained: &Emission,
     identity: fsl_semantics::library::LibraryName,
@@ -393,7 +390,9 @@ pub fn emit_monitor_plan_over(
                 fsl_package_base::EmitRefusal::OutputLimit(limit)
             }
             StageFailure::Cancelled(cause) => fsl_package_base::EmitRefusal::Cancelled { cause },
-            StageFailure::Stopped(stop) => fsl_package_base::EmitRefusal::Stopped(Box::new(stop)),
+            StageFailure::Stopped(stop) => {
+                fsl_package_base::EmitRefusal::Stopped(Box::new(stop))
+            }
             // The reader's own internal fault is a broken invariant.
             StageFailure::Fault(_) => invariant("the base package does not read back"),
         }
@@ -424,14 +423,7 @@ fn emit_monitor_plan(
     let mut probe = super::NoopEmitProbe;
     let mut nodes = base.resolved_graph().nodes.clone();
     let mut source_map = base.source_map().to_vec();
-    read_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut probe,
-        bounds,
-        storage,
-    )?;
+    read_index_segments(ids, &mut nodes, &mut source_map, &mut probe, bounds, storage)?;
     // The inspection map is read from the structural form, before the
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
@@ -633,11 +625,8 @@ fn emit_monitor_plan(
             ])
         })
         .collect();
-    let rate_text = canonical_rational(
-        plan.max_event_rate,
-        use_budget.bounds(),
-        use_budget.storage(),
-    )?;
+    let rate_text =
+        canonical_rational(plan.max_event_rate, use_budget.bounds(), use_budget.storage())?;
     let uncertainty_text =
         canonical_rational(plan.uncertainty, use_budget.bounds(), use_budget.storage())?;
     let reference = |id: &CheckedNodeId| CheckedTerm::reference(id.clone());
@@ -1544,7 +1533,12 @@ pub(super) fn finish(
     let nodes = super::document_nodes(semantic_graph, &mut probe)?;
     #[cfg(test)]
     WRITTEN_NODES.with(|written| *written.borrow_mut() = nodes.clone());
-    let mut rows = carry_rows(retained, changes, use_budget.bounds(), use_budget.storage())?;
+    let mut rows = carry_rows(
+        retained,
+        changes,
+        use_budget.bounds(),
+        use_budget.storage(),
+    )?;
     super::value_validity_requirements::ordinals::relabel_equality_rows(
         &mut rows.equality_producer_identity_rows,
         &mut rows.equality_fact_witness_rows,

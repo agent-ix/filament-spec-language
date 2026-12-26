@@ -127,13 +127,8 @@ mod stack_safe_tests {
 
     fn rational(value: i64) -> Rational {
         let (bounds, storage) = context();
-        Rational::from_parts(
-            &Integer::from(value),
-            &Integer::from(1_i64),
-            &bounds,
-            &storage,
-        )
-        .expect("a fixture rational")
+        Rational::from_parts(&Integer::from(value), &Integer::from(1_i64), &bounds, &storage)
+            .expect("a fixture rational")
     }
 
     // ---- violation_at -------------------------------------------------
@@ -197,9 +192,7 @@ mod stack_safe_tests {
     fn quantity(magnitude: i64) -> Value {
         Value::Quantity(Quantity::new(
             rational(magnitude),
-            UnitId::Declared(fsl_semantics_value::test_context::simple_key(
-                "fixture", "unit",
-            )),
+            UnitId::Declared(fsl_semantics_value::test_context::simple_key("fixture", "unit")),
         ))
     }
 
@@ -307,10 +300,7 @@ mod stack_safe_tests {
             found.push(Shape::Option(Box::new(first.clone())));
             found.push(Shape::Sequence(vec![first.clone()]));
             for second in &inner {
-                found.push(Shape::Map(
-                    Box::new(first.clone()),
-                    Box::new(second.clone()),
-                ));
+                found.push(Shape::Map(Box::new(first.clone()), Box::new(second.clone())));
                 found.push(Shape::Sequence(vec![first.clone(), second.clone()]));
                 for third in inner.iter().take(5) {
                     found.push(Shape::Sequence(vec![
@@ -341,7 +331,10 @@ mod stack_safe_tests {
             for rest in [vec![], vec!["field".to_owned()]] {
                 let walked = violation_at(&bound, &value, &rest, &types, &bounds, &storage)
                     .expect("the walk completes");
-                assert_eq!(walked, violation_at_recursive(&bound, &value, &rest));
+                assert_eq!(
+                    walked,
+                    violation_at_recursive(&bound, &value, &rest)
+                );
                 if walked.is_some() {
                     hits += 1;
                 } else {

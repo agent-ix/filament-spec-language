@@ -14,8 +14,8 @@ use fsl_foundation::diagnostic::{StageFailure, Staged};
 use ix_trace_rs::implements;
 
 use super::check::Scope;
-use super::check::UntypedKind;
 use super::exact_ops::Exact;
+use super::check::UntypedKind;
 use super::navigation::Navigable;
 use super::refusal::internal::semantic_stage;
 use super::refusal::{AmbiguousMember, CheckCause, MemberCandidate, SemanticCheckRefusal};
@@ -250,13 +250,11 @@ pub(super) fn attribute_candidates<'a>(
     let ends = if derefed {
         Vec::new()
     } else {
-        scope.relationships().navigable_while(
-            scope.types(),
-            object.clone(),
-            member,
-            exact,
-            || fund(std::mem::size_of::<Navigable<'_>>()),
-        )?
+        scope
+            .relationships()
+            .navigable_while(scope.types(), object.clone(), member, exact, || {
+                fund(std::mem::size_of::<Navigable<'_>>())
+            })?
     };
     Ok(fund(0).then_some((field, ends)))
 }
@@ -401,8 +399,7 @@ impl FamilyContract for StateModelFamily {
         let exact = Exact::new(cx.exec.bounds(), cx.exec.storage());
         let (bounds, storage) = (exact.bounds(), exact.storage());
         let stopped = |stop: Stop| super::stage_exec::stop_refusal(location, &stop);
-        let copy =
-            |value_type: &ValueType| value_type.checked_copy(bounds, storage).map_err(stopped);
+        let copy = |value_type: &ValueType| value_type.checked_copy(bounds, storage).map_err(stopped);
         let make = |kind, value_type| {
             Checked::Node(Box::new(NodeDraft {
                 kind,
@@ -472,10 +469,13 @@ impl FamilyContract for StateModelFamily {
                                 span: *member_span,
                             };
                             if *derefed
-                                && !scope
-                                    .relationships()
-                                    .declares_role_for(scope.types(), object.clone(), field, exact)
-                                    .map_err(stopped)?
+                                && !scope.relationships().declares_role_for(
+                                    scope.types(),
+                                    object.clone(),
+                                    field,
+                                    exact,
+                                )
+                                .map_err(stopped)?
                             {
                                 return Err(refuse_absent_dereferenced_model_field(
                                     location,
@@ -796,11 +796,9 @@ pub(crate) fn fault(location: &Location) -> SemanticCheckRefusal {
 mod tests {
     use super::*;
     use crate::check::family::fixtures::{empty_scope, root_location};
-    use crate::check::test_exact::{
-        collection_of, copied, node_key_of, option_of, type_environment,
-    };
     use crate::family::{DiagnosticSink, FamilyContractStageLimits, ScopeStack};
     use filament_checked::model::dispatch::DispatchOperation;
+    use crate::check::test_exact::{collection_of, copied, node_key_of, option_of, type_environment};
     use ix_trace_rs::trace;
 
     fn check_dispatch_arity(arity: usize) -> Result<Checked, SemanticCheckRefusal> {
@@ -980,8 +978,9 @@ mod tests {
             .map(|staged| staged.into_value())
         };
         let composite = ValueType::Composite;
-        let sequence_of =
-            |element| collection_of(CollectionType::new(CollectionKind::Sequence, element, None));
+        let sequence_of = |element| {
+            collection_of(CollectionType::new(CollectionKind::Sequence, element, None))
+        };
         for (actual, required) in [
             (composite(taxed.clone()), composite(money.clone())),
             (composite(money.clone()), composite(money.clone())),
@@ -1003,7 +1002,8 @@ mod tests {
             assert!(
                 matches!(
                     refusal,
-                    Err(StageFailure::Refused(_)) | Err(StageFailure::RefusedWithPayload(_, _))
+                    Err(StageFailure::Refused(_))
+                        | Err(StageFailure::RefusedWithPayload(_, _))
                 ),
                 "the parameter mismatch is a semantic refusal, not a stop"
             );

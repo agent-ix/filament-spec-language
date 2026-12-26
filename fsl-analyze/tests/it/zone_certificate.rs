@@ -1255,7 +1255,7 @@ fn a_cycle_that_leaves_a_clock_unreset_is_accepted() {
                     Some(fsl_foundation::stop_record::StopNeeded {
                         amount: filament_exact::Needed::Exact(listed + 1),
                         unit: fsl_foundation::stop_record::StopUnit::Count,
-                    }),
+                    })
                 )),
             })),
         );
