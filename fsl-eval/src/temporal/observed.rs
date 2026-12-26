@@ -417,6 +417,25 @@ fn activated_at(
     })
 }
 
+/// A retained timed suffix has already admitted its origin activation. With
+/// no captures to restore it can read subsequent operands directly.
+fn enter_timed_activation<L: TemporalLetters + NoteUndefined>(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    letters: &mut L,
+    (index, guarded): (usize, bool),
+    ctx: &mut EvalContext<'_>,
+    carry: &super::TimedCarry,
+) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
+    if carry.position_base() > 0
+        && matches!(clause.activation(), Activation::Origin)
+        && clause.captures().is_empty()
+    {
+        Ok(Some(None))
+    } else {
+        enter_activation(clause, letters, activated_at(clause, index), guarded, ctx)
+    }
+}
+
 /// The cursor of [`step_activations`], over the trace cut at it. A carry that
 /// reads for every breach notes each and goes on: its outcome is then the
 /// undefined value the call read, if any.
@@ -468,8 +487,7 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
             let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
             let held = carry.each.open.remove(&index);
             let guard = guarded && held.is_none();
-            let entered = activated_at(clause, index);
-            match enter_activation(clause, &mut *letters, entered, guard, ctx)? {
+            match enter_timed_activation(clause, &mut *letters, (index, guard), ctx, carry)? {
                 None => continue,
                 Some(Some(outcome)) => match carry.note_breach(index, outcome) {
                     None => continue,
@@ -514,8 +532,7 @@ fn read_open<L: TemporalLetters + NoteUndefined>(
     let open: Vec<usize> = carry.each.open.keys().copied().collect();
     for index in open {
         let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-        let entered = activated_at(clause, index);
-        match enter_activation(clause, &mut *letters, entered, false, ctx)? {
+        match enter_timed_activation(clause, &mut *letters, (index, false), ctx, carry)? {
             None => continue,
             Some(Some(outcome)) => return Ok(Some(outcome)),
             Some(None) => {}
@@ -1508,7 +1525,7 @@ impl ObservedLetters<'_> {
                 .and_then(|slot| samples.get(slot))
                 .map(|sample| (&self.empty, Over::Sample(sample))),
             ObservedPositions::Tape { tape, .. } => slot
-                .and_then(|slot| tape.entries().get(slot))
+                .and_then(|slot| tape.entry(u64::try_from(slot).ok()?))
                 .and_then(|entry| match entry {
                     TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _) => {
                         Some((&self.empty, Over::Sample(sample)))

@@ -246,7 +246,7 @@ impl<'a> ClauseState<'a> {
                 }
                 return Ok(());
             };
-            let Some(TapeEntry::Object(environment)) = self.tape.entries().get(position).cloned()
+            let Some(TapeEntry::Object(environment)) = self.tape.entry(index).cloned()
             else {
                 continue;
             };
@@ -309,7 +309,7 @@ impl<'a> ClauseState<'a> {
         };
         for position in start..self.tape.len() {
             if matches!(
-                self.tape.entries().get(position),
+                self.tape.entry(u64::try_from(position).unwrap_or(u64::MAX)),
                 Some(TapeEntry::Object(_))
             ) {
                 self.tape.replace(
@@ -384,7 +384,10 @@ impl<'a> ClauseState<'a> {
                 });
             }
         }
-        let from = self.descent_floor().unwrap_or(0).min(at);
+        let from = self.descent_floor().unwrap_or(0).min(at).max(self.identity_base);
+        if at < from {
+            return None;
+        }
         let run = descend_positions(
             self.package,
             self.node,
@@ -415,7 +418,7 @@ impl<'a> ClauseState<'a> {
             ))
         };
         let position = atom.position.index();
-        let seen = u64::try_from(self.seen.len()).unwrap_or(u64::MAX);
+        let seen = self.position_count();
         // A silent sample and an aggregate atom have no `holds` observation.
         if position >= seen
             || !matches!(
@@ -428,8 +431,9 @@ impl<'a> ClauseState<'a> {
         let Some(Ok(over)) = self.objects.over.as_ref() else {
             return Err(failure("decisive-snapshot-resolves-over"));
         };
-        let document = usize::try_from(position)
-            .ok()
+        let document = position
+            .checked_sub(self.identity_base)
+            .and_then(|index| usize::try_from(index).ok())
             .and_then(|at| self.seen.get(at))
             .map(|seen| seen.reference.clone())
             .ok_or_else(|| failure("decisive-position-has-a-document"))?;

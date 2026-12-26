@@ -797,7 +797,7 @@ fn admitted_nonfinite_model_snapshot_readings_report_every_breach() {
     use fsl_replay::spine::ProgressLowerBoundary;
 
     let mut documents = ModelDocuments::new(document(false));
-    let refs: Vec<_> = [0, 0, 2, 0, 0, 2, 2, 0]
+    let refs: Vec<_> = [0, 0, 2, 0, 0, 2, 2, 0, 0, 0]
         .into_iter()
         .enumerate()
         .map(|(index, value)| documents.start(&format!("breach-{index}"), &[("c1", value)]))
@@ -851,7 +851,8 @@ fn admitted_nonfinite_model_snapshot_readings_report_every_breach() {
                 &compiled.selections
             },
         };
-        let limit = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
+        let mut limit = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
+        limit.retained_identities = 4;
         let mut session = crate::monitor_incremental::MonitorSession::open(
             compiled.unit.package(), open(), &limit, &cancel,
         )
@@ -888,8 +889,16 @@ fn admitted_nonfinite_model_snapshot_readings_report_every_breach() {
                     }
                 }
             }
-            if at == 3 {
+            if at == 3 || at == 7 {
                 let saved = session.checkpoint().unwrap();
+                if at == 7 {
+                    let doc: serde_json::Value =
+                        serde_json::from_slice(saved.as_bytes()).unwrap();
+                    let live: serde_json::Value =
+                        serde_json::from_str(doc["clauses"][0]["state"].as_str().unwrap()).unwrap();
+                    assert!(live["identity_window"]["base"].as_u64().unwrap() > 0, "{kind:?}");
+                    assert!(live["snapshot_over"].is_string(), "{kind:?}");
+                }
                 session = crate::monitor_incremental::MonitorSession::resume(
                     compiled.unit.package(), &saved, open(), &limit, &cancel,
                 ).unwrap_or_else(|failure| panic!("{kind:?} resume: {failure:?}"));

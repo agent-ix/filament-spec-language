@@ -3028,14 +3028,15 @@ impl<'a> ClauseState<'a> {
             self.identity_limit = Some(limit);
         }
         if self.open.kind == ClauseTraceKind::Timed
-            && self.reading == Reading::Observed
+            && matches!(self.reading, Reading::Observed | Reading::Snapshot)
             && self.node.clause().captures().is_empty()
         {
             self.identity_limit = Some(limit);
         }
         if self.open.kind.carries_progress() {
             self.monitor_progress = Some(limit);
-            if self.reading == Reading::Observed && self.node.clause().aggregates().is_empty()
+            if matches!(self.reading, Reading::Observed | Reading::Snapshot)
+                && self.node.clause().aggregates().is_empty()
                 && self.node.clause().captures().is_empty()
             {
                 self.identity_limit = Some(limit);
@@ -3091,7 +3092,14 @@ impl<'a> ClauseState<'a> {
         let first = self.evidence_base();
         let undefined_document = undefined
             .filter(|at| *at < first)
-            .map(|at| sample_index(at, None));
+            .and_then(|at| {
+                if self.reading == Reading::Snapshot {
+                    let offset = usize::try_from(at.checked_sub(self.identity_base)?).ok()?;
+                    self.seen.get(offset).map(|position| position.reference.clone())
+                } else {
+                    Some(sample_index(at, None))
+                }
+            });
         fsl_replay_engine::observed_counterexample::MonitorPrefix {
             first,
             undefined_document,
@@ -3102,7 +3110,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FSpec-FR-364-AC-30")]
     pub fn evict_identities(&mut self) {
         if self.open.kind == ClauseTraceKind::Timed
-            && self.reading == Reading::Observed
+            && matches!(self.reading, Reading::Observed | Reading::Snapshot)
             && self.node.clause().captures().is_empty()
         {
             self.start_timed_window();
@@ -3128,7 +3136,10 @@ impl<'a> ClauseState<'a> {
                 .forget_before(self.open_window.get_mut().position_base().min(scan));
             if self.progress_following {
                 self.evict_progress_positions(scan);
-            } else if self.identity_limit.is_some() && self.evidence_base() > self.identity_base {
+            } else if self.reading == Reading::Observed
+                && self.identity_limit.is_some()
+                && self.evidence_base() > self.identity_base
+            {
                 self.evict_quiet_progress(scan);
             }
             return;
@@ -3164,6 +3175,7 @@ impl<'a> ClauseState<'a> {
         self.tape
             .forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         self.texts.retain(|position, _| *position >= base);
+        self.objects.bytes.retain(|position, _| *position >= base);
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             if let Some(TraceInput::Timed { prefix, .. }) = listing {
                 prefix.drain(..drop.min(prefix.len()));
@@ -3224,6 +3236,7 @@ impl<'a> ClauseState<'a> {
         self.seen.drain(..drop);
         self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
         self.texts.retain(|index, _| *index >= base);
+        self.objects.bytes.retain(|index, _| *index >= base);
         for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
             match listing {
                 Some(TraceInput::Progressed { trace, .. }) => { trace.drain(..drop.min(trace.len())); }
@@ -3352,6 +3365,13 @@ impl<'a> ClauseState<'a> {
         if let Some(origin) = self.progress_origin {
             document["progress_origin"] = json!(origin);
         }
+        if self.reading == Reading::Snapshot && self.identity_base > 0 {
+            let Some(Ok(over)) = &self.objects.over else {
+                return Err(refusal::fault("snapshot-suffix-retains-its-binding"));
+            };
+            document["snapshot_over"] = capture_json(&Value::Reference(over.clone()), ctx)?
+                .ok_or_else(|| refusal::fault("snapshot-binding-has-a-state-form"))?;
+        }
         if let Some(summaries) = &self.progress_checkpoint {
             document["progress_checkpoint"] = serde_json::to_value(summaries)
                 .map_err(|_| refusal::fault("window-primary-summary-serializes"))?;
@@ -3425,6 +3445,7 @@ impl<'a> ClauseState<'a> {
         let identity_window = object.get("identity_window");
         let progress_origin = object.get("progress_origin");
         let progress_checkpoint = object.get("progress_checkpoint");
+        let snapshot_over = object.get("snapshot_over");
         if object.len()
             != MEMBERS.len()
                 + usize::from(timed)
@@ -3432,6 +3453,7 @@ impl<'a> ClauseState<'a> {
                 + usize::from(identity_window.is_some())
                 + usize::from(progress_origin.is_some())
                 + usize::from(progress_checkpoint.is_some())
+                + usize::from(snapshot_over.is_some())
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || object["format"] != CLAUSE_STATE_FORMAT
@@ -3469,6 +3491,20 @@ impl<'a> ClauseState<'a> {
             state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
         } else if progress_origin.is_some() {
             return Err(mismatch());
+        }
+        if (state.reading == Reading::Snapshot && state.identity_base > 0)
+            != snapshot_over.is_some()
+        {
+            return Err(mismatch());
+        }
+        if let Some(saved) = snapshot_over {
+            let Some(Value::Reference(over)) = capture_of(package, saved, ctx)? else {
+                return Err(mismatch());
+            };
+            if request.over.as_ref().is_none_or(|object| over.object().as_str() != object.key) {
+                return Err(mismatch());
+            }
+            state.objects.over = Some(Ok(over));
         }
         let mut open_activations = None;
         let mut timed_cursor = None;
@@ -3658,11 +3694,21 @@ impl<'a> ClauseState<'a> {
                 TimedPrimary::False { at } if at < state.position_count() => state.first_timed_violation(at, &report),
                 TimedPrimary::False { .. } => return Err(mismatch()),
                 TimedPrimary::Undefined { at } => {
-                    let sample = match state.tape.entry(at) {
-                        Some(TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _)) => sample,
+                    let read = match state.tape.entry(at) {
+                        Some(TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _)) => {
+                            read_sample_stop(package, clause, sample, at, ctx)
+                        }
+                        Some(TapeEntry::Object(environment)) => {
+                            let Some(Ok(over)) = &state.objects.over else {
+                                return Err(mismatch());
+                            };
+                            fsl_eval::temporal::read_object_stop(
+                                package, clause, (environment, over), at, ctx,
+                            )
+                        }
                         _ => return Err(mismatch()),
                     };
-                    let undefined = read_sample_stop(package, clause, sample, at, ctx).undefined.ok_or_else(mismatch)?;
+                    let undefined = read.undefined.ok_or_else(mismatch)?;
                     state.undefined_breach(undefined, ctx)
                 }
             };
@@ -3672,7 +3718,7 @@ impl<'a> ClauseState<'a> {
             return Ok(state);
         }
         if timed && (state.identity_base > 0 || state.timed_searching) {
-            if state.reading != Reading::Observed
+            if !matches!(state.reading, Reading::Observed | Reading::Snapshot)
                 || !state.node.clause().captures().is_empty()
                 || ["values", "pinned", "atoms", "captures"]
                     .iter()
@@ -3733,6 +3779,9 @@ impl<'a> ClauseState<'a> {
             state.open_window.get_mut().restore_progress(open);
             state.progress_checkpoint = Some(summaries);
         } else if state.progress_origin.is_some() {
+            if state.reading == Reading::Snapshot {
+                state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;
+            }
             let evaluated = object["evaluated"].as_object().ok_or_else(mismatch)?;
             let seen = evaluated.get("seen").and_then(Json::as_u64)
                 .and_then(|seen| usize::try_from(seen).ok()).filter(|seen| *seen <= state.seen.len()).ok_or_else(mismatch)?;

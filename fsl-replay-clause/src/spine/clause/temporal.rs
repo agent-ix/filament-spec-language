@@ -3965,7 +3965,10 @@ fn with_evidence_window(
     let suffix = TraceInput::Finite(trace.documents().skip(skip).cloned().collect());
     let undefined_document = undefined.as_ref()
         .filter(|reading| reading.position.index() < first)
-        .map(|reading| sample_index(reading.position.index(), None));
+        .and_then(|reading| {
+            let offset = usize::try_from(reading.position.index().checked_sub(tape.listing_base)?).ok()?;
+            trace.documents().nth(offset).cloned()
+        });
     let monitor = fsl_replay_engine::observed_counterexample::MonitorPrefix { first, undefined_document };
     with_counterexample_from(clause, &suffix, disposition, undefined, monitor)
 }
