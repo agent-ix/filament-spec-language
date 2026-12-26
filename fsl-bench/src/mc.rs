@@ -1283,12 +1283,17 @@ mod tests {
     }
 
     #[test]
-    #[trace("NFR-141-AC-10")]
-    fn observation_smallest_size_keeps_the_state_count_fixed() {
+    #[trace("NFR-141-AC-10", "NFR-141-AC-32")]
+    fn observation_growth_keeps_the_state_count_fixed() {
         let parser = ParserContext::new();
-        for records in [1, 8] {
+        for records in [1, 8, 50, 400] {
             let world = observation(records, &parser).expect("the model builds");
+            let started = std::time::Instant::now();
             assert_eq!(run_observation(&world).expect("runs"), work(2, 2));
+            println!(
+                "{records} unrelated populations: two states and two edges in {:?}",
+                started.elapsed()
+            );
         }
     }
 

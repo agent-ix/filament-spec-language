@@ -1240,6 +1240,26 @@ fn a_false_activation_outranks_a_pending_one() {
     };
 }
 
+#[test]
+#[trace("FR-501-AC-34")]
+fn exact_windows_visit_only_their_indexed_positions() {
+    let each = clause("on each (q: Counter)", "always[0,2] holds(p)");
+    for count in [8_000, 16_000] {
+        let rows = (0..count).map(|stamp| p(stamp, "T")).collect();
+        let input = request(rows, count + 1, Some(count + 1));
+        let started = std::time::Instant::now();
+        let evaluation = run_with(&each, &input, None).expect("point windows evaluate");
+        assert!(matches!(evaluation.verdict, WindowVerdict::Holds));
+        let scans = 3 * count - 3;
+        assert_eq!(evaluation.visits, scans + count + count);
+        println!(
+            "{count} point observations: {} visits in {:?}",
+            evaluation.visits,
+            started.elapsed()
+        );
+    }
+}
+
 /// FR-501-AC-12 (row 23, 26): a run whose deadline has passed returns
 /// `Incomplete`, the same request completes under a live handle, and equal
 /// inputs give equal results.

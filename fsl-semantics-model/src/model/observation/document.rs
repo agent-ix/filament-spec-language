@@ -7,7 +7,7 @@ use super::{admission_record, AdmissionRecordExt};
 mod clock_size;
 #[cfg(feature = "test-support")]
 pub use super::ObservationFixtureRefusal;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use filament_exact::{
     Bounds, CollectionKind, FieldValue, Integer, ObjectId, ObjectReference, SemanticStop, Stop,
@@ -25,6 +25,7 @@ use super::{
     ObservationLimits, OutOfRange, PathStep, PostStateRange, RawForm, RawNative, RawNativeKind,
     RawValue, ReadSteps, RecordFailure, SelectedObject, SnapshotValue,
 };
+use crate::model::domain_package::PopulationRecord;
 use crate::model::key::PopulationKey;
 use crate::model::object_environment::{
     ObjectEnvironment, ReferenceOriginBuilder, ReferenceOriginLocus, ReferenceOriginPrefix,
@@ -1107,37 +1108,19 @@ pub(super) fn find_declaration<'v>(
     })
 }
 
-struct PopulationInfo {
-    key: DeclarationKey,
-    member_types: Vec<DeclarationKey>,
-}
-
 pub(super) fn has_population(views: &[ModelView], identity: &str) -> bool {
     find_population(views, identity).is_some()
 }
 
+#[implements("NFR-141-AC-32")]
 fn find_population<'v>(
     views: &'v [ModelView],
     identity: &str,
-) -> Option<(&'v ModelView, PopulationInfo)> {
-    for view in views {
-        for record in &view.view.domain_package().records {
-            if let crate::model::domain_package::DomainPackageRecord::Population(population) =
-                record
-            {
-                if population.key.node == identity {
-                    return Some((
-                        view,
-                        PopulationInfo {
-                            key: population.key.clone(),
-                            member_types: population.member_types.clone(),
-                        },
-                    ));
-                }
-            }
-        }
-    }
-    None
+) -> Option<(&'v ModelView, &'v PopulationRecord)> {
+    views.iter().find_map(|view| {
+        let population = view.view.model_index().population_named(identity)?;
+        Some((view, population))
+    })
 }
 
 /// A malformed node key of an already-compiled declaration is the internal
@@ -5591,6 +5574,7 @@ fn holds_references(value_type: &filament_exact::ValueType) -> bool {
 /// reference-valued parameter names ([`parameter_populations`]): required
 /// in the pre snapshot of an invocation or a `PreCall` selection, and
 /// empty everywhere else.
+#[implements("FR-106-AC-65", "NFR-141-AC-32")]
 pub(super) fn check_population_completeness(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -5614,11 +5598,15 @@ pub(super) fn check_population_completeness(
         required.insert(name.to_owned());
     }
     required.extend(parameter_populations.iter().cloned());
+    let mut listed = HashMap::new();
+    for entry in populations {
+        listed.entry(entry.population.as_str()).or_insert(entry);
+    }
     let mut records = None;
     loop {
         let mut grew = false;
         for name in required.clone() {
-            let Some(entry) = populations.iter().find(|entry| entry.population == name) else {
+            let Some(entry) = listed.get(name.as_str()) else {
                 continue;
             };
             for object in &entry.objects {
@@ -5671,18 +5659,19 @@ pub(super) fn check_population_completeness(
         .iter()
         .map(|entry| entry.population.as_str())
         .collect();
+    let mut named: HashSet<&str> = listed.keys().copied().collect();
     for name in self_population
         .into_iter()
         .chain(parameter_populations.iter().map(String::as_str))
     {
-        if !walk_order.contains(&name) {
+        if named.insert(name) {
             walk_order.push(name);
         }
     }
     // A declared population only an instance end made required follows them
     // all (check 6.8 admitted only declared populations at instance ends).
     for name in super::relationships::end_populations(extents) {
-        if required.contains(name) && !walk_order.contains(&name) {
+        if required.contains(name) && named.insert(name) {
             walk_order.push(name);
         }
     }
@@ -5691,7 +5680,7 @@ pub(super) fn check_population_completeness(
     // missing row. A name no view declares is no population; check 8 settles
     // a reference into it.
     for name in &required {
-        if !walk_order.contains(&name.as_str()) && find_population(views, name).is_some() {
+        if !named.contains(name.as_str()) && find_population(views, name).is_some() {
             walk_order.push(name);
         }
     }
@@ -6246,6 +6235,7 @@ fn copy_fields(
 /// document lists, in the document's order, with its objects.
 #[implements("FR-226-AC-9")]
 #[implements("FR-106-AC-91")]
+#[implements("NFR-141-AC-32")]
 pub(super) fn admit_initial_populations(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -6302,27 +6292,27 @@ pub(super) fn admit_initial_populations(
         bounds,
         storage,
     )?;
-    let mut admitted: Vec<(String, AdmittedPopulation)> = Vec::new();
+    let mut admitted = Vec::new();
+    let mut indices = HashMap::new();
     for entry in populations {
-        if admitted.iter().any(|(name, _)| *name == entry.population) {
-            continue;
-        }
-        let (_, info) = find_population(views, &entry.population)
-            .ok_or_else(|| fault("listed-population-unresolved"))?;
-        admitted.push((
-            entry.population.clone(),
-            AdmittedPopulation {
-                key: info.key,
+        if let std::collections::hash_map::Entry::Vacant(slot) =
+            indices.entry(entry.population.as_str())
+        {
+            let (_, info) = find_population(views, &entry.population)
+                .ok_or_else(|| fault("listed-population-unresolved"))?;
+            slot.insert(admitted.len());
+            admitted.push(AdmittedPopulation {
+                key: info.key.clone(),
                 objects: Vec::new(),
-            },
-        ));
+            });
+        }
     }
     for (index, ((reference, fields), holder)) in
         values.objects.iter().zip(&values.holders).enumerate()
     {
-        let (_, population) = admitted
-            .iter_mut()
-            .find(|(name, _)| name == holder)
+        let population = indices
+            .get(holder.as_str())
+            .and_then(|position| admitted.get_mut(*position))
             .ok_or_else(|| fault("object-holder-unlisted"))?;
         population.objects.push(AdmittedObject {
             reference: reference.clone(),
@@ -6334,10 +6324,7 @@ pub(super) fn admit_initial_populations(
     let environment = finish_populations(types, values, bounds, storage)?.environment;
     Ok(AdmittedInitial {
         environment,
-        populations: admitted
-            .into_iter()
-            .map(|(_, population)| population)
-            .collect(),
+        populations: admitted,
         extents,
     })
 }
@@ -6436,6 +6423,7 @@ pub(super) fn subsetting_meter(ancestor_steps: u64) -> crate::model::population:
 /// denied charge is the result. The meter's limits are the published
 /// population admission defaults with the caller's `ancestor_steps`.
 #[implements("FR-106-AC-91")]
+#[implements("NFR-141-AC-32")]
 pub(super) fn check_population_subsetting(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -6445,7 +6433,6 @@ pub(super) fn check_population_subsetting(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), AdmissionFailure> {
-    use crate::model::domain_package::DomainPackageRecord;
     use crate::model::population::{check_subsetting, AdmissionOutcome, PopulationMember};
 
     // The caller's meter: one per admission, so a pre and a post snapshot
@@ -6458,22 +6445,8 @@ pub(super) fn check_population_subsetting(
         let Some((view, _)) = find_population(views, &entry.population) else {
             continue;
         };
-        let records = &view.view.domain_package().records;
-        let involved: Vec<&crate::model::domain_package::FieldMemberRecord> = records
-            .iter()
-            .filter_map(|record| match record {
-                DomainPackageRecord::FieldMember(field) => Some(field),
-                _ => None,
-            })
-            .filter(|field| {
-                !field.subsets.is_empty()
-                    || records.iter().any(|other| {
-                        matches!(other, DomainPackageRecord::FieldMember(user)
-                            if user.subsets.contains(&field.key))
-                    })
-            })
-            .collect();
-        if involved.is_empty() {
+        let involved = view.view.model_index().subsetting_fields();
+        if involved.len() == 0 {
             continue;
         }
         let mut members = Vec::new();
@@ -6493,7 +6466,7 @@ pub(super) fn check_population_subsetting(
                 .attributes(reference.object_type().clone())
                 .ok_or_else(|| fault("subset-object-attributes-unresolved"))?;
             let object = reference.object().as_str().to_owned();
-            for field in &involved {
+            for field in involved.clone() {
                 let Some(slot) = slot_name(view, declared, &field.key, &field.owner) else {
                     continue;
                 };
