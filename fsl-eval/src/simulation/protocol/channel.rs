@@ -983,7 +983,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// PD-4 for a waiting `send`: `full-queue` when some payload its
     /// constraint admits waits only on its queue's capacity, else
     /// `constraint`.
-    #[implements("FR-206-AC-14")]
+    #[implements("FR-206-AC-17")]
     pub(super) fn send_cause(
         &self,
         state: &ProtocolState<M>,

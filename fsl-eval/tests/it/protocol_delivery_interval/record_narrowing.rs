@@ -3,7 +3,7 @@
 
 use super::{route, subject, system, with_payload, Fixture, OTHER_POPULATION, PACKAGE_NAME, TYPE};
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc};
+use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc, SendOutcome, WaitCause};
 use fsl_eval::simulation::{ExpansionFailure, SubjectSystem, TransitionSystem};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -242,5 +242,83 @@ fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
             with_package(&safe_first, expand_target).expect("package narrowed domain"),
             after
         );
+    }
+}
+
+fn waiting_send_fixture(residual: &str, max_candidates: u64) -> Fixture {
+    let run = format!(
+        "sequence Main {{
+           send Fill via Pay as (filled: Payload) {{
+             filled.part = input.code and filled.workItems = 0 and filled.ok and not filled.free
+           }};
+           send Target via Pay as (r: Payload) {{
+             r.part = input.code and r.workItems <= 1 and r.ok and {residual}
+           }};
+         }}"
+    );
+    let mut fixture = with_payload(
+        "exactly-once-premise",
+        1,
+        "block",
+        &run,
+        (RECORDS, "Payload", "m.part"),
+        bound_model_code,
+    );
+    fixture.max_candidates = max_candidates;
+    fixture
+}
+
+fn waiting_send_cause(system: &ProtocolSystem<'_, Sc>) -> Result<WaitCause, ExpansionFailure> {
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let roots = system.try_initial(&mut ctx).expect("initial states settle");
+    let [root] = roots.as_slice() else {
+        panic!("one root")
+    };
+    let fill = system.successors(root, &mut ctx).expect("fill the queue");
+    let [(send, state)] = fill.successors.as_slice() else {
+        panic!("one filling send")
+    };
+    assert_eq!(
+        send.send_record().expect("filling send record").outcome(),
+        SendOutcome::Accepted
+    );
+    let blocked = system.blocked(state, &[send], &mut ctx)?;
+    let [waiting] = blocked.as_slice() else {
+        panic!("one waiting send: {blocked:?}")
+    };
+    assert_eq!(waiting.rest_point.node.as_deref(), Some("Main/Target"));
+    Ok(waiting.cause.clone())
+}
+
+#[test]
+#[trace("FR-206-AC-17")]
+fn narrowed_protocol_records_diagnose_waiting_sends_at_the_candidate_bound() {
+    let cases = [
+        (
+            "r.workItems != 0",
+            WaitCause::FullQueue {
+                channel: "P::Pay".to_owned(),
+            },
+        ),
+        ("r.workItems > 1", WaitCause::Constraint),
+    ];
+    for (residual, expected) in cases {
+        let exact = waiting_send_fixture(residual, 4);
+        assert_eq!(waiting_send_cause(&system(&exact)), Ok(expected.clone()));
+        assert_eq!(with_package(&exact, waiting_send_cause), Ok(expected));
+
+        let below = waiting_send_fixture(residual, 3);
+        let stop = waiting_send_cause(&system(&below)).expect_err("fourth candidate is stopped");
+        let ExpansionFailure::Stopped(record) = &stop else {
+            panic!("{stop:?}")
+        };
+        assert_eq!(record.setting, Some("expansion.max_candidates"));
+        assert_eq!(record.bound, Some(3));
+        assert_eq!(
+            record.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(4))
+        );
+        assert_eq!(with_package(&below, waiting_send_cause), Err(stop));
     }
 }
