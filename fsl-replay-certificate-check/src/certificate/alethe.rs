@@ -2293,20 +2293,35 @@ impl Step {
         }
     }
 
+    #[implements("FR-314-AC-25")]
+    fn closes_subproof(&self) -> bool {
+        let Some(subproof) = &self.closes else {
+            return false;
+        };
+        let Some(last) = &subproof.last else {
+            return false;
+        };
+        if !subproof.discharges_exactly {
+            return false;
+        }
+        let mut expected: Vec<_> = subproof.discharged.iter().map(Term::not).collect();
+        expected.extend(last.iter().cloned());
+        if is_clause(&self.clause, &expected) {
+            return true;
+        }
+        last.is_empty()
+            && self.clause.split_last().is_some_and(|(literal, rest)| {
+                literal.is_symbol("false") && is_clause(rest, &expected)
+            })
+    }
+
     #[allow(clippy::too_many_lines)] // one arm per checked rule, as the rule table lists them
     fn follows(&self, rule: Rule) -> bool {
         let clause = self.clause.as_slice();
         let no_premises = self.premises.is_empty();
         let not = Term::not;
         match rule {
-            Rule::Subproof => self.closes.as_ref().is_some_and(|subproof| {
-                let Some(last) = &subproof.last else {
-                    return false;
-                };
-                let mut expected: Vec<Rc<Term>> = subproof.discharged.iter().map(not).collect();
-                expected.extend(last.iter().cloned());
-                subproof.discharges_exactly && is_clause(clause, &expected)
-            }),
+            Rule::Subproof => self.closes_subproof(),
             // Decided in `check`, against its subproof.
             Rule::Bind => false,
             Rule::Refl => match clause {

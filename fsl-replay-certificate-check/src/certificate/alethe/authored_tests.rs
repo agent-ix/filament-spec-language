@@ -27,7 +27,7 @@ fn commands(stdout: &[u8]) -> &[u8] {
         .expect("fixture is an UNSAT result followed by a proof list")
 }
 
-#[trace("TC-893", "FR-314-AC-21")]
+#[trace("TC-893", "FR-314-AC-21", "FR-314-AC-25")]
 #[test]
 fn cvc5_authored_integer_proofs_refute_their_queries() {
     let cases: [(&str, &[u8], &[u8]); 2] = [
@@ -65,17 +65,70 @@ fn cvc5_authored_integer_proofs_refute_their_queries() {
             "{role} must end with an empty clause"
         );
 
-        let stronger_claim = super::read_query(
+        let unrelated_query = super::read_query(
             b"(declare-const x Int) (declare-const y Int) (assert true)",
             &ctx,
         )
         .unwrap()
         .unwrap();
-        assert_eq!(proof.invalid_step(&stronger_claim, &ctx).unwrap(), Some(0));
+        assert_eq!(proof.invalid_step(&unrelated_query, &ctx).unwrap(), Some(0));
         assert!(matches!(
             super::read_proof(&proof_bytes[..proof_bytes.len() - 2], &query, &ctx),
             Reading::Malformed
         ));
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-25")]
+#[test]
+fn authored_subproof_padding_cannot_change_the_discharged_clause() {
+    let root = exec_fixture::Root::new();
+    let ctx = root.ctx();
+    let query = super::read_query(include_bytes!("fixtures/step.normal.smt2"), &ctx)
+        .unwrap()
+        .unwrap();
+    let proof = std::str::from_utf8(commands(include_bytes!("fixtures/step.normal.out"))).unwrap();
+    let original =
+        "(step t85 (cl @p_40 @p_55 @p_54 false) :rule subproof :discharge (t85.a0 t85.a1 t85.a2))";
+    assert_eq!(
+        proof.matches(original).count(),
+        1,
+        "mutate exactly one closing command"
+    );
+    let mutations = [
+        (
+            "(step t85 (cl @p_40 @p_55 @p_54) :rule subproof :discharge (t85.a0 t85.a1 t85.a2))",
+            None,
+        ),
+        (
+            "(step t85 (cl @p_40 @p_55 @p_54 true) :rule subproof :discharge (t85.a0 t85.a1 t85.a2))",
+            Some(136),
+        ),
+        (
+            "(step t85 (cl @p_40 @p_55 false) :rule subproof :discharge (t85.a0 t85.a1 t85.a2))",
+            Some(136),
+        ),
+        (
+            "(step t85 (cl @p_40 @p_55 @p_54 false) :rule subproof :discharge (t85.a0 t85.a1))",
+            Some(136),
+        ),
+    ];
+    for (closing, invalid) in mutations {
+        let mutated = proof.replace(original, closing);
+        // Removing the neutral `false` does not change the closing clause,
+        // but downstream solver commands do explicitly carry that literal.
+        // Check the affected command and its valid proof prefix in isolation.
+        let prefix_end = mutated.find(closing).unwrap() + closing.len();
+        let Reading::Read(prefix) =
+            super::read_proof(&mutated.as_bytes()[..prefix_end], &query, &ctx)
+        else {
+            panic!("the proof prefix must parse");
+        };
+        assert_eq!(
+            prefix.invalid_step(&query, &ctx).unwrap(),
+            invalid,
+            "{closing}"
+        );
     }
 }
 
@@ -165,6 +218,11 @@ fn symmetry_requires_a_visible_unchanged_unit_equality() {
         (
             "(assume a (= x y))
              (step b (cl (= x y) p) :rule symm :premises (a))",
+            Some(1),
+        ),
+        (
+            "(step a (cl (not (and (= x y) p)) (= x y)) :rule and_pos :args (0))
+             (step b (cl (= x y)) :rule symm :premises (a))",
             Some(1),
         ),
         (
