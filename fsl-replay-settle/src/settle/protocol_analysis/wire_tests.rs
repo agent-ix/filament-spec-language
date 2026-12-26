@@ -134,7 +134,7 @@ fn protocol_stop_record_round_trips_canonical_counters_and_rejects_edits() {
         "stop": {
             "cause": "search-limit",
             "setting": "model_check.max_states",
-            "bound": u64::MAX.to_string(),
+            "bound": "5",
             "needed": {"kind": "at-least", "amount": u64::MAX.to_string(), "unit": "count"},
             "location": null,
             "call_stack": null,

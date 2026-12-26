@@ -2119,18 +2119,18 @@ mod analyze_spill {
         let stop = &mut valid["cause"]["stop"];
         stop["cause"] = json!("search-limit");
         stop["setting"] = json!("model_check.max_states");
-        stop["bound"] = json!(u64::MAX.to_string());
+        stop["bound"] = json!("5");
         stop["needed"] = json!({"kind": "exact", "amount": u64::MAX.to_string(), "unit": "count"});
-        stop["position"] = json!({"kind": "state", "index": u64::MAX.to_string()});
-        stop["steps"] = json!("0");
+        stop["position"] = json!({"kind": "state", "index": "0"});
+        stop["steps"] = json!(u64::MAX.to_string());
 
         let stop = read(&valid)
             .expect("canonical stops still read")
             .stop
             .unwrap();
-        assert_eq!(stop.bound, Some(u64::MAX));
+        assert_eq!(stop.bound, Some(5));
         assert_eq!(stop.needed.unwrap().amount, Needed::Exact(u64::MAX));
-        assert_eq!(stop.steps, Some(0));
+        assert_eq!(stop.steps, Some(u64::MAX));
 
         for member in ["bound", "needed/amount", "position/index", "steps"] {
             let pointer = format!("/cause/stop/{member}");
