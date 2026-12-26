@@ -286,6 +286,60 @@ fn qsl5004_native_incomplete_items_report_their_exploration() {
     counts(item, 1, "End");
     assert_eq!(item["record"]["cause"]["kind"], "cancelled", "{item}");
     assert_eq!(item["record"]["cause"]["source"], "deadline", "{item}");
+
+    let interrupted = cancel_during_second_expansion(&request);
+    let first = interrupted.item(0);
+    counts(&first, 0, "Back");
+    assert_eq!(first["record"]["cause"]["kind"], "cancelled", "{first}");
+    assert_eq!(first["record"]["cause"]["source"], "deadline", "{first}");
+    let skipped = interrupted.item(1);
+    assert_eq!(skipped["request_index"], 1, "{skipped}");
+    assert_eq!(skipped["claim_name"], "End", "{skipped}");
+    assert_eq!(label(&skipped), "incomplete", "{skipped}");
+    assert_eq!(skipped["record"]["cause"]["kind"], "cancelled", "{skipped}");
+    assert_eq!(
+        skipped["record"]["cause"]["source"], "deadline",
+        "{skipped}"
+    );
+    assert!(skipped.get("exploration").is_none(), "{skipped}");
+}
+
+/// Trip the real verdict token on the first poll after the engine begins
+/// to generate the second state's expansion. The first expansion has
+/// already placed its successor and edge in the graph.
+fn cancel_during_second_expansion(path: &std::path::Path) -> crate::analyze_cli_support::Run {
+    use crate::analyze_cli_support::{Fr290, Run};
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::model::take_expansion_counts;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let owner = Arc::new(OnceLock::<Cancel>::new());
+    let observer = Arc::downgrade(&owner);
+    let generated = AtomicU64::new(0);
+    let _ = take_expansion_counts();
+    let cancel = Cancel::observing(move || {
+        let count = take_expansion_counts().engine_generated;
+        if count != 0 && generated.fetch_add(count, Ordering::Relaxed) + count >= 2 {
+            let owner = observer.upgrade().expect("the command owns its token");
+            owner
+                .get()
+                .expect("installed command token")
+                .cancel(CancelCause::Deadline);
+        }
+    });
+    owner
+        .set(cancel.clone())
+        .expect("set the observed command token once");
+    let result = fsl_command::command::analyze_with_providers(
+        path,
+        &mut Fr290,
+        Vec::new(),
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &cancel,
+    );
+    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+    Run::from_analyze_result(result)
 }
 
 /// FR-628-AC-4, AC-5: the evidence's instance key is the typed canonical

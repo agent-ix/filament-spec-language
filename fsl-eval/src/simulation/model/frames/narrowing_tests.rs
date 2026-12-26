@@ -35,8 +35,9 @@ const PACKAGE: &str = "test/rover";
 #[test]
 fn qsl5004_two_object_wide_frame_solves_both_objects() {
     const LIMIT: u64 = 2_048;
-    let apply = |system: ModelSystem<'_>| {
-        let (applications, used) = apply_pair(&system, LIMIT);
+    const ROUTE_LIMIT: u64 = 64;
+    let apply = |system: ModelSystem<'_>, limit| {
+        let (applications, used) = apply_pair(&system, limit);
         let successors = applications.map(|applications| {
             assert!(applications.findings.is_empty());
             for applied in &applications.successors {
@@ -51,7 +52,7 @@ fn qsl5004_two_object_wide_frame_solves_both_objects() {
         (successors, used)
     };
     let receiver_only = two_object_world(true, PostForm::Direct);
-    let (receiver, used) = apply(receiver_only.system());
+    let (receiver, used) = apply(receiver_only.system(), ROUTE_LIMIT);
     assert_eq!(used, 5);
     assert_eq!(
         receiver
@@ -61,23 +62,34 @@ fn qsl5004_two_object_wide_frame_solves_both_objects() {
         1
     );
     assert_eq!(
-        receiver_only.with_package_system(apply),
+        receiver_only.with_package_system(|system| apply(system, ROUTE_LIMIT)),
         (receiver.clone(), used)
     );
 
-    for post in [PostForm::Direct, PostForm::Hidden, PostForm::Aliased] {
+    let wide = two_object_world(false, PostForm::Direct);
+    assert_eq!(apply(wide.system(), ROUTE_LIMIT), (receiver.clone(), 5));
+    assert_eq!(
+        wide.with_package_system(|system| apply(system, ROUTE_LIMIT)),
+        (receiver, 5)
+    );
+
+    for post in [PostForm::Hidden, PostForm::Aliased] {
         let world = two_object_world(false, post);
-        let (source, used) = apply(world.system());
-        if matches!(post, PostForm::Direct) {
-            assert_eq!(source, receiver);
-            assert_eq!(used, 5);
-        } else {
-            assert!(
-                matches!(&source, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates))
-            );
-            assert_eq!(used, LIMIT);
-        }
-        assert_eq!(world.with_package_system(apply), (source, used));
+        let system = world.system();
+        let (source, used) = apply_pair(&system, LIMIT);
+        assert!(
+            matches!(&source, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates))
+        );
+        assert_eq!(used, LIMIT);
+        let (source, used) = apply(system, ROUTE_LIMIT);
+        assert!(
+            matches!(&source, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates))
+        );
+        assert_eq!(used, ROUTE_LIMIT);
+        assert_eq!(
+            world.with_package_system(|system| apply(system, ROUTE_LIMIT)),
+            (source, used)
+        );
     }
 }
 
@@ -125,7 +137,7 @@ fn qsl5004_true_right_guard_preserves_bounds_and_undefined_findings() {
             keyed_applications(&reference, &enumerated)
         );
         assert_eq!(undetermined(&solved).len(), findings);
-        assert_eq!(undetermined(&solved), undetermined(&enumerated));
+        assert_eq!(view(&solved).1, view(&enumerated).1);
     };
     compare("target.b = pre(target.b)", 4095, 2_048, 5, 0);
     compare("target.b = pre(target.b) and self.isReady()", 3, 8, 8, 1);
