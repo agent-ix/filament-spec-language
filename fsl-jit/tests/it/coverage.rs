@@ -139,12 +139,12 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         "union Choice { Number(Int[0, 9]), Flag(Boolean) }\n\
          union Mixed { Safe(Integer), Timed(Timestamp) }\n\
          function add using v(a: Integer, b: Integer): Integer pure { a + b }\n\
-         function echoChoice using v(value: Choice): Choice pure { value }\n\
-         function makeNumber using v(value: Int[0, 9]): Choice pure { Choice::Number(value) }\n\
-         function makeFlag using v(value: Boolean): Choice pure { Choice::Flag(value) }\n\
-         function inspect using v(value: Choice): Integer pure { case value { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
+         function echoChoice using v(item: Choice): Choice pure { item }\n\
+         function makeNumber using v(item: Int[0, 9]): Choice pure { Choice::Number(item) }\n\
+         function makeFlag using v(item: Boolean): Choice pure { Choice::Flag(item) }\n\
+         function inspect using v(item: Choice): Integer pure { case item { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
          function makeSequence using v(): Sequence<Integer>[3, 3] pure { seq(i in 1 .. 3: i) }\n\
-         function mixedIdentity using v(value: Mixed): Mixed pure { value }\n";
+         function mixedIdentity using v(item: Mixed): Mixed pure { item }\n";
     let package = package_of(source);
     let prepared = prepare(
         &package,
