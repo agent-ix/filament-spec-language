@@ -227,7 +227,8 @@ impl Emit<'_, '_, '_> {
                 resume,
                 kind: CallKind::Activation,
                 ..
-            } = block.end
+            }
+            | Terminator::TailCall { resume, .. } = block.end
             {
                 let label = self.builder.create_block();
                 dispatch.set_entry(resume.0 as u128 + 1, label);
@@ -378,52 +379,13 @@ impl Emit<'_, '_, '_> {
                     .module
                     .declare_func_in_func(self.ids[callee.0], self.builder.func);
                 if *kind == CallKind::Activation {
-                    let slots = live[resume.0]
-                        .len()
-                        .checked_add(3)
-                        .and_then(|n| i64::try_from(n).ok())
-                        .ok_or_else(|| fault("jit-plan-continuation-size"))?;
-                    let slots = self.builder.ins().iconst(types::I64, slots);
-                    let record = self.frame(
+                    self.activate(
+                        native,
+                        (frame, arguments),
+                        *resume,
+                        &live[resume.0],
                         location,
-                        FrameOp::ContinuationStart,
-                        slots,
-                        zero,
-                        Repr::Handle,
                     )?;
-                    let tag = self.builder.ins().iconst(
-                        types::I64,
-                        i64::try_from(resume.0 + 1).map_err(|_| fault("jit-plan-resume-index"))?,
-                    );
-                    let [parent, parent_record] = self.get_return()?;
-                    for (slot, value) in [tag, parent, parent_record].into_iter().enumerate() {
-                        self.frame(
-                            location,
-                            FrameOp::ContinuationStore { slot },
-                            record,
-                            value,
-                            Repr::Handle,
-                        )?;
-                    }
-                    for (index, slot) in live[resume.0].iter().copied().enumerate() {
-                        let value = self.value(slot)?;
-                        self.frame(
-                            location,
-                            FrameOp::ContinuationStore { slot: index + 3 },
-                            record,
-                            value,
-                            Repr::Handle,
-                        )?;
-                    }
-                    self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
-                    let own_id = self
-                        .module
-                        .declare_func_in_func(self.current, self.builder.func);
-                    let own = self.builder.ins().func_addr(self.pointer, own_id);
-                    let own = wide(&mut self.builder, self.pointer, own);
-                    self.builder
-                        .ins()
-                        .return_call(native, &[self.ctx, arguments, zero, own, record]);
                 } else {
                     self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
                     let call = self
@@ -441,20 +403,91 @@ impl Emit<'_, '_, '_> {
             Terminator::TailCall {
                 callee,
                 args,
+                resume,
                 location,
             } => {
                 let (frame, arguments) = self.call_arguments(*callee, args, location)?;
                 let zero = self.zero();
                 let [parent, record] = self.get_return()?;
-                self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
                 let callee = self
                     .module
                     .declare_func_in_func(self.ids[callee.0], self.builder.func);
+                let forward = self.builder.create_block();
+                let save = self.builder.create_block();
+                self.builder.ins().brif(parent, forward, &[], save, &[]);
+                self.builder.switch_to_block(forward);
+                self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
                 self.builder
                     .ins()
                     .return_call(callee, &[self.ctx, arguments, zero, parent, record]);
+                self.builder.switch_to_block(save);
+                self.activate(
+                    callee,
+                    (frame, arguments),
+                    *resume,
+                    &live[resume.0],
+                    location,
+                )?;
             }
         }
+        Ok(())
+    }
+
+    fn activate(
+        &mut self,
+        callee: cranelift_codegen::ir::FuncRef,
+        (frame, arguments): (Value, Value),
+        resume: fsl_plan::BlockId,
+        live: &std::collections::BTreeSet<SlotId>,
+        location: &ExpressionLocation,
+    ) -> Result<(), Failed> {
+        let zero = self.zero();
+        let slots = live
+            .len()
+            .checked_add(3)
+            .and_then(|n| i64::try_from(n).ok())
+            .ok_or_else(|| fault("jit-plan-continuation-size"))?;
+        let slots = self.builder.ins().iconst(types::I64, slots);
+        let record = self.frame(
+            location,
+            FrameOp::ContinuationStart,
+            slots,
+            zero,
+            Repr::Handle,
+        )?;
+        let tag = self.builder.ins().iconst(
+            types::I64,
+            i64::try_from(resume.0 + 1).map_err(|_| fault("jit-plan-resume-index"))?,
+        );
+        let [parent, parent_record] = self.get_return()?;
+        for (slot, value) in [tag, parent, parent_record].into_iter().enumerate() {
+            self.frame(
+                location,
+                FrameOp::ContinuationStore { slot },
+                record,
+                value,
+                Repr::Handle,
+            )?;
+        }
+        for (index, slot) in live.iter().copied().enumerate() {
+            let value = self.value(slot)?;
+            self.frame(
+                location,
+                FrameOp::ContinuationStore { slot: index + 3 },
+                record,
+                value,
+                Repr::Handle,
+            )?;
+        }
+        self.frame(location, FrameOp::FrameEnter, frame, zero, Repr::Handle)?;
+        let own_id = self
+            .module
+            .declare_func_in_func(self.current, self.builder.func);
+        let own = self.builder.ins().func_addr(self.pointer, own_id);
+        let own = wide(&mut self.builder, self.pointer, own);
+        self.builder
+            .ins()
+            .return_call(callee, &[self.ctx, arguments, zero, own, record]);
         Ok(())
     }
 

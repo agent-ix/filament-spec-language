@@ -5,7 +5,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::PrepareFailure;
 
-use crate::{Block, BlockId, Function, Instr, Rep, SlotId, Terminator};
+use crate::{Block, BlockId, CallKind, Function, Instr, Rep, SlotId, Terminator};
 
 #[derive(Default)]
 struct OpenBlock {
@@ -80,7 +80,7 @@ impl Builder {
         result: Rep,
         location: ExpressionLocation,
     ) -> Result<Function, PrepareFailure> {
-        let blocks = self
+        let mut blocks = self
             .blocks
             .into_iter()
             .map(|block| {
@@ -93,6 +93,32 @@ impl Builder {
                 })
             })
             .collect::<Result<Vec<_>, PrepareFailure>>()?;
+        let returns = blocks
+            .iter()
+            .map(|block| {
+                matches!((&block.instrs[..], &block.params[..], &block.end),
+                ([], [param], Terminator::Return(value)) if param == value)
+            })
+            .collect::<Vec<_>>();
+        for block in &mut blocks {
+            if let Terminator::Call {
+                callee,
+                args,
+                resume,
+                kind: CallKind::Activation,
+                location,
+            } = &mut block.end
+            {
+                if returns[resume.0] {
+                    block.end = Terminator::TailCall {
+                        callee: *callee,
+                        args: std::mem::take(args),
+                        resume: *resume,
+                        location: location.clone(),
+                    };
+                }
+            }
+        }
         Ok(Function {
             location,
             params,

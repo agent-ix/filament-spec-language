@@ -193,6 +193,8 @@ pub enum Terminator {
         callee: FunctionId,
         /// Its evaluated arguments in parameter order.
         args: Vec<SlotId>,
+        /// Return block used when the current native caller has no continuation.
+        resume: BlockId,
         /// The checked call site used for frame admission and refusals.
         location: ExpressionLocation,
     },
@@ -247,8 +249,8 @@ fn successors(end: &Terminator, mut visit: impl FnMut(BlockId)) {
             visit(then.to);
             visit(otherwise.to);
         }
-        Terminator::Call { resume, .. } => visit(*resume),
-        Terminator::Return(_) | Terminator::TailCall { .. } => {}
+        Terminator::Call { resume, .. } | Terminator::TailCall { resume, .. } => visit(*resume),
+        Terminator::Return(_) => {}
     }
 }
 
