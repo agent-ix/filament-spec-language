@@ -14,7 +14,7 @@ use filament_exact::{
     ArithmeticOperator, BooleanConnective, Bounds, Decimal, DecimalOperation, DecimalResult,
     FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger, NativeIntegerOperands,
     Needed, NodeKey, OrderedOperands, Outcome, PhysicalStop, Rational, RationalArithmetic, Refusal,
-    SemanticStop, Stop, StorageBox, Undefined, Value, ValueType,
+    SemanticStop, Stop, StorageBox, StorageLease, Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -308,11 +308,7 @@ pub(crate) struct KernelState<'a, 'e> {
     call_slots: Vec<Vec<i64>>,
     /// The calls entered and not yet left: the frame and its occurrences.
     call_frames: Vec<(usize, u64)>,
-    #[expect(
-        clippy::vec_box,
-        reason = "continuation addresses escape to generated code and remain stable as the vector grows"
-    )]
-    continuations: Vec<Box<ContinuationRecord>>,
+    continuations: Vec<ContinuationRecord>,
     live_occurrences: u64,
     live_occurrence_limit: u64,
     /// The most value occurrences live at once.
@@ -325,6 +321,15 @@ pub(crate) struct KernelState<'a, 'e> {
 struct ContinuationRecord {
     base_call_depth: usize,
     slots: Vec<i64>,
+    _lease: StorageLease,
+}
+
+fn continuation_capacity() -> Stop {
+    Stop::Physical(PhysicalStop::Capacity { requested: Needed::Unrepresentable })
+}
+
+fn continuation_allocation(requested_bytes: usize) -> Stop {
+    Stop::Physical(PhysicalStop::Allocation { requested_bytes })
 }
 
 impl<'a, 'e> KernelState<'a, 'e> {
@@ -666,44 +671,39 @@ impl KernelState<'_, '_> {
                     .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
             }
             ShimOp::Frame(FrameOp::ContinuationStart) => {
-                let mut continuation = Box::new(ContinuationRecord {
+                let count = usize::try_from(a).map_err(|_| continuation_capacity())?;
+                let slot_bytes = count.checked_mul(std::mem::size_of::<i64>())
+                    .ok_or_else(continuation_capacity)?;
+                let record_bytes = std::mem::size_of::<ContinuationRecord>();
+                let bytes = slot_bytes.checked_add(record_bytes)
+                    .and_then(|bytes| u64::try_from(bytes).ok())
+                    .ok_or_else(continuation_capacity)?;
+                let lease = exec.builder().reserve(bytes)?;
+                let index = i64::try_from(continuations.len()).map_err(|_| continuation_capacity())?;
+                let total = continuations.len().checked_add(1)
+                    .and_then(|count| count.checked_mul(record_bytes))
+                    .ok_or_else(continuation_capacity)?;
+                continuations.try_reserve(1).map_err(|_| continuation_allocation(total))?;
+                let mut slots = Vec::new();
+                slots.try_reserve_exact(count).map_err(|_| continuation_allocation(slot_bytes))?;
+                slots.resize(count, 0);
+                continuations.push(ContinuationRecord {
                     base_call_depth: call_frames.len(),
-                    slots: Vec::new(),
+                    slots,
+                    _lease: lease,
                 });
-                let address = continuation.as_mut() as *mut ContinuationRecord as usize;
-                let address =
-                    i64::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-                continuations.push(continuation);
-                Ok(address)
+                Ok(index)
             }
             ShimOp::Frame(FrameOp::ContinuationStore { slot }) => {
-                let address =
-                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-                let continuation = continuations
-                    .iter_mut()
-                    .rfind(|continuation| {
-                        continuation.as_ref() as *const ContinuationRecord as usize == address
-                    })
-                    .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-                let slots = &mut continuation.slots;
-                if slots.len() <= *slot {
-                    slots.resize(slot + 1, 0);
-                }
-                slots[*slot] = b;
+                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+                let slot = continuations.get_mut(index).and_then(|record| record.slots.get_mut(*slot))
+                    .ok_or(Halt::Fault("jit-continuation-slot-present"))?;
+                *slot = b;
                 Ok(0)
             }
             ShimOp::Frame(FrameOp::ContinuationLoad { slot }) => {
-                let address =
-                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-                let continuation = continuations
-                    .iter()
-                    .rfind(|continuation| {
-                        continuation.as_ref() as *const ContinuationRecord as usize == address
-                    })
-                    .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-                continuation
-                    .slots
-                    .get(*slot)
+                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+                continuations.get(index).and_then(|record| record.slots.get(*slot))
                     .copied()
                     .ok_or(Halt::Fault("jit-continuation-slot-present"))
             }
@@ -1473,33 +1473,21 @@ impl KernelState<'_, '_> {
         Ok(0)
     }
 
-    /// Release every activation entered since the continuation at `address`
-    /// was saved, and return the record's position.
+    /// Release the latest continuation and the activations it owns.
     #[implements("FR-1056-AC-3")]
-    fn return_to_continuation(&mut self, address: i64) -> Result<usize, Halt> {
-        let address =
-            usize::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
-        let position = self
-            .continuations
-            .iter()
-            .rposition(|continuation| {
-                continuation.as_ref() as *const ContinuationRecord as usize == address
-            })
-            .ok_or(Halt::Fault("jit-continuation-is-live"))?;
-        let base_call_depth = self.continuations[position].base_call_depth;
+    fn release_continuation(&mut self, index: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(index).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+        if self.continuations.len().checked_sub(1) != Some(index) {
+            return Err(Halt::Fault("jit-continuation-is-innermost"));
+        }
+        let base_call_depth = self.continuations[index].base_call_depth;
         if base_call_depth > self.call_frames.len() {
             return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
         }
         while self.call_frames.len() > base_call_depth {
             self.leave_innermost()?;
         }
-        Ok(position)
-    }
-
-    #[implements("FR-1056-AC-3")]
-    fn release_continuation(&mut self, address: i64) -> Result<i64, Halt> {
-        let position = self.return_to_continuation(address)?;
-        self.continuations.remove(position);
+        self.continuations.pop();
         Ok(0)
     }
 }

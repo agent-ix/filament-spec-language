@@ -378,10 +378,16 @@ impl Emit<'_, '_, '_> {
                     .module
                     .declare_func_in_func(self.ids[callee.0], self.builder.func);
                 if *kind == CallKind::Activation {
+                    let slots = live[resume.0]
+                        .len()
+                        .checked_add(3)
+                        .and_then(|n| i64::try_from(n).ok())
+                        .ok_or_else(|| fault("jit-plan-continuation-size"))?;
+                    let slots = self.builder.ins().iconst(types::I64, slots);
                     let record = self.frame(
                         location,
                         FrameOp::ContinuationStart,
-                        zero,
+                        slots,
                         zero,
                         Repr::Handle,
                     )?;
