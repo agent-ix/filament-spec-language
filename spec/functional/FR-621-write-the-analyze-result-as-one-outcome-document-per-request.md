@@ -486,9 +486,10 @@ The closed `scope` object SHALL contain these members.
 | `role` | The selected body's FR-331 occurrence role string, exactly `claim` or `declaration` as in the selected request. |
 | `ordinal` | The selected body's occurrence ordinal as a nonnegative JSON integer in the `u32` range. |
 
-Each structural node ID SHALL use the existing checked-package v2 `node_id`
-representation. The outer certificate identity uses the same `claim` node ID,
-input `name` as its `model`, and occurrence `ordinal`.
+Each structural node ID SHALL use the existing document-held v2 `node_id`
+representation, with operand positions indexing the exact admitted package's
+`semantic_graph.nodes`. The outer certificate identity uses the same `claim`
+node ID, input `name` as its `model`, and occurrence `ordinal`.
 
 On readback the opted-in induction route SHALL select the original item from
 its checked input, compare the scope and reconstruct both expected queries
