@@ -250,13 +250,25 @@ fn digest(value: &impl Encode) -> Result<String, InternalFault> {
 }
 
 /// The chain of the blocks frozen so far.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct IdentityStream {
     link: String,
     blocks: u64,
 }
 
 impl IdentityStream {
+    pub(super) fn fits(&self, base: usize) -> bool {
+        u64::try_from(base) == Ok(self.blocks)
+            && if base == 0 {
+                self.link.is_empty()
+            } else {
+                self.link
+                    .strip_prefix("sha256:")
+                    .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            }
+    }
+
     /// Chain `block`, the next position's, which no later evaluation reads
     /// again.
     pub(super) fn freeze(&mut self, block: &Block<'_>) -> Result<(), InternalFault> {

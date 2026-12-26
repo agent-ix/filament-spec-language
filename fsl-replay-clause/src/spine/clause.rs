@@ -74,7 +74,7 @@ use temporal::TemporalRun;
 pub use temporal::{
     admit_progress, authenticate_package_trace, clause_trace_binding, disposition_report,
     name_clause_atom, render_clause_atom, run_package_sampled, run_package_snapshots,
-    run_package_temporal, run_package_valuation, AdmittedLate, FiniteWindowPremises,
+    run_package_temporal, run_package_valuation, sample_fingerprint_with, AdmittedLate, FiniteWindowPremises,
     FiniteWindowReport, FiniteWindowReportView, FiniteWindowSupport, LateEntry,
     PackageSampledRequest, PackageSelectionNotRead, PackageSnapshotRequest, PackageTemporalRequest,
     RenderedClauseAtom, SharedFiniteWindowReport, TemporalAuthentication,
@@ -1970,6 +1970,7 @@ fn run_compiling(
                     }),
                     valuation,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             ))
@@ -2002,6 +2003,7 @@ fn run_compiling(
                     }),
                     valuation,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             ))
@@ -3023,6 +3025,7 @@ fn evaluate_compiled_selection(
                     }),
                     valuation: false,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             )
@@ -3055,6 +3058,7 @@ fn evaluate_compiled_selection(
                     }),
                     valuation: false,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             )

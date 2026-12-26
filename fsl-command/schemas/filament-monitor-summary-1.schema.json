@@ -7,22 +7,34 @@
   "$comment": "Ledger presence requires validate_summary_context with the actual request MonitorTraceKind; this document does not encode that kind.",
   "properties": {
     "format": {"const": "filament.monitor-summary/1"},
-    "clauses": {"type": "array", "items": {"type": "object"}},
+    "clauses": {"type": "array", "items": {"$ref": "#/$defs/clauseSummary"}},
     "protocol": {"$ref": "#/$defs/protocolSummary"},
     "records": {"type": "integer", "minimum": 0},
     "refused": {"type": "integer", "minimum": 0},
+    "checked": {"$ref": "#/$defs/count"},
+    "violations": {"$ref": "#/$defs/count"},
+    "gaps": {"$ref": "#/$defs/count"},
     "ledger": {"oneOf": [{"type": "null"}, {"type": "object"}]},
     "cancelled": {"enum": ["requested", "deadline"]},
     "items": {"type": "array", "items": {"type": "object"}},
     "registry": {"type": "array", "items": {"type": "object"}}
   },
   "allOf": [
-    {"if": {"required": ["protocol"]}, "then": {"not": {"anyOf": [{"required": ["clauses"]}, {"required": ["ledger"]}, {"required": ["items"]}, {"required": ["registry"]}]}}, "else": {"required": ["clauses"]}},
+    {"if": {"required": ["protocol"]}, "then": {"not": {"anyOf": [{"required": ["clauses"]}, {"required": ["ledger"]}, {"required": ["items"]}, {"required": ["registry"]}, {"required": ["checked"]}, {"required": ["violations"]}, {"required": ["gaps"]}]}}, "else": {"required": ["clauses", "checked", "violations", "gaps"]}},
     {"if": {"properties": {"items": {"type": "array"}}, "required": ["items"]}, "then": {"required": ["registry"]}, "else": {"not": {"required": ["registry"]}}},
     {"if": {"properties": {"registry": {"type": "array"}}, "required": ["registry"]}, "then": {"required": ["items"]}, "else": {"not": {"required": ["items"]}}}
   ],
   "unevaluatedProperties": false,
   "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "clauseSummary": {
+      "type": "object",
+      "required": ["breaches", "breaches_complete"],
+      "properties": {
+        "breaches": {"$ref": "#/$defs/count"},
+        "breaches_complete": {"type": "boolean"}
+      }
+    },
     "protocolSummary": {
       "type": "object",
       "required": ["name", "closure", "global", "obligations", "terminal"],

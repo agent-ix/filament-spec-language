@@ -329,12 +329,29 @@ pub enum ReasonWire {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[doc(hidden)]
 pub enum ProgressValueWire {
-    Watermark { watermark: u64 },
-    Complete { through: u64 },
+    Watermark {
+        watermark: u64,
+    },
+    Complete {
+        through: u64,
+    },
     Incomplete,
-    DecisionScope { closure: &'static str },
-    SurroundingExecution { closure: &'static str },
-    Position { identity: String, stamp: u64 },
+    DecisionScope {
+        closure: &'static str,
+    },
+    SurroundingExecution {
+        closure: &'static str,
+    },
+    Position {
+        identity: String,
+        stamp: u64,
+    },
+    MonitorBoundary {
+        package: String,
+        occurrence: u64,
+        profile: String,
+        first_position: u64,
+    },
 }
 
 #[derive(Serialize)]
@@ -356,6 +373,9 @@ pub struct ObservedCounterexampleWire {
     pub initial_state: (),
     #[doc(hidden)]
     pub prefix: Vec<StepWire>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[doc(hidden)]
+    pub omitted_prefix: Option<String>,
     #[serde(rename = "loop")]
     #[doc(hidden)]
     pub loop_steps: Vec<StepWire>,

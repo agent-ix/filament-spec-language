@@ -78,27 +78,29 @@ pub use finite_window::{
     Assessment, Basis, ClockCover, Containment, IndeterminateReason, LateCutoff, LateObservation,
     Lateness, LowerBoundary, OrderKey, Premises, ProgressedRefusal, ResultIdentity, SampleProgress,
     StampInterval, SupportPair, TimestampedObservation, TimestampedTrace, Valuation, Watermark,
-    WindowVisitAdmission, WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
-    WindowVisit, WindowVerdict,
+    WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowProgressState, WindowState,
+    WindowVerdict, WindowVisit, WindowVisitAdmission,
 };
 pub use input::TemporalTrace;
 pub use ledger::{
-    CoveredPositionsLimitReached, LedgerEntry, LedgerRefusal, ProgressLedger,
-    COVERED_POSITIONS_SETTING, DEFAULT_COVERED_POSITIONS,
+    CoveredPositionsLimitReached, LedgerEntry, LedgerRefusal, MonitorCoverageBoundary, MonitorPositionOrder,
+    ProgressLedger, COVERED_POSITIONS_SETTING, DEFAULT_COVERED_POSITIONS,
 };
 pub use letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
 pub use observed::{
     descend_positions, evaluate_observed, evaluate_observed_at, evaluate_observed_decisive,
     evaluate_observed_finite_window, evaluate_observed_timed, evaluate_package_finite_window,
+    evaluate_monitor_activation,
     evaluate_package_positions, evaluate_package_positions_decisive,
     evaluate_package_positions_with_aggregates, evaluate_package_timed,
     evaluate_package_window_with_aggregates, evaluate_positions, evaluate_positions_finite_window,
     evaluate_sampled, evaluate_sampled_finite_window, letters_valuation, observed_valuation,
     package_observed_valuation, push_object, push_sample, read_anchor_letter, read_object_stop,
-    read_sample_stop, CarriedWindow, DescentSlice, FirstUndefined, HoldsStop, ObservedLocus,
-    ObservedPositions, ObservedRun, ObservedValuation, ObservedWindowRun, PackageAggregateFacts,
-    PackageFiniteWindowInput, PackagePositionAggregates, PackagePositions, PackagePositionsInput,
-    PackageUseContext, SampleStop, ValuationStop, WindowValuations,
+    read_sample_stop, read_timed_undefined, CarriedWindow, DescentSlice, FirstUndefined, HoldsStop, ObservedLocus,
+    ObservedPositions, ObservedRun, ObservedValuation, ObservedWindowBreach, ObservedWindowRun,
+    PackageAggregateFacts, PackageFiniteWindowInput, PackagePositionAggregates, PackagePositions,
+    PackagePositionsInput, PackageUseContext, SampleStop, ValuationStop, WindowMonitor,
+    WindowValuations,
 };
 pub use observed::{
     evaluate_package_finite_window_for_use, evaluate_package_positions_decisive_for_use,

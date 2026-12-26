@@ -88,6 +88,9 @@ fn counterexample_wire(
     counterexample: &ObservedTemporalCounterexample,
     reason: Option<&'static str>,
 ) -> Result<CounterexampleWire, NativeRunResultError> {
+    if counterexample.omitted_prefix.is_some() && counterexample.loop_start.is_some() {
+        return Err(NativeRunResultError::Counterexample);
+    }
     let steps: Vec<StepWire> = counterexample
         .prefix
         .iter()
@@ -106,15 +109,21 @@ fn counterexample_wire(
             CounterexampleKindRead::Formula(FormulaTag::Formula)
         }
         (ObservedTemporalKind::UndefinedEvaluation { locus, .. }, Some(cause)) => {
-            let document = usize::try_from(position)
-                .ok()
+            let omitted = counterexample
+                .omitted_prefix
+                .map_or(0, std::num::NonZeroU64::get);
+            let document = position
+                .checked_sub(omitted)
+                .and_then(|index| usize::try_from(index).ok())
                 .and_then(|index| counterexample.prefix.get(index))
+                .map(|step| &step.document)
+                .or(counterexample.omitted_undefined_document.as_ref())
                 .ok_or(NativeRunResultError::Counterexample)?;
             CounterexampleKindRead::Undefined(UndefinedEnvelope {
                 envelope: EnvelopeTag::UndefinedEvaluation,
                 point: UndefinedPoint::Observed {
                     position,
-                    document: DocumentRefWire::from(&document.document),
+                    document: DocumentRefWire::from(document),
                     locus: locus.into(),
                 },
                 cause: cause.to_owned(),
@@ -128,6 +137,9 @@ fn counterexample_wire(
             kind,
             initial_state: (),
             prefix,
+            omitted_prefix: counterexample
+                .omitted_prefix
+                .map(|omitted| omitted.to_string()),
             loop_steps,
             over_binding: (),
             fairness: counterexample
@@ -185,6 +197,17 @@ fn progress_value_wire(value: &fsl_foundation::progress::ProgressValue) -> Progr
                 stamp: position.stamp,
             }
         }
+        fsl_foundation::progress::ProgressValue::MonitorBoundary {
+            package,
+            occurrence,
+            profile,
+            first_position,
+        } => ProgressValueWire::MonitorBoundary {
+            package: package.clone(),
+            occurrence: *occurrence,
+            profile: profile.clone(),
+            first_position: *first_position,
+        },
     }
 }
 
@@ -879,6 +902,17 @@ pub enum ProgressValueRead {
         /// The position's stamp.
         stamp: u64,
     },
+    /// The boundary of covered positions still verifiable by a monitor.
+    MonitorBoundary {
+        /// The binding's package identity.
+        package: String,
+        /// The binding's declaration occurrence.
+        occurrence: u64,
+        /// The binding's temporal profile.
+        profile: String,
+        /// The first retained absolute position.
+        first_position: u64,
+    },
 }
 
 /// A closure as read.
@@ -925,6 +959,17 @@ impl ProgressValueRead {
                     fingerprint: None,
                 }))
             }
+            Self::MonitorBoundary {
+                package,
+                occurrence,
+                profile,
+                first_position,
+            } => fsl_foundation::progress::ProgressValue::MonitorBoundary {
+                package: package.clone(),
+                occurrence: *occurrence,
+                profile: profile.clone(),
+                first_position: *first_position,
+            },
         }
     }
 }

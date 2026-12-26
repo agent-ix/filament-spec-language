@@ -7,6 +7,15 @@ use fsl_replay_spine::spine::{TemporalUndefinedCause, TemporalVerdict, SAMPLE_AU
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
+/// Leading positions and an expired deciding document in a monitor trace.
+#[derive(Default)]
+pub struct MonitorPrefix {
+    /// The absolute position of the first retained identity.
+    pub first: u64,
+    /// The actual deciding document when the undefined position was evicted.
+    pub undefined_document: Option<DocumentRef>,
+}
+
 /// Preserve the observed counterexample gate of the original clause run.
 #[implements("FR-330-AC-18")]
 pub fn with_observed_counterexample(
@@ -18,12 +27,27 @@ pub fn with_observed_counterexample(
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
     filament_semantic_value::catalog::InternalFault,
 > {
+    with_monitor_counterexample(clause, trace, verdict, undefined, MonitorPrefix::default())
+}
+
+/// Build observed evidence from a monitor's retained suffix, preserving positions.
+#[implements("FSpec-FR-364-AC-30")]
+pub fn with_monitor_counterexample(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    trace: &TraceInput,
+    verdict: Option<&TemporalVerdict>,
+    undefined: Option<FirstUndefined>,
+    monitor: MonitorPrefix,
+) -> Result<
+    Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
+    filament_semantic_value::catalog::InternalFault,
+> {
     let needed = matches!(verdict, Some(TemporalVerdict::Violated { .. }))
         || undefined_violation_at(verdict).is_some();
     if !needed {
         return Ok(None);
     }
-    match counterexample_of(clause, trace, verdict, undefined) {
+    match counterexample_of(clause, trace, verdict, undefined, monitor) {
         Some(counterexample) => Ok(Some(counterexample)),
         None if needed => Err(filament_semantic_value::catalog::InternalFault::new(
             "temporal",
@@ -67,6 +91,7 @@ fn counterexample_of(
     trace: &TraceInput,
     verdict: Option<&TemporalVerdict>,
     undefined: Option<FirstUndefined>,
+    monitor: MonitorPrefix,
 ) -> Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample> {
     use fsl_replay_base::model_check::counterexample::{
         ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep,
@@ -78,7 +103,10 @@ fn counterexample_of(
         document: if document.authority == SAMPLE_AUTHORITY {
             DocumentRef {
                 authority: SAMPLE_AUTHORITY.to_owned(),
-                identity: index.to_string(),
+                identity: monitor
+                    .first
+                    .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+                    .to_string(),
             }
         } else {
             document.clone()
@@ -86,6 +114,8 @@ fn counterexample_of(
     };
     match verdict {
         Some(TemporalVerdict::Violated { at }) => Some(ObservedTemporalCounterexample {
+            omitted_prefix: std::num::NonZeroU64::new(monitor.first),
+            omitted_undefined_document: None,
             prefix: documents
                 .iter()
                 .enumerate()
@@ -116,15 +146,19 @@ fn counterexample_of(
                     prefix_len + (index - prefix_len) % loop_len
                 }
             };
-            let last = usize::try_from(at).ok()?;
-            let prefix = (0..=last)
-                .map(|index| {
-                    let slot = slot(index);
-                    documents.get(slot).map(|document| step(slot, document))
-                })
-                .collect::<Option<Vec<_>>>()?;
+            let prefix = match at.checked_sub(monitor.first) {
+                Some(last) => (0..=usize::try_from(last).ok()?)
+                    .map(|index| {
+                        let slot = slot(index);
+                        documents.get(slot).map(|document| step(slot, document))
+                    })
+                    .collect::<Option<Vec<_>>>()?,
+                None => Vec::new(),
+            };
             Some(ObservedTemporalCounterexample {
                 prefix,
+                omitted_prefix: std::num::NonZeroU64::new(monitor.first.min(at.saturating_add(1))),
+                omitted_undefined_document: monitor.undefined_document,
                 loop_start: None,
                 fairness: clause.fairness().to_vec(),
                 interval: None,

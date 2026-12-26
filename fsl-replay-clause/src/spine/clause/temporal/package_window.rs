@@ -434,6 +434,7 @@ pub(super) fn run(
             ),
             &classes,
             None,
+            (0, 0),
             &mut trace_positions,
             ctx,
             |trace, absent, ctx| evaluate(context, positions, trace, absent, None, &classes, ctx),
