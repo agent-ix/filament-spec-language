@@ -1348,7 +1348,7 @@ fn decode_scalar_model(
     bytes: &[u8],
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
-    let result = decode_parameter_model(selection.target().parameters(), bytes, exec)?;
+    let result = decode_parameter_model(selection.target().parameters(), bytes, false, exec)?;
     if let Ok((assignment, _)) = &result {
         if !selection.target().admits(assignment) {
             return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
@@ -1360,6 +1360,7 @@ fn decode_scalar_model(
 fn decode_parameter_model(
     parameters: &[fsl_replay::value_check::TargetParameter],
     bytes: &[u8],
+    exact_integer_symbols: bool,
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
@@ -1415,12 +1416,12 @@ fn decode_parameter_model(
         let ScalarSexp::List(pair) = entry else {
             return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
         };
-        let (name, value_sexp) = match pair.as_slice() {
-            [ScalarSexp::Atom(name), value] => (*name, value),
+        let (name, sort, value_sexp) = match pair.as_slice() {
+            [ScalarSexp::Atom(name), value] => (*name, None, value),
             [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
                 if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
             {
-                (*name, value)
+                (*name, Some(*sort), value)
             }
             _ => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
         };
@@ -1429,6 +1430,14 @@ fn decode_parameter_model(
         };
         if index >= parameters.len() {
             return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
+        }
+        if exact_integer_symbols {
+            if name != format!("p{index}") {
+                return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
+            }
+            if sort.is_some_and(|sort| sort != "Int") {
+                return Ok(Err(ScalarSmtModelFailure::WrongSort));
+            }
         }
         if seen[index] {
             return Ok(Err(ScalarSmtModelFailure::DuplicateParameter));

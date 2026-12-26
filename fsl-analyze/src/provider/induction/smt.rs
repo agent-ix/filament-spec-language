@@ -249,6 +249,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         let wire_storage = exec.builder().reserve(allowance)?;
         let document = AuthoredInductionDocument::new(scope, &certificate);
         drop(held);
+        exec.bounds().poll()?;
         owner
             .admit_projected_nodes(1)
             .map_err(Refusal::OutputAdmission)?;
@@ -289,7 +290,7 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             .model()
             .ok_or(Refusal::Model(ScalarSmtModelFailure::MissingModel))?;
         let (values, storage) =
-            decode_parameter_model(parameters, bytes, exec)?.map_err(Refusal::Model)?;
+            decode_parameter_model(parameters, bytes, true, exec)?.map_err(Refusal::Model)?;
         let kept = exec
             .builder()
             .reserve(length_amount(parameters.len().saturating_mul(

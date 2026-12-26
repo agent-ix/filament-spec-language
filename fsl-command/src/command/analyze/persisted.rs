@@ -947,13 +947,8 @@ impl<'a> AnalyzeReadContext<'a> {
         let bounds = self.bounds();
         let mut ctx = read_ctx(&bounds);
         let mut output = self.induction_output();
-        for ((item, expected), record) in settled
-            .items
-            .iter()
-            .zip(self.selection.requests())
-            .zip(&settled.records)
-        {
-            if expected["kind"] != "value-validity"
+        for (item, record) in settled.items.iter().zip(&settled.records) {
+            if item["request"]["kind"] != "value-validity"
                 || !matches!(
                     record.value(),
                     TerminalValue::Proved {
@@ -965,6 +960,14 @@ impl<'a> AnalyzeReadContext<'a> {
                 continue;
             }
             let index = record.request_index();
+            let expected = self
+                .selection
+                .requests()
+                .iter()
+                .find(|expected| {
+                    expected["request_index"].as_u64() == u64::try_from(index.get()).ok()
+                })
+                .ok_or(AnalyzeReadError::Context("/items/certificate/request"))?;
             let provider = self
                 .selection
                 .indexed_providers()

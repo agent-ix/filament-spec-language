@@ -44,7 +44,9 @@ impl InductionInvocationEvidence for ProofRun<'_, '_> {
     }
 
     fn proof(&self) -> Option<&[u8]> {
-        self.response.strip_prefix(b"unsat\n")
+        self.response
+            .strip_prefix(b"unsat\n(")?
+            .strip_suffix(b")\n")
     }
 }
 
