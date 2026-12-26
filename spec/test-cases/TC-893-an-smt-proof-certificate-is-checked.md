@@ -67,8 +67,10 @@ Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, an
 9. Check `hole`, `lia_generic` and `rare_rewrite` with an unknown name and
    confirm each is `Unverifiable`. Check each of the FR-314-AC-21 named
    rewrites with a valid instance and a false instance; additionally check
-   `arith-leq-norm` with a non-literal bound and an arithmetic rewrite over
-   Real, and `bool-double-not-elim` with an Int-sorted argument. Check `evaluate` with exact
+   `arith-leq-norm` with a declared Int bound, a different bound on the
+   incremented side, a compound bound, and a Real bound. Check another
+   arithmetic rewrite over Real, and `bool-double-not-elim` with an Int-sorted
+   argument. Check `evaluate` with exact
    integer-literal `+`, `-` and `*` expressions, a false equality and an
    unsupported non-literal expression. Check both outcomes of closed
    comparison and literal Boolean negation under `evaluate`. Check
