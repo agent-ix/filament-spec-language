@@ -523,6 +523,11 @@ impl ClauseStream {
         }
     }
 
+    /// Whether this stream retains independently reportable monitor activations.
+    pub fn tracks_breaches(&self) -> bool {
+        self.monitor_opens.is_some()
+    }
+
     fn origin_always(&self) -> Option<Scan> {
         match (self.activation, self.plan.nodes.get(self.plan.root)) {
             (Activation::Origin, Some(Node::Scan(scan)))
@@ -575,7 +580,7 @@ impl ClauseStream {
         let values = tail.stationary().map_err(refusal)?;
         let mut breaches = Vec::new();
         for open in tail.monitor_opens.iter().flatten() {
-            super::visit::visit(ctx).map_err(stopped)?;
+            super::visit::visit(ctx).map_err(TemporalRefusal::Stopped)?;
             if evaluate(&open.res, &tail.plan, &values).map_err(refusal)? == Tri::False {
                 breaches.push(open.first);
             }

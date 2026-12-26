@@ -959,9 +959,10 @@ impl<'a> MonitorSession<'a> {
             .map(|clause| {
                 cancelled(cancel)?;
                 let node = self.node(&clause.name)?;
-                let state =
+                let mut state =
                     ClauseState::open(self.package, node, &self.clause_open(clause), context)
                         .map_err(|refusal| clause_failure(refusal, context))?;
+                state.track_breaches();
                 Ok(Slot {
                     record: record_of(
                         self.package,
@@ -1595,7 +1596,9 @@ impl<'a> MonitorSession<'a> {
                     MonitorTraceKind::Progressed,
                     Some(a),
                 ) => match a.completeness {
-                    ProgressCompleteness::Complete { through } => a.watermark.min(through).max(last),
+                    ProgressCompleteness::Complete { through } => {
+                        a.watermark.min(through).max(last)
+                    }
                     ProgressCompleteness::Incomplete => last,
                 },
                 _ => last,
@@ -1612,7 +1615,7 @@ impl<'a> MonitorSession<'a> {
                     reading_of(decided, horizon)
                 };
                 let following = state
-                    .follow_breaches(context)
+                    .follow_breaches(&advanced, context)
                     .map_err(|refusal| clause_failure(refusal, context))?;
                 if let Some(breaches) = following {
                     reading.position = breaches.first;
@@ -1901,6 +1904,89 @@ impl<'a> MonitorSession<'a> {
             },
             None,
         ))
+    }
+
+    /// Finish the stream and return breach statuses decided only at its end,
+    /// or the previously admitted prefix when finish is cancelled.
+    ///
+    /// # Errors
+    /// A fault or resource stop of the final reading or report construction.
+    #[implements("FR-643-AC-21", "FSpec-FR-114-AC-7")]
+    pub fn finish_with_breaches(
+        self,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        checkpoint: &dyn Fn(),
+    ) -> Result<
+        (
+            crate::monitor::MonitorOutcome,
+            Option<CancelCause>,
+            MonitorStep,
+        ),
+        Failure,
+    > {
+        let mut step = MonitorStep {
+            statuses: Vec::new(),
+            changed: Vec::new(),
+        };
+        let reading = self.finish_statuses(cancel, context, &mut step);
+        if let Some(cause) = cancel.cause() {
+            step.statuses.clear();
+            step.changed.clear();
+            return self
+                .cancelled(cause)
+                .map(|outcome| (outcome, Some(cause), step));
+        }
+        reading?;
+        let (outcome, stopped) = self.finish_or_cancelled_with_checkpoint(cancel, checkpoint)?;
+        if stopped.is_some() {
+            step.statuses.clear();
+            step.changed.clear();
+        }
+        Ok((outcome, stopped, step))
+    }
+
+    fn finish_statuses(
+        &self,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+        step: &mut MonitorStep,
+    ) -> Result<(), Failure> {
+        let settlement = MonitorSettlement {
+            step: self.calls,
+            trigger: SettleTrigger::Finish,
+            reading: None,
+        };
+        for (slot, clause) in self.slots.iter().zip(&self.request.clauses) {
+            cancelled(cancel)?;
+            let Some(state) = &slot.state else {
+                continue;
+            };
+            let reports = state
+                .finish_breaches(context)
+                .map_err(|refusal| clause_failure(refusal, context))?;
+            if reports.is_empty() {
+                if slot.settlement.is_none()
+                    && slot.record.category == filament_semantic_value::catalog::Category::Violation
+                {
+                    step.changed.push(clause.name.clone());
+                    step.statuses.push((
+                        clause.name.clone(),
+                        ClauseStatus::Settled(slot.record.clone(), settlement.clone()),
+                    ));
+                }
+                continue;
+            }
+            step.changed.push(clause.name.clone());
+            for report in reports {
+                let record = record_of(self.package, self.request.sources, &clause.name, report)?;
+                step.statuses.push((
+                    clause.name.clone(),
+                    ClauseStatus::Settled(record, settlement.clone()),
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn prepare_finish(
@@ -2411,7 +2497,7 @@ impl<'a> MonitorSession<'a> {
                     slot.decided_state = Some(bytes.as_bytes().to_vec());
                     slot.state = match &saved["state"] {
                         Json::Null => None,
-                        Json::String(live) if timed => {
+                        Json::String(live) => {
                             let live = ClauseState::from_bytes(
                                 package,
                                 node,
@@ -2422,8 +2508,9 @@ impl<'a> MonitorSession<'a> {
                             .map_err(|refusal| clause_failure(refusal, context))?;
                             if !live.follows_breaches()
                                 || live.cited() != session.seen
-                                || live.timed_bounds()
-                                    != Some((session.timed_newest, session.through))
+                                || timed
+                                    && live.timed_bounds()
+                                        != Some((session.timed_newest, session.through))
                             {
                                 return Err(state_mismatch());
                             }

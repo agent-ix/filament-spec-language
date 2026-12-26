@@ -345,6 +345,8 @@ pub struct ClauseState<'a> {
     undefined_atom: Option<usize>,
     /// The first undefined reading a trace-subject stream met.
     first_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
+    /// The latest position's undefined reading, drained into this call's events.
+    fresh_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
     /// The canonical text of each record sample held by value, by
     /// position, for a state that cites its samples by index.
     texts: BTreeMap<u64, String>,
@@ -744,6 +746,7 @@ impl<'a> ClauseState<'a> {
             atom_values: BTreeMap::new(),
             undefined_atom: None,
             first_undefined: None,
+            fresh_undefined: None,
             texts: BTreeMap::new(),
             fresh_snapshot: None,
             window: RefCell::new(CarriedWindow::default()),
@@ -835,6 +838,7 @@ impl<'a> ClauseState<'a> {
     /// undoing the one call made since.
     #[implements("FR-820-AC-3")]
     pub fn restore(&mut self, mark: ClauseMark) {
+        self.fresh_undefined = None;
         if let Some((from, seen, entries)) = mark.tail {
             self.seen.truncate(from);
             self.seen.extend(seen);
@@ -1121,6 +1125,7 @@ impl<'a> ClauseState<'a> {
         // the sample moves there once every read of it is done.
         let mut stops_here = false;
         let mut stop_text = None;
+        let mut undefined = None;
         if let Some(carried) = stream.as_mut() {
             // A stop of the call is its refusal: the state is unchanged.
             let read = push_sample(self.package, self.node, carried, &sample, ctx)
@@ -1130,6 +1135,9 @@ impl<'a> ClauseState<'a> {
                 if self.indexed() {
                     stop_text = Some(position.reference.identity.clone());
                 }
+            }
+            if carried.tracks_breaches() {
+                undefined = read.undefined;
             }
         }
         let mut held_text = None;
@@ -1181,7 +1189,16 @@ impl<'a> ClauseState<'a> {
             Ok(decided) => decided,
             Err(refusal) => return unwind(self, refusal),
         };
-        let advance = finish_advance(report, decided);
+        let mut advance = finish_advance(report, decided);
+        if let Some(stream) = &mut stream {
+            self.positional_breaches(stream.take_breaches(), &mut advance);
+            advance.finished = stream.breach_tracking_finished();
+        }
+        if let Some(undefined) = undefined {
+            advance
+                .breaches
+                .push(Arc::new(self.undefined_breach(undefined, ctx)));
+        }
         self.stream = stream;
         if let Some(fresh) = fresh_stop {
             self.stop = Some(fresh);
@@ -1384,6 +1401,9 @@ impl<'a> ClauseState<'a> {
                 }
                 if read.undefined_atom.is_some() {
                     self.undefined_atom = read.undefined_atom;
+                }
+                if stream.tracks_breaches() {
+                    self.fresh_undefined.clone_from(&read.first_undefined);
                 }
                 if self.first_undefined.is_none() {
                     self.first_undefined = read.first_undefined;
@@ -1938,7 +1958,7 @@ impl<'a> ClauseState<'a> {
         if let Some(refusal) = report.disposition.take_progress_refusal() {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
-        let following = self.follows_breaches();
+        let following = self.timed.borrow().reads_breaches();
         let decided = if following {
             None
         } else {
@@ -1955,6 +1975,21 @@ impl<'a> ClauseState<'a> {
                 advance.report.disposition,
                 ClauseDisposition::Temporal(TemporalVerdict::Holds)
             );
+        } else if self.open.kind == ClauseTraceKind::Finite {
+            let positions = self
+                .stream
+                .as_mut()
+                .map_or_else(Vec::new, ClauseStream::take_breaches);
+            self.positional_breaches(positions, &mut advance);
+            advance.finished = self
+                .stream
+                .as_ref()
+                .is_some_and(ClauseStream::breach_tracking_finished);
+            if let Some(undefined) = self.fresh_undefined.take() {
+                advance
+                    .breaches
+                    .push(Arc::new(self.undefined_breach(undefined, ctx)));
+            }
         }
         for (index, entry) in cache {
             if matches!(entry, TapeEntry::Read(_)) {
@@ -2033,7 +2068,86 @@ impl<'a> ClauseState<'a> {
         }
     }
 
-    /// FR-643 "Later breaches": read on for every breach of a violated timed
+    fn positional_breaches(&self, positions: Vec<u64>, advance: &mut Advance) {
+        advance.breaches = positions
+            .into_iter()
+            .map(|position| Arc::new(self.breach_report(position, &advance.report)))
+            .collect();
+    }
+
+    fn undefined_breach(
+        &self,
+        undefined: fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined,
+        ctx: &EvalContext<'_>,
+    ) -> ClauseRunReport {
+        let result = fsl_eval::temporal::TemporalOutcome::Undefined(
+            fsl_eval::temporal::UndefinedEvaluation {
+                at: undefined.position,
+                cause: undefined.cause.clone(),
+            },
+        );
+        streamed_sample_report(
+            self.package,
+            self.open.sources,
+            self.node,
+            ObservedRun {
+                inactive: false,
+                result: Ok(TemporalOutcomeView::Owned(result)),
+                stopped: None,
+                undefined: Some(undefined),
+                decisive: None,
+                captures: Vec::new(),
+            },
+            ClauseRunUsage::default(),
+            ctx,
+            || {
+                TraceInput::Finite(
+                    self.seen
+                        .iter()
+                        .map(|entry| entry.reference.clone())
+                        .collect(),
+                )
+            },
+        )
+    }
+
+    /// Report new breaches that only the profile's end-of-input reading decides.
+    ///
+    /// # Errors
+    /// A stop of the closed-tail evaluation.
+    #[implements("FR-820-AC-9", "FSpec-FR-114-AC-7")]
+    pub fn finish_breaches(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<ClauseRunReport>, ClauseRefusal> {
+        if self.open.kind != ClauseTraceKind::Finite {
+            return Ok(Vec::new());
+        }
+        let Some(stream) = &self.stream else {
+            return Ok(Vec::new());
+        };
+        let positions = stream.finish_breaches(ctx).map_err(|error| match error {
+            fsl_eval::temporal::TemporalRefusal::Stopped(record) => ClauseRefusal::Stopped(record),
+            fsl_eval::temporal::TemporalRefusal::Fault(fault) => ClauseRefusal::Fault(fault),
+            _ => refusal::fault("finite-monitor-close-uses-checked-operands"),
+        })?;
+        Ok(positions
+            .into_iter()
+            .map(|at| self.breach_report(at, &self.report))
+            .collect())
+    }
+
+    /// Start tracking reportable breaches before a monitor's first observation.
+    #[implements("FR-820-AC-9", "FR-643-AC-18")]
+    pub fn track_breaches(&mut self) {
+        if self.open.kind == ClauseTraceKind::Finite {
+            if let Some(stream) = &mut self.stream {
+                stream.track_breaches();
+            }
+        }
+    }
+
+    /// FR-643 "Later breaches": read on for every breach of a violated
     /// clause that can have another, starting with those the positions seen
     /// already show. `None`, and no change, for any other clause.
     ///
@@ -2043,6 +2157,7 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-18")]
     pub fn follow_breaches(
         &mut self,
+        advance: &Advance,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<LaterBreaches>, ClauseRefusal> {
         use filament_checked::model::temporal::Activation;
@@ -2056,16 +2171,44 @@ impl<'a> ClauseState<'a> {
                 ..
             })
         );
-        let Some(settled) = breach_position(&self.report) else {
+        let decided = advance.decided.as_ref().unwrap_or(&self.report);
+        let Some(settled) = breach_position(decided) else {
             return Ok(None);
         };
-        if self.open.kind != ClauseTraceKind::Timed || !(each || always) {
+        if !(each || always) {
             return Ok(None);
         }
         let undefined = matches!(
-            self.report.disposition,
+            decided.disposition,
             ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
         );
+        if self.open.kind == ClauseTraceKind::Finite
+            && self
+                .stream
+                .as_ref()
+                .is_some_and(ClauseStream::tracks_breaches)
+        {
+            let mut reports = advance.breaches.clone();
+            let first = reports.iter().position(|report| {
+                let candidate = breach_position(report);
+                let candidate_undefined = matches!(
+                    report.disposition,
+                    ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
+                );
+                candidate_undefined == undefined
+                    && candidate.is_some()
+                    && (!(each || undefined) || candidate == Some(settled))
+            });
+            let first = first.and_then(|index| breach_position(&reports.remove(index)));
+            return Ok(Some(LaterBreaches {
+                first: first.or(Some(settled)),
+                reports,
+                finished: advance.finished,
+            }));
+        }
+        if self.open.kind != ClauseTraceKind::Timed {
+            return Ok(None);
+        }
         self.timed.get_mut().read_breaches();
         let seen = self.seen.len();
         let report = {
@@ -2111,6 +2254,10 @@ impl<'a> ClauseState<'a> {
     /// Whether the state is read for later breaches.
     pub fn follows_breaches(&self) -> bool {
         self.timed.borrow().reads_breaches()
+            || self
+                .stream
+                .as_ref()
+                .is_some_and(ClauseStream::tracks_breaches)
     }
 
     /// FR-820 "Summarized positions": a `Timestamped` clause with a window

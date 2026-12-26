@@ -160,6 +160,34 @@ fn progress(through: u64, scope: &str) -> String {
 const EVENTS: &str = "filament.temporal.event-position.false-extension/v1";
 const TIMESTAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
+#[test]
+#[trace("FR-644-AC-39", "FSpec-FR-114-AC-7")]
+fn finite_monitor_breach_events_use_the_end_record() {
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile e = \"{EVENTS}\";\n\
+         record R {{ start: Int[0, 9]; done: Int[0, 9]; stop: Boolean; }}\n\
+         temporal Each using e over (o: R) clock \"c\" on each (a: R) {{\n\
+            eventually[0,2] holds(o.done = 9)\n}}\n"
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let (exit, summary, events) = stream_in(
+        directory.path(),
+        &source,
+        "Each",
+        json!({"c": {"kind": "event_position", "sequence_authority": "c"}}),
+        json!({"kind": "finite"}),
+        json!({}),
+        &[record(0, 0, false, None), record(0, 1, false, None)],
+    );
+    assert_eq!(exit, 10, "{summary}");
+    let breaches: Vec<_> = events.iter().filter(|event| {
+        event["settlement"]["trigger"] == "finish"
+    }).map(|event| (&event["record"], &event["position"], &event["category"])).collect();
+    assert_eq!(breaches, [(&json!(2), &json!(0), &json!("violation")),
+                         (&json!(2), &json!(1), &json!("violation"))]);
+}
+
 /// FR-860-AC-7: each of two overlapping activations reads the capture it took,
 /// event-position and timestamped, when the records arrive one at a time.
 #[trace("FR-860-AC-7")]

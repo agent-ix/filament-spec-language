@@ -278,6 +278,9 @@ impl<'a> ClauseState<'a> {
                 // A stop of the call is its refusal: the state is unchanged.
                 let read = push_object(self.package, self.node, stream, (&environment, &over), ctx)
                     .map_err(refusal::stream)?;
+                if stream.tracks_breaches() {
+                    self.fresh_undefined.clone_from(&read.undefined);
+                }
                 if !read.is_empty() && self.objects.stop.is_none() {
                     self.objects.stop = Some(index);
                 }

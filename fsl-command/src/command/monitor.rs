@@ -1220,6 +1220,7 @@ fn stream(
     // FR-853: the handle is read before each record, after each step and when
     // the iterator ends; a tripped handle wins over the end of the iterator.
     let mut stopped = None;
+    let mut end_record = None;
     loop {
         if let Some(cause) = cancel.cause() {
             stopped = Some(cause);
@@ -1263,6 +1264,8 @@ fn stream(
                     if let Some(cause) = cancel.cause() {
                         read -= 1;
                         stopped = Some(cause);
+                    } else {
+                        end_record = Some(index);
                     }
                     return Ok(false);
                 }
@@ -1362,18 +1365,42 @@ fn stream(
     // This is the terminal cancellation decision. finish consumes the
     // session, so a second read of the live handle there could discard all
     // admitted records and settlements instead of reporting the prefix.
-    let (outcome, terminal_stop) = root
+    let (outcome, terminal_stop, finished) = root
         .next_window()
         .run(|window| {
             if let Some(cause) = stopped {
-                session.cancelled(cause).map(|result| (result, Some(cause)))
+                session
+                    .cancelled(cause)
+                    .map(|result| (result, Some(cause), None))
             } else {
-                session.finish_or_cancelled_with_checkpoint(cancel, &|| {
-                    window.commit_at(DeadlineCheckpoint::RunPublication);
-                })
+                session
+                    .finish_with_breaches(cancel, context, &|| {
+                        window.commit_at(DeadlineCheckpoint::RunPublication);
+                    })
+                    .map(|(result, stopped, step)| (result, stopped, Some(step)))
             }
         })
         .map_err(cause_of)?;
+    if let Some(step) = finished {
+        let record = end_record.unwrap_or_else(|| usize::try_from(read).unwrap_or(usize::MAX));
+        for (name, status) in step.statuses {
+            let position = match &status.record().report().disposition {
+                fsl_replay::spine::ClauseDisposition::Temporal(
+                    fsl_replay::spine::TemporalVerdict::Violated { at }
+                    | fsl_replay::spine::TemporalVerdict::Undefined { at, .. },
+                ) => Some(*at),
+                _ => observed.checked_sub(1),
+            };
+            emit(event(
+                record,
+                position,
+                &name,
+                &status,
+                &mut output,
+                &render_context,
+            )?);
+        }
+    }
     let stopped = terminal_stop;
     let mut clauses = Vec::new();
     let mut codes = Vec::new();

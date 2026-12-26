@@ -529,6 +529,7 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-36 | A protocol request without `assessed_root`, or whose `assessed_root` lacks `observation`, `subject` or a required object-subject member, streams its rows and settles its summary `declined` `invalid-input` with `invalid_runtime_input`/`missing-member` naming that member, as FR-896-AC-12 settles the finite item; a request without `recording` is refused `invalid-request` before any record. | Test |
 | FR-644-AC-37 | A deadline expiring during open or resume produces no session, event or verdict. A deadline expiring while a record is admitted returns the summary of the prior admitted prefix with the direct deadline cancellation cause; batch-file records have the same per-record bound, and neither the protocol nor provider-routed request may opt out. | Test |
 | FR-644-AC-38 | A stream whose every observation is refused exits 20, with a checkpoint record among them or without. | Test |
+| FR-644-AC-39 | Each breach first decided by finish is emitted before the summary, with its absolute observation position and settlement trigger `finish`. Its `record` is the end record's index when present or the number of records read at exhaustion. A cancelled finish emits no finish breach. | Test |
 
 ## Dependencies
 

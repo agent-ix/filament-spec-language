@@ -1217,6 +1217,72 @@ fn an_undefined_value_is_one_breach_and_reading_goes_on() {
     );
 }
 
+#[test]
+#[trace("FR-643-AC-21", "FSpec-FR-114-AC-6", "FSpec-FR-114-AC-8")]
+fn finite_monitor_breach_continues_after_separate_undefined_positions() {
+    let source = dividing("always holds(k(2 - r.level) >= 1)")
+        .replace(
+            "filament.temporal.timed/v1",
+            "filament.temporal.infinite-trace/v1",
+        )
+        .replace("on each (q: Reading) when (q.go)", "on origin");
+    let world = world_source_mode(&source, Some(CheckMode::Kernel));
+    let mut session = world
+        .open(
+            &["Divides"],
+            MonitorTraceKind::Finite,
+            None,
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    let cancel = Cancel::new();
+    let mut positions = Vec::new();
+    let mut first = None;
+    for level in [1, 2, 0, 1, 2, 0] {
+        let text = format!(r#"{{"level":{{"integer":"{level}"}},"go":{{"boolean":true}}}}"#);
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(&text),
+                    stamp: None,
+                    order_key: None,
+                    missing: &[],
+                },
+                &cancel,
+            )
+            .unwrap();
+        let settled = &step.statuses[0].1;
+        if first.is_none() {
+            first = Some((
+                members(settled.record().report()),
+                settled.settlement().unwrap().clone(),
+            ));
+        } else if step.changed.is_empty() {
+            let (report, settlement) = first.as_ref().unwrap();
+            assert_eq!(&members(settled.record().report()), report);
+            assert_eq!(settled.settlement(), Some(settlement));
+        }
+        for (name, status) in step
+            .statuses
+            .iter()
+            .filter(|(name, status)| step.changed.contains(name) && status.is_settled())
+        {
+            assert_eq!(name, "Divides");
+            let reading = status.settlement().unwrap().reading.as_ref().unwrap();
+            let undefined = matches!(
+                status.record().report().disposition,
+                spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Undefined { .. })
+            );
+            positions.push((reading.position.unwrap(), undefined));
+        }
+    }
+    assert_eq!(positions, [(0, false), (1, true), (3, false), (4, true)]);
+    let outcome = session.finish(&cancel).unwrap();
+    let (report, settlement) = first.unwrap();
+    assert_eq!(members(outcome.records[0].report()), report);
+    assert_eq!(outcome.settlements[0], settlement);
+}
+
 /// The request of a session over `Ack`.
 fn ack_open<'a>(world: &'a World) -> MonitorOpen<'a> {
     MonitorOpen {

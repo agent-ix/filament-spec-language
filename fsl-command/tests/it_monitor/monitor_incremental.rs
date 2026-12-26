@@ -186,6 +186,70 @@ use crate::run_package_temporal_with_cancel;
 mod limit_views;
 mod timed;
 
+#[test]
+#[trace("FR-643-AC-21", "FSpec-FR-114-AC-7")]
+fn finite_monitor_breach_at_finish_and_cancelled_publication() {
+    let source = format!("{UNIT}\n temporal End using e over (r: Reading) clock \"events\" on each (q: Reading) {{ eventually[0,2] holds(r.level = 9) }}");
+    let world = world_source(&source);
+    for cancel_finish in [false, true] {
+        let cancel = Cancel::new();
+        let mut session = world
+            .open(
+                &["End"],
+                MonitorTraceKind::Finite,
+                None,
+                DEFAULT_RETAINED_POSITIONS,
+            )
+            .unwrap();
+        for text in [
+            r#"{"level":{"integer":"0"}}"#,
+            r#"{"level":{"integer":"1"}}"#,
+        ] {
+            let step = session
+                .step(
+                    MonitorObservation {
+                        position: MonitorPosition::Sample(text),
+                        stamp: None,
+                        order_key: None,
+                        missing: &[],
+                    },
+                    &cancel,
+                )
+                .unwrap();
+            assert!(step.statuses.iter().all(|(_, status)| !status.is_settled()));
+        }
+        let (_, stopped, step) =
+            crate::with_eval_context(fsl_foundation::default_value_limits(), &cancel, |context| {
+                session.0.finish_with_breaches(&cancel, context, &|| {
+                    if cancel_finish {
+                        cancel.cancel(filament_exact::CancelCause::Deadline);
+                    }
+                })
+            })
+            .unwrap();
+        if cancel_finish {
+            assert_eq!(stopped, Some(filament_exact::CancelCause::Deadline));
+            assert!(step.statuses.is_empty());
+            continue;
+        }
+        assert_eq!(stopped, None);
+        let positions: Vec<_> = step
+            .statuses
+            .iter()
+            .map(|(_, status)| {
+                assert_eq!(status.settlement().unwrap().trigger.as_str(), "finish");
+                let spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at }) =
+                    status.record().report().disposition
+                else {
+                    panic!("expected a finish breach")
+                };
+                at
+            })
+            .collect();
+        assert_eq!(positions, [0, 1]);
+    }
+}
+
 const PATH: &str = "monitor-incremental.native";
 const STAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
 const EVENTS: &str = "filament.temporal.event-position.false-extension/v1";
