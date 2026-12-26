@@ -809,15 +809,6 @@ fn drive(
     live_limit: u64,
 ) -> Result<Evaluation, CallFailure> {
     let registers = registers(compiled, arguments, &mut frame, admit_root_after_binding)?;
-    if admit_root_after_binding {
-        let occurrences = match frame.argument_occurrences(arguments) {
-            Ok(occurrences) => occurrences,
-            Err(stop) => return stopped_from_frame(stop, &compiled.site, frame),
-        };
-        if let Err(stop) = frame.admit_initial_frame(occurrences, live_limit) {
-            return stopped_from_frame(stop, &compiled.site, frame);
-        }
-    }
     let population_refusal = population_preflight
         .map(|(clause, observations)| authored_population_preflight(clause, observations))
         .transpose()
@@ -833,6 +824,15 @@ fn drive(
             stop: None,
             peak_live_occurrences: frame.peak_live_occurrences(),
         });
+    }
+    if admit_root_after_binding {
+        let occurrences = match frame.argument_occurrences(arguments) {
+            Ok(occurrences) => occurrences,
+            Err(stop) => return stopped_from_frame(stop, &compiled.site, frame),
+        };
+        if let Err(stop) = frame.admit_initial_frame(occurrences, live_limit) {
+            return stopped_from_frame(stop, &compiled.site, frame);
+        }
     }
     let status = compiled.entry.call(&mut frame, &registers);
     let value = result_value(compiled, &frame).map_err(|stop| {

@@ -3,8 +3,8 @@
 //! in coverage; clauses with outside constructs are listed unsupported.
 
 use filament_checked::key::DeclarationKey;
-use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct};
@@ -17,8 +17,8 @@ use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::execution::{
     EntrySelection, ExecutionBackend, Interpreter, PrepareLimits, PreparedEntries,
 };
-use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_eval::value::S6aRewardEvaluator;
+use fsl_eval::value::{evaluate_clause_with_session_limits, CheckedPackageEvaluation};
 use fsl_jit::Jit;
 use fsl_package::CheckedPackage;
 use fsl_qualification::{
@@ -569,6 +569,58 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
         }
         (expected, actual) => panic!("expected matching refusal, got {expected:?} and {actual:?}"),
     }
+    assert_eq!(actual.peak_live_occurrences, 0);
+
+    // Authored population preflight precedes root-frame admission. Even when
+    // no live occurrences are available, the interpreter and JIT report the
+    // population refusal, and neither counts a root frame as live.
+    let no_live_occurrences = filament_eval::SessionLimits {
+        live_occurrences: 0,
+        ..filament_eval::SessionLimits::default()
+    };
+    let expected_zero_live = crate::common::with_ctx(&bounds, None, |ctx| {
+        evaluate_clause_with_session_limits(
+            &package,
+            &crate::common::name("PreReach"),
+            &over_bound,
+            no_live_occurrences,
+            ctx,
+        )
+    })
+    .expect("the interpreter reports the population refusal before root admission");
+    let actual_zero_live = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate(
+            &crate::common::name("PreReach"),
+            &over_bound,
+            &fsl_eval::execution::CallLimits {
+                session: no_live_occurrences,
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT reports the population refusal before root admission");
+    match (
+        &actual_zero_live.outcome,
+        &expected_zero_live.evaluation.outcome,
+    ) {
+        (
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                actual,
+            )))),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                expected,
+            )))),
+        ) => assert_eq!(actual, expected),
+        (actual, expected) => {
+            panic!("expected matching population refusal, got {actual:?} and {expected:?}")
+        }
+    }
+    assert_eq!(actual_zero_live.peak_live_occurrences, 0);
+    assert_eq!(
+        actual_zero_live.peak_live_occurrences,
+        expected_zero_live.evaluation.peak_live_occurrences
+    );
 
     // Clause argument binding has precedence over the authored population
     // bound preflight. With no value occurrences admitted, copying `target`
