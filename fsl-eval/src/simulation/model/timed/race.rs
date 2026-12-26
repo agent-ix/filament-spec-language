@@ -13,11 +13,12 @@ use ix_trace_rs::implements;
 use super::window_start::{AtOrigin, WindowStart};
 use super::{DelayInterval, GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
+use crate::simulation::choice::{ChoicePoint, WeightsRefusal};
 use crate::simulation::model::ModelKeyError;
 use crate::simulation::model::TransitionId;
 use crate::simulation::sampled::{
-    draw_timed_delay, take_enabled_step, TimedDelayDraw, TimedDelayRefusal,
+    draw_item, draw_timed_delay, take_enabled_step, ItemDrawRefusal, TimedDelayDraw,
+    TimedDelayRefusal,
 };
 use crate::simulation::sampled::{
     Draw, DrawValue, SampleEnd, SampleStop, SampledBehaviour, SampledStep, StepAt,
@@ -711,7 +712,7 @@ pub fn sample_timed_race(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     workload: &Workload,
-    at: ChoicePoint,
+    mut at: ChoicePoint,
     q: u32,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedRace, TimedRaceStop> {
@@ -728,7 +729,6 @@ pub fn sample_timed_race(
         });
     }
     let key = key_of(system, state, ctx)?;
-    let mut choice = at.choice;
     let mut candidates = Vec::new();
     let mut stochastic_draws = Vec::new();
     let mut free_delays = Vec::new();
@@ -748,8 +748,7 @@ pub fn sample_timed_race(
                 identity: window.transition.transition().clone(),
             });
         }
-        let point = ChoicePoint { choice, ..at };
-        let drawn = match draw_timed_delay(distribution, &window.intervals, point, q, ctx) {
+        let drawn = match draw_timed_delay(distribution, &window.intervals, at, q, ctx) {
             Ok(drawn) => drawn,
             Err(TimedDelayRefusal::Stopped(stop)) => return Err(stop.into()),
             Err(TimedDelayRefusal::NoMass) => continue,
@@ -763,8 +762,8 @@ pub fn sample_timed_race(
             }
         };
         let drew = if drawn.consumed_choice {
-            let selected = choice;
-            choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
+            let selected = at.choice;
+            at.choice = at.choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
             Some(selected)
         } else {
             None
@@ -879,19 +878,17 @@ pub fn sample_timed_race(
             total = Numbers::of(ctx).add(&total, &group.share)?;
             weights.push(Numbers::of(ctx).copy(&group.share)?);
         }
-        let point = ChoicePoint { choice, ..at };
-        let selected = choose(&weights, point, ctx)?;
-        let group = groups.get(selected.index).ok_or(TimedRaceStop::DrawRange)?;
-        if selected.consumed {
-            pending.push(Draw {
-                choice: Some(choice),
-                value: DrawValue::Item {
-                    selected: u32::try_from(selected.index)
-                        .map_err(|_| TimedRaceStop::DrawRange)?,
-                },
-            });
-            choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
-        }
+        let mut pick = |weights: &[Rational]| {
+            let (drawn, _) = draw_item(&mut at, weights, ctx);
+            let (index, record) = drawn.map_err(|refusal| match refusal {
+                ItemDrawRefusal::Weights(WeightsRefusal::Stopped(stop)) => TimedRaceStop::from(stop),
+                _ => TimedRaceStop::DrawRange,
+            })?;
+            pending.extend(record);
+            Ok::<_, TimedRaceStop>(index)
+        };
+        let selected = pick(&weights)?;
+        let group = groups.get(selected).ok_or(TimedRaceStop::DrawRange)?;
         let identity_index = if group.members.len() == 1 {
             0
         } else {
@@ -899,16 +896,7 @@ pub fn sample_timed_race(
             for _ in &group.members {
                 identity_weights.push(Numbers::of(ctx).one()?);
             }
-            let point = ChoicePoint { choice, ..at };
-            let identity = choose(&identity_weights, point, ctx)?.index;
-            pending.push(Draw {
-                choice: Some(choice),
-                value: DrawValue::Item {
-                    selected: u32::try_from(identity).map_err(|_| TimedRaceStop::DrawRange)?,
-                },
-            });
-            choice = choice.checked_add(1).ok_or(TimedRaceStop::DrawRange)?;
-            identity
+            pick(&identity_weights)?
         };
         let index = *group
             .members
@@ -1285,33 +1273,6 @@ pub(crate) fn tie_groups(
         groups.push(TieGroup { share, members });
     }
     Ok(groups)
-}
-
-struct Chosen {
-    index: usize,
-    consumed: bool,
-}
-
-fn choose(
-    weights: &[Rational],
-    at: ChoicePoint,
-    ctx: &EvalContext<'_>,
-) -> Result<Chosen, TimedRaceStop> {
-    if weights.len() == 1 {
-        return Ok(Chosen {
-            index: 0,
-            consumed: false,
-        });
-    }
-    let (index, _) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
-    let index = index.map_err(|refusal| match refusal {
-        WeightsRefusal::Stopped(stop) => TimedRaceStop::from(stop),
-        _ => TimedRaceStop::DrawRange,
-    })?;
-    Ok(Chosen {
-        index,
-        consumed: true,
-    })
 }
 
 /// The workload weight of `operation`, copied under the bounds of `ctx`.

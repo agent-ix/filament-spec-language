@@ -133,6 +133,19 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
     }
 }
 
+#[implements("FR-1065-AC-10")]
+pub(crate) fn check_proved_value_target(
+    target: &ValueTarget<'_>,
+    budget: std::num::NonZeroU64,
+    exec: &mut EvalContext<'_>,
+) -> Result<ValueOutcome, ValueRefusal> {
+    fsl_engine_arms::value_check::check_proved_value_target(
+        &NativeValueTargetRef(target),
+        budget,
+        exec,
+    )
+}
+
 /// Confirm a provider's candidate using its retained native selection.
 ///
 /// # Errors

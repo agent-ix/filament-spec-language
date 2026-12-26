@@ -4943,7 +4943,7 @@ fn measured_at_grid(world: &crate::timed_world::World, q: u32) -> (Option<Ration
 }
 
 /// The rounded exponential law is the model measured at each disclosed grid.
-#[trace("FSpec-FR-420-AC-17", "FR-254-AC-1")]
+#[trace("FSpec-FR-420-AC-2", "FSpec-FR-420-AC-17")]
 #[test]
 fn a_coarse_exponential_grid_changes_the_measured_model() {
     let world = timed_world_with(
@@ -4960,7 +4960,11 @@ fn a_coarse_exponential_grid_changes_the_measured_model() {
     for (q, expected) in [(10, Decision::Rejected), (64, Decision::Accepted)] {
         let verdict = one_witness(&world, "Probe", q, 7);
         assert_eq!(verdict.basis.delay_grid_bits, Some(q));
-        assert_eq!(verdict.decision, expected, "q = {q}, estimate {:?}", verdict.estimate);
+        assert_eq!(
+            verdict.decision, expected,
+            "q = {q}, estimate {:?}",
+            verdict.estimate
+        );
     }
 }
 

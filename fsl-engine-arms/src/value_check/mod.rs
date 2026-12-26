@@ -459,7 +459,7 @@ pub fn check_value<T: ValueTargetService>(
     budget: NonZeroU64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
-    check_target(&request.target, request.reported.as_deref(), budget, ctx)
+    check_target(&request.target, request.reported.as_deref(), budget, false, ctx)
 }
 
 /// Run the real native finite-value checker over an already admitted borrowed target.
@@ -474,7 +474,22 @@ pub fn check_value_target<T: ValueTargetService>(
     budget: NonZeroU64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
-    check_target(target, None, budget, ctx)
+    check_target(target, None, budget, false, ctx)
+}
+
+/// Screen an independently proved scalar obligation for finite-domain
+/// vacuity, using the native evaluator and the caller's case budget. A
+/// single holding assignment suffices because the proof covers the domain.
+///
+/// # Errors
+/// The native domain, evaluation or budget refusal.
+#[implements("FSpec-FR-483-AC-2", "FR-1065-AC-10")]
+pub fn check_proved_value_target<T: ValueTargetService>(
+    target: &T,
+    budget: NonZeroU64,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
+    check_target(target, None, budget, true, ctx)
 }
 
 #[implements("FSpec-FR-483-AC-3")]
@@ -482,6 +497,7 @@ fn check_target<T: ValueTargetService>(
     target: &T,
     reported: Option<&[Value]>,
     budget: NonZeroU64,
+    stop_at_first_demand: bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     let form = target.form();
@@ -536,6 +552,7 @@ fn check_target<T: ValueTargetService>(
             .map_err(ValueRefusal::Fault)?;
         cases += body_cases;
         match judge(verdict) {
+            Step::Continue if stop_at_first_demand => return Ok(ValueOutcome::Proved { cases }),
             Step::Continue => checked_cases += 1,
             Step::NotReached => {}
             Step::Violated(violation) => {

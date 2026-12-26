@@ -1595,7 +1595,7 @@ impl<'a> MonitorSession<'a> {
                     MonitorTraceKind::Progressed,
                     Some(a),
                 ) => match a.completeness {
-                    ProgressCompleteness::Complete { through } => a.watermark.min(through),
+                    ProgressCompleteness::Complete { through } => a.watermark.min(through).max(last),
                     ProgressCompleteness::Incomplete => last,
                 },
                 _ => last,

@@ -1678,6 +1678,32 @@ impl<'a> ClauseState<'a> {
         }
     }
 
+    /// Real fixed-sample observations establish their own positions in a
+    /// live prefix. The temporary reading inherits closure and supplies no
+    /// completeness beyond the observed samples.
+    #[implements("FR-643-AC-20")]
+    fn live_sample_prefix(&self, assertion: Option<ProgressAssertion>) -> Option<ProgressAssertion> {
+        if self.open.kind != ClauseTraceKind::Progressed
+            || self.node.clause().profile() != TemporalProfile::FixedSampleFalseExtension
+        {
+            return None;
+        }
+        let last = self.seen.last()?.stamp;
+        if assertion.is_some_and(|held| {
+            held.scope == ProgressClosure::Closed
+                || (held.watermark >= last
+                    && !matches!(held.completeness,
+                        ProgressCompleteness::Complete { through } if through < last))
+        }) {
+            return None;
+        }
+        Some(ProgressAssertion {
+            watermark: last,
+            completeness: ProgressCompleteness::Incomplete,
+            ..assertion.unwrap_or_else(Self::open_assertion)
+        })
+    }
+
     /// Whether `assertion` covers every position seen, so a run reads them; a
     /// progress-carrying kind is evaluated only then.
     fn evaluable(&self, assertion: Option<ProgressAssertion>) -> bool {
@@ -1795,6 +1821,8 @@ impl<'a> ClauseState<'a> {
         asserting_progress: bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
+        let sample_prefix = self.live_sample_prefix(assertion);
+        let reading = sample_prefix.or(assertion);
         let mark = self.mark_in(ctx)?;
         let committed = self.evaluated.map_or(0, |(seen, _)| seen);
         let evaluated = (|| {
@@ -1807,15 +1835,17 @@ impl<'a> ClauseState<'a> {
                 let ledger = if asserting_progress {
                     None
                 } else {
-                    self.ledger.take()
+                    self.ledger.take().or_else(|| {
+                        sample_prefix.and_then(|_| self.report.ledger.clone())
+                    })
                 };
                 let trace = self.trace_of(
                     self.seen.len(),
-                    assertion.unwrap_or_else(Self::open_assertion),
+                    reading.unwrap_or_else(Self::open_assertion),
                     ctx,
                 )?;
                 let mut report = self.run(&trace, self.seen.len(), false, ctx);
-                if assertion.is_none() && ledger.is_some() {
+                if sample_prefix.is_some() || (assertion.is_none() && ledger.is_some()) {
                     report.ledger = ledger;
                 }
                 report
@@ -1826,7 +1856,7 @@ impl<'a> ClauseState<'a> {
             if let Some(refusal) = report.disposition.take_progress_refusal() {
                 return Err(ClauseRefusal::Contradiction(refusal));
             }
-            let decided = self.decided(&report, assertion, ctx)?;
+            let decided = self.decided(&report, reading, ctx)?;
             Ok(finish_advance(report, decided))
         })();
         self.restore(mark);
@@ -1848,6 +1878,9 @@ impl<'a> ClauseState<'a> {
         asserting_progress: bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
+        if !asserting_progress && self.live_sample_prefix(assertion).is_some() {
+            return self.provisional_advance(assertion, false, ctx);
+        }
         if !self.evaluable(assertion) {
             if self.open.kind == ClauseTraceKind::Timestamped && !self.seen.is_empty() {
                 return self.provisional_advance(assertion, asserting_progress, ctx);
@@ -3054,9 +3087,10 @@ impl<'a> ClauseState<'a> {
             cancelled(ctx)?;
             state.evaluated = Some((seen, assertion));
         }
-        if state.open.kind == ClauseTraceKind::Timestamped
+        if (state.open.kind == ClauseTraceKind::Timestamped
             && !state.seen.is_empty()
-            && !state.evaluable(state.progress)
+            && !state.evaluable(state.progress))
+            || state.live_sample_prefix(state.progress).is_some()
         {
             state.provisional_advance(state.progress, false, ctx)?;
         }

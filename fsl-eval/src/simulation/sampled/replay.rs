@@ -8,9 +8,8 @@
 //! post-state key, random values, probability and rewards.
 //!
 //! The checker never runs the sampler's step procedure: it walks the
-//! recorded steps from the start state and applies the one-draw derivation of
-//! [`weighted_choice_counted`] in its own code, so a fault in the sampler's
-//! choice allocation is caught here rather than reproduced (FSpec FR-410,
+//! recorded steps from the start state, re-deriving draws with
+//! [`draw_item`] and checking their records in its own order (FSpec FR-410,
 //! FSL FR-1051).
 
 use filament_checked::model::task::Workload;
@@ -19,9 +18,11 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
-use super::{Draw, DrawValue, SampleStop, SampledPosition, SampledStep, StepAt};
+use super::{
+    draw_item, Draw, DrawValue, ItemDrawRefusal, SampleStop, SampledPosition, SampledStep, StepAt,
+};
 use crate::context::EvalContext;
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
+use crate::simulation::choice::ChoicePoint;
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{order_key, same_value, same_values, sorted_by_key};
 use crate::simulation::model::{
@@ -267,41 +268,36 @@ impl<'r> RecordedDraws<'r> {
     /// The item of `weights` the step's next choice selects: item 0 of a
     /// one-item choice, which draws nothing; otherwise the next recorded
     /// draw, which must be an item draw at the next choice index whose item
-    /// is the one [`weighted_choice_counted`] derives there.
+    /// is the one [`draw_item`] derives there.
     pub(crate) fn choose(
         &mut self,
         weights: &[Rational],
         ctx: &EvalContext<'_>,
     ) -> Result<usize, Departs> {
-        if weights.len() == 1 {
-            return Ok(0);
-        }
         let choice = self.at.choice;
         let step = self.step();
         let disagrees = |choice| Departs::Parity(SampledDisagreement::Draw { step, choice });
-        let Some(draw) = self.draws.get(self.next) else {
-            return Err(disagrees(Some(choice)));
-        };
-        let DrawValue::Item { selected } = draw.value else {
-            return Err(disagrees(draw.choice));
-        };
-        if draw.choice != Some(choice) {
-            return Err(disagrees(draw.choice));
-        }
-        let (derived, _) = weighted_choice_counted(self.at, weights, ctx.bounds(), ctx.builder());
-        let derived = derived.map_err(|refusal| match refusal {
-            WeightsRefusal::TotalAboveDrawRange(total) => {
-                Departs::from(SampleStop::TotalAboveDrawRange(total))
+        let recorded = if weights.len() == 1 {
+            None
+        } else {
+            let Some(draw) = self.draws.get(self.next) else {
+                return Err(disagrees(Some(choice)));
+            };
+            if !matches!(draw.value, DrawValue::Item { .. }) || draw.choice != Some(choice) {
+                return Err(disagrees(draw.choice));
             }
-            WeightsRefusal::Stopped(stop) => Departs::from(stop),
-            WeightsRefusal::Empty | WeightsRefusal::NotPositive { .. } => broken(),
+            Some(draw)
+        };
+        let (derived, _) = draw_item(&mut self.at, weights, ctx);
+        let (index, expected) = derived.map_err(|refusal| match refusal {
+            ItemDrawRefusal::SelectedIndex => disagrees(Some(choice)),
+            other => Departs::from(other.sample_stop()),
         })?;
-        if u32::try_from(derived).ok() != Some(selected) {
+        if recorded != expected.as_ref() {
             return Err(disagrees(Some(choice)));
         }
-        self.next += 1;
-        self.at.choice = choice.checked_add(1).ok_or_else(broken)?;
-        Ok(derived)
+        self.next += usize::from(expected.is_some());
+        Ok(index)
     }
 
     /// A recorded draw past the ones the step consumed, if any.
