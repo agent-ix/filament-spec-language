@@ -410,7 +410,7 @@ pub(crate) mod stage_exec;
 pub use source_model::{
     package_of_source_rows, package_of_source_rows_with_funding, source_identity,
     source_type_node_key, SourceRowField, SourceRowFunding, SourceRowObject, SourceRowOperation,
-    SourceRowParameter,
+    SourceRowParameter, SourceRowPopulation,
 };
 mod finite_domain;
 mod graph_facts;

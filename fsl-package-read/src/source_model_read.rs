@@ -28,7 +28,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::check::package_of_source_rows;
 use fsl_semantics::check::{
     source_identity, source_type_node_key, SourceRowField, SourceRowObject, SourceRowOperation,
-    SourceRowParameter,
+    SourceRowParameter, SourceRowPopulation,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, ValueTypeRef};
 use ix_trace_rs::implements;
@@ -480,6 +480,15 @@ impl BarePackage<'_> {
                     nodes: Vec::new(),
                 });
             }
+            let mut populations = Vec::new();
+            for population in &row.populations {
+                input_work(native, 1)?;
+                input_room(native, &mut populations)?;
+                populations.push(SourceRowPopulation {
+                    name: input_text(native, &population.name)?,
+                    symmetric: population.symmetric,
+                });
+            }
             let unit = by_unit
                 .get_mut(&position)
                 .expect("the original source unit was inserted");
@@ -489,6 +498,7 @@ impl BarePackage<'_> {
                 abstract_type: row.is_abstract,
                 supertypes,
                 fields: Vec::new(),
+                populations,
                 operations: Vec::new(),
             });
             input_room(native, &mut unit.rows)?;
@@ -1758,6 +1768,7 @@ mod tests {
                 abstract_type: false,
                 supertypes: Vec::new(),
                 fields: Vec::new(),
+                populations: Vec::new(),
                 operations: vec![SourceRowOperation {
                     name: "send".into(),
                     parameters: Vec::new(),
