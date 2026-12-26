@@ -182,7 +182,7 @@ impl TargetParameter {
 
     /// The declared integer set type for this parameter, when present. The
     /// finite native check still cannot enumerate this parameter.
-    pub(crate) fn integer_set(&self) -> Option<&CollectionType> {
+    pub fn integer_set(&self) -> Option<&CollectionType> {
         match &self.integer_set {
             Some(ValueType::Collection(collection)) => Some(collection),
             _ => None,

@@ -1856,7 +1856,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if assignment.parameter != parameter.node() {
                 return Err(AnalyzeReadError::Context("/items/counterexample/parameter"));
             }
-            values.push(assignment_value(&assignment.value, ctx)?);
+            values.push(assignment_value(&assignment.value, parameter, ctx)?);
         }
         let (verdict, cases) = target
             .evaluate_with_case_budget(&values, ctx, *remaining)
@@ -1908,22 +1908,64 @@ pub(super) fn replay_stop(stop: fsl_replay_base::outcome::Stop) -> AnalyzeReadEr
     }
 }
 
+#[implements("FR-1065-AC-11")]
 fn assignment_value(
     value: &fsl_replay::WitnessValue,
+    parameter: &fsl_replay::value_check::TargetParameter,
     ctx: &EvalContext<'_>,
 ) -> Result<filament_exact::Value, AnalyzeReadError> {
-    match value {
-        fsl_replay::WitnessValue::Boolean(value) => Ok(filament_exact::Value::Boolean(*value)),
-        fsl_replay::WitnessValue::Integer(value) => Ok(filament_exact::Value::Integer(
-            filament_exact::Integer::parse_canonical(
+    use filament_exact::{Integer, Outcome, Value};
+    use fsl_replay::WitnessValue;
+
+    let invalid = || AnalyzeReadError::Context("/items/counterexample/value");
+    let integer = |value: &WitnessValue| -> Result<Integer, AnalyzeReadError> {
+        match value {
+            WitnessValue::Integer(value) => Ok(Integer::parse_canonical(
                 &value.to_string(),
                 ctx.bounds(),
                 ctx.builder(),
-            )?,
-        )),
-        fsl_replay::WitnessValue::ExactInteger(value) => Ok(filament_exact::Value::Integer(
-            value.checked_copy(ctx.bounds(), ctx.builder())?,
-        )),
+            )?),
+            WitnessValue::ExactInteger(value) => {
+                Ok(value.checked_copy(ctx.bounds(), ctx.builder())?)
+            }
+            _ => Err(invalid()),
+        }
+    };
+    if let Some(declared) = parameter.integer_set() {
+        let WitnessValue::Set(values) = value else {
+            return Err(invalid());
+        };
+        let [element] = values.as_slice() else {
+            return Err(invalid());
+        };
+        let element = Value::Integer(integer(element)?);
+        if declared
+            .bound()
+            .is_some_and(|bound| bound.violation(1).is_some())
+            || !declared
+                .element()
+                .admits(&element, ctx.bounds(), ctx.builder())?
+        {
+            return Err(invalid());
+        }
+        let _elements = ctx
+            .builder()
+            .reserve(filament_exact::length_amount(std::mem::size_of::<Value>()))?;
+        return match filament_exact::form_collection(
+            declared,
+            vec![element],
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Outcome::Completed(value) => Ok(value),
+            Outcome::Stopped(stop) => Err(stop.into()),
+        };
+    }
+    match value {
+        WitnessValue::Boolean(value) => Ok(Value::Boolean(*value)),
+        WitnessValue::Integer(_) | WitnessValue::ExactInteger(_) => {
+            integer(value).map(Value::Integer)
+        }
         _ => Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
     }
 }

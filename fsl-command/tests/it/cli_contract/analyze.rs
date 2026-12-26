@@ -1316,6 +1316,141 @@ mod persisted_analyze {
         round_trip(json!({"claim":"No","backend":BACKEND}), "refuted", true);
     }
 
+    #[derive(Debug)]
+    struct RefuteUniversal(Arc<AtomicUsize>);
+
+    impl ExternalProvider for RefuteUniversal {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            _cancel: &Cancel,
+            _output: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Vec<fsl_analyze::provider::ProviderAnswer>,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        > {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let [ProviderTarget::Value(target)] = request.targets() else {
+                panic!("the checked universal target")
+            };
+            let declared = target.parameters()[0].integer_set().unwrap();
+            let exec = request.exec();
+            let singleton = filament_exact::form_collection(
+                declared,
+                vec![filament_exact::Value::Integer(
+                    filament_exact::Integer::zero(),
+                )],
+                exec.bounds(),
+                exec.builder(),
+            );
+            let filament_exact::Outcome::Completed(singleton) = singleton else {
+                panic!("the checked type admits the witness");
+            };
+            let item = &request.items()[0];
+            let answer = fsl_analyze::provider::ProviderAnswer::new(
+                item.index(),
+                item.kind(),
+                ProviderVerdict::Refuted {
+                    counterexample: vec![singleton],
+                },
+            )
+            .unwrap();
+            Ok(vec![answer])
+        }
+    }
+
+    #[test]
+    #[trace("FR-1065-AC-11", "FR-621-AC-34")]
+    fn persisted_integer_set_universal_refutation_replays_without_provider() {
+        use filament_checked::model::capability::Capability;
+        use fsl_foundation::bound::DomainKind;
+        use fsl_route::{BackendDescriptor, Mode, ObligationForm, ProviderOrigin, ProviderParty};
+
+        let source = format!(
+            "{SOURCE}\nfunction SetRule using values(s: Set<Integer>): Boolean pure \
+                              {{ forall(x in s: x > 0) }}\n"
+        );
+        let selection =
+            request(json!([{"claim":"SetRule","kind":"value-validity","backend":BACKEND}]));
+        let (_case, path) = counter(source.as_bytes(), &selection);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let engine = || {
+            let descriptor = BackendDescriptor::new(
+                fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
+                ProviderOrigin::Linked,
+                ProviderParty::FirstParty,
+                [(Capability::ValueValidity, Mode::Unbounded)],
+                Some(
+                    [DomainKind::Collection, DomainKind::Integer]
+                        .into_iter()
+                        .collect(),
+                ),
+                None,
+            )
+            .unwrap()
+            .with_obligation_forms([ObligationForm::Quantification]);
+            Engine::external(
+                descriptor,
+                BackendTool::new("fixture", "1").unwrap(),
+                Box::new(RefuteUniversal(Arc::clone(&calls))),
+            )
+            .unwrap()
+        };
+        let bytes = command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            vec![engine()],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let result = compute.execute().unwrap();
+                assert_eq!(
+                    result.value.as_value()["items"][0]["record"]["result"],
+                    "refuted"
+                );
+                reader
+                    .encode(&result, LIMITS)
+                    .expect("persist the checked singleton")
+            },
+        )
+        .unwrap();
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            vec![engine()],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let replayed = reader.read(&bytes, LIMITS).unwrap();
+                assert_supported_facts(replayed.facts(), "refuted");
+                compute.finish(&reader, replayed).unwrap();
+                let original: Value = serde_json::from_slice(&bytes).unwrap();
+                for (pointer, replacement) in [
+                    ("/request/claim/occurrence/ordinal", json!(1)),
+                    ("/counterexample/values/0/value/elements", json!([])),
+                    (
+                        "/counterexample/values/0/value/elements/0/value",
+                        json!("1"),
+                    ),
+                ] {
+                    let mut changed = original.clone();
+                    let item = &mut changed["outcome"]["items"][0];
+                    *item.pointer_mut(pointer).unwrap() = replacement;
+                    let bytes = serde_json::to_vec(&changed).unwrap();
+                    assert!(reader.read(&bytes, LIMITS).is_err(), "{pointer}");
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
     fn admitted_analyze_persisted_inconclusive_source_and_package_without_provider() {
