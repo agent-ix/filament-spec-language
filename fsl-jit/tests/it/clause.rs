@@ -239,7 +239,7 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
          invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
          invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
          invariant Seq using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n\
-         invariant SeqHighLimit using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n\
+         invariant SeqHighLimit using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 0 }}\n\
          invariant SeqLowBeforeHigh using v on M::Node at current {{ size(seq(i in 2 .. seqHighFailure(): i)) = 0 }}\n\
          pre PreReach using v on M::Node::reroute {{ reaches(self, target, next) }}\n"
     )
