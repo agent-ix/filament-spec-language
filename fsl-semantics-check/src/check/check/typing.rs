@@ -1727,12 +1727,15 @@ impl<'a> Typer<'a> {
                                 };
                                 return Err(literal_refusal);
                             }
-                            if let Some(Frame::Collection(frame)) = frames.last() {
+                            if let Some(position) = frames.iter().rposition(|frame| {
+                                matches!(frame, Frame::Collection(..))
+                            }) {
+                                let Frame::Collection(frame) = frames.remove(position) else {
+                                    unreachable!();
+                                };
                                 if frame.typed.is_empty() && frame.elements.len() == 1 {
-                                    let frame = match frames.pop() {
-                                        Some(Frame::Collection(frame)) => *frame,
-                                        _ => unreachable!(),
-                                    };
+                                    let frame = *frame;
+                                    frames.truncate(position);
                                     let expected = ValueType::collection(
                                         frame
                                             .collection_type
