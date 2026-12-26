@@ -29,7 +29,7 @@ struct RankedClaim<'a> {
 }
 
 #[implements("FR-940-AC-67")]
-pub(super) fn prepared_rows<'a>(
+pub(crate) fn prepared_rows<'a>(
     admitted: &'a CheckedPackageV2,
     input: &mut InputPreparation<'_>,
 ) -> PreparationResult<Vec<ClauseRow<'a>>> {

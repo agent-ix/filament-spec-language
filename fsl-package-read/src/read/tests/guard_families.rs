@@ -402,3 +402,57 @@ fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
         .join()
         .unwrap();
 }
+
+/// FR-940-AC-77: a foreign package may hold both `P` and `A::P`; its bare
+/// state-clause inventory must preserve the ambiguous root claim for refusal
+/// instead of silently dropping it.
+#[trace("FR-940-AC-77")]
+#[test]
+fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
+    const FOREIGN_FIXTURE: &str = "fixtures/positive-clause-operations.json";
+    let (_fspec, directory, _) = super::fspec_v2_fixtures();
+    let mut envelope = super::read_fixture(&directory.join("positive-clause-operations.json"));
+    let mut declarations = Vec::new();
+    for (existing, qualified) in [
+        ("NotAboveThree", vec!["P"]),
+        ("AtMostTwo", vec!["A", "P"]),
+    ] {
+        let row = envelope["claim_names"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["name"] == existing)
+            .unwrap_or_else(|| panic!("fixture has state clause {existing}"));
+        let declaration = row["declaration"].clone();
+        row["name"] = json!("P");
+        row["qualified_name"] = json!(qualified);
+        declarations.push((declaration, qualified));
+    }
+    for (declaration, qualified) in declarations {
+        let node = envelope["semantic_graph"]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["node_id"] == declaration)
+            .expect("claim name refers to a graph node");
+        node["declaration"]["qualified_name"] = json!(qualified);
+    }
+    let admitted = super::admitted_fixture(FOREIGN_FIXTURE, &envelope);
+    let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let mut preparation = crate::input_preparation::InputPreparation::new(
+        &bounds,
+        &storage,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "test-state-clause-inventory",
+        },
+    );
+    let rows = crate::bare_term::clause_inventory::prepared_rows(&admitted, &mut preparation)
+        .expect("the foreign fixture's claim-name inventory is structurally valid");
+    assert!(
+        rows.iter().any(|(_, row)| {
+            row.qualified_name.len() == 1 && row.qualified_name[0].as_ref() == "P"
+        }),
+        "the bare P row must reach state_clause_declarations' ambiguity refusal"
+    );
+}

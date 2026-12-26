@@ -51,7 +51,7 @@ use crate::reader_protocol_projection::{
 
 #[path = "bare_term_aggregate.rs"]
 mod aggregate;
-mod clause_inventory;
+pub(crate) mod clause_inventory;
 mod declaration;
 pub(crate) use declaration::{declaration_index, declaration_index_with};
 mod frame;
