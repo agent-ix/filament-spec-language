@@ -1008,6 +1008,36 @@ pub(crate) fn process_provider(
     .expect("the descriptor is unbounded")
 }
 
+fn process_temporal_provider(
+    backend: &str,
+    verdict: fsl_analyze::provider::ProviderVerdict,
+) -> fsl_analyze::analyze::Engine {
+    use filament_checked::model::capability::Capability;
+    let descriptor = fsl_route::descriptor_from_manifest(
+        fsl_route::Candidate::new(fsl_foundation::BackendId::new(backend)),
+        fsl_route::ProviderOrigin::Process,
+        fsl_route::ProviderParty::ThirdParty,
+        [(
+            Some(capability_wire(Capability::TemporalSatisfaction)),
+            Some(fsl_route::Mode::Bounded.to_wire()),
+        )],
+        fsl_route::ManifestMembers {
+            domains: Some(&[fsl_foundation::bound::DomainKind::Population.to_wire()]),
+            fairness_kinds: None,
+            evidence_kinds: None,
+            memory_models: None,
+            reductions: None,
+        },
+    )
+    .expect("the descriptor advertises a temporal item");
+    fsl_analyze::analyze::Engine::external(
+        descriptor,
+        fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
+        Box::new(AnsweringProvider(verdict)),
+    )
+    .expect("the descriptor is valid")
+}
+
 /// FR-635 "One rule for every provider-routing entry": a process provider
 /// handed to `analyze_with_providers` registers beside `Engines::fsl()`, an
 /// item naming it settles on it with certification `trusted`, the registry
@@ -1064,6 +1094,34 @@ fn analyze_with_providers_registers_a_process_provider() {
     assert_eq!(en1["tool"]["name"], "fsl-analyze", "{en1}");
     let without = analyze(&request);
     assert_eq!(run.item(1), without.item(1));
+}
+
+/// FR-968-AC-7: a process provider for bounded temporal items receives the
+/// request and its unknown verdict is not silently replaced by EN-1's result.
+#[trace("TC-1595", "FR-968-AC-7")]
+#[test]
+fn a_temporal_claim_runs_on_the_named_process_provider() {
+    use fsl_analyze::provider::ProviderVerdict;
+    let ws = Workspace::new("family-temporal-process-provider");
+    let request = counter_request(
+        &ws,
+        &crate::analyze_cli_support::bounded(),
+        json!([{"claim": "Bounded", "kind": "temporal-satisfaction",
+            "backend": PROCESS_PROVIDER}]),
+    );
+    let run = crate::analyze_cli_support::analyze_with_providers(
+        &request,
+        vec![process_temporal_provider(
+            PROCESS_PROVIDER,
+            ProviderVerdict::Unknown,
+        )],
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "inconclusive", "{item}");
+    assert_eq!(
+        item["record"]["inconclusive"]["cause"]["type"],
+        "solver-inconclusive"
+    );
 }
 
 /// A provider that records the FSpec FR-331 `request` member `analyze`
