@@ -6,6 +6,7 @@
 //! `protocol`.
 
 use filament_contract_model::CheckedNodeId;
+use fsl_foundation::scalar_wire::U64String;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -235,6 +236,7 @@ struct StopPositionInput {
     index: String,
 }
 
+#[implements("FR-286-AC-5", "FSpec-FR-352-AC-15")]
 fn deserialize_stop_record<'de, D>(deserializer: D) -> Result<StopRecord, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -244,16 +246,15 @@ where
     use serde::de::Error as _;
 
     let input = StopRecordInput::deserialize(deserializer)?;
-    let cause = match input.cause.as_str() {
-        "value-limit" => StopCause::ValueLimit,
-        "storage-limit" => StopCause::StorageLimit,
-        "search-limit" => StopCause::SearchLimit,
-        "live-frames" => StopCause::LiveFrames,
-        "input-limit" => StopCause::InputLimit,
-        "deadline" => StopCause::Deadline,
-        "cancelled" => StopCause::Cancelled,
-        _ => return Err(D::Error::custom("unknown FR-286 stop cause")),
+    let counter = |text: &str, member| {
+        U64String::parse(text).ok_or_else(|| {
+            D::Error::custom(format!(
+                "expected a canonical u64 string for FR-286 {member}"
+            ))
+        })
     };
+    let cause = StopCause::from_code(&input.cause)
+        .ok_or_else(|| D::Error::custom("unknown FR-286 stop cause"))?;
     let setting = match input.setting {
         Some(name) => Some(
             fsl_foundation::Setting::from_name(&name)
@@ -271,16 +272,8 @@ where
         .needed
         .map(|needed| {
             let amount = match (needed.kind.as_str(), needed.amount) {
-                ("exact", Some(value)) => Needed::Exact(
-                    value
-                        .parse()
-                        .map_err(|_| D::Error::custom("invalid FR-286 needed amount"))?,
-                ),
-                ("at-least", Some(value)) => Needed::AtLeast(
-                    value
-                        .parse()
-                        .map_err(|_| D::Error::custom("invalid FR-286 needed amount"))?,
-                ),
+                ("exact", Some(value)) => Needed::Exact(counter(&value, "needed.amount")?),
+                ("at-least", Some(value)) => Needed::AtLeast(counter(&value, "needed.amount")?),
                 ("unrepresentable", None) => Needed::Unrepresentable,
                 _ => return Err(D::Error::custom("invalid FR-286 needed shape")),
             };
@@ -309,10 +302,7 @@ where
             };
             Ok(fsl_foundation::stop_record::RoutePosition {
                 kind,
-                index: position
-                    .index
-                    .parse()
-                    .map_err(|_| D::Error::custom("invalid FR-286 position"))?,
+                index: counter(&position.index, "position.index")?,
             })
         })
         .transpose()?;
@@ -321,11 +311,8 @@ where
         setting,
         bound: input
             .bound
-            .map(|value| {
-                value
-                    .parse()
-                    .map_err(|_| D::Error::custom("invalid FR-286 bound"))
-            })
+            .as_deref()
+            .map(|value| counter(value, "bound"))
             .transpose()?,
         needed,
         location: None,
@@ -333,11 +320,8 @@ where
         position,
         steps: input
             .steps
-            .map(|value| {
-                value
-                    .parse()
-                    .map_err(|_| D::Error::custom("invalid FR-286 steps"))
-            })
+            .as_deref()
+            .map(|value| counter(value, "steps"))
             .transpose()?,
     })
 }
