@@ -819,7 +819,7 @@ mod tests {
             (Setting::EmitOutputBytes, 16_777_216),
             (Setting::EmitUseLocationStorage, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
-            (Setting::ZoneCheckMaxCheckWork, 100_000),
+            (Setting::ZoneCheckMaxCheckWork, 10_000_000),
             (Setting::AnalysisRetainedBytes, 4_294_967_296),
         ] {
             assert_eq!(bound_of(&limits, setting), bound, "{setting}");
@@ -838,7 +838,7 @@ mod tests {
             (Setting::StorageCheckerBytes, 1_073_741_824),
             (Setting::StorageCacheBytes, 268_435_456),
             (Setting::StorageSessionBytes, 268_435_456),
-            (Setting::StorageBuilderBytes, 268_435_456),
+            (Setting::StorageBuilderBytes, 1_073_741_824),
         ];
         for (setting, bound) in published {
             assert_eq!(bound_of(&defaults, setting), bound, "{setting}");
@@ -1408,7 +1408,7 @@ pub struct CertificateCheckLimits {
     /// `max_automaton_states` stops the search (SR-1647001 FND-002).
     pub max_automaton_states: u64,
     /// `zone_check.max_check_work`: the work units of a liveness or
-    /// task-product certificate check (default 100000).
+    /// task-product certificate check (default 10000000).
     pub max_check_work: u64,
 }
 

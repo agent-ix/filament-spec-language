@@ -2,7 +2,9 @@
 //! Shared read and emission limits.
 
 use filament_contract_model::CheckedPackageReadLimits;
-use fsl_foundation::{Setting, SettingLimits, DEFAULT_I2_READ_STORAGE_BYTES};
+use fsl_foundation::{
+    Setting, SettingLimits, DEFAULT_I2_INPUT_BYTES, DEFAULT_I2_READ_STORAGE_BYTES,
+};
 use ix_trace_rs::implements;
 
 /// Every ceiling of one `read_checked_package_v2` call (see the module
@@ -84,7 +86,7 @@ impl V2ReadLimits {
     pub fn bounded(storage: u64) -> Self {
         let ir = CheckedPackageReadLimits::bounded();
         Self {
-            artifact_bytes: 16_777_216,
+            artifact_bytes: usize::try_from(DEFAULT_I2_INPUT_BYTES).unwrap_or(usize::MAX),
             nodes: ir.nodes,
             edges: ir.edges,
             occurrences: ir.occurrences,

@@ -35,9 +35,9 @@ use super::analyze::deadline::{self, DeadlineCheckpoint, RouteDeadline};
 use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
-    check_sources, intake_with_bytes, request_integer_division, request_with_overrides,
-    require_native_header, wire, FileCounts, NativeResult, RequestOverrides, Result, RunCause,
-    RunError, RunLimits, RunResult,
+    check_sources, intake_with_limit, request_integer_division, request_with_overrides,
+    require_native_header, wire, DependentLimit, FileCounts, NativeResult, RequestOverrides,
+    Result, RunCause, RunError, RunLimits, RunResult,
 };
 
 /// The format of one event.
@@ -985,7 +985,7 @@ fn drive(
         }
         _ => {}
     }
-    let mut intake = intake_with_bytes(
+    let mut intake = intake_with_limit(
         directory,
         FileCounts {
             programs: request.libraries.len().saturating_add(1),
@@ -998,6 +998,12 @@ fn drive(
             extensions: 0,
         },
         dependent_bytes,
+        // `run` has an option that raises the ceiling; `monitor` has none.
+        Some(match source {
+            Records::Batch => DependentLimit::CallerConfigured,
+            Records::Stream(_) => DependentLimit::Fixed,
+        }),
+        None,
     )?
     .with_cancel(cancel);
     let program = intake.source(&request.program.source, "program.source")?;

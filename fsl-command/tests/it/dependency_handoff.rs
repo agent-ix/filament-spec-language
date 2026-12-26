@@ -639,6 +639,92 @@ fn artifact_intake_counts_the_unique_closure_bytes_at_exact_and_one_short_bounds
     }
 }
 
+/// FR-850-AC-19: an equality-heavy handoff over 8 MiB is analyzed at the
+/// published default limits to the source route's items.
+#[test]
+#[trace("FR-850-AC-19", "TC-2410")]
+fn a_handoff_over_eight_mebibytes_is_analyzed_at_the_default_limits() {
+    const HANDOFF_ENUM_MEMBER_COUNT: usize = 270;
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let mut unit = format!(
+        "{HEADER}profile paths = \"filament.temporal.infinite-trace/v1\";\n\
+         model M = \"test/counter\";\n\
+         pre Space using v on M::Counter::inc {{ self.value < 3 }}\n\
+         post Inc using v on M::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
+         temporal Bounded using paths over (c: M::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= 3) }}\n"
+    );
+    unit.push_str("enum Large {");
+    for at in 0..HANDOFF_ENUM_MEMBER_COUNT {
+        unit.push_str(&format!("Case{at:05},"));
+    }
+    unit.push_str(
+        "}\nfunction same using v(a: Large, b: Large): Boolean pure { a = b }\n",
+    );
+    std::fs::write(directory.join("unit.native"), unit).unwrap();
+    std::fs::write(
+        directory.join("counter.json"),
+        include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.join("start.json"),
+        json!({"format": "filament.state.snapshot/v1", "identity": {"authority": "contracts", "identity": "counter-start"}, "observation": "current", "model": {"identity": "test/counter"}, "anchor": {"kind": "initialization", "name": "counter-start"}, "populations": [{"population": "ix://test/counter/counters", "complete": true, "objects": [{"key": "counter", "type": "ix://test/counter/Counter", "fields": {"value": {"integer": "0"}}}]}]}).to_string(),
+    )
+    .unwrap();
+    let models = json!([{"format": "semantic-ir/2.0.0", "source": source("counter.json")}]);
+    let program = json!({"source": source("unit.native")});
+    let path = directory.join("compile.json");
+    std::fs::write(
+        &path,
+        json!({"format": "native-compile/1", "request": {"models": models, "program": program,
+            "handoff": {"directory": "handoff", "package_name": source("unit.native")["identity"],
+                "native_join": {"storage": 1_u64 << 30}}}})
+        .to_string(),
+    )
+    .unwrap();
+    fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
+        .map(|outcome| outcome.package_bytes().len())
+        .expect("the handoff is written");
+    let bytes = [
+        "checked-package.json",
+        "dependencies.json",
+        "identities.json",
+        "equality.json",
+    ]
+    .iter()
+    .map(|file| {
+        std::fs::metadata(directory.join("handoff").join(file))
+            .unwrap()
+            .len()
+    })
+    .sum::<u64>();
+    assert!(bytes > 8 << 20, "the handoff has {bytes} bytes");
+    let defaults = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
+    let request = |selected: Value| {
+        let mut request = json!({"models": models, "documents": [{"file": "start.json"}],
+            "items": [{"claim": "Bounded"}]});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(selected.as_object().unwrap().clone());
+        request
+    };
+    let (exit, packaged) = analyze(
+        directory,
+        request(json!({"package": {"directory": "handoff"}})),
+        defaults,
+    );
+    assert_eq!(exit, 0, "{packaged}");
+    assert_eq!(
+        packaged["items"][0]["record"]["result"], "proved",
+        "{packaged}"
+    );
+    let (exit, sourced) = analyze(directory, request(json!({"program": program})), defaults);
+    assert_eq!(exit, 0, "{sourced}");
+    assert_eq!(packaged["items"], sourced["items"]);
+}
+
 #[test]
 #[trace("FR-850-AC-16", "TC-2410")]
 fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {

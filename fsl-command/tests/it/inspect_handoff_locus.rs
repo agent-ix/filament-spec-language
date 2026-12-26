@@ -285,6 +285,53 @@ fn compile_handoff(directory: &Path, unit_identity: &str) -> PathBuf {
     directory.join("handoff")
 }
 
+/// FR-517-AC-37: `compile` writes a handoff whose package passes 1 MiB, and
+/// `inspect` and the library reader read it back.
+#[trace("FR-517-AC-37")]
+#[test]
+fn a_handoff_above_one_mebibyte_is_written_and_read_back() {
+    let directory = tempfile::tempdir().expect("request directory");
+    let mut unit = HEADER.to_owned();
+    for at in 0..160 {
+        unit.push_str(&format!(
+            "function f{at} using v(n: Int[0, 9]): Boolean pure {{ n <= 9 and n >= {} }}\n",
+            at % 10
+        ));
+    }
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let request = json!({
+        "models": [],
+        "program": {"source": {"file": "unit.native", "authority": "agent-ix",
+            "identity": "test:unit", "document": "InspectHandoff", "formal_revision": 1}},
+        "handoff": {"directory": "handoff", "package_name": "inspect-handoff",
+            "native_join": {"storage": 1_u64 << 30}}
+    });
+    let path = directory.path().join("compile.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+    )
+    .unwrap();
+    command::compile(&command::CompileRequest::new(&path)).expect("the handoff is written");
+    let handoff = directory.path().join("handoff");
+    let bytes = std::fs::metadata(handoff.join("checked-package.json"))
+        .expect("the package is written")
+        .len();
+    assert!(
+        (1 << 20..1 << 24).contains(&bytes),
+        "the package has {bytes} bytes"
+    );
+    let selection: Value =
+        serde_json::from_slice(&std::fs::read(handoff.join("selection.json")).unwrap()).unwrap();
+    assert_eq!(
+        selection["package"]["read_limits"]["bytes"],
+        fsl_foundation::setting::DEFAULT_I2_INPUT_BYTES,
+        "{selection}"
+    );
+    checked_handoff::compile(&handoff).expect("the directory recompiles to its package");
+    assert_verified(&handoff);
+}
+
 /// `inspect --handoff` over `directory`: its exit code and outcome document.
 fn inspect_outcome(directory: &Path) -> (u8, Value) {
     let document = command::inspect_handoff_with_operand(directory, "handoff");

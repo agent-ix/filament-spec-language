@@ -18,7 +18,7 @@ use filament_exact::ValueLimits;
 use ix_trace_rs::implements;
 
 /// The shared proof-pass and certificate-check work default (FR-239, FR-255).
-pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 100_000;
+pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 10_000_000;
 
 /// The published task-product search work allowance (FR-255).
 pub const DEFAULT_TASK_PRODUCT_MAX_WORK: u64 = 100_000;
@@ -30,6 +30,8 @@ pub const DEFAULT_EMIT_USE_LOCATION_STORAGE: u64 = 16_777_216;
 /// The published per-request projected-node allowance of checked authoring
 /// output admission (FR-255).
 pub const DEFAULT_OUTPUT_PROJECTED_NODES: u64 = 1_048_576;
+/// The published checked-package byte ceiling of every package read (FR-255).
+pub const DEFAULT_I2_INPUT_BYTES: u64 = 16_777_216;
 /// The published strict I2 read heap-byte allowance (FR-255).
 pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 16_777_216;
 
@@ -165,7 +167,7 @@ settings! {
     RenderOutputBytes => "render.output_bytes", "render", InputBytes, Some(16_777_216);
     PrepareCompileSteps => "prepare.compile_steps", "execution-backend prepare", StepBudget, Some(16_777_216);
     PrepareCodeBytes => "prepare.code_bytes", "execution-backend prepare", InputBytes, Some(67_108_864);
-    I2InputBytes => "i2.input_bytes", "I2 v2 reader", InputBytes, Some(16_777_216);
+    I2InputBytes => "i2.input_bytes", "I2 v2 reader", InputBytes, Some(DEFAULT_I2_INPUT_BYTES);
     I2Nodes => "i2.nodes", "I2 v2 reader", NodeCount, Some(10_000);
     I2Edges => "i2.edges", "I2 v2 reader", EdgeCount, Some(100_000);
     I2Occurrences => "i2.occurrences", "I2 v2 reader", OccurrenceCount, Some(100_000);
@@ -236,7 +238,7 @@ settings! {
     StorageCheckerBytes => "storage.checker_bytes", "certificate checking", LogicalStorage, Some(1_073_741_824);
     StorageCacheBytes => "storage.cache_bytes", "evaluation caches", LogicalStorage, Some(268_435_456);
     StorageSessionBytes => "storage.session_bytes", "S6a suspended evaluation", LogicalStorage, Some(268_435_456);
-    StorageBuilderBytes => "storage.builder_bytes", "S6a collection formation", LogicalStorage, Some(268_435_456);
+    StorageBuilderBytes => "storage.builder_bytes", "S6a collection formation", LogicalStorage, Some(1_073_741_824);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
     CertificateCheckMaxWorkingBytes => "certificate_check.max_working_bytes", "probability document writer/reader", InputBytes, Some(1_073_741_824);
@@ -755,13 +757,13 @@ mod tests {
             ("zone_check.max_symbolic_transitions", Some(16777216)),
             ("zone_check.max_automaton_states", Some(1048576)),
             ("zone_check.max_zone_bytes", Some(1073741824)),
-            ("zone_check.max_check_work", Some(100000)),
+            ("zone_check.max_check_work", Some(10000000)),
             ("task_product.max_steps", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
             ("storage.checker_bytes", Some(1073741824)),
             ("storage.cache_bytes", Some(268435456)),
             ("storage.session_bytes", Some(268435456)),
-            ("storage.builder_bytes", Some(268435456)),
+            ("storage.builder_bytes", Some(1073741824)),
             ("certificate_check.max_certificate_edges", Some(16777216)),
             ("certificate_check.max_certificate_bytes", Some(1073741824)),
             ("certificate_check.max_working_bytes", Some(1073741824)),

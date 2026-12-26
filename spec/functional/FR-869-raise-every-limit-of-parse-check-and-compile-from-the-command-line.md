@@ -59,8 +59,8 @@ setting is accepted on the command that runs its stage (`run`, `analyze`,
 
 ### Decision: compile's intake ceilings become options
 
-FR-027 gave `compile` fixed 1 MiB request and 8 MiB dependent-file ceilings.
-A program whose models and libraries exceed 8 MiB could then be compiled
+FR-027 gave `compile` fixed request and dependent-file ceilings.
+A program whose models and libraries exceed them could then be compiled
 only from the library. `compile` takes the same `--request-bytes` and
 `--dependent-bytes` options as `run`, with the same defaults and no ceiling
 of their own, and a refusal at either names the option that raises it.

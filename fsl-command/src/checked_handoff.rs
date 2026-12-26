@@ -495,8 +495,13 @@ impl Environment for CommandEnvironment<'_> {
     }
 }
 
-/// The read limits the writer uses for every read it makes.
-pub const READ_LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits::bounded();
+/// The read limits the writer uses for every read it makes: the reader's
+/// bounded graph ceilings, and the package byte ceiling every other FSL
+/// package read has.
+pub const READ_LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits {
+    bytes: fsl_foundation::setting::DEFAULT_I2_INPUT_BYTES,
+    ..CheckedPackageReadLimits::bounded()
+};
 
 /// Compile `request` and write its handoff directory at `directory`, a path
 /// that does not exist yet. See the module documentation for the layout.

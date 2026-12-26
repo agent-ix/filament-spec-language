@@ -42,7 +42,7 @@ Tag the tests `#[trace("TC-3312", "FR-255-AC-73")]` through
 
 ## Expected Results
 
-- Step 1: finite defaults 1073741824, 268435456, 268435456 and 268435456; an
+- Step 1: finite defaults 1073741824, 268435456, 268435456 and 1073741824; an
   override changes only its own setting.
 - Step 2: one byte below the need returns a `storage-limit` stop naming
   `storage.checker_bytes`, the bound and the needed bytes; exactly the bound

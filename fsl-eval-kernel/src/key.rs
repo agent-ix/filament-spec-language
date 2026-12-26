@@ -145,6 +145,14 @@ impl PartialOrd for StateKey {
 
 impl Ord for StateKey {
     fn cmp(&self, other: &Self) -> Ordering {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return Ordering::Equal;
+        }
+        if let (StateKeyStorage::Memory(left), StateKeyStorage::Memory(right)) =
+            (&*self.0, &*other.0)
+        {
+            return left.cmp(right);
+        }
         let prefix_order = self.0.prefix().cmp(other.0.prefix());
         if !prefix_order.is_eq() {
             return prefix_order;

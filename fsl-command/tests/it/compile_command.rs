@@ -19,6 +19,13 @@ const SPINE_FIXTURE: &str = concat!(
     "/../tests/fixtures/spine-compile.native"
 );
 
+/// Caller limits whose dependent files may total 8 MiB.
+const EIGHT_MEBIBYTES: fsl_command::command::RunLimits = fsl_command::command::RunLimits {
+    request_bytes: 1_048_576,
+    dependent_bytes: 8_388_608,
+    deadline_ms: None,
+};
+
 /// The fixture's header and profile selection, which every stage-refusal
 /// body below follows.
 const SPINE_HEADER: &str =
@@ -211,7 +218,7 @@ fn source_selection_and_dependent_byte_refusals_are_typed() {
     );
     spine_request(directory.path(), oversized.as_bytes());
     let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits::default()),
+        limits: Some(EIGHT_MEBIBYTES),
         overrides: fsl_command::command::RequestOverrides::default(),
         ..fsl_command::command::CompileRequest::new(&directory.path().join("compile.json"))
     })
@@ -379,12 +386,15 @@ fn compile_accepts_a_multi_unit_program_array() {
     std::fs::write(directory.path().join("unit-a.native"), oversized_first).unwrap();
     std::fs::write(directory.path().join("unit-b.native"), oversized_second).unwrap();
     write_job(&[0, 1]);
-    let failure = refusal(
-        &compile(directory.path()),
-        22,
-        "resource_exhausted",
-        "aggregate dependent bytes",
-    );
+    let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
+        limits: Some(EIGHT_MEBIBYTES),
+        ..fsl_command::command::CompileRequest::new(&directory.path().join("compile.json"))
+    })
+    .err()
+    .expect("the two units pass the aggregate ceiling together");
+    assert_eq!(error.category().exit_code(), 22);
+    let failure = error.value().unwrap();
+    assert_eq!(failure["code"], "resource_exhausted", "{failure}");
     assert_eq!(failure["details"]["limit"], "dependent_bytes", "{failure}");
     assert_eq!(failure["details"]["maximum"], 8_388_608, "{failure}");
 }
@@ -411,18 +421,18 @@ fn compile_uses_fixed_byte_ceilings() {
     assert_eq!(failure["details"]["maximum"], 1_048_576, "{failure}");
     assert!(failure["details"].get("option").is_none(), "{failure}");
 
+    // A sparse file one byte over the default: intake stops before decoding it.
     let dependent_directory = tempfile::tempdir().unwrap();
-    let oversized = format!(
-        "{SPINE_HEADER}function f using v(): Int[0, 9] pure {{ 7 }}\n//{}",
-        "x".repeat(8 * 1024 * 1024)
-    );
-    spine_request(dependent_directory.path(), oversized.as_bytes());
+    spine_request(dependent_directory.path(), &program);
+    std::fs::File::create(dependent_directory.path().join("program.native"))
+        .and_then(|file| file.set_len(268_435_457))
+        .unwrap();
     let output = compile(dependent_directory.path());
     assert_eq!(output.status.code(), Some(22));
     assert!(output.stdout.is_empty());
     let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(failure["details"]["limit"], "dependent_bytes", "{failure}");
-    assert_eq!(failure["details"]["maximum"], 8_388_608, "{failure}");
+    assert_eq!(failure["details"]["maximum"], 268_435_456, "{failure}");
     assert!(failure["details"].get("option").is_none(), "{failure}");
 }
 
@@ -1719,7 +1729,7 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
         ..Default::default()
     };
     let error = fsl_command::command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(fsl_command::command::RunLimits::default()),
+        limits: Some(EIGHT_MEBIBYTES),
         overrides,
         ..fsl_command::command::CompileRequest::new(&path)
     })
