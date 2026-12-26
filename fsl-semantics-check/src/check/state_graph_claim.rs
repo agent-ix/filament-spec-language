@@ -39,10 +39,11 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use super::refusal::{CheckCause, SemanticCheckRefusal, StateGraphCause};
 use super::source_facts::StateGraphClaimFacts;
-use super::state_clause::{check_clause, ClauseDeclarations, ClauseView};
+use super::state_clause::{check_clause_named, ClauseDeclarations, ClauseView, TypedStateClause};
 use crate::family::{CheckContext, CheckOutcome, ClaimExtent, FamilyContract, Requirements};
 use crate::value::layer::HeaderLayer;
 use filament_checked::model::capability::Capability;
@@ -410,6 +411,24 @@ fn scoped_span(
     None
 }
 
+/// Check a predicate's `view` as a state clause in a population position
+/// (FR-391): it may name the populations of the unit's models.
+#[implements("FR-391-AC-12")]
+fn check_state_predicate<'a>(
+    view: &ClauseView<'_>,
+    declarations: &ClauseDeclarations<'a>,
+    cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
+) -> Result<TypedStateClause, SemanticCheckRefusal> {
+    let named =
+        super::check::NamedScope::of(declarations.models, declarations.scope, declarations.unit);
+    check_clause_named(
+        view,
+        declarations,
+        &mut cx.reborrow(declarations.scope),
+        named,
+    )
+}
+
 /// The first name of a predicate's operands that resolves to nothing: a name
 /// refusal outranks a temporal operator or fairness constraint, so a claim
 /// that holds both reports the name. Only a missing name counts, since an
@@ -429,9 +448,7 @@ fn unresolved_name<'a>(
                 continue;
             };
             let view = view_of(declaration, &wrapped);
-            let Err(inner) =
-                check_clause(&view, declarations, &mut cx.reborrow(declarations.scope))
-            else {
+            let Err(inner) = check_state_predicate(&view, declarations, cx) else {
                 continue;
             };
             if !matches!(
@@ -496,7 +513,7 @@ fn check_predicate<'a>(
         preconditions: &[],
     };
     let view = view_of(declaration, body);
-    let typed = check_clause(&view, declarations, &mut cx.reborrow(declarations.scope))
+    let typed = check_state_predicate(&view, declarations, cx)
         .and_then(|typed| {
             match super::layer::typed_equalities(
                 &typed.body,

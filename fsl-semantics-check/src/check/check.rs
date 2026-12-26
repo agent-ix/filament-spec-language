@@ -3840,10 +3840,29 @@ impl<'a> Typer<'a> {
         if let Some(qualifier) = self.invalid_domain_qualifier(name) {
             return Err(refuse(
                 location,
-                CheckCause::MissingName(qualifier.to_owned()),
+                self.unaliased_domain_case(name, qualifier)
+                    .unwrap_or_else(|| CheckCause::MissingName(qualifier.to_owned())),
             ));
         }
         Ok(())
+    }
+
+    /// The cause of `name` when it reaches for a case of a variant type of
+    /// the owner's package without the owner's self alias.
+    #[ix_trace_rs::string_edge]
+    fn unaliased_domain_case(&self, name: &str, qualifier: &str) -> Option<CheckCause> {
+        let owner = self.domain_owner?;
+        let (path, case) = name.rsplit_once("::")?;
+        let variant = path.rsplit("::").next()?;
+        let spellings = &self.scope.model_spellings;
+        spellings
+            .declares_variant(owner, variant)
+            .then(|| CheckCause::UnaliasedDomainCase {
+                qualifier: qualifier.to_owned(),
+                variant: variant.to_owned(),
+                case: case.to_owned(),
+                namespace: spellings.self_alias(owner).map(str::to_owned),
+            })
     }
 
     fn invalid_domain_qualifier<'n>(&self, name: &'n str) -> Option<&'n str> {

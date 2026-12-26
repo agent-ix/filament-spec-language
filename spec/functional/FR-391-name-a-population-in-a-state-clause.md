@@ -41,7 +41,8 @@ binding `p` (FSpec FR-153). A function names one through a
 `Population<T>[N]` parameter. A **population position** is the body of a
 unit-level state clause (an invariant, a precondition, a postcondition or a
 step's clause, FR-102), the predicate of a `terminal when` declaration
-(FR-124), which reads `current`, a `holds` atom of a temporal clause, or a
+(FR-124), which reads `current`, a `holds` atom of a temporal clause, a
+`target`, `from` or `to` predicate of a state-graph claim (FR-165), or a
 protocol slot that reads model state: a protocol, registration or activation
 capture, an event or `send` constraint, and a `finish` constraint (FSpec
 FR-464 stage table; FR-883). In a protocol slot the population is bound to
@@ -177,6 +178,9 @@ read as a domain, `forall(o in M::counters : o.v < 2)`, means the same.
   when` or an `urgent when` (FR-230),
   `pre` in a precondition, `post` in a postcondition and `pre` inside
   `pre(e)`.
+- A state-graph predicate reads `current`, the observation of the graph's
+  node. Its claim's requirement record is unchanged (FR-165): the populations
+  of the graph are those of the model subject.
 
 ### Lowering
 
@@ -271,6 +275,7 @@ read as a domain, `forall(o in M::counters : o.v < 2)`, means the same.
 | FR-391-AC-9 | On the `Counter` unit, `terminal Done using v on M when { forall(c in M::counters : c.v = 2) };` checks to `When` with `counters` as a domain read at `current`, and is evaluated over the snapshot's population as the `allInstances` spelling is; `M::counters` in a record-value invariant still refuses as AC-8 states. | Test (TC-1076) |
 | FR-391-AC-10 | On the `Counter` unit with `bound B on M::counters [3]`: `invariant S using v on M::Counter at current { size(seq(i in 0 .. 2: i)) = 3 }` checks with the `seq` typed `Sequence<Int[0, 2]>[0, 3]`, and `invariant C using v on M::Counter at current { count(o in M::counters where o.v = 2) <= 3 }`, `invariant E using v on M::Counter at current { exists(o in M::counters where o.v = 2) or true }` and `invariant O using v on M::Counter at current { only(o in M::counters where o.v = 2: o.v) = 2 }` each check and emit a checked package with no refusal: the population forms lower over the `all_instances` application of the `counters` population reference, and no refusal has code `unknown_required_feature`. | Test (TC-1904) |
 | FR-391-AC-11 | On the `Counter` unit, a protocol `protocol W using p over (c: M::Counter) on origin` whose capture `n: Integer = size(allInstances<M::Counter>(M::counters))`, whose registration or activation capture `o: Option<M::Counter> = lookup<M::Counter>(M::counters, c)`, whose `send` constraint `count(x in M::counters where x.v = 0) >= 1` and whose `finish` constraint `forall(x in M::counters : x.v < 3)` each name `M::counters` checks with no refusal, each read resolving to the `counters` population reference; evaluated over a protocol state whose model state holds counters `a` and `b`, the capture binds 2 and `lookup` binds `a`'s reference for `c` = `a`. The same `M::counters` read in a `choice` guard refuses `ill_typed`/`operator-ineligible` at the read, not `missing-name`. | Test (TC-2832) |
+| FR-391-AC-12 | On the `Counter` fixture of FR-628, `possible`, `always possible ... from` and `unique path` claims whose predicates read `M::counters`, as a quantifier domain and as an `allInstances` operand, check with no refusal and settle as the same claims over `self`-bound reads do, on the source route and on the checked-package route. `M::nothing` in such a predicate refuses `missing_declaration`/`missing-name` at `nothing`, and `M::counters = M::counters` refuses `ill_typed`/`operator-ineligible`. | Test (TC-1076) |
 
 ## Dependencies
 

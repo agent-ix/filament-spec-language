@@ -370,6 +370,7 @@ fn check_limit_of(cause: &CheckCause) -> Option<StopRecord> {
         | CheckCause::MissingQualifiedName(_)
         | CheckCause::UnresolvedUnitName { .. }
         | CheckCause::MissingSegment { .. }
+        | CheckCause::UnaliasedDomainCase { .. }
         | CheckCause::MissingSelf
         | CheckCause::ClockReadingCall(_)
         | CheckCause::AmbiguousName { .. }

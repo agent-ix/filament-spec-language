@@ -2680,3 +2680,133 @@ fn model_unit_operation_bounded_int_parameter() {
         }
     }
 }
+
+/// `check` over a unit selecting `example/shop` with `rules`, with `model` as
+/// that model unit.
+fn check_against_model_unit(model: &str, rules: &str) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    let shop = directory.path().join("shop.fsl");
+    std::fs::write(&shop, model).unwrap();
+    let rule = directory.path().join("rule.fsl");
+    std::fs::write(
+        &rule,
+        format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile P = \"filament.model.complete/v1\";\n\
+             model M = \"example/shop\";\n{rules}"
+        ),
+    )
+    .unwrap();
+    let inputs = CheckInputs {
+        models: vec![("example/shop".to_owned(), shop)],
+        ..CheckInputs::default()
+    };
+    check_document(&command::check_outcome(&rule, &inputs))
+}
+
+/// `check` over `model` itself.
+fn check_model_unit(model: &str) -> Value {
+    let directory = tempfile::tempdir().unwrap();
+    let shop = directory.path().join("shop.fsl");
+    std::fs::write(&shop, model).unwrap();
+    check_document(&command::check_outcome(&shop, &CheckInputs::default()))
+}
+
+#[test]
+#[trace("TC-1942", "FR-710-AC-18")]
+fn a_model_unit_opening_with_a_comment_is_a_model_unit() {
+    let rules = "invariant I using P on M::Order at current { self.total >= 0 }\n";
+    for opening in ["// the shop\n", "\n\n", "/* the\nshop */\n"] {
+        let model = format!("{opening}{SHOP}");
+        let alone = check_model_unit(&model);
+        assert_eq!(alone["category"], "success", "{alone}");
+        assert_eq!(alone["last_stage"], "I1", "{alone}");
+        let selected = check_against_model_unit(&model, rules);
+        assert_eq!(selected["category"], "success", "{selected}");
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = compile_request(
+            directory.path(),
+            &[
+                ("shop.fsl", &model),
+                ("program.fsl", &program("example/shop")),
+            ],
+            "program.fsl",
+            json!([{"format": "native-model-unit/1", "source": source("shop.fsl")}]),
+            &[],
+        );
+        command::compile(&fsl_command::command::CompileRequest::new(&path))
+            .expect("the commented model unit compiles");
+    }
+}
+
+#[test]
+#[trace("TC-1942", "FR-710-AC-17")]
+fn a_domain_without_the_owner_name_form_is_refused_at_the_unit() {
+    for domain in ["acme/shop/orders", "shop", "Acme/shop", "acme/"] {
+        let model = format!(
+            "language \"ix:native\" edition \"1-draft\";\ndomain \"{domain}\";\n\
+             object Order {{ total: Int[0, 9]; }}\npopulation orders: Order;\n"
+        );
+        let refused = check_model_unit(&model);
+        let diagnostic = &refused["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "invalid_model_binding", "{refused}");
+        assert_eq!(diagnostic["cause"], "malformed-declaration", "{refused}");
+        assert!(
+            diagnostic["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("<owner>/<name>")),
+            "{refused}"
+        );
+        let start = model.find(&format!("\"{domain}\"")).unwrap();
+        assert_eq!(diagnostic["locus"]["start"], start, "{refused}");
+    }
+}
+
+#[test]
+#[trace("TC-1942", "FR-710-AC-19")]
+fn an_enum_case_in_a_model_clause_is_written_through_the_owner_namespace() {
+    let unit = |case: &str, namespace: &str| {
+        format!(
+            "language \"ix:native\" edition \"1-draft\";\ndomain \"example/shop\";\n\
+             enum E {{ A, B }}\n\
+             object Order {{ e: E; operation f() modifies self.e {{ pre p {{ self.e = {case} }}; }} }}\n\
+             {namespace}population orders: Order;\n"
+        )
+    };
+    let listed = "namespace N { members Order; }\n";
+    let accepted = check_against_model_unit(&unit("N::E::A", listed), "");
+    assert_eq!(accepted["category"], "success", "{accepted}");
+
+    for (namespace, spelling) in [(listed, "`N::E::A`"), ("", "`N::E::A`")] {
+        let refused = check_against_model_unit(&unit("E::A", namespace), "");
+        let diagnostic = &refused["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "missing_declaration", "{refused}");
+        assert_eq!(diagnostic["cause"], "missing-name", "{refused}");
+        let message = diagnostic["message"].as_str().expect("a message");
+        assert!(message.contains(spelling), "{refused}");
+    }
+}
+
+#[test]
+#[trace("TC-1942", "FR-710-AC-20")]
+fn a_reserved_word_names_a_model_field_or_operation() {
+    let model = "language \"ix:native\" edition \"1-draft\";\ndomain \"example/shop\";\n\
+         enum Kind { A, B }\n\
+         object Order {\n\
+           role: Kind;\n\
+           operation release() modifies self.role;\n\
+           operation send();\n\
+           operation clock();\n\
+         }\n\
+         namespace N { members Order; }\n\
+         population orders: Order;\n";
+    let checked = check_against_model_unit(
+        model,
+        "invariant I using P on M::Order at current { self.role = M::Kind::A }\n\
+         pre R using P on M::Order::release { self.role = M::Kind::A }\n\
+         pre S using P on M::Order::send { self.role = M::Kind::A }\n\
+         pre C using P on M::Order::clock { self.role = M::Kind::A }\n",
+    );
+    assert_eq!(checked["category"], "success", "{checked}");
+}
