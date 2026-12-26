@@ -9,6 +9,7 @@ use std::sync::Arc;
 pub struct Sources {
     sources: Vec<Source>,
     source_map: Option<Arc<fsl_foundation::source::provenance::PackageSourceMap>>,
+    counterexample_operations: fsl_inspect::CounterexampleOperations,
 }
 
 impl std::fmt::Debug for Sources {
@@ -26,7 +27,21 @@ impl Sources {
         Self {
             sources: sources.into_iter().collect(),
             source_map: None,
+            counterexample_operations: fsl_inspect::CounterexampleOperations::default(),
         }
+    }
+
+    pub(crate) fn with_counterexample_operations(
+        mut self,
+        package: &fsl_package::CheckedPackage,
+    ) -> Self {
+        self.counterexample_operations =
+            fsl_inspect::CounterexampleOperations::from_checked_package(package);
+        self
+    }
+
+    pub(crate) fn counterexample_operations(&self) -> fsl_inspect::CounterexampleOperations {
+        self.counterexample_operations.clone()
     }
 
     pub(crate) fn with_source_map(

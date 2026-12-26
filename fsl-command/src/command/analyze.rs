@@ -2184,7 +2184,7 @@ pub(super) fn run_prove(
                                 )?;
                             }
                         };
-                        let (settled, _) = run_input_with(
+                        run_input_with(
                             &mut intake,
                             input,
                             caller,
@@ -2196,9 +2196,7 @@ pub(super) fn run_prove(
                             operation,
                             &ledger,
                             |execution| execution.settle_prove(),
-                        )??;
-                        let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-                        Ok((settled, sources))
+                        )?
                     };
                     run().or_else(|cause| {
                         let family = super::request_shape::Family::Prove;
@@ -2440,7 +2438,8 @@ fn run_input_with<R>(
                             settled.or_else(|cause| open.settle(cancel, cause, ledger))
                         }),
                         cancel,
-                        sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
+                        sources: crate::Sources::from_sources(intake.sources.iter().cloned())
+                            .with_counterexample_operations(checked.package()),
                         inputs: execution::AnalyzeInputs::source(
                             checked.package(),
                             &routed,

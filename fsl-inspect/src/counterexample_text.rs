@@ -4,7 +4,14 @@
 
 use std::collections::BTreeMap;
 
+use fsl_replay::shared_wire::StateLocus;
+use ix_trace_rs::implements;
 use serde_json::Value;
+
+use crate::counterexample_view::{
+    document_identity, model_state, TraceCounterexampleView, TraceStep, SECTIONS,
+};
+use crate::CounterexampleOperations;
 
 /// Object field values by `(object, field)`, in the order the state lists them.
 type Fields = BTreeMap<(String, String), String>;
@@ -16,49 +23,122 @@ type Fields = BTreeMap<(String, String), String>;
 /// state key cannot be read lists the operation only.
 #[ix_trace_rs::string_edge]
 pub fn counterexample_lines(counterexample: &Value) -> Option<Vec<String>> {
-    let sections = [("prefix", "step"), ("loop", "loop step")];
+    lines_with_operations(counterexample, &CounterexampleOperations::default())
+}
+
+#[implements("FR-865-AC-27")]
+pub(crate) fn lines_with_operations(
+    counterexample: &Value,
+    operations: &CounterexampleOperations,
+) -> Option<Vec<String>> {
     let steps_of = |name: &str| counterexample.get(name).and_then(Value::as_array);
-    if sections
+    if SECTIONS
         .iter()
         .all(|(name, _)| steps_of(name).is_none_or(Vec::is_empty))
     {
         return None;
     }
-    let mut lines = vec!["  counterexample:".to_owned()];
-    let mut previous: Option<Fields> = None;
-    for (name, label) in sections {
+    let mut text = Text::new(operations);
+    for (name, label) in SECTIONS {
         for (index, step) in steps_of(name).into_iter().flatten().enumerate() {
-            lines.push(format!(
-                "    {label} {}: {}",
-                index + 1,
-                transition_text(step.get("transition"))
-            ));
-            let Some(fields) = step
-                .get("post_state")
-                .and_then(|state| state.get("key"))
-                .and_then(Value::as_str)
-                .and_then(state_fields)
-            else {
-                previous = None;
-                continue;
-            };
-            for ((object, field), value) in &fields {
-                let unchanged = previous
-                    .as_ref()
-                    .is_some_and(|before| before.get(&(object.clone(), field.clone())) == Some(value));
-                if !unchanged {
-                    lines.push(format!("      {object}.{field} = {value}"));
-                }
+            if let Some(document) = step.get("document").and_then(document_identity) {
+                text.observed(label, index, document);
+            } else {
+                text.model(label, index, step.get("transition"), || {
+                    decode_state_fields(step.get("post_state")?)
+                });
             }
-            previous = Some(fields);
         }
     }
-    Some(lines)
+    Some(text.lines)
 }
 
-/// `Type::operation on receiver` for a transition, or its type tag.
+pub(crate) fn view_lines(
+    view: &TraceCounterexampleView<'_>,
+    operations: &CounterexampleOperations,
+) -> Vec<String> {
+    let mut text = Text::new(operations);
+    for ((_, label), steps) in SECTIONS.into_iter().zip(view.sections()) {
+        for (index, step) in steps.iter().enumerate() {
+            match step {
+                TraceStep::Observed { document } => {
+                    text.observed(
+                        label,
+                        index,
+                        document_identity(document).unwrap_or_default(),
+                    );
+                }
+                TraceStep::Model {
+                    transition,
+                    state_value,
+                    ..
+                } => {
+                    text.model(label, index, Some(transition), || {
+                        state_fields(&serde_json::from_str(state_value.as_ref()?.raw.get()).ok()?)
+                    });
+                }
+            }
+        }
+    }
+    text.lines
+}
+
+struct Text<'a> {
+    lines: Vec<String>,
+    previous: Option<Fields>,
+    operations: &'a CounterexampleOperations,
+}
+
+impl<'a> Text<'a> {
+    fn new(operations: &'a CounterexampleOperations) -> Self {
+        Self {
+            lines: vec!["  counterexample:".to_owned()],
+            previous: None,
+            operations,
+        }
+    }
+
+    fn push(&mut self, label: &str, index: usize, description: &str) {
+        self.lines
+            .push(format!("    {label} {}: {description}", index + 1));
+    }
+
+    fn observed(&mut self, label: &str, index: usize, document: &str) {
+        if document
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            self.push(label, index, &format!("{document:?}"));
+        } else {
+            self.push(label, index, document);
+        }
+    }
+
+    fn model(
+        &mut self,
+        label: &str,
+        index: usize,
+        transition: Option<&Value>,
+        fields: impl FnOnce() -> Option<Fields>,
+    ) {
+        self.push(label, index, &transition_text(transition, self.operations));
+        let fields = fields();
+        for ((object, field), value) in fields.iter().flatten() {
+            let unchanged = self
+                .previous
+                .as_ref()
+                .is_some_and(|before| before.get(&(object.clone(), field.clone())) == Some(value));
+            if !unchanged {
+                self.lines.push(format!("      {object}.{field} = {value}"));
+            }
+        }
+        self.previous = fields;
+    }
+}
+
+/// `Type::operation(arguments) on receiver` for a transition, or its type tag.
 #[ix_trace_rs::string_edge]
-fn transition_text(transition: Option<&Value>) -> String {
+fn transition_text(transition: Option<&Value>, operations: &CounterexampleOperations) -> String {
     let Some(transition) = transition else {
         return "transition".to_owned();
     };
@@ -72,15 +152,46 @@ fn transition_text(transition: Option<&Value>) -> String {
     let mut segments = operation.rsplit('/');
     let name = segments.next().unwrap_or(operation);
     let owner = segments.next();
-    let operation = owner.map_or_else(|| name.to_owned(), |owner| format!("{owner}::{name}"));
+    let mut label = owner.map_or_else(|| name.to_owned(), |owner| format!("{owner}::{name}"));
+    if let Some(arguments) = transition
+        .get("arguments")
+        .and_then(Value::as_array)
+        .filter(|arguments| !arguments.is_empty())
+    {
+        let names = operations.parameters(operation, arguments.len());
+        label.push('(');
+        for (index, argument) in arguments.iter().enumerate() {
+            if index > 0 {
+                label.push_str(", ");
+            }
+            if let Some(names) = names {
+                label.push_str(&names[index]);
+                label.push_str(" = ");
+            }
+            label.push_str(&argument_text(argument));
+        }
+        label.push(')');
+    }
     match transition
         .get("receiver")
         .and_then(|receiver| receiver.get("identity"))
         .and_then(Value::as_str)
     {
-        Some(identity) => format!("{operation} on {}", identity_text(identity)),
-        None => operation,
+        Some(identity) => format!("{label} on {}", identity_text(identity)),
+        None => label,
     }
+}
+
+fn argument_text(argument: &Value) -> String {
+    if matches!(
+        argument.get("type").and_then(Value::as_str),
+        Some("text" | "string")
+    ) {
+        if let Some(text) = argument.get("value").filter(|text| text.is_string()) {
+            return text.to_string();
+        }
+    }
+    value_text(argument)
 }
 
 /// An object identity: the hex of its UTF-8 text when it is that, else as is.
@@ -101,11 +212,22 @@ fn identity_text(identity: &str) -> String {
 
 /// Every object field of the state `key` spells, by object and field name.
 #[ix_trace_rs::string_edge]
-fn state_fields(key: &str) -> Option<Fields> {
-    let key = fsl_replay::shared_wire::state_key_from_text(key)?;
-    let state: Value = serde_json::from_slice(key.as_bytes()).ok()?;
+fn decode_state_fields(locus: &Value) -> Option<Fields> {
+    let key = StateLocus::read(locus).ok()?;
+    let bytes = key.key().as_bytes();
+    let parsed = filament_canonical::read(bytes, bytes.len() as u64).ok()?;
+    let semantic = model_state(parsed.root()).or_else(|| parsed.root().get("semantic"))?;
+    let bytes = filament_canonical::to_vec(
+        &semantic,
+        filament_canonical::Limits::new(bytes.len() as u64),
+    )
+    .ok()?;
+    state_fields(&serde_json::from_slice(&bytes).ok()?)
+}
+
+fn state_fields(semantic: &Value) -> Option<Fields> {
     let mut fields = Fields::new();
-    for population in state.get("semantic")?.get("entries")?.as_array()? {
+    for population in semantic.get("entries")?.as_array()? {
         let objects = population
             .get("value")
             .and_then(|value| value.get("entries"))

@@ -227,7 +227,7 @@ pub(crate) struct PackageView<'a> {
 }
 
 /// A successful inspection result. The variants retain their owning types.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) enum View<'a, S = (), T = (), F = ()> {
     /// A checked package view.
     Package(PackageView<'a>),
@@ -237,6 +237,7 @@ pub(crate) enum View<'a, S = (), T = (), F = ()> {
     Outcome(OutcomeView<'a>),
     /// A scalar counterexample.
     Counterexample(CounterexampleView<'a>),
+    TraceCounterexample(counterexample_view::TraceCounterexampleView<'a>),
     /// A finite trace or lasso.
     Trace(TraceView<'a>),
     /// A retained state graph.
@@ -256,7 +257,10 @@ pub(crate) use result_views::{
 };
 
 mod fault;
+mod counterexample_operations;
 mod counterexample_text;
+mod counterexample_view;
+pub use counterexample_operations::CounterexampleOperations;
 pub use counterexample_text::counterexample_lines;
 mod render;
 pub(crate) use render::render_view;

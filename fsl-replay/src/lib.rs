@@ -787,6 +787,7 @@ mod result;
 use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
+    pub use fsl_replay_base::result::identity_admission::IdentityAdmission;
     pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
     pub use fsl_replay_base::model_check::graph_evidence;
     pub(crate) use fsl_replay_base::shared_wire::diagnostic;

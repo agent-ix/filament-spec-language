@@ -117,10 +117,8 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
         (occurrence(int_type.clone()), vec![region_for("self.total")]),
     ])
     .expect("fixture source map is valid");
-    let sources = RenderSources {
-        sources: vec![source.clone()],
-        source_map: Some(Arc::new(source_map)),
-    };
+    let sources =
+        RenderSources::from_sources([source.clone()]).with_source_map(Arc::new(source_map));
     let witness = serde_json::json!({
         "deciding_comparison": {
             "node_id": fixture_node_key_text(&comparison),
@@ -187,10 +185,8 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     let partial_map =
         PackageSourceMap::from_entries([(occurrence(charged), vec![region_for("self.charged")])])
             .expect("partial fixture source map is valid");
-    let partial_sources = RenderSources {
-        sources: vec![source],
-        source_map: Some(Arc::new(partial_map)),
-    };
+    let partial_sources =
+        RenderSources::from_sources([source]).with_source_map(Arc::new(partial_map));
     assert_eq!(
         fixture_witness_line(&witness, &partial_sources).as_deref(),
         Some("  witness: self.charged = 4000, operand 2 = 4200")
@@ -270,10 +266,7 @@ fn witness_fixture(
     });
     WitnessFixture {
         witness,
-        sources: RenderSources {
-            sources: vec![source],
-            source_map: Some(Arc::new(map)),
-        },
+        sources: RenderSources::from_sources([source]).with_source_map(Arc::new(map)),
     }
 }
 
