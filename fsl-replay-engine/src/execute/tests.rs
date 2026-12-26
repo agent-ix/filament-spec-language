@@ -3492,7 +3492,11 @@ mod operator_arm {
     #[trace("TC-904", "FR-357-AC-21")]
     #[test]
     fn tc_904_division_parity_checks_the_law_and_exact_outcome() {
-        use filament_exact::DivisionProfile::{Floor, Truncating};
+        use filament_exact::{
+            DivisionMember::{Quotient, Remainder},
+            DivisionProfile::{Floor, Truncating},
+            StorageBox,
+        };
 
         let quotient = |profile, divisor| ScalarOperation::Divide {
             left: signed_operand(-7),
@@ -3522,10 +3526,59 @@ mod operator_arm {
             assert_eq!(kind(report.result()), "agrees", "{report:?}");
         }
 
-        let mut excluded = claim(quotient(Floor, 2), NativeOutcome::RefusedOutOfRange);
-        excluded.result_range = range(-3, 3);
-        let report = replayed(excluded);
+        let fixture = FixtureContext::new();
+        let retain = |lower, upper| {
+            StorageBox::admitted(range(lower, upper), fixture.bounds(), fixture.storage()).unwrap()
+        };
+        let outside = |generated| {
+            let mut claim = claim(quotient(Floor, 2), generated);
+            claim.result_range = range(-3, 3);
+            claim
+        };
+        let report = replayed(outside(NativeOutcome::DivisionOutOfDomain {
+            member: Quotient,
+            domain: retain(-3, 3),
+        }));
         assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        let mut excluded_modulo = claim(
+            ScalarOperation::Modulo {
+                left: signed_operand(-7),
+                right: signed_operand(-2),
+            },
+            NativeOutcome::ModuloOutOfDomain {
+                domain: retain(0, 0),
+            },
+        );
+        excluded_modulo.result_range = range(0, 0);
+        let report = replayed(excluded_modulo);
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        for wrong in [
+            NativeOutcome::RefusedOutOfRange,
+            NativeOutcome::ModuloOutOfDomain {
+                domain: retain(-3, 3),
+            },
+            NativeOutcome::DivisionOutOfDomain {
+                member: Remainder,
+                domain: retain(-3, 3),
+            },
+            NativeOutcome::DivisionOutOfDomain {
+                member: Quotient,
+                domain: retain(-4, 3),
+            },
+            NativeOutcome::DivisionOutOfDomain {
+                member: Quotient,
+                domain: retain(-3, 4),
+            },
+        ] {
+            let report = replayed(outside(wrong));
+            assert!(
+                matches!(report.result(), OperatorParityResult::GeneratedFault(
+                    crate::scalar::GeneratedFault::ExecutionFault)),
+                "{report:?}"
+            );
+        }
 
         let report = replayed(claim(quotient(Floor, 0), completed(0)));
         assert_eq!(kind(report.result()), "diverged", "{report:?}");
@@ -3537,6 +3590,72 @@ mod operator_arm {
                     if matches!(mismatch.as_ref(), crate::execute::ScalarIdentityMismatch::Operator { .. }))),
             "{report:?}"
         );
+        let mut wrong_operator = claim(quotient(Floor, 2), completed(-4));
+        let ScalarOperation::Divide {
+            left,
+            right,
+            profile,
+        } = wrong_operator.operation
+        else {
+            unreachable!()
+        };
+        wrong_operator.operation = ScalarOperation::Remainder { left, right, profile };
+        let wire = wire_for("quotient", &wrong_operator);
+        let report = replay_operator_parity_with_input(wire, wrong_operator, ReplayLimits::default());
+        assert!(
+            matches!(report.result(), OperatorParityResult::Refused(refusal)
+                if matches!(refusal.as_ref(), ReplayRefusal::ScalarIdentity(mismatch)
+                    if matches!(mismatch.as_ref(), crate::execute::ScalarIdentityMismatch::Operator { .. }))),
+            "{report:?}"
+        );
+    }
+
+    #[trace("TC-904", "FR-357-AC-21")]
+    #[test]
+    fn tc_904_division_parity_agrees_under_truncating() {
+        use filament_exact::DivisionProfile::Truncating;
+
+        let source = parity_unit().replace(
+            "integer-division.floor/v1",
+            "integer-division.truncating/v1",
+        );
+        let compiled = spine(&source, &fsl_semantics::model::intake::ModelPackageInput::new());
+        let node = compiled
+            .package
+            .checker_record()
+            .semantic_graph()
+            .nodes()
+            .find(|node| {
+                crate::execute::scalar_site::applies(
+                    node,
+                    crate::scalar::ScalarOperator::Divide(Truncating),
+                )
+            })
+            .expect("the checked graph contains the truncating quotient");
+        let operand_at = |value, index| ScalarOperand {
+            identity: crate::scalar::OperandIdentity::GraphChild(parameter(
+                &compiled, "quotient", index,
+            )),
+            ..signed_operand(value)
+        };
+        let claim = claim_raw(
+            node.key(),
+            ScalarOperation::Divide {
+                left: operand_at(-7, 0),
+                right: operand_at(2, 1),
+                profile: Truncating,
+            },
+            completed(-3),
+        );
+        let mut wire = request(
+            source.as_bytes(),
+            &compiled,
+            name(&["quotient"]),
+            input(parameter(&compiled, "quotient", 0), 3),
+        );
+        wire.obligation_identity = minted(&claim);
+        let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
     }
 
     #[trace("TC-904", "FR-357-AC-21")]

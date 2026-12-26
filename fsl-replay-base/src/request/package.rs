@@ -188,7 +188,10 @@ pub trait ReplayPackageExt: Sized {
     ) -> Result<crate::shared_wire::request_clocks::RequestClocks, ReplayRequestRefusal>;
     /// Integer division references in the root package's original lock. The
     /// semantic admission owner still checks each reference.
-    fn integer_division_definitions(&self) -> impl Iterator<Item = (&str, &str)>;
+    fn integer_division_definitions<E>(
+        &self,
+        before: impl FnMut() -> Result<(), E>,
+    ) -> Result<[Option<(&str, &str)>; 2], E>;
     fn dependency_clock_pointer(
         &self,
         clock_name: &str,
@@ -235,27 +238,37 @@ impl ReplayPackageExt for ReplayPackage {
             identity, version,
         ))
     }
-    #[implements("FR-357-AC-21")]
-    fn integer_division_definitions(&self) -> impl Iterator<Item = (&str, &str)> {
-        member(self.document.root(), "lock")
+    #[implements("FR-357-AC-21", "FR-121-AC-43")]
+    fn integer_division_definitions<E>(
+        &self,
+        mut before: impl FnMut() -> Result<(), E>,
+    ) -> Result<[Option<(&str, &str)>; 2], E> {
+        let mut references = [None; 2];
+        let Some(Node::Array(rows)) = member(self.document.root(), "lock")
             .and_then(|lock| member(lock, "definition_selections"))
-            .and_then(|rows| match rows.node() {
-                Node::Array(rows) => Some(rows),
-                _ => None,
-            })
-            .into_iter()
-            .flatten()
-            .filter_map(|row| {
-                let Node::String(identity) = member(row, "identity")?.node() else {
-                    return None;
-                };
-                fsl_semantics::check::integer_division_role(identity)?;
+            .map(|rows| rows.node())
+        else {
+            return Ok(references);
+        };
+        for row in rows {
+            before()?;
+            let Some(Node::String(identity)) = member(row, "identity").map(|value| value.node()) else {
+                continue;
+            };
+            if let (Some(_), Some(slot)) = (
+                fsl_semantics::check::integer_division_role(identity),
+                references.iter_mut().find(|slot| slot.is_none()),
+            ) {
                 let authority = match member(row, "authority").map(|owner| owner.node()) {
                     Some(Node::String(owner)) => owner,
                     _ => "",
                 };
-                Some((authority, identity))
-            })
+                // The owner admits exactly one reference. A second suffices
+                // to refuse; continue to poll for every retained raw row.
+                *slot = Some((authority, identity));
+            }
+        }
+        Ok(references)
     }
 
     fn clocks(

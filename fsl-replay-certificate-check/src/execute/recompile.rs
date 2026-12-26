@@ -716,11 +716,13 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
         RecompileClocks::Explicit(temporal_selections)
     };
     crate::execute::recompile::poll(exec)?;
-    let mut division_definitions = request.package().integer_division_definitions().peekable();
-    let integer_division = if division_definitions.peek().is_some() {
+    let division_definitions = request
+        .package()
+        .integer_division_definitions(|| crate::execute::recompile::poll(exec))?;
+    let integer_division = if division_definitions[0].is_some() {
         Some(
             fsl_semantics::check::admit_integer_division_with(
-                division_definitions,
+                division_definitions.into_iter().flatten(),
                 None,
                 &mut |_| crate::execute::recompile::poll(exec),
             )?

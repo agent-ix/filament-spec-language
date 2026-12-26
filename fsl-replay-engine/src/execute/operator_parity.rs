@@ -24,8 +24,9 @@ use crate::scalar::{
 };
 use filament_exact::{
     divide, evaluate_integer_arithmetic, modulo, Bounds, Cancel, DivisionMember, Integer,
-    IntegerArithmetic, IntegerDomain, Outcome, Stop, StorageBudget, Value,
+    IntegerArithmetic, IntegerDomain, Outcome, Refusal, SemanticStop, Stop, StorageBudget, Value,
 };
+use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::ObligationIdentity;
@@ -155,7 +156,16 @@ fn compare(
                 .map_err(|stop| super::stop_refusal(ctx, stop))?;
             ScalarOutcome::Value(Box::new(Value::Integer(value)))
         }
-        NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
+        NativeOutcome::RefusedOutOfRange
+        | NativeOutcome::DivisionOutOfDomain { .. }
+        | NativeOutcome::ModuloOutOfDomain { .. } => {
+            if !claim.native_domain_refusal_matches() {
+                return Ok(OperatorParityResult::GeneratedFault(
+                    GeneratedFault::ExecutionFault,
+                ));
+            }
+            ScalarOutcome::OutOfRange
+        }
         NativeOutcome::Undefined => ScalarOutcome::Undefined,
         NativeOutcome::Incomplete => {
             return Ok(OperatorParityResult::GeneratedFault(
@@ -243,6 +253,28 @@ fn compare(
             )
         }
     };
+    if claim.operation.is_division_family() {
+        let valid = match &outcome {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::DivisionOutOfDomain { domain, member },
+            ))) => {
+                domain.as_ref() == range && claim.operation.division_refusal_matches(Some(*member))
+            }
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::ModuloOutOfDomain { domain },
+            ))) => domain.as_ref() == range && claim.operation.division_refusal_matches(None),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::IntegerOutOfDomain { .. },
+            ))) => false,
+            _ => true,
+        };
+        if !valid {
+            return Err(ReplayRefusal::Fault(InternalFault::new(
+                "replay",
+                "exact-division-refusal-matches-operator-and-domain",
+            )));
+        }
+    }
     let exact = match evaluated(as_value(outcome)).map_err(ReplayRefusal::Fault)? {
         Evaluated::Outcome(exact) => exact,
         Evaluated::Stopped(stop) => {

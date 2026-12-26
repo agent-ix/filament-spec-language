@@ -37,7 +37,7 @@ use super::call::{
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
 use crate::spine::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::walk::{applies, in_body};
-use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
+use crate::scalar::operator::ScalarOperator;
 
 /// The scalar claim's location (FR-357 Inputs, operator level).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -484,9 +484,14 @@ fn locate<W: super::SourceWriter>(
     if !in_body(graph, callable.identity(), semantic.key()) {
         return Err(not_a_node());
     }
-    if !ScalarOperator::ALL
-        .into_iter()
-        .any(|operator| applies(semantic, operator))
+    if ![
+        ScalarOperator::Add,
+        ScalarOperator::Subtract,
+        ScalarOperator::Multiply,
+        ScalarOperator::Negate,
+    ]
+    .into_iter()
+    .any(|operator| applies(semantic, operator))
     {
         return Err(identity(BindIdentityCause::Operator { node }));
     }
