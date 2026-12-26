@@ -2797,48 +2797,55 @@ fn next_mean_region_delay(
         route,
         meter,
     )?;
-    let delta = rational_units(1, scale, meter)?;
-    let max_steps = if route == TimedProbabilityRoute::Digital {
-        1
-    } else {
-        caps.iter()
-            .copied()
-            .max()
-            .unwrap_or(0)
-            .saturating_add(subdivisions.saturating_mul(2))
-            .saturating_add(1)
+    poll(cancel)?;
+    let Some(delayed) = capped_delay(timed, &current.timed, caps, scale, 1, meter)? else {
+        return Ok(Vec::new());
     };
-    let mut state = current.timed.clone();
-    for elapsed in 1..=max_steps {
-        poll(cancel)?;
-        let Some(delayed) = timed
-            .delay(&state, &delta, &mut meter.ctx_mut())
+    let reached = MeanRegionState {
+        target: current.target,
+        tail: match current.tail {
+            DigitalTail::IdleReady => DigitalTail::IdleDelayed,
+            other => other,
+        },
+        corner: delayed
+            .clocks()
+            .values()
+            .iter()
+            .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
+            .collect::<Result<_, _>>()?,
+        timed: delayed,
+    };
+    let key = mean_region_key(
+        system,
+        timed,
+        binding,
+        &reached,
+        caps,
+        base_scale,
+        subdivisions,
+        scale,
+        route,
+        meter,
+    )?;
+    let cost = rational_units(1, scale, meter)?;
+    let mut result = Vec::new();
+    if key != current_key || current.tail != DigitalTail::Running {
+        result.push((key, reached.clone(), meter.copy(&cost)?));
+    }
+    if current.tail == DigitalTail::Running
+        && timed
+            .is_quiescent(current.timed.discrete(), &mut meter.ctx_mut())
             .map_err(|stop| timed_stop_error(meter, stop))?
-        else {
-            return Ok(Vec::new());
+    {
+        let entered = MeanRegionState {
+            tail: DigitalTail::IdleDelayed,
+            ..reached
         };
-        let quantized = quantized_clocks(&delayed, caps, scale, meter)?;
-        let reached = MeanRegionState {
-            target: current.target,
-            tail: match current.tail {
-                DigitalTail::IdleReady => DigitalTail::IdleDelayed,
-                other => other,
-            },
-            timed: TimedState::new(
-                delayed.discrete().clone(),
-                ClockValuation::new(copies(meter, &quantized)?, meter.bounds(), meter.storage())
-                    .map_err(|stop| meter.stop_error(stop))?,
-            ),
-            corner: quantized
-                .iter()
-                .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
-                .collect::<Result<_, _>>()?,
-        };
-        let key = mean_region_key(
+        let entered_key = mean_region_key(
             system,
             timed,
             binding,
-            &reached,
+            &entered,
             caps,
             base_scale,
             subdivisions,
@@ -2846,40 +2853,9 @@ fn next_mean_region_delay(
             route,
             meter,
         )?;
-        if elapsed == max_steps {
-            let cost = rational_units(elapsed, scale, meter)?;
-            let mut result = Vec::new();
-            if key != current_key || current.tail != DigitalTail::Running {
-                result.push((key, reached.clone(), meter.copy(&cost)?));
-            }
-            if current.tail == DigitalTail::Running
-                && timed
-                    .is_quiescent(current.timed.discrete(), &mut meter.ctx_mut())
-                    .map_err(|stop| timed_stop_error(meter, stop))?
-            {
-                let entered = MeanRegionState {
-                    tail: DigitalTail::IdleDelayed,
-                    ..reached
-                };
-                let entered_key = mean_region_key(
-                    system,
-                    timed,
-                    binding,
-                    &entered,
-                    caps,
-                    base_scale,
-                    subdivisions,
-                    scale,
-                    route,
-                    meter,
-                )?;
-                result.push((entered_key, entered, cost));
-            }
-            return Ok(result);
-        }
-        state = delayed;
+        result.push((entered_key, entered, cost));
     }
-    Err(ProbabilityDocumentError::Unsupported)
+    Ok(result)
 }
 
 /// The one choice a Given race offers at a mean-time state: its edges, each
@@ -2975,23 +2951,36 @@ fn mean_given_choice(
         if probability.is_zero() {
             continue;
         }
-        let Some(delayed) = timed
-            .delay(&current.timed, delay, &mut context.meter.ctx_mut())
-            .map_err(|stop| timed_stop_error(context.meter, stop))?
-        else {
-            continue;
+        let delayed = match route {
+            TimedProbabilityRoute::Digital => {
+                let Some(delayed) = capped_delay(timed, &current.timed, caps, scale, ticks, meter)?
+                else {
+                    continue;
+                };
+                delayed
+            }
+            TimedProbabilityRoute::Region => {
+                let Some(delayed) = timed
+                    .delay(&current.timed, delay, &mut meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(meter, stop))?
+                else {
+                    continue;
+                };
+                let quantized = quantized_clocks(&delayed, caps, scale, meter)?;
+                TimedState::new(
+                    delayed.discrete().clone(),
+                    ClockValuation::new(
+                        copies(meter, &quantized)?,
+                        meter.bounds(),
+                        meter.storage(),
+                    )
+                    .map_err(|stop| meter.stop_error(stop))?,
+                )
+            }
         };
-        let quantized = quantized_clocks(&delayed, caps, scale, context.meter)?;
-        let delayed = TimedState::new(
-            delayed.discrete().clone(),
-            ClockValuation::new(
-                copies(context.meter, &quantized)?,
-                context.meter.bounds(),
-                context.meter.storage(),
-            )
-            .map_err(|stop| context.meter.stop_error(stop))?,
-        );
-        let corner = quantized
+        let corner = delayed
+            .clocks()
+            .values()
             .iter()
             .map(|value| time_units(value, scale).ok_or(ProbabilityDocumentError::Unsupported))
             .collect::<Result<Vec<_>, _>>()?;
