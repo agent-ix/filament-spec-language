@@ -64,6 +64,7 @@ fn run_planner_result_cli(args: &[&str], input: Option<&[u8]>) -> Output {
 
 #[trace("FR-530-AC-25")]
 #[test]
+#[ignore = "requires FSL_PLANNER_RESULT_V1_EXE to name a staged example binary"]
 fn scoped_cli_verifier_admits_only_real_pairs() {
     let produced = run_planner_result_cli(&[], None);
     assert!(
