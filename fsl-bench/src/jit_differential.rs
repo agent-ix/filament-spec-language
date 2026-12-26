@@ -125,7 +125,7 @@ impl Generated {
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
-             law integer.division = euclidean;\n\
+             profile law = \"filament.value.integer-division.euclidean/v1\";\n\
              {helper}function generated using v(a: Int[-31, 31], b: Int[1, 31]): Integer pure {{ {expression} }}\n"
         );
         Self {
