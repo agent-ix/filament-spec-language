@@ -2219,18 +2219,27 @@ fn materialize_composite_arguments(
                             filament_semantic_value::declaration::CompositeShape::Union(
                                 members,
                             ) => {
+                                let member_name = if tuple_index % 2 == 0 {
+                                    "Number"
+                                } else {
+                                    "Flag"
+                                };
                                 let Some(member) = members
                                     .iter()
-                                    .find(|member| member.identifier() == "Number")
+                                    .find(|member| member.identifier() == member_name)
                                     .and_then(|member| member.member())
                                     .cloned()
                                 else {
                                     continue;
                                 };
+                                let payload = match member_name {
+                                    "Number" => vec![element],
+                                    _ => vec![Value::Boolean(tuple_index % 4 == 1)],
+                                };
                                 fsl_eval::value::stop::into_stop(
                                     filament_exact::UnionValue::construct_admitted(
                                         member,
-                                        vec![element],
+                                        payload,
                                         bounds,
                                         storage,
                                     ),
