@@ -250,6 +250,7 @@ pub fn effective_text(id: &EffectiveId) -> Option<String> {
 ///
 /// # Errors
 /// The kernel stop when a bound or the cancel stopped the read.
+#[implements("NFR-011-AC-4")]
 pub fn effective_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<EffectiveId>, Stop> {
     let Some(value) = parsed(text) else {
         return Ok(None);
@@ -257,41 +258,39 @@ pub fn effective_from_text(text: &str, w: &WireLimits<'_>) -> Result<Option<Effe
     let Some(items) = value.as_array() else {
         return Ok(None);
     };
-    let mut id: Option<EffectiveId> = None;
-    for original in items {
-        let Some(original) = original.as_object() else {
-            return Ok(None);
-        };
-        if original.len() != 2 {
-            return Ok(None);
-        }
+    let links = items.iter().map(|original| {
+        let original = original
+            .as_object()
+            .filter(|original| original.len() == 2)
+            .ok_or(Unread::NotAnIdentity)?;
         let (Some(package), Some(node)) = (
             member(original, "package").and_then(Value::as_str),
             member(original, "node").and_then(Value::as_str),
         ) else {
-            return Ok(None);
+            return Err(Unread::NotAnIdentity);
         };
-        let Some(key) = settle(OriginalDeclarationKey::construct(
-            package.into(),
-            node.into(),
-            w.bounds,
-            w.storage,
-        ))?
-        else {
-            return Ok(None);
-        };
-        let Some(next) = settle(EffectiveId::construct(
-            id.as_ref(),
-            key,
-            w.bounds,
-            w.storage,
-        ))?
-        else {
-            return Ok(None);
-        };
-        id = Some(next);
+        OriginalDeclarationKey::construct(package.into(), node.into(), w.bounds, w.storage)
+            .map_err(Unread::from)
+    });
+    match EffectiveId::from_chain(links, w.bounds, w.storage) {
+        Ok(id) => Ok(id),
+        Err(Unread::NotAnIdentity) => Ok(None),
+        Err(Unread::Stopped(stop)) => settle(Err(stop)),
     }
-    Ok(id)
+}
+
+/// Why a spelled owner chain gave no identity.
+enum Unread {
+    /// A link is not a declaration key.
+    NotAnIdentity,
+    /// The kernel refused or stopped a link.
+    Stopped(Stop),
+}
+
+impl From<Stop> for Unread {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// A variant identity: its owner declaration node and case name.
@@ -358,4 +357,32 @@ pub(crate) fn with_shape_limits<T>(check: impl FnOnce(&WireLimits<'_>) -> T) -> 
     );
     let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
     check(&WireLimits::new(&bounds, &storage))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to read an identity of `links` declarations.
+    fn bytes_to_read(links: usize) -> u64 {
+        let link = |level| json!({"package": "p", "node": format!("n{level:06}")});
+        let text = Value::Array((0..links).map(link).collect()).to_string();
+        with_shape_limits(|w| {
+            let mut read = None;
+            let measured = allocation_counter::measure(|| {
+                read = effective_from_text(&text, w).ok().flatten();
+            });
+            assert_eq!(read.expect("the chain reads").owner_chain().len(), links);
+            measured.bytes_total
+        })
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn reading_an_owner_chain_from_text_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_read(256), bytes_to_read(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
 }

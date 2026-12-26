@@ -13,6 +13,9 @@ pub(super) mod body;
 #[doc(hidden)]
 pub mod caller;
 pub(super) mod equality;
+pub(super) mod id_order;
+pub(super) mod list_room;
+pub(super) mod local_scope;
 pub(super) mod map_funding;
 pub(crate) mod native_expression;
 pub(crate) mod native_type;
@@ -117,14 +120,14 @@ impl LocationAdmission<'_> {
     #[implements("FR-226-AC-13")]
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), LocationError> {
         self.work(1)?;
-        self.storage(std::mem::size_of::<T>())?;
         if self.caller.is_some() || self.provision.is_some() || self.native.is_some() {
+            let grown = list_room::list_room(values, |bytes| self.storage(bytes))?;
             if let Some(native) = self.native {
                 native
-                    .allocation(values.try_reserve_exact(1))
+                    .allocation(grown)
                     .map_err(|original| self.retain_native_failure(original))?;
             } else {
-                values.try_reserve_exact(1)?;
+                grown?;
             }
         }
         values.push(value);
@@ -165,24 +168,16 @@ impl LocationAdmission<'_> {
         location: &super::Location,
         child: usize,
     ) -> Result<super::Location, LocationError> {
-        self.charge_child(location)?;
-        Ok(location.child(child))
-    }
-    /// What [`Self::child`] charges for one child of `location`. A caller that
-    /// shares an already built, equal child calls this alone: the step is
-    /// charged as before although no new link is retained.
-    #[implements("FR-226-AC-13")]
-    fn charge_child(&mut self, location: &super::Location) -> Result<(), LocationError> {
         self.work(1)?;
         // One native Link payload, its output Arc reference and (when present)
-        // its parent-chain reference, per step, built or shared.
+        // its parent-chain reference.
         self.storage(256)?;
         self.storage(8)?;
         if location.depth() != 0 {
             self.storage(8)?;
         }
         self.owner_copy(&location.origin)?;
-        Ok(())
+        Ok(location.child(child))
     }
 }
 

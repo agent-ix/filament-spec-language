@@ -19,6 +19,7 @@
 //! body, clause, attempt or declared-name location.
 
 use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::sync::Arc;
 
 use fsl_semantics_model::model::domain_package::ParsedOperationClause;
@@ -28,9 +29,11 @@ use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
+use super::lookup::step;
+use super::source_facts::{OperationClauseFacts, OperationClauseKey};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal, SourceCheckedGraph};
 use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
+    ExpressionLocation as Location, ExpressionOwner as Origin, OperationClauseKind,
 };
 
 /// The source a region is read from, the document it is embedded in, and
@@ -225,6 +228,94 @@ fn region_ref<'a>(
     SourceRegionRef::new(source, start, end)
 }
 
+/// Each model operation's kept clauses, by kind and position within it.
+type ByOperation<T> = BTreeMap<String, BTreeMap<(OperationClauseKind, usize), T>>;
+
+/// Keep `value` as the clause of `operation` at `(kind, position)`, unless an
+/// earlier clause is held there.
+fn index_clause<T>(
+    index: &mut ByOperation<T>,
+    operation: &str,
+    at: (OperationClauseKind, usize),
+    value: T,
+) {
+    step();
+    match index.get_mut(operation) {
+        Some(clauses) => {
+            clauses.entry(at).or_insert(value);
+        }
+        None => {
+            index.insert(operation.to_owned(), BTreeMap::from([(at, value)]));
+        }
+    }
+}
+
+/// The clause of `operation` at `(kind, position)`.
+fn indexed_clause<'i, T>(
+    index: &'i ByOperation<T>,
+    operation: &str,
+    at: (OperationClauseKind, usize),
+) -> Option<&'i T> {
+    step();
+    index.get(operation)?.get(&at)
+}
+
+/// The facts of each kept operation clause, with each operation's clauses
+/// found without reading every other operation's.
+#[derive(Debug)]
+pub(crate) struct OperationClauseTable {
+    facts: BTreeMap<OperationClauseKey, OperationClauseFacts>,
+    by_operation: ByOperation<OperationClauseKey>,
+}
+
+impl From<BTreeMap<OperationClauseKey, OperationClauseFacts>> for OperationClauseTable {
+    #[implements("NFR-011-AC-1")]
+    fn from(facts: BTreeMap<OperationClauseKey, OperationClauseFacts>) -> Self {
+        let mut by_operation = BTreeMap::new();
+        // Ascending keys, so the first of an operation's clauses at a place
+        // is the one kept.
+        for key in facts.keys() {
+            let (operation, requires, position) = key;
+            let kind = if *requires {
+                OperationClauseKind::Requires
+            } else {
+                OperationClauseKind::Ensures
+            };
+            index_clause(
+                &mut by_operation,
+                &operation.node,
+                (kind, *position),
+                key.clone(),
+            );
+        }
+        Self {
+            facts,
+            by_operation,
+        }
+    }
+}
+
+impl OperationClauseTable {
+    #[implements("NFR-011-AC-1")]
+    fn clause(
+        &self,
+        operation: &str,
+        kind: OperationClauseKind,
+        position: usize,
+    ) -> Option<&OperationClauseFacts> {
+        let key = indexed_clause(&self.by_operation, operation, (kind, position))?;
+        self.facts.get(key)
+    }
+}
+
+impl Deref for OperationClauseTable {
+    type Target = BTreeMap<OperationClauseKey, OperationClauseFacts>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.facts
+    }
+}
+
 #[implements("FR-105-AC-21")]
 fn clause_text_span(text: &str, span: Span) -> Option<Span> {
     let start = span.start.checked_sub(fsl_forms::CLAUSE_TEXT_OFFSET)?;
@@ -337,6 +428,8 @@ pub struct DeclarationRegions {
     /// Each state clause's form spans, by its index in source order.
     clause_spans: Vec<DeclarationSpans>,
     operation_clauses: Vec<ParsedOperationClause>,
+    /// Each operation clause's index in `operation_clauses`.
+    operation_clause_positions: ByOperation<usize>,
     /// Each `terminal` declaration's predicate spans, by its index in source
     /// order; `None` for `terminal any`.
     terminal_spans: Vec<Option<ExpressionSpans>>,
@@ -360,11 +453,33 @@ impl DeclarationRegions {
     #[implements("FR-105-AC-21", "FR-096-AC-1")]
     fn location_span(&self, location: &Location, span: Span) -> Option<SourceRegion> {
         if matches!(location.origin, Origin::ModelOperationClause { .. }) {
-            imported_region(self.operation_clauses.iter(), location, |_, _| Some(span))
+            imported_region(self.operation_clause(location), location, |_, _| Some(span))
         } else {
             let source = origin_source(&self.document(), &location.origin)?;
             self.span_region_in(source, span)
         }
+    }
+
+    /// The kept operation clause `location` is in.
+    #[implements("NFR-011-AC-1")]
+    fn operation_clause(
+        &self,
+        location: &Location,
+    ) -> impl Iterator<Item = &ParsedOperationClause> {
+        let at = match &location.origin {
+            Origin::ModelOperationClause {
+                operation,
+                kind,
+                position,
+            } => indexed_clause(
+                &self.operation_clause_positions,
+                operation,
+                (*kind, *position),
+            ),
+            _ => None,
+        };
+        at.and_then(|at| self.operation_clauses.get(*at))
+            .into_iter()
     }
 
     /// The primary unit, its embedding and the units that own declarations.
@@ -402,7 +517,7 @@ impl DeclarationRegions {
         span_at: impl Fn(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegion> {
         if matches!(location.origin, Origin::ModelOperationClause { .. }) {
-            return imported_region(self.operation_clauses.iter(), location, span_at);
+            return imported_region(self.operation_clause(location), location, span_at);
         }
         resolve(
             span_at,
@@ -635,7 +750,18 @@ impl PackageDeclarations {
     /// declarations.
     #[implements("FR-105-AC-21")]
     pub fn regions(&self) -> DeclarationRegions {
+        let mut operation_clause_positions = BTreeMap::new();
+        for (at, declaration) in self.operation_clauses.iter().enumerate() {
+            let clause = &declaration.clause;
+            index_clause(
+                &mut operation_clause_positions,
+                &clause.operation.node,
+                (clause.kind, clause.position),
+                at,
+            );
+        }
         DeclarationRegions {
+            operation_clause_positions,
             source: self.source.clone(),
             source_owners: self.source_owners.clone(),
             function_sources: self.function_sources.clone(),
@@ -841,14 +967,14 @@ impl SourceCheckedGraph {
         span_at: &mut impl FnMut(&ExpressionSpans, &Location) -> Option<Span>,
     ) -> Option<SourceRegionRef<'_>> {
         if let Some(span) = self.parameter_span(node.clone(), origin) {
-            let function_index = self
-                .function_sources
-                .keys()
-                .copied()
-                .find(|index| self.function_identity_at(*index).as_ref() == Some(node));
-            let source = match function_index {
-                Some(index) => function_source(&self.function_sources, &self.source, index)?,
-                None => &self.source,
+            // The occurrence is recorded at its function's body, and that
+            // function's source unit is the one that declares the parameter.
+            // The node cannot say which: functions share parameter nodes.
+            let source = match &self.checked.occurrences().resolve(node, origin)?.origin {
+                Origin::Body { index, .. } => {
+                    function_source(&self.function_sources, &self.source, *index)?
+                }
+                _ => &self.source,
             };
             let embedding = (source == &self.source)
                 .then_some(self.embedding.as_deref())
@@ -887,16 +1013,9 @@ impl SourceCheckedGraph {
             position,
         } = &location.origin
         {
-            let facts = self.operation_clause_facts.iter().find_map(
-                |((key, requires, ordinal), facts)| {
-                    (key.node == *operation
-                        && *requires
-                            == (*kind
-                                == filament_semantic_value::location::OperationClauseKind::Requires)
-                        && *ordinal == *position)
-                        .then_some(facts)
-                },
-            )?;
+            let facts = self
+                .operation_clause_facts
+                .clause(operation, *kind, *position)?;
             let span = span_at(facts.spans.as_ref()?, location)?;
             let span = clause_text_span(&facts.text, span)?;
             let (Ok(start), Ok(end)) = (u64::try_from(span.start), u64::try_from(span.end)) else {
@@ -974,11 +1093,103 @@ mod tests {
     use super::super::family::fixtures::{admitted_source, empty_scope, measure_resolved};
     use super::super::refusal::CheckingLimitKind;
     use super::super::{CheckCause, PackageDeclarations};
-    use super::Arc;
+    use super::{index_clause, indexed_clause, Arc, BTreeMap};
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::location::{
-        ExpressionLocation as Location, ExpressionOwner as Origin,
+        ExpressionLocation as Location, ExpressionOwner as Origin, OperationClauseKind,
     };
+
+    /// A clause is found by its operation and place in one read, however
+    /// many other operations have clauses, and the first one kept stays.
+    #[trace("NFR-011-AC-1")]
+    #[test]
+    fn a_clause_is_found_without_reading_other_operations() {
+        let at = (OperationClauseKind::Requires, 0);
+        for operations in [8, 16] {
+            let mut index = BTreeMap::new();
+            for operation in 0..operations {
+                index_clause(&mut index, &format!("op{operation}"), at, operation);
+            }
+            index_clause(&mut index, "op3", at, operations);
+            let steps = crate::check::lookup::steps::taken_by(|| {
+                assert_eq!(indexed_clause(&index, "op3", at), Some(&3));
+            });
+            assert_eq!(steps, 1);
+        }
+    }
+
+    /// A parameter of a function written in another source unit resolves to
+    /// that unit and its own bytes there, not to the first unit.
+    #[trace("FR-096-AC-1", "FR-093-AC-9")]
+    #[test]
+    fn a_parameter_resolves_to_the_unit_that_declares_its_function() {
+        let header = "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n";
+        let texts = [
+            (
+                "a-unit",
+                format!("{header}function f using v(a: Integer): Integer pure {{ a }}\n"),
+            ),
+            (
+                "b-unit",
+                format!("{header}function g using v(b: Boolean): Boolean pure {{ b }}\n"),
+            ),
+        ];
+        let units: Vec<_> = texts
+            .iter()
+            .map(|(identity, text)| {
+                let parsed = fsl_cst::parse(
+                    &fsl_cst::ParserContext::new(),
+                    SourceIdentity::new("a", *identity),
+                    "unit.native",
+                    text.as_bytes(),
+                    fsl_cst::SyntaxLimits::default(),
+                )
+                .expect("the source parses");
+                assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+                (
+                    parsed.source().reference().clone(),
+                    fsl_forms::build_unit(&parsed).expect("the source forms build"),
+                )
+            })
+            .collect();
+        let sources: Vec<_> = units.iter().map(|(source, _)| source.clone()).collect();
+        let checked = PackageDeclarations::assemble_units(
+            "units".to_owned(),
+            units,
+            crate::model::intake::SelectedModels::default(),
+            Vec::new(),
+            crate::check::AssemblyLimits::default(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
+        .expect("the units assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the units check");
+
+        let mut declared: Vec<(usize, &str)> = checked
+            .parameter_spans
+            .keys()
+            .map(|(node, origin)| {
+                let region = checked
+                    .occurrence_region(node.clone(), origin)
+                    .expect("a parameter occurrence has a region");
+                let unit = sources
+                    .iter()
+                    .position(|source| source == region.source())
+                    .expect("the region names one of the units");
+                let start = usize::try_from(region.start()).expect("in the text");
+                let end = usize::try_from(region.end()).expect("in the text");
+                (unit, &texts[unit].1[start..end])
+            })
+            .collect();
+        declared.sort_unstable();
+        assert_eq!(declared, [(0, "a: Integer"), (1, "b: Boolean")]);
+    }
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile \"ix:value\" as v;\n\

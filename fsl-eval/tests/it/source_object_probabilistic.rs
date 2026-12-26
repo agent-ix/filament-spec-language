@@ -356,9 +356,9 @@ fn a_probabilistic_node_over_an_unread_parameter_type_is_refused_at_the_row() {
     });
 }
 
-/// FR-740-AC-6: the model-check input retains source-object declarations,
-/// receiver effects and probabilistic descriptors. The admitted identity row
-/// separately preserves the authored population's wire identity.
+/// FR-740-AC-6: the model-check input retains source-object declarations with
+/// their population, receiver effects and probabilistic descriptors. The
+/// admitted identity row separately preserves the population's wire identity.
 #[trace("TC-3012", "FR-740-AC-6")]
 #[test]
 fn the_model_check_input_retains_source_object_declarations_and_effects() {
@@ -397,12 +397,17 @@ fn the_model_check_input_retains_source_object_declarations_and_effects() {
                     record,
                     fsl_semantics::model::domain_package::DomainPackageRecord::ObjectType(_)
                         | fsl_semantics::model::domain_package::DomainPackageRecord::FieldMember(_)
+                        | fsl_semantics::model::domain_package::DomainPackageRecord::Population(_)
                         | fsl_semantics::model::domain_package::DomainPackageRecord::OperationMember(_)
                 )
             })
             .map(|record| (record.key().clone(), record.clone()))
             .collect();
-        assert_eq!(expected.len(), 3, "the exact object, field and operation");
+        assert_eq!(
+            expected.len(),
+            4,
+            "the exact object, field, population and operation"
+        );
         assert_eq!(table.records, expected);
         let objects: Vec<_> = table.object_types().collect();
         let [(object, identity)] = objects.as_slice() else {

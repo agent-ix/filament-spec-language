@@ -1333,6 +1333,57 @@ fn a_forall_clause_over_a_package_equals_the_source_report() {
     }
 }
 
+/// FR-1039-AC-14: an invariant on an object the program itself declares reads
+/// the object's fields from the package as it does from the source, for a
+/// violated and for a satisfied state.
+#[test]
+#[trace("TC-3019", "FR-1039-AC-14")]
+fn a_state_clause_on_an_inline_object_over_a_package_equals_the_source_report() {
+    const PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        profile P = \"filament.model.complete/v1\";\n\
+        object Requirement {\n\
+          verified: Boolean;\n\
+          testRefs: Sequence<String>;\n\
+          population requirements;\n\
+        }\n\
+        invariant HasTest using P on Requirement at current {\n\
+          self.verified implies size(self.testRefs) > 0\n\
+        }\n";
+    let clause = json!({"selection": {"clause": {"name": "HasTest", "observation": "current",
+        "self": {"population": "requirements", "key": "FR-001"},
+        "anchor": {"kind": "handler", "name": "validate"}}},
+        "observations": {"current": "current.json"}});
+    for (tests, exit) in [
+        (json!([]), 10),
+        (json!([{"kind": "string", "text": "TC-1"}]), 0),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        std::fs::write(path.join("program.fsl"), PROGRAM).unwrap();
+        let snapshot = json!({"format": "filament.state.snapshot/v1",
+            "identity": {"authority": "agent-ix", "identity": "example:current"},
+            "observation": "current", "anchor": {"kind": "handler", "name": "validate"},
+            "populations": [{"population": "requirements", "complete": true, "objects": [
+                {"key": "FR-001", "type": "Requirement", "fields": {
+                    "verified": {"boolean": true}, "testRefs": {"sequence": tests}}}]}]});
+        std::fs::write(path.join("current.json"), snapshot.to_string()).unwrap();
+        let request = json!({"format": "native-compile/1", "request": {
+            "models": [], "program": {"source": source("program.fsl")},
+            "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
+                "native_join": {"storage": 1_u64 << 24}}}});
+        std::fs::write(path.join("compile.json"), request.to_string()).unwrap();
+        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
+            &path.join("compile.json"),
+        ))
+        .map(|_| ())
+        .expect("the inline object unit compiles");
+        let (from_source, from_package) =
+            from_source_then_package(path, &json!([]), json!({"clause": clause}));
+        assert_eq!(from_source.0, exit, "{from_source:?}");
+        assert_eq!(from_package, from_source);
+    }
+}
+
 /// FR-1039-AC-18: package `reaches` preserves the source verdict and witness.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-18")]

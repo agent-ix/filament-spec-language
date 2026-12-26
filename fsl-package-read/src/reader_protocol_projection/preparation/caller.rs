@@ -13,6 +13,9 @@ use fsl_foundation::budget::DiagnosticBudget;
 
 use crate::bare_slot::BareProtocolPreparationError;
 
+use super::id_order::{Budgeted, NodeOrders};
+use super::list_room::list_room;
+
 mod input;
 pub(crate) use input::with_input;
 
@@ -125,6 +128,12 @@ pub trait ReaderProvision {
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped>;
+    /// The node `id` names in `package`.
+    fn node<'a>(
+        &self,
+        package: &'a filament_contract_model::CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped>;
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, AdmissionStopped>;
     fn compare_ids(
         &self,
@@ -174,6 +183,7 @@ pub(crate) fn reader_locus() -> NativeJoinLocus {
 pub struct PreparationCaller<'a> {
     preparation: RefCell<InputPreparation<'a>>,
     failure: RefCell<Option<BareProtocolPreparationError>>,
+    nodes: NodeOrders,
 }
 
 impl<'a> PreparationCaller<'a> {
@@ -189,6 +199,7 @@ impl<'a> PreparationCaller<'a> {
         Self {
             preparation: RefCell::new(InputPreparation::new(bounds, storage, reader_locus())),
             failure: RefCell::new(None),
+            nodes: NodeOrders::default(),
         }
     }
 }
@@ -294,7 +305,7 @@ impl ReaderProvision for PreparationCaller<'_> {
         self.admitted(|preparation| {
             let bounds = preparation.bounds();
             let storage = preparation.storage_owner();
-            Ok(index.equality_refusal_with(root, preparation, bounds, storage)?)
+            Ok(index.equality_refusal_with(root, preparation, &self.nodes, bounds, storage)?)
         })
     }
     #[implements("FR-226-AC-13")]
@@ -424,7 +435,17 @@ impl ReaderProvision for PreparationCaller<'_> {
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
-        self.admitted(|preparation| Ok(binders_with(admitted, scope, name, preparation)?))
+        self.admitted(|preparation| {
+            Ok(binders_with(admitted, scope, name, &self.nodes, preparation)?)
+        })
+    }
+    #[implements("FR-226-AC-13")]
+    fn node<'a>(
+        &self,
+        package: &'a filament_contract_model::CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
+        self.admitted(|preparation| Ok(self.nodes.node(package, id, &mut Budgeted(preparation))?))
     }
     #[implements("FR-226-AC-13")]
     fn copy_id(&self, id: &CheckedNodeId) -> Result<CheckedNodeId, AdmissionStopped> {
@@ -683,8 +704,10 @@ pub(super) fn references_with<'a>(
     let bounds = preparation.bounds();
     let storage = preparation.storage_owner();
     crate::wire_id::visit_node_references_with(term, bounds, storage, &mut |id| {
-        preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-        references.try_reserve_exact(1).map_err(|_| {
+        list_room(&mut references, |bytes| {
+            preparation.reserve_bytes(bytes as u128)
+        })?
+        .map_err(|_| {
             Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Exact(
                     std::mem::size_of::<&CheckedNodeId>() as u64,
@@ -709,23 +732,19 @@ pub(super) fn references_with<'a>(
 
 /// The parameter nodes `scope` introduces, optionally only those named
 /// `name`, in node order; each retained entry is reserved from `preparation`.
+/// `nodes` finds the nodes the walk reaches.
 #[implements("FR-226-AC-13")]
 pub(super) fn binders_with<'a>(
     admitted: &'a filament_contract_model::CheckedPackageV2,
     scope: &filament_contract_model::CheckedTerm,
     name: Option<&str>,
+    nodes: &NodeOrders,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, WireGraphPreparationError> {
     let mut found: Vec<&filament_contract_model::CheckedSemanticNodeV2> = Vec::new();
         crate::introduced_binders::reach_term_with(
             &mut |id: &CheckedNodeId, preparation: &mut InputPreparation<'_>| {
-                for node in &admitted.resolved_graph().nodes {
-                    preparation.poll()?;
-                    if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
-                        return Ok(Some(node));
-                    }
-                }
-                Ok(None)
+                nodes.node(admitted, id, &mut Budgeted(preparation))
             },
             scope,
             name,
@@ -747,19 +766,21 @@ pub(super) fn binders_with<'a>(
                         return Ok(());
                     }
                 }
-                let mut at = 0;
-                while at < found.len() {
+                let (mut at, mut end) = (0, found.len());
+                while at < end {
                     preparation.poll()?;
-                    match super::compare_node_ids(&found[at].node_id, &node.node_id, preparation)? {
+                    let middle = at + (end - at) / 2;
+                    match super::compare_node_ids(
+                        &found[middle].node_id,
+                        &node.node_id,
+                        preparation,
+                    )? {
                         std::cmp::Ordering::Equal => return Ok(()),
-                        std::cmp::Ordering::Greater => break,
-                        std::cmp::Ordering::Less => at += 1,
+                        std::cmp::Ordering::Greater => end = middle,
+                        std::cmp::Ordering::Less => at = middle + 1,
                     }
                 }
-                preparation.reserve_bytes(std::mem::size_of::<
-                    &filament_contract_model::CheckedSemanticNodeV2,
-                >() as u128)?;
-                found.try_reserve_exact(1)?;
+                list_room(&mut found, |bytes| preparation.reserve_bytes(bytes as u128))??;
                 found.insert(at, node);
                 Ok::<_, WireGraphPreparationError>(())
             },

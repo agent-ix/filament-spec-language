@@ -51,10 +51,11 @@ use super::check::{
 };
 use super::exact_ops::Exact;
 use super::facts::Definedness;
+use super::lookup::{step, RecordBinders};
 use super::stage_exec::StageExec;
 use super::lowering::{protocol_location, ProtocolSite};
 use crate::check::observations_of;
-use super::protocol_clause::ProtocolDraft;
+use super::protocol_clause::{Dominance, ProtocolDraft};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::state_clause::{population_of, ClauseDeclarations};
 use super::type_form::resolve_form;
@@ -301,6 +302,9 @@ pub(crate) fn check<'a>(
         incomplete: false,
         formed_units: filament_semantic_value::quantity::UnitTable::default(),
         compensation_spans: Vec::new(),
+        records: RecordBinders::new(protocol),
+        anchor_starts: anchor_starts(protocol),
+        dominance: anchors.map(|draft| Dominance::new(protocol, &draft.controls)),
     };
     let mut scope_cx = cx.reborrow(declarations.scope);
     let checked = checker.run(&mut scope_cx);
@@ -336,6 +340,25 @@ struct Checker<'c, 'a> {
     formed_units: filament_semantic_value::quantity::UnitTable,
     /// The span of each compensation template checked so far.
     compensation_spans: Vec<Span>,
+    records: RecordBinders<'c>,
+    /// Each scoped anchor's start and position, by start.
+    anchor_starts: Vec<(usize, usize)>,
+    /// Commit dominance over the control tree, when the anchors resolved.
+    dominance: Option<Dominance<'c>>,
+}
+
+/// Each of `protocol`'s scoped anchors as its start and position, by start,
+/// to find the anchors inside a form without reading the others.
+fn anchor_starts(protocol: &ProtocolDeclarationForm) -> Vec<(usize, usize)> {
+    let mut starts: Vec<(usize, usize)> = protocol
+        .scoped_anchors
+        .iter()
+        .inspect(|_| step())
+        .enumerate()
+        .map(|(position, anchor)| (anchor.anchor.span.start, position))
+        .collect();
+    starts.sort_unstable();
+    starts
 }
 
 impl<'c> Checker<'c, '_> {
@@ -811,18 +834,32 @@ impl<'c> Checker<'c, '_> {
     /// The node the anchor at `site` inside `form` resolved to.
     fn anchor(&self, form: &CompensationForm, site: AnchorSite) -> Option<ProtocolNodeId> {
         let checked = self.anchors?;
-        self.protocol
-            .scoped_anchors
+        let from = self
+            .anchor_starts
+            .partition_point(|(start, _)| *start < form.span.start);
+        let position = self
+            .anchor_starts
+            .get(from..)?
             .iter()
-            .zip(&checked.resolved_anchors)
-            .find(|(anchor, _)| anchor.site == site && contains(form.span, anchor.anchor.span))
-            .map(|(_, node)| *node)
+            .take_while(|(start, _)| *start <= form.span.end)
+            .inspect(|_| step())
+            .filter(|(_, position)| {
+                self.protocol
+                    .scoped_anchors
+                    .get(*position)
+                    .is_some_and(|anchor| {
+                        anchor.site == site && contains(form.span, anchor.anchor.span)
+                    })
+            })
+            .map(|(_, position)| *position)
+            .min()?;
+        checked.resolved_anchors.get(position).copied()
     }
 
     /// The record type of the `effect` node `effect`: the type of its `as`
     /// binder.
     fn effect_type(&self, effect: ProtocolNodeId) -> Option<ValueType> {
-        let binder = super::protocol_clause::record_binder(self.protocol, effect.index())?;
+        let binder = self.records.of(self.protocol, effect.index())?;
         self.resolve(&binder.value_type)
     }
 
@@ -835,10 +872,11 @@ impl<'c> Checker<'c, '_> {
         commit: ProtocolNodeId,
         effect: ProtocolNodeId,
     ) {
-        let (Some(checked), CompensationCommit::Node(anchor)) = (self.anchors, &form.commit) else {
+        let (Some(dominance), CompensationCommit::Node(anchor)) = (&self.dominance, &form.commit)
+        else {
             return;
         };
-        if !super::protocol_clause::dominates(self.protocol, &checked.controls, commit, effect) {
+        if !dominance.dominates(commit, effect) {
             return;
         }
         let name = |node: ProtocolNodeId| {

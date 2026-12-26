@@ -274,6 +274,7 @@ pub fn check_effective_chain(form: &Json) -> Result<(), FormDefect<'_>> {
 /// The effective id `form` spells, built under the caller's bounds and
 /// storage.
 #[doc(hidden)]
+#[implements("NFR-011-AC-4")]
 pub fn read_effective_chain<'a>(
     form: &'a Json,
     bounds: &filament_exact::Bounds,
@@ -308,16 +309,11 @@ pub fn read_effective_chain<'a>(
         },
         EffectiveChainError::Defect,
     )?;
-    let mut identity: Option<EffectiveId> = None;
-    for (package, node) in originals.into_iter().rev() {
-        let original =
-            OriginalDeclarationKey::construct(package.to_owned(), node.to_owned(), bounds, storage)
-                .map_err(EffectiveChainError::Stopped)?;
-        identity = Some(
-            EffectiveId::construct(identity.as_ref(), original, bounds, storage)
-                .map_err(EffectiveChainError::Stopped)?,
-        );
-    }
+    let links = originals.into_iter().rev().map(|(package, node)| {
+        OriginalDeclarationKey::construct(package.to_owned(), node.to_owned(), bounds, storage)
+    });
+    let identity =
+        EffectiveId::from_chain(links, bounds, storage).map_err(EffectiveChainError::Stopped)?;
     identity.ok_or_else(|| {
         EffectiveChainError::Defect(FormDefect {
             at: Vec::new(),
@@ -392,4 +388,42 @@ impl std::fmt::Display for PackageId {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::*;
+    use crate::test_support::{fixture_bounds, fixture_storage};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    /// The wire form of an identity owned through `links` declarations, and the
+    /// bytes allocated to read it back.
+    fn bytes_to_read(links: usize) -> u64 {
+        let mut form = Json::Null;
+        for level in 0..links {
+            form = json!({
+                "original": {"package": "p", "node": format!("n{level:06}")},
+                "owner_effective_type": form,
+            });
+        }
+        let (bounds, storage) = (fixture_bounds(), fixture_storage());
+        let mut read = None;
+        let measured = allocation_counter::measure(|| {
+            read = read_effective_chain(&form, bounds, storage).ok();
+        });
+        let read = read.expect("the chain reads");
+        let nodes = read.owner_chain().iter().map(|link| link.node().to_owned());
+        assert!(nodes.eq((0..links).map(|level| format!("n{level:06}"))));
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn reading_an_owner_chain_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_read(256), bytes_to_read(1024));
+        // Copying the owner prefix at each link would make this sixteen times.
+        assert!(
+            long < 6 * short,
+            "{short} bytes for 256 links, {long} for four times as many"
+        );
+    }
+}

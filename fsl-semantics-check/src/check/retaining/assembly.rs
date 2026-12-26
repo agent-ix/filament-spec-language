@@ -376,7 +376,7 @@ pub(in crate::check) fn assemble(
         time_source_root_keys: Vec::new(),
         time_units: claims.time_units,
         state_clause_facts: std::sync::Arc::new(records.state_clause_facts),
-        operation_clause_facts: std::sync::Arc::new(clauses.operation_clause_facts),
+        operation_clause_facts: std::sync::Arc::new(clauses.operation_clause_facts.into()),
         type_invariant_facts: std::sync::Arc::new(type_invariant_facts),
         timed_model_facts: std::sync::Arc::new(timed_facts),
         source_clock_members,

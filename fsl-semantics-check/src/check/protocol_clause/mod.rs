@@ -46,15 +46,18 @@ use filament_checked::model::protocol::{
     CheckedControlTree, CheckedJoinPolicy, CheckedOutstanding, CheckedOwner,
     ProtocolNodeId,
 };
-pub(crate) use graph::{dominates, repeat_body};
+pub(crate) use graph::{repeat_body, Dominance};
 pub(crate) use types::BoundAttempt;
 use types::PendingPredicateJoin;
 pub(crate) use types::ProtocolDraft;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use fsl_forms::{BinderForm, BinderKind, JoinPolicy, ProtocolDeclarationForm};
+use fsl_forms::{ChannelForm, JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
+
+use super::lookup::{step, FirstBy};
 
 use super::protocol_requirement::UnitDeclarations;
 use super::refusal::{AliasKind, CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
@@ -375,13 +378,32 @@ fn observe_only_refusals(
         .filter(|role| role.observe_only)
         .map(|role| role.name.name.as_str())
         .collect();
-    let channel_from = |name: &str| {
+    let channels = FirstBy::new(&protocol.channels, |channel| channel.name.name.as_str());
+    let channel_from = |name: &str| channels.get(name).map(|channel| channel.from.name.as_str());
+    let anchors_at = |site: AnchorSite| {
         protocol
-            .channels
+            .scoped_anchors
             .iter()
-            .find(|channel| channel.name.name == name)
-            .map(|channel| channel.from.name.as_str())
+            .enumerate()
+            .filter(move |(_, anchor)| anchor.site == site)
     };
+    let effect_anchors = FirstBy::new(anchors_at(AnchorSite::EffectOf), |(_, anchor)| anchor.owner);
+    let event_anchors = FirstBy::new(anchors_at(AnchorSite::EventFor), |(_, anchor)| anchor.owner);
+    let templates = FirstBy::new(&protocol.compensations, |template| {
+        template.name.name.as_str()
+    });
+    // The observe-only controls by path; of two at one path the later names
+    // the boundary.
+    let observing: HashMap<Vec<&str>, &str> = controls
+        .controls()
+        .iter()
+        .inspect(|_| step())
+        .filter(|control| control.observe_only())
+        .map(|control| {
+            let path = control.path().iter().map(String::as_str).collect();
+            (path, control.name())
+        })
+        .collect();
     let mut refusals = Vec::new();
 
     for (index, declaration) in protocol.declarations.iter().enumerate() {
@@ -391,13 +413,8 @@ fn observe_only_refusals(
                 declaration.role.as_ref().map(|role| role.name.as_str()),
             )),
             K::Effect => {
-                let role = protocol
-                    .scoped_anchors
-                    .iter()
-                    .enumerate()
-                    .find(|(_, anchor)| {
-                        anchor.owner == index && anchor.site == AnchorSite::EffectOf
-                    })
+                let role = effect_anchors
+                    .get(&index)
                     .and_then(|(anchor_index, _)| resolved.get(anchor_index))
                     .and_then(|target| protocol.declarations.get(target.index()))
                     .and_then(|target| target.role.as_ref())
@@ -415,21 +432,12 @@ fn observe_only_refusals(
                 "commit",
                 declaration.role.as_ref().map(|role| role.name.as_str()),
             )),
-            K::Event
-                if protocol
-                    .scoped_anchors
-                    .iter()
-                    .any(|anchor| anchor.owner == index && anchor.site == AnchorSite::EventFor) =>
-            {
-                Some((
-                    "event-for",
-                    declaration.role.as_ref().map(|role| role.name.as_str()),
-                ))
-            }
-            K::CompensateTemplate => protocol
-                .compensations
-                .iter()
-                .find(|template| template.name.name == declaration.name.name)
+            K::Event if event_anchors.get(&index).is_some() => Some((
+                "event-for",
+                declaration.role.as_ref().map(|role| role.name.as_str()),
+            )),
+            K::CompensateTemplate => templates
+                .get(declaration.name.name.as_str())
                 .map(|template| ("compensate", Some(template.role.name.as_str()))),
             _ => None,
         };
@@ -442,20 +450,13 @@ fn observe_only_refusals(
             .into_iter()
             .map(|name| name.name.as_str())
             .collect();
-        let control_boundary = controls
-            .controls()
-            .iter()
-            .filter(|control| {
-                control.observe_only()
-                    && control.path().len() <= scope.len()
-                    && control
-                        .path()
-                        .iter()
-                        .map(String::as_str)
-                        .eq(scope[..control.path().len()].iter().copied())
-            })
-            .max_by_key(|control| control.path().len())
-            .map(|control| control.name().to_owned());
+        // The innermost observe-only control whose path the scope starts with.
+        let control_boundary = (0..=scope.len())
+            .rev()
+            .filter(|_| !observing.is_empty())
+            .inspect(|_| step())
+            .find_map(|length| observing.get(&scope[..length]))
+            .map(|name| (*name).to_owned());
         let boundary = control_boundary
             .or_else(|| {
                 declaration
@@ -582,31 +583,39 @@ fn check_predicate_joins(
     Ok(refusals)
 }
 
-/// The name of the role that owns the node `declaration` as written
-/// (ADR-027 RR-2): the role of an `attempt` or `event` written `by`, a
-/// `send`'s channel's `from` role, a `receive`'s channel's `to` role. `None`
-/// for any other node, or a channel that is declared nowhere.
-pub(crate) fn written_owner(
-    protocol: &ProtocolDeclarationForm,
-    declaration: usize,
-) -> Option<&str> {
-    let node = protocol.declarations.get(declaration)?;
-    let channel = |to: bool| {
-        let name = &node.channel.as_ref()?.name;
-        let channel = protocol
-            .channels
-            .iter()
-            .find(|candidate| &candidate.name.name == name)?;
-        Some(if to { &channel.to } else { &channel.from }.name.as_str())
-    };
-    match node.kind {
-        filament_semantic_value::protocol::ProtocolNodeKind::Attempt
-        | filament_semantic_value::protocol::ProtocolNodeKind::Event => {
-            node.role.as_ref().map(|role| role.name.as_str())
+/// The role that owns each node as written, with each `send`'s and
+/// `receive`'s channel found by name.
+pub(crate) struct WrittenOwners<'a> {
+    protocol: &'a ProtocolDeclarationForm,
+    channels: FirstBy<&'a str, &'a ChannelForm>,
+}
+
+impl<'a> WrittenOwners<'a> {
+    #[implements("NFR-011-AC-1")]
+    pub(crate) fn new(protocol: &'a ProtocolDeclarationForm) -> Self {
+        Self {
+            protocol,
+            channels: FirstBy::new(&protocol.channels, |channel| channel.name.name.as_str()),
         }
-        filament_semantic_value::protocol::ProtocolNodeKind::Send => channel(false),
-        filament_semantic_value::protocol::ProtocolNodeKind::Receive => channel(true),
-        _ => None,
+    }
+
+    /// The name of the role that owns the node `declaration` as written
+    /// (ADR-027 RR-2): the role of an `attempt` or `event` written `by`, a
+    /// `send`'s channel's `from` role, a `receive`'s channel's `to` role.
+    /// `None` for any other node, or a channel that is declared nowhere.
+    pub(crate) fn of(&self, declaration: usize) -> Option<&'a str> {
+        use filament_semantic_value::protocol::ProtocolNodeKind as K;
+        let node = self.protocol.declarations.get(declaration)?;
+        let channel = || {
+            let name = &node.channel.as_ref()?.name;
+            self.channels.get(name.as_str())
+        };
+        match node.kind {
+            K::Attempt | K::Event => node.role.as_ref().map(|role| role.name.as_str()),
+            K::Send => channel().map(|channel| channel.from.name.as_str()),
+            K::Receive => channel().map(|channel| channel.to.name.as_str()),
+            _ => None,
+        }
     }
 }
 
@@ -619,10 +628,12 @@ pub(crate) fn owners(
     protocol: &ProtocolDeclarationForm,
     checked: &ProtocolDraft,
 ) -> Vec<CheckedOwner> {
-    let role_of = |name: &str| checked.roles.iter().position(|role| role.name() == name);
+    let roles = FirstBy::new(checked.roles.iter().enumerate(), |(_, role)| role.name());
+    let role_of = |name: &str| roles.get(name).map(|(position, _)| position);
+    let written = WrittenOwners::new(protocol);
     let mut owners = Vec::new();
     for index in 0..protocol.declarations.len() {
-        if let Some(role) = written_owner(protocol, index).and_then(role_of) {
+        if let Some(role) = written.of(index).and_then(role_of) {
             owners.push(construct::checked_owner(ProtocolNodeId::new(index), role));
         }
     }
@@ -648,20 +659,3 @@ pub(crate) fn owners(
     owners
 }
 
-/// The `as (x: T)` record binder of the node `declaration` declares: the
-/// first record binder written after the node's name. Every node that has
-/// one writes it before any other binder.
-pub(crate) fn record_binder(
-    protocol: &ProtocolDeclarationForm,
-    declaration: usize,
-) -> Option<&BinderForm> {
-    let declaration = protocol.declarations.get(declaration)?;
-    protocol
-        .binders
-        .iter()
-        .filter(|binder| {
-            binder.kind == BinderKind::RecordBinder
-                && binder.name.span.start >= declaration.name.span.end
-        })
-        .min_by_key(|binder| binder.name.span.start)
-}

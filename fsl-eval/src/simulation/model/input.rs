@@ -1228,6 +1228,7 @@ struct ProbabilisticParts<'p> {
     world: fsl_package_read::BareWorld,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
+    source_packages: Vec<DomainPackage>,
     operations: OperationTable,
     probabilistic: SourceProbabilisticModel,
     nodes: fsl_semantics::source::PackageProbabilistic,
@@ -1374,6 +1375,7 @@ impl<'p> ProbabilisticParts<'p> {
             world,
             model,
             model_selections: selections,
+            source_packages: source.packages,
             operations,
             probabilistic,
             nodes,
@@ -1582,6 +1584,8 @@ pub struct PackageModelInput<'p> {
         std::sync::Mutex<super::model_based_test::preparation::PreparationCache>,
     model: StateModel,
     model_selections: Vec<DomainPackageRef>,
+    /// The packages of the source selections among them, which no caller supplies.
+    source_packages: Vec<DomainPackage>,
     operations: OperationTable,
     source_probabilistic: SourceProbabilisticModel,
     probability_facts: fsl_semantics::source::ProbabilisticModelFacts,
@@ -2167,6 +2171,7 @@ impl<'p> PackageModelInput<'p> {
             mut world,
             mut model,
             model_selections,
+            source_packages,
             operations,
             probabilistic: _,
             nodes: probabilistic_nodes,
@@ -2391,6 +2396,7 @@ impl<'p> PackageModelInput<'p> {
             world: std::sync::Arc::new(world),
             model,
             model_selections,
+            source_packages,
             operations,
             source_probabilistic,
             probability_facts,
@@ -2913,7 +2919,7 @@ impl<'p> PackageModelInput<'p> {
                 .as_ref()
                 .zip(self.model.shared_normalized_models())
                 .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
-            && input.source_packages.is_empty()
+            && std::ptr::eq(input.source_packages, self.source_packages.as_slice())
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
             && std::ptr::eq(
                 input.package_clock_size_places,
@@ -2965,7 +2971,7 @@ impl<'p> PackageModelInput<'p> {
             enum_members: Some(self.world.enum_members()),
             operations: &self.operations,
             model_selections: &self.model_selections,
-            source_packages: &[],
+            source_packages: &self.source_packages,
             timed_models: &self.timed_models,
             package_clock_size_places: &self.clock_size_places,
             task_sets: &self.task_sets,

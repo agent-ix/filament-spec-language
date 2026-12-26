@@ -196,6 +196,7 @@ fn copy_text(
     Ok((copied, lease))
 }
 
+#[implements("NFR-011-AC-4")]
 fn copy_object_reference(
     value: &ObjectReference,
     exec: &EvalContext<'_>,
@@ -203,19 +204,13 @@ fn copy_object_reference(
     let bounds = exec.bounds();
     let storage = exec.builder();
     let universe = UniverseId::construct(value.universe().root_type().clone(), bounds, storage)?;
-    let mut object_type = None;
-    for part in value.object_type().owner_chain() {
+    let links = value.object_type().owner_chain().iter().map(|part| {
         bounds.poll()?;
         let (package, _package_storage) = copy_text(part.package(), exec)?;
         let (node, _node_storage) = copy_text(part.node(), exec)?;
-        let declaration = OriginalDeclarationKey::construct(package, node, bounds, storage)?;
-        object_type = Some(EffectiveId::construct(
-            object_type.as_ref(),
-            declaration,
-            bounds,
-            storage,
-        )?);
-    }
+        OriginalDeclarationKey::construct(package, node, bounds, storage)
+    });
+    let object_type = EffectiveId::from_chain(links, bounds, storage)?;
     let object_type = object_type.expect("an effective id has at least one owner-chain entry");
     let (object, _object_storage) = copy_text(value.object().as_str(), exec)?;
     let object = ObjectId::construct(object, bounds, storage)?;
@@ -3344,5 +3339,52 @@ impl std::ops::Deref for PlanHandle<'_> {
             Self::Borrowed(plan) => plan,
             Self::Owned(plan) => plan,
         }
+    }
+}
+
+#[cfg(test)]
+mod reference_copy_tests {
+    use super::*;
+    use filament_exact::{NodeKey, PathSegment};
+    use fsl_replay_base::test_support::{
+        fixture_bounds, fixture_object_reference, fixture_storage,
+    };
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to copy a reference whose type is owned through
+    /// `links` declarations.
+    fn bytes_to_copy(links: usize) -> u64 {
+        let (bounds, storage) = (fixture_bounds(), fixture_storage());
+        let keys = (0..links).map(|level| {
+            let node = format!("n{level:06}");
+            OriginalDeclarationKey::construct("p".to_owned(), node, bounds, storage)
+        });
+        let object_type = EffectiveId::from_chain(keys, bounds, storage);
+        let object_type = object_type.ok().flatten().expect("the chain builds");
+        let root = NodeKey::construct(
+            "p".to_owned(),
+            vec![PathSegment::Text("root".to_owned())],
+            0,
+            bounds,
+            storage,
+        )
+            .expect("the root type builds");
+        let universe = UniverseId::construct(root, bounds, storage).expect("the universe builds");
+        let reference = fixture_object_reference(universe, object_type, "object");
+        let exec = EvalContext::route_root_with_owner(bounds, storage.clone());
+        let mut copied = None;
+        let measured = allocation_counter::measure(|| {
+            copied = copy_object_reference(&reference, &exec).ok();
+        });
+        assert_eq!(copied, Some(reference));
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn copying_a_reference_allocates_in_proportion_to_its_owner_chain() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_copy(256), bytes_to_copy(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
     }
 }

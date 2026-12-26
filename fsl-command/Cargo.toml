@@ -70,7 +70,7 @@ fsl-replay-base = { path = "../fsl-replay-base", features = ["test-support"] }
 fsl-jit = { path = "../fsl-jit", features = ["test-support"] }
 fsl-export = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
-filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "ec8aa6691c2aff67b5545edce353356e82a869c9" }
+filament-mltl = { git = "https://github.com/agent-ix/filament-mltl", rev = "25458a1891d13f63753d7667d253e1133a5a6732" }
 # These crates are used by the temporal-owner integration fixture only; the
 # production lowering adapter lives in fsl-analyze.
 tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "a05e74aa6e798524332e6ff3ea5512ad019f4acc", features = ["infinite-trace"] }

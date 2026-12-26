@@ -875,9 +875,10 @@ fn effective(value: &EffectiveId) -> Json {
     object(vec![("chain", Json::Array(chain))])
 }
 
+#[implements("NFR-011-AC-4")]
 fn effective_from(joins: &impl TypeKeys, json: &Json) -> Result<EffectiveId, Bad> {
     let (bounds, storage) = (joins.bounds(), joins.storage());
-    let mut chain = json.members(&["chain"])?[0].array()?.iter();
+    let chain = json.members(&["chain"])?[0].array()?;
     let link = |json: &Json| -> Result<OriginalDeclarationKey, Bad> {
         let parts = json.members(&["package", "node"])?;
         Ok(exact::original_key(
@@ -887,14 +888,10 @@ fn effective_from(joins: &impl TypeKeys, json: &Json) -> Result<EffectiveId, Bad
             storage,
         )?)
     };
-    let Some(first) = chain.next() else {
-        return malformed("an empty effective id");
-    };
-    let mut id = exact::effective_id(None, link(first)?, bounds, storage)?;
-    for next in chain {
-        id = exact::effective_id(Some(&id), link(next)?, bounds, storage)?;
+    match EffectiveId::from_chain(chain.iter().map(link), bounds, storage)? {
+        Some(id) => Ok(id),
+        None => malformed("an empty effective id"),
     }
-    Ok(id)
 }
 
 const ROUNDINGS: [(&str, RoundingMode); 6] = [

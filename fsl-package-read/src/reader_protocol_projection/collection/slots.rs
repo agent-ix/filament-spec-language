@@ -2,7 +2,7 @@
 //! Recover an admitted presence quantifier without losing either operand's wire visits.
 
 use super::{
-    fault, BuildError, CheckedNodeId, CheckedTerm, Context, NodeKind, NodeMap, Projected,
+    fault, BuildError, CheckedNodeId, CheckedTerm, Context, LocalScope, NodeKind, Projected,
     ReaderBuilder, ValueType,
 };
 use filament_checked::node::CheckedLiteral;
@@ -17,7 +17,7 @@ impl ReaderBuilder<'_, '_> {
         id: &CheckedNodeId,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<Projected, BuildError> {
         // The template is a declaration. The owner and outer selectors are evaluated.
         let [CheckedTerm::Reference { target: template }, operands @ ..] = arguments else {

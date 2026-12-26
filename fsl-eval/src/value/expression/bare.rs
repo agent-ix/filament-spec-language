@@ -2029,7 +2029,7 @@ fn evaluate_state_clause(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let world = package
-        .world(ctx.bounds(), ctx.builder())
+        .world_with_source_objects(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_state_clause_with_types(package, name, observations, world.types(), ctx)
 }
@@ -2081,6 +2081,7 @@ fn evaluate_state_clause_observed(
 }
 
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
+#[implements("FR-1039-AC-14")]
 fn run_state_clause(
     package: &BarePackage<'_>,
     clause: &fsl_package_read::BareStateClause,
@@ -2092,7 +2093,7 @@ fn run_state_clause(
 ) -> Result<ClauseEvaluation, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
-        .world(ctx.bounds(), ctx.builder())
+        .world_with_source_objects(ctx.bounds(), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     let names: Vec<String> = clause
         .parameters()

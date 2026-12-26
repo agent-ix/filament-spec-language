@@ -9,6 +9,7 @@ use super::super::{
     WireIndex, ROWS_POINTER,
 };
 use super::caller::ReaderProvision;
+use super::list_room::list_room;
 use super::map_funding::MapFunding;
 use super::node_map::NodeMap;
 use super::LocationAdmission;
@@ -35,11 +36,8 @@ impl Admission<'_> {
     fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), BuildError> {
         self.work(1)?;
         if let Some(caller) = self.0 {
-            caller
-                .storage(std::mem::size_of::<T>())
-                .map_err(BuildError::from)?;
-            caller
-                .allocation(values.try_reserve_exact(1))
+            list_room(values, |bytes| caller.storage(bytes))
+                .and_then(|grown| caller.allocation(grown))
                 .map_err(BuildError::from)?;
         }
         values.push(value);

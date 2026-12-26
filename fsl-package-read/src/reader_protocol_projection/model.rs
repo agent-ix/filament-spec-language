@@ -105,7 +105,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         operation: &CheckedApplicationOperation,
         arguments: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let member = operation
             .read()
@@ -122,9 +122,9 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 return Err(fault("reader-upcast-has-binder").into());
             };
             let slot = locals
-                .get(0, target, self.map_funding())?
+                .get(target, self.map_funding())?
                 .ok_or_else(|| fault("reader-upcast-binder-is-in-scope"))?;
-            return Ok((NodeKind::Local(*slot), Vec::new()));
+            return Ok((NodeKind::Local(slot), Vec::new()));
         }
 
         let children = self.project_arguments(id, Some(arguments), context, locals)?;

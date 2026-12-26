@@ -20,7 +20,7 @@
 //! function identity.
 
 use crate::check::Edge;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_exact::{Stop, ValueType};
 use filament_semantic_value::location::{
@@ -35,6 +35,7 @@ use fsl_forms::{
 use fsl_foundation::Span;
 
 use super::exact_ops::Exact;
+use super::lookup::{step, RecordBinders};
 use super::lowering::{protocol_location, ProtocolSite};
 use super::protocol_obligation::{model_state_reads, span_of, type_body, wraps, Goal};
 use super::refusal::{
@@ -669,17 +670,23 @@ fn check_messages(
     exact: Exact<'_>,
     refusals: &mut Vec<(Span, SemanticCheckRefusal)>,
 ) {
+    // Each name's one channel, or `None` for a name two channels declare.
+    let mut channels: HashMap<&str, Option<&ChannelForm>> = HashMap::new();
+    for channel in &protocol.channels {
+        step();
+        channels
+            .entry(channel.name.name.as_str())
+            .and_modify(|held| *held = None)
+            .or_insert(Some(channel));
+    }
+    let records = RecordBinders::new(protocol);
     for (index, declaration) in protocol.declarations.iter().enumerate() {
         let Some(via) = &declaration.channel else {
             continue;
         };
-        let channels: Vec<&ChannelForm> = protocol
-            .channels
-            .iter()
-            .filter(|channel| channel.name.name == via.name)
-            .collect();
-        let channel = match channels.as_slice() {
-            [] => {
+        step();
+        let channel = match channels.get(via.name.as_str()) {
+            None => {
                 refusals.push((
                     via.span,
                     refusal(ProtocolAnchorCause::MissingChannel {
@@ -690,9 +697,9 @@ fn check_messages(
                 ));
                 continue;
             }
-            [channel] => *channel,
+            Some(Some(channel)) => *channel,
             // Two channels of one name refuse at their declarations.
-            _ => continue,
+            Some(None) => continue,
         };
         let types = scope.for_declaration(&protocol.name.name, exact);
         let Ok(expected) = resolve_form(&types, &channel.carries) else {
@@ -701,7 +708,7 @@ fn check_messages(
         if matches!(expected, ValueType::Reference(_) | ValueType::Population(_)) {
             continue;
         }
-        let Some(binder) = super::protocol_clause::record_binder(protocol, index) else {
+        let Some(binder) = records.of(protocol, index) else {
             continue;
         };
         let Ok(actual) = resolve_form(&types, &binder.value_type) else {

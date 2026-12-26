@@ -454,8 +454,8 @@ impl BarePackage<'_> {
     }
 
     /// [`Self::world`] with the object types of the package's source-object
-    /// rows declared in its type environment, so an operation of a source
-    /// type resolves in it (FR-569). A type declared this way has no field.
+    /// rows declared in its type environment with their direct fields, so an
+    /// operation or a field of a source type resolves in it (FR-569).
     ///
     /// # Errors
     ///

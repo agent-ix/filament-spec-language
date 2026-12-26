@@ -625,3 +625,48 @@ fn a_template_over_two_populations_refuses_its_operation() {
     );
     assert_eq!(&text[span.start..span.end], "M::Pool::drain");
 }
+
+/// NFR-011-AC-1: deciding whether each template's commit dominates its effect
+/// reads the indexed control tree, not the whole tree once per template.
+#[trace("NFR-011-AC-1")]
+#[test]
+fn commit_dominance_reads_grow_linearly_with_the_templates() {
+    let steps = |templates: usize| {
+        let mut compensations = String::new();
+        let mut run = String::new();
+        for i in 0..templates {
+            compensations.push_str(&format!(
+                "compensate Refund{i} for Main::Applied{i} as (forward{i}: M::Receipt)\n\
+                 by Service on M::Node::step using e clock \"clock-{i}\" {{\n\
+                 activate first (trigger{i}: M::Flag) when {{ true }} {{ }}\n\
+                 within [0,30]; attempts 3 of M::Attempt;\n\
+                 retry (earlier{i}: M::Attempt, later{i}: M::Attempt) {{ true }};\n\
+                 commit Main::Committed{i};\n\
+                 recover (recovered{i}: M::Receipt) {{ true }};\n\
+                 }}\n"
+            ));
+            run.push_str(&format!(
+                "attempt Tried{i} by Service on M::Node::step contracts [] \
+                 as (attempted{i}: M::Flag) {{ true }};\n\
+                 effect Applied{i} of Main::Tried{i} as (applied{i}: M::Receipt) {{ true }};\n\
+                 commit Committed{i} by Service as (committed{i}: M::Flag) {{ true }};\n"
+            ));
+        }
+        let text = format!(
+            "protocol Refunds using p over (view: M::Node) on origin {{\n\
+             role Service on M::Node;\n\
+             {compensations}\
+             run sequence Main {{\n{run}}}\n\
+             finish Closed as (closed: M::Receipt) {{ true }};\n\
+             }}"
+        );
+        crate::check::lookup::steps::taken_by(|| {
+            let graph = checked(&text);
+            let recorded = graph.checked().protocols()[0].obligations();
+            assert_eq!(recorded.compensations().len(), templates);
+        })
+    };
+    let (small, large) = (steps(8), steps(16));
+    assert!(small > 0);
+    assert!(large <= 2 * small, "{small} then {large}");
+}

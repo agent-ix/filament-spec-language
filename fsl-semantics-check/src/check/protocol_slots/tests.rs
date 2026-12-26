@@ -950,3 +950,73 @@ fn a_post_test_repeat_checks_with_its_body_binder() {
     check(&with_profile(&choosing))
         .unwrap_or_else(|refusals| panic!("the post-test repeat is written: {refusals:?}"));
 }
+
+/// NFR-011-AC-1: the forms read by checking and lowering a protocol grow
+/// linearly with its controls, not with their square.
+#[trace("NFR-011-AC-1")]
+#[test]
+fn protocol_forms_are_read_a_linear_number_of_times() {
+    let steps = |controls: usize| {
+        let parallels: String = (0..controls)
+            .map(|i| {
+                format!(
+                    "parallel P{i} {{\n\
+                     branch l{i} attempt A{i} by w on M::Node::step contracts [] \
+                     as (a{i}: M::Flag) {{ true }};\n\
+                     branch r{i} attempt B{i} by w on M::Node::step contracts [] \
+                     as (b{i}: M::Flag) {{ true }};\n\
+                     }} join all [l{i}, r{i}];\n"
+                )
+            })
+            .collect();
+        let text = format!(
+            "{HEADER}protocol Fill using p over (k: M::Node) {ORIGIN} {{\n\
+             capture start: M::Total = k.total;\n\
+             role w on M::Node;\n\
+             run sequence Main {{\n\
+             {parallels}\
+             }}\n\
+             finish Done as (d: M::Receipt) {{ true }};\n\
+             }}\n"
+        );
+        crate::check::lookup::steps::taken_by(|| {
+            checks(&text);
+        })
+    };
+    let (small, large) = (steps(8), steps(16));
+    assert!(small > 0);
+    assert!(large <= 2 * small, "{small} then {large}");
+}
+
+/// NFR-011-AC-1: finding each scope-lifetime role's scope reads the protocol's
+/// nodes once for all roles, not once per role.
+#[trace("NFR-011-AC-1")]
+#[test]
+fn role_scopes_are_found_in_a_linear_number_of_reads() {
+    let steps = |roles: usize| {
+        let declared: String = (0..roles)
+            .map(|i| format!("role r{i} each M::Node from nodes max 1 lifetime scope;\n"))
+            .collect();
+        let events: String = (0..roles)
+            .map(|i| format!("event Work{i} by r{i} as (worked{i}: M::Flag) {{ true }};\n"))
+            .collect();
+        let text = format!(
+            "{HEADER}protocol Workers using p over (k: M::Node) on origin {{\n\
+             capture start: M::Total = k.total;\n\
+             role w on M::Node;\n\
+             {declared}\
+             run sequence Main {{\n\
+             sequence S {{\n{events}}}\n\
+             check After using v {{ true }};\n\
+             }}\n\
+             finish Done as (d: M::Receipt) {{ true }};\n\
+             }}\n"
+        );
+        crate::check::lookup::steps::taken_by(|| {
+            checks(&text);
+        })
+    };
+    let (small, large) = (steps(8), steps(16));
+    assert!(small > 0);
+    assert!(large <= 2 * small, "{small} then {large}");
+}

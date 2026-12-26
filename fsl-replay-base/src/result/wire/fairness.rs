@@ -195,6 +195,7 @@ pub trait EffectiveIdReadExt: Sized {
 }
 
 impl EffectiveIdReadExt for EffectiveIdRead {
+    #[implements("NFR-011-AC-4")]
     fn typed(
         &self,
         bounds: &filament_exact::Bounds,
@@ -208,23 +209,15 @@ impl EffectiveIdReadExt for EffectiveIdRead {
                 storage,
             )
         };
-        let mut members = Vec::new();
-        let mut root = self;
-        while let Some(owner) = root.owner_effective_type.as_deref() {
-            members.push(&root.original);
-            root = owner;
+        let mut members = vec![&self.original];
+        let mut held = self;
+        while let Some(owner) = held.owner_effective_type.as_deref() {
+            members.push(&owner.original);
+            held = owner;
         }
-        let mut effective =
-            filament_exact::EffectiveId::construct(None, key(&root.original)?, bounds, storage)?;
-        for original in members.iter().rev() {
-            effective = filament_exact::EffectiveId::construct(
-                Some(&effective),
-                key(original)?,
-                bounds,
-                storage,
-            )?;
-        }
-        Ok(effective)
+        let links = members.into_iter().rev().map(key);
+        let effective = filament_exact::EffectiveId::from_chain(links, bounds, storage)?;
+        Ok(effective.expect("the chain holds at least its own declaration"))
     }
 }
 
@@ -375,4 +368,41 @@ impl EffectiveIdRead {
 #[doc(hidden)]
 pub fn bind_owner(parent: &mut EffectiveIdRead, owner: EffectiveIdRead) {
     parent.owner_effective_type = Some(Box::new(owner));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{fixture_bounds, fixture_storage};
+    use ix_trace_rs::trace;
+
+    /// The bytes allocated to build the identity a read form of `links`
+    /// declarations holds.
+    fn bytes_to_type(links: usize) -> u64 {
+        let form = (0..links).fold(None, |owner, level| {
+            Some(Box::new(EffectiveIdRead {
+                owner_effective_type: owner,
+                original: DeclarationKeyWire {
+                    package: "p".to_owned(),
+                    node: format!("n{level:06}"),
+                },
+            }))
+        });
+        let form = form.expect("the chain has a link");
+        let (bounds, storage) = (fixture_bounds(), fixture_storage());
+        let mut typed = None;
+        let measured = allocation_counter::measure(|| {
+            typed = form.typed(bounds, storage).ok();
+        });
+        assert_eq!(typed.expect("the chain builds").owner_chain().len(), links);
+        measured.bytes_total
+    }
+
+    #[trace("NFR-011-AC-4")]
+    #[test]
+    fn typing_a_read_owner_chain_allocates_in_proportion_to_its_length() {
+        let _ = allocation_counter::measure(|| {});
+        let (short, long) = (bytes_to_type(256), bytes_to_type(1024));
+        assert!(long < 6 * short, "{short} bytes became {long}");
+    }
 }

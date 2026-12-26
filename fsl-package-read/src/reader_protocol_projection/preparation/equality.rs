@@ -15,14 +15,18 @@ use super::super::{
     operation::{self, Model, Operation},
     BuildError, EqualityWitnessRefusal, WireIndex,
 };
+use super::id_order::{table_value, Budgeted, NodeOrders};
+use super::list_room::list_room;
 
-enum Seen<'id> {
+enum Seen {
     Existing(BTreeSet<CheckedNodeId>),
-    Caller(Vec<&'id CheckedNodeId>),
+    /// Whether each graph position was reached.
+    Caller(Vec<bool>),
 }
 
 struct Admission<'a> {
     caller: Option<&'a mut dyn BinderBudget>,
+    nodes: Option<&'a NodeOrders>,
     bounds: Option<&'a filament_exact::Bounds>,
     storage: Option<&'a filament_exact::StorageBudget>,
 }
@@ -34,8 +38,7 @@ fn push<'id>(
     value: &'id CheckedNodeId,
 ) -> Result<(), WireGraphPreparationError> {
     budget.step()?;
-    budget.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-    values.try_reserve_exact(1)?;
+    list_room(values, |bytes| budget.reserve_bytes(bytes as u128))??;
     values.push(value);
     Ok(())
 }
@@ -62,46 +65,39 @@ impl Admission<'_> {
             Some(caller) => push(*caller, values, id),
         }
     }
+
+    /// The node `id` names, at the first visit of it alone.
     #[implements("FR-226-AC-13")]
-    fn new_id<'id>(
-        &mut self,
-        seen: &mut Seen<'id>,
-        id: &'id CheckedNodeId,
-    ) -> Result<bool, WireGraphPreparationError> {
-        self.work()?;
-        match seen {
-            Seen::Existing(seen) => Ok(seen.insert(id.clone())),
-            Seen::Caller(seen) => {
-                let Some(caller) = &mut self.caller else {
-                    unreachable!("a bounded seen list retains its caller");
-                };
-                for held in seen.iter() {
-                    caller.step()?;
-                    if compare_node_ids_with(held, id, *caller)?.is_eq() {
-                        return Ok(false);
-                    }
-                }
-                push(*caller, seen, id)?;
-                Ok(true)
-            }
-        }
-    }
-    #[implements("FR-226-AC-13")]
-    fn node<'wire>(
+    fn first_visit<'wire>(
         &mut self,
         index: &WireIndex<'wire>,
+        seen: &mut Seen,
         id: &CheckedNodeId,
     ) -> Result<Option<&'wire CheckedSemanticNodeV2>, WireGraphPreparationError> {
-        let Some(caller) = &mut self.caller else {
-            return Ok(index.node(id));
-        };
-        for node in &index.admitted.resolved_graph().nodes {
-            caller.step()?;
-            if compare_node_ids_with(&node.node_id, id, *caller)?.is_eq() {
-                return Ok(Some(node));
+        self.work()?;
+        let reached = match seen {
+            Seen::Existing(seen) => {
+                return Ok(if seen.insert(id.clone()) {
+                    index.node(id)
+                } else {
+                    None
+                });
             }
+            Seen::Caller(reached) => reached,
+        };
+        let (Some(caller), Some(orders)) = (&mut self.caller, self.nodes) else {
+            unreachable!("a bounded visit table retains its caller");
+        };
+        let nodes = &index.admitted.resolved_graph().nodes;
+        if reached.len() < nodes.len() {
+            caller.reserve_bytes(nodes.len() as u128)?;
+            reached.try_reserve_exact(nodes.len())?;
+            reached.resize(nodes.len(), false);
         }
-        Ok(None)
+        let position = orders.position(index.admitted, id, &mut Budgeted(&mut **caller))?;
+        Ok(position
+            .filter(|&position| !std::mem::replace(&mut reached[position], true))
+            .map(|position| &nodes[position]))
     }
     #[implements("FR-226-AC-13")]
     fn references<'term>(
@@ -174,13 +170,14 @@ impl Admission<'_> {
         };
         // Read the original immutable witness result. A successful decision
         // needs no data clone merely to establish that it is not a refusal.
-        for (candidate, decision) in index.equality.iter() {
-            caller.step()?;
-            if compare_node_ids_with(candidate, id, *caller)?.is_eq() {
-                return Ok(decision.as_ref().err().copied());
-            }
-        }
-        Ok(Some(EqualityWitnessRefusal::Unknown))
+        caller.step()?;
+        let decision = table_value(&index.equality, id, |candidate| {
+            compare_node_ids_with(candidate, id, *caller).map(|order| order.is_eq())
+        })?;
+        Ok(match decision {
+            Some(decision) => decision.as_ref().err().copied(),
+            None => Some(EqualityWitnessRefusal::Unknown),
+        })
     }
 }
 
@@ -195,8 +192,7 @@ fn references_into<'term>(
 ) -> Result<(), WireGraphPreparationError> {
     visit_node_references_with(term, bounds, storage, &mut |id| {
         caller.step()?;
-        caller.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-        pending.try_reserve_exact(1).map_err(|_| {
+        list_room(pending, |bytes| caller.reserve_bytes(bytes as u128))?.map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Exact(
                     std::mem::size_of::<&CheckedNodeId>() as u64,
@@ -226,6 +222,7 @@ pub(in crate::reader_protocol_projection) fn refusal_existing(
         root,
         &mut Admission {
             caller: None,
+            nodes: None,
             bounds: None,
             storage: None,
         },
@@ -238,6 +235,7 @@ pub(in crate::reader_protocol_projection) fn refusal_with(
     index: &WireIndex<'_>,
     root: &CheckedNodeId,
     caller: &mut dyn BinderBudget,
+    nodes: &NodeOrders,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<EqualityWitnessRefusal>, WireGraphPreparationError> {
@@ -246,6 +244,7 @@ pub(in crate::reader_protocol_projection) fn refusal_with(
         root,
         &mut Admission {
             caller: Some(caller),
+            nodes: Some(nodes),
             bounds: Some(bounds),
             storage: Some(storage),
         },
@@ -273,10 +272,7 @@ fn refusal_using<'walk, 'wire: 'walk>(
     let mut first = None;
     while let Some(id) = pending.pop() {
         admission.work()?;
-        if !admission.new_id(&mut seen, id)? {
-            continue;
-        }
-        let Some(node) = admission.node(index, id)? else {
+        let Some(node) = admission.first_visit(index, &mut seen, id)? else {
             continue;
         };
         admission.references(&node.body, &mut pending)?;
@@ -315,11 +311,13 @@ pub(in crate::reader_protocol_projection) fn refusal_native(
     );
     let bounds = input.bounds();
     let storage = input.storage_owner();
+    let nodes = NodeOrders::default();
     refusal_using(
         index,
         root,
         &mut Admission {
             caller: Some(&mut input),
+            nodes: Some(&nodes),
             bounds: Some(bounds),
             storage: Some(storage),
         },

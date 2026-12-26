@@ -6,7 +6,7 @@ use filament_contract_model::{CheckedLiteralValue, CheckedNodeId, CheckedTerm};
 use filament_exact::{Presence, ValueType};
 use ix_trace_rs::implements;
 
-use super::{fault, BuildError, CheckedLiteral, Context, NodeKind, NodeMap, ReaderBuilder};
+use super::{fault, BuildError, CheckedLiteral, Context, LocalScope, NodeKind, ReaderBuilder};
 
 impl ReaderBuilder<'_, '_> {
     #[implements("FR-226-AC-13", "FR-945-AC-3")]
@@ -15,7 +15,7 @@ impl ReaderBuilder<'_, '_> {
         id: &CheckedNodeId,
         members: &[CheckedTerm],
         context: Context,
-        locals: &NodeMap<usize>,
+        locals: &LocalScope,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
         let descriptor = self.value_type(id)?;
         let ValueType::Composite(declaration) = &descriptor else {

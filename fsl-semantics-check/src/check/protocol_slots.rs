@@ -36,7 +36,7 @@
 use crate::check::node_walk::NodeWalk;
 use crate::check::Edge;
 use filament_checked::node::NodeKind;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use filament_exact::{IllTypedCause, ValueType};
 
@@ -52,10 +52,12 @@ use fsl_forms::{
     TerminalForm,
 };
 use fsl_foundation::{PopulationName, Span};
+use ix_trace_rs::implements;
 
 use super::check::{NamedScope, Scope};
+use super::lookup::{step, FirstBy, RecordBinders};
 use super::lowering::{protocol_location, ProtocolSite};
-use super::protocol_clause::{record_binder, written_owner, BoundAttempt, ProtocolDraft};
+use super::protocol_clause::{BoundAttempt, ProtocolDraft, WrittenOwners};
 use super::protocol_obligation::{
     model_state_reads, span_of, type_named_body, wraps, BodyTypingOptions, Goal,
 };
@@ -69,8 +71,8 @@ use crate::family::CheckContext;
 use filament_checked::construct;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::protocol::{
-    CheckedCase, CheckedChoice, CheckedLifetime, CheckedNodeBody, CheckedRepeat,
-    CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder, CheckedSlots,
+    CheckedCase, CheckedChoice, CheckedControlTree, CheckedLifetime, CheckedNodeBody,
+    CheckedRepeat, CheckedReplicatedRole, CheckedScheduling, CheckedSlotBinder, CheckedSlots,
     CheckedTerminalMember, ProtocolNodeId,
 };
 use filament_checked::CheckedBody;
@@ -209,7 +211,11 @@ fn refusal(cause: ProtocolAnchorCause) -> SemanticCheckRefusal {
     }
 }
 
-fn binder_span(protocol: &ProtocolDeclarationForm, binder: &Binder) -> Option<Span> {
+fn binder_span(
+    protocol: &ProtocolDeclarationForm,
+    records: &RecordBinders<'_>,
+    binder: &Binder,
+) -> Option<Span> {
     match binder.origin {
         BinderOrigin::Input => protocol
             .binders
@@ -226,7 +232,7 @@ fn binder_span(protocol: &ProtocolDeclarationForm, binder: &Binder) -> Option<Sp
             .iter()
             .find(|capture| capture.parameter.name.name == binder.name)
             .map(|capture| capture.parameter.name.span),
-        BinderOrigin::Node(node) => record_binder(protocol, node).map(|form| form.name.span),
+        BinderOrigin::Node(node) => records.of(protocol, node).map(|form| form.name.span),
     }
 }
 
@@ -271,7 +277,40 @@ struct Checker<'c, 'a> {
     role_binders: BTreeMap<usize, (String, ValueType)>,
     formed_units: filament_semantic_value::quantity::UnitTable,
     profile: Option<&'c str>,
-    profiles: &'c [fsl_foundation::selection::AuthoredProfileSelection],
+    forms: Forms<'c>,
+}
+
+/// The protocol's forms, and the unit's profile selections, by what a slot
+/// reads each by.
+struct Forms<'c> {
+    /// The attempts written `recommend`, by declaration.
+    recommended: FirstBy<usize, &'c fsl_forms::AttemptForm>,
+    channels: FirstBy<&'c str, &'c fsl_forms::ChannelForm>,
+    /// Each `choice` case, by its guard's address.
+    cases: FirstBy<*const ExpressionForm, &'c fsl_forms::ChoiceCaseForm>,
+    checks: FirstBy<usize, &'c fsl_forms::CheckForm>,
+    profiles: FirstBy<&'c str, &'c fsl_foundation::selection::AuthoredProfileSelection>,
+}
+
+impl<'c> Forms<'c> {
+    fn new(
+        protocol: &'c ProtocolDeclarationForm,
+        profiles: &'c [fsl_foundation::selection::AuthoredProfileSelection],
+    ) -> Self {
+        Self {
+            recommended: FirstBy::new(
+                protocol.attempts.iter().filter(|form| form.recommendation),
+                |form| form.declaration,
+            ),
+            channels: FirstBy::new(&protocol.channels, |channel| channel.name.name.as_str()),
+            cases: FirstBy::new(
+                protocol.choices.iter().flat_map(|choice| &choice.cases),
+                |case| std::ptr::from_ref(&case.guard),
+            ),
+            checks: FirstBy::new(&protocol.checks, |check| check.declaration),
+            profiles: FirstBy::new(profiles, |selection| selection.selection.alias.as_str()),
+        }
+    }
 }
 
 impl Checker<'_, '_> {
@@ -453,12 +492,9 @@ impl Checker<'_, '_> {
                             // A case guard is named by its case's label, not
                             // its span, so equal guards stay apart
                             // (FSpec FR-322-AC-388).
-                            self.protocol
-                                .choices
-                                .iter()
-                                .filter(|choice| choice.declaration == node)
-                                .flat_map(|choice| &choice.cases)
-                                .find(|case| std::ptr::eq(&case.guard, slot.form))
+                            self.forms
+                                .cases
+                                .get(&std::ptr::from_ref(slot.form))
                                 .map(|case| {
                                     protocol_location(
                                         &self.protocol.name.name,
@@ -546,18 +582,15 @@ impl Checker<'_, '_> {
             let mut profile = profile;
             if slot.kind == SlotKind::Condition {
                 if let SlotOwner::Node(node) = slot.owner {
-                    if let Some(check) = self
-                        .protocol
-                        .checks
-                        .iter()
-                        .take_while(|_| query.admit_source_work())
-                        .find(|check| check.declaration == node)
+                    if let Some(check) = query
+                        .admit_source_work()
+                        .then(|| self.forms.checks.get(&node))
+                        .flatten()
                     {
-                        if let Some(selected) = self
-                            .profiles
-                            .iter()
-                            .take_while(|_| query.admit_source_work())
-                            .find(|selection| selection.selection.alias == check.using.alias)
+                        if let Some(selected) = query
+                            .admit_source_work()
+                            .then(|| self.forms.profiles.get(check.using.alias.as_str()))
+                            .flatten()
                         {
                             profile = &selected.selection.identity;
                         }
@@ -779,18 +812,10 @@ impl Checker<'_, '_> {
                 match declaration.kind {
                     ProtocolNodeKind::Receive => {
                         let via = declaration.channel.as_ref()?;
-                        let channel = self
-                            .protocol
-                            .channels
-                            .iter()
-                            .find(|channel| channel.name.name == via.name)?;
+                        let channel = self.forms.channels.get(via.name.as_str())?;
                         Eligibility::Role(channel.to.name.clone())
                     }
-                    ProtocolNodeKind::Event
-                        if self.protocol.attempts.iter().any(|attempt| {
-                            attempt.declaration == node && attempt.recommendation
-                        }) =>
-                    {
+                    ProtocolNodeKind::Event if self.forms.recommended.get(&node).is_some() => {
                         Eligibility::Never
                     }
                     ProtocolNodeKind::Attempt | ProtocolNodeKind::Event => {
@@ -1250,6 +1275,9 @@ pub(crate) fn check(
         );
     }
     let roots = binders.len();
+    let forms = Forms::new(protocol, profiles);
+    let records = RecordBinders::new(protocol);
+    let bound_attempts = FirstBy::new(attempts, |attempt| attempt.declaration);
     let mut node_binder: BTreeMap<usize, usize> = BTreeMap::new();
     for (index, declaration) in protocol.declarations.iter().enumerate() {
         let has_binder = matches!(
@@ -1265,7 +1293,7 @@ pub(crate) fn check(
         if !has_binder {
             continue;
         }
-        let Some(binder) = record_binder(protocol, index) else {
+        let Some(binder) = records.of(protocol, index) else {
             continue;
         };
         let before = binders.len();
@@ -1279,12 +1307,8 @@ pub(crate) fn check(
             node_binder.insert(index, before);
             // FR-218 "Attempts": any declared type is admitted; a read gets
             // the result only when the type is the operation's result type.
-            if let Some(attempt) = attempts.iter().find(|attempt| attempt.declaration == index) {
-                if protocol
-                    .attempts
-                    .iter()
-                    .any(|form| form.declaration == index && form.recommendation)
-                {
+            if let Some(attempt) = bound_attempts.get(&index) {
+                if forms.recommended.get(&index).is_some() {
                     pushed.unreadable = Some(None);
                 } else {
                     let result = attempt.operation.declaration().result();
@@ -1333,7 +1357,7 @@ pub(crate) fn check(
             if !query.admit_source_work() {
                 break;
             }
-            if let Some(span) = binder_span(protocol, binder) {
+            if let Some(span) = binder_span(protocol, &records, binder) {
                 if let Some(profile) = profile {
                     query.direct_context(span, profile, profile);
                 }
@@ -1363,7 +1387,6 @@ pub(crate) fn check(
     let mut checker = Checker {
         protocol,
         profile,
-        profiles,
         declarations,
         bound: match binders
             .iter()
@@ -1387,6 +1410,7 @@ pub(crate) fn check(
         roots,
         role_binders,
         formed_units: filament_semantic_value::quantity::UnitTable::default(),
+        forms,
     };
     // Flow may keep a sequence child's binder active at a later sibling,
     // and finish reads the root's output. Reject those active collisions
@@ -1395,7 +1419,7 @@ pub(crate) fn check(
         let Some(current) = checker.binders.get(*binder_index) else {
             continue;
         };
-        let Some(current_span) = record_binder(protocol, *node).map(|form| form.name.span) else {
+        let Some(current_span) = records.of(protocol, *node).map(|form| form.name.span) else {
             continue;
         };
         let declaration = protocol.declarations.get(*node);
@@ -1408,7 +1432,9 @@ pub(crate) fn check(
             .iter()
             .filter_map(|index| checker.binders.get(*index).map(|binder| (*index, binder)))
             .find(|(_, earlier)| earlier.name == current.name)
-            .and_then(|(index, earlier)| binder_span(protocol, earlier).map(|span| (index, span)));
+            .and_then(|(index, earlier)| {
+                binder_span(protocol, &records, earlier).map(|span| (index, span))
+            });
         if let Some((_index, shadowed)) = conflict {
             checker.refuse(ProtocolAnchorCause::Shadow {
                 name: current.name.clone(),
@@ -1478,14 +1504,14 @@ pub(crate) fn check(
     // event node, checked independently. Each end is a value over the
     // binders readable at the node and the `over` input, of its
     // relationship end's type.
+    let declared = FirstBy::new(&protocol.relationships, |form| form.name.name.as_str());
+    let resolved = FirstBy::new(checked.relationships.iter().enumerate(), |(_, checked)| {
+        checked.name()
+    });
     for (node, declaration) in protocol.declarations.iter().enumerate() {
         for related in &declaration.related {
             let name = &related.relationship;
-            if !protocol
-                .relationships
-                .iter()
-                .any(|relationship| relationship.name.name == name.name)
-            {
+            if declared.get(name.name.as_str()).is_none() {
                 checker.refuse(ProtocolAnchorCause::MissingRelated {
                     node: declaration.name.name.clone(),
                     name: name.name.clone(),
@@ -1495,11 +1521,7 @@ pub(crate) fn check(
             }
             // A declared relationship that did not resolve is refused by
             // `protocol_relationship`, so the package does not compile.
-            let Some((relationship, checked_relationship)) = checked
-                .relationships
-                .iter()
-                .enumerate()
-                .find(|(_, relationship)| relationship.name() == name.name)
+            let Some((relationship, checked_relationship)) = resolved.get(name.name.as_str())
             else {
                 continue;
             };
@@ -1810,6 +1832,7 @@ pub(crate) fn check(
     // `scope` region, or the `until` predicate over `C0` and the role's
     // binder.
     let no_reads = BTreeSet::new();
+    let mut regions = None;
     for (index, role) in protocol.roles.iter().enumerate() {
         let Some(replicated) = &role.replicated else {
             continue;
@@ -1824,11 +1847,11 @@ pub(crate) fn check(
         }
         let lifetime = match &replicated.lifetime {
             RoleLifetime::Workflow(_) => Some(CheckedLifetime::Workflow),
-            RoleLifetime::Scope(_) => Some(CheckedLifetime::Scope(region(
-                protocol,
-                checked,
-                &role.name.name,
-            ))),
+            RoleLifetime::Scope(_) => Some(CheckedLifetime::Scope(
+                regions
+                    .get_or_insert_with(|| RoleRegions::new(protocol, &checked.controls))
+                    .of(&role.name.name),
+            )),
             RoleLifetime::Until(predicate) if checker.role_binders.contains_key(&index) => checker
                 .named_slot(
                     &Slot {
@@ -2084,6 +2107,7 @@ fn nested_repeats(
             .iter()
             .map(|control| (control.node(), control))
             .collect();
+    let repeats = FirstBy::new(&protocol.repeats, |repeat| repeat.declaration);
     let mut nested = BTreeSet::new();
     let mut stack = vec![(
         checked
@@ -2102,13 +2126,9 @@ fn nested_repeats(
             nested.insert(node);
         }
         let body = if is_repeat {
-            protocol
-                .repeats
-                .iter()
-                .find(|repeat| repeat.declaration == node.index())
-                .and_then(|form| {
-                    crate::check::protocol_clause::repeat_body(protocol, control, form)
-                })
+            repeats.get(&node.index()).and_then(|form| {
+                crate::check::protocol_clause::repeat_body(protocol, control, form)
+            })
         } else {
             None
         };
@@ -2128,80 +2148,97 @@ fn nested_repeats(
     nested
 }
 
-/// FR-218 "Scopes": the smallest control of `checked`'s `run` tree that
-/// strictly holds every node `by` the role `role` (an `attempt`, `event` or
-/// `commit` written `by` it, a `choice` or `repeat` it owns): the lowest
-/// common ancestor of those nodes' parents, the root standing for itself.
-fn region(
-    protocol: &ProtocolDeclarationForm,
-    checked: &ProtocolDraft,
-    role: &str,
-) -> Option<ProtocolNodeId> {
-    let tree = &checked.controls;
-    let mut parents: BTreeMap<ProtocolNodeId, ProtocolNodeId> = BTreeMap::new();
-    for control in tree.controls() {
-        for child in control.children() {
-            parents.insert(*child, control.node());
+/// The `run` tree's parents, and the nodes `by` each role (an `attempt`,
+/// `event` or `commit` written `by` it, a `send` or `receive` it owns by its
+/// channel, a `choice` or `repeat` it owns), found once for every role.
+struct RoleRegions<'a> {
+    parents: HashMap<usize, ProtocolNodeId>,
+    members: HashMap<&'a str, Vec<ProtocolNodeId>>,
+}
+
+impl<'a> RoleRegions<'a> {
+    #[implements("NFR-011-AC-1")]
+    fn new(protocol: &'a ProtocolDeclarationForm, tree: &CheckedControlTree) -> Self {
+        let mut held = HashSet::new();
+        let mut parents = HashMap::new();
+        for control in tree.controls() {
+            step();
+            held.insert(control.node().index());
+            for child in control.children() {
+                step();
+                parents.insert(child.index(), control.node());
+            }
         }
+        let mut members: HashMap<&str, Vec<ProtocolNodeId>> = HashMap::new();
+        let mut member = |role: &'a str, node: usize| {
+            step();
+            if held.contains(&node) {
+                members
+                    .entry(role)
+                    .or_default()
+                    .push(ProtocolNodeId::new(node));
+            }
+        };
+        let written = WrittenOwners::new(protocol);
+        for (index, declaration) in protocol.declarations.iter().enumerate() {
+            if let Some(role) = written.of(index) {
+                member(role, index);
+            }
+            if let Some(role) = &declaration.role {
+                member(&role.name, index);
+            }
+        }
+        for choice in &protocol.choices {
+            member(&choice.owner.name, choice.declaration);
+        }
+        for repeat in &protocol.repeats {
+            member(&repeat.owner.name, repeat.declaration);
+        }
+        Self { parents, members }
     }
-    let members = (0..protocol.declarations.len())
-        .filter(|index| {
-            // A node `by` the role as written (an `attempt`, `event` or
-            // `commit`), or a `send` or `receive` the role owns by its
-            // channel.
-            written_owner(protocol, *index) == Some(role)
-                || protocol
-                    .declarations
-                    .get(*index)
-                    .is_some_and(|declaration| {
-                        declaration
-                            .role
-                            .as_ref()
-                            .is_some_and(|written| written.name == role)
-                    })
-        })
-        .chain(
-            protocol
-                .choices
-                .iter()
-                .filter(|choice| choice.owner.name == role)
-                .map(|choice| choice.declaration),
-        )
-        .chain(
-            protocol
-                .repeats
-                .iter()
-                .filter(|repeat| repeat.owner.name == role)
-                .map(|repeat| repeat.declaration),
-        )
-        .map(ProtocolNodeId::new)
-        .filter(|node| tree.control(*node).is_some());
-    // Each container's chain of ancestors, root first.
-    let chain = |node: ProtocolNodeId| {
-        let mut chain = vec![node];
-        let mut at = node;
-        while let Some(parent) = parents.get(&at) {
-            chain.push(*parent);
-            at = *parent;
-        }
-        chain.reverse();
-        chain
-    };
-    let mut common: Option<Vec<ProtocolNodeId>> = None;
-    for member in members {
-        let container = parents.get(&member).copied().unwrap_or(member);
-        let path = chain(container);
-        common = Some(match common {
-            None => path,
-            Some(shared) => shared
-                .into_iter()
-                .zip(path)
-                .take_while(|(left, right)| left == right)
-                .map(|(left, _)| left)
-                .collect(),
+
+    /// FR-218 "Scopes": the smallest control of the `run` tree that strictly
+    /// holds every node `by` the role `role`: the lowest common ancestor of
+    /// those nodes' parents, the root standing for itself.
+    #[implements("NFR-011-AC-1")]
+    fn of(&self, role: &str) -> Option<ProtocolNodeId> {
+        let mut containers = self.members.get(role)?.iter().map(|member| {
+            self.parents
+                .get(&member.index())
+                .copied()
+                .unwrap_or(*member)
         });
+        // The first container's chain of ancestors, root first.
+        let mut path = vec![containers.next()?];
+        while let Some(parent) = path.last().and_then(|at| self.parents.get(&at.index())) {
+            step();
+            path.push(*parent);
+        }
+        path.reverse();
+        // The depth on `path` where each node walked so far joins it, so no
+        // node is walked twice.
+        let mut joins: HashMap<usize, usize> = path
+            .iter()
+            .enumerate()
+            .map(|(depth, node)| (node.index(), depth))
+            .collect();
+        let mut shared = path.len().checked_sub(1)?;
+        for container in containers {
+            let mut walked = Vec::new();
+            let mut at = container;
+            let join = loop {
+                step();
+                if let Some(&join) = joins.get(&at.index()) {
+                    break join;
+                }
+                walked.push(at.index());
+                at = *self.parents.get(&at.index())?;
+            };
+            joins.extend(walked.into_iter().map(|node| (node, join)));
+            shared = shared.min(join);
+        }
+        path.get(shared).copied()
     }
-    common?.last().copied()
 }
 
 /// ADR-027 RR-1: the population `role r each T from pop` is drawn from, the
@@ -2414,17 +2451,8 @@ impl Flow {
                 root_out: roots,
             };
         };
-        let children_of = |node: usize| -> Vec<usize> {
-            tree.control(ProtocolNodeId::new(node))
-                .map(|control| {
-                    control
-                        .children()
-                        .iter()
-                        .map(|child| child.index())
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        let parallels = FirstBy::new(&protocol.parallels, |form| form.declaration);
+        let awaits = FirstBy::new(&protocol.awaits, |form| form.declaration);
         let kind_of = |node: usize| {
             protocol
                 .declarations
@@ -2438,28 +2466,34 @@ impl Flow {
             if next == 0 {
                 inputs.insert(node, top.1.clone());
             }
-            let children = children_of(node);
-            if let Some(&child) = children.get(next) {
+            step();
+            let children = children_of(tree, node);
+            if let Some(child) = children.get(next).map(|child| child.index()) {
                 top.2 += 1;
-                let input = top.1.clone();
                 let child_input = match kind_of(node) {
                     Some(ProtocolNodeKind::Sequence) if next > 0 => children
                         .get(next - 1)
-                        .and_then(|previous| outs.get(previous))
+                        .and_then(|previous| outs.get(&previous.index()))
                         .cloned()
                         .unwrap_or_default(),
-                    Some(ProtocolNodeKind::Await) => match await_part(protocol, node, child) {
-                        AwaitPart::Then => children
-                            .iter()
-                            .find(|&&sibling| {
-                                matches!(await_part(protocol, node, sibling), AwaitPart::Event)
-                            })
-                            .and_then(|event| outs.get(event))
-                            .cloned()
-                            .unwrap_or_default(),
-                        AwaitPart::Event | AwaitPart::Timeout => input,
-                    },
-                    _ => input,
+                    Some(ProtocolNodeKind::Await) => {
+                        match await_part(&awaits, protocol, node, child) {
+                            AwaitPart::Then => children
+                                .iter()
+                                .map(|sibling| sibling.index())
+                                .find(|&sibling| {
+                                    matches!(
+                                        await_part(&awaits, protocol, node, sibling),
+                                        AwaitPart::Event
+                                    )
+                                })
+                                .and_then(|event| outs.get(&event))
+                                .cloned()
+                                .unwrap_or_default(),
+                            AwaitPart::Event | AwaitPart::Timeout => top.1.clone(),
+                        }
+                    }
+                    _ => top.1.clone(),
                 };
                 stack.push((child, child_input, 0));
                 continue;
@@ -2467,7 +2501,8 @@ impl Flow {
             let Some((node, input, _)) = stack.pop() else {
                 break;
             };
-            let out_of = |child: &usize| outs.get(child).cloned().unwrap_or_default();
+            let out_of =
+                |child: &ProtocolNodeId| outs.get(&child.index()).cloned().unwrap_or_default();
             let out = match kind_of(node) {
                 Some(
                     ProtocolNodeKind::Send
@@ -2486,16 +2521,12 @@ impl Flow {
                     children.first().map(out_of).unwrap_or(input)
                 }
                 Some(ProtocolNodeKind::Parallel) => {
-                    let all = protocol
-                        .parallels
-                        .iter()
-                        .find(|parallel| parallel.declaration == node)
-                        .is_some_and(|parallel| {
-                            matches!(parallel.join.value, fsl_forms::JoinPolicy::All)
-                        });
+                    let all = parallels.get(&node).is_some_and(|parallel| {
+                        matches!(parallel.join.value, fsl_forms::JoinPolicy::All)
+                    });
                     let mut out = input;
                     if all {
-                        for branch in &children {
+                        for branch in children {
                             out.extend(out_of(branch));
                         }
                     }
@@ -2530,15 +2561,23 @@ enum AwaitPart {
     Timeout,
 }
 
-fn await_part(protocol: &ProtocolDeclarationForm, node: usize, child: usize) -> AwaitPart {
+/// The controls `node` holds, borrowed from the tree.
+fn children_of(tree: &CheckedControlTree, node: usize) -> &[ProtocolNodeId] {
+    tree.control(ProtocolNodeId::new(node))
+        .map_or(&[][..], |control| control.children())
+}
+
+fn await_part(
+    awaits: &FirstBy<usize, &fsl_forms::AwaitForm>,
+    protocol: &ProtocolDeclarationForm,
+    node: usize,
+    child: usize,
+) -> AwaitPart {
     let span = protocol
         .declarations
         .get(child)
         .map(|declaration| declaration.name.span);
-    let form = protocol
-        .awaits
-        .iter()
-        .find(|await_form| await_form.declaration == node);
+    let form = awaits.get(&node);
     match (form, span) {
         (Some(form), Some(span)) if span == form.matched.span => AwaitPart::Event,
         (Some(form), Some(span)) if form.then.start <= span.start && span.end <= form.then.end => {

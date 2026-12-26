@@ -4,6 +4,7 @@
 use super::super::native_index::NativeLookup;
 use super::super::TypeError;
 use super::caller::{AdmissionStopped, ReaderProvision};
+use super::id_order::NodeOrders;
 use crate::bare_slot::BareProtocolPreparationError;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::{WireGraph, WireGraphPreparationError};
@@ -19,6 +20,7 @@ pub(crate) struct NativeExpressionCaller<'ctx, 'input, 'budget> {
     lookup: &'ctx dyn NativeLookup,
     failure: RefCell<Option<BareProtocolPreparationError>>,
     native_failure: RefCell<Option<InputPreparationFailure>>,
+    nodes: NodeOrders,
 }
 
 impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
@@ -32,6 +34,7 @@ impl<'ctx, 'input, 'budget> NativeExpressionCaller<'ctx, 'input, 'budget> {
             lookup,
             failure: RefCell::new(None),
             native_failure: RefCell::new(None),
+            nodes: NodeOrders::default(),
         }
     }
 
@@ -452,7 +455,7 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
             let bounds = input.bounds();
             let storage = input.storage_owner();
             index
-                .equality_refusal_with(root, input, bounds, storage)
+                .equality_refusal_with(root, input, &self.nodes, bounds, storage)
                 .map_err(InputPreparationFailure::Codec)
         })
     }
@@ -513,8 +516,17 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
         self.native(|input| {
-            super::caller::binders_with(admitted, scope, name, input)
+            super::caller::binders_with(admitted, scope, name, &self.nodes, input)
                 .map_err(InputPreparationFailure::Codec)
         })
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn node<'a>(
+        &self,
+        package: &'a filament_contract_model::CheckedPackageV2,
+        id: &CheckedNodeId,
+    ) -> Result<Option<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {
+        self.native(|input| self.nodes.node(package, id, input))
     }
 }

@@ -2035,7 +2035,7 @@ impl<'p> BarePackage<'p> {
         preparation_finish(&caller, result)
     }
 
-    #[implements("FR-226-AC-13", "FR-940-AC-78")]
+    #[implements("FR-226-AC-13", "FR-940-AC-78", "FR-1039-AC-14")]
     pub(crate) fn project_state_clause_using<'view>(
         &'view self,
         clause: &NodeKey,
@@ -2051,6 +2051,18 @@ impl<'p> BarePackage<'p> {
     ) -> Result<BareStateClause, SlotFailure> {
         let (bounds, storage) = admission.exact();
         let package = self.package();
+        // The package's own source units declare object types no identity row
+        // selects; the walk types their references and fields from these.
+        let source_objects =
+            self.source_object_effective_ids(bounds, storage)
+                .map_err(source_model_fault(
+                    "source-object-rows-have-declaring-unit-identities",
+                ))?;
+        let source_declarations =
+            self.source_object_declarations(bounds, storage)
+                .map_err(source_model_fault(
+                    "source-object-rows-have-direct-field-declarations",
+                ))?;
         let mut found = None;
         for node in &package.resolved_graph().nodes {
             admission.work(1)?;
@@ -2087,7 +2099,8 @@ impl<'p> BarePackage<'p> {
             || {
                 let walker = admission
                     .map_projection_result(make_walker())?
-                    .with_populations(self);
+                    .with_populations(self)
+                    .with_source_objects(Some(&source_objects), Some(&source_declarations));
                 Ok(
                     move |root: &NodeKey, keys: &[NodeKey], owner| match admission.provision() {
                         Some(caller) => admission.map_projection_result(
@@ -2315,7 +2328,7 @@ impl<'p> BarePackage<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<BareStateClause, BareSelectionFailure> {
-        let world = self.world(bounds, storage)?;
+        let world = self.world_with_source_objects(bounds, storage)?;
         self.project_state_clause_with_types(clause, name, world.types(), bounds, storage)
     }
 

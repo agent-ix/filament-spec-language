@@ -76,8 +76,8 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
         .collect::<Result<Vec<_>, _>>();
     match (legacy, lookup.entries(&package, &keys)) {
         (Ok(legacy), Ok(native)) => {
-            assert_eq!(legacy.len(), native.len());
-            for (at, (expected, (actual, id))) in legacy.iter().zip(&native).enumerate() {
+            assert_eq!(legacy.len(), native.entries.len());
+            for (at, (expected, (actual, id))) in legacy.iter().zip(&native.entries).enumerate() {
                 assert_eq!(expected, actual);
                 assert!(std::ptr::eq(*id, &rows[at].node_id));
             }
@@ -98,9 +98,11 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     let key = keys.keys()[0].clone();
     let first = &rows[0].node_id;
     let last = &rows.last().unwrap().node_id;
-    let associations = [(key.clone(), first), (key.clone(), last)];
+    let associations = vec![(key.clone(), first), (key.clone(), last)];
+    let associations = KeyedIds::new(associations, &mut context.borrow_mut()).unwrap();
     assert!(std::ptr::eq(lookup.id(&associations, &key).unwrap(), last));
-    let associations = [(key.clone(), last), (key.clone(), first)];
+    let associations = vec![(key.clone(), last), (key.clone(), first)];
+    let associations = KeyedIds::new(associations, &mut context.borrow_mut()).unwrap();
     assert!(std::ptr::eq(lookup.id(&associations, &key).unwrap(), first));
     assert!(lookup.take_failure().is_none());
 }

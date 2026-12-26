@@ -21,7 +21,8 @@ own records, never discovers or compiles source, and refuses a package that
 cannot run with the code and locus stated. Explicit caller-selected rendering
 sources use the existing source-file intake and do not supply execution
 semantics. This case covers FR-1039-AC-1 through AC-13, FR-1039-AC-18,
-FR-100-AC-23 and FR-026-AC-8.
+FR-100-AC-23 and FR-026-AC-8. Step 14 covers the inline-object case of
+FR-1039-AC-14.
 
 ## Test Procedure
 
@@ -110,6 +111,15 @@ FR-100-AC-23 and FR-026-AC-8.
     on `a`. Its body is `exists(n in M::nodes : n.rank = 2 and
     reaches(self, n, next))`, where `M` selects `example/graph`. Remove the
     program source and repeat over the compiled handoff.
+14. Compile, with `models` `[]`, a program that declares `object Requirement`
+    with `verified: Boolean`, `testRefs: Sequence<String>` and population
+    `requirements`, and the invariant `HasTest` on it under
+    `filament.model.complete/v1` with the body
+    `self.verified implies size(self.testRefs) > 0`. Run `HasTest` on the
+    object `FR-001` at handler `validate` over the source and, with the
+    program source removed, over the handoff directory: once with `verified`
+    true and `testRefs` empty, once with `verified` true and one test
+    reference.
 
 The carrier and resource cases for steps 8 and 9 are:
 
@@ -207,3 +217,6 @@ underscore spellings are unchanged; no `details.diagnostic` wrapper is added.
   Malformed member carriers retain their existing request-shape refusals.
 - Step 13: both routes return exit 0 and the same decisive-witness report.
   The `reaches` clause is true and its deciding object is `c`.
+- Step 14: the empty `testRefs` violates `HasTest`, exit 10; the one test
+  reference satisfies it, exit 0. In both states the package report equals
+  the source report.
