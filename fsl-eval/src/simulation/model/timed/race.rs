@@ -728,10 +728,6 @@ pub fn sample_timed_race(
         });
     }
     let key = key_of(system, state, ctx)?;
-    let ready: Vec<String> = windows
-        .iter()
-        .map(|window| window.transition.operation().to_owned())
-        .collect();
     let mut choice = at.choice;
     let mut candidates = Vec::new();
     let mut stochastic_draws = Vec::new();
@@ -820,6 +816,10 @@ pub fn sample_timed_race(
         });
     }
     let delay_mass = candidates_probability(&candidates, ctx)?;
+    let ready: Vec<String> = candidates
+        .iter()
+        .map(|candidate| candidate.step.operation().to_owned())
+        .collect();
     // Every racer's delay draw, in the order the draws were made: the race's
     // first step consumed them all, the losers' included (FSpec FR-410).
     let mut pending: Vec<Draw> = Vec::with_capacity(candidates.len());
@@ -996,10 +996,6 @@ pub fn timed_race_outcomes(
     let windows = system
         .scheduled_windows(state, ctx)
         .map_err(TimedRaceStop::Timed)?;
-    let ready: Vec<String> = windows
-        .iter()
-        .map(|window| window.transition.operation().to_owned())
-        .collect();
     let mut racing: Vec<(GuardedStep, Support)> = Vec::new();
     for window in windows {
         let Some(law) = system.delay_law(&window) else {
@@ -1054,6 +1050,10 @@ pub fn timed_race_outcomes(
         };
         racing.push((window.transition, support));
     }
+    let ready: Vec<String> = racing
+        .iter()
+        .map(|(step, _)| step.operation().to_owned())
+        .collect();
     let mut ended = Vec::new();
     // A continuous delay is the least alone, where every other identity can
     // draw a greater one.
@@ -1232,8 +1232,9 @@ pub(crate) struct TieGroup {
 /// One pick of a same-instant tie (FSpec FR-420 "Original identity shares in
 /// a tie", FR-420-AC-8): among `eligible`, the unpicked tied identities still
 /// enabled, each as its place and operation, an identity of operation `o` has
-/// share `w(o) / N_o`, `N_o` counting the operation's identities in `ready`,
-/// the race's source state. A weight-0 identity takes no part while an
+/// share `w(o) / N_o`, `N_o` counting the operation's original racing
+/// identities in `ready`, including racers due after the minimum. A
+/// weight-0 identity takes no part while an
 /// eligible one has a positive weight; when none has, each counts as weight
 /// 1. The groups are in the order their operations race.
 #[implements("FR-254-AC-10", "FSpec-FR-420-AC-8")]

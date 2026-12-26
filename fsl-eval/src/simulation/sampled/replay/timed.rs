@@ -178,10 +178,6 @@ fn race_at(
 ) -> Result<Option<Race>, Departs> {
     let step = at.step;
     let windows = system.scheduled_windows(state, ctx).map_err(subject_stop)?;
-    let ready: Vec<String> = windows
-        .iter()
-        .map(|window| window.transition.operation().to_owned())
-        .collect();
     let reading: &EvalContext<'_> = ctx;
     let numbers = Numbers::of(reading);
     let mut laws = Vec::with_capacity(windows.len());
@@ -251,6 +247,10 @@ fn race_at(
     let Some(least) = least.cloned() else {
         return Ok(None);
     };
+    let ready: Vec<String> = racers
+        .iter()
+        .map(|(_, racer)| racer.operation().to_owned())
+        .collect();
     let mut tied: Vec<GuardedStep> = racers
         .into_iter()
         .filter(|(delay, _)| **delay == *least)
