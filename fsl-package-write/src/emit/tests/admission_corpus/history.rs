@@ -25,6 +25,7 @@ fn package_regions_follow_secondary_unit_owners_beside_an_embedded_primary() {
     let owner = format!(
         "{header}\
          profile t = \"filament.temporal.complete/v1\";\n\
+         model A = \"example/owner-abstract\";\n\
          model C = \"example/owner-concrete\";\n\
          dimension Time; unit ms : Time = rational(1, 1);\n\
          object O {{ n: Int[0,9]; }}\n\
