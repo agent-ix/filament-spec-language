@@ -35,7 +35,8 @@ fn sample(
 ) -> (Result<SampledBehaviour, SampleStop>, u64) {
     let system = world.system();
     let start = initial(&system);
-    let bounds = filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
+    let bounds =
+        filament_exact::Bounds::new(crate::simulation::test_route::limits(), cancel.clone());
     let mut ctx = crate::simulation::test_route::root(&bounds);
     sample_counted(
         &system,
@@ -299,6 +300,43 @@ fn a_terminal_state_continues_on_stutter_steps() {
         crate::simulation::test_route::with_ctx(|ctx| crate::temporal::Numbers::of(ctx).one())
             .expect("one fits the test limits")
     );
+}
+
+/// FR-187: beside a positive weight an operation of weight 0 takes no part.
+/// `Link` with weights `(0, 1)` samples, and each step is one of the weighted
+/// steps, which hold no step of the weight-0 `send_a`.
+#[trace("TC-623", "FR-187-AC-3")]
+#[test]
+fn a_weight_zero_operation_takes_no_part_in_a_sample() {
+    let mut model = world::link();
+    let from = "weight Msg::send_a = 1; weight Msg::send_b = 1;";
+    assert!(model.body.contains(from));
+    model.body = model
+        .body
+        .replace(from, "weight Msg::send_a = 0; weight Msg::send_b = 1;");
+    let world = World::new(&model);
+    let (result, _) = sample(&world, "Even", &sampler(), (7, 0, 6), &Cancel::new());
+    let behaviour = result.expect("Link samples");
+    assert_eq!(behaviour.steps.len(), 5);
+
+    let system = world.system();
+    let mut state = initial(&system);
+    for step in &behaviour.steps {
+        let weighted = crate::simulation::test_route::with_ctx(|ctx| {
+            system.weighted_steps(&state, world.workload("Even"), ctx)
+        })
+        .expect("expands")
+        .expect("Markov");
+        let matched = weighted
+            .into_iter()
+            .find(|candidate| {
+                candidate.transition == step.transition
+                    && state_key(&system, &candidate.post) == step.post_state
+            })
+            .expect("the sampled step is one of FR-187's");
+        assert_eq!(matched.probability, *step.probability);
+        state = matched.post;
+    }
 }
 
 /// A cancelled handle stops the sample before its first step.

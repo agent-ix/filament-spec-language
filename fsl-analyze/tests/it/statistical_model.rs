@@ -7729,12 +7729,30 @@ fn a_zero_weight_way_back_does_not_make_the_start_recurrent() {
 #[test]
 fn a_zero_weight_way_out_leaves_the_start_recurrent() {
     let mut model = faulty_node(1, UP_CLAIM);
-    model.body = model.body.replace(
-        "weight Node::tick = 1; weight Node::idle = 1",
-        "weight Node::tick = 1; weight Node::idle = 0",
-    );
-    // `back` always returns at once, so the start recurs; the weight-0 `idle`
-    // would stay away for ever.
+    // `tick` never fails, and `idle` is the one way out of the healthy node,
+    // with weight 0 and no way back.
+    for (from, to) in [
+        ("true: 1, false: 999", "false: 1"),
+        (
+            "weight Node::tick = 1; weight Node::idle = 1",
+            "weight Node::tick = 1; weight Node::idle = 0",
+        ),
+        (
+            "pre Idles using v on M::Node::idle { not self.healthy }",
+            "pre Idles using v on M::Node::idle { self.healthy }",
+        ),
+        (
+            "post Idled using v on M::Node::idle { self.healthy = pre(self.healthy) }",
+            "post Idled using v on M::Node::idle { not self.healthy }",
+        ),
+        (
+            "pre Backs using v on M::Node::back { not self.healthy }",
+            "pre Backs using v on M::Node::back { false }",
+        ),
+    ] {
+        assert!(model.body.contains(from), "{from}");
+        model.body = model.body.replace(from, to);
+    }
     let outcome = long_run_outcome(&model);
     assert!(
         matches!(outcome, StatisticalOutcome::Completed(_)),

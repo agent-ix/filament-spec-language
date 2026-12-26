@@ -706,6 +706,14 @@ fn take_step(
             operations.push((text, enabled));
         }
     }
+    // FR-187: an operation of weight 0 takes no part while another has a
+    // positive one, as in `weighted_steps`.
+    let drawn = crate::simulation::model::draw_weights(weights.iter(), ctx)?;
+    let (operations, weights): (Vec<_>, Vec<_>) = operations
+        .into_iter()
+        .zip(drawn)
+        .filter_map(|(operation, weight)| Some((operation, weight?)))
+        .unzip();
     let total = total_weight(&weights, &numbers)?;
     let selected = draws.choose(&weights, ctx)?;
     let ((operation, enabled), weight) = operations
