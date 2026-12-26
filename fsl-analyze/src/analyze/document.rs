@@ -8639,7 +8639,22 @@ fn item_document(
             item.insert("identity".to_owned(), identity);
         }
     }
-    if let Some(certificate) = certificate {
+    if let Some(authored) = detail
+        .as_mut()
+        .and_then(|detail| detail.authored_induction.take())
+    {
+        if record.get("result").and_then(Value::as_str) != Some("proved") {
+            return Err(AnalyzeDocumentError::Fault);
+        }
+        let mut member = checker_certificate_member(
+            authored.document.identity(),
+            fsl_replay::CertificateChecker::SmtProof,
+            true,
+        );
+        member["document"] =
+            serde_json::to_value(&authored.document).map_err(|_| AnalyzeDocumentError::Fault)?;
+        item.insert("certificate".to_owned(), member);
+    } else if let Some(certificate) = certificate {
         item.insert("certificate".to_owned(), certificate);
     } else if let (Some(recorded), Some(identity)) = (
         detail

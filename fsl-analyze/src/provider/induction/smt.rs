@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The linked authored-induction handoff and closed FR-621 certificate.
+
+use super::{Candidate, InductionSelection, InductionSelectionRefusal, ProviderRequest};
+use crate::provider::{
+    decode_parameter_model, ProviderAnswer, ProviderPluginInput, ProviderVerdict,
+    ScalarQueryInconclusiveCause, ScalarSmtModelFailure,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use filament_contract_model::CheckedNodeId;
+use filament_exact::{length_amount, Stop, StorageLease};
+use fsl_eval::context::EvalContext;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::RequestIndex;
+use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
+use fsl_replay::outcome::accounting::AccountingError;
+use fsl_replay::value_check::ValueTarget;
+use fsl_replay::{
+    check_authored_induction_smt_proof, AuthoredInductionSmtCertificate, CertificateCheckLimits,
+    CertificateRejection, RefutedQuery, SmtEncodingLimits, SmtProofCheck, SolverStatus,
+};
+pub use fsl_replay::{InductionEncodingRefusal, InductionQueries, InductionQueryPart};
+use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::num::NonZeroU64;
+
+const FORMAT: &str = "authored-induction-smt/1";
+const ENCODING: &str = "alethe";
+
+/// A solver launch tied to one selected role, query and process attempt.
+#[derive(Clone)]
+pub struct InductionInvocation<'s, 'r> {
+    selection: super::ScalarQuerySelection<'s, 'r>,
+    queries: InductionQueries,
+    part: InductionQueryPart,
+    attempt: NonZeroU64,
+}
+
+impl InductionInvocation<'_, '_> {
+    /// The exact canonical query bytes the process receives.
+    pub fn query_bytes(&self) -> &[u8] {
+        self.queries.bytes(self.part)
+    }
+
+    /// Whether these bytes request proof or diagnostic witness evidence.
+    pub fn part(&self) -> InductionQueryPart {
+        self.part
+    }
+
+    /// The nonzero process-attempt identity from the bounded runner.
+    pub fn attempt(&self) -> NonZeroU64 {
+        self.attempt
+    }
+
+    /// The selected item in provider-local request order.
+    pub fn request_index(&self) -> RequestIndex {
+        self.selection.request_index()
+    }
+
+    fn matches(&self, selection: &InductionSelection<'_, '_>, queries: &InductionQueries) -> bool {
+        std::ptr::eq(self.selection.target(), selection.target())
+            && self.request_index() == selection.request_index()
+            && self.queries.has_same_binding(queries)
+    }
+}
+
+/// The bounded linked process's same-run output; no verdict on the property
+/// is part of this handoff.
+pub trait InductionInvocationEvidence {
+    /// The launch token sent to the process runner.
+    fn invocation(&self) -> &InductionInvocation<'_, '_>;
+    /// The process's typed status.
+    fn status(&self) -> SolverStatus;
+    /// The process's raw captured response.
+    fn stdout(&self) -> Option<&[u8]>;
+    /// The model captured by this invocation.
+    fn model(&self) -> Option<&[u8]>;
+    /// The Alethe proof captured by this invocation.
+    fn proof(&self) -> Option<&[u8]>;
+}
+
+/// Why evidence could not supply an authored induction answer.
+#[derive(Debug, thiserror::Error)]
+pub enum InductionEvidenceRefusal {
+    /// The request, query, role or attempt did not associate.
+    #[error("induction evidence is for another item, query, role or attempt")]
+    Association,
+    /// The run did not supply the required normally ended response.
+    #[error("induction invocation did not supply its required response")]
+    Response,
+    /// A dedicated witness search did not supply a bounded exact model.
+    #[error("induction witness model refused: {0:?}")]
+    Model(ScalarSmtModelFailure),
+    /// The supplied evidence exceeds the route's storage or byte allowance.
+    #[error("induction evidence exceeds the bounded response")]
+    Size,
+    /// Rebuilding queries or identities refused.
+    #[error(transparent)]
+    Encoding(#[from] InductionEncodingRefusal),
+    /// The checker rejected one carried part.
+    #[error("induction certificate rejected: {0:?}")]
+    Rejected(CertificateRejection),
+    /// Unknown, unchecked, or stopped evidence gave no proof.
+    #[error("induction certificate not verified: {0:?}")]
+    Unverified(SmtProofCheck),
+    /// Canonical package or role identity was unavailable.
+    #[error("induction scope identity unavailable")]
+    Scope,
+    /// The route's unchanged stop.
+    #[error("induction evidence stopped: {0:?}")]
+    Stopped(#[from] Stop),
+    /// The same output owner refused retaining the proof.
+    #[error("induction output admission refused: {0:?}")]
+    OutputAdmission(OutputAdmissionFailure),
+    /// The accounting owner refused the answer.
+    #[error(transparent)]
+    Accounting(#[from] AccountingError),
+}
+
+type Answer = Result<ProviderAnswer, InductionEvidenceRefusal>;
+
+impl<'s, 'r> InductionSelection<'s, 'r> {
+    /// Encode the original selection with the same execution and output owners.
+    ///
+    /// # Errors
+    /// Returns a named unsupported shape or the original bounded stop.
+    #[implements("FR-1064-AC-12")]
+    pub fn encode(
+        &self,
+        limits: &SmtEncodingLimits,
+        owner: &mut OutputAdmission,
+        exec: &EvalContext<'_>,
+    ) -> Result<InductionQueries, InductionEncodingRefusal> {
+        fsl_replay::encode_induction_queries(self.target(), limits, owner, exec)
+    }
+
+    /// Bind one distinct process attempt to an exact query part.
+    ///
+    /// # Errors
+    /// Refuses a query from another target.
+    pub fn invocation(
+        &self,
+        queries: &InductionQueries,
+        part: InductionQueryPart,
+        attempt: NonZeroU64,
+    ) -> Result<InductionInvocation<'s, 'r>, InductionEvidenceRefusal> {
+        if !queries.is_for_target(self.target()) {
+            return Err(InductionEvidenceRefusal::Association);
+        }
+        Ok(InductionInvocation {
+            selection: self.value,
+            queries: queries.clone(),
+            part,
+            attempt,
+        })
+    }
+
+    /// Authenticate and independently check both proof parts before assigning
+    /// proof credit. A diagnostic witness search cannot supply either part.
+    ///
+    /// # Errors
+    /// Preserves the checker rejection, original stop, or association refusal.
+    #[implements("FR-621-AC-48")]
+    pub fn certified_answer(
+        &self,
+        queries: &InductionQueries,
+        base: &dyn InductionInvocationEvidence,
+        step: &dyn InductionInvocationEvidence,
+        owner: &mut OutputAdmission,
+        exec: &mut EvalContext<'_>,
+    ) -> Answer {
+        use InductionEvidenceRefusal as Refusal;
+        if !base.invocation().matches(self, queries)
+            || !step.invocation().matches(self, queries)
+            || base.invocation().part() != InductionQueryPart::Base
+            || step.invocation().part() != InductionQueryPart::Step
+            || base.invocation().attempt() == step.invocation().attempt()
+        {
+            return Err(Refusal::Association);
+        }
+        exec.bounds().poll()?;
+        let proof = |run: &dyn InductionInvocationEvidence| {
+            if run.status() != SolverStatus::Unsat || run.stdout().is_none() {
+                return Err(Refusal::Response);
+            }
+            Ok(())
+        };
+        proof(base)?;
+        proof(step)?;
+        let base_proof = base
+            .proof()
+            .filter(|proof| !proof.is_empty())
+            .ok_or(Refusal::Response)?;
+        let step_proof = step
+            .proof()
+            .filter(|proof| !proof.is_empty())
+            .ok_or(Refusal::Response)?;
+        let request = self.value.request;
+        if request.descriptor().party() != fsl_route::ProviderParty::FirstParty {
+            return Err(Refusal::Association);
+        }
+        let limits = induction_check_limits(request.limits());
+        let raw_bytes = [
+            base.invocation().query_bytes().len(),
+            step.invocation().query_bytes().len(),
+            base_proof.len(),
+            step_proof.len(),
+        ]
+        .into_iter()
+        .map(length_amount)
+        .try_fold(0u64, u64::checked_add)
+        .ok_or(Refusal::Size)?;
+        if raw_bytes > limits.max_certificate_bytes {
+            return Err(Refusal::Size);
+        }
+        let held = exec.builder().reserve(raw_bytes)?;
+        let certificate = AuthoredInductionSmtCertificate {
+            base: RefutedQuery {
+                query: base.invocation().query_bytes().to_vec(),
+                proof: base_proof.to_vec(),
+            },
+            step: RefutedQuery {
+                query: step.invocation().query_bytes().to_vec(),
+                proof: step_proof.to_vec(),
+            },
+        };
+        let expected = self.encode(&SmtEncodingLimits::default(), owner, exec)?;
+        check(&expected, &certificate, &limits, exec)?;
+        let scope = AuthoredInductionScope::new(
+            self.target(),
+            self.original_index(),
+            request.package(),
+            request
+                .dependencies()
+                .iter()
+                .map(|dep| (dep.identity.as_str(), dep.package.as_slice())),
+            exec,
+        )?;
+        let allowance = raw_bytes.checked_mul(2).ok_or(Refusal::Size)?;
+        let wire_storage = exec.builder().reserve(allowance)?;
+        let document = AuthoredInductionDocument::new(scope, &certificate);
+        drop(held);
+        owner
+            .admit_projected_nodes(1)
+            .map_err(Refusal::OutputAdmission)?;
+        Ok(
+            self.answer(Candidate::Certified(Box::new(RetainedAuthoredInduction {
+                document,
+                _storage: wire_storage,
+            })))?,
+        )
+    }
+
+    /// Decode a dedicated search's model against its exact selected role. The
+    /// resulting answer still needs native replay before it is a refutation.
+    ///
+    /// # Errors
+    /// Rejects model shape, bounds, and association mismatches.
+    #[implements("FR-1064-AC-13")]
+    pub fn witness_answer(
+        &self,
+        queries: &InductionQueries,
+        run: &dyn InductionInvocationEvidence,
+        exec: &mut EvalContext<'_>,
+    ) -> Answer {
+        use InductionEvidenceRefusal as Refusal;
+        let invocation = run.invocation();
+        if !invocation.matches(self, queries) {
+            return Err(Refusal::Association);
+        }
+        let parameters = match invocation.part() {
+            InductionQueryPart::BaseWitness => self.obligation().base_parameters(),
+            InductionQueryPart::StepWitness => self.obligation().step_parameters(),
+            _ => return Err(Refusal::Association),
+        };
+        if run.status() != SolverStatus::Sat {
+            return Err(Refusal::Response);
+        }
+        let bytes = run
+            .model()
+            .ok_or(Refusal::Model(ScalarSmtModelFailure::MissingModel))?;
+        let (values, storage) =
+            decode_parameter_model(parameters, bytes, exec)?.map_err(Refusal::Model)?;
+        let kept = exec
+            .builder()
+            .reserve(length_amount(parameters.len().saturating_mul(
+                std::mem::size_of::<(filament_exact::NodeKey, filament_exact::Value)>(),
+            )))?;
+        Ok(self
+            .refutation_answer(
+                parameters
+                    .iter()
+                    .map(|parameter| parameter.node())
+                    .zip(values)
+                    .collect(),
+            )?
+            .with_storage(kept, Some(storage)))
+    }
+
+    /// Carry a typed solver stop or refusal through the existing terminal map.
+    ///
+    /// # Errors
+    /// The item index must fit the accounting wire.
+    pub fn solver_refusal_answer(
+        &self,
+        status: SolverStatus,
+    ) -> Result<ProviderAnswer, AccountingError> {
+        Ok(self.answer(Candidate::ProofRefused)?.with_plugin_input(
+            ProviderPluginInput::ScalarSmtInconclusive(ScalarQueryInconclusiveCause::Solver(
+                status,
+            )),
+        ))
+    }
+
+    /// Carry an exact kernel stop through the native induction route.
+    ///
+    /// # Errors
+    /// The item index must fit the accounting wire.
+    pub fn stopped_answer(&self, stop: Stop) -> Result<ProviderAnswer, AccountingError> {
+        self.answer(Candidate::Stopped(stop))
+    }
+
+    /// Report an unsupported induction shape before dispatching a solver.
+    ///
+    /// # Errors
+    /// The item index must fit the accounting wire.
+    pub fn unsupported_answer(
+        &self,
+        refusal: &InductionEncodingRefusal,
+    ) -> Result<ProviderAnswer, AccountingError> {
+        use InductionEncodingRefusal as E;
+        let reason = match refusal {
+            E::Domain => "induction-domain",
+            E::Role => "induction-role",
+            E::Expression(role) => {
+                return self.answer(Candidate::Unsupported {
+                    reason: "induction-expression",
+                    role: Some(role),
+                })
+            }
+            E::Predecessor => "induction-predecessor",
+            E::Size => "induction-size",
+            E::Stopped(stop) => return self.stopped_answer(stop.clone()),
+            E::OutputAdmission(_) => return self.inconclusive_answer(),
+        };
+        self.answer(Candidate::Unsupported { reason, role: None })
+    }
+
+    /// No dedicated search produced a replayable property violation.
+    ///
+    /// # Errors
+    /// The item index must fit the accounting wire.
+    pub fn inconclusive_answer(&self) -> Result<ProviderAnswer, AccountingError> {
+        self.answer(Candidate::ProofRefused)
+    }
+
+    /// Account for bounded model or certificate refusal without proof credit.
+    ///
+    /// # Errors
+    /// Output admission and accounting errors retain their original owner.
+    pub fn evidence_refusal_answer(
+        &self,
+        error: InductionEvidenceRefusal,
+        exec: &EvalContext<'_>,
+    ) -> Answer {
+        use fsl_replay::{IncompleteCause, InconclusiveCause, TerminalValue};
+        use InductionEvidenceRefusal as Refusal;
+        let value = match error {
+            Refusal::Rejected(rejection) => {
+                TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                    rule: rejection.rule,
+                    at: fsl_replay::SharedCertificateLocus::try_new(
+                        rejection.at,
+                        exec.bounds(),
+                        exec.builder(),
+                    )
+                    .map_err(|(_, stop)| Refusal::Stopped(stop))?,
+                })
+            }
+            Refusal::Unverified(SmtProofCheck::Stopped(cause)) => TerminalValue::Incomplete(cause),
+            Refusal::Stopped(stop) | Refusal::Encoding(InductionEncodingRefusal::Stopped(stop)) => {
+                return Ok(self.stopped_answer(stop)?);
+            }
+            Refusal::Size => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            Refusal::Model(cause) => {
+                return Ok(self.answer(Candidate::ProofRefused)?.with_plugin_input(
+                    ProviderPluginInput::ScalarSmtInconclusive(
+                        ScalarQueryInconclusiveCause::Model(cause),
+                    ),
+                ))
+            }
+            Refusal::OutputAdmission(_)
+            | Refusal::Accounting(_)
+            | Refusal::Encoding(InductionEncodingRefusal::OutputAdmission(_)) => return Err(error),
+            _ => return Ok(self.inconclusive_answer()?),
+        };
+        Ok(self
+            .answer(Candidate::ProofRefused)?
+            .with_plugin_input(ProviderPluginInput::Terminal {
+                value: Box::new(value),
+                diagnostic: None,
+            }))
+    }
+}
+
+impl ProviderRequest<'_> {
+    /// Account for a selected item whose checked induction association refused.
+    ///
+    /// # Errors
+    /// The item index must fit the accounting wire.
+    pub fn induction_selection_refusal_answer(
+        &self,
+        index: RequestIndex,
+        refusal: &InductionSelectionRefusal,
+    ) -> Result<ProviderAnswer, AccountingError> {
+        let answer = ProviderAnswer::new(
+            index,
+            filament_checked::model::capability::Capability::ValueValidity,
+            ProviderVerdict::Unknown,
+        )?;
+        Ok(answer.with_plugin_input(ProviderPluginInput::InductionSelectionRefused(refusal)))
+    }
+}
+
+// The bounded result reader and the linked route use the same check budget.
+#[doc(hidden)]
+pub fn induction_check_limits(limits: super::ProviderLimits) -> CertificateCheckLimits {
+    CertificateCheckLimits {
+        max_certificate_bytes: limits
+            .max_total_bytes
+            .min(CertificateCheckLimits::default().max_certificate_bytes),
+        ..CertificateCheckLimits::default()
+    }
+}
+
+fn check(
+    expected: &InductionQueries,
+    certificate: &AuthoredInductionSmtCertificate,
+    limits: &CertificateCheckLimits,
+    exec: &mut EvalContext<'_>,
+) -> Result<(), InductionEvidenceRefusal> {
+    match check_authored_induction_smt_proof(
+        expected.bytes(InductionQueryPart::Base),
+        expected.bytes(InductionQueryPart::Step),
+        certificate,
+        limits,
+        exec,
+    )
+    .map_err(InductionEvidenceRefusal::Rejected)?
+    {
+        SmtProofCheck::Verified => Ok(()),
+        SmtProofCheck::Kernel(stop) => Err(InductionEvidenceRefusal::Stopped(stop)),
+        other => Err(InductionEvidenceRefusal::Unverified(other)),
+    }
+}
+
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InputIdentity {
+    name: String,
+    sha256: String,
+}
+
+fn input_identity(name: &str, bytes: &[u8], ctx: &EvalContext<'_>) -> Result<InputIdentity, Stop> {
+    let mut digest = Sha256::new();
+    for chunk in bytes.chunks(64 * 1024) {
+        ctx.bounds().poll()?;
+        digest.update(chunk);
+    }
+    Ok(InputIdentity {
+        name: name.to_owned(),
+        sha256: format!("{:x}", digest.finalize()),
+    })
+}
+
+/// The original checked scope of a persisted authored certificate.
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthoredInductionScope {
+    input: InputIdentity,
+    dependencies: Vec<InputIdentity>,
+    request_index: u64,
+    induction: CheckedNodeId,
+    claim: CheckedNodeId,
+    property: CheckedNodeId,
+    base: CheckedNodeId,
+    step: CheckedNodeId,
+    order: CheckedNodeId,
+    role: String,
+    ordinal: u32,
+}
+
+impl AuthoredInductionScope {
+    /// Rebuild the exact checked input and occurrence binding under the caller.
+    ///
+    /// # Errors
+    /// The original scope must be available and its projections admitted.
+    pub fn new<'p>(
+        target: &ValueTarget<'_>,
+        index: RequestIndex,
+        input: super::PackageBytes<'_>,
+        dependencies: impl IntoIterator<Item = (&'p str, &'p [u8])>,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, InductionEvidenceRefusal> {
+        Self::from_input(
+            target,
+            index,
+            input.name(),
+            input.bytes(),
+            dependencies,
+            exec,
+        )
+    }
+
+    /// Rebuild scope from a strict reader's retained input and dependencies.
+    ///
+    /// # Errors
+    /// The original scope must be available and its projections admitted.
+    pub fn from_input<'p>(
+        target: &ValueTarget<'_>,
+        index: RequestIndex,
+        name: &str,
+        bytes: &[u8],
+        dependencies: impl IntoIterator<Item = (&'p str, &'p [u8])>,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, InductionEvidenceRefusal> {
+        use InductionEvidenceRefusal as Refusal;
+        let i = target.induction().ok_or(Refusal::Scope)?;
+        let key = |key| {
+            try_structural_id_bounded(key, exec.bounds(), exec.builder()).map_err(|error| {
+                match error {
+                    BoundedStructuralIdError::Stopped(stop) => Refusal::Stopped(stop),
+                    BoundedStructuralIdError::Allocation(_) => Refusal::Scope,
+                }
+            })
+        };
+        let mut dependencies = dependencies
+            .into_iter()
+            .map(|(name, bytes)| input_identity(name, bytes, exec))
+            .collect::<Result<Vec<_>, _>>()?;
+        dependencies.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        if dependencies
+            .windows(2)
+            .any(|pair| pair[0].name == pair[1].name)
+        {
+            return Err(Refusal::Scope);
+        }
+        Ok(Self {
+            input: input_identity(name, bytes, exec)?,
+            dependencies,
+            request_index: u64::try_from(index.get()).map_err(|_| Refusal::Scope)?,
+            induction: key(i.identity())?,
+            claim: key(target.claim().node())?,
+            property: key(i.property())?,
+            base: key(i.base())?,
+            step: key(i.step())?,
+            order: key(i.order())?,
+            role: target.claim().origin().role().as_str().to_owned(),
+            ordinal: u32::try_from(target.claim().origin().ordinal())
+                .map_err(|_| Refusal::Scope)?,
+        })
+    }
+
+    /// The public FR-621 certificate identity for this selected property.
+    pub fn identity(&self) -> serde_json::Value {
+        serde_json::json!({
+            "node_id": self.claim,
+            "model": self.input.name,
+            "ordinal": self.ordinal,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EncodedPart {
+    query: String,
+    proof: String,
+}
+
+impl EncodedPart {
+    fn new(part: &RefutedQuery) -> Self {
+        Self {
+            query: URL_SAFE_NO_PAD.encode(&part.query),
+            proof: URL_SAFE_NO_PAD.encode(&part.proof),
+        }
+    }
+
+    fn read(&self) -> Result<RefutedQuery, InductionEvidenceRefusal> {
+        let decode = |text: &str| {
+            URL_SAFE_NO_PAD
+                .decode(text)
+                .map_err(|_| InductionEvidenceRefusal::Response)
+        };
+        Ok(RefutedQuery {
+            query: decode(&self.query)?,
+            proof: decode(&self.proof)?,
+        })
+    }
+}
+
+/// The closed nested certificate written in the existing analyze outcome item.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthoredInductionDocument {
+    format: String,
+    encoding: String,
+    scope: AuthoredInductionScope,
+    base: EncodedPart,
+    step: EncodedPart,
+}
+
+impl AuthoredInductionDocument {
+    fn new(scope: AuthoredInductionScope, certificate: &AuthoredInductionSmtCertificate) -> Self {
+        Self {
+            format: FORMAT.to_owned(),
+            encoding: ENCODING.to_owned(),
+            scope,
+            base: EncodedPart::new(&certificate.base),
+            step: EncodedPart::new(&certificate.step),
+        }
+    }
+
+    /// The selected checked occurrence's certificate identity.
+    pub fn identity(&self) -> serde_json::Value {
+        self.scope.identity()
+    }
+
+    /// Independently check the persisted parts against freshly selected input.
+    ///
+    /// # Errors
+    /// Refuses any unbound scope, original query mismatch, or failed check.
+    #[implements("FR-621-AC-48")]
+    pub fn verify(
+        &self,
+        scope: &AuthoredInductionScope,
+        target: &ValueTarget<'_>,
+        limits: &CertificateCheckLimits,
+        owner: &mut OutputAdmission,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<(), InductionEvidenceRefusal> {
+        if self.format != FORMAT || self.encoding != ENCODING || self.scope != *scope {
+            return Err(InductionEvidenceRefusal::Scope);
+        }
+        let bytes = [
+            &self.base.query,
+            &self.step.query,
+            &self.base.proof,
+            &self.step.proof,
+        ]
+        .into_iter()
+        .map(|text| length_amount(text.len()))
+        .try_fold(0u64, u64::checked_add)
+        .ok_or(InductionEvidenceRefusal::Size)?;
+        if bytes > limits.max_certificate_bytes.saturating_mul(2) {
+            return Err(InductionEvidenceRefusal::Size);
+        }
+        let _held = exec.builder().reserve(bytes)?;
+        exec.bounds().poll()?;
+        let parts = AuthoredInductionSmtCertificate {
+            base: self.base.read()?,
+            step: self.step.read()?,
+        };
+        let expected = fsl_replay::encode_induction_queries(
+            target,
+            &SmtEncodingLimits::default(),
+            owner,
+            exec,
+        )?;
+        check(&expected, &parts, limits, exec)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct RetainedAuthoredInduction {
+    pub(crate) document: AuthoredInductionDocument,
+    _storage: StorageLease,
+}

@@ -2166,6 +2166,7 @@ impl std::fmt::Debug for DocumentGraphs {
 #[derive(Debug)]
 pub struct ItemDetail {
     readmission_entered: bool,
+    pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
     readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
     /// The actual refinement replay, retained independently of the verdict label.
     pub refinement_replay: Option<fsl_replay::RetainedRefinementTraceSettlement>,
@@ -2239,6 +2240,7 @@ impl ItemDetail {
         let refinement = record.refinement_check.as_deref();
         let protocol = record.protocol_check.as_deref();
         Self {
+            authored_induction: record.authored_induction.take(),
             readmission_entered: record
                 .task_product
                 .as_ref()
@@ -5129,6 +5131,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
     /// Item-associated provider diagnostic retained for the outcome document.
     pub provider_diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+    pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
     /// What the engine had explored when a stop left the item no native record
     /// to hold its counts (FR-621 `exploration`).
     pub stopped_exploration: Option<fsl_replay::RunStats>,
@@ -5226,6 +5229,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            authored_induction,
             stopped_exploration,
         } = self;
         let settlement = match settlement {
@@ -5282,6 +5286,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            authored_induction,
             stopped_exploration,
         }
     }
@@ -5351,6 +5356,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            authored_induction,
             stopped_exploration,
         } = self;
         let settlement = match settlement {
@@ -5407,6 +5413,7 @@ impl<Record> AnalyzeRecord<Record> {
                             item_admission_diagnostic,
                             item_diagnostics,
                             provider_diagnostic,
+                            authored_induction,
                             stopped_exploration,
                         },
                         error,
@@ -5463,6 +5470,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            authored_induction,
             stopped_exploration,
         })
     }
@@ -5535,6 +5543,7 @@ impl AnalyzeRecord {
             item_admission_diagnostic: None,
             item_diagnostics: Vec::new(),
             provider_diagnostic: None,
+            authored_induction: None,
             stopped_exploration: None,
         }
     }
@@ -7417,6 +7426,7 @@ fn settle(
                 crate::provider::settle_report(*report, index, backend, engine.descriptor.party());
             let mut settled = record(terminal(provider.record), None);
             settled.provider_diagnostic = provider.diagnostic.map(Box::new);
+            settled.authored_induction = provider.authored_induction;
             if let Some(accounting) = provider.accounting {
                 *settled.accounting = Ok(accounting);
             }

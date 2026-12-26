@@ -1484,6 +1484,11 @@ impl<'a> AnalyzeReadContext<'a> {
         let mut counterexamples = Vec::new();
         let mut remaining = limits.replay_cases;
         let mut gaps = Vec::new();
+        let mut induction_output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                projected_nodes: self.inputs.limits.subject.emit.projected_nodes,
+            },
+        );
         for (position, (item, expected)) in document
             .items()
             .iter()
@@ -1511,7 +1516,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {
                 return Err(AnalyzeReadError::Context("/items/record/backend"));
             }
-            if read.certificate.is_some() || read.axes.is_some() || read.notes.is_some() {
+            if read.axes.is_some() || read.notes.is_some() {
                 return Err(AnalyzeReadError::Unsupported("/items/evidence"));
             }
             let kind = expected["kind"]
@@ -1543,16 +1548,39 @@ impl<'a> AnalyzeReadContext<'a> {
             if record.value().category().as_str() != read.category {
                 return Err(AnalyzeReadError::Context("/items/category"));
             }
-            if matches!(
+            let certified = matches!(
                 record.value(),
                 TerminalValue::Proved {
                     certification: Certification::Certified,
                     ..
                 }
-            ) {
+            );
+            if let Some(certificate) = read.certificate.as_ref() {
+                if !provider.supports_induction()
+                    || kind != "value-validity"
+                    || !matches!(
+                        record.value(),
+                        TerminalValue::Proved {
+                            certification: Certification::Certified,
+                            basis: fsl_replay::ProofBasis::Inductive { depth: 0 },
+                        }
+                    )
+                {
+                    return Err(AnalyzeReadError::Unsupported("/items/evidence"));
+                }
+                let target = self.value_target(&read, expected, &ctx)?;
+                induction::verify_certificate(
+                    &self.inputs,
+                    self.selection(),
+                    &target,
+                    record.request_index(),
+                    certificate,
+                    &mut induction_output,
+                    &mut ctx,
+                )?;
+            } else if certified {
                 return Err(AnalyzeReadError::Unsupported("/items/certified-proof"));
-            }
-            if provider.supports_induction()
+            } else if provider.supports_induction()
                 && kind == "value-validity"
                 && matches!(record.value(), TerminalValue::Proved { .. })
             {

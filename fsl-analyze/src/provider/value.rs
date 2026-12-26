@@ -35,6 +35,17 @@ pub(super) fn report(
                     };
                 EngineReport::Provider(Box::new(report))
             }
+            Candidate::Certified(certificate) => {
+                EngineReport::Provider(Box::new(ProviderReport::AuthoredInduction(certificate)))
+            }
+            Candidate::Unsupported { reason, role } => {
+                EngineReport::Provider(Box::new(ProviderReport::InductionUnsupported {
+                    reason,
+                    role,
+                }))
+            }
+            Candidate::ProofRefused => EngineReport::Provider(Box::new(ProviderReport::Unknown)),
+            Candidate::Stopped(stop) => EngineReport::Refused(Refusal::KernelStop(stop)),
             Candidate::Refutation(assignments) => {
                 replay_induction(target, &assignments, exec, budget)
             }

@@ -7,7 +7,13 @@ mod value;
 pub(crate) use emission::{
     emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
 };
-pub use induction::{InductionSelection, InductionSelectionRefusal};
+pub(crate) use induction::RetainedAuthoredInduction;
+pub use induction::{
+    induction_check_limits, AuthoredInductionDocument, AuthoredInductionScope,
+    InductionEncodingRefusal, InductionEvidenceRefusal, InductionInvocation,
+    InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
+    InductionSelectionRefusal,
+};
 
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
@@ -981,7 +987,9 @@ pub fn settle_scalar_smt_query(
     }
 
     match primary.status() {
-        fsl_replay::SolverStatus::Unsat => settle_scalar_smt_unsat(selection, query, z3_status, exec),
+        fsl_replay::SolverStatus::Unsat => {
+            settle_scalar_smt_unsat(selection, query, z3_status, exec)
+        }
         fsl_replay::SolverStatus::Sat => {
             // Model decoding and native replay are performed only after the
             // authenticated attempt association above. The result remains
@@ -1340,6 +1348,20 @@ fn decode_scalar_model(
     bytes: &[u8],
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
+    let result = decode_parameter_model(selection.target().parameters(), bytes, exec)?;
+    if let Ok((assignment, _)) = &result {
+        if !selection.target().admits(assignment) {
+            return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
+        }
+    }
+    Ok(result)
+}
+
+fn decode_parameter_model(
+    parameters: &[fsl_replay::value_check::TargetParameter],
+    bytes: &[u8],
+    exec: &EvalContext<'_>,
+) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
         return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
     }
@@ -1381,7 +1403,6 @@ fn decode_scalar_model(
     };
     let is_model = matches!(entries.first(), Some(ScalarSexp::Atom("model")));
     let entries = entries.into_iter().skip(if is_model { 1 } else { 0 });
-    let parameters = selection.target().parameters();
     let assignment_bytes = parameters
         .len()
         .saturating_mul(std::mem::size_of::<Value>());
@@ -1435,9 +1456,6 @@ fn decode_scalar_model(
     }
     if seen.iter().any(|present| !present) {
         return Ok(Err(ScalarSmtModelFailure::MissingParameter));
-    }
-    if !selection.target().admits(&assignment) {
-        return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
     }
     Ok(Ok((assignment, assignment_storage)))
 }
@@ -2129,6 +2147,8 @@ pub enum ProviderPluginInput {
     /// An FSL-authenticated scalar nonterminal whose exact internal cause
     /// must survive until FSL selects the existing wire terminal.
     ScalarSmtInconclusive(ScalarQueryInconclusiveCause),
+    /// The provider's native induction selection was refused before launch.
+    InductionSelectionRefused(InductionSelectionRefusal),
     /// A refusal returned by the plugin result owner reader.
     ResultRefusal {
         /// The typed reader refusal.
@@ -2398,6 +2418,15 @@ pub(crate) enum ProviderReport {
     },
     /// The provider proved the claim.
     Proved,
+    /// Both authored-induction parts were independently checked.
+    AuthoredInduction(Box<RetainedAuthoredInduction>),
+    /// The checked provider projection has no executable query for the role.
+    InductionUnsupported {
+        /// The unsupported fragment.
+        reason: &'static str,
+        /// The checked role, for an expression refusal.
+        role: Option<&'static str>,
+    },
     /// The provider could not decide the claim.
     Unknown,
     /// The provider's assignment-shaped counterexample could not be replayed
@@ -2500,6 +2529,7 @@ pub(crate) struct SettledProviderItem {
     pub(crate) contract_refusal: Option<crate::contract_check::ContractRefusal>,
     pub(crate) accounting:
         Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
+    pub(crate) authored_induction: Option<Box<RetainedAuthoredInduction>>,
 }
 
 pub(crate) fn settle_report(
@@ -2537,6 +2567,7 @@ pub(crate) fn settle_report(
                     diagnostic,
                     contract_refusal: None,
                     accounting,
+                    authored_induction: None,
                 };
             }
             ProviderReport::Contract(report) => {
@@ -2552,6 +2583,21 @@ pub(crate) fn settle_report(
                     diagnostic,
                     accounting,
                     contract_refusal,
+                    authored_induction: None,
+                };
+            }
+            ProviderReport::AuthoredInduction(certificate) => {
+                return SettledProviderItem {
+                    record: TerminalRecord::proved_by_provider(
+                        index,
+                        backend,
+                        Certification::Certified,
+                    ),
+                    counterexample: None,
+                    diagnostic,
+                    contract_refusal: None,
+                    accounting,
+                    authored_induction: Some(certificate),
                 };
             }
             base => {
@@ -2562,6 +2608,7 @@ pub(crate) fn settle_report(
                     diagnostic,
                     contract_refusal: None,
                     accounting,
+                    authored_induction: None,
                 };
             }
         }
@@ -3801,6 +3848,33 @@ pub(crate) fn finish(
                 };
                 account_report(admitted_owner_result(record, None), accounting)
             }
+            ProviderPluginInput::InductionSelectionRefused(refusal) => {
+                let unsupported = matches!(refusal, InductionSelectionRefusal::Unsupported);
+                let reason = match refusal {
+                    InductionSelectionRefusal::Selection(_) => "induction-selection",
+                    InductionSelectionRefusal::NoInduction => "induction-declaration-missing",
+                    InductionSelectionRefusal::Unsupported => "induction-capability",
+                    InductionSelectionRefusal::PackageMismatch => "induction-package-mismatch",
+                };
+                let mut detail = serde_json::Map::new();
+                detail.insert("form".to_owned(), reason.into());
+                let record = if unsupported {
+                    TerminalRecord::disposition_unsupported_by(
+                        index,
+                        Some(engine.id().clone()),
+                        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                        detail,
+                    )
+                } else {
+                    TerminalRecord::disposition_invalid_request_by(
+                        index,
+                        Some(engine.id().clone()),
+                        CatalogCode::new("invalid_runtime_input", "invalid-value"),
+                        detail,
+                    )
+                };
+                account_report(admitted_owner_result(record, None), accounting)
+            }
             input @ (ProviderPluginInput::ResultRefusal { .. }
             | ProviderPluginInput::EntryRefusal { .. }) => {
                 match settle_plugin_input(input, index, engine.id().clone()) {
@@ -4014,7 +4088,8 @@ fn settle_plugin_input(
         }
         ProviderPluginInput::Terminal { .. }
         | ProviderPluginInput::Diagnostic(_)
-        | ProviderPluginInput::ScalarSmtInconclusive(_) => {
+        | ProviderPluginInput::ScalarSmtInconclusive(_)
+        | ProviderPluginInput::InductionSelectionRefused(_) => {
             unreachable!(
                 "terminal and diagnostic-only plugin inputs are settled by their own paths"
             )
@@ -4253,6 +4328,26 @@ pub(crate) fn settle_record(
             TerminalRecord::proved_by_provider(index, backend, certification(party)),
             None,
         ),
+        ProviderReport::AuthoredInduction(_) => (
+            TerminalRecord::proved_by_provider(index, backend, Certification::Certified),
+            None,
+        ),
+        ProviderReport::InductionUnsupported { reason, role } => {
+            let mut detail = serde_json::Map::new();
+            detail.insert("form".to_owned(), reason.into());
+            if let Some(role) = role {
+                detail.insert("role".to_owned(), role.into());
+            }
+            (
+                TerminalRecord::disposition_unsupported_by(
+                    index,
+                    Some(backend),
+                    fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                    detail,
+                ),
+                None,
+            )
+        }
         ProviderReport::Unknown => (
             TerminalRecord::inconclusive(
                 index,

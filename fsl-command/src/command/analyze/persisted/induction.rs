@@ -13,6 +13,109 @@ use std::collections::BTreeMap;
 
 const INVALID_VALUE: AnalyzeReadError = AnalyzeReadError::Context("/items/counterexample/value");
 
+/// Recheck a proof only after the parent admitted its exact item and basis.
+#[implements("FR-621-AC-48")]
+pub(super) fn verify_certificate(
+    inputs: &super::AnalyzeInputs<'_>,
+    selection: &super::AnalyzeSelection<'_>,
+    target: &ValueTarget<'_>,
+    index: fsl_foundation::RequestIndex,
+    certificate: &Value,
+    owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(), AnalyzeReadError> {
+    use fsl_analyze::provider::{
+        induction_check_limits, AuthoredInductionDocument, AuthoredInductionScope,
+        InductionEvidenceRefusal,
+    };
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Certificate {
+        identity: Value,
+        checker: String,
+        accepted: bool,
+        document: AuthoredInductionDocument,
+    }
+
+    fn evidence_error(error: InductionEvidenceRefusal) -> AnalyzeReadError {
+        match error {
+            InductionEvidenceRefusal::Stopped(stop)
+            | InductionEvidenceRefusal::Encoding(
+                fsl_analyze::provider::InductionEncodingRefusal::Stopped(stop),
+            ) => AnalyzeReadError::from(stop),
+            InductionEvidenceRefusal::Unverified(fsl_replay::SmtProofCheck::Stopped(
+                fsl_replay::IncompleteCause::Stopped { stop },
+            )) => replay_stop(fsl_replay_base::outcome::Stop::Stopped(stop)),
+            _ => AnalyzeReadError::Context("/items/certificate/document"),
+        }
+    }
+
+    let certificate = Certificate::deserialize(certificate)?;
+    if certificate.checker != fsl_replay::CertificateChecker::SmtProof.as_str()
+        || !certificate.accepted
+    {
+        return Err(AnalyzeReadError::Context("/items/certificate"));
+    }
+    let scope = match &inputs.package {
+        super::Package::Source(package) => {
+            let emission = selection
+                .source_emission()
+                .ok_or(AnalyzeReadError::Context(
+                    "/items/certificate/document/scope",
+                ))?;
+            let dependencies = package
+                .dependencies()
+                .keys()
+                .map(|identity| {
+                    fsl_package::dependency_emission(package, identity)
+                        .map(|emission| (identity.as_str(), emission))
+                        .ok_or(AnalyzeReadError::Context(
+                            "/items/certificate/document/scope/dependencies",
+                        ))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            AuthoredInductionScope::from_input(
+                target,
+                index,
+                emission.package().name(),
+                emission.package().bytes(),
+                dependencies
+                    .iter()
+                    .map(|(name, emission)| (*name, emission.package().bytes())),
+                ctx,
+            )
+        }
+        super::Package::Admitted(package, bytes, dependencies, _) => {
+            AuthoredInductionScope::from_input(
+                target,
+                index,
+                package.name(),
+                bytes,
+                dependencies
+                    .iter()
+                    .map(|dependency| (dependency.identity.as_str(), dependency.bytes.as_ref())),
+                ctx,
+            )
+        }
+    }
+    .map_err(evidence_error)?;
+    if certificate.identity != scope.identity() {
+        return Err(AnalyzeReadError::Context("/items/certificate/identity"));
+    }
+    certificate
+        .document
+        .verify(
+            &scope,
+            target,
+            &induction_check_limits(inputs.provider_options.provider_limits),
+            owner,
+            ctx,
+        )
+        .map_err(evidence_error)
+}
+
 #[implements("FSpec-FR-347-AC-3")]
 fn conversion_error(refusal: ReplayRefusal) -> AnalyzeReadError {
     match refusal {

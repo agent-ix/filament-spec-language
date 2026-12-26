@@ -14,6 +14,14 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod smt;
+pub(crate) use smt::RetainedAuthoredInduction;
+pub use smt::{
+    induction_check_limits, AuthoredInductionDocument, AuthoredInductionScope,
+    InductionEncodingRefusal, InductionEvidenceRefusal, InductionInvocation,
+    InductionInvocationEvidence, InductionQueries, InductionQueryPart,
+};
+
 /// Fresh per routed item, including distinct selections of the same property.
 /// Only this request and answers constructed through its selection hold it.
 #[derive(Debug)]
@@ -158,6 +166,13 @@ pub(super) struct Evidence {
 #[derive(Debug)]
 pub(super) enum Candidate {
     Proof,
+    Certified(Box<RetainedAuthoredInduction>),
+    Unsupported {
+        reason: &'static str,
+        role: Option<&'static str>,
+    },
+    ProofRefused,
+    Stopped(Stop),
     Refutation(Vec<(NodeKey, Value)>),
 }
 
