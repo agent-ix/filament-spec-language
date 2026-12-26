@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use filament_checked::node::{Arithmetic, Connective, NodeKind, Slot};
 use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
-use filament_exact::{Value, ValueType};
+use filament_exact::{
+    NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, Value, ValueType,
+};
 use fsl_eval::execution::coverage::OutsideCoverage;
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use ix_trace_rs::implements;
@@ -14,7 +16,8 @@ use ix_trace_rs::implements;
 use crate::analysis::analysis;
 use crate::builder::{fault, Builder};
 use crate::{
-    BlockId, Edge, Function, Instr, KernelOp, OpId, Operation, Rep, Repr, SlotId, Terminator,
+    BlockId, CallKind, Edge, Function, FunctionId, Instr, KernelOp, Machine, NativeArithmetic,
+    OpId, Operation, Rep, Repr, SlotId, Terminator,
 };
 
 /// A refusal to lower one body, or a stop of the shared prepare operation.
@@ -31,6 +34,17 @@ impl From<PrepareFailure> for BodyFailure {
     }
 }
 
+/// The call target selected for this body's checked call site.
+#[derive(Clone, Copy)]
+pub struct CallTarget {
+    /// The plan function which will own the callee body.
+    pub function: FunctionId,
+    /// Representation returned by that function.
+    pub result: Rep,
+    /// Whether this call uses native frames or a saved activation.
+    pub kind: CallKind,
+}
+
 /// Lower a checked body with parameters already assigned their representations.
 ///
 /// # Errors
@@ -41,6 +55,7 @@ pub fn lower_body<'g>(
     body: CheckedNode<'g>,
     params: &[Option<Rep>],
     result: Rep,
+    call_target: &dyn Fn(usize) -> Option<CallTarget>,
     ops: &mut Vec<Operation<KernelOp<'g>>>,
     meter: &mut PrepareSteps<'_>,
 ) -> Result<Function, BodyFailure> {
@@ -60,6 +75,7 @@ pub fn lower_body<'g>(
         locals,
         ops,
         meter,
+        call_target,
         work: Vec::new(),
         values: Vec::new(),
     }
@@ -113,6 +129,11 @@ enum Work<'g> {
         operands: [Option<CheckedNode<'g>>; 2],
         result: Rep,
     },
+    Call {
+        owner: CheckedNode<'g>,
+        target: CallTarget,
+        arity: usize,
+    },
 }
 
 struct Lower<'g, 'm, 'limits> {
@@ -120,6 +141,7 @@ struct Lower<'g, 'm, 'limits> {
     locals: HashMap<Slot, SlotId>,
     ops: &'m mut Vec<Operation<KernelOp<'g>>>,
     meter: &'m mut PrepareSteps<'limits>,
+    call_target: &'m dyn Fn(usize) -> Option<CallTarget>,
     work: Vec<Work<'g>>,
     values: Vec<SlotId>,
 }
@@ -234,8 +256,56 @@ impl<'g> Lower<'g, '_, '_> {
             } => {
                 let b = operands[1].map(|_| self.pop()).transpose()?;
                 let a = operands[0].map(|_| self.pop()).transpose()?;
-                let value = self.kernel(owner, kind, [a, b], result);
+                let args = [a, b];
+                let value =
+                    if let (KernelOp::Arithmetic(operator), [Some(a), Some(b)]) = (&kind, args) {
+                        if let Some((machine, plan, rep)) =
+                            native_arithmetic(*operator, self.builder.rep(a), self.builder.rep(b))
+                        {
+                            let check = self.operation(
+                                owner,
+                                KernelOp::CheckNative(NativeArithmetic { plan, unary: false }),
+                                args,
+                                operands,
+                            );
+                            let dst = self.builder.allocate(rep);
+                            self.builder.push(Instr::Native {
+                                dst,
+                                check,
+                                machine,
+                                args,
+                            });
+                            dst
+                        } else {
+                            self.located_kernel(owner, kind, args, operands, result)
+                        }
+                    } else {
+                        self.located_kernel(owner, kind, args, operands, result)
+                    };
                 self.values.push(value);
+            }
+            Work::Call {
+                owner,
+                target,
+                arity,
+            } => {
+                let first = self
+                    .values
+                    .len()
+                    .checked_sub(arity)
+                    .ok_or_else(|| fault("plan-call-has-arguments"))?;
+                let args = self.values.split_off(first);
+                let resume = self.builder.block();
+                let result = self.builder.param(resume, target.result);
+                self.builder.end(Terminator::Call {
+                    callee: target.function,
+                    args,
+                    resume,
+                    kind: target.kind,
+                    location: owner.location().clone(),
+                })?;
+                self.builder.switch(resume);
+                self.values.push(result);
             }
         }
         Ok(())
@@ -300,6 +370,20 @@ impl<'g> Lower<'g, '_, '_> {
                     right: node.at(*right),
                 });
                 self.work.push(Work::Visit(node.at(*left)));
+            }
+            NodeKind::Call {
+                function,
+                arguments,
+            } => {
+                let target = (self.call_target)(*function).ok_or_else(|| outside(node, "call"))?;
+                self.work.push(Work::Call {
+                    owner: node,
+                    target,
+                    arity: arguments.len(),
+                });
+                for &argument in arguments.iter().rev() {
+                    self.work.push(Work::Visit(node.at(argument)));
+                }
             }
             NodeKind::Not(operand) => self.apply(
                 node,
@@ -440,20 +524,48 @@ impl<'g> Lower<'g, '_, '_> {
         args: [Option<SlotId>; 2],
         rep: Rep,
     ) -> SlotId {
+        self.located_kernel(node, kind, args, [None; 2], rep)
+    }
+
+    fn located_kernel(
+        &mut self,
+        node: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+        rep: Rep,
+    ) -> SlotId {
+        let op = self.operation(node, kind, args, readings);
+        let dst = self.builder.allocate(rep);
+        self.builder.push(Instr::Kernel { dst, op, args });
+        dst
+    }
+
+    fn operation(
+        &mut self,
+        node: CheckedNode<'g>,
+        kind: KernelOp<'g>,
+        args: [Option<SlotId>; 2],
+        readings: [Option<CheckedNode<'g>>; 2],
+    ) -> OpId {
         let op = OpId(self.ops.len());
         let operands = args.map(|slot| match slot.map(|slot| self.builder.rep(slot)) {
             Some(Rep::Boolean | Rep::Int { .. }) => Repr::Register,
             Some(Rep::Handle) | None => Repr::Handle,
         });
+        let sites = std::array::from_fn(|i| {
+            let reading = readings[i]?;
+            (matches!(self.builder.rep(args[i]?), Rep::Int { .. })
+                && matches!(reading.kind(), NodeKind::Local(_) | NodeKind::Literal(_)))
+            .then(|| reading.location().clone())
+        });
         self.ops.push(Operation {
             kind,
             operands,
             location: node.location().clone(),
-            sites: [None, None],
+            sites,
         });
-        let dst = self.builder.allocate(rep);
-        self.builder.push(Instr::Kernel { dst, op, args });
-        dst
+        op
     }
 
     fn jump(&mut self, to: BlockId, args: Vec<SlotId>) -> Result<(), PrepareFailure> {
@@ -478,6 +590,48 @@ impl<'g> Lower<'g, '_, '_> {
             },
         })
     }
+}
+
+fn native_arithmetic(
+    operator: Arithmetic,
+    left: Rep,
+    right: Rep,
+) -> Option<(Machine, NativeIntegerPlan, Rep)> {
+    let (Rep::Int { low: al, high: ah }, Rep::Int { low: bl, high: bh }) = (left, right) else {
+        return None;
+    };
+    let [al, ah, bl, bh] = [al, ah, bl, bh].map(i128::from);
+    let left = NativeIntegerInterval::new(al, ah).ok()?;
+    let right = NativeIntegerInterval::new(bl, bh).ok()?;
+    let (machine, op, low, high) = match operator {
+        Arithmetic::Add => (
+            Machine::Add,
+            NativeIntegerOperation::Add { left, right },
+            al + bl,
+            ah + bh,
+        ),
+        Arithmetic::Subtract => (
+            Machine::Subtract,
+            NativeIntegerOperation::Subtract { left, right },
+            al - bh,
+            ah - bl,
+        ),
+        Arithmetic::Multiply => {
+            let products = [al * bl, al * bh, ah * bl, ah * bh];
+            (
+                Machine::Multiply,
+                NativeIntegerOperation::Multiply { left, right },
+                products.into_iter().min()?,
+                products.into_iter().max()?,
+            )
+        }
+    };
+    let rep = Rep::Int {
+        low: i64::try_from(low).ok()?,
+        high: i64::try_from(high).ok()?,
+    };
+    let plan = NativeIntegerPlan::new(op, None).ok()?;
+    Some((machine, plan, rep))
 }
 
 fn outside(node: CheckedNode<'_>, form: &str) -> BodyFailure {

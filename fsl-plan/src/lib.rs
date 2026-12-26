@@ -12,7 +12,7 @@ mod operation;
 pub use blocks::{
     Block, BlockId, Edge, Function, FunctionId, Instr, Machine, OpId, Rep, SlotId, Terminator,
 };
-pub use body::{lower_body, BodyFailure};
+pub use body::{lower_body, BodyFailure, CallTarget};
 pub use calls::{CallGraph, CallKind};
 pub use coverage::coverage;
 pub use operation::{KernelOp, NativeArithmetic, Operation, Repr};

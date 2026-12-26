@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
+use filament_semantic_value::location::ExpressionLocation;
+
 use crate::CallKind;
 
 /// A function in the plan.
@@ -146,6 +148,8 @@ pub enum Terminator {
         resume: BlockId,
         /// Whether resumption requires a heap activation.
         kind: CallKind,
+        /// The checked call site used for frame admission and refusals.
+        location: ExpressionLocation,
     },
     /// Enter the callee with this function's return target.
     TailCall {
@@ -153,6 +157,8 @@ pub enum Terminator {
         callee: FunctionId,
         /// Its evaluated arguments in parameter order.
         args: Vec<SlotId>,
+        /// The checked call site used for frame admission and refusals.
+        location: ExpressionLocation,
     },
 }
 
@@ -270,6 +276,10 @@ mod tests {
                         args: vec![argument],
                         resume: BlockId(1),
                         kind: CallKind::Activation,
+                        location: ExpressionLocation::at(
+                            filament_semantic_value::location::ExpressionOwner::Expression,
+                            &[],
+                        ),
                     },
                 },
                 Block {
