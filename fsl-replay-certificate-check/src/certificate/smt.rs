@@ -35,8 +35,10 @@ use independent_query::{encode_refinement_query, encode_smt_query};
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_semantic_value::fairness::PropertyForm;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::automaton::BoundedKind;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
@@ -410,9 +412,12 @@ pub fn validate_smt_proof_basis(
     basis: &SmtProofBasis,
     ctx: &EvalContext<'_>,
 ) -> Result<Result<(), CertificateRejection>, fsl_foundation::stop_record::StopRecord> {
-    let SmtProofBasis::BoundedComplete { .. } = basis else {
+    // Deadlock freedom has no clause and an induction query.
+    if matches!(basis, SmtProofBasis::Inductive { .. })
+        && matches!(request.item, CheckItem::DeadlockFreedom)
+    {
         return Ok(Ok(()));
-    };
+    }
     let clause = match own_item_clause(&request.subject.package, &request.item, ctx) {
         Ok(clause) => clause,
         Err(ItemRefusal::Stopped(stop)) => return Err(stop),
@@ -430,8 +435,20 @@ fn validate_basis(
     clause: Option<&CheckedTemporalClause>,
     basis: &SmtProofBasis,
 ) -> Result<(), CertificateRejection> {
-    let SmtProofBasis::BoundedComplete { depth } = basis else {
-        return Ok(());
+    let depth = match basis {
+        SmtProofBasis::BoundedComplete { depth } => depth,
+        SmtProofBasis::Inductive { .. } => {
+            return if clause.is_some_and(has_induction_query) {
+                Ok(())
+            } else {
+                Err(CertificateRejection {
+                    rule: CertificateRule::ShapeMismatch,
+                    at: CertificateLocus::Query {
+                        part: QueryPart::Base,
+                    },
+                })
+            };
+        }
     };
     let Some(clause) = clause else {
         return Err(CertificateRejection {
@@ -456,6 +473,24 @@ fn validate_basis(
         });
     }
     Ok(())
+}
+
+/// Whether FR-315 writes induction queries for `clause`: not for a liveness
+/// clause, nor for a bounded clause other than a bounded `eventually` under
+/// `on each`.
+#[implements("FR-315-AC-4")]
+fn has_induction_query(clause: &CheckedTemporalClause) -> bool {
+    match clause.property_form() {
+        None | Some(PropertyForm::Liveness) => false,
+        Some(PropertyForm::BoundedMltl) => {
+            matches!(clause.activation(), Activation::Each { .. })
+                && matches!(
+                    super::automaton::shape::closure_shape(clause),
+                    Some((BoundedKind::Eventually, _, _))
+                )
+        }
+        Some(_) => clause.profile() == TemporalProfile::InfiniteTrace,
+    }
 }
 
 fn check_temporal(

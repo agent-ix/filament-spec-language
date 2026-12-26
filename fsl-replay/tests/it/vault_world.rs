@@ -1362,6 +1362,30 @@ mod tp4 {
         ));
     }
 
+    /// An uncertified inductive outcome is read against the item's form:
+    /// FR-315 writes no induction query for a TP-2 `on origin` item, so the
+    /// outcome proves nothing about it.
+    #[trace("TC-774", "FR-289-AC-3")]
+    #[test]
+    fn an_uncertified_induction_of_an_item_with_no_induction_query_proves_nothing() {
+        let world = tp2_world();
+        let settled = settle_smt_proof(
+            &tp2_request(&world),
+            &SmtProofOutcome {
+                basis: SmtProofBasis::Inductive { depth: 1 },
+                certificate: None,
+            },
+            &CertificateCheckLimits::default(),
+            &mut super::settlement_output_owner(),
+            &mut super::ctx(),
+        )
+        .expect("the fixture native construction succeeds");
+        assert!(
+            !matches!(settled, TerminalValue::Proved { .. }),
+            "{settled:?}"
+        );
+    }
+
     /// FR-290-AC-16: the SMT settlement of an accepted bounded certificate,
     /// the same proof without it, an independently replayed input counterexample and an
     /// inconclusive cvc5 run, each beside every cross-check verdict and
