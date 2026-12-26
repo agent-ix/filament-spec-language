@@ -1772,7 +1772,43 @@ impl<'a> Typer<'a> {
                     self.admit_unit_bounds(&typed)?;
                     match frames.pop() {
                         None => return Ok(typed),
-                        Some(frame) => self.accept(frame, typed, &mut frames)?,
+                        Some(frame) => match self.accept(frame, typed, &mut frames) {
+                            Ok(step) => step,
+                            Err(refusal) => {
+                                let Some(position) = frames.iter().rposition(|frame| {
+                                    matches!(frame, Frame::Collection(..))
+                                }) else {
+                                    return Err(refusal);
+                                };
+                                let Frame::Collection(frame) = frames.remove(position) else {
+                                    unreachable!();
+                                };
+                                if !frame.typed.is_empty() || frame.elements.len() != 1 {
+                                    return Err(refusal);
+                                }
+                                let frame = *frame;
+                                frames.truncate(position);
+                                let expected = ValueType::collection(
+                                    frame
+                                        .collection_type
+                                        .checked_copy(self.bounds(), self.storage())
+                                        .map_err(|stop| {
+                                            self.stopped(&frame.location, &stop)
+                                        })?,
+                                    self.bounds(),
+                                    self.storage(),
+                                )
+                                .map_err(|stop| self.stopped(&frame.location, &stop))?;
+                                self.collection_index_fallback(
+                                    frame.elements[0],
+                                    frame.collection_type.kind(),
+                                    Some(&expected),
+                                    &frame.location,
+                                    refusal,
+                                    &mut frames,
+                                )?
+                            }
+                        },
                     }
                 }
             };
