@@ -10,7 +10,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
 const RECORDS: &str = "record Seed { part: Int[2, 2]; }\n\
-    record Payload { part: Int[0, 3]; count: Int[0, 3]; ok: Boolean; free: Boolean; }";
+    record Payload { part: Int[0, 3]; workItems: Int[0, 3]; ok: Boolean; free: Boolean; }";
 
 fn fixture(send: bool, constraint: &str, max_candidates: u64) -> Fixture {
     let target = if send {
@@ -143,7 +143,7 @@ fn expand_target(system: &ProtocolSystem<'_, Sc>) -> Result<TargetExpansion, Exp
 #[trace("FR-206-AC-14")]
 fn narrowed_protocol_records_are_charged_before_the_residual_constraint() {
     let constraint =
-        "r.part = input.code and r.part <= seed.part and r.count <= 1 and r.ok and r.count != 0";
+        "r.part = input.code and r.part <= seed.part and r.workItems <= 1 and r.ok and r.workItems != 0";
     for send in [true, false] {
         let whole = fixture(send, &format!("not false and ({constraint})"), 64);
         let reference = expand_target(&system(&whole)).expect("whole domain");
@@ -179,7 +179,11 @@ fn narrowed_protocol_records_are_charged_before_the_residual_constraint() {
 #[trace("FR-206-AC-15")]
 fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
     for send in [true, false] {
-        let unsafe_first = fixture(send, "r.count div r.part = 0 and r.part = seed.part", 64);
+        let unsafe_first = fixture(
+            send,
+            "r.workItems div r.part = 0 and r.part = seed.part",
+            64,
+        );
         let before =
             expand_target(&system(&unsafe_first)).expect("enumerate past the possible fault");
         assert_eq!(before.undecided.len(), 16);
@@ -188,7 +192,11 @@ fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
             before
         );
 
-        let safe_first = fixture(send, "r.part = seed.part and r.count div r.part = 0", 16);
+        let safe_first = fixture(
+            send,
+            "r.part = seed.part and r.workItems div r.part = 0",
+            16,
+        );
         let after = expand_target(&system(&safe_first)).expect("exclude zero before division");
         assert!(after.undecided.is_empty());
         assert_eq!(after.successors, before.successors);

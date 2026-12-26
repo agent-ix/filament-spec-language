@@ -32,7 +32,6 @@ use super::s6a::separation::{
     InvocationBinding, Provenance, RuntimeValuePath, Separation, SeparationStep, StopReport, Trail,
     ValuePathStep, ValuePathSubject, WitnessClaim,
 };
-use super::slot_admission;
 use crate::context::EvalContext;
 use crate::simulation::model::{ReferenceBinding, ReferenceBindings};
 use crate::value::stop::{admit_occurrences, from_stop, into_stop, refused, undefined};
