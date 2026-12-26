@@ -5,6 +5,7 @@ use filament_exact::{length_amount, Stop, StorageLease};
 use filament_semantic_value::step_simulation::StepObligation;
 use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_base::model_check::settle::vocabulary::Row;
 use fsl_replay_base::outcome::ItemLabel;
@@ -156,6 +157,20 @@ pub fn certify_step_records<'r, 'p>(
     ctx: &mut EvalContext<'_>,
     output_owner: OutputAdmission,
 ) -> Result<StepCertification<'r, 'p>, StepCertificationError> {
+    let entries = selected_entries(request)?;
+    let (standing, rejected) = check_standing(request, entries, certificate, limits, ctx)?;
+    Ok(StepCertification {
+        standing,
+        rejected,
+        output_owner,
+        request,
+        entries,
+    })
+}
+
+fn selected_entries<'r>(
+    request: &'r RefinementSmtRequest<'_>,
+) -> Result<&'r [StepSimulationEntry], StepCertificationError> {
     let entries = request
         .package
         .checker_record()
@@ -173,6 +188,22 @@ pub fn certify_step_records<'r, 'p>(
     {
         return Err(StepCertificationError::Selection);
     }
+    Ok(entries)
+}
+
+fn check_standing(
+    request: &RefinementSmtRequest<'_>,
+    entries: &[StepSimulationEntry],
+    certificate: Option<&RefinementSmtCertificate>,
+    limits: &CertificateCheckLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<
+    (
+        BackendCertificate,
+        Option<(CertificateRule, SharedCertificateLocus, Option<usize>)>,
+    ),
+    StepCertificationError,
+> {
     let check = certificate
         .map(|certificate| check_refinement_smt_proof(request, certificate, limits, ctx));
     let (standing, rejection) = match check {
@@ -210,13 +241,34 @@ pub fn certify_step_records<'r, 'p>(
         }
         None => None,
     };
-    Ok(StepCertification {
-        standing,
-        rejected,
-        output_owner,
-        request,
-        entries,
-    })
+    Ok((standing, rejected))
+}
+
+/// Settle a complete UNSAT query group over the selected checked refinement.
+/// Linked providers are admitted here only for rows with no hypotheses. The
+/// same FR-314 check classifies the certificate and an absent proof stays
+/// uncertified, as for the existing individual step records.
+#[implements("FR-146-AC-7", "FR-146-AC-8", "FR-950-AC-6")]
+pub fn settle_linked_refinement_proof(
+    request: &RefinementSmtRequest<'_>,
+    certificate: Option<&RefinementSmtCertificate>,
+    limits: &CertificateCheckLimits,
+    (index, backend): (RequestIndex, BackendId),
+    ctx: &mut EvalContext<'_>,
+) -> Result<crate::TerminalRecord, StepCertificationError> {
+    let entries = selected_entries(request)?;
+    if !entries[0].record().hypotheses.is_empty() {
+        return Err(StepCertificationError::Selection);
+    }
+    let (standing, rejected) = check_standing(request, entries, certificate, limits, ctx)?;
+    let certificate = match rejected {
+        Some((rule, at, _)) => BackendCertificate::Rejected { rule, at },
+        None => standing,
+    };
+    Ok(
+        settle_step_simulation(StepBackendOutcome::Holds { certificate })
+            .into_terminal(index, backend),
+    )
 }
 
 /// Retain the actual rejection only after its native query mapping is known.

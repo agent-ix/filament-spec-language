@@ -1756,15 +1756,25 @@ fn work<'a>(
                     .iter()
                     .any(|clause| clause.occurrence() == Some(&item.claim)) =>
         {
-            super::hyper_route::hyper_item(
-                analysis,
-                binding,
-                *limits,
-                provision,
-                &item.claim,
-                item.request_index,
-                form,
-            )
+            if let Some(engine) = smt_engine {
+                crate::provider::hyper_smt_item(
+                    analysis,
+                    (item, engine.id()),
+                    binding,
+                    engines,
+                    (limits, shared),
+                )
+            } else {
+                super::hyper_route::hyper_item(
+                    analysis,
+                    binding,
+                    *limits,
+                    provision,
+                    &item.claim,
+                    item.request_index,
+                    form,
+                )
+            }
             .unwrap_or_else(absent)
         }
         Some(ItemForm::Temporal(form))
@@ -1809,14 +1819,23 @@ fn work<'a>(
                 && !super::document::timed(package)
                 && super::refinement_item::refinement_at(package, &item.claim).is_some() =>
         {
-            super::refinement_item::refinement_item(
-                analysis,
-                binding,
-                *limits,
-                &item.claim,
-                item.request_index,
-                form,
-            )
+            if let Some(engine) = smt_engine {
+                crate::provider::refinement_smt_item(
+                    (package, item, engine.id()),
+                    binding,
+                    engines,
+                    (limits, shared),
+                )
+            } else {
+                super::refinement_item::refinement_item(
+                    analysis,
+                    binding,
+                    *limits,
+                    &item.claim,
+                    item.request_index,
+                    form,
+                )
+            }
             .unwrap_or_else(absent)
         }
         Some(ItemForm::Temporal(form))

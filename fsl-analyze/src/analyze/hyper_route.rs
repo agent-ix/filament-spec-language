@@ -312,7 +312,7 @@ pub(super) fn hyper_item<'a>(
                                 |_, alias| slot_of(alias),
                                 &exec,
                             ) {
-                                Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                                Ok(wire) => EngineReport::Hyper(Box::new(record), wire, None),
                                 Err(cause) => EngineReport::Refused(*cause),
                             }
                         }
@@ -1096,7 +1096,7 @@ fn run_relation<'a>(
                     },
                     &exec,
                 ) {
-                    Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
+                    Ok(wire) => EngineReport::Hyper(Box::new(record), wire, None),
                     Err(cause) => EngineReport::Refused(*cause),
                 }
             }

@@ -4215,6 +4215,7 @@ pub(crate) enum EngineReport {
     Hyper(
         Box<fsl_replay::HyperRecord>,
         Option<fsl_replay::ReferenceOutput>,
+        Option<fsl_replay::CrossCheckRun>,
     ),
     /// EN-1's record, settled by `settle_model_check`.
     Model(Box<ModelCheckRecord>),
@@ -7425,7 +7426,7 @@ fn settle(
         EngineReport::ConsumingUse { .. } => {
             unreachable!("consuming-use reports are unwrapped before settlement")
         }
-        EngineReport::Hyper(hyper, wire) => fallible_arm(|| {
+        EngineReport::Hyper(hyper, wire, cross_check) => fallible_arm(|| {
             let (terminal_record, hyper) = <TerminalRecord as TerminalRecordSettlement>::of_hyper(
                 index,
                 backend,
@@ -7434,9 +7435,19 @@ fn settle(
                 exec.builder(),
             )
             .map_err(AnalyzeRefusal::HyperTerminalRetention)?;
+            let terminal_record = match cross_check {
+                Some(run) => crate::provider::apply_cross_check(terminal_record, run),
+                None => terminal_record,
+            };
+            let disagreement = matches!(
+                terminal_record.value(),
+                fsl_replay::TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::CrossCheckDisagreement { .. }
+                )
+            );
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
-                hyper_check: Some(hyper),
-                backend_counterexample: wire,
+                hyper_check: (!disagreement).then_some(hyper),
+                backend_counterexample: if disagreement { None } else { wire },
                 ..AnalyzeRecord::of(index, terminal(terminal_record))
             })
         })?,

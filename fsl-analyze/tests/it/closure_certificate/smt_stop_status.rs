@@ -162,7 +162,7 @@ fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
                 clause: clause.clause(),
                 letters: &letters,
             },
-            None,
+            Some(&item.claim),
         )
         .subject;
     let request = AnalyzeRequest {

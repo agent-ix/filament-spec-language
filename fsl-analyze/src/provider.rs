@@ -2,12 +2,16 @@
 //! FR-280's in-process provider boundary over the same admitted analyze request.
 
 mod emission;
+mod hyper;
 mod induction;
+mod refinement;
 mod temporal;
 mod value;
 pub(crate) use emission::{
     emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
 };
+pub(crate) use hyper::item as hyper_smt_item;
+pub use hyper::{BoundHyperSmt, HyperSmtFailure, HyperSmtSelection};
 pub(crate) use induction::RetainedAuthoredInduction;
 pub use induction::{
     induction_check_limits, AuthoredInductionDocument, AuthoredInductionScope,
@@ -15,6 +19,8 @@ pub use induction::{
     InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
     InductionSelectionRefusal,
 };
+pub(crate) use refinement::item as refinement_smt_item;
+pub use refinement::{RefinementSmtFailure, RefinementSmtSelection};
 pub(crate) use temporal::item as temporal_smt_item;
 pub use temporal::{TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection};
 
@@ -1701,6 +1707,21 @@ pub enum ProviderTarget<'r> {
     Contract(&'r fsl_replay::contract_check::ContractClaim),
     /// An authored temporal formula over its already selected model subject.
     Temporal(&'r TemporalSmtSelection<'r>),
+    /// A checked model refinement with its concrete and abstract subjects.
+    Refinement(&'r RefinementSmtSelection<'r>),
+    /// A checked universal two-run item over the exact selected subjects.
+    Hyper(&'r HyperSmtSelection<'r>),
+}
+
+impl ProviderTarget<'_> {
+    fn temporal_projection(&self) -> Option<&temporal::TemporalProviderItem<'_>> {
+        match self {
+            Self::Temporal(selected) => Some(selected.projection()),
+            Self::Refinement(selected) => Some(selected.projection()),
+            Self::Hyper(selected) => Some(selected.projection()),
+            _ => None,
+        }
+    }
 }
 
 /// The members of a `composition` provider item beside its claim (FSpec
@@ -2142,7 +2163,7 @@ fn request_item_wire(
                 serde_json::json!(composition.assumptions()),
             );
         }
-        if let ProviderTarget::Temporal(temporal) = target {
+        if let Some(temporal) = target.temporal_projection() {
             members.insert(
                 "temporal".to_owned(),
                 temporal.wire(graph, bounds, storage)?,
@@ -2276,6 +2297,8 @@ pub enum ProviderPluginInput {
 pub struct ProviderAnswer {
     induction: Option<induction::Evidence>,
     temporal_smt: Option<Box<temporal::Contribution>>,
+    refinement_smt: Option<Box<refinement::Contribution>>,
+    hyper_smt: Option<Box<hyper::Contribution>>,
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
@@ -2299,6 +2322,8 @@ impl ProviderAnswer {
             verdict,
             induction: None,
             temporal_smt: None,
+            refinement_smt: None,
+            hyper_smt: None,
             plugin: None,
             cross_check: None,
             _storage: None,
@@ -2923,6 +2948,8 @@ enum ProviderSelection<'a> {
         filament_exact::ValueLimits,
     ),
     Temporal(Box<TemporalSmtSelection<'a>>),
+    Refinement(Box<RefinementSmtSelection<'a>>),
+    Hyper(Box<HyperSmtSelection<'a>>),
 }
 
 struct PackageCompositionScope<'a> {
@@ -2940,7 +2967,7 @@ impl ProviderSelection<'_> {
     fn is_err(&self) -> bool {
         match self {
             Self::Composition(_, _) => false,
-            Self::Temporal(_) => false,
+            Self::Temporal(_) | Self::Refinement(_) | Self::Hyper(_) => false,
             Self::Value(selection, _) => selection.is_err(),
             Self::Contract(selection, _, _) => selection.is_err(),
         }
@@ -2952,6 +2979,8 @@ impl ProviderSelection<'_> {
             Self::Value(Ok(target), _) => Some(ProviderTarget::Value(target)),
             Self::Contract(Ok(request), _, _) => Some(ProviderTarget::Contract(&request.claim)),
             Self::Temporal(target) => Some(ProviderTarget::Temporal(target)),
+            Self::Refinement(target) => Some(ProviderTarget::Refinement(target)),
+            Self::Hyper(target) => Some(ProviderTarget::Hyper(target)),
             Self::Value(Err(_), _) | Self::Contract(Err(_), _, _) => None,
         }
     }
@@ -2970,7 +2999,9 @@ impl ProviderSelection<'_> {
                 (target.solver_obligation_form(), Capability::ValueValidity)
             }
             Self::Contract(_, _, _) => (None, Capability::OperationContract),
-            Self::Value(Err(_), _) | Self::Temporal(_) => return None,
+            Self::Value(Err(_), _) | Self::Temporal(_) | Self::Refinement(_) | Self::Hyper(_) => {
+                return None;
+            }
         };
         if form.is_some_and(|form| allowed.contains(&form)) {
             return None;
@@ -3715,8 +3746,9 @@ pub(crate) fn settle_items(
         let projected_rows = targets.iter().try_fold(0usize, |total, target| {
             let rows = match target {
                 ProviderTarget::Composition(_) => 1,
-                ProviderTarget::Temporal(selected) => selected.projected_rows(),
-                _ => 0,
+                _ => target
+                    .temporal_projection()
+                    .map_or(0, temporal::TemporalProviderItem::projected_rows),
             };
             total.checked_add(rows).ok_or_else(provider_capacity_stop)
         });
@@ -3824,7 +3856,11 @@ pub(crate) fn settle_items(
                         defect(ToolFailure::UnroutedItem)
                     }
                     Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
-                    Some(answer) if !request.accepts_temporal_smt(local_index, &answer) => {
+                    Some(answer)
+                        if !request.accepts_temporal_smt(local_index, &answer)
+                            || !request.accepts_refinement_smt(local_index, &answer)
+                            || !request.accepts_hyper_smt(local_index, &answer) =>
+                    {
                         defect(ToolFailure::UnroutedItem)
                     }
                     Some(answer) if !request.accepts_evidence(local_index, index, &answer) => {
@@ -3910,6 +3946,12 @@ pub(crate) fn finish(
     let mut universe_selectors = &[][..];
     let target = match work.selection {
         ProviderSelection::Temporal(target) => return temporal::finish(&target, settled, engine),
+        ProviderSelection::Refinement(target) => {
+            return refinement::finish(&target, settled, engine, exec)
+        }
+        ProviderSelection::Hyper(target) => {
+            return hyper::finish(&target, settled, engine, exec, output)
+        }
         ProviderSelection::Value(Ok(target), value) => Some((*target, value)),
         ProviderSelection::Value(Err(ValueCheckSelection::NoForm), _)
         | ProviderSelection::Contract(
@@ -4131,7 +4173,10 @@ fn with_cross_check(
 }
 
 #[implements("FR-1065-AC-6", "FR-1065-AC-8")]
-fn apply_cross_check(record: TerminalRecord, run: fsl_replay::CrossCheckRun) -> TerminalRecord {
+pub(crate) fn apply_cross_check(
+    record: TerminalRecord,
+    run: fsl_replay::CrossCheckRun,
+) -> TerminalRecord {
     match TerminalRecordCrossCheck::with_cross_check(record, run) {
         Ok(record) => record,
         Err(refused) => refused.record,

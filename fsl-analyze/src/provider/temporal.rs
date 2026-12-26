@@ -34,19 +34,24 @@ use std::sync::Arc;
 
 /// The existing temporal clause subject paired with its checked analyze item.
 pub struct TemporalSmtSelection<'a> {
-    item: &'a ClaimItem,
+    selected: TemporalProviderItem<'a>,
     subject: ClauseSubject<'a>,
-    backend: BackendId,
-    source: SubjectSelection,
     basis: SmtProofBasis,
-    smt_run: SmtRunLimits,
-    binding: Arc<()>,
+}
+
+/// The native envelope projection shared by linked temporal-family targets.
+pub(super) struct TemporalProviderItem<'a> {
+    pub item: &'a ClaimItem,
+    pub backend: BackendId,
+    pub source: SubjectSelection,
+    pub smt_run: SmtRunLimits,
+    pub binding: Arc<()>,
 }
 
 impl TemporalSmtSelection<'_> {
     /// The occurrence selected by this provider request.
     pub fn claim(&self) -> &OccurrenceKey {
-        &self.item.claim
+        &self.selected.item.claim
     }
 
     /// The proof basis of the admitted formula and caller horizon.
@@ -66,12 +71,13 @@ impl TemporalSmtSelection<'_> {
             return Ok(None);
         };
         subject.binding.universe_selectors = self
+            .selected
             .source
             .universes
             .iter()
             .map(DocumentSelection::reference)
             .collect();
-        let Some(ItemForm::Temporal(temporal)) = &self.item.form else {
+        let Some(ItemForm::Temporal(temporal)) = &self.selected.item.form else {
             return Ok(None);
         };
         let request = CertificateRequest {
@@ -84,14 +90,28 @@ impl TemporalSmtSelection<'_> {
             smt_encoding: temporal.smt_encoding.unwrap_or_default(),
         };
         BoundSmtProofRequest::for_item(
-            self.item,
-            self.backend.clone(),
+            self.selected.item,
+            self.selected.backend.clone(),
             request,
-            Some((Arc::clone(&self.binding), self.basis)),
+            Some((Arc::clone(&self.selected.binding), self.basis)),
             exec,
         )
     }
 
+    pub(super) fn projection(&self) -> &TemporalProviderItem<'_> {
+        &self.selected
+    }
+
+    fn accepts(&self, evidence: &TemporalSmtOutcomeEvidence) -> bool {
+        evidence.belongs_to_provider_selection(&self.selected.binding)
+            && evidence.request_index() == self.selected.item.request_index
+            && evidence.claim() == self.claim()
+            && evidence.backend() == &self.selected.backend
+            && evidence.cross_check_runs().len() <= 1
+    }
+}
+
+impl TemporalProviderItem<'_> {
     pub(super) fn wire(
         &self,
         graph: &WireGraph,
@@ -136,14 +156,6 @@ impl TemporalSmtSelection<'_> {
             Some(ItemForm::Temporal(temporal)) => temporal.proof_bounds.len() + 1,
             _ => 0,
         }
-    }
-
-    fn accepts(&self, evidence: &TemporalSmtOutcomeEvidence) -> bool {
-        evidence.belongs_to_provider_selection(&self.binding)
-            && evidence.request_index() == self.item.request_index
-            && evidence.claim() == self.claim()
-            && evidence.backend() == &self.backend
-            && evidence.cross_check_runs().len() <= 1
     }
 }
 
@@ -217,7 +229,7 @@ impl ProviderRequest<'_> {
             ProviderVerdict::Unknown,
         )?;
         answer.temporal_smt = Some(Box::new(Contribution::Failure {
-            binding: Arc::clone(&selected.binding),
+            binding: Arc::clone(&selected.selected.binding),
             cause,
         }));
         Ok(answer)
@@ -238,7 +250,7 @@ impl ProviderRequest<'_> {
             (
                 Some(ProviderTarget::Temporal(selected)),
                 Some(Contribution::Failure { binding, .. }),
-            ) => Arc::ptr_eq(&selected.binding, binding),
+            ) => Arc::ptr_eq(&selected.selected.binding, binding),
             (Some(ProviderTarget::Temporal(_)), None) | (_, Some(_)) => false,
             (_, None) => true,
         }
@@ -282,6 +294,28 @@ pub(crate) fn item<'a>(
         },
         _ => return None,
     };
+    let selected = checked_projection(item, backend, binding, limits);
+    let selected = TemporalSmtSelection {
+        selected,
+        subject,
+        basis,
+    };
+    work(
+        (package, item, backend),
+        binding,
+        engines,
+        (limits, shared),
+        selected.selected.smt_run,
+        ProviderSelection::Temporal(Box::new(selected)),
+    )
+}
+
+pub(super) fn checked_projection<'a>(
+    item: &'a ClaimItem,
+    backend: &BackendId,
+    binding: &SubjectBinding<'a>,
+    limits: &AnalyzeLimits,
+) -> TemporalProviderItem<'a> {
     let source = SubjectSelection {
         initial_states: binding.initial.iter().map(DocumentSelection::of).collect(),
         universes: binding
@@ -292,12 +326,31 @@ pub(crate) fn item<'a>(
         ..SubjectSelection::default()
     };
     let mut smt_run = limits.engines.smt_run_limits();
-    if let Some(steps) = form.smt_max_solver_steps {
-        smt_run.max_solver_steps = steps.get();
+    if let Some(ItemForm::Temporal(form)) = &item.form {
+        if let Some(steps) = form.smt_max_solver_steps {
+            smt_run.max_solver_steps = steps.get();
+        }
+        if let Some(time) = form.smt_max_solver_time {
+            smt_run.max_solver_time = time.get();
+        }
     }
-    if let Some(time) = form.smt_max_solver_time {
-        smt_run.max_solver_time = time.get();
+    TemporalProviderItem {
+        item,
+        backend: backend.clone(),
+        source,
+        smt_run,
+        binding: Arc::new(()),
     }
+}
+
+pub(super) fn work<'a>(
+    (package, item, backend): (&'a CheckedPackage, &'a ClaimItem, &BackendId),
+    binding: &SubjectBinding<'a>,
+    engines: &Engines,
+    (limits, shared): (&AnalyzeLimits, Option<Shared<'a>>),
+    smt_run: SmtRunLimits,
+    selection: ProviderSelection<'a>,
+) -> Option<AnalyzeItem<'a>> {
     let mut registry = Registry::new();
     for descriptor in engines.registrations() {
         registry.register(descriptor.clone()).ok()?;
@@ -308,7 +361,11 @@ pub(crate) fn item<'a>(
         item.backend.as_ref(),
     )
     .into_iter()
-    .find(|routed| routed.kind() == item.kind && routed.occurrence() == &item.claim)?
+    .find(|routed| routed.kind() == item.kind && routed.occurrence() == &item.claim)
+    .or_else(|| match &selection {
+        ProviderSelection::Hyper(selected) => selected.routed(package, &registry),
+        _ => None,
+    })?
     .with_options(item.options.backend_options.clone());
     let CandidateOutcome::Candidates(candidates) = routed.candidates() else {
         return None;
@@ -320,18 +377,16 @@ pub(crate) fn item<'a>(
     {
         return None;
     }
-    let selected = TemporalSmtSelection {
-        item,
-        subject,
-        backend: backend.clone(),
-        source,
-        basis,
-        smt_run,
-        binding: Arc::new(()),
-    };
     Some(AnalyzeItem::new_with_provider(
         item.request_index,
-        crate::claim_family::claim_family(package, ItemKind::Formula, &item.claim),
+        crate::claim_family::claim_family(
+            package,
+            match &item.form {
+                Some(ItemForm::Temporal(form)) => form.item_kind,
+                _ => return None,
+            },
+            &item.claim,
+        ),
         item.kind,
         backend.as_str(),
         ProviderWork {
@@ -344,7 +399,7 @@ pub(crate) fn item<'a>(
             value_max_cases: None,
             smt_run,
             induction_check: Default::default(),
-            selection: ProviderSelection::Temporal(Box::new(selected)),
+            selection,
         },
     ))
 }
@@ -400,7 +455,7 @@ pub(super) fn finish(
                         InstanceStop::Refused(refusal) => refusal,
                         InstanceStop::Inconclusive(cause) => {
                             let record = TerminalRecord::inconclusive(
-                                target.item.request_index,
+                                target.selected.item.request_index,
                                 engine.id().clone(),
                                 cause,
                             );
@@ -459,7 +514,7 @@ pub(super) fn finish(
     ))
 }
 
-fn unsupported(reason: &'static str) -> Refusal {
+pub(super) fn unsupported(reason: &'static str) -> Refusal {
     Refusal::unsupported_with_detail(
         fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
         serde_json::Map::from_iter([
@@ -469,7 +524,7 @@ fn unsupported(reason: &'static str) -> Refusal {
     )
 }
 
-fn encoding_refusal(refusal: SmtEncodingRefusal) -> Refusal {
+pub(super) fn encoding_refusal(refusal: SmtEncodingRefusal) -> Refusal {
     use fsl_eval::smt::{Measure, Refusal as SmtRefusal};
     use fsl_replay::ModelCheckLimit;
     match refusal {
