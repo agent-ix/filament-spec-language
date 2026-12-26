@@ -283,6 +283,7 @@ type Parsed<T> = Result<Option<T>, Stop>;
 /// refuses any other shape; each original declaration key is admitted under
 /// `storage` as it is read.
 #[ix_trace_rs::string_edge]
+#[implements("NFR-011-AC-4")]
 fn take_effective<'t>(
     text: &'t str,
     bounds: &Bounds,
@@ -331,15 +332,8 @@ fn take_effective<'t>(
         };
         rest = after;
     }
-    let mut id: Option<EffectiveId> = None;
-    for original in originals.into_iter().rev() {
-        id = Some(EffectiveId::construct(
-            id.as_ref(),
-            original,
-            bounds,
-            storage,
-        )?);
-    }
+    let links = originals.into_iter().rev().map(Ok::<_, Stop>);
+    let id = EffectiveId::from_chain(links, bounds, storage)?;
     Ok(id.map(|id| (id, rest)))
 }
 

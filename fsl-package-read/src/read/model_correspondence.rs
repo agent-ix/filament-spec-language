@@ -157,6 +157,7 @@ impl Cursor<'_> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("NFR-011-AC-4")]
     fn optional_effective_id(&mut self) -> Result<Option<EffectiveId>, Failure> {
         let marker = self.text()?;
         if marker == "none" {
@@ -176,17 +177,8 @@ impl Cursor<'_> {
 
         // The owner chain is encoded recursively but consumed iteratively:
         // one original key per `some`, from its innermost owner outward.
-        let mut identity = None;
-        for _ in 0..depth {
-            let original = self.original_key()?;
-            identity = Some(crate::exact::effective_id(
-                identity.as_ref(),
-                original,
-                self.bounds,
-                self.storage,
-            )?);
-        }
-        Ok(identity)
+        let (bounds, storage) = (self.bounds, self.storage);
+        EffectiveId::from_chain((0..depth).map(|_| self.original_key()), bounds, storage)
     }
 
     fn original_key(&mut self) -> Result<OriginalDeclarationKey, Failure> {

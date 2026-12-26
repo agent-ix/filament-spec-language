@@ -195,6 +195,7 @@ pub trait EffectiveIdReadExt: Sized {
 }
 
 impl EffectiveIdReadExt for EffectiveIdRead {
+    #[implements("NFR-011-AC-4")]
     fn typed(
         &self,
         bounds: &filament_exact::Bounds,
@@ -208,23 +209,15 @@ impl EffectiveIdReadExt for EffectiveIdRead {
                 storage,
             )
         };
-        let mut members = Vec::new();
-        let mut root = self;
-        while let Some(owner) = root.owner_effective_type.as_deref() {
-            members.push(&root.original);
-            root = owner;
+        let mut members = vec![&self.original];
+        let mut held = self;
+        while let Some(owner) = held.owner_effective_type.as_deref() {
+            members.push(&owner.original);
+            held = owner;
         }
-        let mut effective =
-            filament_exact::EffectiveId::construct(None, key(&root.original)?, bounds, storage)?;
-        for original in members.iter().rev() {
-            effective = filament_exact::EffectiveId::construct(
-                Some(&effective),
-                key(original)?,
-                bounds,
-                storage,
-            )?;
-        }
-        Ok(effective)
+        let links = members.into_iter().rev().map(key);
+        let effective = filament_exact::EffectiveId::from_chain(links, bounds, storage)?;
+        Ok(effective.expect("the chain holds at least its own declaration"))
     }
 }
 

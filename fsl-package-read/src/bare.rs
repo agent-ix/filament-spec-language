@@ -3094,25 +3094,20 @@ fn node_value(
     key(&id, member, index)
 }
 
+#[implements("NFR-011-AC-4")]
 fn effective_id(
     effective: &EffectiveJson,
     malformed: &impl Fn(IdentityMember) -> IdentityFileRefusal,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<EffectiveId, IdentityFileRefusal> {
-    let mut chain = effective.chain.iter();
-    let first = chain
-        .next()
-        .ok_or_else(|| malformed(IdentityMember::ExactIdentity))?;
-    let link = |owner: Option<&EffectiveId>, link: &LinkJson| {
-        let original = crate::exact::original_key(&link.package, &link.node, bounds, storage)?;
-        crate::exact::effective_id(owner, original, bounds, storage)
-    };
-    let mut id = link(None, first).map_err(identity_stopped("identity-file-effective-id"))?;
-    for next in chain {
-        id = link(Some(&id), next).map_err(identity_stopped("identity-file-effective-id"))?;
-    }
-    Ok(id)
+    let links = effective
+        .chain
+        .iter()
+        .map(|link| crate::exact::original_key(&link.package, &link.node, bounds, storage));
+    EffectiveId::from_chain(links, bounds, storage)
+        .map_err(identity_stopped("identity-file-effective-id"))?
+        .ok_or_else(|| malformed(IdentityMember::ExactIdentity))
 }
 
 mod carried;

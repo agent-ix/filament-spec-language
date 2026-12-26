@@ -217,6 +217,7 @@ impl<'a, E: PolicyBudgetFailure> Budget<'a, E> {
         Ok(true)
     }
     /// Clone an effective identity under the existing caller's budget.
+    #[ix_trace_rs::implements("NFR-011-AC-4")]
     pub fn effective(
         &self,
         effective: &filament_exact::EffectiveId,
@@ -226,26 +227,17 @@ impl<'a, E: PolicyBudgetFailure> Budget<'a, E> {
             self.work(original.package().len())?;
             self.work(original.node().len())?;
         }
-        let mut copy: Option<filament_exact::EffectiveId> = None;
-        for original in effective.owner_chain() {
-            let key = OriginalDeclarationKey::construct(
+        let links = effective.owner_chain().iter().map(|original| {
+            OriginalDeclarationKey::construct(
                 original.package().to_owned(),
                 original.node().to_owned(),
                 self.bounds,
                 self.storage,
             )
-            .map_err(Self::stop)?;
-            copy = Some(
-                filament_exact::EffectiveId::construct(
-                    copy.as_ref(),
-                    key,
-                    self.bounds,
-                    self.storage,
-                )
-                .map_err(Self::stop)?,
-            );
-        }
-        copy.ok_or_else(E::invalid)
+        });
+        filament_exact::EffectiveId::from_chain(links, self.bounds, self.storage)
+            .map_err(Self::stop)?
+            .ok_or_else(E::invalid)
     }
     /// Preserve the first policy failure while unwinding through a writer.
     pub fn bridge(&self, error: E) -> Error {

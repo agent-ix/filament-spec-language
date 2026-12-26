@@ -196,6 +196,7 @@ fn copy_text(
     Ok((copied, lease))
 }
 
+#[implements("NFR-011-AC-4")]
 fn copy_object_reference(
     value: &ObjectReference,
     exec: &EvalContext<'_>,
@@ -203,19 +204,13 @@ fn copy_object_reference(
     let bounds = exec.bounds();
     let storage = exec.builder();
     let universe = UniverseId::construct(value.universe().root_type().clone(), bounds, storage)?;
-    let mut object_type = None;
-    for part in value.object_type().owner_chain() {
+    let links = value.object_type().owner_chain().iter().map(|part| {
         bounds.poll()?;
         let (package, _package_storage) = copy_text(part.package(), exec)?;
         let (node, _node_storage) = copy_text(part.node(), exec)?;
-        let declaration = OriginalDeclarationKey::construct(package, node, bounds, storage)?;
-        object_type = Some(EffectiveId::construct(
-            object_type.as_ref(),
-            declaration,
-            bounds,
-            storage,
-        )?);
-    }
+        OriginalDeclarationKey::construct(package, node, bounds, storage)
+    });
+    let object_type = EffectiveId::from_chain(links, bounds, storage)?;
     let object_type = object_type.expect("an effective id has at least one owner-chain entry");
     let (object, _object_storage) = copy_text(value.object().as_str(), exec)?;
     let object = ObjectId::construct(object, bounds, storage)?;
