@@ -257,6 +257,8 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     /// bounds of future operators along a nesting path below it.
     reach: Vec<i128>,
     stamps: Vec<i128>,
+    /// Point stamps ordered by tick, usable as a position index.
+    exact_points: bool,
     margin: i128,
     watermark: i128,
     letters: &'a mut L,
@@ -443,6 +445,14 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
                         .is_some_and(|id| letters.reads_captures(id))
             })
             .collect();
+        let stamps: Vec<_> = trace
+            .positions
+            .iter()
+            .map(|position| i128::from(position.stamp))
+            .collect();
+        let exact_points = trace.clock.cover == super::cover::ClockCover::Exact
+            && trace.intervals.iter().all(Option::is_none)
+            && stamps.is_sorted();
         Ok(Run {
             captured,
             clause,
@@ -453,11 +463,8 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
             journal: Vec::new(),
             plan,
             reach,
-            stamps: trace
-                .positions
-                .iter()
-                .map(|position| i128::from(position.stamp))
-                .collect(),
+            stamps,
+            exact_points,
             margin: trace.margin(),
             watermark: trace.progress.watermark.inclusive(),
             letters,
@@ -674,6 +681,14 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     /// One past the last position the run reads.
     fn end(&self) -> usize {
         self.base.saturating_add(self.stamps.len())
+    }
+
+    /// The positions of exact stamps in the inclusive interval.
+    #[implements("FR-501-AC-34")]
+    fn point_range(&self, lower: i128, upper: i128) -> std::ops::Range<usize> {
+        let start = self.stamps.partition_point(|stamp| *stamp < lower);
+        let end = self.stamps.partition_point(|stamp| *stamp <= upper);
+        self.base.saturating_add(start)..self.base.saturating_add(end)
     }
 
     /// The key of `class` at `position` for the activation being evaluated.
@@ -941,6 +956,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     /// when two of them give differing valuations of the atom, it is
     /// `ConflictingValuation` at every position of that stamp (FR-501
     /// "Verdicts"), whatever order they were listed in.
+    #[implements("FR-501-AC-34")]
     fn read_atom(&mut self, node: usize, position: usize) -> Result<(), Stop> {
         let silent = position >= self.trace.observed;
         self.visit(if silent {
@@ -950,12 +966,16 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         })?;
         let class = self.class(node);
         let stamp = self.stamp(position)?;
-        let mut group = Vec::new();
-        for (index, candidate) in self.stamps.iter().enumerate() {
-            if *candidate == stamp {
-                group.push(self.base.saturating_add(index));
-            }
-        }
+        let group: Vec<_> = if self.exact_points {
+            self.point_range(stamp, stamp).collect()
+        } else {
+            self.stamps
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| **candidate == stamp)
+                .map(|(index, _)| self.base.saturating_add(index))
+                .collect()
+        };
         // The letter at a position is the value of every atom there, read in
         // clause-node order (ADR-018 UE-1): the atoms before `class` are read
         // first, so an undefined one is known when `class` is refused.
@@ -990,9 +1010,10 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         Ok(())
     }
 
-    /// One visit of the scan `node` at `position`: scan every position in the
-    /// scan's direction (one visit each), keep the ones whose stamp lies in
-    /// the interval, and read what a continuation could still add.
+    /// One visit of the scan `node` at `position`: scan eligible exact
+    /// positions or classify covered positions, and read what a continuation
+    /// could still add.
+    #[implements("FR-501-AC-34")]
     fn scan(&mut self, node: usize, position: usize) -> Result<ScanFrame, Stop> {
         let silent = position >= self.trace.observed;
         self.visit(if silent {
@@ -1007,15 +1028,30 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             return Err(fault("finite-window-interval-is-bounded").into());
         };
         let forward = scan.base.direction() == Direction::Future;
-        let order: Vec<usize> = if forward {
-            (position..self.end()).collect()
-        } else {
-            (self.base..=position).rev().collect()
-        };
         let anchor = self.stamp(position)?;
+        let range = if self.exact_points {
+            let lower = i128::from(lower);
+            let upper = i128::from(upper);
+            if forward {
+                let eligible = self.point_range(anchor + lower, anchor + upper);
+                eligible.start.max(position)..eligible.end
+            } else {
+                let eligible = self.point_range(anchor - upper, anchor - lower);
+                eligible.start..eligible.end.min(position.saturating_add(1))
+            }
+        } else if forward {
+            position..self.end()
+        } else {
+            self.base..position.saturating_add(1)
+        };
         let anchor_extent = self.extent(position)?;
         let mut candidates: Vec<Candidate> = Vec::new();
-        for candidate in order {
+        for offset in 0..range.len() {
+            let candidate = if forward {
+                range.start + offset
+            } else {
+                range.end - 1 - offset
+            };
             self.visit(if candidate >= self.trace.observed {
                 WindowVisit::SilentScan
             } else {

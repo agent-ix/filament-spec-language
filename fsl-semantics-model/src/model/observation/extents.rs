@@ -20,6 +20,8 @@ use filament_semantic_value::relationship_extent::{
     TableRefusal,
 };
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::eval_storage::{LeasedVec, BUILDER_BYTES_SETTING};
+use fsl_foundation::exec::StorageOwner;
 use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 use std::sync::Arc;
@@ -76,13 +78,14 @@ impl PopulationEnumerator<DeclarationKey> for Replay {
 /// traversal, or partial with the failure.
 pub type PopulationManifest<'t> = ManifestOutcome<'t, DeclarationKey, PopulationEnumerationFailure>;
 
-/// Traverse the package's population declarations once and retain the rows
-/// of the closed manifest, so each state replays them with its own
-/// completeness.
+/// Validate the package's population rows in ascending declaration order.
+/// Each state replays them with its own completeness when a reader requests
+/// a manifest.
 ///
 /// # Errors
 ///
 /// A `Fault` when the traversal does not close, or the kernel stop.
+#[implements("NFR-141-AC-32")]
 pub(super) fn build_population_rows<E>(
     types: &TypeEnvironment,
     enumerator: &mut E,
@@ -93,13 +96,35 @@ pub(super) fn build_population_rows<E>(
 where
     E: PopulationEnumerator<DeclarationKey, Error = PopulationEnumerationFailure>,
 {
-    let outcome =
-        ClosedPopulationManifest::from_enumerator(types, enumerator, row_limit, bounds, storage)
-            .map_err(manifest_fault)?;
-    if outcome.state() != filament_semantic_value::relationship_extent::ManifestState::Closed {
-        return Err(fault("population-catalog-incomplete"));
+    bounds.poll()?;
+    let owner = StorageOwner::new(storage.clone(), BUILDER_BYTES_SETTING);
+    let mut rows = LeasedVec::<PopulationEntry<DeclarationKey>>::new(&owner)?;
+    loop {
+        bounds.poll()?;
+        let row = match enumerator.next_row() {
+            Ok(Some(row)) if rows.len() < row_limit => row,
+            Ok(None) => return Ok(Arc::new(rows.into_vec())),
+            _ => return Err(fault("population-catalog-incomplete")),
+        };
+        if let Some(prior) = rows.last() {
+            match prior.population().cmp(row.population()) {
+                std::cmp::Ordering::Less => {}
+                std::cmp::Ordering::Equal => {
+                    return Err(fault("population-manifest-duplicate-row"));
+                }
+                std::cmp::Ordering::Greater => {
+                    return Err(fault("population-catalog-out-of-order"));
+                }
+            }
+        }
+        for covered in row.covered_types() {
+            bounds.poll()?;
+            if types.object_type_ref(covered).is_none() {
+                return Err(fault("population-manifest-unknown-covered-type"));
+            }
+        }
+        rows.push(row)?;
     }
-    Ok(Arc::new(outcome.rows().cloned().collect()))
 }
 
 /// FR-364: the extents of every navigation relationship an observation lists,
@@ -168,6 +193,7 @@ impl RelationshipExtents {
     /// this state's completeness set: every complete population is a row of
     /// the package, listed once.
     #[implements("FR-120-AC-29")]
+    #[implements("NFR-141-AC-32")]
     pub(super) fn admit_with_rows(
         types: &TypeEnvironment,
         navigation: impl IntoIterator<Item = NavigationRelationship<DeclarationKey>>,
@@ -184,7 +210,10 @@ impl RelationshipExtents {
         complete_populations.sort();
         for (index, population) in complete_populations.iter().enumerate() {
             bounds.poll()?;
-            if !static_rows.iter().any(|row| row.population() == population) {
+            if static_rows
+                .binary_search_by(|row| row.population().cmp(population))
+                .is_err()
+            {
                 return Err(fault("population-state-unknown-complete"));
             }
             if index > 0 && complete_populations[index - 1] == *population {

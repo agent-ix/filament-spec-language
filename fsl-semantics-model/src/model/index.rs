@@ -48,12 +48,12 @@
 )]
 
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, NativeValueType, OperationMemberRecord,
-    ScalarValueDomain, ValueTypeRef,
+    PopulationRecord, ScalarValueDomain, ValueTypeRef,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
@@ -204,6 +204,10 @@ pub(crate) struct RecordIndex {
     fields_by_owner: HashMap<DeclIdx, Vec<DeclIdx>>,
     /// Each original declaration's position in the admitted records.
     declarations: HashMap<DeclIdx, usize>,
+    /// The first population record for each raw snapshot identity.
+    populations: HashMap<String, usize>,
+    /// Fields involved at either end of subsetting, in record order.
+    subsetting_fields: Vec<usize>,
     /// Every qualified feature and systems member, keyed by owning type.
     members_by_owner: HashMap<DeclIdx, Vec<DeclIdx>>,
     /// Each owner's operation members, in record order.
@@ -237,6 +241,8 @@ impl PartialEq for RecordIndex {
             && self.member_owner == other.member_owner
             && self.fields_by_owner == other.fields_by_owner
             && self.declarations == other.declarations
+            && self.populations == other.populations
+            && self.subsetting_fields == other.subsetting_fields
             && self.members_by_owner == other.members_by_owner
             && self.operations_by_owner == other.operations_by_owner
             && self.clauses_by_owner == other.clauses_by_owner
@@ -425,6 +431,30 @@ impl ModelIndex {
             bounds,
             storage,
         )
+    }
+
+    /// The population record named by a snapshot's raw producer identity.
+    #[implements("NFR-141-AC-32")]
+    pub(crate) fn population_named(&self, identity: &str) -> Option<&PopulationRecord> {
+        let position = *self.records.populations.get(identity)?;
+        match &self.package.records[position] {
+            DomainPackageRecord::Population(population) => Some(population),
+            _ => unreachable!("the index names a population"),
+        }
+    }
+
+    /// The original fields whose values can be read by a subsetting check.
+    #[implements("NFR-141-AC-32")]
+    pub(crate) fn subsetting_fields(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &FieldMemberRecord> + Clone {
+        self.records
+            .subsetting_fields
+            .iter()
+            .map(|&position| match &self.package.records[position] {
+                DomainPackageRecord::FieldMember(field) => field,
+                _ => unreachable!("the index names a field"),
+            })
     }
 
     /// FR-151 conformance after its owning axis charge has admitted.
@@ -790,6 +820,8 @@ impl RecordIndex {
             member_owner: HashMap::new(),
             fields_by_owner: HashMap::new(),
             declarations: HashMap::new(),
+            populations: HashMap::new(),
+            subsetting_fields: Vec::new(),
             members_by_owner: HashMap::new(),
             operations_by_owner: HashMap::new(),
             clauses_by_owner: HashMap::new(),
@@ -954,7 +986,12 @@ impl RecordIndex {
                         true,
                     ));
                 }
-                DomainPackageRecord::Population(_) => {}
+                DomainPackageRecord::Population(population) => {
+                    index
+                        .populations
+                        .entry(population.key.node.clone())
+                        .or_insert(record_position);
+                }
             }
         }
         // Resolve ports from the recorded owning part, then end-owner
@@ -988,7 +1025,33 @@ impl RecordIndex {
         }
         index.keys = keys.into();
         index.positions = positions;
+        index.subsetting_fields = index.fields_in_subsets(domain_package);
         index
+    }
+
+    #[implements("NFR-141-AC-32")]
+    fn fields_in_subsets(&self, package: &DomainPackage) -> Vec<usize> {
+        if self.subsetters_by_owner.is_empty() {
+            return Vec::new();
+        }
+        let targets: HashSet<_> = self
+            .subsetters_by_owner
+            .values()
+            .flatten()
+            .map(|edge| edge.target)
+            .collect();
+        package
+            .records
+            .iter()
+            .enumerate()
+            .filter_map(|(position, record)| {
+                let DomainPackageRecord::FieldMember(field) = record else {
+                    return None;
+                };
+                (!field.subsets.is_empty() || targets.contains(&self.positions[&field.key]))
+                    .then_some(position)
+            })
+            .collect()
     }
 
     fn note_redefiner(
