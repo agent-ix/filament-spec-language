@@ -21,7 +21,7 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::{MonitorCoverageBoundary, ProgressLedger};
+use fsl_eval::temporal::{MonitorCoverageBoundary, MonitorPositionOrder, ProgressLedger};
 use fsl_foundation::diagnostic::{Code, EncodingRefusal, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::progress::{
@@ -78,7 +78,7 @@ struct TimedCheckpoint {
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct LedgerWindowCheckpoint {
-    ordinals: Vec<u64>,
+    order: Vec<MonitorPositionOrder>,
     boundary: Option<MonitorCoverageBoundary>,
 }
 
@@ -1118,9 +1118,16 @@ impl<'a> MonitorSession<'a> {
                         }),
                         MonitorPosition::Sample(_) => None,
                     };
+                    let order = observation_in
+                        .order_key
+                        .as_ref()
+                        .map(|key| (key.authority.as_str(), key.key));
                     let fingerprint = std::cell::OnceCell::new();
                     for (binding, entry) in ledger.entries() {
-                        let Some(boundary) = entry.expired_position(stamp, |retained| {
+                        let Some(boundary) = entry.expired_position(stamp, |retained, key| {
+                            if order != key.map(|key| (key.authority.as_str(), key.key)) {
+                                return false;
+                            }
                             match observation_in.position {
                                 MonitorPosition::Snapshot(_) => identity.as_ref() == Some(&retained.identity),
                                 MonitorPosition::Sample(text) => {
@@ -2410,10 +2417,7 @@ impl<'a> MonitorSession<'a> {
                 .iter()
                 .flat_map(ProgressLedger::entries)
                 .map(|(_, entry)| LedgerWindowCheckpoint {
-                    ordinals: entry
-                        .monitor_positions()
-                        .map(|(_, ordinal)| ordinal)
-                        .collect(),
+                    order: entry.monitor_order().collect(),
                     boundary: entry.monitor_boundary(),
                 })
                 .collect();
@@ -2554,7 +2558,7 @@ impl<'a> MonitorSession<'a> {
                         let mut entry = entry
                             .clone()
                             .with_monitor_positions(
-                                &window.ordinals,
+                                window.order,
                                 window.boundary,
                                 session.seen.max(opening_seen),
                             )
@@ -2596,6 +2600,9 @@ impl<'a> MonitorSession<'a> {
             slot.announced = saved["announced"].as_bool().ok_or_else(state_mismatch)?;
             slot.counts = serde_json::from_value(saved["counts"].clone())
                 .map_err(|_| state_mismatch())?;
+            if trigger.is_none() && (slot.counts.breaches != 0 || !slot.counts.breaches_complete) {
+                return Err(state_mismatch());
+            }
             let progress_state = saved.get("progress_state").ok_or_else(state_mismatch)?;
             let needs_progress =
                 session.request.kind.carries_progress() && saved["trigger"].as_str().is_some();
@@ -2746,6 +2753,12 @@ impl<'a> MonitorSession<'a> {
                     });
                 }
                 Some(_) => return Err(state_mismatch()),
+            }
+            if slot.record.category == filament_semantic_value::catalog::Category::Violation
+                && slot.settlement.is_some()
+                && slot.counts.breaches == 0
+            {
+                return Err(state_mismatch());
             }
             if let Some(progress) = &slot.progress {
                 let source = session.request.sources.first().ok_or_else(state_mismatch)?;

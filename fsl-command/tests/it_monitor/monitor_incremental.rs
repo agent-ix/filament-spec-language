@@ -770,7 +770,7 @@ fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
     let saved = session.checkpoint().unwrap();
     let held: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
     assert_eq!(
-        held["ledger_window"][0]["ordinals"]
+        held["ledger_window"][0]["order"]
             .as_array()
             .unwrap()
             .len(),
@@ -824,14 +824,13 @@ fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie()
         temporal_selections: &world.selections,
     };
     let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
-    let early = text(0);
-    let late = text(1);
+    let sample = text(0);
     let tied = |value, key| MonitorObservation {
         order_key: Some(spine::TimestampedOrderKey { authority: "fixture".into(), key }),
         ..stamped(value, 0)
     };
-    session.step(tied(&early, 0), &cancel).unwrap();
-    session.step(tied(&late, 1), &cancel).unwrap();
+    session.step(tied(&sample, 0), &cancel).unwrap();
+    session.step(tied(&sample, 1), &cancel).unwrap();
     session.assert_progress(progress(0), &cancel).unwrap();
     let saved = session.checkpoint().unwrap();
     let mut resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
@@ -845,12 +844,12 @@ fn timestamped_monitor_refuses_expired_identity_even_with_a_retained_stamp_tie()
             assert_eq!(monitor.checkpoint().unwrap().as_bytes(), saved.as_bytes());
             refusal.contradiction
         };
-        let expired = conflict(monitor, tied(&early, 0));
+        let expired = conflict(monitor, tied(&sample, 0));
         assert_eq!(expired.dimension, ContradictedDimension::Completeness);
         assert!(matches!(expired.retained,
             fsl_foundation::progress::ProgressValue::MonitorBoundary { first_position: 1, .. }
         ));
-        let held = conflict(monitor, tied(&late, 1));
+        let held = conflict(monitor, tied(&sample, 1));
         assert_eq!(held.dimension, ContradictedDimension::Watermark);
     }
 }
@@ -2432,7 +2431,7 @@ fn a_resumed_checkpoint_continues_as_the_original_does() {
 
 #[test]
 #[trace("FR-643-AC-4")]
-fn checkpoint_refuses_out_of_range_call_count_and_unknown_clause_member() {
+fn checkpoint_refuses_inconsistent_counts_and_unknown_clause_member() {
     let world = world();
     let cancel = Cancel::new();
     let limits = limits(DEFAULT_RETAINED_POSITIONS);
@@ -2461,9 +2460,12 @@ fn checkpoint_refuses_out_of_range_call_count_and_unknown_clause_member() {
     let mut calls = good.clone();
     calls["calls"] = serde_json::json!(u64::MAX);
     refuses(calls);
-    let mut member = good;
+    let mut member = good.clone();
     member["clauses"][0]["ignored"] = serde_json::json!(true);
     refuses(member);
+    let mut counts = good;
+    counts["clauses"][0]["counts"]["breaches"] = serde_json::json!(1);
+    refuses(counts);
 }
 
 /// FR-643-AC-4 (TC-1667): a clause whose window bound is `u64::MAX` still

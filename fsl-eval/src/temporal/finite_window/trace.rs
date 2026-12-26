@@ -57,7 +57,8 @@ impl Watermark {
 /// keys of one authority order two observations; keys of different
 /// authorities, and a key repeated within one authority, do not (FSpec
 /// FR-090-AC-4, FR-501 "usable order").
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct OrderKey {
     /// The order authority.
     pub authority: String,

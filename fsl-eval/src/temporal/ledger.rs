@@ -17,6 +17,7 @@
 use std::collections::BTreeMap;
 
 use super::covered::CoveredList;
+use super::OrderKey;
 use filament_observation::authority::completeness::{
     FactStatus, HeldFact, ListedContradiction, ListedFact, RetainedHolding, State,
 };
@@ -55,6 +56,17 @@ pub struct MonitorCoverageBoundary {
     pub expired_through: u64,
 }
 
+/// The monitor's ordering metadata for a covered position.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorPositionOrder {
+    /// The absolute position in the incrementally carried trace.
+    pub ordinal: u64,
+    /// The order key that distinguishes observations with a common stamp.
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    pub order_key: Option<OrderKey>,
+}
+
 impl LedgerEntry {
     /// Apply a caller's identity retention without changing asserted coverage.
     pub fn limit_monitor_coverage(&mut self, limit: u64) {
@@ -79,28 +91,40 @@ impl LedgerEntry {
 
     /// The retained entries with the absolute positions carried by a monitor checkpoint.
     pub fn monitor_positions(&self) -> impl Iterator<Item = (&ObservedPosition, u64)> {
-        self.covered.with_ordinals()
+        self.covered
+            .with_order()
+            .map(|(position, ordinal, _)| (position, ordinal))
+    }
+
+    /// The monitor ordering metadata in the ledger's covered-position order.
+    pub fn monitor_order(&self) -> impl Iterator<Item = MonitorPositionOrder> + '_ {
+        self.covered
+            .with_order()
+            .map(|(_, ordinal, order_key)| MonitorPositionOrder {
+                ordinal,
+                order_key: order_key.cloned(),
+            })
     }
 
     /// Recover the checkpoint's ordinals without changing its asserted progress.
     pub fn with_monitor_positions(
         self,
-        ordinals: &[u64],
+        order: Vec<MonitorPositionOrder>,
         boundary: Option<MonitorCoverageBoundary>,
         seen: u64,
     ) -> Option<Self> {
-        if ordinals.len() != self.covered.len()
+        if order.len() != self.covered.len()
             || boundary.is_some_and(|cut| cut.first_position == 0 || cut.first_position > seen)
         {
             return None;
         }
         let first = boundary.map_or(0, |cut| cut.first_position);
         let mut covered = CoveredList::new();
-        for (position, ordinal) in self.covered().zip(ordinals.iter().copied()) {
+        for (position, MonitorPositionOrder { ordinal, order_key }) in self.covered().zip(order) {
             if !(first..seen).contains(&ordinal) {
                 return None;
             }
-            covered.insert_at(position.clone(), ordinal);
+            covered.insert_at(position.clone(), ordinal, order_key);
         }
         Some(Self {
             covered,
@@ -150,12 +174,14 @@ impl LedgerEntry {
     pub fn expired_position(
         &self,
         stamp: u64,
-        matches: impl Fn(&ObservedPosition) -> bool,
+        matches: impl Fn(&ObservedPosition, Option<&OrderKey>) -> bool,
     ) -> Option<MonitorCoverageBoundary> {
         let boundary = self.monitor_boundary?;
         (stamp <= boundary.expired_through
             && matches!(self.completeness, ProgressCompleteness::Complete { through } if stamp <= through)
-            && !self.covered().any(|position| position.stamp == stamp && matches(position)))
+            && !self.covered.with_order().any(|(position, _, order)| {
+                position.stamp == stamp && matches(position, order)
+            }))
         .then_some(boundary)
     }
 
@@ -219,6 +245,7 @@ impl ProgressLedger {
         assertion: ProgressAssertion,
         first: u64,
         positions: &[ObservedPosition],
+        order_key_at: impl Fn(usize) -> Option<OrderKey>,
         (limit, covered_positions): (u64, u64),
     ) -> Result<Self, LedgerRefusal> {
         let retained = self.entry(binding);
@@ -261,6 +288,7 @@ impl ProgressLedger {
                 covered.insert_at(
                     position.clone(),
                     first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                    order_key_at(offset),
                 );
             }
         }
@@ -510,7 +538,7 @@ mod tests {
             .collect();
         let complete = |through| assertion(through, complete(through));
         let ledger = ProgressLedger::new()
-            .admit_monitor_window(&binding, complete(4), 0, &positions[..5], (4, 4))
+            .admit_monitor_window(&binding, complete(4), 0, &positions[..5], |_| None, (4, 4))
             .unwrap();
         let held = ledger.entry(&binding).unwrap();
         assert_eq!(
@@ -522,17 +550,14 @@ mod tests {
         let boundary = held.monitor_boundary().unwrap();
         assert_eq!(boundary.first_position, 1);
         assert_eq!(boundary.expired_through, 0);
-        let saved_order: Vec<_> = held
-            .monitor_positions()
-            .map(|(_, ordinal)| ordinal)
-            .collect();
+        let saved_order = held.monitor_order().collect();
         let restored = LedgerEntry::new(held.assertion(), held.covered_list().clone())
-            .with_monitor_positions(&saved_order, Some(boundary), 5)
+            .with_monitor_positions(saved_order, Some(boundary), 5)
             .unwrap();
         let restored = ProgressLedger::from_entries([(binding.clone(), restored)]);
         for ledger in [ledger, restored] {
             let refusal = ledger
-                .admit_monitor_window(&binding, complete(4), 0, &positions[..1], (4, 4))
+                .admit_monitor_window(&binding, complete(4), 0, &positions[..1], |_| None, (4, 4))
                 .unwrap_err();
             assert!(
                 matches!(refusal, LedgerRefusal::Contradiction(ProgressContradiction {
@@ -544,12 +569,12 @@ mod tests {
             );
             assert_eq!(
                 ledger
-                .admit_monitor_window(&binding, complete(4), 1, &positions[1..2], (4, 4))
+                    .admit_monitor_window(&binding, complete(4), 1, &positions[1..2], |_| None, (4, 4))
                     .unwrap(),
                 ledger
             );
             let advanced = ledger
-                .admit_monitor_window(&binding, complete(5), 5, &positions[5..], (4, 4))
+                .admit_monitor_window(&binding, complete(5), 5, &positions[5..], |_| None, (4, 4))
                 .unwrap();
             assert_eq!(
                 advanced

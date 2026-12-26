@@ -29,12 +29,14 @@ use filament_walk::drop_children;
 use ix_trace_rs::implements;
 
 use super::ledger::ObservedPosition;
+use super::OrderKey;
 
 type Link = Option<Arc<Node>>;
 
 struct Node {
     position: ObservedPosition,
     ordinal: u64,
+    order_key: Option<Arc<OrderKey>>,
     priority: u64,
     left: Link,
     right: Link,
@@ -77,7 +79,7 @@ fn priority_of(position: &ObservedPosition) -> u64 {
 
 fn node(
     position: ObservedPosition,
-    ordinal: u64,
+    (ordinal, order_key): (u64, Option<Arc<OrderKey>>),
     priority: u64,
     left: Link,
     right: Link,
@@ -89,6 +91,7 @@ fn node(
     Arc::new(Node {
         position,
         ordinal,
+        order_key,
         priority,
         left,
         right,
@@ -109,14 +112,14 @@ fn relinked(held: &Node, side: Side, link: Link) -> Arc<Node> {
     match side {
         Side::Left => node(
             held.position.clone(),
-            held.ordinal,
+            (held.ordinal, held.order_key.clone()),
             held.priority,
             link,
             held.right.clone(),
         ),
         Side::Right => node(
             held.position.clone(),
-            held.ordinal,
+            (held.ordinal, held.order_key.clone()),
             held.priority,
             held.left.clone(),
             link,
@@ -157,16 +160,16 @@ fn split(mut link: Option<&Arc<Node>>, at: &ObservedPosition) -> (Link, Link) {
 fn insert(
     mut link: Option<&Arc<Node>>,
     position: ObservedPosition,
-    ordinal: u64,
+    order: (u64, Option<Arc<OrderKey>>),
     priority: u64,
 ) -> Arc<Node> {
     let mut path = Vec::new();
     let mut inserted = loop {
         match link {
-            None => break node(position, ordinal, priority, None, None),
+            None => break node(position, order, priority, None, None),
             Some(held) if priority > held.priority => {
                 let (left, right) = split(Some(held), &position);
-                break node(position, ordinal, priority, left, right);
+                break node(position, order, priority, left, right);
             }
             Some(held) if key(&position) < key(&held.position) => {
                 path.push((held, Side::Left));
@@ -287,16 +290,26 @@ impl CoveredList {
     /// view of the set is unchanged.
     pub fn insert(&mut self, position: ObservedPosition) -> bool {
         let ordinal = position.stamp;
-        self.insert_at(position, ordinal)
+        self.insert_at(position, ordinal, None)
     }
 
     /// Add a position at its absolute index in an incrementally carried trace.
-    pub(crate) fn insert_at(&mut self, position: ObservedPosition, ordinal: u64) -> bool {
+    pub(crate) fn insert_at(
+        &mut self,
+        position: ObservedPosition,
+        ordinal: u64,
+        order_key: Option<OrderKey>,
+    ) -> bool {
         if self.contains(&position) {
             return false;
         }
         let priority = priority_of(&position);
-        self.root = Some(insert(self.root.as_ref(), position, ordinal, priority));
+        self.root = Some(insert(
+            self.root.as_ref(),
+            position,
+            (ordinal, order_key.map(Arc::new)),
+            priority,
+        ));
         self.len = self.len.saturating_add(1);
         true
     }
@@ -319,9 +332,14 @@ impl CoveredList {
         iter
     }
 
-    pub(crate) fn with_ordinals(&self) -> impl Iterator<Item = (&ObservedPosition, u64)> {
+    pub(crate) fn with_order(
+        &self,
+    ) -> impl Iterator<Item = (&ObservedPosition, u64, Option<&OrderKey>)> {
         let mut iter = self.iter();
-        std::iter::from_fn(move || iter.next_node().map(|node| (&node.position, node.ordinal)))
+        std::iter::from_fn(move || {
+            iter.next_node()
+                .map(|node| (&node.position, node.ordinal, node.order_key.as_deref()))
+        })
     }
 }
 

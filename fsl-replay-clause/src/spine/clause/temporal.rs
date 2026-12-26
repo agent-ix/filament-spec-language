@@ -651,6 +651,17 @@ fn admit_carried_progress(
             assertion,
             u64::try_from(from).unwrap_or(u64::MAX),
             &positions,
+            |offset| match trace {
+                TraceInput::Timestamped { observations, .. } => observations
+                    .get(from.saturating_sub(base).saturating_add(offset))?
+                    .order_key
+                    .as_ref()
+                    .map(|key| fsl_eval::temporal::OrderKey {
+                        authority: key.authority.clone(),
+                        key: key.key,
+                    }),
+                _ => None,
+            },
             (limit, covered_positions),
         ),
         None => ledger.admit_continued(binding, assertion, covered, &positions, covered_positions),

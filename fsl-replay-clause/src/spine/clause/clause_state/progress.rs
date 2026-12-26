@@ -261,6 +261,14 @@ impl ClauseProgress {
                 assertion,
                 self.first,
                 &observed,
+                |offset| {
+                    positions.get(offset)?.order_key.as_ref().map(|key| {
+                        fsl_eval::temporal::OrderKey {
+                            authority: key.authority.clone(),
+                            key: key.key,
+                        }
+                    })
+                },
                 (retained_identities, covered_positions),
             )
             .map_err(progress_refusal)?;
