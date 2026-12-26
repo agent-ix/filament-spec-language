@@ -385,12 +385,12 @@ fn saga_protocols_return_their_recorded_analysis() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The public analyze route over the full-range request vendored from
-/// filament-examples #185 at 9be2530e9f6ca0c4adc3763acfd45abe49f69915.
+/// The public analyze route over the authoritative full-range example.
 #[test]
 #[trace("FR-206-AC-16")]
 fn parts_saga_full_range_proves_at_defaults() {
-    let request = corpus().join("parts-saga-full-range/requests/analyze/saga-deadlock-free.json");
+    let request = crate::examples::examples_root()
+        .join("examples/parts-saga/requests/analyze/saga-deadlock-free.json");
     let result = command::analyze(&request, &mut crate::negotiation::Fr290, &Cancel::new())
         .unwrap_or_else(|error| panic!("{}: {error:?}", request.display()));
     let document = result.value.as_value();
