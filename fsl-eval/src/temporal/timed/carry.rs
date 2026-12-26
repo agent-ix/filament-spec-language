@@ -511,13 +511,16 @@ impl TimedCarry {
         if !self.serves(trace) {
             return super::evaluate_node_at(formula, target, trace, position, letters, ctx);
         }
-        let len = trace.stamps.len();
+        let Some(stamps) = trace.stamps.get(self.from..) else {
+            return Err(PositionRefusal::OutsideTrace { position }.into());
+        };
+        let len = stamps.len();
         let at = usize::try_from(position.index())
             .ok()
+            .and_then(|at| at.checked_sub(self.from))
             .filter(|at| *at < len)
             .ok_or(PositionRefusal::OutsideTrace { position })?;
-        // The call is charged for the whole table it reads from, though the rows
-        // of the settled prefix are kept and not valued again.
+        // A future-only activation has no table rows before its own position.
         let storage = match super::prepare::reserve_table(formula.nodes().len(), len, ctx) {
             Ok(leases) => leases,
             Err(stop) => return outcome_of(stop),
@@ -528,19 +531,19 @@ impl TimedCarry {
             {
                 carried
             }
-            _ => {
-                let mut carried = Box::new(Carried::new(formula.nodes().len()));
-                carried.atoms = self.from;
-                carried.stable = self.from;
-                carried
-            }
+            _ => Box::new(Carried::new(formula.nodes().len())),
         };
         let of_activation = self.of_activation;
         match Self::evaluate_carried(
             &mut carried,
             formula,
-            trace,
-            (position, at, read.min(len), of_activation),
+            (stamps, trace.through.as_ref(), self.from),
+            (
+                position,
+                at,
+                read.saturating_sub(self.from).min(len),
+                of_activation,
+            ),
             target,
             letters,
             ctx,
@@ -561,13 +564,13 @@ impl TimedCarry {
     fn evaluate_carried<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
-        trace: &TimedTrace,
+        (stamps, through, base): (&[Rational], Option<&Rational>, usize),
         (position, at, read, of_activation): (TemporalPosition, usize, usize, bool),
         target: usize,
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Exit {
-        let len = trace.stamps.len();
+        let len = stamps.len();
         for row in &mut carried.rows {
             let more = len.saturating_sub(row.len());
             if row.try_reserve(more).is_err() {
@@ -580,7 +583,7 @@ impl TimedCarry {
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;
-        match Self::read_new_atoms(carried, formula, read, letters, ctx) {
+        match Self::read_new_atoms(carried, formula, (base, read), letters, ctx) {
             Ok(Atoms::Read) => {}
             // An activation is read from its own position in order, so the
             // first atom with no value met here is the one that decides it.
@@ -592,15 +595,21 @@ impl TimedCarry {
         }
         if let Some(temporal) = shallow(formula, target) {
             let mut evaluator = Evaluator {
-                stamps: trace.stamps.as_slice(),
+                stamps,
                 tail: None,
-                trace_through: trace.through.as_ref(),
+                trace_through: through,
                 ctx,
                 values: std::mem::take(&mut carried.rows),
                 derived: Vec::new(),
             };
-            let solved =
-                Self::scan(carried, formula, target, &mut evaluator, &temporal, (at, read));
+            let solved = Self::scan(
+                carried,
+                formula,
+                target,
+                &mut evaluator,
+                &temporal,
+                (at, read),
+            );
             carried.rows = std::mem::take(&mut evaluator.values);
             return Exit::Done(match solved {
                 Ok(value) => Ok(outcome(value, position)),
@@ -611,9 +620,9 @@ impl TimedCarry {
         let valued = valued_nodes(formula, target);
         let from = carried.stable;
         let mut evaluator = Evaluator {
-            stamps: trace.stamps.as_slice(),
+            stamps,
             tail: None,
-            trace_through: trace.through.as_ref(),
+            trace_through: through,
             ctx,
             values: std::mem::take(&mut carried.rows),
             derived,
@@ -635,7 +644,7 @@ impl TimedCarry {
     fn read_new_atoms<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
-        len: usize,
+        (base, len): (usize, usize),
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Atoms, Stop> {
@@ -643,7 +652,8 @@ impl TimedCarry {
         while carried.atoms < len {
             let position = carried.atoms;
             let at = TemporalPosition::new(
-                u64::try_from(position).map_err(|_| broken("position-in-u64"))?,
+                u64::try_from(base.saturating_add(position))
+                    .map_err(|_| broken("position-in-u64"))?,
             );
             match crate::temporal::letters::enter_position(letters, at, ctx) {
                 Ok(()) => {}

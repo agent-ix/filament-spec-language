@@ -6,13 +6,13 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
-use crate::spine::clause::temporal::{admit_progress, sample_fingerprint_with};
+use crate::spine::clause::temporal::{progress_refusal, sample_fingerprint_with};
+use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion};
 use fsl_replay_spine::spine::trace_input::{
     document_identity, indexed_sample, sample_index, TimestampedOrderKey,
 };
-use crate::spine::clause::ClauseDisposition;
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 use fsl_semantics::model::observation::DocumentRef;
 
@@ -55,11 +55,20 @@ struct OrderWire {
 
 impl ClauseProgress {
     pub(super) fn new(state: &ClauseState<'_>) -> Self {
+        let covered = state.progress.map_or(0, |progress| {
+            state
+                .seen
+                .iter()
+                .take_while(|position| position.stamp <= progress.watermark)
+                .count()
+        });
         Self {
             timestamped: state.open.kind == ClauseTraceKind::Timestamped,
-            first: 0,
-            fixed: state.evaluated.map_or(0, |(seen, _)| seen),
-            positions: state.seen.clone(),
+            first: u64::try_from(covered).unwrap_or(u64::MAX),
+            fixed: state
+                .evaluated
+                .map_or(0, |(seen, _)| seen.saturating_sub(covered)),
+            positions: state.seen[covered..].to_vec(),
         }
     }
 
@@ -87,24 +96,36 @@ impl ClauseProgress {
             .and_then(|ledger| ledger.entry(binding))
             .map(|entry| entry.watermark());
         let covered_count = entry.map_or(0, |entry| {
-            entry
-                .covered()
-                .filter(|position| {
-                    position.stamp <= entry.watermark()
-                        && opening_watermark.is_none_or(|watermark| position.stamp > watermark)
-                })
-                // FR-502 retains historical rows from partial assertions.
-                // Reordered sample indices may therefore occur at several
-                // stamps; they remain one logical position of the prefix.
-                // Snapshot identities keep their distinct stamps.
-                .map(|position| {
-                    let stamp = position.fingerprint.is_none().then_some(position.stamp);
-                    (position.identity.clone(), stamp)
-                })
-                .collect::<BTreeSet<_>>()
-                .len()
+            if let Some(boundary) = entry.monitor_boundary() {
+                return entry
+                    .monitor_positions()
+                    .filter(|(position, _)| position.stamp <= entry.watermark())
+                    .map(|(_, ordinal)| ordinal.saturating_add(1))
+                    .max()
+                    .unwrap_or(boundary.first_position)
+                    .max(boundary.first_position);
+            }
+            u64::try_from(
+                entry
+                    .covered()
+                    .filter(|position| {
+                        position.stamp <= entry.watermark()
+                            && opening_watermark.is_none_or(|watermark| position.stamp > watermark)
+                    })
+                    // FR-502 retains historical rows from partial assertions.
+                    // Reordered sample indices may therefore occur at several
+                    // stamps; they remain one logical position of the prefix.
+                    // Snapshot identities keep their distinct stamps.
+                    .map(|position| {
+                        let stamp = position.fingerprint.is_none().then_some(position.stamp);
+                        (position.identity.clone(), stamp)
+                    })
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+            )
+            .unwrap_or(u64::MAX)
         });
-        if self.first != 0 && self.first != u64::try_from(covered_count).unwrap_or(u64::MAX) {
+        if self.first != 0 && self.first != covered_count {
             return Err(mismatch());
         }
         if let Some(decided) = decided {
@@ -125,6 +146,13 @@ impl ClauseProgress {
                 let Some(entry) = entry.filter(|entry| position.stamp <= entry.watermark()) else {
                     return Err(mismatch());
                 };
+                if entry
+                    .monitor_boundary()
+                    .is_some_and(|boundary| position.stamp <= boundary.expired_through)
+                    && !entry.covered().any(|held| held.stamp == position.stamp)
+                {
+                    continue;
+                }
                 let fingerprint = if position.reference.authority == SAMPLE_AUTHORITY {
                     match indexed_sample(&position.reference) {
                         Some((_, fingerprint)) => fingerprint.map(str::to_owned),
@@ -197,7 +225,7 @@ impl ClauseProgress {
         ledger: &ProgressLedger,
         binding: &LedgerBinding,
         assertion: ProgressAssertion,
-        capacity: u64,
+        retained_identities: u64,
     ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
         let mut positions = self.positions.clone();
         if self.timestamped {
@@ -225,7 +253,15 @@ impl ClauseProgress {
                     .and_then(|(_, fingerprint)| fingerprint.map(str::to_owned)),
             });
         }
-        let updated = admit_progress(ledger, binding, assertion, &observed, capacity)?;
+        let updated = ledger
+            .admit_monitor_window(
+                binding,
+                assertion,
+                self.first,
+                &observed,
+                retained_identities,
+            )
+            .map_err(progress_refusal)?;
         let covered = positions
             .iter()
             .take_while(|p| p.stamp <= assertion.watermark)

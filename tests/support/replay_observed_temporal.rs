@@ -193,6 +193,8 @@ pub(crate) fn observed_replay_request(
         }
     };
     let payload = fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample {
+        omitted_prefix: None,
+        omitted_undefined_document: None,
         prefix: document_refs,
         loop_start,
         fairness: clause_node.clause().fairness().to_vec(),

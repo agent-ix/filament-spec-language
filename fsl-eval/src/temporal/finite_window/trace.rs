@@ -392,13 +392,17 @@ impl TimestampedTrace {
             for index in order {
                 if let Some(position) = positions.get(index) {
                     self.positions.push(position.clone());
-                    self.origin.push(offset.saturating_add(index));
+                    self.origin
+                        .push(self.base.saturating_add(offset).saturating_add(index));
                 }
             }
         } else {
             let mut listing: Vec<Option<TimestampedObservation>> = vec![None; offset];
             for (position, origin) in self.positions.drain(..).zip(self.origin.drain(..)) {
-                if let Some(slot) = listing.get_mut(origin) {
+                if let Some(slot) = origin
+                    .checked_sub(self.base)
+                    .and_then(|origin| listing.get_mut(origin))
+                {
                     *slot = Some(position);
                 }
             }
@@ -415,10 +419,15 @@ impl TimestampedTrace {
                 .iter()
                 .filter_map(|index| listing.get(*index).cloned())
                 .collect();
-            self.origin = order;
+            self.origin = order
+                .into_iter()
+                .map(|index| self.base.saturating_add(index))
+                .collect();
         }
-        self.first = self.positions.first().map_or(0, |position| position.stamp);
-        self.observed = self.positions.len();
+        if self.base == 0 {
+            self.first = self.positions.first().map_or(0, |position| position.stamp);
+        }
+        self.observed = self.base.saturating_add(self.positions.len());
         self.progress = progress;
         self.asserted = progress;
     }
@@ -429,10 +438,36 @@ impl TimestampedTrace {
     /// once [`Self::extend`] or [`Self::extend_progressed`] has set its
     /// progress.
     pub fn truncate(&mut self, len: usize) {
-        self.positions.truncate(len);
-        self.origin.truncate(len);
-        self.intervals.truncate(len);
+        let count = len.saturating_sub(self.base);
+        self.positions.truncate(count);
+        self.origin.truncate(count);
+        self.intervals.truncate(count);
         self.observed = self.observed.min(len);
+    }
+
+    /// Drop a committed leading segment, preserving the origin and absolute indices.
+    pub fn forget_before(&mut self, first: usize) {
+        let drop = first.min(self.observed).saturating_sub(self.base);
+        if drop == 0 {
+            return;
+        }
+        self.last_observed = self.positions.get(drop - 1).map(|position| position.stamp);
+        self.positions.drain(..drop);
+        self.origin.drain(..drop.min(self.origin.len()));
+        self.intervals.drain(..drop.min(self.intervals.len()));
+        self.base = self.base.saturating_add(drop);
+    }
+
+    /// The absolute index of the first retained position.
+    pub fn position_base(&self) -> usize {
+        self.base
+    }
+
+    /// One retained observation by its absolute trace index.
+    pub fn position_at(&self, index: usize) -> Option<&TimestampedObservation> {
+        index
+            .checked_sub(self.base)
+            .and_then(|index| self.positions.get(index))
     }
 
     /// This trace read under the late-data inputs `lateness` (FR-501
@@ -489,12 +524,12 @@ impl TimestampedTrace {
 
     /// The number of positions.
     pub fn len(&self) -> usize {
-        self.positions.len()
+        self.base.saturating_add(self.positions.len())
     }
 
     /// Whether the trace has no position; an admitted trace never has none.
     pub fn is_empty(&self) -> bool {
-        self.positions.is_empty()
+        self.len() == 0
     }
 
     /// The listing index of the observation at the canonical `position`: the
@@ -502,6 +537,7 @@ impl TimestampedTrace {
     pub fn supplied_index(&self, position: TemporalPosition) -> Option<usize> {
         usize::try_from(position.index())
             .ok()
+            .and_then(|index| index.checked_sub(self.base))
             .and_then(|index| self.origin.get(index).copied())
     }
 

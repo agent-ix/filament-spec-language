@@ -177,6 +177,11 @@ impl WindowState {
         self.base.saturating_add(self.positions.len())
     }
 
+    /// The first position this window can still read.
+    pub fn position_base(&self) -> usize {
+        self.base
+    }
+
     /// Whether no observation was admitted.
     pub fn is_empty(&self) -> bool {
         self.len() == 0

@@ -187,6 +187,76 @@ mod limit_views;
 mod timed;
 
 #[test]
+#[trace("FR-502-AC-13", "FSpec-FR-094-AC-14")]
+fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
+    let world = world();
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let request = || MonitorOpen {
+        clauses: clauses(&["T"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session =
+        MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let observation = text(0);
+    for position in 0..=4 {
+        session
+            .step(stamped(&observation, position), &cancel)
+            .unwrap();
+        session
+            .assert_progress(progress(position), &cancel)
+            .unwrap();
+    }
+    let saved = session.checkpoint().unwrap();
+    let held: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    assert_eq!(
+        held["ledger_window"][0]["ordinals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(held["ledger_window"][0]["boundary"]["first_position"], 1);
+    let mut resumed =
+        MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    for monitor in [&mut session, &mut resumed] {
+        let Err(StageFailure::Refused(MonitorRefusal::Contradiction(refusal))) =
+            monitor.step(stamped(&observation, 0), &cancel)
+        else {
+            panic!("an evicted observation must refuse")
+        };
+        assert_eq!(
+            refusal.contradiction.dimension,
+            ContradictedDimension::Completeness
+        );
+        assert!(matches!(
+            refusal.contradiction.retained,
+            fsl_foundation::progress::ProgressValue::MonitorBoundary {
+                first_position: 1,
+                ..
+            }
+        ));
+        assert_eq!(monitor.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+        monitor.step(stamped(&observation, 5), &cancel).unwrap();
+        monitor.assert_progress(progress(5), &cancel).unwrap();
+    }
+    let updated = session.checkpoint().unwrap();
+    assert_eq!(updated.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
+    let updated: serde_json::Value = serde_json::from_slice(updated.as_bytes()).unwrap();
+    assert_eq!(updated["ledger_window"][0]["boundary"]["first_position"], 2);
+}
+
+#[test]
 #[trace("FR-643-AC-11", "FSpec-FR-364-AC-30")]
 fn sliding_monitor_identities_keep_absolute_breaches_with_zero_or_four_positions() {
     let source = format!(

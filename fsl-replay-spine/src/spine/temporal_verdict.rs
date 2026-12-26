@@ -665,6 +665,14 @@ fn progress_field(value: &ProgressValue) -> String {
         ProgressValue::Position(position) => {
             format!("position {} stamped {}", position.identity, position.stamp)
         }
+        ProgressValue::MonitorBoundary {
+            package,
+            occurrence,
+            profile,
+            first_position,
+        } => {
+            format!("package {package}, occurrence {occurrence}, profile {profile}, retained from position {first_position}")
+        }
     }
 }
 

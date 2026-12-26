@@ -248,15 +248,20 @@ pub fn admit_progress(
 ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
     ledger
         .admit(binding, assertion, positions, covered_positions)
-        .map_err(Refusal::from)
-        .map_err(|refusal| match refusal {
-            Refusal::Contradiction(contradiction) => Box::new(
-                ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
-            ),
-            Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
-                TemporalVerdict::ProgressLimitReached(reached),
-            )),
-        })
+        .map_err(progress_refusal)
+}
+
+pub(crate) fn progress_refusal(
+    refusal: fsl_eval::temporal::LedgerRefusal,
+) -> Box<ClauseDisposition> {
+    match Refusal::from(refusal) {
+        Refusal::Contradiction(contradiction) => Box::new(
+            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
+        ),
+        Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
+            TemporalVerdict::ProgressLimitReached(reached),
+        )),
+    }
 }
 
 /// FR-330 Inputs: one `Temporal` selection.
@@ -309,6 +314,7 @@ pub(crate) struct TapeInput<'a> {
     /// FR-820: what the state's earlier runs valued of a timed clause's trace,
     /// which this run continues.
     pub(crate) timed: Option<&'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>>,
+    pub(crate) monitor_progress: Option<u64>,
 }
 
 /// The decisive descent of a snapshot tape: the violated activation, the
@@ -392,6 +398,12 @@ fn same_entry(left: Option<&LedgerEntry>, right: Option<&LedgerEntry>) -> bool {
 }
 
 impl CarriedAdmission {
+    /// Forget stamps and identity copies already summarized by the evaluator.
+    pub(crate) fn forget_before(&mut self, first: usize) {
+        if let Some(trace) = self.trace.as_mut() {
+            trace.forget_before(first.min(trace.observed().saturating_sub(1)));
+        }
+    }
     /// The finite-window trace the last run admitted.
     pub(super) fn trace_ref(&self) -> Option<&TimestampedTrace> {
         self.trace.as_ref()
@@ -442,6 +454,14 @@ impl CarriedAdmission {
             }
             _ => 0,
         };
+        if from == 0
+            && self
+                .trace
+                .as_ref()
+                .is_some_and(|trace| trace.position_base() != 0)
+        {
+            self.trace = None;
+        }
         let trace = self.trace.get_or_insert_with(open);
         trace.truncate(from);
         (trace, listed.saturating_sub(from))
@@ -459,12 +479,14 @@ fn admit_carried_progress(
     trace: &TraceInput,
     carry: &mut CarriedAdmission,
     covered_positions: u64,
+    monitor: Option<u64>,
 ) -> Result<(ProgressLedger, usize), Box<ClauseDisposition>> {
     let retained = ledger.entry(binding);
     let listed = trace.listed();
     let (from, covered) = match carry.ledger.as_ref() {
         Some(held)
-            if (same_entry(retained, Some(&held.output))
+            if (monitor.is_some()
+                || same_entry(retained, Some(&held.output))
                 || same_entry(retained, held.start.as_ref()))
                 && held.admitted <= listed
                 && held
@@ -486,17 +508,25 @@ fn admit_carried_progress(
     let Some((assertion, positions)) = trace.progress_from(from) else {
         return Err(Box::new(refused("invalid-value", BTreeMap::new())));
     };
-    let updated = ledger
-        .admit_continued(binding, assertion, covered, &positions, covered_positions)
-        .map_err(Refusal::from)
-        .map_err(|refusal| match refusal {
-            Refusal::Contradiction(contradiction) => Box::new(
-                ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
-            ),
-            Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
-                TemporalVerdict::ProgressLimitReached(reached),
-            )),
-        })?;
+    let updated = match monitor {
+        Some(limit) => ledger.admit_monitor_window(
+            binding,
+            assertion,
+            u64::try_from(from).unwrap_or(u64::MAX),
+            &positions,
+            limit,
+        ),
+        None => ledger.admit_continued(binding, assertion, covered, &positions, covered_positions),
+    }
+    .map_err(Refusal::from)
+    .map_err(|refusal| match refusal {
+        Refusal::Contradiction(contradiction) => Box::new(
+            ClauseDisposition::ProgressContradiction(Box::new((*contradiction).into())),
+        ),
+        Refusal::LimitReached(reached) => Box::new(ClauseDisposition::Temporal(
+            TemporalVerdict::ProgressLimitReached(reached),
+        )),
+    })?;
     carry.ledger = updated.entry(binding).map(|output| LedgerCarry {
         start: retained.cloned(),
         output: output.clone(),
@@ -2169,7 +2199,7 @@ fn admit_and_evaluate(
                         documents.len(),
                         |held, observed| {
                             observed.checked_sub(1).is_none_or(|last| {
-                                held.positions().get(last).map(|p| p.observation.as_str())
+                                held.position_at(last).map(|p| p.observation.as_str())
                                     == documents.get(last).map(observation_identity).as_deref()
                             })
                         },
@@ -2633,6 +2663,7 @@ fn admit_and_evaluate(
                 trace,
                 &mut admission.borrow_mut(),
                 run.progress_capacity,
+                tape.and_then(|tape| tape.monitor_progress),
             ) {
                 Ok((updated, count)) => {
                     ledger_positions = count;
@@ -3142,7 +3173,7 @@ fn run_finite_window_core<E>(
             observations.len(),
             |held, observed| {
                 observed.checked_sub(1).is_none_or(|last| {
-                    match (held.positions().get(last), observations.get(last)) {
+                    match (held.position_at(last), observations.get(last)) {
                         (Some(held), Some(listed)) => *held == window_observation(listed),
                         _ => false,
                     }

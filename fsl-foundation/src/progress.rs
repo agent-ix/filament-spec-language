@@ -89,6 +89,17 @@ pub enum ProgressValue {
     SurroundingExecution(ProgressClosure),
     /// A position the retained completeness assertion did not cover.
     Position(Box<ObservedPosition>),
+    /// Covered history whose original observation can no longer be compared.
+    MonitorBoundary {
+        /// The binding's checked package identity.
+        package: String,
+        /// The binding's declaration occurrence.
+        occurrence: u64,
+        /// The binding's temporal profile.
+        profile: String,
+        /// The first absolute position whose identity could still be retained.
+        first_position: u64,
+    },
 }
 
 /// An assertion that contradicts the retained progress (FR-502 Outputs).

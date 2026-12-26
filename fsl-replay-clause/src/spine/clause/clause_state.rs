@@ -349,8 +349,13 @@ pub struct ClauseState<'a> {
     fresh_undefined: Option<fsl_replay_spine::spine_eval_api::SpineEvalFirstUndefined>,
     /// A monitor's finite identity evidence window, when this reading can evict it.
     identity_limit: Option<u64>,
+    monitor_progress: Option<u64>,
     /// The absolute trace position of `seen[0]`.
     identity_base: u64,
+    /// The greatest admitted tick, including the uncovered timestamped tail.
+    newest_stamp: Option<u64>,
+    /// Recent identity-only letters of the streamed finite monitor.
+    streamed_identities: std::collections::VecDeque<Seen>,
     /// A monitor slot already owns the immutable deciding report.
     stream_following: bool,
     /// The canonical text of each record sample held by value, by
@@ -392,6 +397,8 @@ pub struct ClauseState<'a> {
 /// bounds.
 pub struct ClauseMark {
     seen: usize,
+    newest_stamp: Option<u64>,
+    streamed_identities: usize,
     timed_stamps: usize,
     through: Option<ExactRational>,
     tape: usize,
@@ -760,7 +767,10 @@ impl<'a> ClauseState<'a> {
             first_undefined: None,
             fresh_undefined: None,
             identity_limit: None,
+            monitor_progress: None,
             identity_base: 0,
+            newest_stamp: None,
+            streamed_identities: std::collections::VecDeque::new(),
             stream_following: false,
             texts: BTreeMap::new(),
             fresh_snapshot: None,
@@ -808,6 +818,8 @@ impl<'a> ClauseState<'a> {
         };
         Ok(ClauseMark {
             seen: self.seen.len(),
+            newest_stamp: self.newest_stamp,
+            streamed_identities: self.streamed_identities.len(),
             timed_stamps: self.timed_stamps.len(),
             through: self.through,
             tape: self.tape.len(),
@@ -866,6 +878,8 @@ impl<'a> ClauseState<'a> {
             }
         }
         self.seen.truncate(mark.seen);
+        self.newest_stamp = mark.newest_stamp;
+        self.streamed_identities.truncate(mark.streamed_identities);
         self.timed_stamps.truncate(mark.timed_stamps);
         self.through = mark.through;
         self.tape.truncate(mark.tape);
@@ -991,6 +1005,10 @@ impl<'a> ClauseState<'a> {
             order_key: position.order_key,
             absent,
         });
+        self.newest_stamp = Some(
+            self.newest_stamp
+                .map_or(position.stamp, |stamp| stamp.max(position.stamp)),
+        );
         let read = (|| {
             match position.value {
                 AdmittedValue::Sample(sample) => self.read(index, sample, ctx)?,
@@ -1136,6 +1154,9 @@ impl<'a> ClauseState<'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Advance, ClauseRefusal> {
         let index = self.position_count();
+        if index == u64::MAX {
+            return Err(refusal::fault("position-count-in-u64"));
+        }
         let AdmittedValue::Sample(sample) = position.value else {
             return Err(refusal::fault("streamed-position-is-a-sample"));
         };
@@ -1182,14 +1203,18 @@ impl<'a> ClauseState<'a> {
         if let Some(entry) = letter {
             self.tape.push(entry);
         }
-        self.seen.push(Seen {
+        self.push_streamed_identity(Seen {
             reference,
             stamp: position.stamp,
             order_key: position.order_key,
             absent: Vec::new(),
         });
         let unwind = |state: &mut Self, refusal: ClauseRefusal| {
-            state.seen.pop();
+            if state.identity_limit.is_some() {
+                state.streamed_identities.pop_back();
+            } else {
+                state.seen.pop();
+            }
             state.tape.truncate(tape);
             state.open_window.replace(open_window.clone());
             Err(refusal)
@@ -1293,7 +1318,6 @@ impl<'a> ClauseState<'a> {
             || {
                 TraceInput::Finite(
                     self.retained_evidence(0)
-                        .iter()
                         .map(|position| position.reference.clone())
                         .collect(),
                 )
@@ -1771,7 +1795,7 @@ impl<'a> ClauseState<'a> {
         if !self.open.kind.carries_progress() {
             return true;
         }
-        let newest = self.seen.iter().map(|p| p.stamp).max().unwrap_or(0);
+        let newest = self.newest_stamp.unwrap_or(0);
         assertion.is_some_and(|assertion| assertion.watermark >= newest)
     }
 
@@ -1835,6 +1859,7 @@ impl<'a> ClauseState<'a> {
                         snapshot: Some(snapshot),
                         admission: Some(admission),
                         timed: Some(timed),
+                        monitor_progress: self.monitor_progress,
                     }),
                     ctx,
                 )
@@ -1864,6 +1889,7 @@ impl<'a> ClauseState<'a> {
                     snapshot: None,
                     admission: Some(admission),
                     timed: Some(timed),
+                    monitor_progress: self.monitor_progress,
                 })
             }
         };
@@ -2113,7 +2139,6 @@ impl<'a> ClauseState<'a> {
         let clause = self.node.clause();
         let prefix = self
             .retained_evidence(at)
-            .iter()
             .map(|position| ObservedTemporalStep {
                 document: position.reference.clone(),
             })
@@ -2201,7 +2226,6 @@ impl<'a> ClauseState<'a> {
             || {
                 TraceInput::Finite(
                     self.retained_evidence(0)
-                        .iter()
                         .map(|entry| entry.reference.clone())
                         .collect(),
                 )
@@ -2896,7 +2920,12 @@ impl<'a> ClauseState<'a> {
     /// position of the prefix it was run over, so an unsettled clause cites
     /// each position seen.
     pub fn cited(&self) -> u64 {
-        u64::try_from(self.seen.len()).unwrap_or(u64::MAX)
+        u64::try_from(
+            self.seen
+                .len()
+                .saturating_add(self.streamed_identities.len()),
+        )
+        .unwrap_or(u64::MAX)
     }
 
     /// The number of admitted observations, including expired identities.
@@ -2907,13 +2936,19 @@ impl<'a> ClauseState<'a> {
     /// Set the identity window for a monitor-only carried reading.
     pub fn limit_identities(&mut self, limit: u64) {
         if self.reading == Reading::Streamed && !self.lettered() {
+            if self.identity_limit.is_none() {
+                self.streamed_identities.extend(self.seen.drain(..));
+            }
             self.identity_limit = Some(limit);
+        }
+        if self.open.kind.carries_progress() {
+            self.monitor_progress = Some(limit);
         }
     }
 
     /// Whether the identity setting slides rather than stops this reading.
     pub fn has_identity_window(&self) -> bool {
-        self.identity_limit.is_some()
+        self.identity_limit.is_some() || self.monitor_progress.is_some()
     }
 
     /// The monitor has retained the first report and resumes the live reader.
@@ -2930,13 +2965,22 @@ impl<'a> ClauseState<'a> {
         })
     }
 
-    fn retained_evidence(&self, from: u64) -> &[Seen] {
+    fn push_streamed_identity(&mut self, seen: Seen) {
+        if self.identity_limit.is_some() {
+            self.streamed_identities.push_back(seen);
+        } else {
+            self.seen.push(seen);
+        }
+    }
+
+    fn retained_evidence(&self, from: u64) -> impl Iterator<Item = &Seen> {
         let offset = from
             .max(self.evidence_base())
             .saturating_sub(self.identity_base);
-        self.seen
-            .get(usize::try_from(offset).unwrap_or(usize::MAX)..)
-            .unwrap_or(&[])
+        self.streamed_identities
+            .iter()
+            .chain(self.seen.iter())
+            .skip(usize::try_from(offset).unwrap_or(usize::MAX))
     }
 
     fn monitor_prefix(
@@ -2956,18 +3000,32 @@ impl<'a> ClauseState<'a> {
     /// Forget evicted identities after a monitor has committed the whole call.
     #[implements("FSpec-FR-364-AC-30")]
     pub fn evict_identities(&mut self) {
+        if self.monitor_progress.is_some() && self.node.clause().aggregates().is_empty() {
+            let scan = self
+                .monitor_window
+                .borrow()
+                .as_ref()
+                .map(fsl_eval::temporal::WindowMonitor::position_base)
+                .unwrap_or(usize::MAX);
+            self.admission
+                .get_mut()
+                .forget_before(self.window.get_mut().position_base().min(scan));
+            self.open_admission
+                .get_mut()
+                .forget_before(self.open_window.get_mut().position_base().min(scan));
+        }
         let base = self.evidence_base();
         let drop =
             usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
         if drop == 0 {
             return;
         }
-        self.seen.drain(..drop);
+        self.streamed_identities.drain(..drop);
         self.identity_base = base;
         let stopped = self.stop.as_ref().map(|(position, _)| *position);
         self.texts
             .retain(|index, _| *index >= base || Some(*index) == stopped);
-        self.evaluated = Some((self.seen.len(), None));
+        self.evaluated = Some((self.streamed_identities.len(), None));
     }
 
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
@@ -2979,7 +3037,6 @@ impl<'a> ClauseState<'a> {
     pub fn to_bytes(&self, ctx: &EvalContext<'_>) -> Result<Vec<u8>, ClauseRefusal> {
         let positions: Vec<Json> = self
             .retained_evidence(0)
-            .iter()
             .enumerate()
             .map(|(index, position)| {
                 let letter = match self.tape.entries().get(index) {
@@ -3143,7 +3200,7 @@ impl<'a> ClauseState<'a> {
                 .and_then(Json::as_u64)
                 .ok_or_else(mismatch)?;
             state.limit_identities(limit);
-            if !state.has_identity_window() {
+            if state.identity_limit.is_none() {
                 return Err(mismatch());
             }
             state.identity_base = base;
@@ -3276,9 +3333,11 @@ impl<'a> ClauseState<'a> {
                 };
                 state.tape.push(entry);
             }
-            state.seen.push(Seen {
+            let stamp = position["stamp"].as_u64().ok_or_else(mismatch)?;
+            state.newest_stamp = Some(state.newest_stamp.map_or(stamp, |latest| latest.max(stamp)));
+            state.push_streamed_identity(Seen {
                 reference,
-                stamp: position["stamp"].as_u64().ok_or_else(mismatch)?,
+                stamp,
                 order_key,
                 absent: {
                     let absent: Vec<u64> = position["absent"]
@@ -3405,7 +3464,12 @@ impl<'a> ClauseState<'a> {
                 let position = index
                     .checked_sub(state.identity_base)
                     .and_then(|index| usize::try_from(index).ok())
-                    .and_then(|offset| state.seen.get(offset));
+                    .and_then(|offset| {
+                        state
+                            .streamed_identities
+                            .get(offset)
+                            .or_else(|| state.seen.get(offset))
+                    });
                 let sample = match position {
                     Some(position) => admit(index, &position.reference, ctx),
                     None if state.texts.contains_key(&index) => {

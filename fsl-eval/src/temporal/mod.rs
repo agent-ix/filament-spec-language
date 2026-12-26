@@ -78,13 +78,13 @@ pub use finite_window::{
     Assessment, Basis, ClockCover, Containment, IndeterminateReason, LateCutoff, LateObservation,
     Lateness, LowerBoundary, OrderKey, Premises, ProgressedRefusal, ResultIdentity, SampleProgress,
     StampInterval, SupportPair, TimestampedObservation, TimestampedTrace, Valuation, Watermark,
-    WindowVisitAdmission, WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
-    WindowVisit, WindowVerdict,
+    WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
+    WindowVerdict, WindowVisit, WindowVisitAdmission,
 };
 pub use input::TemporalTrace;
 pub use ledger::{
-    CoveredPositionsLimitReached, LedgerEntry, LedgerRefusal, ProgressLedger,
-    COVERED_POSITIONS_SETTING, DEFAULT_COVERED_POSITIONS,
+    CoveredPositionsLimitReached, LedgerEntry, LedgerRefusal, MonitorCoverageBoundary,
+    ProgressLedger, COVERED_POSITIONS_SETTING, DEFAULT_COVERED_POSITIONS,
 };
 pub use letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, UndefinedCause};
 pub use observed::{

@@ -406,6 +406,7 @@ pub(crate) struct MonitorWindows {
     open: Vec<usize>,
     undefined_positions: std::collections::BTreeSet<u64>,
     finished: bool,
+    position_base: usize,
 }
 
 pub(crate) enum WindowBreach {
@@ -423,8 +424,13 @@ impl MonitorWindows {
         self.finished
     }
 
+    pub(crate) fn position_base(&self) -> usize {
+        self.position_base
+    }
+
     pub(crate) fn fits(&self, positions: usize) -> bool {
         self.next <= positions
+            && self.position_base <= self.next
             && self.open.windows(2).all(|pair| pair[0] < pair[1])
             && self.open.last().is_none_or(|last| *last < self.next)
             && self
@@ -462,8 +468,7 @@ impl MonitorWindows {
             return Ok(WindowBreachReading::Found(Vec::new()));
         }
         let prior = trace
-            .positions
-            .get(needed.saturating_sub(trace.base))
+            .position_at(needed)
             .ok_or_else(|| TemporalRefusal::Fault(fault("monitor-activation-is-retained")))?;
         let back =
             super::carried::span(plan, trace.margin(), false).map_err(TemporalRefusal::Fault)?;
@@ -568,6 +573,7 @@ impl MonitorWindows {
         );
         self.undefined_positions
             .retain(|at| usize::try_from(*at).is_ok_and(|position| position >= floor));
+        self.position_base = floor;
         Ok(WindowBreachReading::Found(found))
     }
 }

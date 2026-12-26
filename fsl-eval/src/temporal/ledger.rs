@@ -42,9 +42,73 @@ pub struct LedgerEntry {
     scope: ProgressClosure,
     execution: ProgressClosure,
     covered: CoveredList,
+    monitor_boundary: Option<MonitorCoverageBoundary>,
+}
+
+/// The range of positions an incremental ledger can no longer verify.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorCoverageBoundary {
+    /// The first absolute position whose identity could still be retained.
+    pub first_position: u64,
+    /// The greatest stamp of any evicted entry.
+    pub expired_through: u64,
 }
 
 impl LedgerEntry {
+    /// Apply a caller's identity retention without changing asserted coverage.
+    pub fn limit_monitor_coverage(&mut self, limit: u64) {
+        while u64::try_from(self.covered.len()).unwrap_or(u64::MAX) > limit {
+            let Some((ordinal, oldest)) = self.covered.pop_oldest() else {
+                break;
+            };
+            let oldest = MonitorCoverageBoundary {
+                first_position: ordinal.saturating_add(1),
+                expired_through: oldest.stamp,
+            };
+            self.monitor_boundary =
+                Some(
+                    self.monitor_boundary
+                        .map_or(oldest, |previous| MonitorCoverageBoundary {
+                            first_position: previous.first_position.max(oldest.first_position),
+                            expired_through: previous.expired_through.max(oldest.expired_through),
+                        }),
+                );
+        }
+    }
+
+    /// The retained entries with the absolute positions carried by a monitor checkpoint.
+    pub fn monitor_positions(&self) -> impl Iterator<Item = (&ObservedPosition, u64)> {
+        self.covered.with_ordinals()
+    }
+
+    /// Recover the checkpoint's ordinals without changing its asserted progress.
+    pub fn with_monitor_positions(
+        self,
+        ordinals: &[u64],
+        boundary: Option<MonitorCoverageBoundary>,
+        seen: u64,
+    ) -> Option<Self> {
+        if ordinals.len() != self.covered.len()
+            || boundary.is_some_and(|cut| cut.first_position == 0 || cut.first_position > seen)
+        {
+            return None;
+        }
+        let first = boundary.map_or(0, |cut| cut.first_position);
+        let mut covered = CoveredList::new();
+        for (position, ordinal) in self.covered().zip(ordinals.iter().copied()) {
+            if !(first..seen).contains(&ordinal) {
+                return None;
+            }
+            covered.insert_at(position.clone(), ordinal);
+        }
+        Some(Self {
+            covered,
+            monitor_boundary: boundary,
+            ..self
+        })
+    }
+
     /// The retained watermark.
     pub fn watermark(&self) -> u64 {
         self.watermark
@@ -77,6 +141,20 @@ impl LedgerEntry {
         &self.covered
     }
 
+    /// The incremental ledger's evicted coverage, if it has evicted any.
+    pub fn monitor_boundary(&self) -> Option<MonitorCoverageBoundary> {
+        self.monitor_boundary
+    }
+
+    /// A covered stamp with no retained entry left to compare at that stamp.
+    pub fn expired_stamp(&self, stamp: u64) -> Option<MonitorCoverageBoundary> {
+        let boundary = self.monitor_boundary?;
+        (stamp <= boundary.expired_through
+            && matches!(self.completeness, ProgressCompleteness::Complete { through } if stamp <= through)
+            && !self.covered().any(|position| position.stamp == stamp))
+        .then_some(boundary)
+    }
+
     /// The retained assertion.
     pub fn assertion(&self) -> ProgressAssertion {
         ProgressAssertion {
@@ -96,6 +174,7 @@ impl LedgerEntry {
             scope: assertion.scope,
             execution: assertion.execution,
             covered,
+            monitor_boundary: None,
         }
     }
 }
@@ -127,6 +206,68 @@ pub struct ProgressLedger {
 }
 
 impl ProgressLedger {
+    /// Admit progress with a per-binding sliding identity window. `first`
+    /// identifies the first supplied position in the original trace.
+    #[ix_trace_rs::implements("FSpec-FR-094-AC-14")]
+    pub fn admit_monitor_window(
+        &self,
+        binding: &LedgerBinding,
+        assertion: ProgressAssertion,
+        first: u64,
+        positions: &[ObservedPosition],
+        limit: u64,
+    ) -> Result<Self, LedgerRefusal> {
+        let retained = self.entry(binding);
+        let boundary = retained.and_then(LedgerEntry::monitor_boundary);
+        let mut covered = retained
+            .map(|entry| entry.covered.clone())
+            .unwrap_or_default();
+        if let Some(retained) = retained {
+            if let (Some(boundary), ProgressCompleteness::Complete { through }) =
+                (boundary, retained.completeness)
+            {
+                for (offset, position) in positions.iter().enumerate() {
+                    let ordinal = first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                    if ordinal < boundary.first_position
+                        && position.stamp <= boundary.expired_through.min(through)
+                        && covered.get_by_identity(&position.identity).is_none()
+                    {
+                        return Err(LedgerRefusal::Contradiction(ProgressContradiction {
+                            dimension: ContradictedDimension::Completeness,
+                            clock: binding.clock.clone(),
+                            retained: ProgressValue::MonitorBoundary {
+                                package: binding.package.clone(),
+                                occurrence: binding.occurrence,
+                                profile: binding.profile.clone(),
+                                first_position: boundary.first_position,
+                            },
+                            asserted: ProgressValue::Position(Box::new(ObservedPosition {
+                                fingerprint: None,
+                                ..position.clone()
+                            })),
+                        }));
+                    }
+                }
+            }
+            check_progress(binding, retained, assertion, positions)
+                .map_err(LedgerRefusal::Contradiction)?;
+        }
+        for (offset, position) in positions.iter().enumerate() {
+            if covered.get_by_identity(&position.identity).is_none() {
+                covered.insert_at(
+                    position.clone(),
+                    first.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX)),
+                );
+            }
+        }
+        let mut entry = LedgerEntry::new(assertion, covered);
+        entry.monitor_boundary = boundary;
+        entry.limit_monitor_coverage(limit);
+        let mut entries = self.entries.clone();
+        entries.insert(binding.clone(), entry);
+        Ok(Self { entries })
+    }
+
     /// An empty ledger.
     pub fn new() -> Self {
         Self::default()
@@ -348,6 +489,68 @@ mod tests {
     use super::*;
 
     const CAPACITY: u64 = DEFAULT_COVERED_POSITIONS;
+
+    #[test]
+    #[trace("FSpec-FR-094-AC-14")]
+    fn monitor_coverage_refuses_an_evicted_redelivery_without_losing_progress() {
+        let binding = binding();
+        let positions: Vec<_> = (0..=5)
+            .map(|position| at(&position.to_string(), position))
+            .collect();
+        let complete = |through| assertion(through, complete(through));
+        let ledger = ProgressLedger::new()
+            .admit_monitor_window(&binding, complete(4), 0, &positions[..5], 4)
+            .unwrap();
+        let held = ledger.entry(&binding).unwrap();
+        assert_eq!(
+            held.covered()
+                .map(|position| position.stamp)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4]
+        );
+        let boundary = held.monitor_boundary().unwrap();
+        assert_eq!(boundary.first_position, 1);
+        assert_eq!(boundary.expired_through, 0);
+        let saved_order: Vec<_> = held
+            .monitor_positions()
+            .map(|(_, ordinal)| ordinal)
+            .collect();
+        let restored = LedgerEntry::new(held.assertion(), held.covered_list().clone())
+            .with_monitor_positions(&saved_order, Some(boundary), 5)
+            .unwrap();
+        let restored = ProgressLedger::from_entries([(binding.clone(), restored)]);
+        for ledger in [ledger, restored] {
+            let refusal = ledger
+                .admit_monitor_window(&binding, complete(4), 0, &positions[..1], 4)
+                .unwrap_err();
+            assert!(
+                matches!(refusal, LedgerRefusal::Contradiction(ProgressContradiction {
+                dimension: ContradictedDimension::Completeness,
+                retained: ProgressValue::MonitorBoundary { first_position: 1, .. },
+                asserted: ProgressValue::Position(position),
+                ..
+            }) if position.identity == "0")
+            );
+            assert_eq!(
+                ledger
+                    .admit_monitor_window(&binding, complete(4), 1, &positions[1..2], 4)
+                    .unwrap(),
+                ledger
+            );
+            let advanced = ledger
+                .admit_monitor_window(&binding, complete(5), 5, &positions[5..], 4)
+                .unwrap();
+            assert_eq!(
+                advanced
+                    .entry(&binding)
+                    .unwrap()
+                    .monitor_boundary()
+                    .unwrap()
+                    .first_position,
+                2
+            );
+        }
+    }
 
     fn binding() -> LedgerBinding {
         LedgerBinding {

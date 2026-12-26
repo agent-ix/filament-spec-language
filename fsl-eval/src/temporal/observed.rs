@@ -1050,6 +1050,11 @@ impl WindowMonitor {
         self.scan.finished()
     }
 
+    /// The earliest position this scanner can still read for a future breach.
+    pub fn position_base(&self) -> usize {
+        self.scan.position_base()
+    }
+
     /// Return the breaches the last reading found.
     pub fn take_breaches(&mut self) -> Vec<ObservedWindowBreach> {
         std::mem::take(&mut self.found)
@@ -1071,6 +1076,12 @@ impl WindowMonitor {
 }
 
 impl CarriedWindow {
+    /// The first observation the finite-window evaluator can still need.
+    pub fn position_base(&self) -> usize {
+        self.state
+            .as_ref()
+            .map_or(0, super::finite_window::WindowState::position_base)
+    }
     /// Attach or recover the monitor scan for this reading only.
     pub fn replace_monitor(&mut self, monitor: Option<WindowMonitor>) -> Option<WindowMonitor> {
         std::mem::replace(&mut self.monitor, monitor)
@@ -1138,11 +1149,19 @@ impl CarriedWindow {
             },
         };
         let observed = trace.observed().min(trace.len());
-        for position in trace.positions().get(state.len()..observed).unwrap_or(&[]) {
+        let available = trace.position_base();
+        for position in trace
+            .positions()
+            .get(state.len().saturating_sub(available)..observed.saturating_sub(available))
+            .unwrap_or(&[])
+        {
             state.admit(position.clone());
         }
         let admitted = state.clone();
-        let silent = trace.positions().get(observed..).unwrap_or(&[]);
+        let silent = trace
+            .positions()
+            .get(observed.saturating_sub(available)..)
+            .unwrap_or(&[]);
         let mut letters = ObservedLetters {
             package,
             clause,

@@ -21,12 +21,12 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::ProgressLedger;
+use fsl_eval::temporal::{MonitorCoverageBoundary, ProgressLedger};
 use fsl_foundation::diagnostic::{Code, EncodingRefusal, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
 use fsl_foundation::progress::{
-    ContradictedDimension, LedgerBinding, ProgressAssertion, ProgressClosure, ProgressCompleteness,
-    ProgressContradiction, ProgressValue,
+    ContradictedDimension, LedgerBinding, ObservedPosition, ProgressAssertion, ProgressClosure,
+    ProgressCompleteness, ProgressContradiction, ProgressValue,
 };
 use fsl_foundation::serde_object::Object;
 use fsl_foundation::setting::Setting;
@@ -73,6 +73,13 @@ struct TimedCheckpoint {
     newest: Option<ExactRational>,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct LedgerWindowCheckpoint {
+    ordinals: Vec<u64>,
+    boundary: Option<MonitorCoverageBoundary>,
 }
 
 /// The trace kind a session's observations form (FR-641).
@@ -1046,6 +1053,40 @@ impl<'a> MonitorSession<'a> {
                 )));
             }
             if stamp <= assertion.watermark {
+                if let Some(ledger) = &self.ledger {
+                    for (binding, entry) in ledger.entries() {
+                        let Some(boundary) = entry.expired_stamp(stamp) else {
+                            continue;
+                        };
+                        let identity = match observation_in.position {
+                            MonitorPosition::Snapshot(bytes) => document_reference(bytes)
+                                .map(|document| {
+                                    fsl_replay_spine::spine::trace_input::document_identity(
+                                        &document,
+                                    )
+                                })
+                                .unwrap_or_else(|| "observation".to_owned()),
+                            MonitorPosition::Sample(_) => "record sample".to_owned(),
+                        };
+                        return Err(StageFailure::Refused(MonitorRefusal::Contradiction(
+                            Box::new(ProgressRefusal::from(ProgressContradiction {
+                                dimension: ContradictedDimension::Completeness,
+                                clock: binding.clock.clone(),
+                                retained: ProgressValue::MonitorBoundary {
+                                    package: binding.package.clone(),
+                                    occurrence: binding.occurrence,
+                                    profile: binding.profile.clone(),
+                                    first_position: boundary.first_position,
+                                },
+                                asserted: ProgressValue::Position(Box::new(ObservedPosition {
+                                    identity,
+                                    stamp,
+                                    fingerprint: None,
+                                })),
+                            })),
+                        )));
+                    }
+                }
                 return Err(StageFailure::Refused(MonitorRefusal::Contradiction(
                     Box::new(ProgressRefusal::from(ProgressContradiction {
                         dimension: ContradictedDimension::Watermark,
@@ -1465,7 +1506,7 @@ impl<'a> MonitorSession<'a> {
                             ledger.as_ref().unwrap_or(&fresh),
                             &binding,
                             assertion,
-                            self.limits.clause.covered_positions,
+                            self.limits.retained_identities,
                         )
                         .map_err(|disposition| match &*disposition {
                             ClauseDisposition::ProgressContradiction(_) => {
@@ -2262,6 +2303,22 @@ impl<'a> MonitorSession<'a> {
             })
             .map_err(|_| state_fault("timed-state-serializes"))?;
         }
+        if self.request.kind.carries_progress() {
+            let coverage: Vec<_> = self
+                .ledger
+                .iter()
+                .flat_map(ProgressLedger::entries)
+                .map(|(_, entry)| LedgerWindowCheckpoint {
+                    ordinals: entry
+                        .monitor_positions()
+                        .map(|(_, ordinal)| ordinal)
+                        .collect(),
+                    boundary: entry.monitor_boundary(),
+                })
+                .collect();
+            document["ledger_window"] = serde_json::to_value(coverage)
+                .map_err(|_| state_fault("ledger-window-serializes"))?;
+        }
         serde_json::to_vec(&document)
             .map(MonitorState)
             .map_err(|_| state_fault("state-serializes"))
@@ -2306,9 +2363,11 @@ impl<'a> MonitorSession<'a> {
             "clauses",
         ];
         let timed = session.request.kind == MonitorTraceKind::Timed;
-        if object.len() != MEMBERS.len() + usize::from(timed)
+        let carries_progress = session.request.kind.carries_progress();
+        if object.len() != MEMBERS.len() + usize::from(timed) + usize::from(carries_progress)
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
+            || carries_progress != object.contains_key("ledger_window")
             || object["format"] != STATE_FORMAT
         {
             return Err(state_mismatch());
@@ -2362,6 +2421,42 @@ impl<'a> MonitorSession<'a> {
                 .map_err(|stop| stopped(context, stop))?
                 .map_err(|_: fsl_replay::shared_wire::LocatedReason| state_mismatch())?,
             );
+        }
+        if carries_progress {
+            let coverage: Vec<LedgerWindowCheckpoint> =
+                serde_json::from_value(object["ledger_window"].clone())
+                    .map_err(|_| state_mismatch())?;
+            if coverage.len() != session.ledger.as_ref().map_or(0, ProgressLedger::len) {
+                return Err(state_mismatch());
+            }
+            if let Some(ledger) = session.ledger.as_ref() {
+                let entries = ledger
+                    .entries()
+                    .zip(coverage)
+                    .map(|((binding, entry), window)| {
+                        let opening_seen = session
+                            .request
+                            .ledger
+                            .as_ref()
+                            .and_then(|opening| opening.entry(binding))
+                            .and_then(|entry| {
+                                entry.monitor_positions().map(|(_, ordinal)| ordinal).max()
+                            })
+                            .map_or(0, |last| last.saturating_add(1));
+                        let mut entry = entry
+                            .clone()
+                            .with_monitor_positions(
+                                &window.ordinals,
+                                window.boundary,
+                                session.seen.max(opening_seen),
+                            )
+                            .ok_or_else(state_mismatch)?;
+                        entry.limit_monitor_coverage(limits.retained_identities);
+                        Ok::<_, Failure>((binding.clone(), entry))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                session.ledger = Some(ProgressLedger::from_entries(entries));
+            }
         }
         let clauses = object["clauses"].as_array().ok_or_else(state_mismatch)?;
         if clauses.len() != session.request.clauses.len() {
