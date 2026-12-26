@@ -3345,6 +3345,7 @@ pub(crate) fn selection_stop(failure: &BareSelectionFailure) -> Option<Stop> {
         BareSelectionFailure::Slot(_)
         | BareSelectionFailure::Identity(_)
         | BareSelectionFailure::Equality(_)
+        | BareSelectionFailure::AmbiguousClaimName { .. }
         | BareSelectionFailure::Unsupported(_)
         | BareSelectionFailure::FunctionParameterType { .. }
         | BareSelectionFailure::FunctionResultType { .. } => None,
