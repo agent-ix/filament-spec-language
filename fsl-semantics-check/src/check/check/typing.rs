@@ -4156,6 +4156,12 @@ impl<'a> Typer<'a> {
                 )))
             }
             None => {
+                if self.collection_index_collision(&frame)? {
+                    return Err(SemanticCheckRefusal::ill_typed(
+                        &frame.location,
+                        IllTypedCause::AmbiguousLiteral,
+                    ));
+                }
                 let CollectionFrame {
                     collection_type,
                     location,
@@ -4176,6 +4182,59 @@ impl<'a> Typer<'a> {
                 )))
             }
         }
+    }
+
+    /// Whether a same-spelled visible collection binding makes this literal
+    /// ambiguous with an in-range postfix index (FSpec FR-144-AC-36..40).
+    #[implements(
+        "FSpec-FR-144-AC-36",
+        "FSpec-FR-144-AC-37",
+        "FSpec-FR-144-AC-38",
+        "FSpec-FR-144-AC-40"
+    )]
+    fn collection_index_collision(
+        &self,
+        frame: &CollectionFrame<'_>,
+    ) -> Result<bool, SemanticCheckRefusal> {
+        if frame.elements.len() != 1 {
+            return Ok(false);
+        }
+        let name = match frame.collection_type.kind() {
+            CollectionKind::Set => "set",
+            CollectionKind::Bag => "bag",
+            CollectionKind::OrderedSet => "orderedSet",
+            CollectionKind::Sequence => return Ok(false),
+        };
+        let Some(local) = self.local(name) else {
+            return Ok(false);
+        };
+        let ValueType::Collection(source) = &local.value_type else {
+            return Ok(false);
+        };
+        if !matches!(
+            source.kind(),
+            CollectionKind::Sequence | CollectionKind::OrderedSet
+        ) || source.element() != &ValueType::Collection(frame.collection_type.clone())
+        {
+            return Ok(false);
+        }
+        let Some(bound) = source.bound() else {
+            return Ok(false);
+        };
+        let Some(index) = frame
+            .typed
+            .first()
+            .and_then(|index| self.body.get(*index))
+        else {
+            return Ok(false);
+        };
+        if !is_integer(&index.value_type) {
+            return Ok(false);
+        }
+        let Some((minimum, maximum)) = self.static_range(index, &index.location)? else {
+            return Ok(false);
+        };
+        Ok(minimum >= Integer::zero() && bound.minimum().clone() > maximum)
     }
 
     /// Check the next key or value, then build the checked map once every
