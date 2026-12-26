@@ -1890,7 +1890,7 @@ impl Step {
                     return Ok(Check::Fails);
                 }
                 return match rule {
-                    Rule::RareRewrite => self.rare_rewrite(query, ctx),
+                    Rule::RareRewrite => self.rare_rewrite(context, query, ctx),
                     Rule::Evaluate => self.evaluate(ctx),
                     Rule::AciSimp => self.aci_simp(query, ctx),
                     Rule::AndSimplify | Rule::ImpliesSimplify if context.is_empty() => {
@@ -1973,7 +1973,12 @@ impl Step {
     }
 
     #[implements("FR-314-AC-21")]
-    fn rare_rewrite(&self, query: &Query, ctx: &EvalContext<'_>) -> Result<Check, Interrupt> {
+    fn rare_rewrite(
+        &self,
+        context: &[Entry],
+        query: &Query,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Check, Interrupt> {
         if !self.premises.is_empty() {
             return Ok(Check::Fails);
         }
@@ -1986,6 +1991,12 @@ impl Step {
         let Some(name) = RareRewrite::from_quoted(name) else {
             return Ok(Check::Undecided);
         };
+        // The successor law depends on discreteness. A global Int name can
+        // denote a Real under an anchor, so this rule does not use global
+        // sort information in a nonempty context.
+        if name == RareRewrite::ArithLeqNorm && !context.is_empty() {
+            return Ok(Check::Undecided);
+        }
         if name == RareRewrite::ArithLeqNorm
             && matches!(arguments, [_, bound]
                 if !matches!(bound.as_ref(), Term::Number { real: false, .. })

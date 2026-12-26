@@ -213,6 +213,31 @@ fn authored_local_rules_reject_false_results() {
 
 #[trace("TC-893", "FR-314-AC-21")]
 #[test]
+fn integer_bound_rewrite_refuses_real_shadowing_in_an_anchor() {
+    let root = exec_fixture::Root::new();
+    let ctx = root.ctx();
+    let query = query();
+    for shadowed in ["x", "y"] {
+        let text = format!(
+            r#"(anchor :step close :args (({shadowed} Real)))
+              (step t (cl (= (<= x y) (not (>= x (+ y 1)))))
+                :rule rare_rewrite :args ("arith-leq-norm" x y))
+              (step close (cl (= x x)) :rule refl)"#,
+        );
+        let Reading::Read(proof) = super::read_proof(text.as_bytes(), &query, &ctx) else {
+            panic!("the anchor shadowing {shadowed} must parse");
+        };
+        assert_eq!(proof.invalid_step(&query, &ctx).unwrap(), None);
+        assert_eq!(
+            proof.outcome(&query, &ctx).unwrap(),
+            ProofOutcome::Unverifiable { step: 1 },
+            "the rewrite must be undecided when the active anchor shadows {shadowed}"
+        );
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-21")]
+#[test]
 fn symmetry_requires_a_visible_unchanged_unit_equality() {
     let root = exec_fixture::Root::new();
     let ctx = root.ctx();
