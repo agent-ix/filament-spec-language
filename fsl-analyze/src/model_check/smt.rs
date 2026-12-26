@@ -12,6 +12,7 @@ use fsl_replay::{
 };
 
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use crate::analyze::ClaimItem;
 use crate::analyze::ItemForm;
@@ -34,6 +35,7 @@ pub struct BoundSmtProofRequest<'a> {
     temporal_clock_selections: Vec<fsl_package_base::TemporalClockSelection>,
     smt_encoding: fsl_replay::SmtEncodingLimits,
     certificate_request: CertificateRequest<'a>,
+    provider_binding: Option<(Arc<()>, fsl_replay::SmtProofBasis)>,
 }
 
 impl<'a> BoundSmtProofRequest<'a> {
@@ -50,9 +52,20 @@ impl<'a> BoundSmtProofRequest<'a> {
         certificate_request: CertificateRequest<'a>,
         exec: &EvalContext<'_>,
     ) -> Result<Option<Self>, fsl_eval::automaton::PolicyStateError> {
-        if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction
-            || item.backend.as_ref() != Some(&backend)
-        {
+        if item.backend.as_ref() != Some(&backend) {
+            return Ok(None);
+        }
+        Self::for_item(item, backend, certificate_request, None, exec)
+    }
+
+    pub(crate) fn for_item(
+        item: &ClaimItem,
+        backend: BackendId,
+        certificate_request: CertificateRequest<'a>,
+        provider_binding: Option<(Arc<()>, fsl_replay::SmtProofBasis)>,
+        exec: &EvalContext<'_>,
+    ) -> Result<Option<Self>, fsl_eval::automaton::PolicyStateError> {
+        if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
             return Ok(None);
         }
         let Some(ItemForm::Temporal(temporal)) = &item.form else {
@@ -90,6 +103,7 @@ impl<'a> BoundSmtProofRequest<'a> {
             temporal_clock_selections: certificate_request.temporal_clock_selections.to_vec(),
             smt_encoding: certificate_request.smt_encoding,
             certificate_request,
+            provider_binding,
         }))
     }
 
@@ -147,11 +161,15 @@ pub struct TemporalSmtOutcomeEvidence {
     smt_encoding: fsl_replay::SmtEncodingLimits,
     value: TemporalSmtEvidenceValue,
     cross_check_runs: Vec<CrossCheckRun>,
+    provider_binding: Option<Arc<()>>,
 }
 
 /// A stop while copying the subject, or the later certificate settlement.
 #[derive(Debug, thiserror::Error)]
 pub enum TemporalSmtEvidenceError {
+    /// The backend used a different proof basis from the linked selection.
+    #[error("the temporal proof did not answer its selected basis")]
+    BasisMismatch,
     /// Subject identity preparation stopped under the route's live context.
     #[error(transparent)]
     Subject(#[from] fsl_eval::automaton::PolicyStateError),
@@ -164,6 +182,12 @@ pub enum TemporalSmtEvidenceError {
 }
 
 impl TemporalSmtOutcomeEvidence {
+    pub(crate) fn belongs_to_provider_selection(&self, binding: &Arc<()>) -> bool {
+        self.provider_binding
+            .as_ref()
+            .is_some_and(|origin| Arc::ptr_eq(origin, binding))
+    }
+
     pub(crate) fn request_index(&self) -> RequestIndex {
         self.request_index
     }
@@ -242,6 +266,13 @@ pub fn temporal_smt_outcome_evidence(
 ) -> Result<TemporalSmtOutcomeEvidence, TemporalSmtEvidenceError> {
     let value = match outcome {
         Ok(outcome) => {
+            if request
+                .provider_binding
+                .as_ref()
+                .is_some_and(|(_, basis)| outcome.basis != *basis)
+            {
+                return Err(TemporalSmtEvidenceError::BasisMismatch);
+            }
             TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
                 &request.certificate_request,
                 outcome,
@@ -268,5 +299,9 @@ pub fn temporal_smt_outcome_evidence(
         smt_encoding: request.smt_encoding,
         value,
         cross_check_runs,
+        provider_binding: request
+            .provider_binding
+            .as_ref()
+            .map(|(binding, _)| Arc::clone(binding)),
     })
 }

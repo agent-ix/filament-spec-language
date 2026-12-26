@@ -333,16 +333,6 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
         &self,
         status: SolverStatus,
     ) -> Result<ProviderAnswer, AccountingError> {
-        if status == SolverStatus::StoppedAtMemoryLimit {
-            return Ok(self.answer(Candidate::ProofRefused)?.with_plugin_input(
-                ProviderPluginInput::Terminal {
-                    value: Box::new(fsl_replay::TerminalValue::Incomplete(
-                        fsl_replay::IncompleteCause::ResourceExhausted,
-                    )),
-                    diagnostic: None,
-                },
-            ));
-        }
         Ok(self.answer(Candidate::ProofRefused)?.with_plugin_input(
             ProviderPluginInput::ScalarSmtInconclusive(ScalarQueryInconclusiveCause::Solver(
                 status,

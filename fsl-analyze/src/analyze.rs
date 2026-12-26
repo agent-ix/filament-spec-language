@@ -445,6 +445,12 @@ impl Engine {
         &self.descriptor
     }
 
+    /// The FR-331 manifest member of this registered engine, including its
+    /// existing tool and advertised capability pairs.
+    pub fn manifest_wire(&self) -> serde_json::Value {
+        hybrid_process::descriptor_wire(&self.descriptor, &self.tool)
+    }
+
     /// A probe engine `id` that advertises every capability kind in bounded
     /// mode: the engine [`AnalyzeItem::probe`] items run on, so a test sees
     /// which items `analyze` routes to an engine and which it refuses first.
@@ -968,8 +974,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 51] = {
-    let mut settings = [Setting::IdentityInputBytes; 51];
+pub const ENGINE_SETTINGS: [Setting; 53] = {
+    let mut settings = [Setting::IdentityInputBytes; 53];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -977,6 +983,8 @@ pub const ENGINE_SETTINGS: [Setting; 51] = {
     other.copy_from_slice(&[
         Setting::HybridMaxSolverSteps,
         Setting::HybridMaxSolverTime,
+        Setting::SmtMaxSolverSteps,
+        Setting::SmtMaxSolverTime,
         Setting::CertificateCheckMaxCertificateEdges,
         Setting::CertificateCheckMaxCertificateBytes,
         Setting::CertificateCheckMaxWorkingBytes,
@@ -1043,6 +1051,20 @@ impl EngineBounds {
     #[must_use]
     pub fn get(&self, setting: Setting) -> Option<u64> {
         Self::index(setting).and_then(|index| self.values[index])
+    }
+
+    /// The caller's admitted solver bounds over the existing FR-315 defaults.
+    #[implements("FR-315-AC-42")]
+    pub(crate) fn smt_run_limits(&self) -> fsl_replay::SmtRunLimits {
+        let defaults = fsl_replay::SmtRunLimits::default();
+        fsl_replay::SmtRunLimits {
+            max_solver_steps: self
+                .get(Setting::SmtMaxSolverSteps)
+                .unwrap_or(defaults.max_solver_steps),
+            max_solver_time: self
+                .get(Setting::SmtMaxSolverTime)
+                .unwrap_or(defaults.max_solver_time),
+        }
     }
 
     /// Record the caller's `bound` for `setting`; `false` when `setting` is
@@ -1226,6 +1248,7 @@ impl EngineBounds {
     #[implements("FR-255-AC-49")]
     pub fn admit_bounds(&self) -> Result<(), AnalyzeRefusal> {
         self.hybrid_budget(fsl_replay::SolverBudget::default())?;
+        self.admit_smt_bounds()?;
         // FR-255's model-check engine rows are FR-331 counts. Preserve
         // zero witness samples and leave unrelated u64 allowances alone.
         for setting in MODEL_CHECK_COUNTS {
@@ -1235,6 +1258,21 @@ impl EngineBounds {
             if (value == 0 && setting.is_positive_count())
                 || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
             {
+                return Err(AnalyzeRefusal::CallerBound {
+                    setting,
+                    refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    #[implements("FR-315-AC-42")]
+    pub(crate) fn admit_smt_bounds(&self) -> Result<(), AnalyzeRefusal> {
+        for setting in [Setting::SmtMaxSolverSteps, Setting::SmtMaxSolverTime] {
+            if self.get(setting).is_some_and(|value| {
+                value == 0 || fsl_replay::outcome::accounting::AccountingCount::new(value).is_err()
+            }) {
                 return Err(AnalyzeRefusal::CallerBound {
                     setting,
                     refusal: fsl_replay::BudgetRefusal::OutOfDomain(setting.name()),
@@ -1346,6 +1384,14 @@ impl EngineBounds {
     fn stated(&self, item: &document::ItemSelection) -> Vec<Setting> {
         use Setting as S;
         let mut stated = Vec::new();
+        if let Some(limits) = item.temporal.as_ref().and_then(|temporal| temporal.limits) {
+            if limits.max_solver_steps.is_some() {
+                stated.push(S::SmtMaxSolverSteps);
+            }
+            if limits.max_solver_time.is_some() {
+                stated.push(S::SmtMaxSolverTime);
+            }
+        }
         if let Some(encoding) = item
             .temporal
             .as_ref()
@@ -3816,7 +3862,7 @@ impl Engines {
         snapshot.sort_by_key(|(id, _)| *id);
         snapshot
             .into_iter()
-            .map(|(_, engine)| hybrid_process::descriptor_wire(&engine.descriptor, &engine.tool))
+            .map(|(_, engine)| engine.manifest_wire())
             .collect()
     }
 

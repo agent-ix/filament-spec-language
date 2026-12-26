@@ -3,6 +3,7 @@
 
 mod emission;
 mod induction;
+mod temporal;
 mod value;
 pub(crate) use emission::{
     emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
@@ -14,6 +15,8 @@ pub use induction::{
     InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
     InductionSelectionRefusal,
 };
+pub(crate) use temporal::item as temporal_smt_item;
+pub use temporal::{TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection};
 
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
@@ -596,6 +599,7 @@ pub struct ProviderRequest<'r> {
     targets: Vec<ProviderTarget<'r>>,
     /// Caller's explicit case ceiling for each value item, by local index.
     value_max_cases: BTreeMap<RequestIndex, std::num::NonZeroU64>,
+    smt_run: Vec<fsl_replay::SmtRunLimits>,
     /// Original native checker ceilings for selected induction items.
     induction_check: BTreeMap<RequestIndex, fsl_replay::CertificateCheckLimits>,
     manifest: Vec<&'r BackendDescriptor>,
@@ -668,6 +672,12 @@ impl<'r> ProviderRequest<'r> {
     /// The caller's FSpec FR-462 limits for this provider.
     pub fn limits(&self) -> ProviderLimits {
         self.limits
+    }
+
+    /// The selected item's FR-315 run limits in the existing provider-local
+    /// request index space.
+    pub fn smt_run_limits(&self, index: RequestIndex) -> Option<fsl_replay::SmtRunLimits> {
+        self.smt_run.get(index.get()).copied()
     }
 
     /// The provider deadline: FR-331 `request.deadline_ms`.
@@ -1689,6 +1699,8 @@ pub enum ProviderTarget<'r> {
     Value(&'r ValueTarget<'r>),
     /// An operation-contract claim selected by FR-485.
     Contract(&'r fsl_replay::contract_check::ContractClaim),
+    /// An authored temporal formula over its already selected model subject.
+    Temporal(&'r TemporalSmtSelection<'r>),
 }
 
 /// The members of a `composition` provider item beside its claim (FSpec
@@ -1749,6 +1761,7 @@ impl ProviderTarget<'_> {
             Self::Value(target) => target.claim(),
             Self::Contract(target) => target.claim(),
             Self::Composition(target) => target.claim(),
+            Self::Temporal(target) => target.claim(),
         }
     }
 }
@@ -1869,7 +1882,7 @@ fn provider_wire_storage_bound(
     package: PackageBytes<'_>,
     dependencies: &[fsl_replay::HybridProcessDependency],
     items: &[RequirementItem],
-    compositions: usize,
+    projected_rows: usize,
     bounds: &filament_exact::Bounds,
 ) -> Result<u64, filament_exact::Stop> {
     fn add(total: &mut u64, amount: u64) -> Result<(), filament_exact::Stop> {
@@ -1908,9 +1921,9 @@ fn provider_wire_storage_bound(
         .text_input_bytes
         .checked_mul(6)
         .ok_or_else(provider_capacity_stop)?;
-    // A composition item also writes its components' premises and
-    // assumptions, whose size is not read from the item.
-    for _ in 0..compositions {
+    // The checked temporal projection and composition premises can carry
+    // subject identities and proof bounds beyond the base requirement row.
+    for _ in 0..projected_rows {
         add(&mut total, text_json)?;
         add(&mut total, integer_text)?;
     }
@@ -2129,6 +2142,12 @@ fn request_item_wire(
                 serde_json::json!(composition.assumptions()),
             );
         }
+        if let ProviderTarget::Temporal(temporal) = target {
+            members.insert(
+                "temporal".to_owned(),
+                temporal.wire(graph, bounds, storage)?,
+            );
+        }
     }
     Ok(wire)
 }
@@ -2256,6 +2275,7 @@ pub enum ProviderPluginInput {
 #[derive(Debug)]
 pub struct ProviderAnswer {
     induction: Option<induction::Evidence>,
+    temporal_smt: Option<Box<temporal::Contribution>>,
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
@@ -2278,6 +2298,7 @@ impl ProviderAnswer {
             kind,
             verdict,
             induction: None,
+            temporal_smt: None,
             plugin: None,
             cross_check: None,
             _storage: None,
@@ -2309,6 +2330,15 @@ impl ProviderAnswer {
     fn with_cross_check(mut self, cross_check: fsl_replay::CrossCheckRun) -> Self {
         self.cross_check = Some(cross_check);
         self
+    }
+
+    /// Retain the actual tool that produced this item's result in its
+    /// existing accounting record.
+    pub fn set_tool(
+        &mut self,
+        tool: crate::analyze::BackendTool,
+    ) -> Result<(), fsl_replay::outcome::accounting::AccountingError> {
+        self.accounting.set_tool(tool)
     }
 
     fn with_storage(mut self, storage: StorageLease, assignment: Option<StorageLease>) -> Self {
@@ -2870,6 +2900,7 @@ pub(crate) struct ProviderWork<'a> {
     emit: EmitLimits,
     read: fsl_package_base::V2ReadLimits,
     value_max_cases: Option<std::num::NonZeroU64>,
+    smt_run: fsl_replay::SmtRunLimits,
     induction_check: fsl_replay::CertificateCheckLimits,
     selection: ProviderSelection<'a>,
 }
@@ -2891,6 +2922,7 @@ enum ProviderSelection<'a> {
         &'a [fsl_semantics::model::observation::DocumentRef],
         filament_exact::ValueLimits,
     ),
+    Temporal(Box<TemporalSmtSelection<'a>>),
 }
 
 struct PackageCompositionScope<'a> {
@@ -2908,6 +2940,7 @@ impl ProviderSelection<'_> {
     fn is_err(&self) -> bool {
         match self {
             Self::Composition(_, _) => false,
+            Self::Temporal(_) => false,
             Self::Value(selection, _) => selection.is_err(),
             Self::Contract(selection, _, _) => selection.is_err(),
         }
@@ -2918,8 +2951,42 @@ impl ProviderSelection<'_> {
             Self::Composition(target, _) => Some(ProviderTarget::Composition(target)),
             Self::Value(Ok(target), _) => Some(ProviderTarget::Value(target)),
             Self::Contract(Ok(request), _, _) => Some(ProviderTarget::Contract(&request.claim)),
+            Self::Temporal(target) => Some(ProviderTarget::Temporal(target)),
             Self::Value(Err(_), _) | Self::Contract(Err(_), _, _) => None,
         }
+    }
+
+    #[implements("FR-075-AC-25", "FSpec-FR-349-AC-2")]
+    fn obligation_refusal(&self, descriptor: &BackendDescriptor) -> Option<Refusal> {
+        use fsl_route::ObligationForm;
+
+        let allowed = descriptor.obligation_forms();
+        if allowed.is_empty() {
+            return None;
+        }
+        let (form, kind) = match self {
+            Self::Composition(_, _) => (Some(ObligationForm::Composition), Capability::Composition),
+            Self::Value(Ok(target), _) => {
+                (target.solver_obligation_form(), Capability::ValueValidity)
+            }
+            Self::Contract(_, _, _) => (None, Capability::OperationContract),
+            Self::Value(Err(_), _) | Self::Temporal(_) => return None,
+        };
+        if form.is_some_and(|form| allowed.contains(&form)) {
+            return None;
+        }
+        let kind = capability_wire(kind);
+        let detail = serde_json::Map::from_iter([
+            ("kind".to_owned(), kind.into()),
+            (
+                "form".to_owned(),
+                form.map_or(kind, ObligationForm::as_str).into(),
+            ),
+        ]);
+        Some(Refusal::unsupported_with_detail(
+            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+            detail,
+        ))
     }
 }
 
@@ -2934,7 +3001,15 @@ pub fn provider_item<'a>(
     backend: &BackendId,
     input: ProviderItemInput<'a>,
 ) -> AnalyzeItem<'a> {
-    provider_item_over(index, backend, input, None, None, Default::default())
+    provider_item_over(
+        index,
+        backend,
+        input,
+        None,
+        None,
+        Default::default(),
+        Default::default(),
+    )
 }
 
 /// [`provider_item`] over the run's one strict read of its package, when the
@@ -2946,6 +3021,7 @@ pub(crate) fn provider_item_over<'a>(
     shared: Option<Shared<'a>>,
     value_max_cases: Option<std::num::NonZeroU64>,
     induction_check: fsl_replay::CertificateCheckLimits,
+    smt_run: fsl_replay::SmtRunLimits,
 ) -> AnalyzeItem<'a> {
     let family = claim_family(input.package, ItemKind::Formula, input.claim);
     AnalyzeItem::new_with_provider(
@@ -2961,6 +3037,7 @@ pub(crate) fn provider_item_over<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases,
+            smt_run,
             induction_check,
             selection: ProviderSelection::Value(input.selection.map(Box::new), input.value),
         },
@@ -2991,6 +3068,7 @@ pub(crate) fn package_provider_item<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases: input.max_cases,
+            smt_run: Default::default(),
             induction_check: input.induction_check,
             selection: ProviderSelection::Value(Ok(Box::new(input.target)), input.value),
         },
@@ -3020,6 +3098,7 @@ pub(crate) fn package_composition_provider_item<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases: None,
+            smt_run: Default::default(),
             induction_check: Default::default(),
             selection: ProviderSelection::Composition(
                 input.target,
@@ -3096,6 +3175,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             emit,
             read,
             value_max_cases: None,
+            smt_run: Default::default(),
             induction_check: Default::default(),
             selection: ProviderSelection::Contract(
                 selection.map(Box::new),
@@ -3136,6 +3216,7 @@ pub(crate) fn composition_provider_item_over<'a>(
             emit,
             read,
             value_max_cases: None,
+            smt_run: Default::default(),
             induction_check: Default::default(),
             selection: ProviderSelection::Composition(target, None),
         },
@@ -3434,6 +3515,10 @@ pub(crate) fn settle_items(
         if work.selection.is_err() {
             continue;
         }
+        if let Some(refusal) = work.selection.obligation_refusal(engine.descriptor()) {
+            settled.insert(index, Err(refusal));
+            continue;
+        }
         let same = |group: &&mut (&Engine, &WorkPackage<'_>, _)| {
             group.0.id() == engine.id() && group.1.same(&work.package)
         };
@@ -3449,6 +3534,7 @@ pub(crate) fn settle_items(
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut value_max_cases = BTreeMap::new();
+        let mut smt_run = Vec::new();
         let mut induction_check = BTreeMap::new();
         let mut indices = Vec::new();
         for (index, work) in &members {
@@ -3475,6 +3561,7 @@ pub(crate) fn settle_items(
                     }
                     routed.push(local);
                     targets.push(target);
+                    smt_run.push(work.smt_run);
                     indices.push(*index);
                 }
                 _ => {
@@ -3625,18 +3712,19 @@ pub(crate) fn settle_items(
             }
         };
         let limits = engines.options().provider_limits;
-        let compositions = targets
-            .iter()
-            .filter(|target| matches!(target, ProviderTarget::Composition(_)))
-            .count();
-        let wire_storage = match provider_wire_storage_bound(
-            bytes,
-            &dependencies,
-            &routed,
-            compositions,
-            exec.bounds(),
-        )
-        .and_then(|bytes| exec.builder().reserve(bytes))
+        let projected_rows = targets.iter().try_fold(0usize, |total, target| {
+            let rows = match target {
+                ProviderTarget::Composition(_) => 1,
+                ProviderTarget::Temporal(selected) => selected.projected_rows(),
+                _ => 0,
+            };
+            total.checked_add(rows).ok_or_else(provider_capacity_stop)
+        });
+        let wire_storage = match projected_rows
+            .and_then(|rows| {
+                provider_wire_storage_bound(bytes, &dependencies, &routed, rows, exec.bounds())
+            })
+            .and_then(|bytes| exec.builder().reserve(bytes))
         {
             Ok(lease) => lease,
             Err(stop) => {
@@ -3690,6 +3778,7 @@ pub(crate) fn settle_items(
             items: routed,
             targets,
             value_max_cases,
+            smt_run,
             induction_check,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
@@ -3735,6 +3824,9 @@ pub(crate) fn settle_items(
                         defect(ToolFailure::UnroutedItem)
                     }
                     Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
+                    Some(answer) if !request.accepts_temporal_smt(local_index, &answer) => {
+                        defect(ToolFailure::UnroutedItem)
+                    }
                     Some(answer) if !request.accepts_evidence(local_index, index, &answer) => {
                         defect(ToolFailure::UnroutedItem)
                     }
@@ -3817,6 +3909,7 @@ pub(crate) fn finish(
     let mut composition_scope = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
+        ProviderSelection::Temporal(target) => return temporal::finish(&target, settled, engine),
         ProviderSelection::Value(Ok(target), value) => Some((*target, value)),
         ProviderSelection::Value(Err(ValueCheckSelection::NoForm), _)
         | ProviderSelection::Contract(

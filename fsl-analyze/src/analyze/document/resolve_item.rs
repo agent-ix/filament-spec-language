@@ -304,10 +304,8 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         && checked_record_temporal_clause(package, name)
         && matches!(&candidates, CandidateOutcome::Candidates(set) if !set.candidates().is_empty())
     {
-        candidates = CandidateOutcome::Candidates(fsl_route::CandidateSet::none(
-            kind,
-            named.as_ref(),
-        ));
+        candidates =
+            CandidateOutcome::Candidates(fsl_route::CandidateSet::none(kind, named.as_ref()));
     }
     let resolved = FinishState {
         package,
@@ -908,6 +906,27 @@ impl FinishState<'_, '_> {
             None
         };
         let mut routing_selection = selection.clone();
+        let linked_smt = kind == Capability::TemporalSatisfaction
+            && named
+                .as_ref()
+                .and_then(|backend| registry.descriptor(backend))
+                .is_some_and(|descriptor| {
+                    descriptor.origin() == fsl_route::ProviderOrigin::Linked
+                        && descriptor
+                            .advertises()
+                            .any(|(advertised, _)| advertised == kind)
+                        && !descriptor.obligation_forms().is_empty()
+                });
+        if linked_smt {
+            if let Some(limits) = routing_selection
+                .temporal
+                .as_mut()
+                .and_then(|temporal| temporal.limits.as_mut())
+            {
+                limits.max_solver_steps = None;
+                limits.max_solver_time = None;
+            }
+        }
         if refinement_operation_contract {
             if let Some(temporal) = routing_selection.temporal.as_mut() {
                 temporal.abstract_subject = None;

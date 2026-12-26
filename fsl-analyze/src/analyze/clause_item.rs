@@ -482,7 +482,7 @@ impl<'a> ClauseSubject<'a> {
         }
     }
 
-    fn model_subject(
+    pub(crate) fn model_subject(
         &self,
         exec: &EvalContext<'_>,
     ) -> Result<fsl_eval::model_subject::ModelSubject<'a>, filament_exact::Stop> {
@@ -495,6 +495,10 @@ impl<'a> ClauseSubject<'a> {
             simulation: self.simulation(),
             proof_bounds,
         })
+    }
+
+    pub(crate) fn temporal_clock_selections(&self) -> &[fsl_package::TemporalClockSelection] {
+        &self.selections
     }
     fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
         let record = self.package.checker_record();

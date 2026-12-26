@@ -354,6 +354,10 @@ pub struct TemporalItem {
     pub max_candidates: u64,
     /// The qualified checker's SMT encoding budgets.
     pub smt_encoding: Option<fsl_replay::SmtEncodingLimits>,
+    /// The linked SMT item's explicit deterministic query step limit.
+    pub smt_max_solver_steps: Option<std::num::NonZeroU64>,
+    /// The linked SMT item's explicit query wall-clock limit in seconds.
+    pub smt_max_solver_time: Option<std::num::NonZeroU64>,
     /// The reductions the caller selected.
     pub reductions: fsl_route::reductions::Reductions,
     /// The checked node key of the selected state constraint. The request
@@ -411,6 +415,8 @@ impl TemporalItem {
             max_check_work: self.max_check_work,
             max_candidates: self.max_candidates,
             smt_encoding: self.smt_encoding,
+            smt_max_solver_steps: self.smt_max_solver_steps,
+            smt_max_solver_time: self.smt_max_solver_time,
             reductions: self.reductions.clone(),
             constraint_node_key: self.constraint_node_key.clone(),
             max_clocks: self.max_clocks,
@@ -478,6 +484,8 @@ impl Default for TemporalItem {
             max_check_work: None,
             max_candidates: super::DEFAULT_CLAUSE_MAX_CANDIDATES,
             smt_encoding: None,
+            smt_max_solver_steps: None,
+            smt_max_solver_time: None,
             reductions: fsl_route::reductions::Reductions::default(),
             constraint_node_key: None,
             max_clocks: None,
@@ -645,6 +653,10 @@ pub fn analyze(
     if let Some(cause) = cancel.cause() {
         return Ok(interrupted(request, limits, cause));
     }
+    limits
+        .engines
+        .admit_smt_bounds()
+        .map_err(fsl_foundation::diagnostic::StageFailure::Refused)?;
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = request.invocation.clone();
     limits
@@ -1570,6 +1582,15 @@ fn work<'a>(
     let mut exec = root.exec();
     use super::AnalyzeItem;
     let item = &negotiated.item;
+    let smt_engine = negotiated
+        .disposition
+        .target()
+        .and_then(|candidate| engines.get(candidate.id()))
+        .filter(|engine| {
+            engine.provider().is_some()
+                && engine.descriptor().origin() == fsl_route::ProviderOrigin::Linked
+                && !engine.descriptor().obligation_forms().is_empty()
+        });
     let temporal_kind = item.temporal_kind();
     let family = if item.kind == Capability::GlobalConformance {
         Some(filament_checked::model::capability::DeclarationFamily::Protocol)
@@ -1914,10 +1935,25 @@ fn work<'a>(
                 },
                 proof_bounds,
             ) {
-                Ok(subject) => match form.checked_copy(exec.bounds(), exec.builder()) {
-                    Ok(form) => subject.configured(form).item(item.request_index),
-                    Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
-                },
+                Ok(subject) => {
+                    if let Some(engine) = smt_engine {
+                        crate::provider::temporal_smt_item(
+                            package,
+                            item,
+                            subject,
+                            engine.id(),
+                            binding,
+                            engines,
+                            (limits, shared),
+                        )
+                        .unwrap_or_else(absent)
+                    } else {
+                        match form.checked_copy(exec.bounds(), exec.builder()) {
+                            Ok(form) => subject.configured(form).item(item.request_index),
+                            Err(stop) => stopped(stop, crate::model_check::manifest::BACKEND_ID),
+                        }
+                    }
+                }
                 Err(_) => absent(),
             }
         }
@@ -2031,6 +2067,7 @@ fn work<'a>(
                     shared,
                     item.options.max_cases,
                     crate::provider::induction_check_limits(&limits.engines),
+                    limits.engines.smt_run_limits(),
                 )
             } else {
                 let selection = selection.map(|target| crate::value_check::ValueRequest {
@@ -2371,7 +2408,9 @@ fn work<'a>(
     if let (Some(expected), fsl_route::routing::RouteDisposition::Supported(candidate)) =
         (expected, &negotiated.disposition)
     {
-        if candidate.id().as_str() != expected {
+        if candidate.id().as_str() != expected
+            && !matches!(built.work, Some(super::ItemWork::Provider(_)))
+        {
             built.diagnostic_grant_required = false;
             built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
                 Ok(super::EngineReport::Refused(super::Refusal::Unsupported(
@@ -3126,8 +3165,6 @@ mod caller_limit_tests {
         assert!(engines.set(Setting::CertificateCheckMaxRank, 5));
         assert_eq!(engines.get(Setting::CertificateCheckMaxRank), Some(5));
         assert!(!engines.is_empty());
-        assert!(!EngineBounds::default().set(Setting::SmtMaxSolverSteps, 1));
-        assert!(!EngineBounds::default().set(Setting::SmtMaxSolverTime, 1));
     }
 }
 

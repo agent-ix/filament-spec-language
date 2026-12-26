@@ -23,6 +23,182 @@ use ix_trace_rs::trace;
 /// (FR-276), where a handle expired before the call stops the whole run.
 struct DeadlineAtNegotiation(bool);
 
+#[derive(Debug)]
+struct LinkedTemporalStop;
+
+impl fsl_analyze::provider::ExternalProvider for LinkedTemporalStop {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        cancel: &filament_exact::Cancel,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        let [item] = request.items() else {
+            panic!("one routed item")
+        };
+        let [fsl_analyze::provider::ProviderTarget::Temporal(selected)] = request.targets() else {
+            panic!("one checked temporal selection");
+        };
+        assert_eq!(item.occurrence(), selected.claim());
+        assert_eq!(
+            selected.proof_basis(),
+            fsl_replay::SmtProofBasis::BoundedComplete { depth: 3 }
+        );
+        let limits = request.smt_run_limits(item.index()).unwrap();
+        assert_eq!(limits.max_solver_steps, 1);
+        assert_eq!(limits.max_solver_time, 5);
+        let wire = serde_json::to_value(request).unwrap();
+        crate::provider_schema_support::assert_valid(
+            &crate::provider_schema_support::provider_definition("RequestItem"),
+            &wire["items"][0],
+            "linked SMT request item",
+        );
+        assert_eq!(
+            wire["items"][0]["temporal"]["limits"]["max_solver_steps"],
+            1
+        );
+        assert_eq!(wire["items"][0]["temporal"]["limits"]["max_solver_time"], 5);
+
+        let root = TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let bound = selected
+            .bind(&exec)
+            .unwrap()
+            .expect("the selected model subject binds");
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound,
+            Err(SolverStatus::StoppedAtStepLimit {
+                bound: 1,
+                needed: None,
+            }),
+            Vec::new(),
+            &CertificateCheckLimits::default(),
+            owner,
+            &mut exec,
+        )
+        .unwrap();
+        Ok(vec![request
+            .temporal_smt_answer(item.index(), evidence)
+            .unwrap()])
+    }
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-41")]
+fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
+    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
+
+    let world = world(CONTRACT, &[("c", 0)]);
+    let property = "always[0,3] holds(c.value <= 3)";
+    let package = crate::counter::bounded_package_with_clauses(
+        &world.documents.document,
+        &[("Bounded", "", property)],
+    );
+    let source = (crate::counter::unit_text("")
+        + &crate::counter::clause_text("Bounded", "", property))
+        .replace(
+            "filament.temporal.infinite-trace/v1",
+            "filament.temporal.event-position.false-extension/v1",
+        );
+    let clause = &package.checked().temporal_clauses()[0];
+    let claim = fsl_replay::node_occurrence(clause);
+    let backend = BackendId::new("smt-fixture");
+    let candidate = Candidate::new(backend.clone());
+    let descriptor = BackendDescriptor::new(
+        candidate.clone(),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::TemporalSatisfaction, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
+        ],
+        Some(
+            [fsl_foundation::bound::DomainKind::Population]
+                .into_iter()
+                .collect(),
+        ),
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::MathematicalInteger]);
+    let mut engines = Engines::fsl().unwrap();
+    let tool = BackendTool::new("linked-smt-fixture", "1").unwrap();
+    engines
+        .with(Engine::external(descriptor, tool, Box::new(LinkedTemporalStop)).unwrap())
+        .unwrap();
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let mut item = ClaimItem::new(
+        &package,
+        RequestIndex::new(7),
+        claim,
+        Capability::TemporalSatisfaction,
+        ExtentClassification::Bounded,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .unwrap();
+    item.backend = Some(backend);
+    item.candidates = vec![candidate.clone()];
+    item.form = Some(ItemForm::Temporal(TemporalItem {
+        max_depth: Some(3),
+        smt_max_solver_steps: std::num::NonZeroU64::new(1),
+        smt_max_solver_time: std::num::NonZeroU64::new(5),
+        ..TemporalItem::default()
+    }));
+    let letters = crate::counter::Letters {
+        atom: |value| Some(value <= 3),
+    };
+    let subject = world
+        .request_in(
+            &package,
+            ModelCheckItem::Clause {
+                clause: clause.clause(),
+                letters: &letters,
+            },
+            None,
+        )
+        .subject;
+    let request = AnalyzeRequest {
+        binding: SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &world.documents.packages,
+            snapshots: &world.documents.snapshots,
+            initial: world.initial.clone(),
+            universes: subject.binding.universes,
+        },
+        provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
+        items: vec![NegotiatedItem {
+            item,
+            disposition: fsl_route::routing::RouteDisposition::Supported(candidate),
+            diagnostic: None,
+        }],
+        certification: Default::default(),
+        invocation: None,
+    };
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let result = analyze(
+        &package,
+        &request,
+        &engines,
+        &limits,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap()
+    .into_value();
+    assert_eq!(result.records[0].request_index(), RequestIndex::new(7));
+    assert!(
+        matches!(result.records[0].value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+        if stop.setting == Some("smt.max_solver_steps") && stop.bound == Some(1) && stop.needed.is_none())
+    );
+}
+
 impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
     fn negotiate(
         &mut self,
@@ -39,8 +215,8 @@ impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
         filament_exact::Stop,
     > {
         use fsl_analyze::analyze::document::Negotiate as _;
-        let answer = crate::analyze_cli_support::Fr290
-            .negotiate(item, candidates, bounds, storage, cancel);
+        let answer =
+            crate::analyze_cli_support::Fr290.negotiate(item, candidates, bounds, storage, cancel);
         if self.0 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }

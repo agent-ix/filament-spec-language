@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked set universals through the existing linked provider and replay.
 
-use super::{assignment_counterexample, both_entries, engines_for, Fixture};
+use super::{
+    assignment_counterexample, both_entries, both_entries_under, engines_for, Fixture, EXTERNAL,
+};
+use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Value};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_analyze::analyze::{AnalyzeLimits, BackendTool, DeadlineSupply, Engine, Engines};
 use fsl_analyze::provider::{self, ExternalProvider, ProviderAnswer, ProviderRequest};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::{BackendId, Setting};
 use fsl_replay::{
-    Certification, ScalarSmtOperation, SmtEncodingLimits, SolverStatus, TerminalValue,
+    Certification, CertificationPolicy, ScalarSmtOperation, SmtEncodingLimits, SmtRunLimits,
+    SolverStatus, TerminalValue,
 };
 use fsl_replay_base::test_support::{fixture_integer_value, fixture_origin};
 use fsl_route::request::ExtentClassification;
-use fsl_route::{ProviderOrigin, ProviderParty};
+use fsl_route::{
+    BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+};
 use ix_trace_rs::trace;
 use std::num::NonZeroU64;
 
@@ -20,6 +28,7 @@ struct Solver {
     expected_assertion: &'static str,
     status: SolverStatus,
     model: Option<&'static [u8]>,
+    limits: SmtRunLimits,
 }
 
 struct Run<'a, 'r> {
@@ -64,6 +73,7 @@ impl ExternalProvider for Solver {
         let [item] = request.items() else {
             panic!("expected one checked item")
         };
+        assert_eq!(request.smt_run_limits(item.index()), Some(self.limits));
         let selected = request.scalar_query_selection(item.index()).unwrap();
         let root = crate::route::TestRoot::with_cancel(cancel);
         let mut exec = root.exec();
@@ -141,12 +151,27 @@ fn integer_set_universal_foundation_checks_native_demand_and_refutation() {
             expected_assertion: "(not (> (+ p0 1) p0))",
             status: SolverStatus::Unsat,
             model: None,
+            limits: SmtRunLimits {
+                max_solver_steps: 2,
+                max_solver_time: 3,
+            },
         }),
         false,
         ProviderOrigin::Linked,
         ProviderParty::FirstParty,
     );
-    let (_, outcome) = both_entries(&fixture("x + 1 > x"), &held, extent, false);
+    let holding = fixture("x + 1 > x");
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    assert!(limits.engines.set(Setting::SmtMaxSolverSteps, 2));
+    assert!(limits.engines.set(Setting::SmtMaxSolverTime, 3));
+    let (_, outcome) = both_entries_under(
+        &holding,
+        &held,
+        false,
+        CertificationPolicy::AdmitAny,
+        vec![holding.item(&held, extent)],
+        limits,
+    );
     assert!(matches!(
         outcome.records[0].value(),
         TerminalValue::Proved {
@@ -164,6 +189,7 @@ fn integer_set_universal_foundation_checks_native_demand_and_refutation() {
                 expected_assertion: "(not (> p0 0))",
                 status: SolverStatus::Sat,
                 model: Some(model),
+                limits: SmtRunLimits::default(),
             }),
             false,
             ProviderOrigin::Linked,
@@ -188,4 +214,47 @@ fn integer_set_universal_foundation_checks_native_demand_and_refutation() {
             assert!(outcome.counterexamples.is_empty());
         }
     }
+}
+
+#[derive(Debug)]
+struct MustNotRun;
+
+impl ExternalProvider for MustNotRun {
+    fn settle(
+        &self,
+        _request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _owner: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        panic!("a linked solver cannot receive an unadvertised obligation form");
+    }
+}
+
+#[test]
+#[trace("FR-075-AC-25", "FSpec-FR-349-AC-2")]
+fn named_solver_refuses_unadvertised_checked_quantification_before_dispatch() {
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(BackendId::new(EXTERNAL)),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::ValueValidity, Mode::Unbounded)],
+        None,
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::MathematicalInteger]);
+    let tool = BackendTool::new("fixture", "1").unwrap();
+    let engine = Engine::external(descriptor, tool, Box::new(MustNotRun)).unwrap();
+    let mut engines = Engines::fsl().unwrap();
+    engines.with(engine).unwrap();
+    let extent = ExtentClassification::Unbounded {
+        finite_bound_available: false,
+    };
+    let (_, outcome) = both_entries(&fixture("x > 0"), &engines, extent, false);
+    let record = &outcome.records[0];
+    assert!(matches!(record.value(), TerminalValue::Unsupported(_)));
+    assert_eq!(
+        record.disposition_detail().unwrap()["form"],
+        "unbounded-quantification"
+    );
 }

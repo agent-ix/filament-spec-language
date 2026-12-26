@@ -4092,6 +4092,8 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         );
         set(limits.max_walk_steps, &mut item.limits.max_walk_steps);
         item.max_clocks = limits.max_clocks;
+        item.smt_max_solver_steps = limits.max_solver_steps;
+        item.smt_max_solver_time = limits.max_solver_time;
         item.max_check_work = limits.max_check_work;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
