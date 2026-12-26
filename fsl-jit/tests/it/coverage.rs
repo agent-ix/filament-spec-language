@@ -143,7 +143,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
          function makeNumber using v(item: Int[0, 9]): Choice pure { Choice::Number(item) }\n\
          function makeFlag using v(item: Boolean): Choice pure { Choice::Flag(item) }\n\
          function inspect using v(item: Choice): Integer pure { case item { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
-         function makeSequence using v(): Sequence<Integer>[3, 3] pure { seq(i in 1 .. 3: i) }\n\
+         function makeSequence using v(): Sequence<Integer>[3, 3] pure { sequence[1, 2, 3] }\n\
          function mixedIdentity using v(item: Mixed): Mixed pure { item }\n";
     let package = package_of(source);
     let prepared = prepare(

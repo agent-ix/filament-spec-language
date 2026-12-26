@@ -236,6 +236,7 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
          bound B on M::nodes [2]\n\
          invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
          invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
+         invariant Seq using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n\
          pre PreReach using v on M::Node::reroute {{ reaches(self, target, next) }}\n"
     )
     .into_bytes();
@@ -381,7 +382,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
 
 #[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-5")]
 #[test]
-fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
+fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
     let (package, source) = reach_package();
     let package = Arc::new(package);
     let cases = [("cycle", true), ("chain", false)];
@@ -419,6 +420,29 @@ fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
             observations: Arc::new(observations),
         });
     }
+    let mut sequence_observations = reach_observations(&package, true);
+    let sequence_clause = package
+        .checker_record()
+        .checked()
+        .state_clause("Seq")
+        .expect("the sequence clause is checked");
+    sequence_observations.clause = fsl_foundation::node_wire::node_key_from_view(
+        sequence_clause.identity().view(),
+        &crate::common::bounds(crate::common::ROOMY),
+        crate::common::fixture_storage(),
+    )
+    .expect("the sequence clause identity is admitted");
+    inputs.clauses.push(ParityClauseCase {
+        id: "seq-in-invariant".to_owned(),
+        source: source.clone(),
+        source_files: vec![SourceFile {
+            path: "unit.native".to_owned(),
+            bytes: source.clone(),
+        }],
+        package: Arc::clone(&package),
+        clause: "Seq".to_owned(),
+        observations: Arc::new(sequence_observations),
+    });
     let jit = Jit;
     let backends = [(
         ExecutionBackendChoice::Jit,
@@ -434,7 +458,7 @@ fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
     )
     .expect("the reaches parity cases run");
     assert_eq!(report.exit_code(), 0, "{:#?}", report.backends[0].findings);
-    assert_eq!(report.backends[0].compared, 2);
+    assert_eq!(report.backends[0].compared, 3);
     assert!(report.backends[0].unsupported.is_empty());
     assert!(report.backends[0].findings.is_empty());
 }
