@@ -654,7 +654,12 @@ fn native_selection_carries_the_same_case_keys_under_both_aliases() {
             assert!(
                 matches!(
                     refusal.type_invariant_cause(),
-                    Some(fsl_semantics::check::CheckCause::MissingName(segment)) if segment == wrong
+                    Some(
+                        fsl_semantics::check::CheckCause::UnaliasedDomainCase {
+                            qualifier,
+                            ..
+                        }
+                    ) if qualifier == wrong
                 ),
                 "{refusal:?}"
             );
@@ -824,7 +829,9 @@ Post: Finished
         );
         assert!(matches!(
             refusals[0].type_invariant_cause(),
-            Some(fsl_semantics::check::CheckCause::MissingName(segment)) if segment == "Shop"
+            Some(
+                fsl_semantics::check::CheckCause::UnaliasedDomainCase { qualifier, .. }
+            ) if qualifier == "Shop"
         ));
     }
 }

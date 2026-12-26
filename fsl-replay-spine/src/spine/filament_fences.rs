@@ -383,17 +383,29 @@ pub fn check_fences<W: super::SourceWriter>(
                                 }
                             }
                             let mut span = clause.spans.body.span_at(&refusal.location)?;
-                            if let fsl_semantics::check::CheckCause::MissingName(name) = cause {
+                            let qualifier = match cause {
+                                fsl_semantics::check::CheckCause::MissingName(name) => {
+                                    Some(name.as_str())
+                                }
+                                fsl_semantics::check::CheckCause::UnaliasedDomainCase {
+                                    qualifier,
+                                    ..
+                                } => Some(qualifier.as_str()),
+                                _ => None,
+                            };
+                            if let Some(qualifier) = qualifier {
                                 let start = span.start.checked_sub(CLAUSE_TEXT_OFFSET)?;
                                 let end = span.end.checked_sub(CLAUSE_TEXT_OFFSET)?;
                                 if body
                                     .text()
                                     .get(start..end)
-                                    .and_then(|text| text.strip_prefix(name))
+                                    .and_then(|text| text.strip_prefix(qualifier))
                                     .is_some_and(|rest| rest.trim_start().starts_with("::"))
                                 {
                                     span.end =
-                                        span.start.checked_add(name.len()).unwrap_or(span.end);
+                                        span.start
+                                            .checked_add(qualifier.len())
+                                            .unwrap_or(span.end);
                                 }
                             }
                             Some(span)
