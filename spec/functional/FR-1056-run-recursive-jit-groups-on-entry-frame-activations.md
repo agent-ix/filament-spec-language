@@ -37,7 +37,7 @@ FR-295 evaluation or typed failure.
 - Returning from a recursive activation SHALL release that activation's
   live resources before resuming its saved continuation. A caller-bound stop
   or cancellation SHALL release all call-owned activations.
-- During prepare the backend SHALL compute each function's call height in
+- When preparing an entry, the backend SHALL compute each function's call height in
   the acyclic graph obtained by collapsing recursive groups. A call to a
   function of height 64 or more SHALL use the same heap activation
   mechanism as an intra-group call. Other calls between groups SHALL use
