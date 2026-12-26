@@ -259,6 +259,8 @@ fn validate_report(report: &Report) -> Result<(), FlowReportError> {
                         )));
                     }
                     for test in &step.require {
+                        let has_none_of = test.none_of.is_some();
+                        let has_in_effect = test.in_effect.is_some();
                         let valid_none_of = test.none_of.as_ref().is_some_and(|values| {
                             let mut folded = BTreeSet::new();
                             !values.is_empty()
@@ -268,7 +270,9 @@ fn validate_report(report: &Report) -> Result<(), FlowReportError> {
                         });
                         let valid_in_effect = test.in_effect == Some(true);
                         if test.field.trim().is_empty()
-                            || (valid_none_of as u8 + valid_in_effect as u8 != 1)
+                            || has_none_of == has_in_effect
+                            || (has_none_of && !valid_none_of)
+                            || (has_in_effect && !valid_in_effect)
                         {
                             return Err(invalid_report(format!(
                                 "rule {:?} contains an invalid path endpoint requirement",
@@ -1491,6 +1495,14 @@ mod tests {
         null_in_effect["rules"][0]["match"][0]["path"][0]["require"] =
             json!([{"field":"state","none_of":["rejected"],"in_effect":null}]);
         assert!(lower(null_in_effect.to_string().as_bytes()).is_err());
+        let mut both_with_false_effect = report.clone();
+        both_with_false_effect["rules"][0]["match"][0]["path"][0]["require"] =
+            json!([{"field":"state","none_of":["foo"],"in_effect":false}]);
+        assert!(lower(both_with_false_effect.to_string().as_bytes()).is_err());
+        let mut both_with_empty_none_of = report.clone();
+        both_with_empty_none_of["rules"][0]["match"][0]["path"][0]["require"] =
+            json!([{"field":"state","none_of":[],"in_effect":true}]);
+        assert!(lower(both_with_empty_none_of.to_string().as_bytes()).is_err());
         let mut null_require = report;
         null_require["rules"][0]["match"][0]["path"][0]["require"] = Value::Null;
         assert!(lower(null_require.to_string().as_bytes()).is_err());
