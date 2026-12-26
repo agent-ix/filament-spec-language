@@ -130,6 +130,20 @@ fn collection_literal_and_index_spelling_collisions_use_type_ambiguity() {
         ),
         "the unique index interpretation",
     );
+    checks(
+        check_source(
+            false,
+            "function variable_index using v(set: Sequence<Integer>[1,1], i: Integer[0,0]): Integer pure { set[i] }",
+        ),
+        "a nonliteral selector with a unique index interpretation",
+    );
+    checks(
+        check_source(
+            false,
+            "function literal_element_type_failure using v(set: Sequence<Set<String>>[1,1], i: Integer[0,0]): Set<String> pure { set[i] }",
+        ),
+        "the index interpretation when a selected literal element fails its expected type",
+    );
     for function in [
         "function set_literal using v(): Set<Integer> pure { set[1] }",
         "function bag_literal using v(): Bag<Integer> pure { bag[1] }",

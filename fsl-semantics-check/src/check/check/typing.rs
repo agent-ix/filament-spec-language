@@ -380,6 +380,10 @@ enum Frame<'e, 'r> {
     MinMax(Box<MinMaxFrame<'e, 'r>>),
     Record(Box<RecordFrame<'e, 'r>>),
     Collection(Box<CollectionFrame<'e>>),
+    /// An index interpretation admitted while resolving a same-spelled
+    /// collection literal; retains the literal refusal if its static
+    /// selector obligation cannot be proved.
+    CollectionIndexFallback(SemanticCheckRefusal, u64),
     Map(Box<MapFrame<'e>>),
     Query(Box<QueryFrame<'e>>),
     Accumulate(Box<AccumulateFrame<'e>>),
@@ -1712,7 +1716,46 @@ impl<'a> Typer<'a> {
                                 IllTypedCause::TypeMismatch,
                             ));
                         }
-                        Err(refusal) => return Err(refusal),
+                        Err(refusal) => {
+                            if let Some(position) = frames.iter().rposition(|frame| {
+                                matches!(frame, Frame::CollectionIndexFallback(..))
+                            }) {
+                                let Frame::CollectionIndexFallback(literal_refusal, _) =
+                                    frames.remove(position)
+                                else {
+                                    unreachable!();
+                                };
+                                return Err(literal_refusal);
+                            }
+                            if let Some(Frame::Collection(frame)) = frames.last() {
+                                if frame.typed.is_empty() && frame.elements.len() == 1 {
+                                    let frame = match frames.pop() {
+                                        Some(Frame::Collection(frame)) => *frame,
+                                        _ => unreachable!(),
+                                    };
+                                    let expected = ValueType::collection(
+                                        frame
+                                            .collection_type
+                                            .checked_copy(self.bounds(), self.storage())
+                                            .map_err(|stop| {
+                                                self.stopped(&frame.location, &stop)
+                                            })?,
+                                        self.bounds(),
+                                        self.storage(),
+                                    )
+                                    .map_err(|stop| self.stopped(&frame.location, &stop))?;
+                                    return self.collection_index_fallback(
+                                        frame.elements[0],
+                                        frame.collection_type.kind(),
+                                        Some(&expected),
+                                        &frame.location,
+                                        refusal,
+                                        &mut frames,
+                                    );
+                                }
+                            }
+                            return Err(refusal);
+                        }
                     }
                 }
                 Step::Typed(typed) => {
@@ -2818,17 +2861,17 @@ impl<'a> Typer<'a> {
                 {
                     Ok(collection_type) => collection_type,
                     Err(refusal) => {
-                        if let Some(index) = self.collection_index_fallback(
-                            expression,
+                        let [index] = elements else {
+                            return Err(refusal);
+                        };
+                        return self.collection_index_fallback(
+                            expression.at(*index),
                             *kind,
-                            elements,
                             hint.as_deref(),
                             &location,
+                            refusal,
                             frames,
-                        )? {
-                            return Ok(index);
-                        }
-                        return Err(refusal);
+                        );
                     }
                 };
                 return self.collection(
@@ -4263,67 +4306,57 @@ impl<'a> Typer<'a> {
     #[implements("FSpec-FR-144-AC-40")]
     fn collection_index_fallback<'e, 'r>(
         &mut self,
-        expression: ExprRef<'e>,
+        index: ExprRef<'e>,
         kind: CollectionKind,
-        elements: &[ExprId],
         expected: Option<&ValueType>,
         location: &Location,
+        literal_refusal: SemanticCheckRefusal,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Option<Step<'e, 'r>>, SemanticCheckRefusal>
+    ) -> Result<Step<'e, 'r>, SemanticCheckRefusal>
     where
         'a: 'r,
     {
-        let [index] = elements else {
-            return Ok(None);
-        };
         let name = match kind {
             CollectionKind::Set => "set",
             CollectionKind::Bag => "bag",
             CollectionKind::OrderedSet => "orderedSet",
-            CollectionKind::Sequence => return Ok(None),
+            CollectionKind::Sequence => return Err(literal_refusal),
         };
-        let source = {
+        let (source, minimum) = {
             let Some(local) = self.local(name) else {
-                return Ok(None);
+                return Err(literal_refusal);
             };
             let ValueType::Collection(collection) = &local.value_type else {
-                return Ok(None);
+                return Err(literal_refusal);
             };
             if !matches!(
                 collection.kind(),
                 CollectionKind::Sequence | CollectionKind::OrderedSet
             ) || expected.is_some_and(|expected| collection.element() != expected)
             {
-                return Ok(None);
+                return Err(literal_refusal);
             }
             let Some(bound) = collection.bound() else {
-                return Ok(None);
+                return Err(literal_refusal);
             };
-            let Some(index_value) =
-                self.integer_literal(expression.at(*index), &location.child(1))?
-            else {
-                return Ok(None);
-            };
-            if index_value < Integer::zero()
-                || Integer::from(bound.minimum()) <= index_value
-            {
-                return Ok(None);
-            }
-            node(
-                NodeKind::Local(local.slot),
-                self.copy_type(&local.value_type, &location.child(0))?,
-                &location.child(0),
+            (
+                node(
+                    NodeKind::Local(local.slot),
+                    self.copy_type(&local.value_type, &location.child(0))?,
+                    &location.child(0),
+                ),
+                bound.minimum(),
             )
         };
+        frames.push(Frame::CollectionIndexFallback(literal_refusal, minimum));
         self.accept_index(
             IndexFrame {
-                index: expression.at(*index),
+                index,
                 location: location.clone(),
             },
             source,
             frames,
         )
-        .map(Some)
     }
 
     /// Check the next key or value, then build the checked map once every
@@ -4796,6 +4829,21 @@ impl<'a> Typer<'a> {
                     }
                 }
                 self.record_step(frame, frames)
+            }
+            Frame::CollectionIndexFallback(literal_refusal, minimum) => {
+                let NodeKind::Index { index, .. } = &typed.kind else {
+                    return Err(literal_refusal);
+                };
+                let Some(selector) = self.body.get(*index) else {
+                    return Err(literal_refusal);
+                };
+                let Some((lower, upper)) = self.static_range(selector, &selector.location)? else {
+                    return Err(literal_refusal);
+                };
+                if lower < Integer::zero() || Integer::from(minimum) <= upper {
+                    return Err(literal_refusal);
+                }
+                Ok(Step::Typed(typed))
             }
             Frame::Collection(mut frame) => {
                 frame.typed.push(self.push(typed));
