@@ -2977,14 +2977,14 @@ impl ProgramGenerator {
              function {union_case} using v(item: Choice): Int[-9, 9] pure {{ case item {{ Choice::Number(n): n; Choice::Flag(flag): if flag then 1 else 0; }} }}\n"
         ));
         let union_arguments = (0..4)
-            .map(|_| ParityArgumentTuple::Owned(vec![Value::Integer(Integer::from(0))]))
+            .map(|_| ParityArgumentTuple::Owned(vec![Value::Integer(Integer::from(0_i64))]))
             .collect();
         functions.push(ParityFunction {
             name: union_echo,
             arguments: union_arguments,
         });
         let union_arguments = (0..4)
-            .map(|_| ParityArgumentTuple::Owned(vec![Value::Integer(Integer::from(0))]))
+            .map(|_| ParityArgumentTuple::Owned(vec![Value::Integer(Integer::from(0_i64))]))
             .collect();
         functions.push(ParityFunction {
             name: union_case,
