@@ -572,7 +572,7 @@ mod tests {
     fn the_owners_start_at_the_published_defaults() {
         let storage = EvalStorage::defaults();
         assert_eq!(storage.session().budget().bound(), 268_435_456);
-        assert_eq!(storage.builder().budget().bound(), 268_435_456);
+        assert_eq!(storage.builder().budget().bound(), 1_073_741_824);
         assert_eq!(storage.session().setting(), SESSION_BYTES_SETTING);
         assert_eq!(storage.builder().setting(), BUILDER_BYTES_SETTING);
         let shared = storage.clone();

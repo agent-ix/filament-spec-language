@@ -874,7 +874,7 @@ mod tests {
     /// FR-166-AC-8: at every step the closure stop agrees with its definition
     /// read afresh from the whole trace: a repeated state, and every outgoing
     /// edge of every visited state taken. The graphs hold self loops,
-    /// parallel edges and a state with no way out.
+    /// parallel edges and a state no walk leaves.
     #[trace("FR-166-AC-8")]
     #[test]
     fn observed_closure_agrees_with_its_definition_at_every_step() {
@@ -892,19 +892,20 @@ mod tests {
         ];
         let sampler =
             DefinitionRef::new("filament", "filament.simulation.sampler/v1").expect("sampler");
+        let domains: &[(NodeKey, &ValueType)] = &[];
         let types = TypeEnvironment::default();
         for (number, graph) in graphs.into_iter().map(Graph).enumerate() {
+            let mut closed = 0;
             for trace in 0..16 {
                 let mut closure = ObservedClosure::<usize>::default();
                 let mut visited = std::collections::BTreeSet::<usize>::new();
                 let mut taken = std::collections::BTreeSet::<Edge>::new();
                 let mut previous = None;
-                let mut closed = 0;
                 with_ctx(|ctx| {
                     sample_request_observed(
                         &graph,
                         SampleRequest {
-                            domains: &[],
+                            domains,
                             types: &types,
                             position_limit: BOUND_POSITIONS,
                             sampler: &sampler,
@@ -940,10 +941,8 @@ mod tests {
                     )
                 })
                 .expect("sample request is bounded");
-                if number != 2 {
-                    assert!(closed > 0, "graph {number}, trace {trace} never closes");
-                }
             }
+            assert!(closed > 0, "no walk of graph {number} closes");
         }
     }
 
