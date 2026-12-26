@@ -28,6 +28,7 @@ use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion, SourceRegio
 use fsl_foundation::source_map::SourceMap;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
+use filament_checked::model::refinement::CheckedRefinement;
 
 use super::lookup::step;
 use super::source_facts::{OperationClauseFacts, OperationClauseKey};
@@ -842,7 +843,7 @@ impl SourceCheckedGraph {
     /// from the refinement's normalized body.
     pub fn refinement_declaration_region(
         &self,
-        declaration: &super::CheckedRefinement,
+        declaration: &CheckedRefinement,
         facts: &super::source_facts::RefinementFacts,
     ) -> Option<SourceRegion> {
         let owner = self.source_owner(declaration.name()).unwrap_or(&self.source);
@@ -864,7 +865,7 @@ impl SourceCheckedGraph {
     /// position among the authored rows, FSpec FR-375-AC-22).
     pub fn refinement_step_region(
         &self,
-        declaration: &super::CheckedRefinement,
+        declaration: &CheckedRefinement,
         refinement: &super::source_facts::RefinementFacts,
         source: usize,
     ) -> Option<SourceRegion> {
