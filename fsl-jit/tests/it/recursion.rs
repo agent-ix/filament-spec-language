@@ -33,7 +33,7 @@ fn session_for_depth(depth: u64) -> filament_eval::SessionLimits {
 #[test]
 fn recursive_count_matches_interpreter() {
     std::thread::Builder::new()
-        .stack_size(8 * 1024 * 1024)
+        .stack_size(512 * 1024)
         .spawn(|| {
             let package = package_of(
                 "function recursive_count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
@@ -48,20 +48,13 @@ fn recursive_count_matches_interpreter() {
                 let actual = jitted(&prepared, &package, "recursive_count", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
             }
-            let deep = [int(DEEP as i64)];
-            let counted = jitted_with_session(
-                &prepared,
-                &package,
-                "recursive_count",
-                &deep,
-                ROOMY,
-                session_for_depth(DEEP),
-            );
-            assert!(
-                counted.result.contains("Integer(1000000)"),
-                "{}",
-                counted.result
-            );
+            for depth in [10_000, DEEP] {
+                let counted = jitted_with_session(
+                    &prepared, &package, "recursive_count", &[int(depth as i64)],
+                    ROOMY, session_for_depth(depth),
+                );
+                assert!(counted.result.contains(&format!("Integer({depth})")), "{}", counted.result);
+            }
         })
         .expect("the small-stack thread starts")
         .join()
@@ -72,7 +65,7 @@ fn recursive_count_matches_interpreter() {
 #[test]
 fn tail_mutual_recursion_uses_small_native_stack() {
     std::thread::Builder::new()
-        .stack_size(8 * 1024 * 1024)
+        .stack_size(512 * 1024)
         .spawn(|| {
             let package = package_of(
                 "function even using v(n: Int[0, 1000000]): Boolean pure decreases(n) {\
@@ -90,16 +83,13 @@ fn tail_mutual_recursion_uses_small_native_stack() {
                 let actual = jitted(&prepared, &package, "even", &arguments, ROOMY);
                 assert_eq!(actual.result, expected.result);
             }
-            let deep = [int(DEEP as i64)];
-            let parity = jitted_with_session(
-                &prepared,
-                &package,
-                "even",
-                &deep,
-                ROOMY,
-                session_for_depth(DEEP),
-            );
-            assert!(parity.result.contains("Boolean(true)"), "{}", parity.result);
+            for depth in [10_000, DEEP] {
+                let parity = jitted_with_session(
+                    &prepared, &package, "even", &[int(depth as i64)],
+                    ROOMY, session_for_depth(depth),
+                );
+                assert!(parity.result.contains("Boolean(true)"), "{}", parity.result);
+            }
         })
         .expect("the small-stack thread starts")
         .join()
@@ -239,14 +229,14 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
             }
             let needed = live_occurrences_for_depth(DEEP);
             let deep = [int(DEEP as i64)];
-            let sized = session_for_depth(DEEP);
-            let completed =
-                jitted_with_session(&prepared, &package, "recursive_total", &deep, ROOMY, sized);
-            assert!(
-                completed.result.contains("Integer(500000500000)"),
-                "{}",
-                completed.result
-            );
+            for depth in [10_000, DEEP] {
+                let completed = jitted_with_session(
+                    &prepared, &package, "recursive_total", &[int(depth as i64)],
+                    ROOMY, session_for_depth(depth),
+                );
+                let sum = depth * (depth + 1) / 2;
+                assert!(completed.result.contains(&format!("Integer({sum})")), "{}", completed.result);
+            }
             // Control: the default session limit stops the same call, as a limit
             // and not as a native-stack overflow.
             assert!(needed > filament_eval::SessionLimits::default().live_occurrences);
