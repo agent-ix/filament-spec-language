@@ -6576,7 +6576,9 @@ fn complete_sources(
             }
             let artifact = CompileArtifact::Package(emitted.package().clone());
             let handoff_temporal_selections = if request.handoff.is_some() {
-                handoff_clock_selections(&checked, selections)
+                handoff_clock_selections(&checked, selections).map_err(|refusal| {
+                    failure(fsl_replay::spine::FrontEndFailure::Refused(refusal))
+                })?
             } else {
                 Vec::new()
             };
@@ -6615,12 +6617,14 @@ fn complete_sources(
 fn handoff_clock_selections(
     checked: &fsl_replay::spine::CheckedUnit,
     selections: &[fsl_package_base::TemporalClockSelection],
-) -> Vec<crate::package_inputs::ClockSelection> {
+) -> std::result::Result<
+    Vec<crate::package_inputs::ClockSelection>,
+    Box<fsl_replay::spine::CompileRefusal>,
+> {
     let graph = checked.package().checker_record();
     // A selection the model derives is derived again on read, so it is not
     // written (FR-640): a hyper clause over two models has one for each trace.
-    let derived =
-        fsl_replay::spine::request_model_selections(checked.package()).unwrap_or_default();
+    let derived = fsl_replay::spine::request_model_selections(checked.package())?;
     let mut named: Vec<crate::package_inputs::ClockSelection> = Vec::new();
     for selection in selections {
         let (_, _, _, selection_span, selection_trace) =
@@ -6718,7 +6722,7 @@ fn handoff_clock_selections(
             named.push(found);
         }
     }
-    named
+    Ok(named)
 }
 
 #[derive(Clone, Copy)]

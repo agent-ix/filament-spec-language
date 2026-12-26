@@ -1921,6 +1921,17 @@ fn settle_with_source<T: SubjectTransition>(
                 source: RetainedModelCheckSource::Unavailable,
             });
         }
+        ModelCheckOutcome::Incomplete { cause, stats } => {
+            match share_incomplete_cause(cause, ctx) {
+                Ok(cause) => ModelCheckOutcome::Incomplete { cause, stats },
+                Err((cause, stop)) => {
+                    return Err(Box::new((
+                        ModelCheckOutcome::Incomplete { cause, stats },
+                        settlement_stop(ctx, stop),
+                    )))
+                }
+            }
+        }
         outcome => outcome,
     };
     let mut counterexample_reproduced = false;
@@ -1929,9 +1940,7 @@ fn settle_with_source<T: SubjectTransition>(
     let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
         Ok(match &outcome {
             ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner, ctx)?,
-            ModelCheckOutcome::Incomplete { cause, .. } => {
-                row_incomplete(copy_incomplete_cause(cause))
-            }
+            ModelCheckOutcome::Incomplete { cause, .. } => copied_incomplete_row(cause),
             // ADR-021 RV-1: a reduced proof is its own technique, and a
             // constraint-only proof explored the subject without a certificate.
             ModelCheckOutcome::HoldsReduced { reductions, .. } => row_proof(
@@ -2317,15 +2326,58 @@ pub(super) fn row_incomplete(cause: IncompleteCause) -> Row {
     }
 }
 
-pub(super) fn copy_incomplete_cause(cause: &IncompleteCause) -> IncompleteCause {
-    match cause {
+pub(super) fn copy_incomplete_cause(cause: &IncompleteCause) -> Option<IncompleteCause> {
+    Some(match cause {
         IncompleteCause::Stopped { stop } => IncompleteCause::Stopped {
             stop: Box::new((**stop).clone()),
         },
         IncompleteCause::KernelStopped(stop) => IncompleteCause::KernelStopped(stop.clone()),
+        IncompleteCause::RetainedFamilySemanticIncomplete(retained) => {
+            IncompleteCause::RetainedFamilySemanticIncomplete(retained.clone())
+        }
+        IncompleteCause::SharedFamilySemanticIncomplete(cause) => {
+            IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(cause))
+        }
         IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
         IncompleteCause::TimedOut => IncompleteCause::TimedOut,
-        _ => IncompleteCause::ResourceExhausted,
+        IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
+        IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,
+        IncompleteCause::RouteUnavailableRegionMdp => IncompleteCause::RouteUnavailableRegionMdp,
+        IncompleteCause::IdleTailUndecided(undecided) => {
+            IncompleteCause::IdleTailUndecided(undecided.clone())
+        }
+        // Owned payloads with no copy. A settler shares an owned family cause
+        // before it borrows the outcome, and no model check ends on a
+        // precision budget.
+        IncompleteCause::FamilySemanticIncomplete(_) | IncompleteCause::PrecisionBudget { .. } => {
+            return None
+        }
+    })
+}
+
+/// The row of an incomplete run end that is only borrowed: its own cause, or
+/// `failed` when the cause cannot be carried.
+pub(super) fn copied_incomplete_row(cause: &IncompleteCause) -> Row {
+    copy_incomplete_cause(cause).map_or_else(row_failed, row_incomplete)
+}
+
+/// Share an owned family cause under `ctx`, so a settler that borrows the
+/// outcome can copy it. A refused admission returns the cause unchanged.
+pub(super) fn share_incomplete_cause(
+    cause: IncompleteCause,
+    ctx: &EvalContext<'_>,
+) -> Result<IncompleteCause, (IncompleteCause, filament_exact::Stop)> {
+    match cause {
+        IncompleteCause::FamilySemanticIncomplete(cause) => {
+            fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                cause,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map(IncompleteCause::SharedFamilySemanticIncomplete)
+            .map_err(|(cause, stop)| (IncompleteCause::FamilySemanticIncomplete(cause), stop))
+        }
+        cause => Ok(cause),
     }
 }
 
@@ -3031,6 +3083,69 @@ mod retained_terminal_tests {
     use fsl_replay_base::result::terminal_data::ExactRational;
     use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn a_checked_family_incomplete_outcome_keeps_its_cause() {
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture_bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.session_bytes",
+            },
+        );
+        let record = settle(
+            ModelCheckOutcome::<ModelTransition>::Incomplete {
+                cause: IncompleteCause::FamilySemanticIncomplete(Box::new(
+                    fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                        code: "unavailable_observation".to_owned(),
+                        cause: "missing-required-valuation".to_owned(),
+                        fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(
+                            None,
+                        ),
+                        occurrence_index: Some(2),
+                        value_path: None,
+                        source: None,
+                    },
+                )),
+                stats: RunStats::default(),
+            },
+            &ModelCheckLimits::default(),
+            &mut unlimited_test_output_owner(),
+            &mut context,
+            |_, _, _| panic!("an incomplete run has no certificate"),
+            |_, _, _| panic!("an incomplete run has no counterexample"),
+        )
+        .expect("an incomplete outcome settles");
+        let cause = match &record.value {
+            TerminalValue::Incomplete(cause) => cause.semantic_cause(),
+            _ => None,
+        };
+        assert_eq!(
+            cause.map(|cause| cause.cause.as_str()),
+            Some("missing-required-valuation"),
+            "{:?}",
+            record.value
+        );
+    }
+
+    #[test]
+    #[trace("FR-127-AC-3")]
+    fn a_copied_incomplete_cause_stays_that_cause() {
+        for cause in [
+            IncompleteCause::UnresolvedDynamics,
+            IncompleteCause::CertificateUnchecked,
+            IncompleteCause::RouteUnavailableRegionMdp,
+        ] {
+            let copy = copy_incomplete_cause(&cause).expect("the cause has a copy");
+            assert_eq!(
+                std::mem::discriminant(&copy),
+                std::mem::discriminant(&cause),
+                "{cause:?}"
+            );
+        }
+    }
 
     fn record_with(value: TerminalValue) -> ModelCheckRecord {
         let mut request_owner = unlimited_test_output_owner();

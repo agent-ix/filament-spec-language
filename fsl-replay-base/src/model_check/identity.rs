@@ -859,15 +859,17 @@ pub enum ClauseRootRefusal {
 }
 
 impl ClauseRootRefusal {
-    /// The refusal of a lookup whose package emission was refused: a caller
-    /// limit stays that refusal (FR-255), and every other refusal is the
-    /// package that did not emit.
+    /// The refusal of a lookup whose package emission was refused: a stop or
+    /// a cancellation stays itself, a caller limit stays that refusal
+    /// (FR-255), and every other refusal is the package's.
     #[must_use]
     #[implements("FR-255-AC-1")]
     pub fn emission(refusal: &EmitRefusal) -> Self {
-        match refusal.limit() {
-            Some(_) => Self::EmitLimit(Box::new(refusal.clone())),
-            None => Self::Package(refusal.to_string()),
+        match refusal {
+            EmitRefusal::Stopped(stop) => Self::Stopped((**stop).clone()),
+            EmitRefusal::Cancelled { cause } => Self::Cancelled(*cause),
+            other if other.limit().is_some() => Self::EmitLimit(Box::new(other.clone())),
+            other => Self::Package(other.to_string()),
         }
     }
 }
@@ -908,6 +910,26 @@ mod tests {
     use super::*;
     use filament_exact::{Needed, PhysicalStop, StorageClass};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn a_stopped_emission_is_the_stop_and_never_a_package_defect() {
+        let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 4,
+            requested: Needed::Exact(5),
+        });
+        assert_eq!(
+            ClauseRootRefusal::emission(&EmitRefusal::Stopped(Box::new(stop.clone()))),
+            ClauseRootRefusal::Stopped(stop)
+        );
+        assert_eq!(
+            ClauseRootRefusal::emission(&EmitRefusal::Cancelled {
+                cause: CancelCause::Deadline
+            }),
+            ClauseRootRefusal::Cancelled(CancelCause::Deadline)
+        );
+    }
 
     #[test]
     #[trace("FR-621-AC-31")]

@@ -195,7 +195,7 @@ pub(crate) struct ExactRationalParts {
 }
 
 /// A semantic-incomplete cause retained in its original predicate outcome.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RetainedClauseSemanticIncomplete {
     pub(crate) source: std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>,
 }

@@ -116,7 +116,10 @@ pub(super) fn pending_finish_counterexample(
             })
         }
         Err(AdmissionFailure::Recorded(record)) => return Err(PendingFinishError::Stopped(record)),
-        Err(_) => return Ok(PendingFinish::Absent),
+        Err(AdmissionFailure::Fault(_)) => return Err(PendingFinishError::Invariant),
+        Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {
+            return Ok(PendingFinish::Absent)
+        }
     };
     let message_bound =
         max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND);
@@ -154,13 +157,32 @@ pub(super) fn pending_finish_counterexample(
     }
 }
 
-/// The protocol system to scan. A system the subject cannot build has no
-/// pending-delivery state; a stop while building it stays that stop.
+/// The protocol system to scan. A subject that has no such system has no
+/// pending-delivery state; a stop, a spent resource or a fault while building
+/// it says nothing about the states, and stays itself.
 fn scan_system<S>(built: Result<S, ProtocolRefusal>) -> Result<Option<S>, PendingFinishError> {
     match built {
         Ok(system) => Ok(Some(system)),
         Err(ProtocolRefusal::Stopped(stop)) => Err(PendingFinishError::Stopped(stop)),
-        Err(_) => Ok(None),
+        Err(
+            refusal @ (ProtocolRefusal::Encoding(_)
+            | ProtocolRefusal::Allocation { .. }
+            | ProtocolRefusal::Fault(_)
+            | ProtocolRefusal::CatalogFault(_)),
+        ) => Err(PendingFinishError::Initial(Box::new(refusal))),
+        Err(
+            ProtocolRefusal::PackageNodeFootprint { .. }
+            | ProtocolRefusal::PackageParameterType { .. }
+            | ProtocolRefusal::UnknownProtocol { .. }
+            | ProtocolRefusal::RoleMapping { .. }
+            | ProtocolRefusal::Capacity(_)
+            | ProtocolRefusal::OverBinding { .. }
+            | ProtocolRefusal::RolePopulation { .. }
+            | ProtocolRefusal::Memory(_)
+            | ProtocolRefusal::WeakAccessShape(_)
+            | ProtocolRefusal::Unsupported(_)
+            | ProtocolRefusal::NodeFootprint { .. },
+        ) => Ok(None),
     }
 }
 
@@ -529,6 +551,27 @@ mod tests {
     use super::super::clone_protocol_subject;
     use super::*;
     use crate::counter::CounterStarts as _;
+
+    #[trace("FR-896-AC-13")]
+    #[test]
+    fn a_refused_scan_system_is_not_a_subject_without_one() {
+        for refusal in [
+            ProtocolRefusal::Allocation {
+                requested_bytes: 64,
+            },
+            ProtocolRefusal::Encoding(EncodingRefusal::Allocation { requested: 64 }),
+        ] {
+            let scanned = scan_system::<()>(Err(refusal.clone()));
+            assert!(
+                matches!(&scanned, Err(PendingFinishError::Initial(held)) if **held == refusal),
+                "{scanned:?}"
+            );
+        }
+        let absent = scan_system::<()>(Err(ProtocolRefusal::UnknownProtocol {
+            protocol: "P".to_owned(),
+        }));
+        assert!(matches!(absent, Ok(None)), "{absent:?}");
+    }
 
     fn capture() -> AccountingCapture {
         super::super::ItemAccounting::new(
