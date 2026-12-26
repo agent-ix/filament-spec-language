@@ -1218,7 +1218,11 @@ ADR-023 HV-3 reads.
   condition hold at positions `0..depth`, the joint states at positions
   `0..=depth` SHALL be pairwise distinct (some field of some copy, or the
   monitor state, differs between every two positions), and a violation or
-  a definedness failure holds at `depth`.
+  a definedness failure holds at `depth`. An undefined-match failure belongs
+  to the step into a position, so the state at `depth` MAY equal an earlier
+  one when the `match` of the step into `depth` is undefined: each pair
+  ending at `depth` is printed as `(or (not (and ...)) U1 ... Um)` over the
+  joint disjuncts with an undefined `match`.
 - **Fairness and copy-swap.** The query SHALL read no fairness set and
   SHALL apply no copy-swap canonicalisation (FR-174): it reads every joint
   state whole. Two clauses that differ only in their fairness sets give
