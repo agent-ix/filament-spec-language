@@ -65,9 +65,9 @@ pub(super) fn claim_binding_with_meter(
     match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
         Ok(binding) => Ok(binding),
         Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
-            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
-                bounded::document_error(meter.stop_record_error(record)),
-            ),
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Err(bounded::document_error(meter.stop_record_error(record)))
+            }
             stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
             )),
@@ -788,7 +788,15 @@ fn replay_probabilistic_witness_impl(
     }
     let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
-        let bindings = claim_bindings(system, claim, meter.bounds(), meter.storage())?;
+        let bindings =
+            claim_bindings(system, claim, meter.bounds(), meter.storage()).map_err(|error| {
+                match error {
+                    ExactProbabilityGraphError::NativeConstruction(
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record),
+                    ) => ProbabilityWitnessError::from(meter.stop_record_error(record)),
+                    other => ProbabilityWitnessError::Graph(other),
+                }
+            })?;
         let reference = match witness.binding.as_ref() {
             Some(reference)
                 if bindings
@@ -864,23 +872,14 @@ fn replay_probabilistic_witness_impl(
             if let Some(error) = key_error.borrow_mut().take() {
                 return error;
             }
-            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| match issue {
-                ExactProbBuildIssue::Expansion(stop) => {
-                    let rational_bits = stop.limit()
-                        == Some(fsl_eval::simulation::ExpansionLimit::ValueLimit(
-                            filament_exact::LimitKind::IntegerBits,
-                        ));
-                    match stop.stop_record().and_then(|record| record.bound) {
-                        Some(value) if rational_bits => ProbabilityWitnessError::Limit {
-                            limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                            value,
-                        },
-                        _ => ProbabilityWitnessError::Build(Box::new(
-                            ExactProbBuildIssue::Expansion(stop),
-                        )),
-                    }
-                }
-                issue => ProbabilityWitnessError::Build(Box::new(issue)),
+            let error = match error {
+                ExactProbabilityGraphError::NativeConstruction(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record),
+                ) => return ProbabilityWitnessError::from(meter.stop_record_error(record)),
+                other => other,
+            };
+            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
+                build_issue_error(issue, meter)
             })
         })?;
         let mut storage = graph_storage.into_inner();
@@ -901,7 +900,15 @@ fn replay_probabilistic_witness_impl(
         if !fair_unbounded_eventual {
             topological_order(&graph, cancel)?;
         }
-        let initials = system.try_initial(&mut meter.ctx_mut())?;
+        let initials =
+            system
+                .try_initial(&mut meter.ctx_mut())
+                .map_err(|failure| match failure {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        ProbabilityWitnessError::from(meter.stop_record_error(record))
+                    }
+                    failure => expansion(failure, meter),
+                })?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
         }
@@ -1776,6 +1783,101 @@ fn expansion(
         | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
+    }
+}
+
+fn build_issue_error(
+    issue: ExactProbBuildIssue,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityWitnessError {
+    match issue {
+        ExactProbBuildIssue::Expansion(stop) => {
+            let rational_bits = stop.limit()
+                == Some(fsl_eval::simulation::ExpansionLimit::ValueLimit(
+                    filament_exact::LimitKind::IntegerBits,
+                ));
+            match stop.stop_record().and_then(|record| record.bound) {
+                Some(value) if rational_bits => ProbabilityWitnessError::Limit {
+                    limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                    value,
+                },
+                _ => expansion(stop, meter),
+            }
+        }
+        issue => ProbabilityWitnessError::Build(Box::new(issue)),
+    }
+}
+
+#[cfg(test)]
+mod expansion_error_tests {
+    use super::*;
+
+    #[test]
+    fn initial_construction_failures_remain_build_failures() {
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1024,
+            storage_bytes: 1024,
+            states: 8,
+            edges: 16,
+            scalar_bits: 64,
+            state_edge_visits: 32,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check = ProbabilityCheck::start(&bounds);
+        for failure in [
+            fsl_eval::simulation::ExpansionFailure::allocation(17),
+            fsl_eval::simulation::ExpansionFailure::fault(
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                ),
+            ),
+        ] {
+            assert!(matches!(
+                expansion(failure, &check),
+                ProbabilityWitnessError::Build(issue)
+                    if matches!(&*issue, ExactProbBuildIssue::Expansion(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn exact_probability_expansion_stop_keeps_the_funded_storage_setting() {
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1024,
+            storage_bytes: 1024,
+            states: 8,
+            edges: 16,
+            scalar_bits: 64,
+            state_edge_visits: 32,
+        };
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let check = ProbabilityCheck::start(&bounds);
+        let record = fsl_foundation::stop_record::StopRecord::from_kernel(
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Builder,
+                bound: 0,
+                requested: filament_exact::Needed::Exact(1),
+            }),
+            "exact_prob.storage_bytes",
+        )
+        .expect("the builder storage stop is representable");
+        let error = build_issue_error(
+            ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)),
+            &check,
+        );
+        assert!(matches!(
+            error,
+            ProbabilityWitnessError::Stopped(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(0)
+                    && record.needed.is_some_and(|needed|
+                        needed.amount == filament_exact::Needed::Exact(1)
+                            && needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+        ));
     }
 }
 fn check_bits(value: &Rational, max: u64) -> Result<(), ProbabilityWitnessError> {

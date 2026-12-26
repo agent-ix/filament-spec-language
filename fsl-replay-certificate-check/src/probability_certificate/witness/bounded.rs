@@ -84,7 +84,15 @@ pub(super) fn replay(
                 value: limits.max_witness_paths,
             });
         }
-        let initials = system.try_initial(&mut meter.ctx_mut())?;
+        let initials =
+            system
+                .try_initial(&mut meter.ctx_mut())
+                .map_err(|failure| match failure {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        ProbabilityWitnessError::from(meter.stop_record_error(record))
+                    }
+                    failure => super::expansion(failure, meter),
+                })?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
         }
@@ -103,7 +111,10 @@ pub(super) fn replay(
                         ExactProbabilityGraphError::ExpansionRefused.into()
                     }
                     fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
-                        ProbabilityWitnessError::from(expansion(crate::state_key_failure(failure), meter))
+                        ProbabilityWitnessError::from(expansion(
+                            crate::state_key_failure(failure),
+                            meter,
+                        ))
                     }
                 })?;
             let monitor_key = monitor.key(control).map_err(monitor_error)?;
