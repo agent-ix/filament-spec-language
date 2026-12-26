@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Typed, target-independent blocks. Edges name their destination and the
+//! values bound to its parameters.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use crate::CallKind;
+
+/// A function in the plan.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct FunctionId(pub usize);
+
+/// A block in the current function.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct BlockId(pub usize);
+
+/// A word in the current function's slot table.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct SlotId(pub usize);
+
+/// An operation in the plan's kernel table.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct OpId(pub usize);
+
+/// The representation of a word carried between instructions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rep {
+    /// A Boolean encoded as a word.
+    Boolean,
+    /// A machine integer and its statically known bounds.
+    Int {
+        /// The least value the slot can contain.
+        low: i64,
+        /// The greatest value the slot can contain.
+        high: i64,
+    },
+    /// An exact-value handle in the execution's table.
+    Handle,
+}
+
+/// A plan function with one representation at each parameter and result.
+pub struct Function {
+    /// Slots for function parameters. A missing slot is an unused parameter.
+    pub params: Vec<Option<SlotId>>,
+    /// Each slot's representation.
+    pub slots: Vec<Rep>,
+    /// In function-local order, with the entry first.
+    pub blocks: Vec<Block>,
+    /// The representation returned to every call site.
+    pub result: Rep,
+}
+
+/// A block and its outgoing transfer.
+pub struct Block {
+    /// Slots assigned by the incoming edge.
+    pub params: Vec<SlotId>,
+    /// Instructions in evaluation order.
+    pub instrs: Vec<Instr>,
+    /// The transfer at the end of the block.
+    pub end: Terminator,
+}
+
+/// A machine operation performed after its kernel check succeeds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Machine {
+    /// Add two signed words.
+    Add,
+    /// Subtract the second word from the first.
+    Subtract,
+    /// Multiply two signed words.
+    Multiply,
+    /// Negate the first signed word.
+    Negate,
+    /// Euclidean modulo with a proven positive divisor.
+    Modulo,
+}
+
+/// A single instruction, with the destination defined after the operation.
+pub enum Instr {
+    /// Put a register literal in the destination.
+    Const {
+        /// Assigned slot.
+        dst: SlotId,
+        /// Literal register image.
+        word: i64,
+    },
+    /// Call the shared exact kernel.
+    Kernel {
+        /// Assigned slot.
+        dst: SlotId,
+        /// Operation and source location.
+        op: OpId,
+        /// Arguments in evaluation order. An absent argument is a zero word.
+        args: [Option<SlotId>; 2],
+    },
+    /// Check and then compute a proven machine-width operation.
+    Native {
+        /// Assigned slot.
+        dst: SlotId,
+        /// Kernel operation that admits the operands and result.
+        check: OpId,
+        /// Machine operation selected by the lowering.
+        machine: Machine,
+        /// Register operands. The second is absent for a unary operation.
+        args: [Option<SlotId>; 2],
+    },
+    /// Test the sentinel returned by the iteration cursor.
+    HasItem {
+        /// Assigned Boolean slot.
+        dst: SlotId,
+        /// Cursor word, which is negative once iteration finishes.
+        item: SlotId,
+    },
+}
+
+/// An edge to a block with its parameter arguments.
+pub struct Edge {
+    /// The successor block.
+    pub to: BlockId,
+    /// Arguments bound to its parameters.
+    pub args: Vec<SlotId>,
+}
+
+/// The control transfer at a block boundary.
+pub enum Terminator {
+    /// Return the value carried in this slot.
+    Return(SlotId),
+    /// Continue at this edge unconditionally.
+    Jump(Edge),
+    /// Choose one edge from an already evaluated Boolean.
+    Branch {
+        /// The selector.
+        on: SlotId,
+        /// The edge when the selector holds.
+        then: Edge,
+        /// The edge otherwise.
+        otherwise: Edge,
+    },
+    /// Enter the callee, then assign its result to the resume block parameter.
+    Call {
+        /// Function entered.
+        callee: FunctionId,
+        /// Its evaluated arguments in parameter order.
+        args: Vec<SlotId>,
+        /// Block resumed with the call result.
+        resume: BlockId,
+        /// Whether resumption requires a heap activation.
+        kind: CallKind,
+    },
+    /// Enter the callee with this function's return target.
+    TailCall {
+        /// Function entered.
+        callee: FunctionId,
+        /// Its evaluated arguments in parameter order.
+        args: Vec<SlotId>,
+    },
+}
+
+impl Function {
+    /// Return the sorted slots read from outside each block. Block parameters
+    /// are defined at entry, so a resume block's set excludes its result slot.
+    #[must_use]
+    pub fn live_in(&self) -> Vec<BTreeSet<SlotId>> {
+        let mut incoming = vec![Vec::new(); self.blocks.len()];
+        for (index, block) in self.blocks.iter().enumerate() {
+            successors(&block.end, |successor| incoming[successor.0].push(index));
+        }
+        let mut live = vec![BTreeSet::new(); self.blocks.len()];
+        let mut queued = vec![true; self.blocks.len()];
+        let mut pending: VecDeque<_> = (0..self.blocks.len()).rev().collect();
+        while let Some(index) = pending.pop_front() {
+            queued[index] = false;
+            let block = &self.blocks[index];
+            let mut before = BTreeSet::new();
+            successors(&block.end, |successor| {
+                before.extend(live[successor.0].iter().copied());
+            });
+            transfer_terminator(&block.end, &mut before);
+            for instruction in block.instrs.iter().rev() {
+                transfer_instruction(instruction, &mut before);
+            }
+            for parameter in &block.params {
+                before.remove(parameter);
+            }
+            if live[index] != before {
+                live[index] = before;
+                for &predecessor in &incoming[index] {
+                    if !queued[predecessor] {
+                        queued[predecessor] = true;
+                        pending.push_back(predecessor);
+                    }
+                }
+            }
+        }
+        live
+    }
+}
+
+fn successors(end: &Terminator, mut visit: impl FnMut(BlockId)) {
+    match end {
+        Terminator::Jump(edge) => visit(edge.to),
+        Terminator::Branch {
+            then, otherwise, ..
+        } => {
+            visit(then.to);
+            visit(otherwise.to);
+        }
+        Terminator::Call { resume, .. } => visit(*resume),
+        Terminator::Return(_) | Terminator::TailCall { .. } => {}
+    }
+}
+
+fn transfer_terminator(end: &Terminator, live: &mut BTreeSet<SlotId>) {
+    match end {
+        Terminator::Return(value) => {
+            live.insert(*value);
+        }
+        Terminator::Jump(edge) => live.extend(edge.args.iter().copied()),
+        Terminator::Branch {
+            on,
+            then,
+            otherwise,
+        } => {
+            live.insert(*on);
+            live.extend(then.args.iter().chain(&otherwise.args).copied());
+        }
+        Terminator::Call { args, .. } | Terminator::TailCall { args, .. } => {
+            live.extend(args.iter().copied());
+        }
+    }
+}
+
+fn transfer_instruction(instruction: &Instr, live: &mut BTreeSet<SlotId>) {
+    match instruction {
+        Instr::Const { dst, .. } => {
+            live.remove(dst);
+        }
+        Instr::HasItem { dst, item } => {
+            live.remove(dst);
+            live.insert(*item);
+        }
+        Instr::Kernel { dst, args, .. } | Instr::Native { dst, args, .. } => {
+            live.remove(dst);
+            live.extend(args.iter().flatten().copied());
+        }
+    }
+}

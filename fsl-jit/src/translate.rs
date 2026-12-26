@@ -17,27 +17,23 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
 use filament_checked::integer_division::AdmittedIntegerDivision;
-use filament_checked::key::DeclarationKey;
 use filament_checked::node::{
-    Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, RecordField,
-    RecordSlot, Visit,
+    Arithmetic, Connective, IntegerDivisionOperator, NodeKind, OrderedKind, RecordSlot, Visit,
 };
 use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::{
-    ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType,
-    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval,
-    NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, NodeKey, OrderingOperator,
-    Outcome, RationalDomain, Value, ValueType,
+    CardinalityBound, CollectionKind, DivisionMember, DivisionProfile, Integer, IntegerDomain,
+    NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, NodeKey, Outcome, Value,
+    ValueType,
 };
-use filament_semantic_value::declaration::CheckedEquality;
-use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use fsl_plan::analysis::analysis;
+use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
 use crate::prepared::fault;
 use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage as Outside};
@@ -51,151 +47,8 @@ const MAX_DEPTH: usize = 192;
 mod integer_division;
 pub(crate) use integer_division::divide;
 use integer_division::division_interval;
-/// What one shim call computes.
-pub(crate) enum OpKind<'g> {
-    /// Admit a native operation's operands and result under the execution's
-    /// bounds before generated machine code computes it.
-    CheckNative(NativeArithmetic),
-    /// An exact literal stored in the per-call value table.
-    Literal(&'g Value),
-    /// Materialize a register integer as an exact-value-table handle.
-    MaterializeInteger,
-    /// Restore a bounded integer from its exact-value-table handle to a register.
-    UnboxInteger,
-    PopulationObjects {
-        population: DeclarationKey,
-        value_type: &'g ValueType,
-    },
-    NamedAllInstances {
-        population: DeclarationKey,
-        members: &'g [filament_exact::EffectiveId],
-        /// The kind of the result collection.
-        kind: CollectionKind,
-        /// The reference type the instances conform to.
-        target: &'g filament_exact::EffectiveId,
-        /// The population's cardinality bound.
-        bound: Option<filament_exact::CardinalityBound>,
-    },
-    Arithmetic(Arithmetic),
-    Rational {
-        operator: ArithmeticOperator,
-        domain: &'g RationalDomain,
-    },
-    RationalNegate(&'g RationalDomain),
-    Decimal {
-        operator: ArithmeticOperator,
-        target: &'g DecimalType,
-    },
-    DecimalNegate(&'g DecimalType),
-    Size,
-    Field {
-        field: RecordField,
-        optional: bool,
-        value_type: &'g ValueType,
-    },
-    Contains {
-        item_boolean: bool,
-        item_integer: bool,
-    },
-    BuildStart,
-    BuildValue {
-        boolean: bool,
-        integer: bool,
-    },
-    BuildRecord {
-        declaration: NodeKey,
-        slots: Vec<RecordSlot<filament_checked::node::NodeId>>,
-    },
-    BuildTuple {
-        declaration: NodeKey,
-    },
-    BuildCollection {
-        collection_type: &'g CollectionType,
-    },
-    TupleProject {
-        declaration: NodeKey,
-        position: usize,
-    },
-    Index,
-    DropFirst,
-    RemoveOne {
-        item_boolean: bool,
-        item_integer: bool,
-    },
-    Flatten {
-        result_type: &'g ValueType,
-    },
-    ConvertCollection {
-        target: &'g CollectionType,
-    },
-    ConvertDecimal {
-        target: &'g DecimalType,
-    },
-    ConvertText {
-        target: &'g ValueType,
-    },
-    /// Convert an equality operand using the checked equality's conversion.
-    ConvertScalar {
-        operand: &'g EqualityOperand,
-        source_type: &'g ValueType,
-        target_type: &'g ValueType,
-        source_boolean: bool,
-        source_integer: bool,
-        integer_result: bool,
-    },
-    IterationStart {
-        shape: IterationShape,
-        value_type: &'g ValueType,
-        reduce: bool,
-        has_identity: bool,
-        identity_boolean: bool,
-        identity_integer: bool,
-    },
-    IterationNext {
-        element_boolean: bool,
-        element_integer: bool,
-    },
-    IterationAccumulator {
-        boolean: bool,
-        integer: bool,
-    },
-    IterationAbsorb {
-        shape: IterationShape,
-        value_type: &'g ValueType,
-        summand: Option<ExpressionLocation>,
-        result_boolean: bool,
-        result_integer: bool,
-    },
-    IterationFinish {
-        shape: IterationShape,
-        value_type: &'g ValueType,
-        result_boolean: bool,
-        result_integer: bool,
-    },
-    Negate,
-    Divide {
-        operator: IntegerDivisionOperator,
-        selection: Option<AdmittedIntegerDivision>,
-    },
-    ExactDivide(&'g RationalDomain),
-    Order {
-        operator: OrderingOperator,
-        kind: OrderedKind,
-    },
-    Coerce(&'g IntegerInterval),
-    /// `=` or `!=` (the checked equality), over operands carried as
-    /// Booleans (`true`) or Integers (`false`).
-    Equality {
-        checked: &'g CheckedEquality,
-        left_boolean: bool,
-        left_integer: bool,
-        right_boolean: bool,
-        right_integer: bool,
-    },
-    Not,
-    /// A connective whose left operand did not decide it: its operands are
-    /// the left word and the right word.
-    Connective(Connective),
+/// Calling convention operations that only the JIT's shim executes.
+pub(crate) enum FrameOp {
     /// Open the argument frame of a call to `callee`.
     FrameStart {
         callee: NodeKey,
@@ -222,39 +75,29 @@ pub(crate) enum OpKind<'g> {
     FrameLeave,
 }
 
-/// The checked plan of a fast-path operation: the kernel admits its operands
-/// and result under the execution's bounds.
-#[derive(Clone, Copy)]
-pub(crate) struct NativeArithmetic {
-    pub(crate) plan: NativeIntegerPlan,
-    pub(crate) unary: bool,
+pub(crate) enum ShimOp<'g> {
+    Kernel(OpKind<'g>),
+    Frame(FrameOp),
 }
+
+impl<'g> From<OpKind<'g>> for ShimOp<'g> {
+    fn from(op: OpKind<'g>) -> Self {
+        Self::Kernel(op)
+    }
+}
+
+impl From<FrameOp> for ShimOp<'_> {
+    fn from(op: FrameOp) -> Self {
+        Self::Frame(op)
+    }
+}
+
+pub(crate) type Op<'g> = fsl_plan::Operation<ShimOp<'g>>;
 
 /// The location of `node` when evaluating it reads a local or a literal.
 fn read_site(node: CheckedNode<'_>, ty: Ty) -> Option<ExpressionLocation> {
     (matches!(ty, Ty::Int(..)) && matches!(node.kind(), NodeKind::Local(_) | NodeKind::Literal(_)))
         .then(|| node.location().clone())
-}
-
-/// How a generated 64-bit operand is represented at a shim boundary.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Repr {
-    /// A Boolean or a checked bounded Integer in a machine register.
-    Register,
-    /// An index into the call-local exact value table.
-    Handle,
-}
-
-/// One kernel operation of a translated function and where it is.
-pub(crate) struct Op<'g> {
-    pub(crate) kind: OpKind<'g>,
-    pub(crate) operands: [Repr; 2],
-    pub(crate) location: ExpressionLocation,
-    /// Where each register integer operand is read when it is a local or a
-    /// literal: the interpreter admits the read value under the bounds at
-    /// that node, so an operand over a limit is refused there and not at the
-    /// operation.
-    pub(crate) sites: [Option<ExpressionLocation>; 2],
 }
 
 /// The register representation of a checked value: a Boolean (`0` or `1`),
@@ -1306,7 +1149,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             .graph
             .function_identity_at(*function)
             .ok_or_else(|| fault("jit-callee-identity-present"))?;
-        Ok(self.shim_call(call, OpKind::FrameStart { callee }, zero, zero))
+        Ok(self.shim_call(call, FrameOp::FrameStart { callee }, zero, zero))
     }
 
     fn frame_argument_kind(
@@ -1314,7 +1157,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         call: CheckedNode<'g>,
         position: usize,
         source_ty: Ty,
-    ) -> Result<OpKind<'g>, Failure> {
+    ) -> Result<FrameOp, Failure> {
         let NodeKind::Call { function, .. } = call.kind() else {
             return Err(self.unsupported(call));
         };
@@ -1328,7 +1171,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             return Err(fault("jit-call-parameter-present").into());
         };
         let target_ty = type_of(parameter_type).unwrap_or(Ty::Opaque);
-        Ok(OpKind::FrameArgument {
+        Ok(FrameOp::FrameArgument {
             boolean: source_ty == Ty::Boolean,
             integer: matches!(source_ty, Ty::Int(..)),
             target_boolean: target_ty == Ty::Boolean,
@@ -1577,7 +1420,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
+        let continuation = self.shim_call(root, FrameOp::ContinuationStart, zero, zero);
         let arguments_builder = self.frame_start(call_node, zero)?;
         for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
@@ -1590,7 +1433,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         for (_, (value, ty)) in &captured {
             let _ = self.shim_call_typed(
                 root,
-                OpKind::FrameArgument {
+                FrameOp::FrameArgument {
                     boolean: *ty == Ty::Boolean,
                     integer: matches!(ty, Ty::Int(..)),
                     target_boolean: *ty == Ty::Boolean,
@@ -1601,7 +1444,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 (*value, *ty),
             );
         }
-        let _ = self.shim_call(call_node, OpKind::FrameEnter, arguments_builder, zero);
+        let _ = self.shim_call(call_node, FrameOp::FrameEnter, arguments_builder, zero);
         let pointer = self.module.target_config().pointer_type();
         let return_function = self
             .return_function
@@ -1621,25 +1464,25 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         };
         let _ = self.shim_call(
             root,
-            OpKind::ContinuationStore { slot: 0 },
+            FrameOp::ContinuationStore { slot: 0 },
             continuation,
             return_function_bits,
         );
         let _ = self.shim_call(
             root,
-            OpKind::ContinuationStore { slot: 1 },
+            FrameOp::ContinuationStore { slot: 1 },
             continuation,
             return_data_bits,
         );
         for (offset, (_, (value, ty))) in captured.iter().enumerate() {
             let _ = self.shim_call_typed(
                 root,
-                OpKind::ContinuationStore { slot: offset + 2 },
+                FrameOp::ContinuationStore { slot: offset + 2 },
                 (continuation, Ty::Opaque),
                 (*value, *ty),
             );
         }
-        let address_bits = self.shim_call(root, OpKind::FrameAddress, arguments_builder, zero);
+        let address_bits = self.shim_call(root, FrameOp::FrameAddress, arguments_builder, zero);
         let address = if pointer == types::I64 {
             address_bits
         } else {
@@ -1767,11 +1610,11 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let zero = emitter.builder.ins().iconst(types::I64, 0);
             // The activation that returned here is no longer live, so it does
             // not count against whatever this continuation evaluates next.
-            let _ = emitter.shim_call(node, OpKind::ContinuationReturn, record_bits, zero);
+            let _ = emitter.shim_call(node, FrameOp::ContinuationReturn, record_bits, zero);
             for (slot, offset, ty) in captured_slots {
                 let value = emitter.shim_call(
                     node,
-                    OpKind::ContinuationLoad { slot: *offset },
+                    FrameOp::ContinuationLoad { slot: *offset },
                     record_bits,
                     zero,
                 );
@@ -1780,7 +1623,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             for (parent, kind, offset) in captured_states {
                 let value = emitter.shim_call(
                     node,
-                    OpKind::ContinuationLoad { slot: *offset },
+                    FrameOp::ContinuationLoad { slot: *offset },
                     record_bits,
                     zero,
                 );
@@ -1789,7 +1632,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             for (child, offset, ty) in saved_children {
                 let value = emitter.shim_call(
                     node,
-                    OpKind::ContinuationLoad { slot: *offset },
+                    FrameOp::ContinuationLoad { slot: *offset },
                     record_bits,
                     zero,
                 );
@@ -1937,17 +1780,17 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let zero = emitter.builder.ins().iconst(types::I64, 0);
             let parent_function = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad { slot: 0 },
+                FrameOp::ContinuationLoad { slot: 0 },
                 record_bits,
                 zero,
             );
             let parent_data = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad { slot: 1 },
+                FrameOp::ContinuationLoad { slot: 1 },
                 record_bits,
                 zero,
             );
-            let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
+            let _ = emitter.shim_call(node, FrameOp::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
             let result = emitter.convert(node, result, from, to);
             let parent_function = if pointer == types::I64 {
@@ -2067,7 +1910,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let zero = emitter.builder.ins().iconst(types::I64, 0);
             let iteration = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad {
+                FrameOp::ContinuationLoad {
                     slot: iteration_slot,
                 },
                 record_bits,
@@ -2095,17 +1938,17 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             );
             let parent_function = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad { slot: 0 },
+                FrameOp::ContinuationLoad { slot: 0 },
                 record_bits,
                 zero,
             );
             let parent_data = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad { slot: 1 },
+                FrameOp::ContinuationLoad { slot: 1 },
                 record_bits,
                 zero,
             );
-            let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
+            let _ = emitter.shim_call(node, FrameOp::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
             let parent_function = if pointer == types::I64 {
                 parent_function
@@ -2237,7 +2080,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             for (slot, offset, ty) in captured_slots {
                 let value = emitter.shim_call(
                     node,
-                    OpKind::ContinuationLoad { slot: *offset },
+                    FrameOp::ContinuationLoad { slot: *offset },
                     environment_bits,
                     zero,
                 );
@@ -2389,7 +2232,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     ) -> Result<(Clif, Ty), Failure> {
         let pointer = self.module.target_config().pointer_type();
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let continuation = self.shim_call(node, FrameOp::ContinuationStart, zero, zero);
         let parent_function = self
             .return_function
             .ok_or_else(|| fault("jit-return-function-present"))?;
@@ -2408,13 +2251,13 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         };
         let _ = self.shim_call(
             node,
-            OpKind::ContinuationStore { slot: 0 },
+            FrameOp::ContinuationStore { slot: 0 },
             continuation,
             parent_function_bits,
         );
         let _ = self.shim_call(
             node,
-            OpKind::ContinuationStore { slot: 1 },
+            FrameOp::ContinuationStore { slot: 1 },
             continuation,
             parent_data_bits,
         );
@@ -2431,7 +2274,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             next_slot += 1;
             let _ = self.shim_call_typed(
                 node,
-                OpKind::ContinuationStore { slot: offset },
+                FrameOp::ContinuationStore { slot: offset },
                 (continuation, Ty::Opaque),
                 (value, ty),
             );
@@ -2449,7 +2292,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 next_slot += 1;
                 let _ = self.shim_call(
                     node,
-                    OpKind::ContinuationStore { slot: offset },
+                    FrameOp::ContinuationStore { slot: offset },
                     continuation,
                     *value,
                 );
@@ -2469,7 +2312,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 next_slot += 1;
                 let _ = self.shim_call_typed(
                     node,
-                    OpKind::ContinuationStore { slot: offset },
+                    FrameOp::ContinuationStore { slot: offset },
                     (continuation, Ty::Opaque),
                     (*value, *ty),
                 );
@@ -2606,7 +2449,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
 
         let pointer = self.module.target_config().pointer_type();
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let continuation = self.shim_call(node, FrameOp::ContinuationStart, zero, zero);
         let parent_function = self
             .return_function
             .ok_or_else(|| fault("jit-return-function-present"))?;
@@ -2625,13 +2468,13 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         };
         let _ = self.shim_call(
             node,
-            OpKind::ContinuationStore { slot: 0 },
+            FrameOp::ContinuationStore { slot: 0 },
             continuation,
             parent_function_bits,
         );
         let _ = self.shim_call(
             node,
-            OpKind::ContinuationStore { slot: 1 },
+            FrameOp::ContinuationStore { slot: 1 },
             continuation,
             parent_data_bits,
         );
@@ -2649,7 +2492,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             next_slot += 1;
             let _ = self.shim_call_typed(
                 node,
-                OpKind::ContinuationStore { slot: offset },
+                FrameOp::ContinuationStore { slot: offset },
                 (continuation, Ty::Opaque),
                 (value, ty),
             );
@@ -2663,7 +2506,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 next_slot += 1;
                 let _ = self.shim_call(
                     node,
-                    OpKind::ContinuationStore { slot: offset },
+                    FrameOp::ContinuationStore { slot: offset },
                     continuation,
                     *value,
                 );
@@ -2684,7 +2527,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 next_slot += 1;
                 let _ = self.shim_call_typed(
                     node,
-                    OpKind::ContinuationStore { slot: offset },
+                    FrameOp::ContinuationStore { slot: offset },
                     (continuation, Ty::Opaque),
                     (*value, *ty),
                 );
@@ -2777,8 +2620,8 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             }
         };
 
-        let _ = self.shim_call(node, OpKind::FrameEnter, frame, zero);
-        let address_bits = self.shim_call(node, OpKind::FrameAddress, frame, zero);
+        let _ = self.shim_call(node, FrameOp::FrameEnter, frame, zero);
+        let address_bits = self.shim_call(node, FrameOp::FrameAddress, frame, zero);
         let address = if pointer == types::I64 {
             address_bits
         } else {
@@ -2896,7 +2739,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             values.push(self.emit(left_call.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
+        let continuation = self.shim_call(root, FrameOp::ContinuationStart, zero, zero);
         let frame = self.frame_start(left_call, zero)?;
         for (position, (value, ty)) in values.iter().enumerate() {
             let _ = self.shim_call_typed(
@@ -2909,7 +2752,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         for (offset, (_, (value, ty))) in captured.iter().enumerate() {
             let _ = self.shim_call_typed(
                 root,
-                OpKind::ContinuationStore { slot: offset + 2 },
+                FrameOp::ContinuationStore { slot: offset + 2 },
                 (continuation, Ty::Opaque),
                 (*value, *ty),
             );
@@ -2933,18 +2776,18 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         };
         let _ = self.shim_call(
             root,
-            OpKind::ContinuationStore { slot: 0 },
+            FrameOp::ContinuationStore { slot: 0 },
             continuation,
             parent_function,
         );
         let _ = self.shim_call(
             root,
-            OpKind::ContinuationStore { slot: 1 },
+            FrameOp::ContinuationStore { slot: 1 },
             continuation,
             parent_data,
         );
-        let _ = self.shim_call(left_call, OpKind::FrameEnter, frame, zero);
-        let address_bits = self.shim_call(root, OpKind::FrameAddress, frame, zero);
+        let _ = self.shim_call(left_call, FrameOp::FrameEnter, frame, zero);
+        let address_bits = self.shim_call(root, FrameOp::FrameAddress, frame, zero);
         let address = if pointer == types::I64 {
             address_bits
         } else {
@@ -3063,32 +2906,32 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let zero = emitter.builder.ins().iconst(types::I64, 0);
             let parent_function = emitter.shim_call(
                 root,
-                OpKind::ContinuationLoad { slot: 0 },
+                FrameOp::ContinuationLoad { slot: 0 },
                 record_bits,
                 zero,
             );
             let parent_data = emitter.shim_call(
                 root,
-                OpKind::ContinuationLoad { slot: 1 },
+                FrameOp::ContinuationLoad { slot: 1 },
                 record_bits,
                 zero,
             );
             for (offset, (slot, (_, ty))) in captured.iter().enumerate() {
                 let value = emitter.shim_call(
                     root,
-                    OpKind::ContinuationLoad { slot: offset + 2 },
+                    FrameOp::ContinuationLoad { slot: offset + 2 },
                     record_bits,
                     zero,
                 );
                 emitter.slots.insert(*slot, (value, *ty));
             }
-            let _ = emitter.shim_call(root, OpKind::ContinuationRelease, record_bits, zero);
+            let _ = emitter.shim_call(root, FrameOp::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
             let mut values = Vec::with_capacity(arguments.len());
             for argument in arguments {
                 values.push(emitter.emit(right_call.at(*argument), 0)?);
             }
-            let continuation = emitter.shim_call(root, OpKind::ContinuationStart, zero, zero);
+            let continuation = emitter.shim_call(root, FrameOp::ContinuationStart, zero, zero);
             let frame = emitter.frame_start(right_call, zero)?;
             for (position, (value, ty)) in values.iter().enumerate() {
                 let _ = emitter.shim_call_typed(
@@ -3100,7 +2943,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             }
             let _ = emitter.shim_call_typed(
                 root,
-                OpKind::FrameArgument {
+                FrameOp::FrameArgument {
                     boolean: left_result_ty == Ty::Boolean,
                     integer: matches!(left_result_ty, Ty::Int(..)),
                     target_boolean: left_result_ty == Ty::Boolean,
@@ -3122,24 +2965,24 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             };
             let _ = emitter.shim_call_typed(
                 root,
-                OpKind::ContinuationStore { slot: 0 },
+                FrameOp::ContinuationStore { slot: 0 },
                 (continuation, Ty::Opaque),
                 (left_result, left_result_ty),
             );
             let _ = emitter.shim_call(
                 root,
-                OpKind::ContinuationStore { slot: 1 },
+                FrameOp::ContinuationStore { slot: 1 },
                 continuation,
                 parent_function,
             );
             let _ = emitter.shim_call(
                 root,
-                OpKind::ContinuationStore { slot: 2 },
+                FrameOp::ContinuationStore { slot: 2 },
                 continuation,
                 parent_data,
             );
-            let _ = emitter.shim_call(right_call, OpKind::FrameEnter, frame, zero);
-            let address_bits = emitter.shim_call(root, OpKind::FrameAddress, frame, zero);
+            let _ = emitter.shim_call(right_call, FrameOp::FrameEnter, frame, zero);
+            let address_bits = emitter.shim_call(root, FrameOp::FrameAddress, frame, zero);
             let address = if pointer == types::I64 {
                 address_bits
             } else {
@@ -3264,20 +3107,20 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let mut current_ty = result_ty;
             let parent_function = emitter.shim_call(
                 root,
-                OpKind::ContinuationLoad { slot: 0 },
+                FrameOp::ContinuationLoad { slot: 0 },
                 record_bits,
                 zero,
             );
             let parent_data = emitter.shim_call(
                 root,
-                OpKind::ContinuationLoad { slot: 1 },
+                FrameOp::ContinuationLoad { slot: 1 },
                 record_bits,
                 zero,
             );
             for (offset, (slot, (_, ty))) in captured.iter().enumerate() {
                 let value = emitter.shim_call(
                     root,
-                    OpKind::ContinuationLoad { slot: offset + 2 },
+                    FrameOp::ContinuationLoad { slot: offset + 2 },
                     record_bits,
                     zero,
                 );
@@ -3294,7 +3137,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 current_ty = Ty::Opaque;
                 emitter.leave_on_failure();
             }
-            let _ = emitter.shim_call(root, OpKind::ContinuationRelease, record_bits, zero);
+            let _ = emitter.shim_call(root, FrameOp::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
             let parent_function = if pointer == types::I64 {
                 parent_function
@@ -3361,7 +3204,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
         }
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let continuation = self.shim_call(node, FrameOp::ContinuationStart, zero, zero);
         let record = self.frame_start(call_node, zero)?;
         for (position, (value, ty)) in call_values.iter().enumerate() {
             let _ = self.shim_call_typed(
@@ -3373,7 +3216,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         }
         let _ = self.shim_call_typed(
             node,
-            OpKind::FrameArgument {
+            FrameOp::FrameArgument {
                 boolean: false,
                 integer: matches!(pending_ty, Ty::Int(..)),
                 target_boolean: false,
@@ -3383,7 +3226,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             (record, Ty::Opaque),
             (pending, pending_ty),
         );
-        let _ = self.shim_call(call_node, OpKind::FrameEnter, record, zero);
+        let _ = self.shim_call(call_node, FrameOp::FrameEnter, record, zero);
         let return_function = self
             .return_function
             .ok_or_else(|| fault("jit-return-function-present"))?;
@@ -3405,13 +3248,13 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         let parent_data_slot = 2;
         let _ = self.shim_call_typed(
             node,
-            OpKind::ContinuationStore { slot: 0 },
+            FrameOp::ContinuationStore { slot: 0 },
             (continuation, Ty::Opaque),
             (pending, pending_ty),
         );
         let _ = self.shim_call(
             node,
-            OpKind::ContinuationStore {
+            FrameOp::ContinuationStore {
                 slot: parent_function_slot,
             },
             continuation,
@@ -3419,13 +3262,13 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         );
         let _ = self.shim_call(
             node,
-            OpKind::ContinuationStore {
+            FrameOp::ContinuationStore {
                 slot: parent_data_slot,
             },
             continuation,
             return_data_bits,
         );
-        let address_bits = self.shim_call(node, OpKind::FrameAddress, record, zero);
+        let address_bits = self.shim_call(node, FrameOp::FrameAddress, record, zero);
         let address = if pointer == types::I64 {
             address_bits
         } else {
@@ -3533,13 +3376,13 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             let zero = emitter.builder.ins().iconst(types::I64, 0);
             let pending = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad { slot: pending_slot },
+                FrameOp::ContinuationLoad { slot: pending_slot },
                 record_bits,
                 zero,
             );
             let parent_function = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad {
+                FrameOp::ContinuationLoad {
                     slot: pending_slot + 1,
                 },
                 record_bits,
@@ -3547,7 +3390,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             );
             let parent_data = emitter.shim_call(
                 node,
-                OpKind::ContinuationLoad {
+                FrameOp::ContinuationLoad {
                     slot: pending_slot + 2,
                 },
                 record_bits,
@@ -3560,7 +3403,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 (result, result_ty),
             );
             emitter.leave_on_failure();
-            let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
+            let _ = emitter.shim_call(node, FrameOp::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
             let parent_function = if pointer == types::I64 {
                 parent_function
@@ -5083,7 +4926,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                 }
                 let pointer = self.module.target_config().pointer_type();
                 let address_bits =
-                    self.shim_call(node, OpKind::FrameAddress, arguments_builder, zero);
+                    self.shim_call(node, FrameOp::FrameAddress, arguments_builder, zero);
                 let address = if pointer == types::I64 {
                     address_bits
                 } else {
@@ -5112,7 +4955,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                     let return_data = self
                         .return_data
                         .ok_or_else(|| fault("jit-return-data-present"))?;
-                    let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
+                    let _ = self.shim_call(node, FrameOp::FrameEnter, arguments_builder, zero);
                     let result = self.builder.ins().iconst(types::I64, 0);
                     self.builder.ins().return_call(
                         function_ref,
@@ -5126,14 +4969,14 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
                         self.call_recursive_group(node, function_ref, address, arguments_builder)?;
                     return Ok((result, result_ty));
                 }
-                let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
+                let _ = self.shim_call(node, FrameOp::FrameEnter, arguments_builder, zero);
                 let call = self
                     .builder
                     .ins()
                     .call(function_ref, &[self.context, address]);
                 let result = self.builder.inst_results(call)[0];
                 self.leave_on_failure();
-                let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
+                let _ = self.shim_call(node, FrameOp::FrameLeave, arguments_builder, zero);
                 // The callee returns its body register in the representation of
                 // its recorded result type, so the call keeps that type.
                 Ok((result, result_ty))
@@ -5164,15 +5007,15 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
         let identity = self.builder.ins().func_addr(pointer, identity);
         let no_data = self.builder.ins().iconst(pointer, 0);
         let zero = self.builder.ins().iconst(types::I64, 0);
-        let depth = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let _ = self.shim_call(node, OpKind::FrameEnter, frame, zero);
+        let depth = self.shim_call(node, FrameOp::ContinuationStart, zero, zero);
+        let _ = self.shim_call(node, FrameOp::FrameEnter, frame, zero);
         let call = self
             .builder
             .ins()
             .call(callee, &[self.context, address, identity, no_data]);
         let result = self.builder.inst_results(call)[0];
         self.leave_on_failure();
-        let _ = self.shim_call(node, OpKind::ContinuationRelease, depth, zero);
+        let _ = self.shim_call(node, FrameOp::ContinuationRelease, depth, zero);
         Ok(result)
     }
 
@@ -5422,7 +5265,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     /// Call the kernel shim for `kind` at `node`, then leave through `exit`
     /// when the shim recorded a stop (FR-561: the status is passed up
     /// unchanged).
-    fn shim_call(&mut self, node: CheckedNode<'g>, kind: OpKind<'g>, a: Clif, b: Clif) -> Clif {
+    fn shim_call(&mut self, node: CheckedNode<'g>, kind: impl Into<ShimOp<'g>>, a: Clif, b: Clif) -> Clif {
         self.shim_call_with_repr(node, kind, a, b, [Repr::Handle; 2])
     }
 
@@ -5436,7 +5279,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     fn shim_call_typed(
         &mut self,
         node: CheckedNode<'g>,
-        kind: OpKind<'g>,
+        kind: impl Into<ShimOp<'g>>,
         (a, a_ty): (Clif, Ty),
         (b, b_ty): (Clif, Ty),
     ) -> Clif {
@@ -5446,7 +5289,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
     fn shim_call_with_repr(
         &mut self,
         node: CheckedNode<'g>,
-        kind: OpKind<'g>,
+        kind: impl Into<ShimOp<'g>>,
         a: Clif,
         b: Clif,
         operands: [Repr; 2],
@@ -5456,7 +5299,7 @@ impl<'g> Emitter<'_, '_, 'g, '_> {
             return a;
         };
         self.ops.push(Op {
-            kind,
+            kind: kind.into(),
             operands,
             location: node.location().clone(),
             sites: [None, None],

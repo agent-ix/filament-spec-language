@@ -491,7 +491,8 @@ impl Entry {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
-    use crate::translate::{OpKind, Repr};
+    use crate::translate::{FrameOp, ShimOp};
+    use fsl_plan::Repr;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
@@ -580,13 +581,13 @@ mod exit_tests {
             let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);
             let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
             let op = |kind| Op {
-                kind,
+                kind: ShimOp::Frame(kind),
                 operands: [Repr::Register; 2],
                 location: location.clone(),
                 sites: [None, None],
             };
             let index = match frame.state.run(
-                &op(OpKind::FrameStart {
+                &op(FrameOp::FrameStart {
                     callee: callee.clone(),
                 }),
                 0,
@@ -595,7 +596,7 @@ mod exit_tests {
                 Ok(index) => index,
                 Err(_) => panic!("real frame start succeeds"),
             };
-            assert!(frame.state.run(&op(OpKind::FrameEnter), index, 0).is_ok());
+            assert!(frame.state.run(&op(FrameOp::FrameEnter), index, 0).is_ok());
             assert_eq!(
                 frame.stop_record(None).frames.len(),
                 1,

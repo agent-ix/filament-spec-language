@@ -27,7 +27,8 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 
 use fsl_plan::analysis::analysis;
 use crate::invariant::JitInvariant;
-use crate::translate::{divide, NativeArithmetic, Op, OpKind, Repr};
+use crate::translate::{divide, FrameOp, Op, ShimOp};
+use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
@@ -547,10 +548,10 @@ impl KernelState<'_, '_> {
     )]
     pub(crate) fn run(&mut self, op: &Op<'_>, a: i64, b: i64) -> Result<i64, Halt> {
         match &op.kind {
-            OpKind::FrameEnter => return self.enter_frame(a),
-            OpKind::FrameLeave => return self.leave_frame(a),
-            OpKind::ContinuationReturn => return self.return_to_continuation(a).map(|_| 0),
-            OpKind::ContinuationRelease => return self.release_continuation(a),
+            ShimOp::Frame(FrameOp::FrameEnter) => return self.enter_frame(a),
+            ShimOp::Frame(FrameOp::FrameLeave) => return self.leave_frame(a),
+            ShimOp::Frame(FrameOp::ContinuationReturn) => return self.return_to_continuation(a).map(|_| 0),
+            ShimOp::Frame(FrameOp::ContinuationRelease) => return self.release_continuation(a),
             _ => {}
         }
         let Self {
@@ -573,7 +574,7 @@ impl KernelState<'_, '_> {
         let bounds: &Bounds = exec.bounds();
         let (types, graph, environment) = (*types, *graph, *environment);
         match &op.kind {
-            OpKind::CheckNative(NativeArithmetic { plan, unary }) => {
+            ShimOp::Kernel(OpKind::CheckNative(NativeArithmetic { plan, unary })) => {
                 let operands = if *unary {
                     NativeIntegerOperands::Unary {
                         operand: NativeInteger::new(i128::from(a)),
@@ -594,31 +595,31 @@ impl KernelState<'_, '_> {
                 ))?;
                 Ok(0)
             }
-            OpKind::Literal(value) => store(values, exec, value),
-            OpKind::MaterializeInteger => {
+            ShimOp::Kernel(OpKind::Literal(value)) => store(values, exec, value),
+            ShimOp::Kernel(OpKind::MaterializeInteger) => {
                 let operand = integer_operand(op, values, a, 0)?;
                 store(values, exec, operand.get())
             }
-            OpKind::UnboxInteger => match &*held(values, a)? {
+            ShimOp::Kernel(OpKind::UnboxInteger) => match &*held(values, a)? {
                 Value::Integer(integer) => analysis()
                     .to_i64(integer)
                     .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
                 _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
             },
-            OpKind::FrameStart { callee } => {
+            ShimOp::Frame(FrameOp::FrameStart { callee }) => {
                 let index = call_argument_occurrences.len();
                 call_callees.push(callee.clone());
                 call_argument_occurrences.push(Vec::new());
                 call_slots.push(Vec::new());
                 Ok(i64::try_from(index).unwrap_or(i64::MAX))
             }
-            OpKind::FrameArgument {
+            ShimOp::Frame(FrameOp::FrameArgument {
                 boolean,
                 integer: is_integer,
                 target_boolean,
                 target_integer,
                 count_occurrence,
-            } => {
+            }) => {
                 let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
                 let argument = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?;
                 let slot = if *target_boolean {
@@ -657,7 +658,7 @@ impl KernelState<'_, '_> {
                     .push(slot);
                 Ok(0)
             }
-            OpKind::FrameAddress => {
+            ShimOp::Frame(FrameOp::FrameAddress) => {
                 let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
                 let slots = call_slots
                     .get_mut(index)
@@ -665,7 +666,7 @@ impl KernelState<'_, '_> {
                 Ok(i64::try_from(slots.as_mut_ptr() as usize)
                     .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
             }
-            OpKind::ContinuationStart => {
+            ShimOp::Frame(FrameOp::ContinuationStart) => {
                 let mut continuation = Box::new(ContinuationRecord {
                     base_call_depth: call_frames.len(),
                     slots: Vec::new(),
@@ -676,7 +677,7 @@ impl KernelState<'_, '_> {
                 continuations.push(continuation);
                 Ok(address)
             }
-            OpKind::ContinuationStore { slot } => {
+            ShimOp::Frame(FrameOp::ContinuationStore { slot }) => {
                 let address =
                     usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
                 let continuation = continuations
@@ -692,7 +693,7 @@ impl KernelState<'_, '_> {
                 slots[*slot] = b;
                 Ok(0)
             }
-            OpKind::ContinuationLoad { slot } => {
+            ShimOp::Frame(FrameOp::ContinuationLoad { slot }) => {
                 let address =
                     usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
                 let continuation = continuations
@@ -707,10 +708,10 @@ impl KernelState<'_, '_> {
                     .copied()
                     .ok_or(Halt::Fault("jit-continuation-slot-present"))
             }
-            OpKind::PopulationObjects {
+            ShimOp::Kernel(OpKind::PopulationObjects {
                 population,
                 value_type,
-            } => {
+            }) => {
                 let environment =
                     environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
                 let members = environment
@@ -723,13 +724,13 @@ impl KernelState<'_, '_> {
                 let formed = completed(form(result_type, elements, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
-            OpKind::NamedAllInstances {
+            ShimOp::Kernel(OpKind::NamedAllInstances {
                 population,
                 members,
                 kind,
                 target,
                 bound,
-            } => {
+            }) => {
                 let environment =
                     environment.ok_or(Halt::Fault("jit-population-environment-is-present"))?;
                 let mut covered = false;
@@ -770,16 +771,16 @@ impl KernelState<'_, '_> {
                 let formed = completed(form(&result_type, selected, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
-            OpKind::BuildStart => {
+            ShimOp::Kernel(OpKind::BuildStart) => {
                 let index = i64::try_from(builders.len())
                     .map_err(|_| Halt::Fault("jit-builder-handle-overflow"))?;
                 builders.push(Vec::new());
                 Ok(index)
             }
-            OpKind::BuildValue {
+            ShimOp::Kernel(OpKind::BuildValue {
                 boolean,
                 integer: is_integer,
-            } => {
+            }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -789,7 +790,7 @@ impl KernelState<'_, '_> {
                 builders[index].push(value);
                 Ok(a)
             }
-            OpKind::BuildRecord { declaration, slots } => {
+            ShimOp::Kernel(OpKind::BuildRecord { declaration, slots }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -798,7 +799,7 @@ impl KernelState<'_, '_> {
                 let built = construct_record(types, declaration, slots, arguments, exec)?;
                 store(values, exec, &built)
             }
-            OpKind::BuildTuple { declaration } => {
+            ShimOp::Kernel(OpKind::BuildTuple { declaration }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -807,7 +808,7 @@ impl KernelState<'_, '_> {
                 let built = construct_tuple(types, declaration, arguments, exec)?;
                 store(values, exec, &built)
             }
-            OpKind::BuildCollection { collection_type } => {
+            ShimOp::Kernel(OpKind::BuildCollection { collection_type }) => {
                 let index = usize::try_from(a)
                     .ok()
                     .filter(|index| *index < builders.len())
@@ -816,7 +817,7 @@ impl KernelState<'_, '_> {
                 let formed = completed(form(collection_type, arguments, bounds, exec.builder()))?;
                 store(values, exec, &formed)
             }
-            OpKind::Arithmetic(operator) => {
+            ShimOp::Kernel(OpKind::Arithmetic(operator)) => {
                 let left = integer_operand(op, values, a, 0)?;
                 let right = integer_operand(op, values, b, 1)?;
                 let (left, right) = (left.integer()?, right.integer()?);
@@ -839,7 +840,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Integer(result))
             }
-            OpKind::Rational { operator, domain } => {
+            ShimOp::Kernel(OpKind::Rational { operator, domain }) => {
                 let (left, right) = (held(values, a)?, held(values, b)?);
                 let (left, right) = (rational(&left)?, rational(&right)?);
                 let operation = match operator {
@@ -856,7 +857,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Rational(result))
             }
-            OpKind::RationalNegate(domain) => {
+            ShimOp::Kernel(OpKind::RationalNegate(domain)) => {
                 let operand = held(values, a)?;
                 let result = completed(evaluate_rational_arithmetic(
                     RationalArithmetic::Negate(rational(&operand)?),
@@ -866,7 +867,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Rational(result))
             }
-            OpKind::Decimal { operator, target } => {
+            ShimOp::Kernel(OpKind::Decimal { operator, target }) => {
                 let (left, right) = (held(values, a)?, held(values, b)?);
                 let (left, right) = (decimal(&left)?, decimal(&right)?);
                 let operation = match operator {
@@ -883,7 +884,7 @@ impl KernelState<'_, '_> {
                 )?;
                 store(values, exec, &result)
             }
-            OpKind::DecimalNegate(target) => {
+            ShimOp::Kernel(OpKind::DecimalNegate(target)) => {
                 let operand = held(values, a)?;
                 let result = decimal_value(
                     evaluate_decimal(
@@ -898,7 +899,7 @@ impl KernelState<'_, '_> {
                 )?;
                 store(values, exec, &result)
             }
-            OpKind::ConvertDecimal { target } => {
+            ShimOp::Kernel(OpKind::ConvertDecimal { target }) => {
                 let source = held(values, a)?;
                 let result = match &*source {
                     Value::Decimal(source) => decimal_value(
@@ -931,7 +932,7 @@ impl KernelState<'_, '_> {
                 };
                 store(values, exec, &result)
             }
-            OpKind::ConvertText { target } => {
+            ShimOp::Kernel(OpKind::ConvertText { target }) => {
                 let source = match op.operands[0] {
                     Repr::Register => Operand::Built(Value::Integer(Integer::from(a))),
                     Repr::Handle => Operand::Held(held(values, a)?),
@@ -950,14 +951,14 @@ impl KernelState<'_, '_> {
                     store(values, exec, &converted)
                 }
             }
-            OpKind::ConvertScalar {
+            ShimOp::Kernel(OpKind::ConvertScalar {
                 operand,
                 source_type,
                 target_type,
                 source_boolean,
                 source_integer,
                 integer_result,
-            } => {
+            }) => {
                 let source =
                     scalar_operand(op, values, (a, 0), (*source_boolean, *source_integer))?;
                 let converted = convert_exact_scalar(
@@ -978,14 +979,14 @@ impl KernelState<'_, '_> {
                 }
                 store(values, exec, converted.as_value())
             }
-            OpKind::IterationStart {
+            ShimOp::Kernel(OpKind::IterationStart {
                 shape,
                 value_type,
                 reduce,
                 has_identity,
                 identity_boolean,
                 identity_integer,
-            } => {
+            }) => {
                 let source = held(values, a)?;
                 let Value::Collection(source) = &*source else {
                     return Err(Halt::Fault("jit-iteration-source-is-collection"));
@@ -1006,10 +1007,10 @@ impl KernelState<'_, '_> {
                 iterations.push(Some(state));
                 Ok(index)
             }
-            OpKind::IterationNext {
+            ShimOp::Kernel(OpKind::IterationNext {
                 element_boolean,
                 element_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let state = iterations[index]
                     .as_mut()
@@ -1033,10 +1034,10 @@ impl KernelState<'_, '_> {
                     }
                 }
             }
-            OpKind::IterationAccumulator {
+            ShimOp::Kernel(OpKind::IterationAccumulator {
                 boolean,
                 integer: is_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let accumulator = iterations[index]
                     .as_ref()
@@ -1058,13 +1059,13 @@ impl KernelState<'_, '_> {
                     store(values, exec, accumulator)
                 }
             }
-            OpKind::IterationAbsorb {
+            ShimOp::Kernel(OpKind::IterationAbsorb {
                 shape,
                 value_type,
                 summand: summand_site,
                 result_boolean,
                 result_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let result =
                     scalar_operand(op, values, (b, 1), (*result_boolean, *result_integer))?
@@ -1112,12 +1113,12 @@ impl KernelState<'_, '_> {
                 }
                 Ok(0)
             }
-            OpKind::IterationFinish {
+            ShimOp::Kernel(OpKind::IterationFinish {
                 shape,
                 value_type,
                 result_boolean,
                 result_integer,
-            } => {
+            }) => {
                 let index = iteration_index(iterations, a)?;
                 let state = iterations[index]
                     .take()
@@ -1138,11 +1139,11 @@ impl KernelState<'_, '_> {
                     store(values, exec, &finished.value)
                 }
             }
-            OpKind::Field {
+            ShimOp::Kernel(OpKind::Field {
                 field,
                 optional,
                 value_type,
-            } => {
+            }) => {
                 let record = held(values, a)?.checked_copy(bounds, exec.builder())?;
                 let read = fsl_eval::value::composite::read_field(
                     types,
@@ -1162,10 +1163,10 @@ impl KernelState<'_, '_> {
                     value => store(values, exec, &value),
                 }
             }
-            OpKind::Contains {
+            ShimOp::Kernel(OpKind::Contains {
                 item_boolean,
                 item_integer,
-            } => {
+            }) => {
                 let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
@@ -1177,10 +1178,10 @@ impl KernelState<'_, '_> {
                     _ => Err(Halt::Fault("jit-contains-result-is-boolean")),
                 }
             }
-            OpKind::TupleProject {
+            ShimOp::Kernel(OpKind::TupleProject {
                 declaration,
                 position,
-            } => {
+            }) => {
                 let tuple = held(values, a)?;
                 let Value::Composite(tuple) = &*tuple else {
                     return Err(Halt::Fault("jit-tuple-project-composite-is-covered"));
@@ -1196,7 +1197,7 @@ impl KernelState<'_, '_> {
                     value => store(values, exec, value),
                 }
             }
-            OpKind::Index => {
+            ShimOp::Kernel(OpKind::Index) => {
                 let position = integer_operand(op, values, b, 1)?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
@@ -1221,7 +1222,7 @@ impl KernelState<'_, '_> {
                     value => store(values, exec, value),
                 }
             }
-            OpKind::DropFirst => {
+            ShimOp::Kernel(OpKind::DropFirst) => {
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
@@ -1230,10 +1231,10 @@ impl KernelState<'_, '_> {
                     .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
                 store(values, exec, &completed(result)?)
             }
-            OpKind::RemoveOne {
+            ShimOp::Kernel(OpKind::RemoveOne {
                 item_boolean,
                 item_integer,
-            } => {
+            }) => {
                 let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
@@ -1255,7 +1256,7 @@ impl KernelState<'_, '_> {
                     }
                 }
             }
-            OpKind::Flatten { result_type } => {
+            ShimOp::Kernel(OpKind::Flatten { result_type }) => {
                 let outer = held(values, a)?;
                 let Value::Collection(outer) = &*outer else {
                     return Err(Halt::Fault("jit-flatten-collection-is-covered"));
@@ -1269,7 +1270,7 @@ impl KernelState<'_, '_> {
                     })?;
                 store(values, exec, &result)
             }
-            OpKind::ConvertCollection { target } => {
+            ShimOp::Kernel(OpKind::ConvertCollection { target }) => {
                 let source = held(values, a)?;
                 let Value::Collection(source) = &*source else {
                     return Err(Halt::Fault("jit-convert-collection-source-is-covered"));
@@ -1278,7 +1279,7 @@ impl KernelState<'_, '_> {
                     fsl_eval::value::collections::convert(target, source, false, exec)?;
                 store(values, exec, &result)
             }
-            OpKind::Size => {
+            ShimOp::Kernel(OpKind::Size) => {
                 let operand = held(values, a)?;
                 let size = match &*operand {
                     Value::Text(text) => {
@@ -1295,7 +1296,7 @@ impl KernelState<'_, '_> {
                 };
                 store(values, exec, &size)
             }
-            OpKind::Negate => {
+            ShimOp::Kernel(OpKind::Negate) => {
                 let operand = integer_operand(op, values, a, 0)?;
                 let result = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Negate(operand.integer()?),
@@ -1305,10 +1306,10 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Integer(result))
             }
-            OpKind::Divide {
+            ShimOp::Kernel(OpKind::Divide {
                 operator,
                 selection,
-            } => {
+            }) => {
                 let left = integer_operand(op, values, a, 0)?;
                 let right = integer_operand(op, values, b, 1)?;
                 let outcome = divide(
@@ -1321,7 +1322,7 @@ impl KernelState<'_, '_> {
                 .ok_or(Halt::Fault("jit-division-selection-missing"))?;
                 store(values, exec, &Value::Integer(completed(outcome)?))
             }
-            OpKind::ExactDivide(domain) => {
+            ShimOp::Kernel(OpKind::ExactDivide(domain)) => {
                 let left = integer_operand(op, values, a, 0)?;
                 let right = integer_operand(op, values, b, 1)?;
                 let left =
@@ -1340,7 +1341,7 @@ impl KernelState<'_, '_> {
                 ))?;
                 store(values, exec, &Value::Rational(result))
             }
-            OpKind::Order { operator, kind } => {
+            ShimOp::Kernel(OpKind::Order { operator, kind }) => {
                 let storage = exec.builder();
                 let outcome = match kind {
                     OrderedKind::Integers => {
@@ -1400,13 +1401,13 @@ impl KernelState<'_, '_> {
                 };
                 Ok(i64::from(completed(outcome)?))
             }
-            OpKind::Equality {
+            ShimOp::Kernel(OpKind::Equality {
                 checked,
                 left_boolean,
                 left_integer,
                 right_boolean,
                 right_integer,
-            } => {
+            }) => {
                 let left = scalar_operand(op, values, (a, 0), (*left_boolean, *left_integer))
                     .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
                 let right = scalar_operand(op, values, (b, 1), (*right_boolean, *right_integer))
@@ -1420,11 +1421,11 @@ impl KernelState<'_, '_> {
                 ))?;
                 Ok(i64::from(holds))
             }
-            OpKind::Not => {
+            ShimOp::Kernel(OpKind::Not) => {
                 let result = completed(evaluate_boolean(BooleanConnective::Not(a != 0), bounds))?;
                 Ok(i64::from(result))
             }
-            OpKind::Connective(connective) => {
+            ShimOp::Kernel(OpKind::Connective(connective)) => {
                 let (left, right) = (a != 0, b != 0);
                 let decided = match connective {
                     Connective::And => BooleanConnective::And(left, right),
@@ -1433,7 +1434,7 @@ impl KernelState<'_, '_> {
                 };
                 Ok(i64::from(completed(evaluate_boolean(decided, bounds))?))
             }
-            OpKind::Coerce(target) => {
+            ShimOp::Kernel(OpKind::Coerce(target)) => {
                 let operand = integer_operand(op, values, a, 0)?;
                 let contained = target
                     .try_contains_bounded(
@@ -1457,10 +1458,10 @@ impl KernelState<'_, '_> {
                     ))))
                 }
             }
-            OpKind::FrameEnter
-            | OpKind::FrameLeave
-            | OpKind::ContinuationReturn
-            | OpKind::ContinuationRelease => Err(Halt::Fault("jit-frame-operation-is-handled")),
+            ShimOp::Frame(FrameOp::FrameEnter)
+            | ShimOp::Frame(FrameOp::FrameLeave)
+            | ShimOp::Frame(FrameOp::ContinuationReturn)
+            | ShimOp::Frame(FrameOp::ContinuationRelease) => Err(Halt::Fault("jit-frame-operation-is-handled")),
         }
     }
 

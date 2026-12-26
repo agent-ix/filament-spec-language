@@ -2,8 +2,22 @@
 //! Target-independent decisions for lowering checked FSL functions.
 
 pub mod analysis;
+mod blocks;
 mod calls;
 mod coverage;
+mod operation;
 
+pub use blocks::{
+    Block, BlockId, Edge, Function, FunctionId, Instr, Machine, OpId, Rep, SlotId, Terminator,
+};
 pub use calls::{CallGraph, CallKind};
 pub use coverage::coverage;
+pub use operation::{KernelOp, NativeArithmetic, Operation, Repr};
+
+/// A closed set of lowered functions with one operation table for all of them.
+pub struct Plan<'g> {
+    /// Functions in function identifier order.
+    pub functions: Vec<Function>,
+    /// Kernel operations in operation identifier order.
+    pub ops: Vec<Operation<KernelOp<'g>>>,
+}

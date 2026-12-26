@@ -13,12 +13,12 @@ use crate::common::{interpreted, jitted, package_with_mode, prepare, ROOMY};
 #[test]
 fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {
     let package = package_with_mode(
-        "function bounded using v(): Int[0, 3] pure { convert<Int[0, 3]>(7) }\n\
+        "function narrow_small using v(): Int[0, 3] pure { convert<Int[0, 3]>(7) }\n\
          function fractional using v(): Integer pure { convert<Integer>(rational(1, 2)) }",
         filament_semantic_value::checking::CheckMode::Kernel,
     );
-    let prepared = prepare(&package, &["bounded", "fractional"]);
-    for function in ["bounded", "fractional"] {
+    let prepared = prepare(&package, &["narrow_small", "fractional"]);
+    for function in ["narrow_small", "fractional"] {
         let expected = interpreted(&package, function, &[], ROOMY);
         let actual = jitted(&prepared, &package, function, &[], ROOMY);
         assert_eq!(actual.result, expected.result, "{function}");

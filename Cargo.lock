@@ -2031,7 +2031,9 @@ dependencies = [
 name = "fsl-plan"
 version = "0.1.0"
 dependencies = [
+ "filament-checked",
  "filament-exact",
+ "filament-semantic-value",
  "fsl-eval",
  "ix-trace-rs",
 ]

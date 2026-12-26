@@ -63,9 +63,7 @@ impl CallGraph {
     }
 }
 
-fn finish_order(
-    edges: &HashMap<usize, Vec<usize>>,
-) -> (Vec<usize>, HashMap<usize, Vec<usize>>) {
+fn finish_order(edges: &HashMap<usize, Vec<usize>>) -> (Vec<usize>, HashMap<usize, Vec<usize>>) {
     let mut visited = HashSet::new();
     let mut finish = Vec::with_capacity(edges.len());
     let mut reverse = HashMap::<_, Vec<_>>::new();
