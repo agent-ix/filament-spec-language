@@ -6,18 +6,21 @@
 //! interpreter, and its one step counter counts the shim call that reached
 //! the operation (see [`KernelState::dispatch`]).
 
+use std::collections::{BTreeSet, VecDeque};
+
 use filament_checked::node::Visit;
 use filament_eval::{FrameRecord, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
-    ArithmeticOperator, BooleanConnective, Bounds, Decimal, DecimalOperation, DecimalResult,
-    FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger, NativeIntegerOperands,
-    Needed, NodeKey, OrderedOperands, Outcome, PhysicalStop, Rational, RationalArithmetic, Refusal,
-    SemanticStop, Stop, StorageBox, StorageLease, Undefined, Value, ValueType,
+    ArithmeticOperator, BooleanConnective, Bounds, CollectionKind, Decimal, DecimalOperation,
+    DecimalResult, FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger,
+    NativeIntegerOperands, Needed, NodeKey, ObjectReference, OrderedOperands, Outcome,
+    PhysicalStop, Presence, Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBox,
+    StorageLease, Undefined, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
-use filament_semantic_value::declaration::TypeEnvironment;
+use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::loss::LocatedLoss;
@@ -25,15 +28,15 @@ use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
 use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 
-use fsl_plan::analysis::analysis;
 use crate::invariant::JitInvariant;
 use crate::shim::{divide, FrameOp, Op, ShimOp};
-use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
     construct_record, construct_tuple, CompositeFault, CompositeHalt,
 };
+use fsl_plan::analysis::analysis;
+use fsl_plan::{KernelOp as OpKind, NativeArithmetic, Repr};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -216,6 +219,21 @@ fn store(
     Ok(handle)
 }
 
+/// Retain an already admitted clause receiver without charging the value-copy
+/// budget used for authored parameters.
+#[implements("FR-560-AC-2")]
+fn store_admitted_reference(
+    values: &mut Vec<StorageBox<Value>>,
+    exec: &EvalContext<'_>,
+    value: &ObjectReference,
+) -> Result<i64, Halt> {
+    let handle = i64::try_from(values.len())
+        .map_err(|_| Halt::Fault(JitInvariant::ValueHandleOverflow.invariant()))?;
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    values.push(StorageBox::admitted(Value::Reference(value.clone()), bounds, storage)?);
+    Ok(handle)
+}
+
 fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usize, Halt> {
     usize::try_from(handle)
         .ok()
@@ -253,6 +271,81 @@ fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Ha
             Halt::Fault("jit-only-cardinality-family-result-unimplemented")
         }
     }
+}
+
+fn edge_targets(
+    environment: &ObjectEnvironment,
+    types: &TypeEnvironment,
+    current: &ObjectReference,
+    edge: &FieldRef,
+) -> Result<Vec<ObjectReference>, Halt> {
+    let declared = types
+        .attributes(current.object_type().clone())
+        .ok_or(Halt::Fault("jit-reaches-object-attributes-are-declared"))?;
+    let attribute = declared
+        .iter()
+        .find(|attribute| attribute.stands_for(edge))
+        .ok_or(Halt::Fault(
+            "jit-reaches-edge-is-declared-on-current-object",
+        ))?;
+    let field = attribute.field();
+    let slot = environment
+        .attribute(types, current, edge)
+        .ok_or(Halt::Fault("jit-reaches-edge-slot-is-present"))?;
+    match field.value_type() {
+        ValueType::Reference(_) => match (slot, field.presence()) {
+            (FieldValue::Present(Value::Reference(reference)), _) => Ok(vec![reference.clone()]),
+            (FieldValue::Absent | FieldValue::Null, Presence::Optional) => Ok(Vec::new()),
+            _ => Err(Halt::Fault(
+                "jit-reaches-reference-slot-has-reference-value",
+            )),
+        },
+        ValueType::Collection(collection) if collection.kind() == CollectionKind::Sequence => {
+            let FieldValue::Present(Value::Collection(values)) = slot else {
+                return Err(Halt::Fault(
+                    "jit-reaches-sequence-slot-has-collection-value",
+                ));
+            };
+            values
+                .elements()
+                .iter()
+                .map(|value| match value {
+                    Value::Reference(reference) => Ok(reference.clone()),
+                    _ => Err(Halt::Fault("jit-reaches-sequence-element-is-reference")),
+                })
+                .collect()
+        }
+        _ => Err(Halt::Fault(
+            "jit-reaches-edge-is-reference-or-reference-sequence",
+        )),
+    }
+}
+
+fn reaches(
+    environment: &ObjectEnvironment,
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    source: &ObjectReference,
+    target: &ObjectReference,
+    edge: &FieldRef,
+) -> Result<bool, Halt> {
+    let mut discovered = BTreeSet::new();
+    discovered.insert(source.clone());
+    let mut queue = VecDeque::new();
+    queue.push_back(source.clone());
+    bounds.poll()?;
+    while let Some(current) = queue.pop_front() {
+        for next in edge_targets(environment, types, &current, edge)? {
+            bounds.poll()?;
+            if next == *target {
+                return Ok(true);
+            }
+            if discovered.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// The decimal a kernel decimal operation completed with, copied under the
@@ -325,7 +418,9 @@ struct ContinuationRecord {
 }
 
 fn continuation_capacity() -> Stop {
-    Stop::Physical(PhysicalStop::Capacity { requested: Needed::Unrepresentable })
+    Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    })
 }
 
 fn continuation_allocation(requested_bytes: usize) -> Stop {
@@ -414,9 +509,26 @@ impl<'a, 'e> KernelState<'a, 'e> {
     pub(crate) fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            }),
+            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                })
+            }
+        })
+    }
+
+    /// Retain an already admitted value without charging its copy budget.
+    pub(crate) fn store_admitted_reference(
+        &mut self,
+        value: &ObjectReference,
+    ) -> Result<i64, Stop> {
+        store_admitted_reference(&mut self.values, self.exec, value).map_err(|halt| match halt {
+            Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
+            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                })
+            }
         })
     }
 
@@ -543,6 +655,17 @@ pub(crate) fn frame_occurrences(
 }
 
 impl KernelState<'_, '_> {
+    /// Admit a root frame after its exact-value arguments were copied.
+    pub(crate) fn admit_initial_frame(
+        &mut self,
+        next: Option<u64>,
+        live_limit: u64,
+    ) -> Result<(), Stop> {
+        self.live_occurrences = admit_live_frame(self.live_occurrences, next, live_limit)?;
+        self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
+        Ok(())
+    }
+
     /// Run `op` on the operands `a` and `b`.
     #[implements(
         "FR-560-AC-2",
@@ -672,20 +795,29 @@ impl KernelState<'_, '_> {
             }
             ShimOp::Frame(FrameOp::ContinuationStart) => {
                 let count = usize::try_from(a).map_err(|_| continuation_capacity())?;
-                let slot_bytes = count.checked_mul(std::mem::size_of::<i64>())
+                let slot_bytes = count
+                    .checked_mul(std::mem::size_of::<i64>())
                     .ok_or_else(continuation_capacity)?;
                 let record_bytes = std::mem::size_of::<ContinuationRecord>();
-                let bytes = slot_bytes.checked_add(record_bytes)
+                let bytes = slot_bytes
+                    .checked_add(record_bytes)
                     .and_then(|bytes| u64::try_from(bytes).ok())
                     .ok_or_else(continuation_capacity)?;
                 let lease = exec.builder().reserve(bytes)?;
-                let index = i64::try_from(continuations.len()).map_err(|_| continuation_capacity())?;
-                let total = continuations.len().checked_add(1)
+                let index =
+                    i64::try_from(continuations.len()).map_err(|_| continuation_capacity())?;
+                let total = continuations
+                    .len()
+                    .checked_add(1)
                     .and_then(|count| count.checked_mul(record_bytes))
                     .ok_or_else(continuation_capacity)?;
-                continuations.try_reserve(1).map_err(|_| continuation_allocation(total))?;
+                continuations
+                    .try_reserve(1)
+                    .map_err(|_| continuation_allocation(total))?;
                 let mut slots = Vec::new();
-                slots.try_reserve_exact(count).map_err(|_| continuation_allocation(slot_bytes))?;
+                slots
+                    .try_reserve_exact(count)
+                    .map_err(|_| continuation_allocation(slot_bytes))?;
                 slots.resize(count, 0);
                 continuations.push(ContinuationRecord {
                     base_call_depth: call_frames.len(),
@@ -695,15 +827,21 @@ impl KernelState<'_, '_> {
                 Ok(index)
             }
             ShimOp::Frame(FrameOp::ContinuationStore { slot }) => {
-                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
-                let slot = continuations.get_mut(index).and_then(|record| record.slots.get_mut(*slot))
+                let index =
+                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+                let slot = continuations
+                    .get_mut(index)
+                    .and_then(|record| record.slots.get_mut(*slot))
                     .ok_or(Halt::Fault("jit-continuation-slot-present"))?;
                 *slot = b;
                 Ok(0)
             }
             ShimOp::Frame(FrameOp::ContinuationLoad { slot }) => {
-                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
-                continuations.get(index).and_then(|record| record.slots.get(*slot))
+                let index =
+                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+                continuations
+                    .get(index)
+                    .and_then(|record| record.slots.get(*slot))
                     .copied()
                     .ok_or(Halt::Fault("jit-continuation-slot-present"))
             }
@@ -971,12 +1109,27 @@ impl KernelState<'_, '_> {
                 )
                 .map_err(|error| match error {
                     ScalarConversionStop::Kernel(stop) => Halt::Stop(stop),
-                    ScalarConversionStop::Nonintegral(cause) => Halt::FamilyRefused(Box::new(cause)),
+                    ScalarConversionStop::Nonintegral(cause) => {
+                        Halt::FamilyRefused(Box::new(cause))
+                    }
                 })?;
                 if *integer_result && !matches!(converted.as_value(), Value::Integer(_)) {
                     return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
                 }
                 store(values, exec, converted.as_value())
+            }
+            ShimOp::Kernel(OpKind::Reaches(edge)) => {
+                let source_value = held(values, a)?;
+                let Value::Reference(source) = &*source_value else {
+                    return Err(Halt::Fault("jit-reaches-source-is-reference"));
+                };
+                let target_value = held(values, b)?;
+                let Value::Reference(target) = &*target_value else {
+                    return Err(Halt::Fault("jit-reaches-target-is-reference"));
+                };
+                let environment =
+                    environment.ok_or(Halt::Fault("jit-reaches-object-environment-is-present"))?;
+                reaches(environment, types, bounds, source, target, edge).map(i64::from)
             }
             ShimOp::Kernel(OpKind::IterationStart {
                 shape,
@@ -1071,10 +1224,10 @@ impl KernelState<'_, '_> {
                         .into_owned(exec)?;
                 let spec = Spec::new(*shape, value_type);
                 let mut decimal_loss = None;
-                let state = iterations[index]
+                let absorbed = iterations[index]
                     .as_mut()
-                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-                let absorbed = state.absorb(&spec, result, |total, summand| {
+                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?
+                    .absorb(&spec, result, |total, summand| {
                     if matches!(shape, IterationShape::Query(Visit::Sum)) {
                         let Some(sum) = fsl_eval::value::collections::sum_exact(
                             value_type, total, summand, exec,
@@ -1100,9 +1253,9 @@ impl KernelState<'_, '_> {
                     } else {
                         Ok(summand)
                     }
-                })?;
-                if !matches!(absorbed, Absorbed::Continue) {
-                    return Err(Halt::Fault("jit-covered-iteration-does-not-short-circuit"));
+                    })?;
+                if matches!(absorbed, Absorbed::Exit { .. }) {
+                    iterations[index].take();
                 }
                 if let Some(loss) = decimal_loss {
                     losses.push(LocatedLoss {
@@ -1459,7 +1612,9 @@ impl KernelState<'_, '_> {
             }
             ShimOp::Frame(FrameOp::FrameEnter)
             | ShimOp::Frame(FrameOp::FrameLeave)
-            | ShimOp::Frame(FrameOp::ContinuationRelease) => Err(Halt::Fault("jit-frame-operation-is-handled")),
+            | ShimOp::Frame(FrameOp::ContinuationRelease) => {
+                Err(Halt::Fault("jit-frame-operation-is-handled"))
+            }
         }
     }
 

@@ -99,7 +99,7 @@ impl<'g> Lower<'g, '_, '_> {
                 body,
                 ..
             } => {
-                if matches!(visit, Visit::Only | Visit::Exists | Visit::Forall) {
+                if matches!(visit, Visit::Only) {
                     return Err(outside(node, "operator"));
                 }
                 self.schedule_iteration(Iteration {
@@ -350,27 +350,57 @@ impl<'g> Lower<'g, '_, '_> {
             [Some(state), Some(value)],
             Rep::Handle,
         );
-        self.jump(head, vec![])?;
-        self.builder.switch(finish);
-        let result = Rep::for_type(owner.value_type()).ok_or_else(|| outside(owner, "operator"))?;
-        let result_boolean = result == Rep::Boolean;
-        let rep = if result_boolean {
-            Rep::Boolean
+        if matches!(shape, Shape::Query(Visit::Forall | Visit::Exists)) {
+            let join = self.builder.block();
+            let result = self.builder.param(join, Rep::Boolean);
+            let early = self.builder.block();
+            let (then, otherwise) = if shape == Shape::Query(Visit::Forall) {
+                (head, early)
+            } else {
+                (early, head)
+            };
+            self.branch(value, then, otherwise)?;
+            self.builder.switch(early);
+            self.jump(join, vec![value])?;
+            self.builder.switch(finish);
+            let finished = self.kernel(
+                owner,
+                KernelOp::IterationFinish {
+                    shape,
+                    value_type: owner.value_type(),
+                    result_boolean: true,
+                    result_integer: false,
+                },
+                [Some(state), None],
+                Rep::Boolean,
+            );
+            self.jump(join, vec![finished])?;
+            self.builder.switch(join);
+            self.values.push(result);
         } else {
-            Rep::Handle
-        };
-        let value = self.kernel(
-            owner,
-            KernelOp::IterationFinish {
-                shape,
-                value_type: owner.value_type(),
-                result_boolean,
-                result_integer: false,
-            },
-            [Some(state), None],
-            rep,
-        );
-        self.values.push(value);
+            self.jump(head, vec![])?;
+            self.builder.switch(finish);
+            let result =
+                Rep::for_type(owner.value_type()).ok_or_else(|| outside(owner, "operator"))?;
+            let result_boolean = result == Rep::Boolean;
+            let rep = if result_boolean {
+                Rep::Boolean
+            } else {
+                Rep::Handle
+            };
+            let value = self.kernel(
+                owner,
+                KernelOp::IterationFinish {
+                    shape,
+                    value_type: owner.value_type(),
+                    result_boolean,
+                    result_integer: false,
+                },
+                [Some(state), None],
+                rep,
+            );
+            self.values.push(value);
+        }
         Ok(())
     }
 }

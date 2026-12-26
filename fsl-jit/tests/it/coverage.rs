@@ -30,6 +30,9 @@ fn the_published_coverage_lists_the_value_floor() {
         "record",
         "collection",
         "population",
+        "forall",
+        "exists",
+        "reaches",
     ] {
         assert!(coverage.expression_forms.contains(form), "{form}");
     }
@@ -102,6 +105,20 @@ fn the_published_coverage_lists_the_value_floor() {
             operator,
             operand_types: operands,
             result_type,
+        }));
+    }
+    for (operator, operands) in [
+        ("query-forall", vec![CoverageValueType::Collection]),
+        ("query-exists", vec![CoverageValueType::Collection]),
+        (
+            "reaches",
+            vec![CoverageValueType::Reference, CoverageValueType::Reference],
+        ),
+    ] {
+        assert!(coverage.operations.contains(&CoverageOperation {
+            operator: CoverageOperator::Other(operator.to_owned()),
+            operand_types: operands,
+            result_type: CoverageValueType::Boolean,
         }));
     }
 }
@@ -365,6 +382,87 @@ fn jit_executes_map_filter_count_sum_and_fold() {
         compared_call(&package, &prepared, "folded", &[input]).outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(3_i64)
+    ));
+}
+
+#[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-5")]
+#[test]
+fn forall_and_exists_match_the_interpreter_on_empty_and_early_deciding_sequences() {
+    let package = crate::common::package_with_mode(
+        "function every using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { forall(x in s: x < 3) }\n\
+         function some using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { exists(x in s: x = 2) }\n\
+         function orderedSome using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { exists(x in s: x = 2 or convert<Rational[-3, 3; 1, 1]>(1) / convert<Rational[-3, 3; 1, 1]>(x - 1) > convert<Rational[-3, 3; 1, 1]>(0)) }\n",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let prepared = prepare(&package, &["every", "some", "orderedSome"]);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+
+    let sequence_type = filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Sequence,
+        ValueType::Int(crate::common::interval(0, 3)),
+        Some(
+            filament_exact::CardinalityBound::new(0, 4).expect("the sequence bound includes empty"),
+        ),
+    );
+    let mut generated = vec![vec![]];
+    for first in 0..=3 {
+        generated.push(vec![first]);
+        for second in 0..=3 {
+            generated.push(vec![first, second]);
+            for third in 0..=3 {
+                generated.push(vec![first, second, third]);
+            }
+        }
+    }
+    for values in generated {
+        let Outcome::Completed(input @ Value::Collection(_)) = crate::common::admitted_form(
+            &sequence_type,
+            values
+                .iter()
+                .map(|value| Value::Integer(Integer::from(i64::from(*value))))
+                .collect(),
+        ) else {
+            panic!("the sequence input is admitted");
+        };
+        for function in ["every", "some", "orderedSome"] {
+            let arguments = std::slice::from_ref(&input);
+            let expected = interpreted(&package, function, arguments, crate::common::ROOMY);
+            let actual = crate::common::jitted(
+                &prepared,
+                &package,
+                function,
+                arguments,
+                crate::common::ROOMY,
+            );
+            assert_eq!(actual.result, expected.result, "{function} over {values:?}");
+        }
+    }
+
+    let ordered = |values: Vec<i64>| {
+        let Outcome::Completed(input @ Value::Collection(_)) = crate::common::admitted_form(
+            &sequence_type,
+            values
+                .into_iter()
+                .map(|value| Value::Integer(Integer::from(value)))
+                .collect(),
+        ) else {
+            panic!("the ordered sequence input is admitted");
+        };
+        compared_call(&package, &prepared, "orderedSome", &[input])
+    };
+    let early_true = ordered(vec![2, 1]);
+    let later_refusal = ordered(vec![1, 2]);
+    assert!(matches!(
+        early_true.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+    ));
+    assert!(matches!(
+        later_refusal.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(_))
     ));
 }
 

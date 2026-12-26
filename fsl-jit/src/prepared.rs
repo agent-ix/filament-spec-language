@@ -4,12 +4,17 @@
 
 use std::collections::BTreeMap;
 
+use filament_checked::node::NodeKind;
+use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
     UntranslatableConstruct,
 };
-use filament_exact::{Cancel, Integer, NodeKey, Outcome, Refusal, SemanticStop, Stop, Value};
+use filament_exact::{
+    BoundViolation, Cancel, CardinalityBound, CollectionKind, Integer, NodeKey, Outcome, Refusal,
+    SemanticStop, Stop, Value,
+};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -26,13 +31,13 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
-use fsl_plan::analysis::analysis;
-use fsl_plan::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
 use crate::shim::{register_kind, Op, RegisterKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
+use fsl_plan::analysis::analysis;
+use fsl_plan::coverage;
 
 /// The just-in-time backend (ADR-029 EB-1): it translates the entries inside
 /// [`coverage`] and lists every other selected entry unsupported.
@@ -230,16 +235,30 @@ impl Jit {
                 let Some(clause) = graph.checked().state_clause(&name_string) else {
                     continue;
                 };
-                let params = clause.parameters().iter().enumerate().map(|(position, (_, ty))| {
-                    if position == 0 { None } else { fsl_plan::Rep::for_type(ty) }
-                }).collect();
-                roots.push(fsl_plan::Root::Body { params, body: clause.body().root() });
+                let carries_reaches_self = contains_reaches(clause.body().root());
+                let params = clause
+                    .parameters()
+                    .iter()
+                    .enumerate()
+                    .map(|(position, (_, ty))| {
+                        if position == 0 && !carries_reaches_self {
+                            None
+                        } else {
+                            fsl_plan::Rep::for_type(ty)
+                        }
+                    })
+                    .collect();
+                roots.push(fsl_plan::Root::Body {
+                    params,
+                    body: clause.body().root(),
+                });
                 requests.push((selection, name.clone(), None));
             } else {
                 let Some(callable) = graph.checked().functions().callable(&name_string) else {
                     continue;
                 };
-                let index = *indices.get(callable.identity())
+                let index = *indices
+                    .get(callable.identity())
                     .ok_or_else(|| fault("jit-callable-without-index"))?;
                 roots.push(fsl_plan::Root::Function(index));
                 requests.push((selection, name.clone(), Some(index)));
@@ -258,7 +277,12 @@ impl Jit {
             }
         }
         let emitted = crate::emit_plan::emit(
-            machine.module(), &shim, lowered.plan, &functions, &mut ops, &mut meter,
+            machine.module(),
+            &shim,
+            lowered.plan,
+            &functions,
+            &mut ops,
+            &mut meter,
         )?;
         for ((name, index), entry) in requested.into_iter().zip(emitted) {
             if let Some(index) = index {
@@ -308,6 +332,7 @@ impl Jit {
             let Some(clause) = graph.checked().state_clause(&name.render_double_colon()) else {
                 return Err(fault("jit-clause-vanished"));
             };
+            let carries_reaches_self = contains_reaches(clause.body().root());
             compiled_clauses.insert(
                 name,
                 Compiled {
@@ -317,7 +342,7 @@ impl Jit {
                         .iter()
                         .enumerate()
                         .map(|(position, (_, value_type))| {
-                            if position == 0 {
+                            if position == 0 && !carries_reaches_self {
                                 None
                             } else {
                                 register_kind(value_type)
@@ -355,6 +380,18 @@ impl Jit {
     ) -> Result<PreparedJit<'p>, PrepareFailure> {
         self.prepare_using(package, entries, limits, cancel, provider)
     }
+}
+
+/// Whether a checked clause body needs its implicit self reference as a value.
+fn contains_reaches(root: CheckedNode<'_>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Reaches { .. }) {
+            return true;
+        }
+        pending.extend(node.children_iter());
+    }
+    false
 }
 
 impl ExecutionBackend for Jit {
@@ -428,6 +465,46 @@ fn stopped_before_entry(
     stopped(stop, Some(site.clone()), record, peak_live_occurrences)
 }
 
+/// Check every authored clause population before generated evaluation, in the
+/// same population-key and observation order as the interpreter's preflight.
+/// Reaches may be short-circuited by a Boolean parent, but an over-bound
+/// selected observation refuses the clause before any body node runs.
+#[implements("FR-380-AC-7", "FR-560-AC-5")]
+fn authored_population_preflight(
+    clause: &filament_checked::model::state_clause::CheckedStateClause,
+    observations: &AdmittedObservations,
+) -> Result<Option<Refusal>, InternalFault> {
+    let mut maxima = BTreeMap::new();
+    for bound in clause.population_bounds() {
+        maxima
+            .entry(&bound.population)
+            .and_modify(|maximum: &mut u64| *maximum = (*maximum).min(bound.maximum))
+            .or_insert(bound.maximum);
+    }
+    let environments = [&observations.current, &observations.pre, &observations.post];
+    for (population, maximum) in maxima {
+        let key = fsl_semantics::model::key::PopulationKey::from_declaration(population);
+        for observation in environments.into_iter().flatten() {
+            let Some(count) = observation
+                .environment
+                .population_size(&key)
+                .filter(|count| *count > maximum)
+            else {
+                continue;
+            };
+            let bound = CardinalityBound::new(0, maximum)
+                .map_err(|_| InternalFault::new("S6a", "authored-population-bound-invalid"))?;
+            return Ok(Some(Refusal::CardinalityOutOfBound {
+                violation: BoundViolation::AboveMaximum,
+                kind: CollectionKind::Set,
+                bound,
+                count,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 impl PreparedEntries for PreparedJit<'_> {
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)] {
         &self.unsupported
@@ -438,7 +515,7 @@ impl PreparedEntries for PreparedJit<'_> {
         self.call_with_exec(request)
     }
 
-    #[implements("FR-568-AC-3")]
+    #[implements("FR-568-AC-3", "FR-560-AC-5")]
     fn evaluate(
         &self,
         clause: &QualifiedName,
@@ -485,29 +562,25 @@ impl PreparedEntries for PreparedJit<'_> {
             };
             clause_arguments.push(value);
         }
-        let initial_live_occurrences = match frame_occurrences(&clause_arguments, exec) {
-            Ok(count) => count.unwrap_or(u64::MAX),
-            Err(stop) => return stopped_before_entry(stop, &compiled.site, exec, 0),
-        };
-        let live = match crate::kernel::admit_live_frame(
-            limits.session.held,
-            Some(initial_live_occurrences),
-            limits.session.live_occurrences,
-        ) {
-            Ok(live) => live,
-            Err(stop) => {
-                return stopped_before_entry(stop, &compiled.site, exec, limits.session.held)
-            }
-        };
-        let environment = input
-            .current
-            .as_ref()
-            .map(|observation| &observation.environment);
+        // FR-107 clauses are evaluated against the observation selected for
+        // their anchor: `current` for invariants, `pre` for preconditions, and
+        // `post` for postconditions. Pre/post inputs intentionally leave
+        // `current` unset, so selecting only it made field-edge reaches fault
+        // before the kernel could inspect the admitted environment.
+        let selected_observation = match checked_clause.observation() {
+            filament_checked::model::observation::Observation::Current => input.current.as_ref(),
+            filament_checked::model::observation::Observation::Pre => input.pre.as_ref(),
+            filament_checked::model::observation::Observation::Post => input.post.as_ref(),
+        }
+        .ok_or(InputRefusal::ObservationsMismatch)?;
+        let environment = Some(&selected_observation.environment);
         self.run_entry(
             compiled,
             &clause_arguments,
             environment,
-            (live, limits.session.live_occurrences),
+            (limits.session.held, limits.session.live_occurrences),
+            Some((checked_clause, input)),
+            true,
             exec,
         )
     }
@@ -672,6 +745,8 @@ impl<'p> PreparedJit<'p> {
             &arguments,
             Some(environment),
             (live, limits.session.live_occurrences),
+            None,
+            false,
             exec,
         )
     }
@@ -685,6 +760,11 @@ impl<'p> PreparedJit<'p> {
         arguments: &[&Value],
         environment: Option<&ObjectEnvironment>,
         (live, live_limit): (u64, u64),
+        population_preflight: Option<(
+            &filament_checked::model::state_clause::CheckedStateClause,
+            &AdmittedObservations,
+        )>,
+        admit_root_after_binding: bool,
         exec: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let base = exec.frame_height();
@@ -700,7 +780,14 @@ impl<'p> PreparedJit<'p> {
             live,
             live_limit,
         );
-        let evaluation = drive(compiled, arguments, frame);
+        let evaluation = drive(
+            compiled,
+            arguments,
+            frame,
+            population_preflight,
+            admit_root_after_binding,
+            live_limit,
+        );
         while exec.frame_height() > base {
             exec.pop_frame();
         }
@@ -714,8 +801,39 @@ fn drive(
     compiled: &Compiled,
     arguments: &[&Value],
     mut frame: EntryFrame<'_, '_>,
+    population_preflight: Option<(
+        &filament_checked::model::state_clause::CheckedStateClause,
+        &AdmittedObservations,
+    )>,
+    admit_root_after_binding: bool,
+    live_limit: u64,
 ) -> Result<Evaluation, CallFailure> {
-    let registers = registers(compiled, arguments, &mut frame)?;
+    let registers = registers(compiled, arguments, &mut frame, admit_root_after_binding)?;
+    let population_refusal = population_preflight
+        .map(|(clause, observations)| authored_population_preflight(clause, observations))
+        .transpose()
+        .map_err(CallFailure::Fault)?
+        .flatten();
+    if let Some(refusal) = population_refusal {
+        return Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(refusal),
+            ))),
+            location: None,
+            losses: Vec::new(),
+            stop: None,
+            peak_live_occurrences: frame.peak_live_occurrences(),
+        });
+    }
+    if admit_root_after_binding {
+        let occurrences = match frame.argument_occurrences(arguments) {
+            Ok(occurrences) => occurrences,
+            Err(stop) => return stopped_from_frame(stop, &compiled.site, frame),
+        };
+        if let Err(stop) = frame.admit_initial_frame(occurrences, live_limit) {
+            return stopped_from_frame(stop, &compiled.site, frame);
+        }
+    }
     let status = compiled.entry.call(&mut frame, &registers);
     let value = result_value(compiled, &frame).map_err(|stop| {
         let record = frame.stop_record(Some(&stop));
@@ -731,6 +849,19 @@ fn drive(
         (status, halt),
         &compiled.site,
     )
+}
+
+fn stopped_from_frame(
+    stop: Stop,
+    site: &ExpressionLocation,
+    frame: EntryFrame<'_, '_>,
+) -> Result<Evaluation, CallFailure> {
+    if let Stop::Cancelled { cause } = stop {
+        return Err(CallFailure::Cancelled(cause));
+    }
+    let peak_live_occurrences = frame.peak_live_occurrences();
+    let record = frame.stop_record(Some(&stop));
+    stopped(stop, Some(site.clone()), record, peak_live_occurrences)
 }
 
 /// How an entry's run is told apart at its end: the status it returned and
@@ -773,15 +904,13 @@ pub(super) fn finish_evaluation(
         (Status::Stopped, Some(Halt::Stop(stop, location, record))) => {
             stopped(stop, Some(location), record, peak_live_occurrences)
         }
-        (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => {
-            Ok(Evaluation {
-                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
-                location: Some(location),
-                losses,
-                stop: Some(record),
-                peak_live_occurrences,
-            })
-        }
+        (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => Ok(Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
+            location: Some(location),
+            losses,
+            stop: Some(record),
+            peak_live_occurrences,
+        }),
         (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location, record))) => {
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
@@ -811,6 +940,7 @@ fn registers(
     compiled: &Compiled,
     arguments: &[&Value],
     frame: &mut EntryFrame<'_, '_>,
+    clause_receiver_is_admitted: bool,
 ) -> Result<Vec<i64>, CallFailure> {
     let broken = || CallFailure::Fault(InternalFault::new("FR-560", "jit-argument-kind"));
     compiled
@@ -822,6 +952,14 @@ fn registers(
             (Some(RegisterKind::Boolean), Value::Boolean(value)) => Ok(i64::from(*value)),
             (Some(RegisterKind::Integer), Value::Integer(value)) => {
                 analysis().to_i64(value).ok_or_else(broken)
+            }
+            (Some(RegisterKind::ExactValue), Value::Reference(reference))
+                if clause_receiver_is_admitted && parameter == 0 =>
+            {
+                frame.store_admitted_reference(reference).map_err(|stop| match stop {
+                    Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                    stop => CallFailure::Storage { parameter, stop },
+                })
             }
             (Some(RegisterKind::ExactValue), value) => {
                 frame.store_value(value).map_err(|stop| match stop {

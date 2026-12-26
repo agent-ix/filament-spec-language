@@ -448,6 +448,11 @@ impl<'g> Lower<'g, '_, '_> {
             | NodeKind::IntegerDivision { left, right, .. }
             | NodeKind::Order(_, _, left, right)
             | NodeKind::Equality(_, _, left, right)
+            | NodeKind::Reaches {
+                source: left,
+                target: right,
+                ..
+            }
             | NodeKind::Contains(left, right)
             | NodeKind::RemoveOne(left, right)
             | NodeKind::Index {
@@ -489,7 +494,6 @@ impl<'g> Lower<'g, '_, '_> {
             | NodeKind::BytesConcat(..)
             | NodeKind::Lookup { .. }
             | NodeKind::Pre(..)
-            | NodeKind::Reaches { .. }
             | NodeKind::ReachesEnd { .. }
             | NodeKind::ProtocolReference { .. }
             | NodeKind::StepRead { .. }
@@ -555,6 +559,7 @@ impl<'g> Lower<'g, '_, '_> {
                 operator: *operator,
                 kind: *kind,
             },
+            NodeKind::Reaches { edge, .. } => KernelOp::Reaches(edge),
             NodeKind::Equality(_, checked, _, _) => KernelOp::Equality {
                 checked,
                 left_boolean: boolean(a),
