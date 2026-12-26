@@ -967,10 +967,10 @@ impl KernelState<'_, '_> {
                     .filter(|index| *index < builders.len())
                     .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
                 let arguments = std::mem::take(&mut builders[index]);
-                let binding = match types
-                    .composite(declaration.clone())
-                    .map(|value| value.shape())
-                {
+                let shape = types
+                    .composite(declaration, bounds, exec.builder())?
+                    .map(|value| value.shape());
+                let binding = match shape {
                     Some(CompositeShape::Union(members)) => members
                         .get(*member)
                         .filter(|member| member.positions().len() == arguments.len())
@@ -1004,7 +1004,7 @@ impl KernelState<'_, '_> {
                     return Err(Halt::Fault("jit-case-scrutinee-is-union"));
                 };
                 let (actual, _) = types
-                    .union_member(declaration.clone(), union.variant().clone())
+                    .union_member(declaration, union.variant(), bounds)?
                     .ok_or(Halt::Fault("jit-case-member-resolves"))?;
                 Ok(i64::from(actual == *member))
             }
@@ -1019,7 +1019,7 @@ impl KernelState<'_, '_> {
                     return Err(Halt::Fault("jit-case-scrutinee-is-union"));
                 };
                 let (actual, _) = types
-                    .union_member(declaration.clone(), union.variant().clone())
+                    .union_member(declaration, union.variant(), bounds)?
                     .ok_or(Halt::Fault("jit-case-member-resolves"))?;
                 if actual != *member {
                     return Err(Halt::Fault("jit-case-arm-matches-scrutinee"));
