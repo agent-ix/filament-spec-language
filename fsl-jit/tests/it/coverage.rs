@@ -139,22 +139,22 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         "union Choice { Number(Int[0, 9]), Flag(Boolean) }\n\
          union Mixed { Safe(Integer), Timed(Timestamp) }\n\
          function add using v(a: Integer, b: Integer): Integer pure { a + b }\n\
-         function identity using v(value: Choice): Choice pure { value }\n\
+         function echoChoice using v(value: Choice): Choice pure { value }\n\
          function makeNumber using v(value: Int[0, 9]): Choice pure { Choice::Number(value) }\n\
          function makeFlag using v(value: Boolean): Choice pure { Choice::Flag(value) }\n\
          function inspect using v(value: Choice): Integer pure { case value { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
-         function sequence using v(): Sequence<Integer>[3, 3] pure { seq(i in 1 .. 3: i) }\n\
+         function makeSequence using v(): Sequence<Integer>[3, 3] pure { seq(i in 1 .. 3: i) }\n\
          function mixedIdentity using v(value: Mixed): Mixed pure { value }\n";
     let package = package_of(source);
     let prepared = prepare(
         &package,
         &[
             "add",
-            "identity",
+            "echoChoice",
             "makeNumber",
             "makeFlag",
             "inspect",
-            "sequence",
+            "makeSequence",
             "mixedIdentity",
         ],
     );
@@ -204,7 +204,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             source: parity_source.clone(),
             source_files: source_files.clone(),
             package: Arc::clone(&parity_package),
-            function: "identity".to_owned(),
+            function: "echoChoice".to_owned(),
             arguments: vec![Arc::clone(&parity_number)],
         },
         ParityFunctionCase {
@@ -220,7 +220,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             source: parity_source,
             source_files,
             package: parity_package,
-            function: "sequence".to_owned(),
+            function: "makeSequence".to_owned(),
             arguments: vec![Vec::<Value>::new().into()],
         },
     ]);
@@ -252,7 +252,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         compared_call(
             &package,
             &prepared,
-            "identity",
+            "echoChoice",
             std::slice::from_ref(&number)
         )
         .outcome,
@@ -278,7 +278,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value)))
             if value == Integer::from(5_i64)
     ));
-    let sequence = compared_call(&package, &prepared, "sequence", &[]);
+    let sequence = compared_call(&package, &prepared, "makeSequence", &[]);
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Collection(sequence))) =
         sequence.outcome
     else {
