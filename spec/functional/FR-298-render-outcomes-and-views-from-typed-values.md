@@ -48,7 +48,9 @@ Text forms:
 - A diagnostic reads `path:line:column: code: message`. Line and column are
   computed at render time from the source bytes the caller provides
   (FR-001).
-- A counterexample renders as a table of parameter names and values.
+- A scalar counterexample renders as a table of parameter names and values.
+  A trace counterexample renders as numbered prefix and loop steps, using
+  the same argument, document identity and state-field text as FR-865.
 - A trace renders as numbered positions with the loop marked.
 - A `proved` record renders its certification, `certified`, `uncertified`
   or `trusted`, beside the verdict.

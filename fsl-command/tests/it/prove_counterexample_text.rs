@@ -92,7 +92,22 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
         .join("\n");
     assert!(
         named.contains("Change::to_review(image = Planned, passes = true) on c1"),
-        "{named}"
+        "{named}\n{}",
+        item["counterexample"]
+    );
+    let mut repeated = item["counterexample"].clone();
+    let prefix = repeated["prefix"].as_array_mut().unwrap();
+    let last = prefix.last().unwrap().clone();
+    prefix.push(last);
+    let repeated = fsl_command::render_sources(&result.sources)
+        .counterexample_lines(&repeated)
+        .unwrap();
+    assert!(
+        repeated.windows(2).any(|pair| {
+            pair[0] == "    step 3: Change::to_review(image = Planned, passes = true) on c1"
+                && !pair[1].starts_with("      ")
+        }),
+        "{repeated:?}"
     );
 }
 
