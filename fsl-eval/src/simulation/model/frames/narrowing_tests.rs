@@ -24,8 +24,113 @@ use crate::simulation::expansion::ExpansionLimit;
 use crate::simulation::explore::{ExplorationLimits, Outcome};
 use crate::simulation::sampled::world::{initial, Model, Operation, World, BOOLEAN};
 use crate::simulation::TransitionSystem;
+use fsl_semantics::model::intake::meaning;
 
 const PACKAGE: &str = "test/rover";
+
+/// The operation finishes at the same state for both frames. A type-wide
+/// frame puts ten binary domains on each of the two objects. Target-field
+/// equality at the start of the postcondition ends the defined prefix,
+/// including the following receiver assignments.
+#[trace("FR-120-AC-13")]
+#[test]
+fn two_object_wide_frame_reaches_the_candidate_limit() {
+    const LIMIT: u64 = 2_048;
+    let apply = |world: &World| {
+        let system = world.system();
+        let state = initial(&system);
+        crate::simulation::test_route::with_ctx(|ctx| {
+            let rows = rows_of(&system, state.state(), ctx).expect("two nodes");
+            assert_eq!(rows.len(), 2);
+            let node = rows[0].type_id();
+            let operation = OperationRef {
+                declaring: node.clone(),
+                name: "step",
+                receiver: node.clone(),
+            };
+            let mut budget = CandidateCount::new(LIMIT);
+            let applications = system.apply_operation_matching(
+                &state,
+                &operation,
+                &|_| true,
+                None,
+                &mut budget,
+                ctx,
+            );
+            (applications, budget.used())
+        })
+    };
+    let (receiver, used) = apply(&two_object_world(true));
+    let receiver = receiver.expect("the receiver-only frame fits");
+    assert_eq!(used, 4 + 1_024);
+    assert_eq!(receiver.successors.len(), 1);
+    assert!(receiver.findings.is_empty());
+
+    let (wide, used) = apply(&two_object_world(false));
+    assert!(matches!(wide, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates)));
+    assert_eq!(used, LIMIT);
+}
+
+fn two_object_world(receiver_only: bool) -> World {
+    const FIELDS: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let flag = format!("ix://{PACKAGE}/Flag");
+    let fields = |role: &str| {
+        let value = |case: &str| json!({"variant": {"type": flag, "case": case}});
+        let mut fields: serde_json::Map<_, _> = FIELDS
+            .iter()
+            .map(|field| ((*field).to_owned(), value("Off")))
+            .collect();
+        fields.insert("role".to_owned(), value(role));
+        serde_json::Value::Object(fields)
+    };
+    let keep = FIELDS.map(|field| format!("target.{field} = pre(target.{field})"));
+    let update = FIELDS.map(|field| format!("self.{field} = M::Flag::On"));
+    let post = [keep, update].concat().join(" and ");
+    let model = Model {
+        package: PACKAGE,
+        object: "Node",
+        population: "nodes",
+        key: "source",
+        integers: Vec::new(),
+        fields: FIELDS
+            .into_iter()
+            .chain(["role"])
+            .map(|field| (field, flag.clone()))
+            .collect(),
+        operations: vec![Operation {
+            name: "step",
+            parameters: vec![("target", format!("ix://{PACKAGE}/Node"))],
+            modifies: FIELDS.to_vec(),
+        }],
+        body: format!(
+            "pre Pair using v on M::Node::step {{ self.role = M::Flag::Off and target.role = M::Flag::On }}\n\
+             post Step using v on M::Node::step {{ {post} }}"
+        ),
+        initial: fields("Off"),
+    };
+    World::with_population(&model, &[("target", fields("On"))], |document| {
+        document["constructs"].as_array_mut().unwrap().push(json!({
+            "kind": {"module": PACKAGE, "name": "variant_type"}, "moduleVersion": "1.0.0",
+            "construct": {"identity": "none", "shape": "enumeration",
+                "members": {"variants": "required"}, "meaning": meaning::VARIANT_TYPE}
+        }));
+        let types = document["types"].as_array_mut().unwrap();
+        let origin = types[0]["origin"].clone();
+        if receiver_only {
+            let frame = &mut types[0]["operations"][0]["frame"];
+            frame["modifies_receiver"] = std::mem::replace(&mut frame["modifies"], json!([]));
+        }
+        types.push(json!({
+            "identity": flag, "displayName": "Flag",
+            "kind": {"module": PACKAGE, "name": "variant_type"},
+            "roles": [], "origin": origin, "constraints": [], "extensions": [],
+            "unknownPolicy": "reject",
+            "variants": ["Off", "On"].map(|name| json!({
+                "identity": format!("{flag}/{name}"), "name": name, "origin": origin
+            }))
+        }));
+    })
+}
 
 /// A solved integer equation selects its position in a size-ordered domain
 /// too large to scan, and an out-of-domain value selects no positions.
