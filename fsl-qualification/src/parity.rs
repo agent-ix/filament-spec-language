@@ -55,6 +55,9 @@ pub struct ParityInputs {
     /// Test-only admitted state-clause parity cases.
     #[cfg(feature = "test-support")]
     pub clauses: Vec<ParityClauseCase>,
+    /// Test-only checked function parity cases.
+    #[cfg(feature = "test-support")]
+    pub functions: Vec<ParityFunctionCase>,
 }
 
 impl ParityInputs {
@@ -67,6 +70,8 @@ impl ParityInputs {
             count: 10_000,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         }
     }
 }
@@ -87,6 +92,24 @@ pub struct ParityClauseCase {
     pub clause: String,
     /// Admitted observations for the selected clause.
     pub observations: Arc<AdmittedObservations>,
+}
+
+/// One test-only, already checked function parity case.
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct ParityFunctionCase {
+    /// Reproducibility identifier.
+    pub id: String,
+    /// Exact source bytes used to create the checked package.
+    pub source: Vec<u8>,
+    /// Every source file forming the package.
+    pub source_files: Vec<SourceFile>,
+    /// The linked package whose function was checked.
+    pub package: Arc<CheckedPackage>,
+    /// The selected function name.
+    pub function: String,
+    /// Argument tuples compared for the selected function.
+    pub arguments: Vec<Vec<Value>>,
 }
 
 /// The value limits parity calls run under by default, and under which
@@ -559,6 +582,19 @@ fn run_with_reference(
             name: clause.clause.clone(),
             observations: Arc::clone(&clause.observations),
         }],
+    }));
+    #[cfg(feature = "test-support")]
+    units.extend(inputs.functions.iter().map(|function| ParityUnit {
+        id: function.id.clone(),
+        source: function.source.clone(),
+        source_files: function.source_files.clone(),
+        package: UnitPackage::Direct(Arc::clone(&function.package)),
+        environment: ObjectEnvironment::default(),
+        functions: vec![ParityFunction {
+            name: function.function.clone(),
+            arguments: function.arguments.clone(),
+        }],
+        clauses: Vec::new(),
     }));
     let mut reports = backends
         .iter()

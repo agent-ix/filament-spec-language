@@ -284,7 +284,7 @@ fn first_unlisted_type(
     while let Some(value_type) = pending.pop() {
         bounds.poll()?;
         if !coverage.contains(&coverage_type(graph, &value_type, bounds, storage)?) {
-            return Ok(Some(value_type));
+            return Ok(Some(value_type.clone()));
         }
         match &value_type {
             ValueType::Collection(collection) => pending.push(collection.element().clone()),
@@ -294,7 +294,7 @@ fn first_unlisted_type(
                 }
                 let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
                 else {
-                    return Ok(Some(value_type));
+                    return Ok(Some(value_type.clone()));
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {

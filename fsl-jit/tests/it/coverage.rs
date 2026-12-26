@@ -6,15 +6,19 @@ use filament_eval::{
     CallFailure, EnvironmentRefusal, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
     UntranslatableConstruct,
 };
-use filament_exact::{Integer, Outcome, Value, ValueType};
+use filament_exact::{Cancel, Integer, Outcome, Value, ValueType};
 use fsl_eval::execution::PreparedEntries;
-use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType};
+use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType, Interpreter};
+use fsl_qualification::{
+    run_parity_with_reference, ParityFunctionCase, ParityInputs, ParityLimits, SourceFile,
+};
 use ix_trace_rs::trace;
 
 use crate::common::{
     int, interpreted, jitted, jitted_call, package_of, prepare, unsupported_names,
 };
 use crate::public_execution::compared_call;
+use std::sync::Arc;
 
 #[trace("TC-1380", "FR-560-AC-1")]
 #[test]
@@ -127,7 +131,7 @@ fn the_published_coverage_lists_the_value_floor() {
     }
 }
 
-#[trace("TC-1381", "FR-560-AC-8")]
+#[trace("TC-1381", "FR-560-AC-8", "FR-563-AC-1")]
 #[test]
 fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     let package = package_of(
@@ -173,6 +177,71 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     let FamilyOutcome::Evaluated(Outcome::Completed(number)) = number.outcome else {
         panic!("the number union member is constructed");
     };
+
+    let parity_corpus = tempfile::tempdir().expect("a parity corpus directory");
+    std::fs::write(
+        parity_corpus.path().join("complete-v1.json"),
+        br#"{"vectors":[]}"#,
+    )
+    .expect("the empty parity corpus writes");
+    let parity_source = b"union Choice { Number(Int[0, 9]), Flag(Boolean) };".to_vec();
+    let source_files = vec![SourceFile {
+        path: "union.native".to_owned(),
+        bytes: parity_source.clone(),
+    }];
+    let package = Arc::new(package);
+    let mut parity_inputs = ParityInputs::new(parity_corpus.path());
+    parity_inputs.count = 0;
+    parity_inputs.functions.extend([
+        ParityFunctionCase {
+            id: "union-parameter-without-case".to_owned(),
+            source: parity_source.clone(),
+            source_files: source_files.clone(),
+            package: Arc::clone(&package),
+            function: "identity".to_owned(),
+            arguments: vec![vec![number.clone()]],
+        },
+        ParityFunctionCase {
+            id: "union-parameter-with-case".to_owned(),
+            source: parity_source.clone(),
+            source_files: source_files.clone(),
+            package: Arc::clone(&package),
+            function: "inspect".to_owned(),
+            arguments: vec![vec![number.clone()]],
+        },
+        ParityFunctionCase {
+            id: "seq-without-arguments".to_owned(),
+            source: parity_source,
+            source_files,
+            package,
+            function: "sequence".to_owned(),
+            arguments: vec![vec![]],
+        },
+    ]);
+    let jit = Jit;
+    let backends = [(
+        ExecutionBackendChoice::Jit,
+        &jit as &dyn fsl_eval::execution::SuppliedBackend,
+        Some(fsl_jit::coverage()),
+    )];
+    let parity_report = run_parity_with_reference(
+        &Interpreter,
+        &backends,
+        &parity_inputs,
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("union and seq function parity cases run");
+    assert_eq!(
+        parity_report.exit_code(),
+        0,
+        "{:#?}",
+        parity_report.backends[0].findings
+    );
+    assert_eq!(parity_report.backends[0].compared, 3);
+    assert!(parity_report.backends[0].unsupported.is_empty());
+    assert!(parity_report.backends[0].findings.is_empty());
+
     assert!(matches!(
         compared_call(
             &package,
