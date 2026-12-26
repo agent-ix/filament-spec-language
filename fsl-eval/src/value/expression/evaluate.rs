@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use super::causes::{
     ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
-    NavigationRefusal, OnlyNotOneCause, ProtocolClauseSnapshot,
+    NavigationRefusal, NonintegralNarrowing, OnlyNotOneCause, ProtocolClauseSnapshot,
     UnsupportedConstruct,
 };
 use super::consequent::{
