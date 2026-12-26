@@ -43,8 +43,8 @@ existential state as `policy` rows `{state, action}`: the complete product key
 and the FR-196 action body.
 
 `limits` requires `bytes`, `storage_bytes`, `states`, `edges`, `scalar_bits`, `expansion`, and
-`stages` (a map of the existing FR-255 stage/accounting setting names to caller
-ceilings). Unspecified stage/accounting settings retain their published defaults.
+`stages` (a map of the existing FR-255 setting names to caller
+ceilings). Unspecified settings retain their published defaults.
 `--max-input-bytes N` bounds the whole request before JSON decoding (default
 16777216); `--cancel` supplies a pre-cancelled caller handle. A file name of
 `-` selects standard input. Output is one JSON result; exit 0 means accepted,
