@@ -206,6 +206,7 @@ mod lock_profile_selection;
 mod mapping_support;
 mod native_row_budget;
 mod navigation;
+mod node_lookup_growth;
 mod one_occurrence;
 mod operation_bodies;
 mod operation_effects;

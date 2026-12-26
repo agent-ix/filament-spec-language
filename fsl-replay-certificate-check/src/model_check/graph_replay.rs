@@ -2091,6 +2091,7 @@ fn replay_timed_steps(
     Ok((positions, current))
 }
 
+#[implements("FR-170-AC-13")]
 fn replay_steps(
     system: &ModelSystem<'_>,
     start: ModelSimState,
@@ -2115,16 +2116,17 @@ fn replay_steps(
         let current = positions
             .last()
             .ok_or_else(|| fault("state-graph-path-position"))?;
-        let expansion = system
-            .successors(&current.0, ctx)
+        let successors = system
+            .successors_by(&current.0, &step.transition, ctx)
             .map_err(|stop| expansion_fault(ctx, stop, "state-graph-path-expansion"))?;
-        let mut enabled = false;
+        if successors.is_empty() {
+            return Err(refused(ModelTraceRefusal::NotEnabled {
+                step: index,
+                transition: Box::new(step.transition.clone()),
+            }));
+        }
         let mut reached = Vec::new();
-        for (transition, next) in expansion.successors {
-            if transition != step.transition {
-                continue;
-            }
-            enabled = true;
+        for next in successors {
             let (bytes, _) = system
                 .state_key(
                     &next,
@@ -2138,12 +2140,6 @@ fn replay_steps(
                 positions.push((next, key));
                 break;
             }
-        }
-        if !enabled {
-            return Err(refused(ModelTraceRefusal::NotEnabled {
-                step: index,
-                transition: Box::new(step.transition.clone()),
-            }));
         }
         if positions
             .last()

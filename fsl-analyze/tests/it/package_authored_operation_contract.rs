@@ -564,6 +564,7 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                             .iter()
                             .map(FixtureCheckedCopy::fixture_copy)
                             .collect(),
+                        expansions: Default::default(),
                         reference_budget: request.subject.reference_budget.clone(),
                     },
                     claim: claim.clone(),

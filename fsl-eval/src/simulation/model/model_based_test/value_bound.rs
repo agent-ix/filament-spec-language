@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Class S over the tester's original generation domains.
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use filament_exact::{Bounds, NodeKey, StorageBudget, ValueType};
@@ -160,16 +161,41 @@ struct GenerationKind {
     unsupported_quantity: bool,
 }
 
+/// A step of [`classify`]'s walk.
+enum Classifying<'t> {
+    Type(&'t ValueType),
+    /// Every member of the declaration has been classified.
+    Close(&'t NodeKey),
+}
+
+/// Whether a declaration [`classify`] has met is still being walked.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Declared {
+    Open,
+    Classified,
+}
+
+/// The kind of every type reachable from `root`. Each declaration's members
+/// are classified once: a second use adds nothing, and a use below itself
+/// makes the type recursive, which is class S.
 fn classify(
     root: &ValueType,
     types: &TypeEnvironment,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<GenerationKind, ModelBasedTestError> {
-    let mut pending = vec![(root, Vec::new())];
+    let mut pending = vec![Classifying::Type(root)];
+    let mut met = HashMap::new();
     let mut kind = GenerationKind::default();
     let mut clock = false;
-    while let Some((value_type, mut ancestors)) = pending.pop() {
+    while let Some(step) = pending.pop() {
+        let value_type = match step {
+            Classifying::Type(value_type) => value_type,
+            Classifying::Close(key) => {
+                met.insert(key, Declared::Classified);
+                continue;
+            }
+        };
         match value_type {
             ValueType::Integer
             | ValueType::Quantity(_)
@@ -188,43 +214,45 @@ fn classify(
             // Clock-bearing roots belong to E or C, even if an enclosing
             // collection has no declared maximum.
             ValueType::ClockReference => clock = true,
-            ValueType::Option(element) => pending.push((element, ancestors)),
+            ValueType::Option(element) => pending.push(Classifying::Type(element)),
             ValueType::Collection(collection) => {
                 kind.class_s |= collection.bound().is_none();
-                pending.push((collection.element(), ancestors));
+                pending.push(Classifying::Type(collection.element()));
             }
             ValueType::Map(map) => {
                 kind.class_s |= map.bound().is_none();
-                pending.push((map.key(), ancestors.clone()));
-                pending.push((map.values(), ancestors));
+                pending.push(Classifying::Type(map.key()));
+                pending.push(Classifying::Type(map.values()));
             }
             ValueType::Composite(key) => {
-                if ancestors.contains(key) {
-                    kind.class_s = true;
+                if let Some(declared) = met.get(key) {
+                    kind.class_s |= *declared == Declared::Open;
                     continue;
                 }
-                ancestors.push(key.clone());
+                met.insert(key, Declared::Open);
+                pending.push(Classifying::Close(key));
                 let declaration = types.composite(key, bounds, storage)?.ok_or_else(|| {
                     ModelBasedTestError::Fault(InternalFault::new(
                         "model-based-test",
                         "generation-composite-missing",
                     ))
                 })?;
-                let members: Vec<_> = match declaration.shape() {
-                    CompositeShape::Record(fields) => {
-                        fields.iter().map(|field| field.value_type()).collect()
+                match declaration.shape() {
+                    CompositeShape::Record(fields) => pending.extend(
+                        fields
+                            .iter()
+                            .map(|field| Classifying::Type(field.value_type())),
+                    ),
+                    CompositeShape::Tuple(positions) => {
+                        pending.extend(positions.iter().map(Classifying::Type));
                     }
-                    CompositeShape::Tuple(positions) => positions.iter().collect(),
-                    CompositeShape::Union(members) => members
-                        .iter()
-                        .flat_map(|member| member.positions().iter())
-                        .collect(),
-                };
-                pending.extend(
-                    members
-                        .into_iter()
-                        .map(|member| (member, ancestors.clone())),
-                );
+                    CompositeShape::Union(members) => pending.extend(
+                        members
+                            .iter()
+                            .flat_map(|member| member.positions().iter())
+                            .map(Classifying::Type),
+                    ),
+                }
             }
             ValueType::CarriedQuantity(carried) => {
                 kind.unsupported_quantity |= !supports_carried_quantity(carried);
@@ -244,4 +272,77 @@ fn classify(
     }
     kind.class_s &= !clock;
     Ok(kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_exact::StorageClass;
+    use filament_semantic_value::declaration::{
+        CompositeDeclaration, FieldDeclaration, TypeEnvironmentLimits,
+    };
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    fn key(at: usize) -> NodeKey {
+        crate::test_ids::node_key(at.to_le_bytes())
+    }
+
+    /// Whether `R0` needs a value bound, `R{at}` holding a field of each type
+    /// `members` gives for `at`.
+    fn needs_bits(count: usize, members: impl Fn(usize) -> Vec<ValueType>) -> bool {
+        let bounds = crate::test_support::context().0;
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 30);
+        let declarations = (0..count).map(|at| {
+            let fields = members(at)
+                .into_iter()
+                .enumerate()
+                .map(|(index, member)| {
+                    FieldDeclaration::new(
+                        format!("f{index}"),
+                        member,
+                        filament_exact::Presence::Optional,
+                    )
+                })
+                .collect();
+            CompositeDeclaration::new(key(at), "R", CompositeShape::Record(fields))
+        });
+        let types = TypeEnvironment::bounded(
+            declarations,
+            [],
+            TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("the declarations admit");
+        model_based_test_types_need_value_bits(
+            vec![ValueType::Composite(key(0))],
+            &types,
+            &bounds,
+            &storage,
+        )
+        .expect("every declaration is present")
+    }
+
+    /// FR-1038-AC-4: only a record that holds itself is recursive. One used
+    /// twice is not, and a class-S leaf is found below 20,000 records.
+    #[trace("FR-1038-AC-4")]
+    #[test]
+    fn a_shared_record_is_not_recursive_and_a_deep_one_is_classified() {
+        let record = |at| ValueType::Composite(key(at));
+        assert!(!needs_bits(3, |at| match at {
+            0 => vec![record(1), record(2)],
+            1 => vec![record(2)],
+            _ => vec![ValueType::Boolean],
+        }));
+        assert!(needs_bits(3, |at| vec![record((at + 1) % 3)]));
+        for needs in [false, true] {
+            let found = needs_bits(20_000, |at| match at {
+                19_999 if needs => vec![ValueType::Integer],
+                19_999 => vec![ValueType::Boolean],
+                _ => vec![record(at + 1)],
+            });
+            assert_eq!(found, needs);
+        }
+    }
 }

@@ -72,6 +72,10 @@ for checking; this requirement carries that rule through FSL's checker.
    `CheckingLimits` bound, the checker SHALL stop with `stage_limit_exceeded`
    naming that limit, its configured value, the count reached and its
    setting (FR-255), at the locus FR-096 gives the producer.
+7. **Writer lookups.** The package writer SHALL find the node an id names in
+   the graph it is writing by reading each node of the graph at most once in
+   one writing pass, however many ids the pass looks up. The bytes written and
+   the first refusal SHALL be those a scan for each id gives.
 
 ## Acceptance Criteria
 
@@ -83,6 +87,7 @@ for checking; this requirement carries that rule through FSL's checker.
 | FR-258-AC-4 | A function whose body is a 1,000-term sum (1,999 expression nodes), checked with `s3.nodes` at 1,500, stops with `stage_limit_exceeded`/`node-count-exceeded` naming bound 1,500, count 1,501 and setting `s3.nodes`, at the node whose entry failed. Checked again with `s3.nodes` at 5,000 through the library builder, the replay request's `stage_limits` entry and FR-255's settings operation given `s3.nodes=5000`, it checks each time. With `s3.work_units` one below the declaration's measured work `w`, it stops with `stage_limit_exceeded`/`work-budget-exceeded` naming bound `w - 1`, count `w` and setting `s3.work_units`, at the declaration's span: the work charge is made once per declaration, not per node. At `w` the declaration's own charge is admitted, and the stop is a later lowering charge. | Test (TC-727) |
 | FR-258-AC-5 | Every node body lowering writes is in FSpec FR-322's five-stratum v2 body grammar (Leaf, Group, Tuple, Member, Body): across the checked packages of TC-415 and of AC-1, no `application` argument, `aggregate` member or `binding` value holds a term of its own stratum or a higher one, no `binding` holds a `binding`, and every composite subterm is a `reference` to its own node. | Test (TC-725) |
 | FR-258-AC-6 | The text-leaf walk's heap stack never holds more entries than the visits it has entered, and enters two visits per charged record: over a chain of 1,000 records ending in one `Text` field it enters `2 × 1,001 + 1` visits and charges at least one work unit per record. | Test (TC-726) |
+| FR-258-AC-7 | Doubling a unit's probabilistic claims, its workloads, its value-validity owners or its `duration` windows over a model-owned unit at most doubles, within one tenth, the nodes the writer hashes and compares to find ids. A lookup gives the first node of its id, as a scan does, for ids that share no allocation, for repeated ids and for nodes added after an earlier lookup. | Test (TC-725) |
 
 ## Dependencies
 

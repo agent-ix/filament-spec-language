@@ -933,7 +933,75 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     letters: &mut L,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
-    evaluate_formula_at(formula, trace, position, letters, ctx, false)
+    evaluate_node_at(formula, formula.root().index(), trace, position, letters, ctx)
+}
+
+/// [`evaluate_timed_formula_at`] for the value of the node `target` of
+/// `formula`.
+fn evaluate_node_at<L: TemporalLetters>(
+    formula: &CheckedFormula,
+    target: usize,
+    trace: &TimedTrace,
+    position: TemporalPosition,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    evaluate_formula_at((formula, target), trace, position, letters, ctx, false)
+}
+
+/// Where a position lies to the window of the `always` an origin activation
+/// reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::temporal) enum AlwaysWindow {
+    Before,
+    Inside,
+    Past,
+}
+
+/// Where the last position of `trace` lies to the window of the `always` at
+/// `formula`'s root, activated at the first; `Err` is the outcome of a stop.
+#[implements("FR-643-AC-18")]
+pub(in crate::temporal) fn always_window(
+    formula: &CheckedFormula,
+    trace: &TimedTrace,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Result<AlwaysWindow, TemporalOutcome>, TemporalRefusal> {
+    let evaluator = Evaluator {
+        stamps: trace.stamps.as_slice(),
+        tail: None,
+        trace_through: None,
+        ctx,
+        values: Vec::new(),
+        derived: Vec::new(),
+    };
+    let read = || {
+        let Some(FormulaNode::Unary {
+            operator: UnaryTemporal::Always,
+            interval,
+            ..
+        }) = formula.nodes().get(formula.root().index())
+        else {
+            return Err(broken("origin-breaches-are-of-an-always"));
+        };
+        let window = Window::of(interval.as_ref())?;
+        let last = evaluator
+            .stamps
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| broken("trace-not-empty"))?;
+        let offset = evaluator.difference(last, evaluator.stamp(0)?, true)?;
+        Ok(if !evaluator.reaches(window, &offset)? {
+            AlwaysWindow::Past
+        } else if evaluator.within_lower(window, &offset)? {
+            AlwaysWindow::Inside
+        } else {
+            AlwaysWindow::Before
+        })
+    };
+    match read() {
+        Ok(window) => Ok(Ok(window)),
+        Err(stop) => outcome_of(stop).map(Err),
+    }
 }
 
 /// Read an activation's actual entry in the shared unrolled table, preserving
@@ -951,7 +1019,9 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
             profile: clause.profile(),
         });
     }
-    evaluate_formula_at(clause.formula(), trace, position, letters, ctx, true)
+    let formula = clause.formula();
+    let whole = (formula, formula.root().index());
+    evaluate_formula_at(whole, trace, position, letters, ctx, true)
 }
 
 /// Enumerate the prefix, every transient loop copy and one settled loop copy.
@@ -974,7 +1044,7 @@ pub(super) fn activation_positions(
 
 #[implements("FR-1012-AC-17")]
 fn evaluate_formula_at<L: TemporalLetters>(
-    formula: &CheckedFormula,
+    (formula, target): (&CheckedFormula, usize),
     trace: &TimedTrace,
     position: TemporalPosition,
     letters: &mut L,
@@ -1030,7 +1100,7 @@ fn evaluate_formula_at<L: TemporalLetters>(
         derived: Vec::new(),
     };
     match evaluate(
-        formula,
+        (formula, target),
         &mut evaluator,
         letters,
         at,
@@ -1057,11 +1127,11 @@ fn outcome_of(stop: Stop) -> Result<TemporalOutcome, TemporalRefusal> {
     }
 }
 
-/// The value of `formula`'s root at `at`, and the first undefined atom.
+/// The value of `formula`'s node `target` at `at`, and the first undefined atom.
 /// The arena puts an operator before its operands, so a reverse pass values
 /// every operand first.
 fn evaluate<L: TemporalLetters>(
-    formula: &CheckedFormula,
+    (formula, target): (&CheckedFormula, usize),
     evaluator: &mut Evaluator<'_, '_>,
     letters: &mut L,
     at: usize,
@@ -1077,7 +1147,7 @@ fn evaluate<L: TemporalLetters>(
             evaluator.stamps = &evaluator.stamps[..admitted];
             evaluator.tail = None;
             evaluator.trace_through = None;
-            if matches!(solve_formula(formula, evaluator, at), Ok(Tri::False)) {
+            if matches!(solve_formula(formula, target, evaluator, at), Ok(Tri::False)) {
                 return Ok((Tri::False, read));
             }
         }
@@ -1086,11 +1156,12 @@ fn evaluate<L: TemporalLetters>(
             refusal,
         }));
     }
-    Ok((solve_formula(formula, evaluator, at)?, read))
+    Ok((solve_formula(formula, target, evaluator, at)?, read))
 }
 
 fn solve_formula(
     formula: &CheckedFormula,
+    target: usize,
     evaluator: &mut Evaluator<'_, '_>,
     at: usize,
 ) -> Result<Tri, Stop> {
@@ -1108,7 +1179,7 @@ fn solve_formula(
             *slot = value;
         }
     }
-    evaluator.value(formula.root().index(), at)
+    evaluator.value(target, at)
 }
 
 /// The refusal of `stamps` as a trace's stamps, if they have one: the first

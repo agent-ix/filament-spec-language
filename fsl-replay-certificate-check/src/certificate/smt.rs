@@ -321,6 +321,7 @@ impl<'a> RefinementSmtRequest<'a> {
                         binding: binding.clone(),
                         limits,
                         proof_bounds: Vec::new(),
+                        expansions: Default::default(),
                         reference_budget: None,
                     }),
                     proof_bounds: Vec::new(),

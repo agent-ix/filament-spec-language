@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::{FormulaNode, UnaryTemporal};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -89,6 +89,10 @@ struct TimedCheckpoint<Stamps> {
     stamps: Stamps,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
+    /// The activations still open of a clause read for later breaches (FR-643
+    /// "Later breaches"); `null` for any other.
+    #[serde(deserialize_with = "Option::deserialize")]
+    open: Option<Vec<usize>>,
 }
 
 /// The kind of trace a carried clause state reads (FR-641).
@@ -188,6 +192,22 @@ pub struct Advance {
     /// violation, a decisive finite-window verdict, or a timed violation
     /// (undefined evaluations included).
     pub decided: Option<Arc<ClauseRunReport>>,
+    /// The breaches the call found of a clause read for later ones
+    /// ([`ClauseState::follow_breaches`]), in the order they are reported.
+    pub breaches: Vec<Arc<ClauseRunReport>>,
+    /// Whether no later breach is possible, once later ones are read for.
+    pub finished: bool,
+}
+
+/// What [`ClauseState::follow_breaches`] found over the positions seen.
+#[derive(Debug)]
+pub struct LaterBreaches {
+    /// The position of the breach that settled the clause.
+    pub first: Option<u64>,
+    /// The other breaches, in the order they are reported.
+    pub reports: Vec<Arc<ClauseRunReport>>,
+    /// Whether no later breach is possible.
+    pub finished: bool,
 }
 
 /// A decision on the current report, or the separate open-scope reading.
@@ -206,7 +226,22 @@ fn finish_advance(report: ClauseRunReport, decision: Option<ClauseDecision>) -> 
         ClauseDecision::Current => Arc::clone(&report),
         ClauseDecision::Open(open) => Arc::from(open),
     });
-    Advance { report, decided }
+    Advance {
+        report,
+        decided,
+        breaches: Vec::new(),
+        finished: false,
+    }
+}
+
+/// The position a violation, an undefined value included, names.
+fn breach_position(report: &ClauseRunReport) -> Option<u64> {
+    match &report.disposition {
+        ClauseDisposition::Temporal(
+            TemporalVerdict::Violated { at } | TemporalVerdict::Undefined { at, .. },
+        ) => Some(*at),
+        _ => None,
+    }
 }
 
 /// How a state reads its positions.
@@ -1146,7 +1181,7 @@ impl<'a> ClauseState<'a> {
             Ok(decided) => decided,
             Err(refusal) => return unwind(self, refusal),
         };
-        let Advance { report, decided } = finish_advance(report, decided);
+        let advance = finish_advance(report, decided);
         self.stream = stream;
         if let Some(fresh) = fresh_stop {
             self.stop = Some(fresh);
@@ -1157,9 +1192,9 @@ impl<'a> ClauseState<'a> {
         if let Some(text) = held_text {
             self.texts.insert(index, text);
         }
-        self.report = Arc::clone(&report);
+        self.report = Arc::clone(&advance.report);
         self.evaluated = Some((self.seen.len(), None));
-        Ok(Advance { report, decided })
+        Ok(advance)
     }
 
     /// FR-330's report over the positions seen, from the stream's outcome.
@@ -1820,6 +1855,8 @@ impl<'a> ClauseState<'a> {
             return Ok(Advance {
                 report: Arc::clone(&self.report),
                 decided: None,
+                breaches: Vec::new(),
+                finished: false,
             });
         }
         self.order_covered(ctx)?;
@@ -1842,12 +1879,24 @@ impl<'a> ClauseState<'a> {
         if let Some(refusal) = report.disposition.take_progress_refusal() {
             return Err(ClauseRefusal::Contradiction(refusal));
         }
-        let decided = self.decided(&report, assertion, ctx)?;
+        let following = self.follows_breaches();
+        let decided = if following {
+            None
+        } else {
+            self.decided(&report, assertion, ctx)?
+        };
         // Stage the cache replacements until every read and the final
         // cancellation check pass; a stop of a read is the call's refusal.
         let cache = self.drop_unread_window_samples(assertion, seen, &report, ctx)?;
         cancelled(ctx)?;
-        let Advance { report, decided } = finish_advance(report, decided);
+        let mut advance = finish_advance(report, decided);
+        if following {
+            advance.breaches = self.found_breaches(&advance.report);
+            advance.finished = matches!(
+                advance.report.disposition,
+                ClauseDisposition::Temporal(TemporalVerdict::Holds)
+            );
+        }
         for (index, entry) in cache {
             if matches!(entry, TapeEntry::Read(_)) {
                 self.texts.remove(&u64::try_from(index).unwrap_or(u64::MAX));
@@ -1866,9 +1915,143 @@ impl<'a> ClauseState<'a> {
             // The report found the decisive atom of a violation for good.
             self.drop_unread_bytes();
         }
-        self.report = Arc::clone(&report);
+        self.report = Arc::clone(&advance.report);
         self.evaluated = Some((seen, assertion));
-        Ok(Advance { report, decided })
+        Ok(advance)
+    }
+
+    /// FR-643 "Later breaches": the reports of the breaches the latest run
+    /// found, `report` its own: the violated positions ascending, then the
+    /// undefined value the run stopped at.
+    #[implements("FR-643-AC-18")]
+    fn found_breaches(&self, report: &Arc<ClauseRunReport>) -> Vec<Arc<ClauseRunReport>> {
+        let violated = self.timed.borrow_mut().take_violated();
+        let mut reports: Vec<_> = violated
+            .into_iter()
+            .map(|at| Arc::new(self.breach_report(at, report)))
+            .collect();
+        if breach_position(report).is_some() {
+            reports.push(Arc::clone(report));
+        }
+        reports
+    }
+
+    /// The report of the formula violated at `at`, by the run that gave
+    /// `report`: its counterexample lists the positions from `at` on.
+    fn breach_report(&self, at: u64, report: &ClauseRunReport) -> ClauseRunReport {
+        use fsl_replay_base::model_check::counterexample::{
+            ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep,
+        };
+        let verdict = TemporalVerdict::Violated { at };
+        let clause = self.node.clause();
+        let from = usize::try_from(at).unwrap_or(usize::MAX);
+        let prefix = self
+            .seen
+            .get(from..)
+            .unwrap_or(&[])
+            .iter()
+            .map(|position| ObservedTemporalStep {
+                document: position.reference.clone(),
+            })
+            .collect();
+        ClauseRunReport {
+            basis: verdict.basis(),
+            disposition: ClauseDisposition::Temporal(verdict),
+            usage: report.usage.clone(),
+            counterexample: Some(
+                ObservedTemporalCounterexample {
+                    prefix,
+                    loop_start: None,
+                    fairness: clause.fairness().to_vec(),
+                    interval: fsl_replay_engine::observed_counterexample::step_interval(clause),
+                    kind: ObservedTemporalKind::Formula,
+                    trace_position: fsl_eval::temporal::TemporalPosition::new(at),
+                }
+                .into(),
+            ),
+            authenticated_temporal_selection: report.authenticated_temporal_selection.clone(),
+            ..pending_report()
+        }
+    }
+
+    /// FR-643 "Later breaches": read on for every breach of a violated timed
+    /// clause that can have another, starting with those the positions seen
+    /// already show. `None`, and no change, for any other clause.
+    ///
+    /// # Errors
+    ///
+    /// What reading the positions seen refuses; the caller restores the state.
+    #[implements("FR-643-AC-18")]
+    pub fn follow_breaches(
+        &mut self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<LaterBreaches>, ClauseRefusal> {
+        use filament_checked::model::temporal::Activation;
+        let clause = self.node.clause();
+        let formula = clause.formula();
+        let each = matches!(clause.activation(), Activation::Each { .. });
+        let always = matches!(
+            formula.nodes().get(formula.root().index()),
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Always,
+                ..
+            })
+        );
+        let Some(settled) = breach_position(&self.report) else {
+            return Ok(None);
+        };
+        if self.open.kind != ClauseTraceKind::Timed || !(each || always) {
+            return Ok(None);
+        }
+        let undefined = matches!(
+            self.report.disposition,
+            ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
+        );
+        self.timed.get_mut().read_breaches();
+        let seen = self.seen.len();
+        let report = {
+            let trace = self.trace_of(seen, Self::open_assertion(), ctx)?;
+            self.run(&trace, seen, false, ctx)
+        };
+        let report = Arc::new(construction_result(report)?);
+        cancelled(ctx)?;
+        if !matches!(
+            report.disposition,
+            ClauseDisposition::Temporal(
+                TemporalVerdict::Pending
+                    | TemporalVerdict::Holds
+                    | TemporalVerdict::Undefined { .. }
+            )
+        ) {
+            return Err(refusal::fault("a-violated-clause-reads-on"));
+        }
+        let mut reports = self.found_breaches(&report);
+        // An activation at the origin is violated at its own position, which
+        // is not where its `always` fails.
+        let first = if each || undefined {
+            Some(settled)
+        } else {
+            reports.iter().find_map(|report| breach_position(report))
+        };
+        if let Some(index) = reports
+            .iter()
+            .position(|report| breach_position(report) == first)
+        {
+            reports.remove(index);
+        }
+        Ok(Some(LaterBreaches {
+            first,
+            reports,
+            finished: matches!(
+                report.disposition,
+                ClauseDisposition::Temporal(TemporalVerdict::Holds)
+            ),
+        }))
+    }
+
+    /// Whether the state is read for later breaches.
+    pub fn follows_breaches(&self) -> bool {
+        self.timed.borrow().reads_breaches()
     }
 
     /// FR-820 "Summarized positions": a `Timestamped` clause with a window
@@ -2325,9 +2508,16 @@ impl<'a> ClauseState<'a> {
             ctx,
         )?;
         let report = self.run(&trace, self.seen.len(), true, ctx);
-        // A stopped open-scope reading is the call's refusal.
+        // A stopped open-scope reading is the call's refusal, and so is one
+        // that faulted: it is not an undecided clause.
         let report = construction_result(report)?;
         cancelled(ctx)?;
+        if matches!(report.disposition, ClauseDisposition::EvaluateFault(_)) {
+            return Err(report
+                .disposition
+                .into_evaluation_fault()
+                .map_or_else(|| refusal::fault("open-scope-fault"), ClauseRefusal::Fault));
+        }
         Ok(decisive_window(&report).then_some(report))
     }
 
@@ -2480,6 +2670,10 @@ impl<'a> ClauseState<'a> {
             document["timed"] = serde_json::to_value(TimedCheckpoint {
                 stamps: self.timed_stamps.as_slice(),
                 through: self.through,
+                open: {
+                    let carry = self.timed.borrow();
+                    carry.reads_breaches().then(|| carry.open_activations())
+                },
             })
             .map_err(|_| refusal::fault("timed-state-serializes"))?;
         }
@@ -2493,7 +2687,7 @@ impl<'a> ClauseState<'a> {
     /// # Errors
     ///
     /// [`ClauseRefusal::StateMismatch`] for bytes that are not this clause's
-    /// closed `filament.clause-state/1`.
+    /// closed `filament.clause-state/2`.
     #[ix_trace_rs::string_edge]
     #[implements("FR-643-AC-4", "FR-820-AC-3")]
     pub fn from_bytes(
@@ -2533,11 +2727,13 @@ impl<'a> ClauseState<'a> {
         {
             return Err(mismatch());
         }
+        let mut open_activations = None;
         if timed {
             let Object(timing): Object<TimedCheckpoint<Vec<ExactRational>>> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
             state.timed_stamps = timing.stamps;
             state.through = timing.through;
+            open_activations = timing.open;
             if state.timed_stamps.iter().any(|stamp| stamp.numerator() < 0)
                 || !state
                     .timed_stamps
@@ -2675,9 +2871,7 @@ impl<'a> ClauseState<'a> {
                 },
             });
         }
-        if timed && state.timed_stamps.len() != state.seen.len() {
-            return Err(mismatch());
-        }
+        state.resume_timed(open_activations).ok_or_else(mismatch)?;
         let indices = |member: &str| -> Result<Vec<u64>, ClauseRefusal> {
             object[member]
                 .as_array()
@@ -2841,6 +3035,26 @@ impl<'a> ClauseState<'a> {
             state.provisional_advance(state.progress, false, ctx)?;
         }
         Ok(state)
+    }
+
+    /// Check a timed state's stamps against the positions read back, and resume
+    /// reading for later breaches from the `open` activations it carried; `None`
+    /// for a state that is not one this clause writes.
+    #[implements("FR-643-AC-19")]
+    fn resume_timed(&mut self, open: Option<Vec<usize>>) -> Option<()> {
+        let seen = self.seen.len();
+        if self.open.kind == ClauseTraceKind::Timed && self.timed_stamps.len() != seen {
+            return None;
+        }
+        if let Some(open) = open {
+            if !open.windows(2).all(|pair| pair[0] < pair[1])
+                || open.last().is_some_and(|last| *last >= seen)
+            {
+                return None;
+            }
+            self.timed.get_mut().resume_breaches(seen, open);
+        }
+        Some(())
     }
 }
 

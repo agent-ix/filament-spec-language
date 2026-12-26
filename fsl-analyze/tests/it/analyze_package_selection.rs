@@ -9,8 +9,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, below_three, bounded, clause, counter_request, label, package_selection,
-    request_members, Run, Workspace, HANDOFF,
+    analyze, analyze_under_replay_bytes, below_three, bounded, clause, counter_request, label,
+    package_selection, request_members, Run, Workspace, HANDOFF,
 };
 
 fn at_most_two() -> String {
@@ -548,6 +548,99 @@ fn a_package_selection_names_a_directory_not_a_file() {
 
 fn reach_three() -> &'static str {
     "possible ReachThree using v over (c: M::Counter) { c.value = 3 }\n"
+}
+
+/// FR-255-AC-79: a claim whose replay reads a package of more than 1 MiB
+/// proves at the default limits, and not under a 1 MiB `replay.input_bytes`.
+#[trace("FR-255-AC-79")]
+#[test]
+fn a_claim_over_a_package_above_one_mebibyte_proves_at_the_default_limits() {
+    let mut body = reach_three().to_owned();
+    for at in 0..120 {
+        body.push_str(&format!(
+            "function Unused{at} using v(n: Int[0, 9]): Boolean pure {{ n <= 9 and n >= {} }}\n",
+            at % 10
+        ));
+    }
+    let items = json!([{"claim": "ReachThree"}]);
+    let ws = Workspace::new("package-above-one-mebibyte");
+    let source = counter_request(&ws, &body, items);
+    let source_run = analyze(&source);
+    assert_eq!(
+        label(&source_run.item(0)),
+        "proved",
+        "{}",
+        source_run.item(0)
+    );
+    assert_eq!(source_run.exit, 0);
+    let mut compiled = request_members(None);
+    compiled
+        .as_object_mut()
+        .expect("members")
+        .retain(|name, _| matches!(name.as_str(), "models" | "program"));
+    let compile = json!({"format": "native-compile/1", "request": compiled});
+    let compile = ws.write("compile.json", compile.to_string().as_bytes());
+    let bytes = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile))
+        .map(|outcome| outcome.package_bytes().len())
+        .expect("the program compiles");
+    assert!(
+        (1 << 20..1 << 24).contains(&bytes),
+        "the package has {bytes} bytes"
+    );
+    let bounded = analyze_under_replay_bytes(&source, 1 << 20);
+    assert_ne!(label(&bounded.item(0)), "proved", "{}", bounded.document());
+}
+
+/// FR-126-AC-37, FR-169-AC-21: the four claims of one request read one
+/// expansion of each of the Counter's four states, on the source route and over
+/// the selected package, and their certificate checkers read one of their own.
+#[trace("FR-126-AC-37", "FR-169-AC-21")]
+#[test]
+fn the_claims_of_a_request_expand_each_state_once_for_engines_and_once_for_checkers() {
+    use fsl_eval::simulation::model::{take_expansion_counts, ExpansionCounts};
+    let reach = "possible ReachTwo using v over (c: M::Counter) { c.value = 2 }\n";
+    let not_four = clause("NotFour", "", "always holds(c.value < 4)");
+    let body = format!("{}{not_four}{}{reach}", bounded(), reach_three());
+    let claims = ["Bounded", "NotFour", "ReachThree", "ReachTwo"];
+    let run_of = |route: &str, claims: &[&str]| {
+        let ws = &Workspace::new(&format!("shared-expansions-{route}-{}", claims.join("-")));
+        let items = claims.iter().map(|claim| json!({"claim": claim})).collect();
+        let _ = take_expansion_counts();
+        let run = match route {
+            "source" => analyze(&counter_request(ws, &body, items)),
+            _ => {
+                let (members, _) = package_request(ws, &body, items);
+                let _ = take_expansion_counts();
+                analyze_members(ws, "analyze-shared.json", &members)
+            }
+        };
+        for (at, claim) in claims.iter().enumerate() {
+            let item = run.item(at);
+            assert_eq!(label(&item), "proved", "{route} {claim}: {item}");
+            assert_eq!(item["record"]["certification"], "certified", "{item}");
+        }
+        take_expansion_counts()
+    };
+    for route in ["source", "package"] {
+        let mut alone = ExpansionCounts::default();
+        for claim in claims {
+            let counts = run_of(route, &[claim]);
+            assert_eq!(counts.engine_generated, 4, "{route} {claim}: {counts:?}");
+            assert_eq!(counts.checker_generated, 4, "{route} {claim}: {counts:?}");
+            alone.engine_read += counts.engine_read;
+            alone.checker_read += counts.checker_read;
+        }
+        assert_eq!(
+            run_of(route, &claims),
+            ExpansionCounts {
+                engine_generated: 4,
+                engine_read: alone.engine_read + 3 * 4,
+                checker_generated: 4,
+                checker_read: alone.checker_read + 3 * 4,
+            },
+            "{route}"
+        );
+    }
 }
 
 /// FR-940-AC-11: the four state-graph claims, one of each form, with an

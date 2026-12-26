@@ -393,8 +393,8 @@ fn deep_declarations(source: &str) -> PackageDeclarations {
 /// Each deep body, read from source through S1, checks, lowers and emits
 /// under S1 and S3 limits raised to fit it, on a 512 KiB stack. Every
 /// written body is in the five-stratum grammar and keys to its `node_id`,
-/// and the checked package clones, compares equal to its clone, formats for
-/// debug and drops there.
+/// and the checked package clones, compares equal to its clone and drops
+/// there.
 #[trace("TC-725", "FR-258-AC-1", "FR-258-AC-5")]
 #[test]
 fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
@@ -403,14 +403,7 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
         std::thread::Builder::new()
             .stack_size(STACK)
             .spawn(move || {
-                let graph = deep_declarations(&deep_source(label))
-                    .check(
-                        CheckMode::Linked,
-                        CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
-                        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-                    )
-                    .unwrap_or_else(|refusals| panic!("{label}: checks: {refusals:?}"));
-                let package = CheckedPackage::link(graph);
+                let package = deep_package(label);
                 let emitted = crate::emit(
                     &package,
                     &crate::EmitRequest::new(
@@ -460,8 +453,8 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                 }
                 // The checked package: every checked function body (the
                 // arena a deep expression nests in) and the lowered graph
-                // clone, compare equal to their clones and format; the whole
-                // package formats and drops.
+                // clone and compare equal to their clones; the whole package
+                // drops.
                 let graph = package.checker_record();
                 let body: &CheckedBody = graph
                     .checked()
@@ -477,6 +470,39 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     semantic.nodes().eq(semantic_clone.nodes()),
                     "{label}: the lowered graph equals its clone"
                 );
+                drop(package);
+            })
+            .expect("the thread spawns")
+            .join()
+            .unwrap_or_else(|_| panic!("{label}: completes on a 512 KiB stack"));
+    }
+}
+
+/// The checked package of [`deep_source`] for `label`, under limits raised to
+/// fit it.
+fn deep_package(label: &str) -> CheckedPackage {
+    let graph = deep_declarations(&deep_source(label))
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("{label}: checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
+/// The checked package of each deep body, and the body alone, format for
+/// debug on a 512 KiB stack. It is a test of its own so that a slow formatter
+/// is not taken for a slow emission.
+#[trace("TC-725", "FR-258-AC-1", "FR-258-AC-5")]
+#[test]
+fn a_100000_deep_body_formats_for_debug_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
+    for label in ["sum", "else if", "let"] {
+        std::thread::Builder::new()
+            .stack_size(STACK)
+            .spawn(move || {
+                let package = deep_package(label);
                 let mut debug = DebugByteCount::default();
                 write!(&mut debug, "{package:?}")
                     .unwrap_or_else(|error| panic!("{label}: debug formatting completes: {error}"));
@@ -484,8 +510,15 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                     debug.bytes > 0,
                     "{label}: the package debug output is nonempty"
                 );
+                let body: &CheckedBody = package
+                    .checker_record()
+                    .checked()
+                    .functions()
+                    .function_state(0)
+                    .expect("f is checked")
+                    .body()
+                    .body();
                 assert!(!format!("{body:?}").is_empty());
-                drop(package);
             })
             .expect("the thread spawns")
             .join()

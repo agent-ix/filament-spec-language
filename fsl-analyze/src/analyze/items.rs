@@ -345,6 +345,7 @@ fn settle_model_item_inner(
         )
         .map(|outcome| (outcome, None))
     };
+    let explored = checked.as_ref().ok().map(|(outcome, _)| outcome.stats());
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
         Ok(match checked {
             Ok((outcome, system)) => {
@@ -432,7 +433,9 @@ fn settle_model_item_inner(
             Err(refusal) => EngineReport::Refused(model_refusal(refusal, &exec)),
         })
     })()?;
-    Ok(report.with_accounting(accounting))
+    Ok(report
+        .with_accounting(accounting)
+        .with_exploration(explored))
 }
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate

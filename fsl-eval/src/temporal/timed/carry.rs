@@ -59,6 +59,20 @@ pub(super) struct Derived {
     last: Last,
 }
 
+impl EachCarry {
+    /// The positions of the open activations, ascending.
+    fn positions(&self) -> Vec<usize> {
+        let mut open: Vec<usize> = self
+            .open
+            .keys()
+            .copied()
+            .chain(self.reopened.iter().copied())
+            .collect();
+        open.sort_unstable();
+        open
+    }
+}
+
 impl Derived {
     /// The value at `position`: `eventually` is `True` at and before the last
     /// position its operand is `True`, `always` is `False` at and before the
@@ -94,8 +108,24 @@ pub struct TimedCarry {
     /// Whether this is the carry of one activation of an `on each` clause: an
     /// atom with no value at a position it reads decides it there.
     of_activation: bool,
-    /// The cursor and open activations of an `on each` clause.
+    /// Whether the carry values the operand of the formula's root and not the
+    /// root: what one position of an `always` activated at the origin reads.
+    of_operand: bool,
+    /// The cursor and open activations of an `on each` clause, or of a clause
+    /// read for every breach.
     pub(in crate::temporal) each: EachCarry,
+    /// The breaches the latest call found, when every breach is read for.
+    breaches: Option<Breaches>,
+}
+
+/// What one call found of a clause read for every breach (FR-643 "Later
+/// breaches").
+#[derive(Debug, Default)]
+struct Breaches {
+    /// The positions violated, in the order decided.
+    violated: Vec<u64>,
+    /// The first undefined value an open activation read.
+    undefined: Option<UndefinedEvaluation>,
 }
 
 /// Where an `on each` clause has been stepped to, and the activations no
@@ -106,6 +136,8 @@ pub(in crate::temporal) struct EachCarry {
     pub(in crate::temporal) cursor: usize,
     /// Each open activation's own carried table, by its position.
     pub(in crate::temporal) open: std::collections::BTreeMap<usize, TimedCarry>,
+    /// Open activations of a restored state, whose tables are not built yet.
+    pub(in crate::temporal) reopened: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -178,7 +210,13 @@ impl Carried {
 
 /// What [`TimedCarry::restore`] puts back.
 #[derive(Debug)]
-pub struct TimedCarryMark(Mark, usize, usize);
+pub struct TimedCarryMark {
+    state: Mark,
+    validated: usize,
+    stamps: usize,
+    /// The cursor and open activations of a clause read for every breach.
+    breaches: Option<(usize, Vec<usize>)>,
+}
 
 #[derive(Debug)]
 enum Mark {
@@ -212,8 +250,8 @@ impl TimedCarry {
     /// The state a [`Self::restore`] puts back, in time that does not grow
     /// with the trace.
     pub fn mark(&self) -> TimedCarryMark {
-        TimedCarryMark(
-            match &self.state {
+        TimedCarryMark {
+            state: match &self.state {
                 State::Fresh => Mark::Fresh,
                 State::Disabled => Mark::Disabled,
                 State::Active(carried) => Mark::Active {
@@ -225,9 +263,87 @@ impl TimedCarry {
                     scanned_at: carried.scanned_at,
                 },
             },
-            self.validated,
-            self.stamps.len(),
-        )
+            validated: self.validated,
+            stamps: self.stamps.len(),
+            breaches: self
+                .breaches
+                .is_some()
+                .then(|| (self.each.cursor, self.each.positions())),
+        }
+    }
+
+    /// Read on for every breach of the clause from here (FR-643 "Later
+    /// breaches"): the next call reads the trace again from its start, each
+    /// violated or undefined activation is noted and dropped, and the call
+    /// goes on to the next. The stamps stay held.
+    #[implements("FR-643-AC-18")]
+    pub fn read_breaches(&mut self) {
+        self.state = State::Fresh;
+        self.each = EachCarry::default();
+        self.breaches = Some(Breaches::default());
+    }
+
+    /// [`Self::read_breaches`] for a trace whose first `read` positions have
+    /// been read, leaving the activations at `open` undecided.
+    #[implements("FR-643-AC-19")]
+    pub fn resume_breaches(&mut self, read: usize, open: Vec<usize>) {
+        self.read_breaches();
+        self.each.cursor = read;
+        self.each.reopened = open;
+    }
+
+    /// Whether every breach is read for.
+    pub fn reads_breaches(&self) -> bool {
+        self.breaches.is_some()
+    }
+
+    /// The positions of the activations no position has decided yet.
+    pub fn open_activations(&self) -> Vec<usize> {
+        self.each.positions()
+    }
+
+    /// The positions the latest call found violated, ascending; the next call
+    /// starts with none.
+    pub fn take_violated(&mut self) -> Vec<u64> {
+        let mut violated = self
+            .breaches
+            .as_mut()
+            .map(|breaches| std::mem::take(&mut breaches.violated))
+            .unwrap_or_default();
+        violated.sort_unstable();
+        violated
+    }
+
+    /// Note the `outcome` that decided the activation at `position` when it is
+    /// a breach every one of which is read for; any other is handed back.
+    pub(in crate::temporal) fn note_breach(
+        &mut self,
+        position: usize,
+        outcome: TemporalOutcome,
+    ) -> Option<TemporalOutcome> {
+        let Some(breaches) = self.breaches.as_mut() else {
+            return Some(outcome);
+        };
+        match outcome {
+            TemporalOutcome::Violated { .. } => {
+                breaches
+                    .violated
+                    .push(u64::try_from(position).unwrap_or(u64::MAX));
+                None
+            }
+            TemporalOutcome::Undefined(undefined) => {
+                breaches.undefined.get_or_insert(undefined);
+                None
+            }
+            other => Some(other),
+        }
+    }
+
+    /// The undefined value the call read, once.
+    pub(in crate::temporal) fn take_undefined(&mut self) -> Option<UndefinedEvaluation> {
+        self.breaches
+            .as_mut()
+            .and_then(|breaches| breaches.undefined.take())
     }
 
     /// The stamps the carry holds: the next call is given the stamps after
@@ -244,11 +360,17 @@ impl TimedCarry {
     /// Put back the state `mark` was taken of. A value computed since is
     /// dropped: it may rest on positions the restored trace no longer has.
     pub fn restore(&mut self, mark: TimedCarryMark) {
-        self.validated = mark.1;
-        self.stamps.truncate(mark.2);
-        // A refused call is rare: the next one steps the trace again.
+        self.validated = mark.validated;
+        self.stamps.truncate(mark.stamps);
+        // A refused call is rare: the next one steps the trace again, or
+        // builds the tables of the activations left open again.
         self.each = EachCarry::default();
-        self.state = match (mark.0, std::mem::take(&mut self.state)) {
+        self.breaches = mark.breaches.map(|(cursor, open)| {
+            self.each.cursor = cursor;
+            self.each.reopened = open;
+            Breaches::default()
+        });
+        self.state = match (mark.state, std::mem::take(&mut self.state)) {
             (Mark::Disabled, _) => State::Disabled,
             (
                 Mark::Active {
@@ -294,6 +416,25 @@ impl TimedCarry {
             from: if past { 0 } else { position },
             of_activation: true,
             ..Self::default()
+        }
+    }
+
+    /// [`Self::activation`] of the operand of `formula`'s root.
+    pub(in crate::temporal) fn operand_activation(
+        formula: &CheckedFormula,
+        position: usize,
+    ) -> Self {
+        Self {
+            of_operand: true,
+            ..Self::activation(formula, position)
+        }
+    }
+
+    /// The node the carry values.
+    fn target(&self, formula: &CheckedFormula) -> usize {
+        match formula.nodes().get(formula.root().index()) {
+            Some(FormulaNode::Unary { operand, .. }) if self.of_operand => operand.index(),
+            _ => formula.root().index(),
         }
     }
 
@@ -366,8 +507,9 @@ impl TimedCarry {
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalOutcome, TemporalRefusal> {
+        let target = self.target(formula);
         if !self.serves(trace) {
-            return super::evaluate_formula_at(formula, trace, position, letters, ctx, false);
+            return super::evaluate_node_at(formula, target, trace, position, letters, ctx);
         }
         let len = trace.stamps.len();
         let at = usize::try_from(position.index())
@@ -399,6 +541,7 @@ impl TimedCarry {
             formula,
             trace,
             (position, at, read.min(len), of_activation),
+            target,
             letters,
             ctx,
         ) {
@@ -410,7 +553,7 @@ impl TimedCarry {
                 // The full evaluation reserves its own table.
                 drop(storage);
                 self.state = State::Disabled;
-                super::evaluate_formula_at(formula, trace, position, letters, ctx, false)
+                super::evaluate_node_at(formula, target, trace, position, letters, ctx)
             }
         }
     }
@@ -420,6 +563,7 @@ impl TimedCarry {
         formula: &CheckedFormula,
         trace: &TimedTrace,
         (position, at, read, of_activation): (TemporalPosition, usize, usize, bool),
+        target: usize,
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Exit {
@@ -446,7 +590,7 @@ impl TimedCarry {
             Ok(Atoms::Undefined(_) | Atoms::Unsupported) => return Exit::Unsupported,
             Err(stop) => return Exit::Done(outcome_of(stop)),
         }
-        if let Some(temporal) = shallow(formula) {
+        if let Some(temporal) = shallow(formula, target) {
             let mut evaluator = Evaluator {
                 stamps: trace.stamps.as_slice(),
                 tail: None,
@@ -455,7 +599,8 @@ impl TimedCarry {
                 values: std::mem::take(&mut carried.rows),
                 derived: Vec::new(),
             };
-            let solved = Self::scan(carried, formula, &mut evaluator, &temporal, (at, read));
+            let solved =
+                Self::scan(carried, formula, target, &mut evaluator, &temporal, (at, read));
             carried.rows = std::mem::take(&mut evaluator.values);
             return Exit::Done(match solved {
                 Ok(value) => Ok(outcome(value, position)),
@@ -463,6 +608,7 @@ impl TimedCarry {
             });
         }
         let derived = derived_nodes(formula);
+        let valued = valued_nodes(formula, target);
         let from = carried.stable;
         let mut evaluator = Evaluator {
             stamps: trace.stamps.as_slice(),
@@ -472,13 +618,13 @@ impl TimedCarry {
             values: std::mem::take(&mut carried.rows),
             derived,
         };
-        let solved = Self::solve(formula, &mut evaluator, &carried.lasts, from)
-            .and_then(|()| evaluator.value(formula.root().index(), at));
+        let solved = Self::solve(&valued, &mut evaluator, &carried.lasts, from)
+            .and_then(|()| evaluator.value(target, at));
         carried.rows = std::mem::take(&mut evaluator.values);
         let derived = std::mem::take(&mut evaluator.derived);
         match solved {
             Ok(value) => {
-                Self::advance_stable(carried, formula, &derived, len);
+                Self::advance_stable(carried, &valued, &derived, len);
                 Exit::Done(Ok(outcome(value, position)))
             }
             Err(stop) => Exit::Done(outcome_of(stop)),
@@ -537,6 +683,7 @@ impl TimedCarry {
     fn scan(
         carried: &mut Carried,
         formula: &CheckedFormula,
+        target: usize,
         evaluator: &mut Evaluator<'_, '_>,
         temporal: &[bool],
         (at, read): (usize, usize),
@@ -547,8 +694,9 @@ impl TimedCarry {
         }
         let holds_temporal =
             |index: usize| temporal.get(index).copied().unwrap_or(false);
+        let valued = valued_nodes(formula, target);
         // The connectives under the operators, at the positions not valued.
-        for (index, node) in formula.nodes().iter().enumerate().rev() {
+        for (index, node) in valued.iter().copied() {
             if matches!(node, FormulaNode::Holds) || holds_temporal(index) {
                 continue;
             }
@@ -558,7 +706,7 @@ impl TimedCarry {
             }
         }
         carried.stable = carried.stable.max(read);
-        for (index, node) in formula.nodes().iter().enumerate().rev() {
+        for (index, node) in valued {
             if !holds_temporal(index) {
                 continue;
             }
@@ -599,19 +747,19 @@ impl TimedCarry {
                 evaluator.resume(slot, (at, read), window, (guard, witness, dual))?;
             evaluator.set(index, at, value)?;
         }
-        evaluator.value(formula.root().index(), at)
+        evaluator.value(target, at)
     }
 
     /// Value every stored node at the positions from `from`, operands first,
     /// and read each derived node's operand over the same positions.
     fn solve(
-        formula: &CheckedFormula,
+        valued: &[(usize, &FormulaNode)],
         evaluator: &mut Evaluator<'_, '_>,
         lasts: &[Last],
         from: usize,
     ) -> Result<(), Stop> {
         let len = evaluator.stamps.len();
-        for (index, node) in formula.nodes().iter().enumerate().rev() {
+        for (index, node) in valued.iter().copied() {
             if matches!(node, FormulaNode::Holds) {
                 continue;
             }
@@ -646,11 +794,13 @@ impl TimedCarry {
     /// operands over it.
     fn advance_stable(
         carried: &mut Carried,
-        formula: &CheckedFormula,
+        valued: &[(usize, &FormulaNode)],
         derived: &[Option<Derived>],
         len: usize,
     ) {
-        let stored: Vec<usize> = (0..formula.nodes().len())
+        let stored: Vec<usize> = valued
+            .iter()
+            .map(|(index, _)| *index)
             .filter(|index| !matches!(derived.get(*index), Some(Some(_))))
             .collect();
         let mut stable = carried.stable;
@@ -706,13 +856,25 @@ fn unbounded_future(node: &FormulaNode) -> Option<(Option<usize>, usize, bool)> 
     }
 }
 
-/// Which nodes hold a temporal operator, for a formula whose temporal
-/// operators are all future ones over operands that hold none; `None` for
-/// every other formula.
-fn shallow(formula: &CheckedFormula) -> Option<Vec<bool>> {
-    let nodes = formula.nodes();
-    let mut temporal = vec![false; nodes.len()];
-    for (index, node) in nodes.iter().enumerate().rev() {
+/// The nodes a reading of the node `target`, the root or its operand, values,
+/// operands first: every node but a root above it.
+fn valued_nodes(formula: &CheckedFormula, target: usize) -> Vec<(usize, &FormulaNode)> {
+    let root = formula.root().index();
+    formula
+        .nodes()
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(index, _)| *index != root || root == target)
+        .collect()
+}
+
+/// Which nodes hold a temporal operator, for a reading of `target` whose
+/// temporal operators are all future ones over operands that hold none; `None`
+/// for every other.
+fn shallow(formula: &CheckedFormula, target: usize) -> Option<Vec<bool>> {
+    let mut temporal = vec![false; formula.nodes().len()];
+    for (index, node) in valued_nodes(formula, target) {
         let below = |operand: usize| temporal.get(operand).copied().unwrap_or(false);
         let holds = match node {
             FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => false,

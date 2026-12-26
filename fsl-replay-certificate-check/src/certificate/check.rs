@@ -11,7 +11,9 @@
 use crate::certificate::exact_ops::Settle;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
+use fsl_eval::simulation::model::{
+    check_model_bounds, ExpansionReader, ModelSimulationRequest, ModelSystem,
+};
 use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -67,14 +69,15 @@ impl Budgets {
 
 /// FR-120's admission of `simulation`'s `ModelSystem`, with EN-1's
 /// requires-bound pre-check.
-#[implements("FR-281-AC-22")]
+#[implements("FR-281-AC-22", "FR-169-AC-20")]
 pub(super) fn admit<'a>(
     simulation: ModelSimulationRequest<'a>,
     proof_bounds: &[ProofBound],
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, ClosureRefusal> {
     let system = ModelSystem::new(simulation, ctx);
-    bounded(system, proof_bounds, ctx)
+    let system = bounded(system, proof_bounds, ctx)?;
+    Ok(system.sharing_expansions(ExpansionReader::CertificateChecker, ctx))
 }
 
 /// [`admit`] for the derived deadlock-freedom item, which reads the

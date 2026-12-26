@@ -116,8 +116,8 @@ use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop, ModelFinding,
-    ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
+    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, ExpansionReader, GuardSite,
+    GuardStop, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -319,16 +319,23 @@ fn read_system<'a>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, ModelCheckRefusal> {
     let simulation = request.subject.simulation.clone();
-    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
+    let deadlock = matches!(request.item, ModelCheckItem::DeadlockFreedom);
+    let system = if deadlock {
         ModelSystem::new_over_read_identities(simulation, ctx)
     } else {
         ModelSystem::new(simulation, ctx)
     }
     .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
-    system
+    let system = system
         .with_identity_limits(request.limits.identity)
         .with_proof_bounds(&request.subject.proof_bounds, ctx.bounds(), ctx.builder())
-        .map_err(stopped_refusal)
+        .map_err(stopped_refusal)?;
+    // The deadlock item reads fewer selections, so it expands on its own.
+    Ok(if deadlock {
+        system
+    } else {
+        system.sharing_expansions(ExpansionReader::Engine, ctx)
+    })
 }
 
 #[implements("FSpec-FR-828-AC-6", "FR-503-AC-7")]

@@ -55,7 +55,8 @@ pub(crate) fn subject_input<'p>(package: &SubjectPackage<'p>) -> ModelCheckInput
 /// FR-120's simulation request over the checker's own model input.
 #[implements("FR-1051-AC-4", "FR-531-AC-69")]
 pub fn subject_simulation<'a>(subject: &CheckedSubject<'a>) -> ModelSimulationRequest<'a> {
-    let mut input = subject_input(&subject.package);
+    let mut input =
+        subject_input(&subject.package).with_checker_expansions(subject.expansions.clone());
     if let Some((budget, identity)) = &subject.reference_budget {
         input = input.with_reference_budget(std::sync::Arc::clone(budget), *identity);
     }
@@ -335,6 +336,7 @@ pub fn checked_subject<'a>(
         reference_budget: input
             .reference_budget()
             .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity)),
+        expansions: input.checker_expansions(),
     })
 }
 

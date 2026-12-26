@@ -2262,7 +2262,8 @@ impl ItemDetail {
                         .and_then(|hyper| hyper.exploration())
                 })
                 .or_else(|| protocol.and_then(|protocol| protocol.exploration()))
-                .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration)),
+                .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration))
+                .or(record.stopped_exploration),
             checker: model
                 .and_then(|model| model.checker())
                 .or_else(|| refinement.and_then(|record| record.checker()))
@@ -4147,6 +4148,8 @@ pub(crate) enum EngineReport {
                 fsl_replay::outcome::accounting::AccountingError,
             >,
         >,
+        /// The engine's counts, read before its outcome is settled.
+        explored: Option<fsl_replay::RunStats>,
     },
     /// Provenance admitted before a recording assessment's terminal result.
     RecordingIdentity {
@@ -4261,9 +4264,23 @@ impl EngineReport {
             Self::Accounted {
                 original,
                 accounting,
-            } => (*original).map_report(map).with_accounting(*accounting),
+                explored,
+            } => (*original)
+                .map_report(map)
+                .with_accounting(*accounting)
+                .with_exploration(explored),
             report => map(report),
         }
+    }
+
+    /// Keep the engine's counts beside its accounting, so a stop met while
+    /// the outcome is settled does not lose them.
+    #[implements("FR-621-AC-47")]
+    pub(crate) fn with_exploration(mut self, stats: Option<fsl_replay::RunStats>) -> Self {
+        if let Self::Accounted { explored, .. } = &mut self {
+            *explored = stats;
+        }
+        self
     }
 
     /// Carry the shared accounting owner through the existing settlement path.
@@ -4278,6 +4295,7 @@ impl EngineReport {
         Self::Accounted {
             original: Box::new(self),
             accounting: Box::new(accounting),
+            explored: None,
         }
     }
 
@@ -5111,6 +5129,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
     /// Item-associated provider diagnostic retained for the outcome document.
     pub provider_diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+    /// What the engine had explored when a stop left the item no native record
+    /// to hold its counts (FR-621 `exploration`).
+    pub stopped_exploration: Option<fsl_replay::RunStats>,
 }
 
 /// The diagnostic storage belonging to a protocol record in its analyze parent.
@@ -5205,6 +5226,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            stopped_exploration,
         } = self;
         let settlement = match settlement {
             AnalysisSettlement::Terminal(original) => {
@@ -5260,6 +5282,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            stopped_exploration,
         }
     }
 
@@ -5328,6 +5351,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            stopped_exploration,
         } = self;
         let settlement = match settlement {
             AnalysisSettlement::Terminal(original) => match convert(original) {
@@ -5383,6 +5407,7 @@ impl<Record> AnalyzeRecord<Record> {
                             item_admission_diagnostic,
                             item_diagnostics,
                             provider_diagnostic,
+                            stopped_exploration,
                         },
                         error,
                     ));
@@ -5438,6 +5463,7 @@ impl<Record> AnalyzeRecord<Record> {
             item_admission_diagnostic,
             item_diagnostics,
             provider_diagnostic,
+            stopped_exploration,
         })
     }
 }
@@ -5509,6 +5535,7 @@ impl AnalyzeRecord {
             item_admission_diagnostic: None,
             item_diagnostics: Vec::new(),
             provider_diagnostic: None,
+            stopped_exploration: None,
         }
     }
 
@@ -6792,7 +6819,7 @@ fn must_settle_original_refusal(report: &EngineReport) -> bool {
     reason = "Move the original routing, claim and backend metadata without a second context holder"
 )]
 #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-785-AC-2")]
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FR-621-AC-47")]
 fn settle_finished_report(
     index: RequestIndex,
     kind: Capability,
@@ -6826,6 +6853,7 @@ fn settle_finished_report(
         }),
     };
     if let Some(source) = verdict_cancel {
+        let explored = explored_counts(&report);
         // The engine ran: keep its accounting owner so the incomplete item
         // still reports its limits, warnings and tool (FR-621-AC-37).
         let (terminal_record, owner) = if matches!(report, EngineReport::Provider(_)) {
@@ -6840,6 +6868,7 @@ fn settle_finished_report(
         };
         let mut cancelled = record(terminal(terminal_record));
         cancelled.diagnostic_route = diagnostic_route;
+        cancelled.stopped_exploration = explored;
         // Only a result-settled owner carries over: a report `settle` turned
         // into a disposition holds disposition identity, which the cancelled
         // (result-settled) item must not inherit.
@@ -6897,6 +6926,34 @@ fn verdict_cancellation(
         EngineReport::GlobalConformance(report) => report.terminal.verdict_cancellation(),
         _ => None,
     }
+}
+
+/// What the engine explored for `report`, from its record or, where the
+/// outcome was not settled, from the counts kept beside its accounting.
+#[implements("FR-621-AC-47")]
+fn explored_counts(report: &EngineReport) -> Option<fsl_replay::RunStats> {
+    let mut report = report;
+    let mut kept = None;
+    loop {
+        report = match report {
+            EngineReport::Accounted {
+                original, explored, ..
+            } => {
+                kept = kept.or(*explored);
+                original
+            }
+            EngineReport::RecordingIdentity { original, .. }
+            | EngineReport::ConsumingUse { original, .. } => original,
+            _ => break,
+        };
+    }
+    match report {
+        EngineReport::Model(record) | EngineReport::Clause(record, ..) => record.exploration(),
+        EngineReport::Protocol(record, _) => record.exploration(),
+        EngineReport::StateGraph(graph) => Some(graph.exploration),
+        _ => None,
+    }
+    .or(kept)
 }
 
 /// The accounting owner a report already carries, outermost first.
@@ -7212,6 +7269,7 @@ enum Overlay {
                 fsl_replay::outcome::accounting::AccountingError,
             >,
         >,
+        Option<fsl_replay::RunStats>,
     ),
     RecordingIdentity(fsl_replay::ConformanceRecordingIdentity),
     Clause(
@@ -7260,8 +7318,9 @@ fn settle(
             EngineReport::Accounted {
                 original,
                 accounting,
+                explored,
             } => {
-                overlays.push(Overlay::Accounting(accounting));
+                overlays.push(Overlay::Accounting(accounting, explored));
                 pending_report = *original;
             }
             EngineReport::RecordingIdentity { original, identity } => {
@@ -8076,7 +8135,10 @@ fn settle(
     };
     for overlay in overlays.into_iter().rev() {
         match overlay {
-            Overlay::Accounting(accounting) => settled.accounting = accounting,
+            Overlay::Accounting(accounting, explored) => {
+                settled.accounting = accounting;
+                settled.stopped_exploration = settled.stopped_exploration.or(explored);
+            }
             Overlay::RecordingIdentity(identity) => {
                 if !matches!(&settled.settlement, AnalysisSettlement::Disposed(_)) {
                     settled.recording_identity = Some(identity);

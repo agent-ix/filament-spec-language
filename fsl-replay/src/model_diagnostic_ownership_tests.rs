@@ -60,6 +60,7 @@ fn settled() -> ModelCheckRecord {
                 emit: fsl_package::EmitLimits::fixture(),
             },
             proof_bounds: Vec::new(),
+            expansions: Default::default(),
             reference_budget: None,
         },
         package_provision: Ok(None),

@@ -131,7 +131,8 @@ pub enum GraphEvidence {
 - The executor SHALL re-execute each `ModelPath` from its indexed initial
   state with FR-101 `replay`, refusing as FR-128 refuses on an `initial`
   index outside the subject, a step that is not enabled, or a post-state
-  key that differs from the recomputed one.
+  key that differs from the recomputed one. Each step SHALL generate the
+  candidates of the transition it names alone.
 - The executor SHALL evaluate predicates under the evidence's `over`
   binding through the one clause evaluator (FR-107).
 
@@ -318,6 +319,7 @@ no result.
 | FR-170-AC-10 | On both source and package routes, a `digital-clocks` reading over a closed timed subject reproduces a hand-true empty witness and a hand-false empty trap. A strict clock constraint in a guard or time invariant refuses `stale_dependency`/`content-mismatch` before any evidence form is read and settles no result. | Test (TC-595) |
 | FR-170-AC-11 | The envelope of a state-graph claim carries a subject part holding the subject's identity projection, the claim's occurrence and the item's reductions; two envelopes with equal evidence whose subjects differ only in a universe's key order have different identities (FSpec FR-393-AC-4). Replay of an envelope whose subject part names another claim kind, another universe order or other initial states than the replayed subject refuses naming `obligation_identity` and settles no result, whether the envelope is a state-graph claim's or a single-existential clause's. | Test (TC-595) |
 | FR-170-AC-12 | For event-position `exists trace a of Config { eventually [0, 2] holds(c.versionNumber @ a = 2) }` with one initial version 0 and one increment per step, standalone replay reproduces the analyzer's explored path 0, 1, 2. For target 3 it reproduces the empty-stem trap. Exchanging the arms between these bodies settles each inconclusive with `Verdicts`. For target 1 the path 0, 1 reproduces if 1 is terminal and refuses `HyperShape` if still open, as does 0, 1, 2 at horizon 1. Adding a loop entry fails the evidence read. Sampled and unrolled sources refuse at `/paths/0/source/type` on the wire and with `HyperShape` on typed input. A disabled step and a forged post-state refuse `NotEnabled` and `PostState` respectively. The trap fits three states and two transitions. Setting either limit to one stops at that limit. Cancellation preserves its cause and gives no result. The examples under “Event-position single-existential replay” give the stated settlements and refusals for multiple initial states, histories and models. | Test |
+| FR-170-AC-13 | From a state with 13 enabled transitions, each with one generated candidate, the expansion by one of them gives the successor the full expansion gives for it and fits a `max_candidates` of 14, the 13 argument vectors and one candidate, where the full expansion stops at that limit. | Test (TC-595) |
 
 ## Dependencies
 

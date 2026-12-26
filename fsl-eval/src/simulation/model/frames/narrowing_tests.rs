@@ -731,3 +731,231 @@ fn an_equation_over_an_undefined_pre_state_query_is_enumerated() {
         .all(|finding| finding.contains("PreconditionFalse")));
     assert_eq!(view(&unsolved), view(&full));
 }
+
+/// Apply `set` with the clause `post` and its enumerated reference form, at
+/// `b`: the candidates each counts, and the narrowed application. Both give
+/// the same successors in the same order and the same findings.
+fn set_against_enumeration(post: &str, b: u32) -> (u64, Applications) {
+    let (solved, solved_candidates) = apply(&cell_with(post, false, b, &[MIRROR]).system(), "set");
+    let (full, full_candidates) = apply(&cell_with(post, true, b, &[MIRROR]).system(), "set");
+    assert_eq!(full_candidates, 401, "{post}");
+    assert_eq!(view(&solved), view(&full), "{post}");
+    (solved_candidates, solved)
+}
+
+/// FR-851-AC-6: from `a` 1 and `b` 50, a guarded conjunct whose guard selects
+/// its other operand is read as that operand's conjuncts, and one whose guard
+/// decides it says nothing.
+#[trace("TC-2411", "FR-851-AC-6")]
+#[test]
+fn a_guard_over_the_pre_state_opens_or_skips_its_conjunct() {
+    let frame = "(self.a = pre(self.a) and self.b = pre(self.b))";
+    let cases = [
+        (
+            "true and (pre(self.a) = 1 implies (self.a = 2 and self.b = 7)) \
+             and (pre(self.a) = 3 implies (self.a = 0 and self.b = 9))"
+                .to_owned(),
+            2,
+            1,
+        ),
+        (
+            format!("(pre(self.a) = 1 implies self.a = 2) and (pre(self.a) = 1 or {frame})"),
+            101,
+            100,
+        ),
+        (
+            format!("(pre(self.a) = 3 implies self.a = 2) and (pre(self.a) = 3 or {frame})"),
+            2,
+            1,
+        ),
+        // The guard written last, in the chain a rule's frame is written as.
+        (
+            "(self.a = pre(self.a) or pre(self.a) = 3 or pre(self.b) = 9) and self.b = 7"
+                .to_owned(),
+            2,
+            1,
+        ),
+        (
+            "(self.a = pre(self.a) or pre(self.a) = 3 or pre(self.b) = 50) and self.b = 7"
+                .to_owned(),
+            5,
+            4,
+        ),
+        // A guarded conjunct inside the operand a guard selects.
+        (
+            "pre(self.a) = 1 implies (self.b = 7 and (pre(self.b) = 50 implies self.a = 3))"
+                .to_owned(),
+            2,
+            1,
+        ),
+    ];
+    for (post, candidates, successors) in cases {
+        let (counted, applications) = set_against_enumeration(&post, 50);
+        assert_eq!(counted, candidates, "{post}");
+        assert_eq!(applications.successors.len(), successors, "{post}");
+        assert!(applications.findings.is_empty(), "{post}");
+    }
+}
+
+/// FR-851-AC-7: a guard with no value, a guard after an operand with no value
+/// on some candidate, a guard over the post-state and two read
+/// equations for one field each leave the application enumerated.
+#[trace("TC-2411", "FR-851-AC-7")]
+#[test]
+fn a_guard_that_cannot_be_read_once_leaves_the_enumeration() {
+    let undefined = "(pre(self.mirror()) = 2 implies self.a = 2) and self.b = 7";
+    let (counted, applications) = set_against_enumeration(undefined, 5);
+    assert_eq!(counted, 401);
+    assert_eq!(undetermined(&applications).len(), 400);
+
+    // The operand before the guard has no value where `b` is 5.
+    let undefined_first = "(self.mirror() = 2 or pre(self.a) = 1) and self.b = 7";
+    let (counted, applications) = set_against_enumeration(undefined_first, 50);
+    assert_eq!(counted, 401);
+    assert_eq!(applications.successors.len(), 4);
+    assert_eq!(undetermined(&applications).len(), 4);
+
+    for (post, successors) in [
+        ("(self.b = 50 implies self.a = 2) and self.a = 2", 100),
+        (
+            "(pre(self.a) = 1 implies self.a = 2) and (pre(self.b) = 50 implies self.a = 2)",
+            100,
+        ),
+    ] {
+        let (counted, applications) = set_against_enumeration(post, 50);
+        assert_eq!(counted, 401, "{post}");
+        assert_eq!(applications.successors.len(), successors, "{post}");
+        assert!(applications.findings.is_empty(), "{post}");
+    }
+}
+
+/// The rules of an update rollout: the phase and input a rule reads, and what
+/// it writes. Phases: 0 waiting, 1 installing, 2 checking, 3 rolling back,
+/// 4 updated, 5 rolled back, 6 lost. Images: 0 previous, 1 unknown, 2 target.
+const ROLLOUT_RULES: [(u8, u8, &str); 10] = [
+    (0, 0, "self.phase = 1 and self.image = 1 and self.failed = pre(self.failed) and self.approved and self.verified"),
+    (1, 1, "self.phase = 2 and self.image = 2 and self.failed = pre(self.failed) and KEPT"),
+    (1, 2, "self.phase = 3 and self.image = 1 and self.failed and KEPT"),
+    (1, 3, "self.phase = 3 and self.image = 1 and self.failed and KEPT"),
+    (2, 4, "self.phase = 4 and self.image = pre(self.image) and self.failed = pre(self.failed) and KEPT"),
+    (2, 5, "self.phase = 3 and self.image = 1 and self.failed and KEPT"),
+    (2, 3, "self.phase = 3 and self.image = 1 and self.failed and KEPT"),
+    (3, 1, "self.phase = 5 and self.image = 0 and self.failed = pre(self.failed) and KEPT"),
+    (3, 2, "self.phase = 6 and self.image = 1 and self.failed and KEPT"),
+    (3, 3, "self.phase = 6 and self.image = 1 and self.failed and KEPT"),
+];
+
+/// The rollout model, its one clause written as is or, when `enumerated`, as
+/// its enumerated reference form. A `turbine`'s fields have 168 values and
+/// `step` has 13 inputs.
+fn rollout(enumerated: bool) -> World {
+    const NAME: &str = "test/rollout";
+    const KEPT: &str = "self.approved = pre(self.approved) and self.verified = pre(self.verified)";
+    let ident = |name: &str| format!("ix://{NAME}/{name}");
+    let guard = |phase: u8, input: u8| format!("(pre(self.phase) = {phase} and command = {input})");
+    let mut post = "true".to_owned();
+    for (phase, input, writes) in ROLLOUT_RULES {
+        post.push_str(&format!(
+            " and ({} implies ({}))",
+            guard(phase, input),
+            writes.replace("KEPT", KEPT)
+        ));
+    }
+    let guards: Vec<_> = ROLLOUT_RULES
+        .iter()
+        .map(|(phase, input, _)| guard(*phase, *input))
+        .collect();
+    post.push_str(&format!(
+        " and ({} or (self.phase = pre(self.phase) and self.image = pre(self.image) \
+         and self.failed = pre(self.failed) and {KEPT}))",
+        guards.join(" or ")
+    ));
+    if enumerated {
+        post = format!("({post}) = true");
+    }
+    World::new(&Model {
+        package: NAME,
+        object: "Turbine",
+        population: "turbines",
+        key: "t1",
+        integers: vec![("Phase", 0, 6), ("Image", 0, 2), ("Input", 0, 12)],
+        fields: vec![
+            ("phase", ident("Phase")),
+            ("image", ident("Image")),
+            ("failed", BOOLEAN.to_owned()),
+            ("approved", BOOLEAN.to_owned()),
+            ("verified", BOOLEAN.to_owned()),
+        ],
+        operations: vec![Operation {
+            name: "step",
+            parameters: vec![("command", ident("Input"))],
+            modifies: vec!["phase", "image", "failed", "approved", "verified"],
+        }],
+        body: format!("post NextState using v on M::Turbine::step {{ {post} }}\n"),
+        initial: json!({
+            "phase": {"integer": "0"},
+            "image": {"integer": "0"},
+            "failed": {"boolean": false},
+            "approved": {"boolean": false},
+            "verified": {"boolean": false},
+        }),
+    })
+}
+
+/// FR-851-AC-8: a state machine written as guarded rules generates one
+/// candidate for each state and input, so an exploration fits a budget of two
+/// counts for each of the 13 inputs, and it is the enumeration's.
+#[trace("TC-2411", "FR-851-AC-8")]
+#[test]
+fn a_rule_based_state_machine_generates_one_candidate_for_each_input() {
+    let (narrowed, enumerated) = (rollout(false), rollout(true));
+    let (solved, solved_candidates) = apply(&narrowed.system(), "step");
+    let (full, full_candidates) = apply(&enumerated.system(), "step");
+    assert_eq!(solved_candidates, 13 * (1 + 1));
+    assert_eq!(full_candidates, 13 * (1 + 168));
+    assert_eq!(view(&solved), view(&full));
+
+    let explore = |system: &ModelSystem<'_>| {
+        crate::simulation::test_route::with_ctx(|ctx| {
+            explore_model(system, 10_000, ExplorationLimits::default(), || false, ctx)
+        })
+        .expect("the rollout admits")
+    };
+    let solved = explore(&narrowed.system_within(26));
+    let full = explore(&enumerated.system());
+    assert_eq!(solved.outcome, full.outcome);
+    assert!(solved.findings.is_empty() && full.findings.is_empty());
+    let Outcome::Exhaustive(stats) = solved.outcome else {
+        panic!("26 counts are enough in every state: {:?}", solved.outcome)
+    };
+    assert_eq!((stats.states, stats.transitions), (7, 91));
+}
+
+/// FR-170-AC-13: the expansion by one transition gives that transition's
+/// successors of the full expansion and generates no other candidate.
+#[trace("TC-595", "FR-170-AC-13")]
+#[test]
+fn an_expansion_by_one_transition_generates_only_its_candidates() {
+    let world = rollout(false);
+    let full = world.system();
+    let state = initial(&full);
+    let expansion =
+        crate::simulation::test_route::with_ctx(|ctx| full.successors(&state, ctx)).expect("full");
+    assert_eq!(expansion.successors.len(), 13);
+
+    // Each of the 13 inputs is counted, and one of them is applied.
+    let narrow = world.system_within(13 + 1);
+    let stopped = crate::simulation::test_route::with_ctx(|ctx| narrow.successors(&state, ctx))
+        .expect_err("13 inputs need 26 counts");
+    assert_eq!(stopped.limit(), Some(ExpansionLimit::MaxCandidates));
+    for (transition, next) in &expansion.successors {
+        let by = crate::simulation::test_route::with_ctx(|ctx| {
+            narrow.successors_by(&state, transition, ctx)
+        })
+        .expect("one input fits");
+        let [only] = by.as_slice() else {
+            panic!("one successor for each input: {}", by.len())
+        };
+        assert_eq!(state_text(only), state_text(next));
+    }
+}

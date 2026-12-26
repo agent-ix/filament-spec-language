@@ -28,7 +28,7 @@ pub enum ClauseRefusal {
     /// (FR-502).
     Contradiction(Box<ProgressRefusal>),
     /// A state document that is not this clause's closed
-    /// `filament.clause-state/1`.
+    /// `filament.clause-state/2`.
     StateMismatch,
     /// The call's value limits, storage or deadline stopped it; the stop
     /// is carried as its portable record and the state is unchanged.

@@ -850,7 +850,9 @@ keep every result the enumeration would give:
   arguments and literals: not `self.g` outside `pre(...)`, not
   `result`, not another field's post value. A `post` clause that is a
   conjunction of top-level `and` operands is read conjunct by conjunct
-  (FR-851 "Eligible conjuncts"), and a clause with no top-level `and` is
+  (FR-851 "Eligible conjuncts"), where a guarded conjunct `G implies C`, `C or G` or
+  `G or C` whose `G` has one value for the application is read as `C` or says
+  nothing, and a clause with no top-level `and` is
   one conjunct: each conjunct that is such an equation, or
   a boolean field literal `self.b` or `not self.b` (the equation
   `self.b = true` or `self.b = false`), solves its field and each FR-851 bound
@@ -859,7 +861,8 @@ keep every result the enumeration would give:
   outside its clause's defined prefix included, is kept and evaluated on each
   generated candidate, so it never makes the application ineligible. No two
   equations may assign the same field: two such equations make the
-  application ineligible. An operation whose clauses name
+  application ineligible (of a guarded conjunct, only the equations of a `C`
+  that is read count). An operation whose clauses name
   `result` makes the application ineligible; it is enumerated as before. A field no clause assigns keeps its enumerated
   domain.
 - *Value.* The generator evaluates `e` once per application through

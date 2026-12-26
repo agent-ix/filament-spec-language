@@ -55,7 +55,9 @@ use super::{
 };
 use crate::analyze::settlement;
 use crate::model_check::manifest as en1;
-use crate::model_check::{StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest};
+use crate::model_check::{
+    StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest, StateGraphRun,
+};
 use crate::zone_check::{
     explore_timed_state_graph, TimedStateGraphDecision, ZoneCheckLimit, ZoneCheckRefusal, ZoneStop,
     ZoneUndecided,
@@ -210,7 +212,17 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
-#[implements("FR-621-AC-25", "FR-621-AC-37")]
+/// The counts of an explored graph (FR-621 `exploration`).
+fn graph_counts(run: &StateGraphRun) -> fsl_replay::RunStats {
+    fsl_replay::RunStats {
+        product_states: run.graph.stats.nodes,
+        product_edges: run.graph.stats.edges,
+        depth: run.graph.stats.depth,
+        ..fsl_replay::RunStats::default()
+    }
+}
+
+#[implements("FR-621-AC-25", "FR-621-AC-37", "FR-621-AC-47")]
 fn run(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
@@ -219,7 +231,15 @@ fn run(
     let mut accounting = ItemAccounting::new(read.index, AccountingSettlement::Result);
     let root = read.limits.route_root(cancel);
     let mut exec = root.exec();
-    let report = run_with_accounting(read, owner, cancel, &mut exec, &mut accounting)?;
+    let mut explored = None;
+    let report = run_with_accounting(
+        read,
+        owner,
+        cancel,
+        &mut exec,
+        &mut accounting,
+        &mut explored,
+    )?;
     if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
         if let fsl_replay::IncompleteCause::Stopped { stop } = cause {
             accounting::update(&mut accounting, |record| {
@@ -227,7 +247,9 @@ fn run(
             });
         }
     }
-    Ok(report.with_accounting(accounting))
+    Ok(report
+        .with_accounting(accounting)
+        .with_exploration(explored))
 }
 
 #[implements("FR-621-AC-37")]
@@ -239,6 +261,7 @@ fn run_with_accounting(
     cancel: &Cancel,
     exec: &mut EvalContext<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    explored: &mut Option<fsl_replay::RunStats>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     if read.digital {
         return Ok(run_digital(read, cancel, exec, accounting, owner));
@@ -336,6 +359,7 @@ fn run_with_accounting(
             &mut *exec,
         )
         .map_err(StateGraphPipelineRefusal::Engine)?;
+        *explored = Some(graph_counts(&run));
         let mut replay = Vec::new();
         for instances in &run.items {
             let mut acquired = Vec::new();
@@ -480,13 +504,7 @@ fn run_with_accounting(
     } else {
         (None, wire.filter(|_| witnessed))
     };
-    let graph = &settled.run.graph;
-    let exploration = fsl_replay::RunStats {
-        product_states: graph.stats.nodes,
-        product_edges: graph.stats.edges,
-        depth: graph.stats.depth,
-        ..fsl_replay::RunStats::default()
-    };
+    let exploration = graph_counts(&settled.run);
     let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
         return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
     };

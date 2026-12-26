@@ -74,7 +74,7 @@ formats! {
     /// A monitor run record.
     MonitorRun => "filament.monitor-run/1",
     /// A saved monitor session state.
-    MonitorState => "filament.monitor-state/2",
+    MonitorState => "filament.monitor-state/3",
     /// A protocol recording.
     ProtocolRecording => "filament.protocol-recording/1",
     /// A trace population input of a finite hyper item.
@@ -82,7 +82,7 @@ formats! {
     /// A progress ledger.
     ProgressLedger => "filament.progress-ledger/1",
     /// A clause's saved state.
-    ClauseState => "filament.clause-state/1",
+    ClauseState => "filament.clause-state/2",
     /// A clause's saved progress.
     ClauseProgress => "filament.clause-progress/1",
     /// A finite-window correction's evidence ledger.

@@ -245,6 +245,9 @@ certificate checks to those FSpec values.
     node earlier in the order, and `CountBroken`, when a node's count is not
     1 for a `to` node, otherwise the sum of its `H` successors' counts
     saturated at 2, or when a node where `from` holds counts other than 1.
+- The checker SHALL compute successors itself. It SHALL keep them for the
+  request's later certificates (FR-126 "Expansions shared by claims"), and
+  SHALL NOT read an expansion an engine generated.
 - The checker SHALL NOT read an undefined or refused contract conjunction
   as false or as true. A closure entry no initial state reaches is never
   expanded and so never decides `BadState`.
@@ -317,6 +320,8 @@ certificate checks to those FSpec values.
 | FR-169-AC-17 | The engine-produced `StateGraphOutcome::HoldsReduced` from FR-168-AC-14 for `always possible` under symmetry settles as `proved`, `closed-scope`, `Proved{basis: Reduced{[Symmetry{config_history, declared: [[a, b, c]], stabilizer: [[a], [b, c]]}]}, certification: Uncertified}`, success, without calling `check_state_graph` or replay. The same claim's unreduced `Holds` is checked and settles `Proved{basis: Exhaustive, certification: Certified}`. `ReachesTwo` under POR returns `StateGraphOutcome::HoldsReduced{witnesses: Some(paths)}`; every concrete path replays to `reproduced-with-evaluated-witness`, then the result settles `Proved{basis: Reduced{[PartialOrder{BreadthFirstRevisit}]}, certification: Uncertified}`, success, without a certificate check. | Test (TC-594) |
 | FR-169-AC-18 | Over FR-168-AC-12's `Counter` subject, a hand-built certificate of its 4 states ranked 3, 2, 1 and 0 for `possible c.value = 3` is rejected `BadState` at `value = 3` when `terminal when` there is undefined (`6 mod (3 - self.value) = 0`, its division in a Kernel function), refused (a call of a Kernel function whose result type `Int[0, 2]` excludes 3), or refused beside an undefined declaration; with a declaration that is true there, or false there, the same certificate is accepted. | Test (TC-644) |
 | FR-169-AC-19 | A `NoDecision` with `end` `Completed` and open cause `ConstraintBoundary`, alone or with `MaxDepth`, settles `inconclusive`, `unsettled`, `ConstraintReached` with the run's boundary-state count; with `UndecidedSuccessor` too it settles `UndecidedSuccessor`; no evidence is replayed. Each of FR-167-AC-7's two runs settles `ConstraintReached` with 1 boundary state. | Test (TC-594) |
+| FR-169-AC-20 | After an engine run has generated the expansion of a state, a certificate checker in the same request generates that expansion itself, and a second checker reads the first checker's. | Test |
+| FR-169-AC-21 | In the four-claim requests of FR-126-AC-37 the certificate checkers of all four claims together generate four expansions of their own, one for each state, on either route, and every claim is `certified`. | Test |
 
 ## Dependencies
 

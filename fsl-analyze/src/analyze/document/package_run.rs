@@ -957,8 +957,11 @@ fn with_package_settlement<R>(
         fsl_eval::simulation::model::ReferenceExecution::new(exec.bounds(), exec.builder()),
     );
     let reference_identity = super::super::reference_output::identity_limits(&limits);
-    input = input
-        .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
+    input = input.map(|input| {
+        input
+            .with_reference_budget(reference_budget.clone(), reference_identity)
+            .with_claim_expansions(binding.packages, binding.snapshots)
+    });
     let needed: Vec<&str> = facts
         .values()
         .flat_map(super::composition_item::CompositionFacts::guarantee_packages)

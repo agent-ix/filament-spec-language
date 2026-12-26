@@ -62,6 +62,14 @@ pub struct ClauseOpen<'a> {
 pub struct Advance {
     pub report: ClauseRunReport,
     pub decided: Option<ClauseRunReport>,
+    pub breaches: Vec<ClauseRunReport>,
+    pub finished: bool,
+}
+
+pub struct LaterBreaches {
+    pub first: Option<u64>,
+    pub reports: Vec<ClauseRunReport>,
+    pub finished: bool,
 }
 
 impl ClauseState {
@@ -75,6 +83,8 @@ impl ClauseState {
         -> Result<Advance, ClauseRefusal>;
     pub fn assert_through(&mut self, through: &ExactRational, cancel: &Cancel)
         -> Result<Advance, ClauseRefusal>;
+    pub fn follow_breaches(&mut self, cancel: &Cancel)
+        -> Result<Option<LaterBreaches>, ClauseRefusal>;
     pub fn report(&self) -> ClauseRunReport;
     pub fn retained(&self) -> u64;
     pub fn cited(&self) -> u64;
@@ -114,6 +124,14 @@ impl ClauseState {
     no binding for it. For the other profiles, `report` itself when the
     profile's evaluator reports it decided (FR-643 "Settling"), and absent
     otherwise.
+  - `breaches` and `finished`: empty and `false` until `follow_breaches` has
+    been called; after it, the reports of the breaches this call found (FR-643
+    "Later breaches") and whether no later one is possible. `decided` is then
+    absent.
+- `follow_breaches()`: for a violated timed clause that can have a later breach,
+  makes every later call read on for them, and returns the position of the first
+  breach and the reports of the others the positions already seen show; `None`
+  for any other clause, which is unchanged.
 - `report()`: the latest `report`, with no further position.
 - `retained()`: the number of admitted positions the state holds by value.
 - `cited()`: the number of position identities the state keeps for the

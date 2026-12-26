@@ -372,6 +372,10 @@ fn step_activations<L: TemporalLetters + NoteUndefined>(
     ctx: &mut EvalContext<'_>,
     carry: &mut super::TimedCarry,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
+    for position in std::mem::take(&mut carry.each.reopened) {
+        let activation = activation_at(clause, position);
+        carry.each.open.insert(position, activation);
+    }
     let represented = trace.stamps.len();
     let mut rest = trace.cut_at(carry.each.cursor);
     let outcome = read_positions(
@@ -387,7 +391,36 @@ fn step_activations<L: TemporalLetters + NoteUndefined>(
     outcome
 }
 
-/// The cursor of [`step_activations`], over the trace cut at it.
+/// The carry of what starts at `position`: an activation of an `on each`
+/// clause, or the operand of an `always` activated at the origin, whose
+/// positions are read one by one for its breaches.
+fn activation_at(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    position: usize,
+) -> super::TimedCarry {
+    match clause.activation() {
+        Activation::Origin => {
+            super::TimedCarry::operand_activation(clause.formula(), position)
+        }
+        Activation::Each { .. } => super::TimedCarry::activation(clause.formula(), position),
+    }
+}
+
+/// The position whose captures what starts at `index` reads.
+fn activated_at(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    index: usize,
+) -> TemporalPosition {
+    TemporalPosition::new(match clause.activation() {
+        Activation::Origin => 0,
+        Activation::Each { .. } => u64::try_from(index).unwrap_or(u64::MAX),
+    })
+}
+
+/// The cursor of [`step_activations`], over the trace cut at it. A carry that
+/// reads for every breach notes each and goes on: its outcome is then the
+/// undefined value the call read, if any.
+#[implements("FR-643-AC-18")]
 fn read_positions<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     step: &mut super::TimedTrace,
@@ -400,6 +433,7 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
     // With no new position there is still one pass over the open
     // activations: a `through` boundary may decide them.
     let first = represented.min(carry.each.cursor.saturating_add(1));
+    let mut ended = false;
     for length in first..=represented {
         step.grow(rest, length);
         let new = (carry.each.cursor < length).then(|| length - 1);
@@ -413,29 +447,52 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
                 return Ok(outcome);
             }
         }
-        let open: Vec<usize> = carry.each.open.keys().copied().chain(new).collect();
+        // Of a clause activated at the origin, a position starts one more
+        // operand while it is in the `always` window.
+        let mut started = new;
+        if matches!(clause.activation(), Activation::Origin) {
+            let window = match super::timed::always_window(clause.formula(), step, ctx)? {
+                Ok(window) => window,
+                Err(outcome) => return Ok(outcome),
+            };
+            ended = window == super::timed::AlwaysWindow::Past;
+            started = new.filter(|_| window == super::timed::AlwaysWindow::Inside);
+        }
+        let open: Vec<usize> = carry.each.open.keys().copied().chain(started).collect();
         for index in open {
             let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
             let held = carry.each.open.remove(&index);
             let guard = guarded && held.is_none();
-            match enter_activation(clause, &mut *letters, at, guard, ctx)? {
+            let entered = activated_at(clause, index);
+            match enter_activation(clause, &mut *letters, entered, guard, ctx)? {
                 None => continue,
-                Some(Some(outcome)) => return Ok(outcome),
+                Some(Some(outcome)) => match carry.note_breach(index, outcome) {
+                    None => continue,
+                    Some(outcome) => return Ok(outcome),
+                },
                 Some(None) => {}
             }
-            let mut activation =
-                held.unwrap_or_else(|| super::TimedCarry::activation(clause.formula(), index));
+            let mut activation = held.unwrap_or_else(|| activation_at(clause, index));
             match activation.evaluate(clause.formula(), step, (at, length), &mut *letters, ctx)? {
                 TemporalOutcome::Holds => {}
                 TemporalOutcome::Pending => {
                     carry.each.open.insert(index, activation);
                 }
-                result => return Ok(result),
+                result => {
+                    if let Some(result) = carry.note_breach(index, result) {
+                        return Ok(result);
+                    }
+                }
             }
         }
         carry.each.cursor = length;
     }
-    Ok(TemporalOutcome::Pending)
+    Ok(match carry.take_undefined() {
+        Some(undefined) => TemporalOutcome::Undefined(undefined),
+        // Every operand of the ended window is decided: no breach can follow.
+        None if ended && carry.each.open.is_empty() => TemporalOutcome::Holds,
+        None => TemporalOutcome::Pending,
+    })
 }
 
 /// Read every open activation with the letters of the positions before
@@ -452,7 +509,8 @@ fn read_open<L: TemporalLetters + NoteUndefined>(
     let open: Vec<usize> = carry.each.open.keys().copied().collect();
     for index in open {
         let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
-        match enter_activation(clause, &mut *letters, at, false, ctx)? {
+        let entered = activated_at(clause, index);
+        match enter_activation(clause, &mut *letters, entered, false, ctx)? {
             None => continue,
             Some(Some(outcome)) => return Ok(Some(outcome)),
             Some(None) => {}
@@ -465,7 +523,12 @@ fn read_open<L: TemporalLetters + NoteUndefined>(
                 carry.each.open.remove(&index);
             }
             TemporalOutcome::Pending => {}
-            result => return Ok(Some(result)),
+            result => {
+                if let Some(result) = carry.note_breach(index, result) {
+                    return Ok(Some(result));
+                }
+                carry.each.open.remove(&index);
+            }
         }
     }
     Ok(None)
@@ -501,7 +564,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
         let represented = trace.stamps.len();
         let result = (|| {
         let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
-        if matches!(clause.activation(), Activation::Each { .. }) && trace.steps() {
+        let every = carry.as_deref().is_some_and(super::TimedCarry::reads_breaches);
+        let each = matches!(clause.activation(), Activation::Each { .. });
+        if (each || every) && trace.steps() {
             return match carry.as_deref_mut() {
                 Some(carry) => step_activations(clause, &mut trace, letters, guarded, ctx, carry),
                 // A whole recorded trace is stepped position by position
@@ -627,7 +692,14 @@ pub enum ObservedPositions<'a> {
     /// FR-820: record samples read once into a letter tape, one entry per
     /// represented position. A letter is read from the tape; a position the
     /// tape holds by value is read as a sample.
-    Tape(&'a super::tape::LetterTape),
+    Tape {
+        /// The tape.
+        tape: &'a super::tape::LetterTape,
+        /// The captures the origin activation fixed when its position was
+        /// read, which the letters were read with (FR-860). Empty when no
+        /// letter reads a capture.
+        captures: &'a [Value],
+    },
     /// FR-820: snapshot positions read once into a letter tape. A letter is
     /// read from the tape; a position the tape holds as its object environment
     /// is read there with the `over` parameter bound to `over`. Position `p`
@@ -911,7 +983,7 @@ fn evaluate_window_over(
     }
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let facts = match positions {
-        ObservedPositions::Tape(_) | ObservedPositions::Samples(_) => {
+        ObservedPositions::Tape { .. } | ObservedPositions::Samples(_) => {
             ClauseFacts::of_checked_letters(clause.clause(), bounds, storage)
         }
         ObservedPositions::Objects { .. } | ObservedPositions::ObjectTape { .. } => {
@@ -982,7 +1054,7 @@ impl CarriedWindow {
     ) -> ObservedWindowRun {
         let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let facts = match positions {
-            ObservedPositions::Tape(_) => {
+            ObservedPositions::Tape { .. } => {
                 ClauseFacts::of_checked_letters(clause.clause(), bounds, storage)
             }
             ObservedPositions::Objects { .. }
@@ -1228,7 +1300,7 @@ impl<'a> ObservedLetters<'a> {
     /// that holds a letter there.
     fn taped(&self, position: TemporalPosition) -> Option<&'a TapeLetter> {
         let (tape, from) = match self.positions {
-            ObservedPositions::Tape(tape) => (tape, 0),
+            ObservedPositions::Tape { tape, .. } => (tape, 0),
             ObservedPositions::ObjectTape { tape, from, .. } => (tape, from),
             ObservedPositions::Objects { .. } | ObservedPositions::Samples(_) => return None,
         };
@@ -1288,7 +1360,7 @@ impl ObservedLetters<'_> {
             ObservedPositions::Samples(samples) => slot
                 .and_then(|slot| samples.get(slot))
                 .map(|sample| (&self.empty, Over::Sample(sample))),
-            ObservedPositions::Tape(tape) => slot
+            ObservedPositions::Tape { tape, .. } => slot
                 .and_then(|slot| tape.entries().get(slot))
                 .and_then(|entry| match entry {
                     TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _) => {
@@ -1382,7 +1454,7 @@ impl TemporalLetters for ObservedLetters<'_> {
                     Some(TapeEntry::Object(environment)) => Some(&**environment),
                     _ => None,
                 }),
-            ObservedPositions::Samples(_) | ObservedPositions::Tape(_) => return Ok(()),
+            ObservedPositions::Samples(_) | ObservedPositions::Tape { .. } => return Ok(()),
         }
         .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
@@ -1572,7 +1644,7 @@ impl TemporalLetters for ObservedLetters<'_> {
     ) -> Result<CaptureReading, LetterStop> {
         if let Some(letter) = self.taped(position) {
             return if letter.captures() {
-                Ok(CaptureReading::Fixed)
+                self.fix_taped_captures(position, ctx)
             } else {
                 Err(LetterStop::Fault(InternalFault::new(
                     "temporal.observed",
@@ -1621,7 +1693,7 @@ impl ObservedLetters<'_> {
                 ObservedPositions::Samples(samples) => {
                     Some(observed_aggregate::Held::Listed(samples))
                 }
-                ObservedPositions::Tape(tape) => Some(observed_aggregate::Held::Tape(tape)),
+                ObservedPositions::Tape { tape, .. } => Some(observed_aggregate::Held::Tape(tape)),
                 ObservedPositions::Objects { .. } | ObservedPositions::ObjectTape { .. } => None,
             },
         ) else {
@@ -1731,6 +1803,29 @@ impl ObservedLetters<'_> {
                     "holds-atom-reads-its-activation-captures",
                 ))
             })
+    }
+
+    /// Fix the captures of the activation at `position` from the tape, whose
+    /// letter there was read with them, so the activation can be selected and
+    /// a position the tape holds by value reads them. A tape without capture
+    /// values belongs to a clause whose atoms read none.
+    #[implements("FR-860-AC-5")]
+    fn fix_taped_captures(
+        &mut self,
+        position: TemporalPosition,
+        ctx: &EvalContext<'_>,
+    ) -> Result<CaptureReading, LetterStop> {
+        if let ObservedPositions::Tape { captures, .. } = self.positions {
+            if !captures.is_empty() {
+                let values = captures
+                    .iter()
+                    .map(|value| copy_value(ctx, value))
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.fixed.insert(position.index(), values);
+                self.active = Some(position.index());
+            }
+        }
+        Ok(CaptureReading::Fixed)
     }
 
     /// FR-337 "Capture observation": the clause's captures at `position`, in
@@ -3640,7 +3735,10 @@ pub fn read_anchor_letter(
     let mut letters = ObservedLetters::over(
         package,
         clause,
-        ObservedPositions::Tape(tape),
+        ObservedPositions::Tape {
+            tape,
+            captures: &[],
+        },
         TemporalTrace::Finite { len },
     );
     letters.absent = valuations.absent;

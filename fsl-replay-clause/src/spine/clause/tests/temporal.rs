@@ -4570,6 +4570,7 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
     let package_provision = source_provision(package, &[], simulation.limits.emit);
     let request = CertificateRequest {
         subject: CheckedSubject {
+            expansions: Default::default(),
             reference_budget: None,
             package: SubjectPackage::Source {
                 package,
@@ -4671,6 +4672,7 @@ fn closure_path_reemits_in(library: &str) {
             },
             limits: simulation.limits,
             proof_bounds: Vec::new(),
+            expansions: Default::default(),
             reference_budget: simulation
                 .input
                 .reference_budget()

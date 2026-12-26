@@ -159,7 +159,7 @@ settings! {
     LibrarySingleArtifactBytes => "library.single_artifact_bytes", "library resolution", InputBytes, Some(1_048_576);
     IntakeInputBytes => "intake.input_bytes", "I1 semantic-IR intake", InputBytes, Some(67_108_864);
     IdentityInputBytes => "identity.input_bytes", "identity encoding", InputBytes, Some(16_777_216);
-    ReplayInputBytes => "replay.input_bytes", "replay envelope readers", InputBytes, Some(1_048_576);
+    ReplayInputBytes => "replay.input_bytes", "replay envelope readers", InputBytes, Some(16_777_216);
     EvaluationDeadlineMs => "evaluation.deadline_ms", "lifecycle", StepBudget, Some(600_000);
     FormatOutputBytes => "format.output_bytes", "format", InputBytes, Some(1_048_576);
     RenderOutputBytes => "render.output_bytes", "render", InputBytes, Some(16_777_216);
@@ -684,7 +684,7 @@ mod tests {
             ("library.single_artifact_bytes", Some(1048576)),
             ("intake.input_bytes", Some(67108864)),
             ("identity.input_bytes", Some(16777216)),
-            ("replay.input_bytes", Some(1048576)),
+            ("replay.input_bytes", Some(16777216)),
             ("evaluation.deadline_ms", Some(600000)),
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),

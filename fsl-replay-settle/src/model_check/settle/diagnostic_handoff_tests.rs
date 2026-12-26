@@ -373,6 +373,7 @@ fn warning_precheck_stop_returns_original_holds_source_and_typed_stop() {
             },
             limits: subject_limits,
             proof_bounds: Vec::new(),
+            expansions: Default::default(),
             reference_budget: None,
         },
         protocol: "unused".to_owned(),

@@ -960,15 +960,26 @@ pub(crate) fn with_analyze_bound<'a, R>(
     let invocation = analysis.invocation.clone();
     let mut own_run: super::RunInput<'_> = analysis;
     own_run.model.source_read = shared.map(|shared| shared.read);
+    own_run.model = own_run
+        .model
+        .with_claim_expansions(binding.packages, binding.snapshots);
+    // Items over one component share its input, so its expansions too.
+    let mut component_models = BTreeMap::new();
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
         .iter()
         .map(|(index, package)| {
             let mut input = super::RunInput::source(package);
             input.invocation = invocation.clone();
-            input.model = input
-                .model
-                .with_reference_budget(reference_budget.clone(), reference_identity)
-                .with_cache_owner(cache.clone());
+            input.model = component_models
+                .entry(Arc::as_ptr(package))
+                .or_insert_with(|| {
+                    input
+                        .model
+                        .with_reference_budget(reference_budget.clone(), reference_identity)
+                        .with_cache_owner(cache.clone())
+                        .with_claim_expansions(binding.packages, binding.snapshots)
+                })
+                .clone();
             (*index, input)
         })
         .collect();

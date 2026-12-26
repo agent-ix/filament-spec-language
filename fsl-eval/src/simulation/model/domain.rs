@@ -18,7 +18,7 @@ use fsl_foundation::walk::{fold_reserved, Entered, Fold, Kids, StorageReservatio
 use fsl_semantics::model::object_environment::ReferenceOccurrence;
 use ix_trace_rs::implements;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -218,10 +218,6 @@ impl<'a> ReferenceDomains<'a> {
             Ok(result) => result.ok(),
             Err(error) => self.stop(error),
         }
-    }
-
-    fn node_order(&self, left: &NodeKey, right: &NodeKey) -> Option<std::cmp::Ordering> {
-        self.values.borrow_mut().node_order(left, right)
     }
 
     fn text_order(&self, left: &str, right: &str) -> Option<std::cmp::Ordering> {
@@ -527,12 +523,38 @@ pub(crate) fn record_orders(
     Ok(orders)
 }
 
-/// The composite declarations open on a walk's current path, innermost
-/// last. Membership is a scan over the admitted path, so a deep path costs
-/// storage only for the path itself.
+/// The composite declarations open on a walk's current path. Membership is a
+/// lookup by the declaration's cached hash, so what a step costs does not grow
+/// with its depth.
 #[derive(Default)]
-struct OpenDeclarations {
-    path: Vec<NodeKey>,
+struct OpenDeclarations<'t> {
+    /// Innermost last.
+    path: Vec<&'t NodeKey>,
+    members: HashSet<&'t NodeKey>,
+}
+
+impl<'t> OpenDeclarations<'t> {
+    fn contains(&self, declaration: &NodeKey, values: &mut values::Values<'_>) -> Option<bool> {
+        values.poll()?;
+        Some(self.members.contains(declaration))
+    }
+
+    /// Open `declaration`, which is not open yet, after both of its entries
+    /// are admitted.
+    #[implements("FR-226-AC-13")]
+    fn enter(&mut self, declaration: &'t NodeKey, values: &mut values::Values<'_>) -> Option<()> {
+        values.storage(std::mem::size_of::<&NodeKey>())?;
+        values.push(&mut self.path, declaration)?;
+        self.members.insert(declaration);
+        Some(())
+    }
+
+    /// Close the innermost open declaration.
+    fn leave(&mut self) {
+        if let Some(declaration) = self.path.pop() {
+            self.members.remove(declaration);
+        }
+    }
 }
 
 /// Positions of clock-reference leaves from the SAME original Fold.
@@ -582,7 +604,7 @@ pub(super) fn clock_reference_paths_with(
 struct ClockReferencePaths<'t, 'a, 'b, 'v> {
     types: &'t TypeEnvironment,
     path: Vec<u32>,
-    entered: OpenDeclarations,
+    entered: OpenDeclarations<'t>,
     paths: Vec<Vec<u32>>,
     values: &'a RefCell<&'b mut values::Values<'v>>,
 }
@@ -601,13 +623,7 @@ impl ClockReferencePaths<'_, '_, '_, '_> {
         self.values.borrow_mut().is_clock_type(target)
     }
     fn open(&self, key: &NodeKey) -> Option<bool> {
-        let mut values = self.values.borrow_mut();
-        for prior in &self.entered.path {
-            if values.nodes_equal(prior, key)? {
-                return Some(true);
-            }
-        }
-        Some(false)
+        self.entered.contains(key, &mut self.values.borrow_mut())
     }
 }
 
@@ -655,12 +671,9 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
                 .ok_or(NoDomain)?,
             ValueType::Map(map) => self.push(&mut children, map.values()).ok_or(NoDomain)?,
             ValueType::Composite(key) if !self.open(key).ok_or(NoDomain)? => {
-                {
-                    let mut values = self.values.borrow_mut();
-                    values.node_copy_room(key).ok_or(NoDomain)?;
-                    let ready = key.clone();
-                    values.push(&mut self.entered.path, ready).ok_or(NoDomain)?;
-                }
+                self.entered
+                    .enter(key, &mut self.values.borrow_mut())
+                    .ok_or(NoDomain)?;
                 composite = true;
                 let descriptor = self
                     .values
@@ -701,7 +714,7 @@ impl<'t> Fold for ClockReferencePaths<'t, '_, '_, '_> {
     fn exit(&mut self, (index, composite): Self::Frame, _: &mut [()]) -> Result<(), NoDomain> {
         self.poll().ok_or(NoDomain)?;
         if composite {
-            self.entered.path.pop();
+            self.entered.leave();
         }
         if index.is_some() {
             self.path.pop();
@@ -917,7 +930,7 @@ struct Builder<'a, 'r, 'v> {
     references: &'r ReferenceDomains<'v>,
     types: &'a TypeEnvironment,
     orders: &'a RecordOrders,
-    visiting: OpenDeclarations,
+    visiting: OpenDeclarations<'a>,
 }
 
 impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
@@ -935,24 +948,18 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
     }
 
     fn open(&self, declaration: &NodeKey) -> Option<bool> {
-        self.references.poll()?;
-        for previous in &self.visiting.path {
-            if self.references.node_order(previous, declaration)?.is_eq() {
-                return Some(true);
-            }
-        }
-        Some(false)
+        self.visiting
+            .contains(declaration, &mut self.references.values.borrow_mut())
     }
 
-    fn push_open(&mut self, declaration: &NodeKey) -> Option<()> {
-        self.references.node_copy_room(declaration)?;
-        let ready = declaration.clone();
-        self.references.push(&mut self.visiting.path, ready)
+    fn push_open(&mut self, declaration: &'a NodeKey) -> Option<()> {
+        self.visiting
+            .enter(declaration, &mut self.references.values.borrow_mut())
     }
 
     fn pop_open(&mut self) -> Option<()> {
         self.references.poll()?;
-        self.visiting.path.pop();
+        self.visiting.leave();
         Some(())
     }
 
@@ -1134,14 +1141,11 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
         }
     }
 
-    fn space<'t>(
+    fn space(
         &mut self,
-        value_type: &'t ValueType,
-        kids: &mut Kids<'_, '_, Want<'t>>,
-    ) -> Result<Entered<Building<'t>, Built>, NoDomain>
-    where
-        'a: 't,
-    {
+        value_type: &'a ValueType,
+        kids: &mut Kids<'_, '_, Want<'a>>,
+    ) -> Result<Entered<Building<'a>, Built>, NoDomain> {
         self.references.poll().ok_or(NoDomain)?;
         match value_type {
             ValueType::Enum(shape) => {
@@ -1371,26 +1375,11 @@ impl<'a, 'r, 'v> Fold for Builder<'a, 'r, 'v> {
                         .ok_or(NoDomain)?;
                 }
                 let order = {
-                    let mut chosen = None;
                     self.references.poll().ok_or(NoDomain)?;
-                    let mut rows = self.orders.iter();
-                    loop {
-                        self.references.poll().ok_or(NoDomain)?;
-                        let Some((key, order)) = rows.next() else {
-                            break;
-                        };
-                        if self
-                            .references
-                            .node_order(key, declaration)
-                            .ok_or(NoDomain)?
-                            .is_eq()
-                        {
-                            if order.len() == fields.len() {
-                                chosen = Some(order);
-                            }
-                            break;
-                        }
-                    }
+                    let chosen = self
+                        .orders
+                        .get(declaration)
+                        .filter(|order| order.len() == fields.len());
                     let mut result = self.references.capacity(fields.len()).ok_or(NoDomain)?;
                     if let Some(order) = chosen {
                         for at in order {
@@ -2441,7 +2430,7 @@ struct UnenumerablePaths<'t, 'c> {
     ctx: &'c EvalContext<'c>,
     admission: values::Values<'c>,
     path: Vec<u32>,
-    visiting: OpenDeclarations,
+    visiting: OpenDeclarations<'t>,
     found: Vec<Vec<u32>>,
 }
 
@@ -2479,14 +2468,8 @@ impl UnenumerablePaths<'_, '_> {
     }
 
     fn is_open(&mut self, declaration: &NodeKey) -> Result<bool, ModelKeyExpansionError> {
-        for open in &self.visiting.path {
-            match self.admission.nodes_equal(open, declaration) {
-                Some(true) => return Ok(true),
-                Some(false) => {}
-                None => return Err(self.stopped()),
-            }
-        }
-        Ok(false)
+        let open = self.visiting.contains(declaration, &mut self.admission);
+        self.require(open)
     }
 }
 
@@ -2546,12 +2529,8 @@ impl<'t> Fold for UnenumerablePaths<'t, '_> {
                         }
                     }
                 }
-                let copied = self.admission.node_copy_room(declaration);
-                self.require(copied)?;
-                let pushed = self
-                    .admission
-                    .push(&mut self.visiting.path, declaration.clone());
-                self.require(pushed)?;
+                let entered = self.visiting.enter(declaration, &mut self.admission);
+                self.require(entered)?;
                 for (at, member) in members.into_iter().enumerate() {
                     let Ok(at) = u32::try_from(at) else {
                         break;
@@ -2571,7 +2550,7 @@ impl<'t> Fold for UnenumerablePaths<'t, '_> {
     }
 
     fn exit(&mut self, index: Option<u32>, _: &mut [()]) -> Result<(), ModelKeyExpansionError> {
-        self.visiting.path.pop();
+        self.visiting.leave();
         self.leave(index);
         Ok(())
     }

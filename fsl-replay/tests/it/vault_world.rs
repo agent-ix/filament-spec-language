@@ -767,6 +767,7 @@ impl World {
             proof_bounds,
         } = self.subject();
         fsl_replay::CheckedSubject {
+            expansions: Default::default(),
             reference_budget: None,
             package: fsl_replay::SubjectPackage::Source {
                 package: &self.package,
@@ -962,7 +963,7 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
         fixture_storage(),
     );
     assert!(
-        matches!(refusal, Err(ClauseRootRefusal::Package(_))),
+        matches!(refusal, Err(ClauseRootRefusal::EmitLimit(_))),
         "{refusal:?}"
     );
 }

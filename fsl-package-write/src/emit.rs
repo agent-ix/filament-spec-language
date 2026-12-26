@@ -42,6 +42,7 @@ use filament_contract_model::{
     ValueForm,
 };
 
+use self::node_index::{NodeIndex, WrittenGraph};
 use crate::wire_id::{StructuralIds, StructuralKeys};
 use filament_checked::model::probabilistic::{CheckedProbabilisticModel, Event, ProbForm};
 use filament_checked::model::refinement::CheckedRefinement;
@@ -2878,6 +2879,38 @@ fn recorded_occurrences<'g>(
     Ok(by_node)
 }
 
+/// The entries of `source_map` on each of `nodes`, in source-map order, from
+/// one pass over it.
+fn entries_of<'e>(
+    nodes: impl Iterator<Item = &'e CheckedNodeId>,
+    source_map: &'e [CheckedSourceMapEntry],
+) -> BTreeMap<&'e CheckedNodeId, Vec<&'e CheckedSourceMapEntry>> {
+    let mut entries: BTreeMap<_, Vec<_>> = nodes.map(|node| (node, Vec::new())).collect();
+    if !entries.is_empty() {
+        for entry in source_map {
+            if let Some(held) = entries.get_mut(&entry.node_id) {
+                held.push(entry);
+            }
+        }
+    }
+    entries
+}
+
+/// The one entry of `node` at `occurrence`; `None` when there is none or more
+/// than one.
+fn entry_of<'e>(
+    entries: &BTreeMap<&'e CheckedNodeId, Vec<&'e CheckedSourceMapEntry>>,
+    node: &CheckedNodeId,
+    occurrence: &CheckedOccurrence,
+) -> Option<&'e CheckedSourceMapEntry> {
+    let mut found = entries
+        .get(node)?
+        .iter()
+        .filter(|entry| entry.role == occurrence.role && entry.ordinal == occurrence.ordinal);
+    let entry = found.next()?;
+    found.next().is_none().then_some(*entry)
+}
+
 /// Emit every authored related clause against its actual recorded control
 /// occurrence and final full node id (FSpec FR-831). Canonical positions
 /// were retained before lowering deduplicated the records.
@@ -2927,17 +2960,6 @@ fn protocol_correlation_rows(
             }
             let occurrence = checked_occurrence(origin)
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-            let mut entries = source_map.iter().filter(|entry| {
-                entry.node_id == *control
-                    && entry.role == occurrence.role
-                    && entry.ordinal == occurrence.ordinal
-            });
-            let entry = entries
-                .next()
-                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-            if entries.next().is_some() || entry.regions.is_empty() {
-                return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
-            }
             let alias = protocol
                 .relationships()
                 .get(clause.relationship())
@@ -2959,6 +2981,15 @@ fn protocol_correlation_rows(
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         }
     }
+    let entries = entries_of(rows.iter().map(|row| &row.control), source_map);
+    for row in &rows {
+        if entry_of(&entries, &row.control, &row.occurrence)
+            .is_none_or(|entry| entry.regions.is_empty())
+        {
+            return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
+        }
+    }
+    drop(entries);
     rows.sort_by(|left, right| {
         (&left.control, left.occurrence.ordinal, left.source_ordinal).cmp(&(
             &right.control,
@@ -3018,26 +3049,28 @@ fn equality_producer_emission_rows_excluding(
         return Ok(Vec::new());
     }
     let expression_role = Role::construct("expression".into(), bounds, storage)?;
-    let mut occurrences_by_location: BTreeMap<(NodeKey, Location), Vec<(NodeKey, Origin)>> =
-        BTreeMap::new();
+    // The order of two keys can walk a deep operand chain, so only the
+    // equality applications are indexed, by the key's stored hash.
+    let applications: HashSet<&NodeKey> = producer_identities
+        .keys()
+        .map(|(application, _)| application)
+        .collect();
+    let mut occurrences_by_location: HashMap<(NodeKey, Location), Vec<(NodeKey, Origin)>> =
+        HashMap::new();
     for (node, origin, location) in graph.occurrences(bounds, storage)? {
-        if origin.role() == &expression_role {
+        if origin.role() == &expression_role && applications.contains(&node) {
             occurrences_by_location
                 .entry((node.clone(), location.clone()))
                 .or_default()
                 .push((node.clone(), origin.clone()));
         }
     }
-    let mut source_entries_by_occurrence: BTreeMap<
-        (CheckedNodeId, CheckedOccurrenceRole, u64),
-        Vec<&CheckedSourceMapEntry>,
-    > = BTreeMap::new();
-    for entry in source_map {
-        source_entries_by_occurrence
-            .entry((entry.node_id.clone(), entry.role.clone(), entry.ordinal))
-            .or_default()
-            .push(entry);
-    }
+    let entries_by_application = entries_of(
+        applications
+            .iter()
+            .filter_map(|application| emitted_node_ids.get(*application)),
+        source_map,
+    );
     let package_sources: BTreeSet<_> = graph
         .sources()
         .into_iter()
@@ -3095,25 +3128,15 @@ fn equality_producer_emission_rows_excluding(
                     role: origin.role().to_string(),
                 }
             })?;
-            let Some(source_entries) = source_entries_by_occurrence.get(&(
-                checked_node.clone(),
-                occurrence.role.clone(),
-                occurrence.ordinal,
-            )) else {
+            let Some(source_map_entry) =
+                entry_of(&entries_by_application, &checked_node, &occurrence).cloned()
+            else {
                 return Err(
                     fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
                         application: application.clone(),
                     },
                 );
             };
-            if source_entries.len() != 1 {
-                return Err(
-                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                        application: application.clone(),
-                    },
-                );
-            }
-            let source_map_entry = (*source_entries[0]).clone();
             if source_map_entry.regions.is_empty()
                 || source_map_entry
                     .regions
@@ -5753,7 +5776,7 @@ fn emit_checked_protocol_results_impl<'a>(
             .clause()
             .cloned()
             .ok_or(fsl_package_base::EmitRefusal::ProtocolResultInvariant)?;
-        let mut owned_ids = Vec::new();
+        let mut owned_ids = BTreeSet::new();
         for key in keys
             .nodes()
             .values()
@@ -5762,9 +5785,9 @@ fn emit_checked_protocol_results_impl<'a>(
             .chain(keys.compensations().values())
             .chain(keys.terminal())
         {
-            owned_ids.push(node_id(&ids, key));
+            owned_ids.insert(node_id(&ids, key));
         }
-        owned_ids.push(node_id(&ids, &clause_key));
+        owned_ids.insert(node_id(&ids, &clause_key));
         let nodes = if let Some(structural_nodes) = structural_nodes.as_ref() {
             let nodes: Vec<serde_json::Value> = structural_nodes
                 .iter()
@@ -6183,9 +6206,10 @@ fn append_schedulability_claims(
         start: generated_region.start(),
         end: generated_region.end(),
     };
-    push_scalar_type(nodes, source_map, &text_type, "text", &generated);
-    push_scalar_type(nodes, source_map, &integer_type, "integer", &generated);
-    push_scalar_type(nodes, source_map, &boolean_type, "boolean", &generated);
+    let mut graph_parts = WrittenGraph::new(nodes, source_map);
+    graph_parts.push_scalar_type(&text_type, "text", &generated);
+    graph_parts.push_scalar_type(&integer_type, "integer", &generated);
+    graph_parts.push_scalar_type(&boolean_type, "boolean", &generated);
     let mut rows = Vec::new();
     for (key, claims) in by_node {
         let (_, first) = *claims
@@ -6657,22 +6681,6 @@ fn write_clauses(
     Ok(())
 }
 
-/// Add the built-in scalar type node `id` of `form` (FSpec FR-092) to
-/// `nodes`, with a `generated` source-map entry at `region`, unless the
-/// graph holds it already: a timed node's literal or selector type.
-fn push_scalar_type(
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
-    id: &CheckedNodeId,
-    form: &str,
-    region: &CheckedSourceRegion,
-) {
-    if nodes.iter().any(|node| node.node_id == *id) {
-        return;
-    }
-    push_scalar_type_unchecked(nodes, source_map, id, form, region);
-}
-
 #[implements("FSpec-FR-322-AC-120")]
 fn push_scalar_type_indexed(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
@@ -6691,6 +6699,8 @@ fn push_scalar_type_indexed(
     Ok(())
 }
 
+/// Add the built-in scalar type node `id` of `form` (FSpec FR-092) to
+/// `nodes`, with a `generated` source-map entry at `region`.
 fn push_scalar_type_unchecked(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
@@ -7750,35 +7760,42 @@ fn normalize_model_declaration_occurrences(
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(), EmitRefusal> {
-    let mut root_regions = BTreeMap::new();
-    for root in nodes.iter().filter(|node| {
+    let generated = CheckedOccurrence {
+        role: CheckedOccurrenceRole::Generated,
+        ordinal: 0,
+    };
+    let is_root = |node: &&CheckedSemanticNodeV2| {
         node.node_tag.as_ref() == CheckedNodeTag::Model.as_wire()
             && node.semantic_form.as_ref() == "model_root"
             && matches!(
                 node.owner.as_ref(),
                 Some(CheckedNodeOwner::ModelRoot { .. })
             )
-    }) {
+    };
+    let entries = entries_of(
+        nodes.iter().filter(is_root).map(|root| &root.node_id),
+        source_map,
+    );
+    let mut root_regions = BTreeMap::new();
+    for root in nodes.iter().filter(is_root) {
         let Some(CheckedNodeOwner::ModelRoot { identity }) = root.owner.as_ref() else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
-        let mut entries = source_map.iter().filter(|entry| {
-            entry.node_id == root.node_id
-                && entry.role == CheckedOccurrenceRole::Generated
-                && entry.ordinal == 0
-        });
-        let Some(entry) = entries.next() else {
+        let Some(entry) = entry_of(&entries, &root.node_id, &generated) else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
-        if entries.next().is_some()
-            || root_regions
-                .insert(identity.to_string(), entry.regions.clone())
-                .is_some()
+        if root_regions
+            .insert(identity.to_string(), entry.regions.clone())
+            .is_some()
         {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
     }
+    drop(entries);
 
+    // Each model-owned node's regions, and whether its one entry is written.
+    let mut owned: BTreeMap<CheckedNodeId, (Vec<CheckedSourceRegion>, bool)> = BTreeMap::new();
+    let mut order = Vec::new();
     for node in nodes.iter_mut().filter(|node| {
         matches!(node.node_tag.as_ref(), "model" | "relation")
             && matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. }))
@@ -7792,28 +7809,34 @@ fn normalize_model_declaration_occurrences(
             .get(identity.as_ref())
             .cloned()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        node.occurrences = vec![CheckedOccurrence {
-            role: CheckedOccurrenceRole::Generated,
-            ordinal: 0,
-        }];
-        let mut inserted = false;
-        source_map.retain_mut(|entry| {
-            if entry.node_id != node.node_id {
-                return true;
-            }
-            if inserted {
-                return false;
-            }
-            entry.role = CheckedOccurrenceRole::Generated;
-            entry.ordinal = 0;
-            entry.regions.clone_from(&regions);
-            inserted = true;
-            true
-        });
-        if !inserted {
+        node.occurrences = vec![generated.clone()];
+        if owned
+            .insert(node.node_id.clone(), (regions, false))
+            .is_none()
+        {
+            order.push(node.node_id.clone());
+        }
+    }
+    if owned.is_empty() {
+        return Ok(());
+    }
+    source_map.retain_mut(|entry| {
+        let Some((regions, written)) = owned.get_mut(&entry.node_id) else {
+            return true;
+        };
+        if std::mem::replace(written, true) {
+            return false;
+        }
+        entry.role = CheckedOccurrenceRole::Generated;
+        entry.ordinal = 0;
+        entry.regions.clone_from(regions);
+        true
+    });
+    for node_id in order {
+        if let Some((regions, false)) = owned.remove(&node_id) {
             source_map.push(CheckedSourceMapEntry {
                 temporal_intervals: None,
-                node_id: node.node_id.clone(),
+                node_id,
                 role: CheckedOccurrenceRole::Generated,
                 ordinal: 0,
                 regions,
@@ -8321,15 +8344,20 @@ fn candidates_of<'g>(
         .iter()
         .map(|interned| (&interned.source_key, &interned.key))
         .collect();
+    let mut held: HashSet<NodeKey> = if interned.is_empty() {
+        HashSet::new()
+    } else {
+        candidates
+            .iter()
+            .map(|candidate| candidate.key.clone())
+            .collect()
+    };
     for interned in interned {
         // The importing graph may already contain the same local identity
         // (notably built-in scalar nodes). In that case the imported source
         // key resolves to the existing local node; emitting a second node
         // with that identity would make the graph ambiguous.
-        if candidates
-            .iter()
-            .any(|candidate| candidate.key == interned.key)
-        {
+        if held.contains(&interned.key) {
             continue;
         }
         let mut candidate = Candidate::of(
@@ -8348,6 +8376,7 @@ fn candidates_of<'g>(
             })
             .collect();
         candidate.key = interned.key.clone();
+        held.insert(interned.key.clone());
         candidate.id = node_id(ids, &interned.key);
         candidate.source_graph = Some(interned.graph);
         let at = candidates.partition_point(|existing| existing.key < candidate.key);
@@ -8937,6 +8966,7 @@ fn emit_package_nodes_with(
     // FSpec FR-370: a `duration` window typed by a model-owned time unit
     // names that unit's nodes, which S3 does not lower; each is written once,
     // located at the clause that names it.
+    let mut index = NodeIndex::default();
     for (temporal, facts) in graph
         .checked()
         .temporal_clauses()
@@ -8957,6 +8987,12 @@ fn emit_package_nodes_with(
             .region(location)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
         for nominal in model_nodes {
+            if index
+                .position(&nodes, &node_id(ids, &nominal.key))
+                .is_some()
+            {
+                continue;
+            }
             write_time_nominal(
                 ids,
                 graph,
@@ -10140,6 +10176,9 @@ fn write_time_source(
         model.literal_types.integer = Some(integer_type);
     }
     for nominal in &source.nominal_nodes {
+        if !existing_node_ids.insert(nominal.key.clone()) {
+            continue;
+        }
         write_time_nominal(
             ids,
             graph,
@@ -11867,7 +11906,7 @@ fn temporal_clock_invalid_field(
 }
 
 /// Write the nominal dimension or unit node `nominal` a timed construct
-/// names, unless the graph already holds it: a source node located at its
+/// names, which the graph does not hold yet: a source node located at its
 /// declaration, a model-owned node with an empty body, no declaration and a
 /// `generated` occurrence at `generated` (FR-322 "Model-owned members").
 fn write_time_nominal(
@@ -11881,9 +11920,6 @@ fn write_time_nominal(
 ) -> Result<(), EmitRefusal> {
     let Admission { bounds, storage } = admission;
     let id = node_id(ids, &nominal.key);
-    if nodes.iter().any(|node| node.node_id == id) {
-        return Ok(());
-    }
     let declaration = nominal.declaration().map(|segments| CheckedDeclaration {
         qualified_name: segments
             .iter()
@@ -14409,6 +14445,7 @@ include!("emit_own_evidence.rs");
 mod induction;
 mod model_correspondence;
 mod model_relation_requirements;
+mod node_index;
 mod probabilistic;
 pub(crate) mod selected_rows;
 mod type_invariants;

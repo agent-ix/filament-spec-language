@@ -1921,8 +1921,34 @@ pub(super) fn expand_state(
     };
     match enforcement {
         Some(_) => run(ctx),
-        None => system.remembering_bound(state, None, false, ctx, run),
+        None => system.expansion_kept(state, ctx, |ctx| {
+            system.remembering_bound(state, None, false, ctx, run)
+        }),
     }
+}
+
+/// Expand `state` by the applications of `selected` alone, reading no
+/// invariant. It counts fewer candidates than the full expansion, so a stop of
+/// this expansion is never remembered as the full expansion's.
+pub(super) fn expand_selected(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    selected: &std::collections::BTreeSet<ModelTransition>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ModelExpansion, ExpansionFailure> {
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection {
+            omit_invariants: true,
+            selected: Some(selected),
+            ..ExpansionSelection::default()
+        },
+        None,
+        ctx,
+    )
 }
 
 /// Expand the existing model relation while retaining every satisfying result.
@@ -2095,6 +2121,8 @@ struct ExpansionSelection<'s> {
     post_presence: Option<PostPresence<'s>>,
     omitted_clause: Option<&'s filament_exact::NodeKey>,
     candidates: Option<&'s std::cell::Cell<u64>>,
+    /// The only transitions to apply, when given.
+    selected: Option<&'s std::collections::BTreeSet<ModelTransition>>,
 }
 
 #[implements("FR-752-AC-22", "FR-120-AC-5")]
@@ -2183,7 +2211,7 @@ fn expand<'s>(
                     successors: &mut successors,
                     enabled: enabled.as_deref_mut(),
                     enabled_transitions: None,
-                    selected_transitions: None,
+                    selected_transitions: selection.selected,
                     charged: None,
                 },
             )?;

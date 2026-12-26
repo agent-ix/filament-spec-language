@@ -159,6 +159,7 @@ fn with_clockless_subject(
         },
         limits: simulation.limits,
         proof_bounds: Vec::new(),
+        expansions: Default::default(),
         reference_budget: native.then(|| (Arc::clone(&budget), identity)),
     };
     reset_wire_graph_build_count();

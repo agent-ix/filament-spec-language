@@ -5,7 +5,8 @@
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ProtocolSubjectData;
 use fsl_eval::simulation::model::{
-    ExpansionLimits, PackageModelInput, PopulationUniverse, ReferenceBudget, SubjectRunLimits,
+    CheckerExpansions, ExpansionLimits, PackageModelInput, PopulationUniverse, ReferenceBudget,
+    SubjectRunLimits,
 };
 use fsl_foundation::bound::ProofBound;
 use fsl_package_base::CheckedPackage;
@@ -126,6 +127,9 @@ pub struct CheckedSubject<'a> {
     /// The original invocation's resource ledger, when one is in use.
     /// It grants no declaration or evaluator authority.
     pub reference_budget: Option<ReferenceBudget>,
+    /// The expansions the request's certificate checkers keep for each other
+    /// (FR-126 "Expansions shared by claims"); the default shares none.
+    pub expansions: CheckerExpansions<'a>,
 }
 
 /// The native checked owner and per-alias bindings of a hyper or relation item.
