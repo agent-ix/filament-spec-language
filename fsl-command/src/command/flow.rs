@@ -325,6 +325,64 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-821-AC-9")]
+    fn step_require_filters_protection_endpoints_in_native_analysis() {
+        let mut report: Value = serde_json::from_slice(&report(true)).expect("fixture report");
+        report["rules"][0]["unless_any"][0]["path"][0]["require"] =
+            json!([{"field":"safeguards","none_of":["encrypt-in-transit"]}]);
+        let excluded = analyze_flow_report(
+            report.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect("valid required endpoint");
+        assert_eq!(
+            excluded.value.as_value()["items"][0]["record"]["result"],
+            "refuted",
+            "a protection endpoint excluded by require cannot satisfy unless_any"
+        );
+
+        report["rules"][0]["unless_any"][0]["path"][0]["require"] =
+            json!([{"field":"safeguards","none_of":["rejected"]}]);
+        let admitted = analyze_flow_report(
+            report.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect("non-matching required value admits endpoint");
+        assert_eq!(
+            admitted.value.as_value()["items"][0]["record"]["result"],
+            "proved"
+        );
+
+        report["rules"][0]["unless_any"][0]["path"][0]["require"] =
+            json!([{"field":"safeguards","in_effect":true}]);
+        let no_date = analyze_flow_report(
+            report.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect("date-dependent endpoint does not satisfy protection without a report date");
+        assert_eq!(
+            no_date.value.as_value()["items"][0]["record"]["result"],
+            "refuted"
+        );
+
+        report["rules"][0]["unless_any"][0]["path"][0]["require"] =
+            json!([{"field":"validity","in_effect":true}]);
+        let absent_interval = analyze_flow_report(
+            report.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect("absent date interval passes in_effect");
+        assert_eq!(
+            absent_interval.value.as_value()["items"][0]["record"]["result"],
+            "proved"
+        );
+    }
+
+    #[test]
     #[trace("FR-821-AC-3")]
     fn supported_refutations_match_the_fixture_denial_set() {
         let mut raw: Value = serde_json::from_slice(&report(false)).unwrap();

@@ -73,6 +73,40 @@ struct Step {
     edge: String,
     direction: String,
     to: Vec<String>,
+    #[serde(default)]
+    #[serde(deserialize_with = "deserialize_require")]
+    require: Vec<EndpointTest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndpointTest {
+    field: String,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    none_of: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    in_effect: Option<bool>,
+}
+
+#[implements("FR-821-AC-9")]
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+#[implements("FR-821-AC-9")]
+fn deserialize_require<'de, D>(deserializer: D) -> Result<Vec<EndpointTest>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let tests = Vec::<EndpointTest>::deserialize(deserializer)?;
+    if tests.is_empty() {
+        return Err(serde::de::Error::custom("require must be a non-empty list"));
+    }
+    Ok(tests)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -136,13 +170,13 @@ impl FlowArtifacts {
 }
 
 /// Validate and lower one `quire.flow-report/v1` document.
-#[implements("FR-821-AC-1", "FR-821-AC-2", "FR-821-AC-7")]
+#[implements("FR-821-AC-1", "FR-821-AC-2", "FR-821-AC-7", "FR-821-AC-9")]
 pub fn lower(bytes: &[u8]) -> Result<FlowArtifacts, FlowReportError> {
     lower_with_item_limit(bytes, MAX_GENERATED_ITEMS)
 }
 
 /// Validate and lower a report with a caller-supplied generated-item bound.
-#[implements("FR-821-AC-5")]
+#[implements("FR-821-AC-5", "FR-821-AC-9")]
 pub fn lower_with_item_limit(
     bytes: &[u8],
     item_limit: usize,
@@ -159,6 +193,7 @@ pub fn lower_with_item_limit(
     Generated::with_item_limit(&report, item_limit)
 }
 
+#[implements("FR-821-AC-9")]
 fn validate_report(report: &Report) -> Result<(), FlowReportError> {
     let mut names = BTreeSet::new();
     let mut expected_archetypes = BTreeSet::new();
@@ -222,6 +257,24 @@ fn validate_report(report: &Report) -> Result<(), FlowReportError> {
                             "rule {:?} contains an invalid path step",
                             rule.name
                         )));
+                    }
+                    for test in &step.require {
+                        let valid_none_of = test.none_of.as_ref().is_some_and(|values| {
+                            let mut folded = BTreeSet::new();
+                            !values.is_empty()
+                                && values.iter().all(|value| {
+                                    !value.trim().is_empty() && folded.insert(fold(value))
+                                })
+                        });
+                        let valid_in_effect = test.in_effect == Some(true);
+                        if test.field.trim().is_empty()
+                            || (valid_none_of as u8 + valid_in_effect as u8 != 1)
+                        {
+                            return Err(invalid_report(format!(
+                                "rule {:?} contains an invalid path endpoint requirement",
+                                rule.name
+                            )));
+                        }
                     }
                     for archetype in &step.to {
                         expected_archetypes.insert(archetype.clone());
@@ -551,6 +604,7 @@ fn condition_expression(
     }
 }
 
+#[implements("FR-821-AC-9")]
 fn path_exists_scoped(
     root: &str,
     path: &[Step],
@@ -574,9 +628,17 @@ fn path_exists_scoped(
             .and_then(|keys| keys.get(index))
             .map(|key| format!(" and {next}.key = {}", q(key)))
             .unwrap_or_default();
+        let required = step
+            .require
+            .iter()
+            .map(|test| endpoint_requirement_expression(&next, test))
+            .collect::<Vec<_>>();
         prefixes.push((
             next.clone(),
-            format!("reaches({current}, {next}, {role}) and ({allowed}){selected}"),
+            format!(
+                "reaches({current}, {next}, {role}) and ({allowed}){selected} and ({})",
+                and(required.into_iter())
+            ),
         ));
         current = next;
     }
@@ -599,6 +661,7 @@ fn path_exists_scoped(
     }
 }
 
+#[implements("FR-821-AC-9")]
 fn path_exists_direct_scoped(
     root: &str,
     path: &[Step],
@@ -622,9 +685,17 @@ fn path_exists_direct_scoped(
             .and_then(|keys| keys.get(index))
             .map(|key| format!(" and {next}.key = {}", q(key)))
             .unwrap_or_default();
+        let required = step
+            .require
+            .iter()
+            .map(|test| endpoint_requirement_expression(&next, test))
+            .collect::<Vec<_>>();
         prefixes.push((
             next.clone(),
-            format!("reaches({current}, {next}, {role}) and ({allowed}){selected}"),
+            format!(
+                "reaches({current}, {next}, {role}) and ({allowed}){selected} and ({})",
+                and(required.into_iter())
+            ),
         ));
         current = next;
     }
@@ -635,6 +706,26 @@ fn path_exists_direct_scoped(
         );
     }
     nested
+}
+
+#[implements("FR-821-AC-9")]
+fn endpoint_requirement_expression(endpoint: &str, test: &EndpointTest) -> String {
+    if test.in_effect == Some(true) {
+        // With no evaluation date, Quire excludes any stated interval, but an
+        // absent interval passes. Requiring the field to be absent is exact.
+        return format!(
+            "not exists(v in allInstances<M::Fact>(M::values) : reaches({endpoint}, v, hasValue) and v.field = {})",
+            q(&test.field)
+        );
+    }
+    let excluded = test.none_of.as_deref().unwrap_or_default();
+    let rejected = or(excluded
+        .iter()
+        .map(|value| format!("v.value = {}", q(&fold(value)))));
+    format!(
+        "not exists(v in allInstances<M::Fact>(M::values) : reaches({endpoint}, v, hasValue) and v.field = {} and (v.kind != \"string\" or v.value = \"\" or ({rejected})))",
+        q(&test.field)
+    )
 }
 
 #[implements("FR-056-AC-5")]
@@ -889,6 +980,7 @@ fn condition_paths(condition: &Condition) -> Vec<Vec<Step>> {
         .unwrap_or_default()
 }
 
+#[implements("FR-821-AC-9")]
 fn path_targets(
     subject: &FlatFact,
     path: &[Step],
@@ -918,6 +1010,16 @@ fn path_targets(
                 )) else {
                     continue;
                 };
+                let target = fact_by_key
+                    .get(target_key.as_str())
+                    .expect("resolved target fact");
+                if !step
+                    .require
+                    .iter()
+                    .all(|test| endpoint_test_passes(&target.fact, test))
+                {
+                    continue;
+                }
                 let mut keys = prefix.clone();
                 keys.push(target_key.clone());
                 next.insert((target_key.clone(), keys));
@@ -933,6 +1035,27 @@ fn path_targets(
         current.into_iter().map(|(_, keys)| keys).collect(),
         truncated,
     ))
+}
+
+#[implements("FR-821-AC-9")]
+fn endpoint_test_passes(fact: &Fact, test: &EndpointTest) -> bool {
+    if test.in_effect == Some(true) {
+        return !fact.fields.contains_key(&test.field);
+    }
+    let Some(values) = test.none_of.as_ref() else {
+        return false;
+    };
+    let Some(value) = fact.fields.get(&test.field) else {
+        return true;
+    };
+    let entries = field_entries(value);
+    !entries.is_empty()
+        && entries.iter().all(|entry| match entry {
+            Value::String(text) if !text.trim().is_empty() => {
+                !values.iter().any(|excluded| fold(excluded) == fold(text))
+            }
+            _ => false,
+        })
 }
 
 /// The first `limit` tuples of the product of `choices`, in lexicographic
@@ -1242,8 +1365,10 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{product_limited, ClaimWitness};
+    use super::{endpoint_test_passes, lower, product_limited, ClaimWitness, EndpointTest, Fact};
     use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+    use std::collections::BTreeMap;
 
     /// The product bound holds for a deep, one-choice shape on a small stack.
     #[trace("TC-3246", "FR-356-AC-10")]
@@ -1270,5 +1395,104 @@ mod tests {
         assert_eq!(shape(&[], 5), [0]);
         assert_eq!(shape(&[vec![None], Vec::new()], 5), Vec::<usize>::new());
         assert_eq!(shape(&[vec![None, None], vec![None, None]], 3), [2, 2, 2]);
+    }
+
+    #[test]
+    #[trace("FR-821-AC-9")]
+    fn flow_step_require_filters_values_and_is_lowered_into_the_claim() {
+        let fact = Fact {
+            id: "CONTROL-1".into(),
+            repo: None,
+            path: "control.md".into(),
+            fields: [("state".into(), json!("approved"))].into_iter().collect(),
+            edges: Vec::new(),
+        };
+        let excludes_rejected = EndpointTest {
+            field: "state".into(),
+            none_of: Some(vec!["rejected".into()]),
+            in_effect: None,
+        };
+        assert!(endpoint_test_passes(&fact, &excludes_rejected));
+        let excludes_approved = EndpointTest {
+            field: "state".into(),
+            none_of: Some(vec![" APPROVED ".into()]),
+            in_effect: None,
+        };
+        assert!(!endpoint_test_passes(&fact, &excludes_approved));
+        assert!(endpoint_test_passes(
+            &Fact {
+                fields: BTreeMap::new(),
+                ..fact.clone()
+            },
+            &excludes_approved
+        ));
+        assert!(!endpoint_test_passes(
+            &Fact {
+                fields: [("state".into(), json!([]))].into_iter().collect(),
+                ..fact.clone()
+            },
+            &excludes_approved
+        ));
+        assert!(!endpoint_test_passes(
+            &fact,
+            &EndpointTest {
+                field: "state".into(),
+                none_of: None,
+                in_effect: Some(true),
+            }
+        ));
+        assert!(endpoint_test_passes(
+            &Fact {
+                fields: BTreeMap::new(),
+                ..fact.clone()
+            },
+            &EndpointTest {
+                field: "validity".into(),
+                none_of: None,
+                in_effect: Some(true),
+            }
+        ));
+        assert!(!endpoint_test_passes(
+            &Fact {
+                fields: [("state".into(), json!(" "))].into_iter().collect(),
+                ..fact.clone()
+            },
+            &excludes_approved
+        ));
+
+        let report = json!({
+            "schema":"quire.flow-report/v1",
+            "rules":[{"name":"r","subject":["connection"],"match":[{"path":[{"edge":"controls","direction":"outgoing","to":["control"],"require":[{"field":"state","none_of":["rejected"]}]}],"field":"label","any_of":["sensitive"]}],"unless_any":[],"check":"check","remediations":[],"_rationale":"fixture"}],
+            "vocabularies":{},
+            "facts":{"connection":[{"id":"CONN-1","path":"connection.md","fields":{},"edges":[{"edge":"controls","direction":"outgoing","target":{"id":"CONTROL-1"},"archetype":"control"}]}],"control":[{"id":"CONTROL-1","path":"control.md","fields":{"state":"approved","label":"sensitive"},"edges":[]}]},
+            "denials":[],"remediations":[]
+        });
+        let generated = lower(report.to_string().as_bytes()).expect("valid required endpoint");
+        assert!(generated.source().contains("v.field = \"state\""));
+        assert!(generated.source().contains("v.value = \"\""));
+        assert!(generated.source().contains("rejected"));
+
+        let mut malformed = report.clone();
+        malformed["rules"][0]["match"][0]["path"][0]["require"] =
+            json!([{"field":"state","none_of":[]}]);
+        assert!(lower(malformed.to_string().as_bytes()).is_err());
+        let mut empty_require = report.clone();
+        empty_require["rules"][0]["match"][0]["path"][0]["require"] = json!([]);
+        assert!(lower(empty_require.to_string().as_bytes()).is_err());
+        let mut duplicate_none_of = report.clone();
+        duplicate_none_of["rules"][0]["match"][0]["path"][0]["require"] =
+            json!([{"field":"state","none_of":["rejected", " REJECTED "]}]);
+        assert!(lower(duplicate_none_of.to_string().as_bytes()).is_err());
+        let mut null_none_of = report.clone();
+        null_none_of["rules"][0]["match"][0]["path"][0]["require"] =
+            json!([{"field":"state","none_of":null,"in_effect":true}]);
+        assert!(lower(null_none_of.to_string().as_bytes()).is_err());
+        let mut null_in_effect = report.clone();
+        null_in_effect["rules"][0]["match"][0]["path"][0]["require"] =
+            json!([{"field":"state","none_of":["rejected"],"in_effect":null}]);
+        assert!(lower(null_in_effect.to_string().as_bytes()).is_err());
+        let mut null_require = report;
+        null_require["rules"][0]["match"][0]["path"][0]["require"] = Value::Null;
+        assert!(lower(null_require.to_string().as_bytes()).is_err());
     }
 }
