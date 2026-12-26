@@ -1045,7 +1045,8 @@ impl KernelState<'_, '_> {
                 }
             }
             ShimOp::Kernel(OpKind::SequenceBound) => {
-                let integer = integer_operand(op, values, a, 0)?.integer()?;
+                let operand = integer_operand(op, values, a, 0)?;
+                let integer = operand.integer()?;
                 bounds.check(LimitKind::IntegerBits, integer.magnitude_bits())?;
                 Ok(a)
             }
