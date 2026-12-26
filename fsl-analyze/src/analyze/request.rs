@@ -2030,6 +2030,7 @@ fn work<'a>(
                     },
                     shared,
                     item.options.max_cases,
+                    crate::provider::induction_check_limits(&limits.engines),
                 )
             } else {
                 let selection = selection.map(|target| crate::value_check::ValueRequest {

@@ -2956,6 +2956,30 @@ impl WireGraph {
         key: &NodeKey,
         storage: &filament_exact::StorageBudget,
     ) -> Result<serde_json::Value, BoundedWireGraphError> {
+        self.with_wire_id_bounded(key, storage, |id| {
+            serde_json::to_value(&id).expect("an index-segment node id is plain JSON")
+        })
+    }
+
+    /// Write the document-held identity under the caller's storage budget.
+    ///
+    /// # Errors
+    /// Refuses a missing operand or the caller's storage stop.
+    #[doc(hidden)]
+    pub fn wire_id_bounded(
+        &self,
+        key: &NodeKey,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedNodeId, BoundedWireGraphError> {
+        self.with_wire_id_bounded(key, storage, std::convert::identity)
+    }
+
+    fn with_wire_id_bounded<T>(
+        &self,
+        key: &NodeKey,
+        storage: &filament_exact::StorageBudget,
+        render: impl FnOnce(CheckedNodeId) -> T,
+    ) -> Result<T, BoundedWireGraphError> {
         let path_len = key.view().path().count();
         let estimated = (key.package().len() as u64)
             .checked_add((path_len as u64).checked_mul(64).ok_or_else(|| {
@@ -2976,10 +3000,9 @@ impl WireGraph {
         let _lease = storage
             .reserve(estimated)
             .map_err(BoundedWireGraphError::Stop)?;
-        let id = self
-            .wire_id(key)
-            .map_err(|error| bounded_graph_error(WireGraphError::from(error)))?;
-        Ok(serde_json::to_value(&id).expect("an index-segment node id is plain JSON"))
+        self.wire_id(key)
+            .map_err(|error| bounded_graph_error(WireGraphError::from(error)))
+            .map(render)
     }
 
     /// Convert a node-held JSON value using its holder's operand row.

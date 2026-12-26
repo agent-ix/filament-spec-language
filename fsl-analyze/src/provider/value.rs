@@ -35,6 +35,20 @@ pub(super) fn report(
                     };
                 EngineReport::Provider(Box::new(report))
             }
+            Candidate::Certified(certificate) => match exec.bounds().poll() {
+                Ok(()) => {
+                    EngineReport::Provider(Box::new(ProviderReport::AuthoredInduction(certificate)))
+                }
+                Err(stop) => EngineReport::Refused(Refusal::KernelStop(stop)),
+            },
+            Candidate::Unsupported { reason, role } => {
+                EngineReport::Provider(Box::new(ProviderReport::InductionUnsupported {
+                    reason,
+                    role,
+                }))
+            }
+            Candidate::ProofRefused => EngineReport::Provider(Box::new(ProviderReport::Unknown)),
+            Candidate::Stopped(stop) => EngineReport::Refused(Refusal::KernelStop(stop)),
             Candidate::Refutation(assignments) => {
                 replay_induction(target, &assignments, exec, budget)
             }

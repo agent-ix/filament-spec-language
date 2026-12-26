@@ -4980,6 +4980,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             read: self.limits.read,
                             value: self.limits.value,
                             max_cases: item.options.max_cases,
+                            induction_check: crate::provider::induction_check_limits(
+                                &self.limits.engines,
+                            ),
                             target,
                         },
                     )

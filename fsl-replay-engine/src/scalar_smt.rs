@@ -3,8 +3,13 @@
 
 use std::sync::Arc;
 
+#[path = "scalar_smt/induction.rs"]
+mod induction;
 #[path = "scalar_smt/script.rs"]
 mod script;
+pub use induction::{
+    encode_induction_queries, InductionEncodingRefusal, InductionQueries, InductionQueryPart,
+};
 
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeId, NodeKind, OrderedKind,
@@ -109,10 +114,11 @@ impl ScalarSmtQuery {
             return [None; DEMAND_BOUNDARIES];
         }
         let root = target.scalar_smt_source().map(|(_, root)| root);
-        self.demand_boundaries.map(|hint| match root?.at(hint?).kind() {
-            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => Some(value),
-            _ => None,
-        })
+        self.demand_boundaries
+            .map(|hint| match root?.at(hint?).kind() {
+                NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => Some(value),
+                _ => None,
+            })
     }
 }
 
@@ -454,7 +460,10 @@ pub fn encode_scalar_smt_query(
         .reserve(filament_exact::length_amount(script.rendered_len()))
         .map_err(ScalarSmtEncodingRefusal::Stopped)?;
     let bytes = filament_exact::StorageBox::admitted(
-        QueryBytes { bytes: script.render(), _storage: held },
+        QueryBytes {
+            bytes: script.render(),
+            _storage: held,
+        },
         ctx.bounds(),
         ctx.builder(),
     )
@@ -494,8 +503,7 @@ fn remember_demand_boundaries(
         if !matches!(
             prefix.at(id).kind(),
             NodeKind::Literal(CheckedLiteral(Value::Integer(_)))
-        )
-            || hints.contains(&Some(id))
+        ) || hints.contains(&Some(id))
         {
             continue;
         }

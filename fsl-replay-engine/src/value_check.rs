@@ -51,6 +51,7 @@ use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{QualifiedName, QualifiedNameError};
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
+pub(crate) use induction::InductionBody;
 pub use induction::InductionObligation;
 use std::sync::Arc;
 

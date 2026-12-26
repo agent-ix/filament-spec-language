@@ -15,7 +15,7 @@ FR-315 encodes, both for an inductive proof, and rejects a query mismatch,
 an invalid proof step, a proof that does not refute and a
 certificate of the wrong shape.
 
-Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, FR-314-AC-23 and FR-314-AC-24.
+Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, and FR-314-AC-23 to FR-314-AC-25.
 
 ## Test Procedure
 
@@ -65,13 +65,27 @@ Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, FR
    first one charge below the required total and then to the full required
    total.
 9. Check `hole`, `lia_generic` and `rare_rewrite` with an unknown name and
-   confirm each is `Unverifiable`. Check each of the five FR-314-AC-21 named
+   confirm each is `Unverifiable`. Check each of the FR-314-AC-21 named
    rewrites with a valid instance and a false instance; additionally check
-   `arith-leq-norm` with a non-literal bound and an arithmetic rewrite over
-   Real, and `bool-double-not-elim` with an Int-sorted argument. Check `evaluate` with exact
+   `arith-leq-norm` with a declared Int bound, a different bound on the
+   incremented side, a compound bound, and a Real bound. Also check that an
+   active anchor shadowing either global Int operand as Real leaves the
+   rewrite undecided at its command. Check another
+   arithmetic rewrite over Real, and `bool-double-not-elim` with an Int-sorted
+   argument. Check `evaluate` with exact
    integer-literal `+`, `-` and `*` expressions, a false equality and an
-   unsupported non-literal expression. Check `aci_simp` with an accepted
-   associative/commutative/idempotent/identity example and a false example.
+   unsupported non-literal expression. Check both outcomes of closed
+   comparison and literal Boolean negation under `evaluate`. Check
+   `aci_simp` with an accepted associative/commutative/idempotent/identity
+   example and a false example. Check the binary false-operand cases of
+   `and_simplify` and `implies_simplify`, then alter their result.
+   Exercise `symm` with a named equality alias, a changed operand, a
+   nonsingleton premise and a premise outside its visible subproof.
+   Check both normalized authored induction refutations using saved
+   cvc5 strict Alethe bytes and their exact queries. Reject changed query
+   assumptions and truncated proofs. In the closing clause with a trailing
+   `false` beside the discharged complements, replace it with `true`,
+   remove a required complement, or omit its discharge.
 10. For FR-314-AC-23, use FR-315-AC-1's exact `Counter` fixture: universe
     `{c}`, `value: Int[0, 3]`, initial `0`, and operation `inc` with
     precondition `self.value < 3` and postcondition
@@ -137,10 +151,13 @@ existing `TC-893` and criterion tags on the checker and settlement tests.
   `Stopped(LimitReached{limit: MaxCertificateEdges})`, never `Verified`, and
   settles `incomplete`; the full-budget certificate returns `Verified`.
   `hole`, `lia_generic` and unknown `rare_rewrite` each return `Unverifiable`
-  at the command and settle `proved`, `Uncertified`. The five named rewrites,
-  integer-literal `evaluate`, and Boolean `aci_simp` are accepted only for the
-  local semantics in AC-21; false instances are `ProofStepInvalid` and
-  unsupported instances are `Unverifiable`.
+  at the command and settle `proved`, `Uncertified`. The local computations
+  in AC-21 accept their exact forms. False instances, a changed equality
+  operand and an invisible premise are `ProofStepInvalid`; unsupported
+  instances are `Unverifiable`. Both saved proofs refute their exact queries.
+  Neither wrong assumptions nor truncated proof bytes establish a refutation.
+  Changing a padded closing clause or its discharge is `ProofStepInvalid`
+  at that closing command.
 - Step 10: the Counter item is `proved`, `Certified`; its `certificate` member
   has `checker` exactly `smt-proof` and `accepted` `true`.
 - Step 11: the four-command proof is `ProofStepInvalid` at command 0 and its
