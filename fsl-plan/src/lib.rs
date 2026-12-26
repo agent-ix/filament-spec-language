@@ -3,6 +3,8 @@
 
 pub mod analysis;
 mod blocks;
+mod body;
+mod builder;
 mod calls;
 mod coverage;
 mod operation;
@@ -10,6 +12,7 @@ mod operation;
 pub use blocks::{
     Block, BlockId, Edge, Function, FunctionId, Instr, Machine, OpId, Rep, SlotId, Terminator,
 };
+pub use body::{lower_body, BodyFailure};
 pub use calls::{CallGraph, CallKind};
 pub use coverage::coverage;
 pub use operation::{KernelOp, NativeArithmetic, Operation, Repr};

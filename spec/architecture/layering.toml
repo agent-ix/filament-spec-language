@@ -1508,7 +1508,7 @@ build = []
 name = "fsl-plan"
 layer = "X"
 core = false
-normal = ["filament-checked", "filament-exact", "filament-semantic-value", "fsl-eval"]
+normal = ["filament-checked", "filament-eval", "filament-exact", "filament-semantic-value", "fsl-eval"]
 dev = []
 build = []
 

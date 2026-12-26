@@ -9,6 +9,7 @@ description = "Target-independent lowering for checked FSL functions."
 
 [dependencies]
 filament-checked = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
