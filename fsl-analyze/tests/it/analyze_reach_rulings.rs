@@ -304,6 +304,71 @@ fn qsl5004_native_incomplete_items_report_their_exploration() {
     assert!(skipped.get("exploration").is_none(), "{skipped}");
 }
 
+/// The first model expansion admits `0 -> 1`. Neither safety formula has
+/// a bad prefix there, so each product admits the same one edge before
+/// the second model expansion stops.
+#[trace("TC-1581", "FR-621-AC-47")]
+#[test]
+fn qsl5055_native_temporal_items_retain_partial_product_counts() {
+    use fsl_eval::simulation::model::take_expansion_counts;
+
+    let ws = Workspace::new("temporal-candidate-stop-exploration");
+    let body = format!(
+        "post VisitOne using v on M::Counter::inc {{ pre(self.value) = 0 implies self.value = 1 }}\n{}{}",
+        bounded(),
+        below_three(),
+    );
+    let limit = json!({"limits": {"max_candidates": 3}});
+    let request = request_over(
+        &ws,
+        &unit_text(&body),
+        &document(false),
+        &[counter_snapshot(&[("a", 0)])],
+        json!({"items": [{"claim": "Bounded", "temporal": limit}, {"claim": "BelowThree", "temporal": limit}]}),
+    );
+    let counts = |item: &Value| {
+        assert_eq!(item["record"]["backend"], "en-1", "{item}");
+        assert_eq!(label(item), "incomplete", "{item}");
+        assert_eq!(item["exploration"]["states"], "2", "{item}");
+        assert_eq!(item["exploration"]["transitions"], "1", "{item}");
+    };
+
+    let _ = take_expansion_counts();
+    let limited = analyze(&request);
+    let shared = take_expansion_counts();
+    assert!(
+        shared.engine_read > 0,
+        "the temporal items share the first expansion: {shared:?}"
+    );
+    for (index, name) in ["Bounded", "BelowThree"].into_iter().enumerate() {
+        let item = limited.item(index);
+        assert_eq!(item["request_index"], index as u64, "{item}");
+        assert_eq!(item["claim_name"], name, "{item}");
+        counts(&item);
+        let cause = &item["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{item}");
+        assert_eq!(cause["limit"], "max_candidates", "{item}");
+        assert_eq!(cause["setting"], "expansion.max_candidates", "{item}");
+        assert_eq!(cause["value"], 3, "{item}");
+    }
+
+    let interrupted = cancel_during_second_expansion(&request);
+    let first = interrupted.item(0);
+    counts(&first);
+    let skipped = interrupted.item(1);
+    assert!(skipped.get("exploration").is_none(), "{skipped}");
+    for (index, (item, name)) in [(&first, "Bounded"), (&skipped, "BelowThree")]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(item["request_index"], index as u64, "{item}");
+        assert_eq!(item["claim_name"], name, "{item}");
+        assert_eq!(label(item), "incomplete", "{item}");
+        assert_eq!(item["record"]["cause"]["kind"], "cancelled", "{item}");
+        assert_eq!(item["record"]["cause"]["source"], "deadline", "{item}");
+    }
+}
+
 /// Trip the real verdict token on the first poll after the engine begins
 /// to generate the second state's expansion. The first expansion has
 /// already placed its successor and edge in the graph.
