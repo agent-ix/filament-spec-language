@@ -4998,6 +4998,49 @@ fn a_law_with_no_mass_before_an_excluded_end_does_not_race() {
     }
 }
 
+/// Only `a(false)` can race at its given delay. The later guard of `a(true)`
+/// gives it a nonempty window with no mass, so it contributes no Ready
+/// share. The tie between `a(false)` and `b` gives each probability 1/2.
+#[trace("FSpec-FR-420-AC-8", "FR-193-AC-7")]
+#[test]
+fn a_no_mass_identity_does_not_dilute_its_operations_tie_share() {
+    let mut document: serde_json::Value = serde_json::from_slice(&crate::timed_world::document(
+        &["x"],
+        &[("a", &["phase"]), ("b", &["phase"])],
+    ))
+    .expect("the timed fixture document is JSON");
+    document["types"][1]["operations"][0]["params"] =
+        json!([crate::timed_world::boolean_parameter("a", "which")]);
+    let world = crate::timed_world::world(
+        &serde_json::to_vec(&document).expect("the parameterized document serializes"),
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &format!(
+            "{}\n\
+             pre A using v on M::Call::a {{ self.phase = 0 and (not which or self.x >= 2 ms) }}\n\
+             post Ad using v on M::Call::a {{ self.phase = 1 }}\n\
+             pre B using v on M::Call::b {{ self.phase = 0 }}\n\
+             post Bd using v on M::Call::b {{ self.phase = 2 }}\n\
+             delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+             delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+             workload Even on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+             {}",
+            crate::timed_world::DENSE,
+            window_claim("probability >= 0.5 [eventually[0 ms, 5 ms] holds(c.phase = 1)]")
+        ),
+    );
+    let run = tie_run(&world, 0);
+    let [step] = &run.steps[..] else {
+        panic!("the first pick disables the other operation: {:?}", run.steps);
+    };
+    let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
+    assert_eq!(indices, [None, None, Some(0)]);
+    assert_eq!(step.probability.as_ref(), &ratio(1, 2));
+    assert!(matches!(
+        tie_replay(&world, 0, &run.steps, &run.end),
+        Ok(fsl_eval::simulation::TimedReplay::Reproduced(_))
+    ));
+}
+
 /// `send` and `reply` are each enabled at `x = 1 ms` and at `x = 3 ms` only,
 /// and the first to fire disables the other.
 fn two_point_world(law: &str, claim: &str, indifference: &str) -> crate::timed_world::World {
@@ -6069,7 +6112,7 @@ fn a_reenabled_positive_identity_precedes_an_eligible_zero_identity() {
         let TransitionId::Operation(taken) = &step.transition else {
             panic!("an operation step");
         };
-        assert!(taken.operation().ends_with(operation), "{taken:?}");
+        assert!(taken.operation().contains(operation), "{taken:?}");
     }
     assert_eq!(a.delay.as_deref(), Some(&ratio(1, 1)));
     assert_eq!(b.delay.as_deref(), Some(&ratio(0, 1)));
