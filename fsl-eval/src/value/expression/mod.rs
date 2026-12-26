@@ -49,7 +49,6 @@ pub(crate) use clause_set::{
     evaluate_plan_clause_set, evaluate_policy as evaluate_clause_set_policy, ClauseHost,
     ClauseSetPolicy,
 };
-
 mod closure;
 pub(super) mod collection_write;
 mod diagnostic;
@@ -63,6 +62,7 @@ pub(crate) use imported::OperationClause;
 #[cfg(test)]
 mod native_frame_tests;
 pub(super) mod post_targets;
+pub(crate) mod record_targets;
 mod protocol_slot;
 mod s6a;
 mod slot_admission;

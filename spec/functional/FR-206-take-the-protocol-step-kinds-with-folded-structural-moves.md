@@ -133,6 +133,31 @@ add states that no behaviour distinguishes.
   `cancelled` thread SHALL take no step. The protocol system SHALL leave no
   thread between two positions inside an attempt.
 
+### Record candidates for sends and events
+
+- When generating a `send` payload or an `event`, `commit` or `effect`
+  record, the protocol system SHALL read the leading conjuncts of its
+  constraint in evaluation order. An eligible conjunct is a required
+  Boolean field `binder.b` or `not binder.b`, an equality `binder.f = e`
+  for a required Boolean, enumeration or bounded integer field, or an
+  upper bound `binder.f <= e` for a required bounded integer field. The
+  operand `e` is a scalar literal, an already bound scalar local, a
+  required scalar field of an already bound record, or an admitted required
+  scalar attribute of an already bound object in the step's observation.
+  A missing value,
+  unsupported expression or conversion that can fail on a candidate ends
+  the leading sequence. Boolean literals may occur within that sequence.
+- The protocol system SHALL intersect these restrictions with the declared
+  field domains before constructing records. It SHALL evaluate the complete
+  constraint for each constructed record, in the same observation and order
+  as when enumerating the whole domain. The same rule applies to a waiting
+  send's capacity check. With no reached resource limit, the survivors,
+  their order, and the findings SHALL equal those of whole domain enumeration.
+- The protocol system SHALL count each constructed record once against
+  `max_candidates`, including a record the complete constraint rejects.
+  A record excluded by the field restrictions SHALL consume no candidate.
+  The source and admitted package routes SHALL use the same rule.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -150,6 +175,10 @@ add states that no behaviour distinguishes.
 | FR-206-AC-11 | Three branches `a`, `b` and `c`, each one always-enabled attempt, joined `join predicate(f) [c, a] outstanding cancel` with `function f using v(x: Boolean, y: Boolean): Boolean pure { x and not y }`: `f` receives `a`'s disposition first and `c`'s second, so `join(P)` is enabled in a state where `a` has completed and `c` is `running`, whatever `b` is, is not enabled where only `c` has completed, and is not enabled where both have; its step makes every branch thread still `running` `cancelled`. The same protocol written `[a, c]` reaches the same states and the same transitions. | Test (TC-651) |
 | FR-206-AC-12 | Over an `unordered` channel `ch` of capacity 2 holding `P1` sent before `P2`, a third `send` of `P3` under `overflow loss head` is enabled, gives outcome `accepted` with `displaced` `P1`, and leaves `P2` and `P3` queued; under `overflow loss tail` it gives `accepted` with `displaced` `P2` and leaves `P1` and `P3` queued. In both, the protocol is explored rather than refused as unsupported, and each queued entry is still deliverable to a matching `receive`. The same sends made in the order `P2` then `P1` displace `P2` under `loss head` and `P1` under `loss tail`. With capacity 3 under `loss head` and the queue `[A, B, A]` in send order, the two `receive` steps of `A` reach the two states `[B, A]` and `[A, B]`. Under delivery `at-least-once`, capacity 3 and `loss tail`, with `P1` then `P2` queued, a `duplicate` of `P1` followed by a send of `P3` displaces the duplicate copy of `P1`, leaving `[P1, P2, P3]`; under `loss head` the same sequence displaces the original `P1`, leaving `[P2, P1, P3]`. | Test (TC-651) |
 | FR-206-AC-13 | Over the FR-218-AC-45 role clause from an `M::Actor` with `ready = false`, the reachable graph has a `recommend` step at `Advise` whose transition carries a `recommendation` naming `Advise`, `Auditor` and `M::Actor::op` with its receiver and empty arguments, and every successor of a step at `Advise` or at the `receive` to `Auditor` has the predecessor's `semantic` key member and compensation registrations; an `attempt` by another role in the same clause, over an operation writing `ready`, reaches a state with `ready = true`. A run of a clause holding an `attempt` with `boundary` `observe-only` refuses before the first step with the FR-218-AC-46 refusal at the attempt, and a clause of `receive`, `check` and `recommend` only runs with every step keeping the model state. | Test (TC-2990) |
+| FR-206-AC-14 | A send and a domain event with fields `part`, `workItems`, `ok` and `free`, constrained by `r.part = input.code and r.part <= seed.part and r.workItems <= 1 and r.ok and r.workItems != 0`, each construct four records when `input.code` is 1, `seed.part` is 2, `part` and `workItems` range over `0..3` and `ok` and `free` are Boolean. Two successors survive, in the order of whole domain enumeration. Each expansion completes at a candidate bound of four and stops at three, on both the source and admitted package routes. | Test |
+| FR-206-AC-15 | When a constraint starts with a lookup that is undefined on candidates whose integer field is zero, a following equality on that field does not exclude those candidates. On source and package the expansion reports the same findings and retains the same successor order as whole domain enumeration. With the equality first and excluding zero, evaluation skips the lookup for those candidates and produces no finding. | Test |
+| FR-206-AC-16 | The parts-saga example's `saga-deadlock-free` analyze request, with guarded messages and `PartId` ranging from 0 to 100,000, completes and reports `proved` at the published default limits. | Test |
+| FR-206-AC-17 | With the queue for part 1 full under `overflow block`, a waiting send constrained to that part, work items 0 or 1 and `ok = true` completes its diagnosis at four constructed records and stops at three. It reports `full-queue` when a record satisfies the remaining predicate and `constraint` when the remaining predicate excludes all four. This holds for source and admitted package execution. | Test |
 
 ## Dependencies
 

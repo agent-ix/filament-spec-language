@@ -385,6 +385,27 @@ fn saga_protocols_return_their_recorded_analysis() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The public analyze route over the authoritative full-range example.
+#[test]
+#[trace("FR-206-AC-16")]
+fn parts_saga_full_range_proves_at_defaults() {
+    let request = crate::examples::examples_root()
+        .join("examples/parts-saga/requests/analyze/saga-deadlock-free.json");
+    let result = command::analyze(&request, &mut crate::negotiation::Fr290, &Cancel::new())
+        .unwrap_or_else(|error| panic!("{}: {error:?}", request.display()));
+    let document = result.value.as_value();
+    let [item] = document["items"]
+        .as_array()
+        .expect("item results")
+        .as_slice()
+    else {
+        panic!("expected one result: {document}");
+    };
+    println!("Parts-saga exploration: {}", item["exploration"]);
+    assert_eq!(result.exit_code, 0, "{document}");
+    assert_eq!(item["record"]["result"], "proved", "{document}");
+}
+
 #[test]
 /// G-111: retain a typed refusal result for each unsupported subset.
 #[trace("FR-636-AC-5", "FR-570-AC-1")]

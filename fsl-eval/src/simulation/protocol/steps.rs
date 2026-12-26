@@ -1203,15 +1203,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         Ok(None)
     }
 
-    /// ST-2: for a domain `event` or `commit` node, one step per record of
-    /// its type that satisfies its constraint; the binder is bound and the
-    /// model state is unchanged.
+    /// ST-2: an `event` or `commit` binds each record satisfying its constraint
+    /// and leaves the model state unchanged.
     #[allow(
         clippy::too_many_arguments,
         reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
     )]
     #[implements("FR-1048-AC-1", "FR-1048-AC-2")]
     #[implements("FR-731-AC-3")]
+    #[implements("FR-206-AC-14", "FR-206-AC-15")]
     fn event(
         &self,
         state: &ProtocolState<M>,
@@ -1355,18 +1355,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
             observations = expanded;
         }
+        let reader = Reader {
+            instance,
+            path,
+            node,
+        };
         for (observed, committed, component, choices, records, race) in observations {
             let values = self
-                .model
-                .values_of(&record.record_type, &observed, &mut gathered.budget, ctx)?
+                .record_candidates(reader, record, &observed, &mut gathered.budget, ctx)?
                 .ok_or_else(|| ProtocolRefusal::fault("an-event-type-is-bounded"))?;
             for value in values {
                 if !self.admits(
-                    Reader {
-                        instance,
-                        path,
-                        node,
-                    },
+                    reader,
                     record.constraint,
                     (record.slot, &value),
                     &observed,

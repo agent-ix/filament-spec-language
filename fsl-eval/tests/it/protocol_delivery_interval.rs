@@ -26,18 +26,41 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 const DOMAIN: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+const PACKAGE_NAME: &str = "protocol-delivery-fixture";
 const TYPE: &str = "ix://acme/orders/Gadget";
 const POPULATION: &str = "ix://acme/orders/gadgets";
+const OTHER_POPULATION: &str = "ix://acme/orders/otherGadgets";
+
+mod record_narrowing;
 
 struct Fixture {
     package: CheckedPackage,
     packages: fsl_semantics::model::intake::ModelPackageInput,
     snapshots: DocumentProvision,
     initial: DocumentRef,
+    other_population: bool,
     max_candidates: u64,
 }
 
 fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture {
+    with_payload(
+        delivery,
+        capacity,
+        overflow,
+        run,
+        ("", "Boolean", "m"),
+        |_| {},
+    )
+}
+
+fn with_payload(
+    delivery: &str,
+    capacity: u64,
+    overflow: &str,
+    run: &str,
+    (values, payload, fifo): (&str, &str, &str),
+    customize: impl FnOnce(&mut serde_json::Value),
+) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut domain: serde_json::Value =
         serde_json::from_slice(DOMAIN).expect("domain fixture JSON");
@@ -56,6 +79,12 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
         "origin": {"generated": {"generatorIdentity": POPULATION,
             "generatorVersion": "1.0.0", "inputIdentities": [POPULATION]}}
     }]);
+    customize(&mut domain);
+    let other_population = domain["populations"]
+        .as_array()
+        .expect("populations")
+        .iter()
+        .any(|row| row["identity"] == OTHER_POPULATION);
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
     let packages = fsl_model_intake::package_input(
         [domain.as_slice()],
@@ -68,10 +97,11 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
          profile v = \"filament.value.complete/v1\";\n\
          profile p = \"filament.protocol.finite-global/v1\";\n\
          model M = \"acme/orders\";\n\
+         {values}\n\
          protocol P using p over (input: M::Gadget) on origin {{\n\
            role Seller on M::Gadget;\n\
            role Buyer on M::Gadget;\n\
-           channel Pay from Seller to Buyer carries Boolean ordering fifo by (m: Boolean) {{ m }} \
+           channel Pay from Seller to Buyer carries {payload} ordering fifo by (m: {payload}) {{ {fifo} }} \
              delivery {delivery} capacity {capacity} overflow {overflow};\n\
            run {run}\n\
            finish End as (outcome: Boolean) {{ true }};\n\
@@ -102,7 +132,7 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
     let package = CheckedPackage::link(
         PackageDeclarations::assemble(
             parsed.source().reference().clone(),
-            "protocol delivery fixture".to_owned(),
+            PACKAGE_NAME.to_owned(),
             unit,
             models,
             Vec::new(),
@@ -115,20 +145,26 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
-        .unwrap_or_else(|refusals| panic!("protocol checks: {refusals:?}")),
+        .unwrap_or_else(|refusals| panic!("protocol checks: {refusals:?}\n{source}")),
     );
 
+    let mut populations = vec![json!({
+        "population": POPULATION, "complete": true,
+        "objects": [{"key": "g1", "type": TYPE, "fields": {"code": {"integer": "1"}}}]
+    })];
+    if other_population {
+        populations.push(json!({
+            "population": OTHER_POPULATION, "complete": true,
+            "objects": [{"key": "g2", "type": TYPE, "fields": {"code": {"integer": "2"}}}]
+        }));
+    }
     let bytes = serde_json::to_vec(&json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": "test", "identity": "protocol-delivery-s0"},
         "observation": "current",
         "model": {"identity": "acme/orders"},
         "anchor": {"kind": "initialization", "name": "start"},
-        "populations": [{
-            "population": POPULATION,
-            "complete": true,
-            "objects": [{"key": "g1", "type": TYPE, "fields": {"code": {"integer": "1"}}}]
-        }]
+        "populations": populations,
     }))
     .expect("snapshot serializes");
     let identity = document_reference(&bytes).expect("snapshot identifies itself");
@@ -142,24 +178,45 @@ fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture 
         packages,
         snapshots,
         initial,
+        other_population,
         max_candidates: 1_000_000,
     }
 }
 
 fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
-    let universe = PopulationUniverse {
+    let subject = subject(fixture);
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("model subject built");
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built")
+}
+
+fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
+    let mut universes = vec![PopulationUniverse {
         population: filament_checked::key::DeclarationKey {
             package: "acme/orders".to_owned(),
             node: POPULATION.to_owned(),
         },
         keys: vec!["g1".to_owned()],
-    };
+    }];
+    if fixture.other_population {
+        universes.push(PopulationUniverse {
+            population: filament_checked::key::DeclarationKey {
+                package: "acme/orders".to_owned(),
+                node: OTHER_POPULATION.to_owned(),
+            },
+            keys: vec!["g2".to_owned()],
+        });
+    }
     let request = ModelSimulationRequest {
         input: fsl_eval::simulation::model::ModelCheckInput::source(&fixture.package),
         packages: &fixture.packages,
         snapshots: &fixture.snapshots,
         initial: vec![fixture.initial.clone()],
-        universes: vec![universe],
+        universes,
         limits: fsl_eval::simulation::model::SubjectRunLimits {
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
@@ -169,14 +226,12 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
-        .expect("model subject built");
     let protocol = fixture
         .package
         .checked()
         .protocol("P")
         .expect("protocol checked");
-    let subject = ProtocolSubject {
+    ProtocolSubject {
         model: ModelSubject {
             simulation: request,
             proof_bounds: Vec::new(),
@@ -201,9 +256,7 @@ fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
         ],
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("default sc memory selected"),
-    };
-    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
-        .expect("protocol subject built")
+    }
 }
 
 fn send_transitions(

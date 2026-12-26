@@ -159,6 +159,19 @@ impl<'a> ModelSystem<'a> {
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Vec<filament_exact::Value>>, ExpansionFailure> {
+        self.record_values(value_type, state, budget, &[], ctx)
+    }
+
+    /// Use the same domain order and budget with a narrowed root record.
+    #[implements("FR-206-AC-14")]
+    pub(crate) fn record_values(
+        &self,
+        value_type: &filament_exact::ValueType,
+        state: &ModelSimState,
+        budget: &mut CandidateCount,
+        targets: &[crate::value::record_targets::RecordTarget],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<Vec<Value>>, ExpansionFailure> {
         let references: Vec<_> = rows_of(self, state.state(), ctx)?
             .into_iter()
             .map(|row| row.reference)
@@ -179,6 +192,7 @@ impl<'a> ModelSystem<'a> {
                 &clock_references,
                 self.types,
                 &self.record_orders,
+                targets,
                 ctx,
                 |ctx: &mut EvalContext<'_>| {
                     budget.charge(ctx).map_err(ModelKeyExpansionError::from)
