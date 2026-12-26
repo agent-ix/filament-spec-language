@@ -997,6 +997,50 @@ fn a_progressed_trace_is_monitored() {
     );
 }
 
+/// An incomplete progress assertion leaves later sample ticks readable.
+#[test]
+#[trace("FR-643-AC-2", "FR-643-AC-8", "FR-643-AC-12")]
+fn fixed_sample_reads_observations_after_incomplete_progress() {
+    let world = world();
+    let cancel = Cancel::new();
+    let mut session = world
+        .open(
+            &["Sampled"],
+            MonitorTraceKind::Progressed,
+            Some(samples_binding()),
+            DEFAULT_RETAINED_POSITIONS,
+        )
+        .expect("opens");
+    session.step(sample(&text(0)), &cancel).expect("first sample");
+    let retained = ProgressAssertion {
+        completeness: ProgressCompleteness::Incomplete,
+        ..progress(0)
+    };
+    session.assert_progress(retained, &cancel).expect("progress");
+    let latest = session.step(sample(&text(9)), &cancel).expect("later sample");
+    let status = &latest.statuses[0].1;
+    assert!(status.is_settled(), "{:?}", status.record().report().disposition);
+    let finished = session.finish(&cancel).expect("finishes");
+    let batch = |assertion| batch_over(&world, "Sampled", &TraceInput::Progressed {
+        trace: [0, 9]
+            .map(|level| spine::sample_position(&text(level)))
+            .to_vec(),
+        progress: assertion,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: samples_binding(),
+    });
+    assert!(matches!(
+        batch(retained).disposition,
+        spine::ClauseDisposition::Admit(_)
+    ));
+    let expected = batch(ProgressAssertion { watermark: 1, ..retained });
+    assert!(matches!(expected.disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)));
+    assert!(matches!(
+        finished.records[0].report().disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)
+    ));
+}
+
 #[test]
 #[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3")]
 fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {

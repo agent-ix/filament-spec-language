@@ -4942,6 +4942,28 @@ fn measured_at_grid(world: &crate::timed_world::World, q: u32) -> (Option<Ration
     (verdict.estimate, verdict.decision)
 }
 
+/// The rounded exponential law is the model measured at each disclosed grid.
+#[trace("FSpec-FR-420-AC-17", "FR-254-AC-1")]
+#[test]
+fn a_coarse_exponential_grid_changes_the_measured_model() {
+    let world = timed_world_with(
+        &[("a", &["phase"])],
+        &format!(
+            "pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+             post Ad using v on M::Call::a {{ self.phase = 1 }}\n\
+             delay M::Call::a ~ exponential(10000);\n\
+             workload Even on M {{ weight Call::a = 1; }}\n\
+             {}",
+            window_claim("probability >= 0.9 [eventually[0 ms, 0.0005 ms] holds(c.phase = 1)]")
+        ),
+    );
+    for (q, expected) in [(10, Decision::Rejected), (64, Decision::Accepted)] {
+        let verdict = one_witness(&world, "Probe", q, 7);
+        assert_eq!(verdict.basis.delay_grid_bits, Some(q));
+        assert_eq!(verdict.decision, expected, "q = {q}, estimate {:?}", verdict.estimate);
+    }
+}
+
 /// `send`'s window is `(2 ms, 4 ms]`, so every draw is in it, every sample
 /// sends and the event has probability 1.
 #[trace("FSpec-FR-420-AC-2")]
