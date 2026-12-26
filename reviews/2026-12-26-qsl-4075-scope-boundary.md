@@ -8,7 +8,7 @@ review_set: subset
 ---
 ## Summary
 
-The implementation owns only the packed CPU transition kernel and EN-1 admission/routing for its qualified finite subset. Existing EN-1 search and result settlement, the checked model producer, FR-294 preparation accounting, and the existing replay checker remain dependencies whose behavior is verified by parity.
+The implementation owns only the packed CPU transition kernel and EN-1 admission/routing for its qualified finite subset. The router selects native automatically only for fully admitted safety/reachability requests; other requests remain on the exact reference engine. Existing EN-1 search and result settlement, the checked model producer, FR-294 preparation accounting, and the existing replay checker remain dependencies whose behavior is verified by parity.
 
 ### Review selection
 

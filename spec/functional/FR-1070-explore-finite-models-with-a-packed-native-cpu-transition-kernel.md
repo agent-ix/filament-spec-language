@@ -22,8 +22,9 @@ state models. It adds no semantic rule to [FR-101](./FR-101-explore-finite-model
 [FR-120](./FR-120-simulate-a-checked-package-s-state-family.md), or
 [ADR-018](../decisions/ADR-018-temporal-properties-over-every-behaviour.md).
 The implementation compiles an explicitly admitted finite model shape into a
-packed CPU transition kernel and otherwise returns a typed refusal before
-search begins.
+packed CPU transition kernel. The EN-1 router selects the existing reference
+engine for requests outside the native profile; the native provider also
+returns a typed refusal if it is invoked for an unsupported model.
 
 ## Inputs
 
@@ -37,9 +38,12 @@ search begins.
 
 ## Outputs
 
-- The same EN-1 outcome and canonical state/transition accounting as FR-101.
-- A typed, source-located refusal when any model construct is outside the
-  qualified finite-layout profile.
+- The same EN-1 outcome and canonical state/transition accounting as FR-101
+  for a request admitted by the native profile.
+- The existing exact reference-engine result for a request outside that
+  profile.
+- A typed, source-located refusal if native preparation is invoked for a
+  construct outside the qualified finite-layout profile.
 
 ## Behavior
 
@@ -49,6 +53,12 @@ search begins.
 - When the EN-1 router selects the native kernel, it SHALL apply a
   published admission profile that enumerates supported constructs, finite
   value domains and excluded constructs with their typed refusal causes.
+- When the EN-1 router receives a safety or reachability request, it SHALL
+  select the native kernel only if the complete model and requested capability
+  fall within the published profile; otherwise it SHALL route the request to
+  the current exact reference engine.
+- When a request requires liveness, fairness, symmetry or product exploration,
+  the EN-1 router SHALL route it to the current exact reference engine.
 - While native-kernel preparation is active, the EN-1 router SHALL apply FR-294's
   `prepare.compile_work_units` and `prepare.code_bytes` limits and cancellation
   handle.
@@ -59,8 +69,8 @@ search begins.
   transition kernel SHALL stop with the existing typed resource outcome or
   refuse the model before search; it SHALL NOT truncate values or merge keys.
 - When the model contains a construct outside the qualified profile, the
-  engine SHALL return a stable typed refusal naming that construct and its
-  source locus before search begins.
+  native provider SHALL return a stable typed refusal naming that construct
+  and its source locus before search begins if it is invoked.
 - When the native engine completes an EN-1 request, it SHALL preserve FR-101's
   limits, horizon, cancellation, outcome and accounting semantics and
   ADR-018's verdict-strength rules.
@@ -78,7 +88,7 @@ search begins.
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-1070-AC-1 | For every supported finite-layout fixture, packed state encoding is injective over the declared domain and native results match EN-1's counts, verdict, canonical order, and limit outcome. | Test |
-| FR-1070-AC-2 | For each unsupported construct in the published support profile, preparation refuses before search with a stable typed cause and source locus. | Test |
+| FR-1070-AC-2 | For each construct outside the native profile, the router selects the exact reference engine; direct native preparation returns a stable typed refusal with source locus and starts no search. | Test |
 | FR-1070-AC-3 | Every native counterexample fixture replays through the existing runtime to the same verdict and ordered trace. | Test |
 | FR-1070-AC-4 | Requests that require liveness, fairness, symmetry, or product exploration reach their current exact EN-1 implementations until that capability has separate parity evidence and explicit admission. | Inspection |
 | FR-1070-AC-5 | The published admission profile lists each supported construct and finite value domain, and each excluded construct's typed refusal cause and source-locus rule. | Inspection |

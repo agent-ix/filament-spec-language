@@ -5,10 +5,12 @@
 **GO** for a bounded, separately reviewed implementation proposal. Generate a
 model-specific transition kernel from checked FSL input and keep EN-1's
 existing search, result settlement, and replay contracts authoritative. The
-first implementation should be a CPU-only, safety/reachability slice. It must
-refuse every construct outside its explicitly qualified subset. This is not a
-claim that the full feature is implemented or that the reported Warpspec
-speedups transfer to FSL.
+first implementation should be a CPU-only, safety/reachability slice. The
+router selects it automatically only when the entire request matches its
+published profile; other requests use the existing exact reference engine.
+Once native preparation starts, typed refusals and failures do not trigger a
+silent switch. This is not a claim that the full feature is implemented or
+that the reported Warpspec speedups transfer to FSL.
 
 Do not route this through the existing scalar execution backend seam. ADR-029
 EB-1's `ExecutionBackend` evaluates selected package entries and clauses; EB-7
@@ -65,11 +67,11 @@ settlement.
   their existing exact path for the first slice unless each is separately
   qualified. In particular, a safety-only generated path must not claim an
   every-behaviour liveness result.
-- Refuse recursively unbounded or dynamically shaped values, unbounded
-  integers, unsupported maps/sets/sequences, dynamic calls, or other shapes
-  unless a finite layout and exact transition semantics are proven. Produce a
-  stable typed refusal naming the construct and source locus; do not guess a
-  bound.
+- Route recursively unbounded or dynamically shaped values, unbounded
+  integers, unsupported maps/sets/sequences, dynamic calls, and other
+  out-of-profile shapes to the current exact reference engine; do not guess a
+  finite bound. If native preparation is invoked for one, return a stable
+  typed refusal naming the construct and source locus.
 - Treat `fsl-aot` as an evaluated alternative only. ADR-029 EB-6 specifies an
   AOT contract for checked function/clause evaluation through a driver
   generator and PL-3 framing. It does not define a whole-model search engine
@@ -108,4 +110,4 @@ and retain EN-1 as the sole route.
 
 - [Warpspec author report](https://praveenperera.com/blog/tla-model-checking-4600x-faster-on-a-gpu/)
 - [Warpspec architecture](https://github.com/praveenperera/warpspec/blob/master/docs/architecture.md)
-- FSL [FR-101](../functional/FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md), FR-120, ADR-018, ADR-029, and `fsl-bench/BENCHMARKING.md`.
+- FSL [FR-101](spec/functional/FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md), FR-120, ADR-018, ADR-029, and `fsl-bench/BENCHMARKING.md`.

@@ -37,13 +37,18 @@ state-space exploration, temporal product work, and verdict settlement.
 
 ## Decision
 
-Put an optional packed native transition kernel behind the EN-1 engine
-provider. Keep FR-101's search contract and ADR-018's result/replay contract
-authoritative. The first slice is CPU-only and restricted to an explicitly
-qualified finite-layout subset; all other model constructs refuse before
-search. Choose the crate boundary during implementation design based on the
-existing dependency graph, with no reverse dependency from `fsl-analyze` into
-the generator.
+Put a packed native transition kernel behind the EN-1 engine provider. The
+router automatically selects it for safety/reachability requests only when
+the complete model and requested capability match the published native
+profile; all other requests use the current exact reference engine. This is
+internal provider routing, with no caller-visible engine selector. If native
+preparation is invoked for an unsupported model or fails after selection, its
+typed refusal or failure is returned; it does not silently switch engines.
+Keep FR-101's search contract and ADR-018's result/replay contract
+authoritative. The first slice is CPU-only and restricted to the explicitly
+qualified finite-layout subset. Choose the crate boundary during
+implementation design based on the existing dependency graph, with no reverse
+dependency from `fsl-analyze` into the generator.
 
 Do not implement this as a new `fsl-aot` target or as an `fsl-jit` mode. Those
 seams prepare and run checked function/clause evaluation; a model explorer
@@ -52,9 +57,10 @@ replay. Reusing those names would obscure distinct contracts and make parity
 and admission harder to review.
 
 Keep liveness, fairness, symmetry, and temporal product search on their
-existing exact path until separately qualified. Do not add silent fallback.
-Use EN-1 as the semantic reference and replay every generated counterexample
-through the existing runtime.
+existing exact path until separately qualified. Preflight route selection is
+explicit and based on the support profile; do not fall back after native
+preparation starts. Use EN-1 as the semantic reference and replay every
+generated counterexample through the existing runtime.
 
 ## Consequences
 

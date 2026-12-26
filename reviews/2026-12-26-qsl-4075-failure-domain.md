@@ -8,7 +8,7 @@ review_set: subset
 ---
 ## Summary
 
-Examined transition generation, state identity, resource stops, cancellation, unsupported constructs, graph termination, and counterexample replay. The draft covers lossy packing, typed refusals, preparation limits, exact search, and replay. Cycles and graph termination remain owned by FR-101's visited-state exploration.
+Examined transition generation, state identity, resource stops, cancellation, unsupported constructs, graph termination, and counterexample replay. The router preflights complete eligibility; out-of-profile requests use the reference engine, and a post-selection refusal or failure propagates without switching engines. The draft covers lossy packing, preparation limits, exact search, and replay. Cycles and graph termination remain owned by FR-101's visited-state exploration.
 
 ### Review selection
 

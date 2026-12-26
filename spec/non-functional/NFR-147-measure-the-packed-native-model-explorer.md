@@ -38,15 +38,18 @@ retain exact EN-1 behavior.
 |--------|--------|-----------|--------|
 | Result parity | Exact agreement with EN-1 for all admitted workloads and replay fixtures | Zero count, verdict, order, limit, or replay differences | Live differential benchmark and conformance tests |
 | Successor-heavy search time | Lower median than EN-1 on at least one predeclared successor-heavy axis | Improvement exceeds measured session noise | Same-host paired live A/B benchmark, five rounds per side |
-| Other admitted axis search time | Report ratio to EN-1 for every completed axis | No regression greater than measured session noise without a decision | Same-host paired live A/B benchmark, five rounds per side |
+| Other native-admitted axis search time | Report ratio to EN-1 for every completed axis admitted by the native profile | No regression greater than measured session noise without a decision | Same-host paired live A/B benchmark, five rounds per side |
 | Memory and preparation cost | Report peak RSS, stored state bytes, and prepare/compile time separately | No hidden omission; report all runs and workload sizes | Probe counters and live process measurements |
 
 ## Verification
 
 Run the existing `mc/state_graph`, `mc/safety`, `mc/liveness`,
 `mc/frame_candidates`, and `mc/observation` axes plus finite checked-package
-fixtures. Compare EN-1 and the native engine using the live A/B procedure in
-`fsl-bench/BENCHMARKING.md`. Run one-factor ablations for seen-set strategy,
+fixtures. Record the EN-1 baseline on every axis; compare native only on axes
+whose workload is admitted by the native profile. In particular,
+`mc/liveness` is baseline-only for the first slice. Compare EN-1 and native
+using the live A/B procedure in `fsl-bench/BENCHMARKING.md`. Run one-factor
+ablations for seen-set strategy,
 level-parallel search, compact state storage, and fingerprint/spill choices;
 record combined settings separately. A fingerprint configuration cannot
 qualify an exact result unless a lossless collision check is demonstrated.
