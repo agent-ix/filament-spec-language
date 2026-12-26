@@ -439,6 +439,13 @@ result carries the `late` list:
   setting, bound, required amount and the denied visit's diagnostic location,
   with no truth value; an activation already settled on complete exact support
   keeps its verdict.
+- When the cover is exact and no observation supplies an interval stamp, the
+  evaluator SHALL locate the inclusive stamp interval in canonical order
+  before scanning positions.
+  Stamp-index comparisons do not read a temporal position and do not count
+  as visits. Within the interval, visit positions in the operator's direction.
+  Equal-stamp valuation checks read the whole group at that stamp in
+  canonical order.
 
 ### Entry through the spine
 
@@ -505,6 +512,7 @@ as its own ticket, referenced from QSL-1493; it is not part of this repository.
 | FR-501-AC-31 | TC-1295 rows 45–47, run over both source and checked-package routes with equal caller sources, preserve the false verdict, `closed-scope` basis and position-1 decision support while rendering every atom use with its exact whole caller text and captured expression locus. This holds for byte-identical and differently spelled shared atoms and descending captured occurrence ordinals. Neither route chooses a candidate by rank, changes checked atom identity or adds an attribution refusal. | Test |
 | FR-501-AC-32 | TC-1295's timestamped aggregate controls use each captured consuming use for named aggregates and decision-support names on both routes, retaining exact authored duration bounds and omitted or explicit default min_count in the label. The supported trace-subject and supplied-sample forms preserve those names and loci on source and package routes; model-subject window aggregates retain FR-194 and FR-330-AC-8's compile refusal. The original evaluator result, basis, support positions and insufficient-data counts are unchanged, without attribution refusal or a new outcome row. | Test |
 | FR-501-AC-33 | `eventually[0,5] holds(p)` `on each` with a guard true only at position 0, `p` true at stamp 0 and a second position stamped 500: with scope `Closed` and `Complete { through: 100 }` the outcome is `pending` with basis `unsettled`; with `Complete { through: 505 }` it is `success` with basis `closed-scope`; with scope `Open` and `through` 505 it is `pending`. A `run` and a `monitor` session over the same records report the same. | Test |
+| FR-501-AC-34 | For an exact point trace with one true valuation per tick and closed complete progress through the last window, `always[0,2] holds(p)` `on each` holds at 8,000 and 16,000 positions. At N positions it scans exactly `3N - 3` eligible positions, visits N operator instances and performs N atom lookups. No out-of-window position consumes a scan visit. | Test |
 
 ## Dependencies
 
