@@ -10,13 +10,9 @@ use ix_trace_rs::implements;
 /// option (FR-026).
 #[implements("FR-026-AC-9")]
 pub(super) fn for_stop(operation: Operation, cause: &RunCause) -> Option<&'static str> {
-    if matches!(
+    if !matches!(
         operation,
-        Operation::Analyze
-            | Operation::Prove
-            | Operation::Replay
-            | Operation::Generate
-            | Operation::Export
+        Operation::Execute | Operation::Check | Operation::Package
     ) {
         return None;
     }
@@ -58,6 +54,7 @@ mod tests {
                 (Operation::Analyze, false),
                 (Operation::Prove, false),
                 (Operation::Replay, false),
+                (Operation::Monitor, false),
                 (Operation::Generate, false),
                 (Operation::Export, false),
             ] {
