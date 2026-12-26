@@ -8,6 +8,59 @@ use fsl_replay::test_support::FixtureContext;
 
 use super::{command, json, source, trace, Value};
 
+pub(super) fn assert_observed_view(counterexample: Value) {
+    let document = json!({
+        "format": "filament-outcome/1",
+        "operation": "monitor",
+        "last_stage": "S6a",
+        "category": "violation",
+        "items": [{
+            "request_index": 0,
+            "clause": "SafeStopWithin3Steps",
+            "result": "refuted",
+            "category": "violation",
+            "cause": null,
+            "axes": {"activation": "active", "execution": "completed",
+                     "settlement": "closed-scope", "truth": "false"},
+            "counterexample": counterexample
+        }],
+        "diagnostics": [],
+        "artifacts": [],
+        "result": null
+    });
+    let outcome =
+        fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let fixture = FixtureContext::new();
+    let view = query_view(
+        QuerySubject::<(), (), (), ()>::TraceCounterexample {
+            outcome: &outcome,
+            item: 0,
+        },
+        &ViewQueryOptions {
+            bound: NonZeroU64::new(4).unwrap(),
+            form: RenderForm::Json,
+        },
+        &fsl_inspect::RenderSources::from_sources([]),
+        InspectLimits::default(),
+        fsl_replay::RenderLimits::default(),
+        fixture.bounds().cancel(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
+    .into_value();
+    assert!(view.complete);
+    let view: Value = serde_json::from_str(view.rendered.as_str()).unwrap();
+    assert_eq!(
+        view["view"]["data"],
+        json!({
+            "trace": "observed",
+            "prefix": counterexample["prefix"],
+            "loop": counterexample["loop"]
+        })
+    );
+}
+
 const MODEL: &str = r#"
 language "ix:native" edition "1-draft";
 domain "example/brake";

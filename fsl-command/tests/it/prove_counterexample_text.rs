@@ -13,23 +13,24 @@ mod state_view;
 const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"example/review\";\n\
     enum Status { Planned, Ready, Blocked, InReview }\n\
-    object Change identity (id) {\n\
+    enum Image { First, Second }\n\
+    object Incident identity (id) {\n\
       id: Int[0, 9];\n\
       status: Status;\n\
       operation to_blocked(): Boolean modifies self.status;\n\
-      operation to_review(image: Status, passes: Boolean): Boolean modifies self.status;\n\
+      operation retest(image: Image, passes: Boolean): Boolean modifies self.status;\n\
     }\n\
-    population changes: Change;\n";
+    population changes: Incident;\n";
 
 const PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile values = \"filament.value.complete/v1\";\n\
     profile paths = \"filament.temporal.infinite-trace/v1\";\n\
     model R = \"example/review\";\n\
-    pre CanBlock using values on R::Change::to_blocked { self.status = R::Status::Planned }\n\
-    post Blocks using values on R::Change::to_blocked { self.status = R::Status::Blocked }\n\
-    pre CanReview using values on R::Change::to_review { self.status = R::Status::Blocked and image = R::Status::Planned and passes }\n\
-    post Reviews using values on R::Change::to_review { self.status = R::Status::InReview }\n\
-    temporal NeverInReview using paths over (c: R::Change) clock \"model-steps\" on origin {\n\
+    pre CanBlock using values on R::Incident::to_blocked { self.status = R::Status::Planned }\n\
+    post Blocks using values on R::Incident::to_blocked { self.status = R::Status::Blocked }\n\
+    pre CanReview using values on R::Incident::retest { self.status = R::Status::Blocked and image = R::Image::First and passes }\n\
+    post Reviews using values on R::Incident::retest { self.status = R::Status::InReview }\n\
+    temporal NeverInReview using paths over (c: R::Incident) clock \"model-steps\" on origin {\n\
       always holds(c.status != R::Status::InReview)\n\
     }\n";
 
@@ -43,8 +44,8 @@ const START: &str = r#"{
     "population": "ix://example/review/changes",
     "complete": true,
     "objects": [{
-      "key": "c1",
-      "type": "ix://example/review/Change",
+      "key": "incident",
+      "type": "ix://example/review/Incident",
       "fields": {"id": {"integer": "1"}, "status": {"variant": {"type": "ix://example/review/Status", "case": "Planned"}}}
     }]
   }]
@@ -65,7 +66,7 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
     std::fs::write(dir.join("model.fsl"), MODEL).unwrap();
     std::fs::write(dir.join("program.fsl"), PROGRAM).unwrap();
     std::fs::write(dir.join("start.json"), START).unwrap();
-    let request = json!({"format": "native-prove/1", "request": {
+    let mut request = json!({"format": "native-prove/1", "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "documents": [{"file": "start.json"}],
         "program": {"source": source("program.fsl")},
@@ -83,7 +84,7 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
     let review = text.find("InReview").unwrap_or_else(|| panic!("{text}"));
     assert!(blocked < review, "{text}");
     assert!(
-        text.contains("Change::to_review(Planned, true) on c1"),
+        text.contains("Incident::retest(First, true) on incident"),
         "{text}"
     );
     let named = fsl_command::render_sources(&result.sources)
@@ -91,7 +92,7 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
         .unwrap()
         .join("\n");
     assert!(
-        named.contains("Change::to_review(image = Planned, passes = true) on c1"),
+        named.contains("Incident::retest(image = First, passes = true) on incident"),
         "{named}\n{}",
         item["counterexample"]
     );
@@ -102,17 +103,36 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
     let repeated = fsl_command::render_sources(&result.sources)
         .counterexample_lines(&repeated)
         .unwrap();
+    let step = repeated
+        .iter()
+        .position(|line| {
+            line == "    step 3: Incident::retest(image = First, passes = true) on incident"
+        })
+        .unwrap_or_else(|| panic!("{repeated:?}"));
     assert!(
-        repeated.windows(2).any(|pair| {
-            pair[0] == "    step 3: Change::to_review(image = Planned, passes = true) on c1"
-                && !pair[1].starts_with("      ")
-        }),
+        repeated
+            .get(step + 1)
+            .is_none_or(|line| !line.starts_with("      ")),
         "{repeated:?}"
+    );
+
+    request["format"] = json!("native-analyze/1");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let analyzed = command::analyze(&path, &mut crate::negotiation::Fr290, &Cancel::new()).unwrap();
+    let item = &analyzed.value.as_value()["items"][0];
+    assert_eq!(item["record"]["result"], "refuted", "{item}");
+    let analyzed_text = fsl_command::render_sources(analyzed.sources())
+        .counterexample_lines(&item["counterexample"])
+        .unwrap()
+        .join("\n");
+    assert!(
+        analyzed_text.contains("Incident::retest(image = First, passes = true) on incident"),
+        "{analyzed_text}"
     );
 }
 
 #[test]
-#[trace("FR-865-AC-27")]
+#[trace("FR-865-AC-27", "FR-297-AC-11")]
 fn an_observed_rover_counterexample_names_the_recorded_states() {
     let state = |name: &str| {
         json!({"document": {
@@ -122,6 +142,12 @@ fn an_observed_rover_counterexample_names_the_recorded_states() {
     };
     let counterexample = json!({
         "trace": "observed",
+        "kind": "formula",
+        "fairness": [],
+        "over_binding": null,
+        "initial_state": null,
+        "interval": {"lower": "0", "upper": "3"},
+        "trace_position": 0,
         "prefix": [state("t0-driving"), state("t1-lidar-lost"), state("u2-still-driving")],
         "loop": [state("u5-stopped")]
     });
@@ -140,4 +166,5 @@ fn an_observed_rover_counterexample_names_the_recorded_states() {
             .unwrap_or_else(|| panic!("{text}"))
             .1;
     }
+    state_view::assert_observed_view(counterexample);
 }
