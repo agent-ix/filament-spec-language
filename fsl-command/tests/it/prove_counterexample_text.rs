@@ -7,6 +7,9 @@ use fsl_command::command;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+#[path = "counterexample_state_view.rs"]
+mod state_view;
+
 const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"example/review\";\n\
     enum Status { Planned, Ready, Blocked, InReview }\n\
@@ -79,7 +82,18 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
     let blocked = text.find("Blocked").unwrap_or_else(|| panic!("{text}"));
     let review = text.find("InReview").unwrap_or_else(|| panic!("{text}"));
     assert!(blocked < review, "{text}");
-    assert!(text.contains("Change::to_review(Planned, true) on c1"), "{text}");
+    assert!(
+        text.contains("Change::to_review(Planned, true) on c1"),
+        "{text}"
+    );
+    let named = fsl_command::render_sources(&result.sources)
+        .counterexample_lines(&item["counterexample"])
+        .unwrap()
+        .join("\n");
+    assert!(
+        named.contains("Change::to_review(image = Planned, passes = true) on c1"),
+        "{named}"
+    );
 }
 
 #[test]
@@ -96,9 +110,19 @@ fn an_observed_rover_counterexample_names_the_recorded_states() {
         "prefix": [state("t0-driving"), state("t1-lidar-lost"), state("u2-still-driving")],
         "loop": [state("u5-stopped")]
     });
-    let text = fsl_inspect::counterexample_lines(&counterexample).unwrap().join("\n");
+    let text = fsl_inspect::counterexample_lines(&counterexample)
+        .unwrap()
+        .join("\n");
     let mut remaining = text.as_str();
-    for name in ["t0-driving", "t1-lidar-lost", "u2-still-driving", "u5-stopped"] {
-        remaining = remaining.split_once(name).unwrap_or_else(|| panic!("{text}")).1;
+    for name in [
+        "t0-driving",
+        "t1-lidar-lost",
+        "u2-still-driving",
+        "u5-stopped",
+    ] {
+        remaining = remaining
+            .split_once(name)
+            .unwrap_or_else(|| panic!("{text}"))
+            .1;
     }
 }

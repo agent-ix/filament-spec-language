@@ -249,8 +249,8 @@ naming each omitted step by section and zero-based position.
 The JSON data carries `trace`, `prefix` and `loop`. Observed positions retain
 their `document`. Model steps retain their `transition` with ordered typed
 arguments and their `post_state: {key}`. A model step also carries
-`state_value`, the semantic TypedValue of the canonical model simulation
-state at that key. When the key does not encode that supported state form,
+`state_value`, the semantic map of the canonical model simulation state at
+that key, preserving the typed values stored within it. When the key does not encode that supported state form,
 `state_value` is null. Inspection does not reconstruct observations from
 external documents or establish replay validity. The outcome and its state
 loci have the same wire members before and after inspection.

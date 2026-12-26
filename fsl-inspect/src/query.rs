@@ -130,6 +130,13 @@ pub enum QuerySubject<'a, S = (), T = (), F = (), R = ()> {
         /// The producer's certification label.
         certification: Option<fsl_replay::Certification>,
     },
+    /// A model or observed trace counterexample retained in a schema-read outcome.
+    TraceCounterexample {
+        /// The original outcome document.
+        outcome: &'a fsl_replay::OutcomeDocumentRead,
+        /// Zero-based position of the item in the outcome.
+        item: usize,
+    },
     /// A finite trace or lasso.
     Trace {
         /// The trace shape.
@@ -153,7 +160,7 @@ impl<S, T, F, R> QuerySubject<'_, S, T, F, R> {
             Self::Package { .. } => "package",
             Self::Node { .. } => "node",
             Self::Outcome { .. } => "outcome",
-            Self::Counterexample { .. } => "counterexample",
+            Self::Counterexample { .. } | Self::TraceCounterexample { .. } => "counterexample",
             Self::Trace { .. } => "trace",
             Self::StateGraph(_) | Self::ModelCheckStateGraph(_) => "state-graph",
         }
@@ -467,6 +474,15 @@ where
         } => {
             View::Trace(trace_view(shape, states, deciding, &mut budget, cancel).map_err(inspect)?)
         }
+        QuerySubject::TraceCounterexample { outcome, item } => View::TraceCounterexample(
+            crate::counterexample_view::trace_counterexample_view(
+                outcome.items().get(item).and_then(|item| item.get("counterexample")),
+                &mut budget,
+                cancel,
+                bounds,
+                storage,
+            ).map_err(inspect_failure)?,
+        ),
         QuerySubject::StateGraph(graph) => {
             View::StateGraph(state_graph_view(graph, &mut budget, cancel).map_err(inspect)?)
         }

@@ -125,6 +125,7 @@ impl fmt::Display for RenderCause {
 pub struct RenderSources {
     sources: Vec<Source>,
     source_map: Option<Arc<PackageSourceMap>>,
+    counterexample_operations: crate::CounterexampleOperations,
 }
 
 impl fmt::Debug for RenderSources {
@@ -151,6 +152,7 @@ impl RenderSources {
         Self {
             sources: retained,
             source_map: None,
+            counterexample_operations: crate::CounterexampleOperations::default(),
         }
     }
 
@@ -158,6 +160,18 @@ impl RenderSources {
     pub fn with_source_map(mut self, source_map: Arc<PackageSourceMap>) -> Self {
         self.source_map = Some(source_map);
         self
+    }
+
+    /// Retain checked signatures for text rendering of model counterexamples.
+    pub fn with_counterexample_operations(mut self, operations: crate::CounterexampleOperations) -> Self {
+        self.counterexample_operations = operations;
+        self
+    }
+
+    /// Render a counterexample payload's ordered steps using available checked
+    /// signatures. See [`crate::counterexample_lines`] for positional rendering.
+    pub fn counterexample_lines(&self, value: &serde_json::Value) -> Option<Vec<String>> {
+        crate::counterexample_text::lines_with_operations(value, &self.counterexample_operations)
     }
 
     fn get(&self, region: &SourceRegion) -> Option<&Source> {
@@ -364,7 +378,7 @@ where
         (RenderForm::Dot, View::Package(_)) => return Err(unsupported("package", form)),
         (RenderForm::Dot, View::Node(_)) => return Err(unsupported("node", form)),
         (RenderForm::Dot, View::Outcome(_)) => return Err(unsupported("outcome", form)),
-        (RenderForm::Dot, View::Counterexample(_)) => {
+        (RenderForm::Dot, View::Counterexample(_) | View::TraceCounterexample(_)) => {
             return Err(unsupported("counterexample", form));
         }
     }
@@ -648,7 +662,7 @@ fn outcome_text(
         for key in ["counterexample", "trace"] {
             if let Some(value) = item_wire.get(key).filter(|value| !value.is_null()) {
                 if let Some(lines) = (key == "counterexample")
-                    .then(|| crate::counterexample_text::counterexample_lines(value))
+                    .then(|| sources.counterexample_lines(value))
                     .flatten()
                 {
                     for line in lines {
@@ -1161,6 +1175,8 @@ enum JsonViewBody<'a> {
     Node(NodeJson<'a>),
     Outcome(OutcomeJson<'a>),
     Counterexample(CounterexampleJson<'a>),
+    #[serde(rename = "counterexample")]
+    TraceCounterexample(&'a crate::counterexample_view::TraceCounterexampleView<'a>),
     Trace(TraceJson<'a>),
     StateGraph(SimulationGraphJson),
     ModelCheckStateGraph(ModelCheckGraphJson<'a>),
@@ -1448,6 +1464,7 @@ where
         View::Counterexample(counterexample) => {
             JsonViewBody::Counterexample(counterexample_json(counterexample, wire)?)
         }
+        View::TraceCounterexample(counterexample) => JsonViewBody::TraceCounterexample(counterexample),
         View::Trace(trace) => JsonViewBody::Trace(trace_json(trace)),
         View::StateGraph(graph) => {
             JsonViewBody::StateGraph(simulation_graph_json(graph, encode_limit)?)
@@ -1880,6 +1897,12 @@ where
         }
         View::Outcome(outcome) => outcome_text(writer, outcome.document, Some(outcome), sources),
         View::Counterexample(counterexample) => counterexample_text(writer, counterexample),
+        View::TraceCounterexample(counterexample) => {
+            for line in crate::counterexample_text::view_lines(counterexample, &sources.counterexample_operations) {
+                writer.unit(|| format!("{line}\n"))?;
+            }
+            Ok(())
+        }
         View::Trace(trace) => trace_text(writer, trace),
         View::StateGraph(graph) => {
             writer.unit(|| format!("State graph (partial: {})\n", graph.partial))?;
