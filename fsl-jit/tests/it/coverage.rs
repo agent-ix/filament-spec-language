@@ -135,7 +135,7 @@ fn the_published_coverage_lists_the_value_floor() {
 #[trace("TC-1381", "FR-560-AC-8", "FR-563-AC-1")]
 #[test]
 fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
-    let package = package_of(
+    let source =
         "union Choice { Number(Int[0, 9]), Flag(Boolean) }\n\
          union Mixed { Safe(Integer), Timed(Timestamp) }\n\
          function add using v(a: Integer, b: Integer): Integer pure { a + b }\n\
@@ -144,8 +144,8 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
          function makeFlag using v(value: Boolean): Choice pure { Choice::Flag(value) }\n\
          function inspect using v(value: Choice): Integer pure { case value { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
          function sequence using v(): Sequence<Integer>[3, 3] pure { seq(i in 1 .. 3: i) }\n\
-         function mixedIdentity using v(value: Mixed): Mixed pure { value }\n",
-    );
+         function mixedIdentity using v(value: Mixed): Mixed pure { value }\n";
+    let package = package_of(source);
     let prepared = prepare(
         &package,
         &[
@@ -190,12 +190,12 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         panic!("the parity number union member is constructed");
     };
     let parity_number: Arc<[Value]> = vec![parity_number].into();
-    let parity_source = b"union Choice { Number(Int[0, 9]), Flag(Boolean) };".to_vec();
+    let parity_source = source.as_bytes().to_vec();
     let source_files = vec![SourceFile {
         path: "union.native".to_owned(),
         bytes: parity_source.clone(),
     }];
-    let package = Arc::new(package);
+    let parity_package = Arc::new(package_of(source));
     let mut parity_inputs = ParityInputs::new(parity_corpus.path());
     parity_inputs.count = 0;
     parity_inputs.functions.extend([
@@ -203,7 +203,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             id: "union-parameter-without-case".to_owned(),
             source: parity_source.clone(),
             source_files: source_files.clone(),
-            package: Arc::clone(&package),
+            package: Arc::clone(&parity_package),
             function: "identity".to_owned(),
             arguments: vec![Arc::clone(&parity_number)],
         },
@@ -211,7 +211,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             id: "union-parameter-with-case".to_owned(),
             source: parity_source.clone(),
             source_files: source_files.clone(),
-            package: Arc::clone(&package),
+            package: Arc::clone(&parity_package),
             function: "inspect".to_owned(),
             arguments: vec![Arc::clone(&parity_number)],
         },
@@ -219,7 +219,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             id: "seq-without-arguments".to_owned(),
             source: parity_source,
             source_files,
-            package,
+            package: parity_package,
             function: "sequence".to_owned(),
             arguments: vec![Vec::<Value>::new().into()],
         },
