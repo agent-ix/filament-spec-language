@@ -953,6 +953,8 @@ pub struct SourceSubjectRun<'a> {
     pub result: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
     /// Whether the closed trace had no active clause instance.
     pub inactive: bool,
+    /// The actual false position of the observed-position root.
+    pub observed_false: Option<u64>,
     /// The last data-shortfall atom read.
     pub undefined_atom: Option<usize>,
     /// The first undefined reading other than a data shortfall.
@@ -1032,16 +1034,22 @@ pub fn run_source_subject<'a>(
     }
     let len = samples.len();
     let mut letters = TraceSubjectLetters::new(package, node, samples, max_window_values, len);
-    let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
-        node.clause(),
-        TemporalTrace::Finite { len },
-        &mut letters,
-        ctx,
-    );
+    let (result, inactive, observed_false) =
+        if fsl_eval::temporal::observed_root_atom(node.clause()).is_some() {
+            let (result, at) =
+                fsl_eval::temporal::evaluate_observed_root(node.clause(), len, &mut letters, ctx);
+            (result, false, at)
+        } else {
+            let (result, inactive) = fsl_eval::temporal::evaluate_reporting_inactive(
+                node.clause(), TemporalTrace::Finite { len }, &mut letters, ctx,
+            );
+            (result, inactive, None)
+        };
     Ok(SourceSubjectRun {
         node,
         result,
         inactive,
+        observed_false,
         undefined_atom: letters.undefined_atom,
         first_undefined: letters.first_undefined.take(),
         atom_values: letters.atom_values,

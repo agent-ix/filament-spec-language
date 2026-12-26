@@ -1751,7 +1751,7 @@ fn check_behaviours<'a>(
             bounded: profile == TemporalProfile::EventPositionFalseExtension,
         }
     };
-    let (operators, _) = checked_operators(&form.body, &reading, &mut temporal_causes)?;
+    let (operators, _) = checked_operators(&form.body, &reading, None, &mut temporal_causes)?;
     found.extend(temporal_causes.into_iter().map(Found::Temporal));
     // A condition is lowered only when the clause's quantifiers and object
     // parameters resolved, and it checked clean before.

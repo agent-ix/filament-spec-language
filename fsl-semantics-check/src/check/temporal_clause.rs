@@ -6,7 +6,7 @@
 //! (`profile.rs`'s [`TemporalProfile`] catalog). Each temporal operator's
 //! interval is built into a validated [`TemporalInterval`]:
 //!
-//! - under a bounded profile every operator needs a closed interval, so an
+//! - under a bounded profile every interval operator needs a closed interval, so an
 //!   operator with none refuses `unsupported_construct`/`expression-form`
 //!   at the operator and an `[a,*]` interval refuses the same way at the
 //!   interval; the clause then has a horizon, the greatest sum of interval
@@ -430,6 +430,7 @@ pub(crate) enum IntervalReading<'r> {
 pub(crate) fn checked_operators(
     formula: &TemporalFormulaForm,
     reading: &IntervalReading<'_>,
+    observed_root: Option<TemporalNodeId>,
     refusals: &mut Vec<TemporalCause>,
 ) -> Result<(Vec<CheckedOperator>, Vec<Span>), StageFailure<SemanticCheckRefusal>> {
     let bounded = matches!(reading, IntervalReading::Steps { bounded: true });
@@ -441,7 +442,7 @@ pub(crate) fn checked_operators(
         };
         let interval = match (&operator.interval, is_temporal(operator.operator), reading) {
             (Some(_), false, _) => return Err(fault("connective-carries-no-interval")),
-            (None, true, _) if bounded => {
+            (None, true, _) if bounded && Some(id) != observed_root => {
                 refusals.push(TemporalCause::MissingInterval {
                     span: operator.operator_span,
                 });
@@ -872,8 +873,10 @@ fn check_clause(
         (Some(reader), _) => IntervalReading::Timed(reader),
         (None, _) => IntervalReading::Steps { bounded },
     };
+    let observed_root = source_observed_root(form, profile, types.first(), declarations, exact)?;
     let mut refusals: Vec<TemporalCause> = Vec::new();
-    let (operators, punctual) = checked_operators(&form.formula, &reading, &mut refusals)?;
+    let (operators, punctual) =
+        checked_operators(&form.formula, &reading, observed_root, &mut refusals)?;
     let model_subject = matches!(types.first(), Some(ValueType::Reference(_)));
     let mut aggregates = BTreeMap::new();
     let mut window_nominal_nodes = BTreeMap::new();
@@ -1069,7 +1072,7 @@ fn check_clause(
         return Err(refuse(first));
     }
 
-    let horizon = if bounded {
+    let horizon = if bounded && observed_root.is_none() {
         Some(formula_horizon(declaration, declarations)?)
     } else {
         None
@@ -1194,6 +1197,55 @@ fn check_clause(
     )
     .map_err(stopped)?;
     Ok((clause, facts))
+}
+
+#[implements("FR-326-AC-8")]
+fn source_observed_root(
+    form: &TemporalClauseForm,
+    profile: TemporalProfile,
+    subject: Option<&ValueType>,
+    declarations: &TemporalDeclarations<'_>,
+    exact: Exact<'_>,
+) -> Result<Option<TemporalNodeId>, StageFailure<SemanticCheckRefusal>> {
+    use filament_semantic_value::declaration::CompositeShape;
+
+    if profile != TemporalProfile::EventPositionFalseExtension
+        || !matches!(form.activation, ActivationForm::Origin)
+        || !form.captures.is_empty()
+    {
+        return Ok(None);
+    }
+    let root = form.formula.root();
+    let Some(TemporalNodeForm::Operator(operator)) = form.formula.node(root) else {
+        return Ok(None);
+    };
+    let [operand] = operator.operands.as_slice() else {
+        return Ok(None);
+    };
+    if operator.operator != TemporalOperator::Always
+        || operator.interval.is_some()
+        || !matches!(form.formula.node(*operand), Some(TemporalNodeForm::Holds { .. }))
+    {
+        return Ok(None);
+    }
+    let Some(ValueType::Composite(key)) = subject else {
+        return Ok(None);
+    };
+    let record = declarations.scope.types()
+        .composite(key, exact.bounds(), exact.storage())
+        .map_err(stopped)?
+        .is_some_and(|declaration| matches!(declaration.shape(), CompositeShape::Record(_)));
+    Ok(record.then_some(root))
+}
+
+/// Find the direct atom of a bare checked `always holds` formula.
+pub fn bare_always_holds(formula: &CheckedFormula) -> Option<FormulaNodeId> {
+    let FormulaNode::Unary { operator: UnaryTemporal::Always, interval: None, operand } =
+        formula.nodes().get(formula.root().index())?
+    else {
+        return None;
+    };
+    matches!(formula.nodes().get(operand.index()), Some(FormulaNode::Holds)).then_some(*operand)
 }
 
 /// The span of each `holds` and aggregate atom of `formula`, by arena index.

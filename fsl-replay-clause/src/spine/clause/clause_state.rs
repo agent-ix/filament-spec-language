@@ -790,6 +790,12 @@ impl<'a> ClauseState<'a> {
             }
             Reading::Observed | Reading::Values | Reading::Snapshot | Reading::Refused => None,
         };
+        let mut window = CarriedWindow::default();
+        if request.kind == ClauseTraceKind::Progressed
+            && fsl_eval::temporal::observed_root_atom(clause.clause()).is_some()
+        {
+            window.track_observed_root();
+        }
         Ok(Self {
             stream,
             stop: None,
@@ -829,7 +835,7 @@ impl<'a> ClauseState<'a> {
             stream_following: false,
             texts: BTreeMap::new(),
             fresh_snapshot: None,
-            window: RefCell::new(CarriedWindow::default()),
+            window: RefCell::new(window),
             open_window: RefCell::new(CarriedWindow::default()),
             monitor_window: RefCell::new(None),
             objects: snapshot::SnapshotRead::default(),
@@ -1686,6 +1692,11 @@ impl<'a> ClauseState<'a> {
             ClauseRunUsage::default(),
             ctx,
         );
+        if let Some(at) = self.stream.as_ref().and_then(ClauseStream::violated)
+            && fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some()
+        {
+            super::trace_subject::observed_root_decisive(self.node, &mut report, at, ctx);
+        }
         if matches!(
             report.disposition,
             ClauseDisposition::Temporal(
@@ -1934,7 +1945,8 @@ impl<'a> ClauseState<'a> {
     #[implements("FR-643-AC-20")]
     fn live_sample_prefix(&self, assertion: Option<ProgressAssertion>) -> Option<ProgressAssertion> {
         if self.open.kind != ClauseTraceKind::Progressed
-            || self.node.clause().profile() != TemporalProfile::FixedSampleFalseExtension
+            || (self.node.clause().profile() != TemporalProfile::FixedSampleFalseExtension
+                && !self.progressed_observed_root())
         {
             return None;
         }
@@ -1952,6 +1964,11 @@ impl<'a> ClauseState<'a> {
             completeness: ProgressCompleteness::Incomplete,
             ..assertion.unwrap_or_else(Self::open_assertion)
         })
+    }
+
+    fn progressed_observed_root(&self) -> bool {
+        self.open.kind == ClauseTraceKind::Progressed
+            && fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some()
     }
 
     /// Whether `assertion` covers every position seen, so a run reads them; a
@@ -2038,7 +2055,7 @@ impl<'a> ClauseState<'a> {
                 max_window_values: self.open.limits.max_window_values,
             },
         };
-        let window = if open {
+        let window = if open && !self.progressed_observed_root() {
             &self.open_window
         } else {
             &self.window
@@ -2289,12 +2306,17 @@ impl<'a> ClauseState<'a> {
             Ok(advance)
         })();
         let monitor_window = self.monitor_window.replace(None);
+        let root = (self.progressed_observed_root() && evaluated.is_ok())
+            .then(|| self.window.borrow().clone());
         self.restore(mark);
         // A temporary canonical ordering can differ even when its last
         // identity is unchanged. Re-list the entire uncommitted tail next time.
         truncate_listing(&mut self.trace, committed);
         truncate_listing(&mut self.open_trace, committed);
         let advance = evaluated?;
+        if let Some(root) = root {
+            self.window.replace(root);
+        }
         self.monitor_window.replace(monitor_window);
         self.report = Arc::clone(&advance.report);
         Ok(advance)
@@ -2559,7 +2581,9 @@ impl<'a> ClauseState<'a> {
     }
 
     fn window_breaches(&self, advance: &mut Advance, ctx: &EvalContext<'_>) {
-        let found = if let Some(monitor) = self.monitor_window.borrow_mut().as_mut() {
+        let found = if self.progressed_observed_root() {
+            self.window.borrow_mut().take_observed_breaches()
+        } else if let Some(monitor) = self.monitor_window.borrow_mut().as_mut() {
             advance.finished = monitor.finished();
             monitor.take_breaches()
         } else if let Some(scan) = &self.value_activations {
@@ -2569,7 +2593,7 @@ impl<'a> ClauseState<'a> {
         };
         advance.breaches.extend(found.into_iter()
             .map(|breach| Arc::new(self.observed_breach(breach, &advance.report, ctx))));
-        if advance.decided.is_none() {
+        if advance.decided.is_none() && !self.progressed_observed_root() {
             if let Some(first) = advance.breaches.first() {
                 let primary = match first.disposition {
                     ClauseDisposition::Temporal(TemporalVerdict::Violated { at })
@@ -2689,7 +2713,9 @@ impl<'a> ClauseState<'a> {
                 self.value_activations.get_or_insert_with(Default::default);
             }
         }
-        if self.open.kind.carries_progress() {
+        if self.progressed_observed_root() {
+            self.window.get_mut().track_observed_root();
+        } else if self.open.kind.carries_progress() {
             self.monitor_window
                 .replace(Some(fsl_eval::temporal::WindowMonitor::default()));
         }
@@ -3183,6 +3209,13 @@ impl<'a> ClauseState<'a> {
         assertion: Option<ProgressAssertion>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ClauseDecision>, ClauseRefusal> {
+        if fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some() {
+            return Ok(matches!(
+                report.disposition,
+                ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }
+                    | TemporalVerdict::Undefined { .. })
+            ).then_some(ClauseDecision::Current));
+        }
         Ok(match self.node.clause().profile() {
             TemporalProfile::InfiniteTrace => matches!(
                 report.disposition,
@@ -4527,6 +4560,9 @@ impl<'a> ClauseState<'a> {
                 return Err(refusal);
             }
             state.report = Arc::new(report);
+            if state.progressed_observed_root() {
+                state.window.get_mut().take_observed_breaches();
+            }
             cancelled(ctx)?;
             state.evaluated = Some((seen, assertion));
         }

@@ -806,6 +806,11 @@ pub fn evaluate_positions_finite_window(
     valuations: WindowValuations<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> ObservedWindowRun {
+    if let Some(atom) = super::observed_root_atom(clause.clause()) {
+        return CarriedWindow::default().evaluate_observed_root(
+            package, clause, positions, trace, atom, ctx,
+        );
+    }
     evaluate_window_over(package, clause, positions, trace, valuations, ctx)
 }
 
@@ -1088,6 +1093,9 @@ pub struct CarriedWindow {
     /// names may come from an earlier step.
     undefined: Option<FirstUndefined>,
     monitor: Option<WindowMonitor>,
+    observed_root: Option<super::finite_window::ObservedRootProgress>,
+    track_observed_root: bool,
+    observed_breaches: Vec<ObservedWindowBreach>,
 }
 
 /// Monitor-only progress of independent activations in a finite-window trace.
@@ -1138,6 +1146,67 @@ impl WindowMonitor {
 }
 
 impl CarriedWindow {
+    /// Keep independent breach positions of the observed-position root.
+    pub fn track_observed_root(&mut self) {
+        self.track_observed_root = true;
+    }
+
+    /// Take observed root breaches admitted by the last reading.
+    pub fn take_observed_breaches(&mut self) -> Vec<ObservedWindowBreach> {
+        std::mem::take(&mut self.observed_breaches)
+    }
+
+    fn evaluate_observed_root(
+        &mut self,
+        package: &CheckedPackage,
+        clause: &CheckedTemporalClauseNode,
+        positions: ObservedPositions<'_>,
+        trace: &TimestampedTrace,
+        atom: FormulaNodeId,
+        ctx: &mut EvalContext<'_>,
+    ) -> ObservedWindowRun {
+        let mut letters = ObservedLetters {
+            package, clause, positions,
+            empty: ObjectEnvironment::default(),
+            trace: TemporalTrace::Finite { len: u64::try_from(trace.observed()).unwrap_or(u64::MAX) },
+            stopped: None,
+            undefined: None,
+            absent: &[],
+            max_window_values: DEFAULT_MAX_WINDOW_VALUES,
+            classes: &[],
+            silent_from: None,
+            fixed: BTreeMap::new(),
+            active: None,
+            windows: None,
+            activated: false,
+        };
+        let result = (|| {
+            let mut carried = match &self.observed_root {
+                Some(carried) => carried.clone(),
+                None => super::finite_window::ObservedRootProgress::open(clause.clause(), ctx)?,
+            };
+            let (evaluation, breaches) = carried.evaluate(
+                clause.clause(), atom, trace, &mut letters, self.track_observed_root, ctx,
+            )?;
+            if self.track_observed_root {
+                self.observed_breaches.extend(breaches.into_iter().map(ObservedWindowBreach::Violated));
+                if let Some(undefined) = letters.undefined.as_ref() {
+                    self.observed_breaches.push(ObservedWindowBreach::Undefined(undefined.clone()));
+                }
+                self.observed_root = Some(carried);
+            }
+            Ok(super::WindowEvaluationView::Owned(Box::new(evaluation)))
+        })();
+        if let Some(undefined) = letters.undefined.as_ref() {
+            self.undefined.get_or_insert_with(|| undefined.clone());
+        }
+        ObservedWindowRun {
+            stopped: if result.is_ok() { None } else { letters.stopped },
+            undefined: self.undefined.clone(),
+            result,
+        }
+    }
+
     /// Return a compact primary reading, if its frozen activations are all quiet.
     /// An empty cache has no summary.
     pub fn progress_state(&self) -> Option<Option<super::WindowProgressState>> {
@@ -1189,6 +1258,9 @@ impl CarriedWindow {
         valuations: WindowValuations<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> ObservedWindowRun {
+        if let Some(atom) = super::observed_root_atom(clause.clause()) {
+            return self.evaluate_observed_root(package, clause, positions, trace, atom, ctx);
+        }
         let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let facts = match positions {
             ObservedPositions::Tape { .. } => {

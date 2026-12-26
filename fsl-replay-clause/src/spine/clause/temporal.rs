@@ -2997,6 +2997,16 @@ fn admit_and_evaluate(
         finished.refused_at = window.refused_at;
         finished.counterexample = counterexample.map(Into::into);
         finished.decisive = decisive;
+        if violated && fsl_eval::temporal::observed_root_atom(clause).is_some()
+            && let Some(at) = finished.finite_window.as_ref().and_then(|window| match window {
+                fsl_replay_spine::spine::FiniteWindowReportView::Owned(window) => {
+                    window.support.first().map(|entry| entry.position)
+                }
+                fsl_replay_spine::spine::FiniteWindowReportView::Shared(_) => None,
+            })
+        {
+            super::trace_subject::observed_root_decisive(node, &mut finished, at, ctx);
+        }
         if accepted {
             finished.ledger = accepted_ledger.or_else(|| ledger.cloned());
         }
