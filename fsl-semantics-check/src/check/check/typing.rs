@@ -4269,7 +4269,10 @@ impl<'a> Typer<'a> {
         expected: Option<&ValueType>,
         location: &Location,
         frames: &mut Vec<Frame<'e, 'r>>,
-    ) -> Result<Option<Step<'e, 'r>>, SemanticCheckRefusal> {
+    ) -> Result<Option<Step<'e, 'r>>, SemanticCheckRefusal>
+    where
+        'a: 'r,
+    {
         let [index] = elements else {
             return Ok(None);
         };
