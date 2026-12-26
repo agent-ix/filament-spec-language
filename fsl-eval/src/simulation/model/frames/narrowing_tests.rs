@@ -147,7 +147,12 @@ fn two_object_world(receiver_only: bool, form: PostForm) -> World {
         }
         let variants = ["Off", "On"].map(|name| {
             json!({
-                "identity": format!("{flag}/{name}"), "name": name, "origin": origin
+                "identity": model.ident(&format!("variant/Flag-{name}")),
+                "name": name,
+                "origin": {"source": {
+                    "sourceIdentity": model.ident("spec"), "path": "spec.fspec",
+                    "startLine": 1, "startColumn": 1
+                }}
             })
         });
         types.push(json!({
