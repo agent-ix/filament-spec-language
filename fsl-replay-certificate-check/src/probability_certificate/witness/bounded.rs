@@ -91,7 +91,7 @@ pub(super) fn replay(
                     fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
                         ProbabilityWitnessError::from(meter.stop_record_error(record))
                     }
-                    failure => ExactProbabilityGraphError::NativeConstruction(failure).into(),
+                    failure => super::expansion(failure, meter),
                 })?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
