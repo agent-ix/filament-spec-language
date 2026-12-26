@@ -1221,6 +1221,68 @@ fn a_checkpointed_stream_resumes_to_the_same_events() {
     assert_eq!(decision_positions(&resumed), expected, "{resumed}");
 }
 
+#[test]
+#[trace("FR-643-AC-23", "FR-644-AC-40")]
+fn temporal_summary_counts_breaches_and_gaps_across_checkpoint() {
+    let directory = tempfile::tempdir().unwrap();
+    let request = monitor_request(json!([{"name": "Never"}]), json!({"kind": "finite"}));
+    let levels: Vec<i64> = (0..100)
+        .map(|position| if [2, 32, 86].contains(&position) { 2 } else { 0 })
+        .collect();
+    let mut records = observations(&levels);
+    records.insert(10, json!({"unknown-record": true}));
+    let full = result(&monitor_run(directory.path(), "counts", request.clone(), &records));
+
+    let mut head = records[..50].to_vec();
+    head.push(json!({"checkpoint": "counts.state"}));
+    let _ = result(&monitor_run(directory.path(), "head", request.clone(), &head));
+    let mut resumed_request = request;
+    resumed_request["request"]["state"] = json!("counts.state");
+    let resumed = result(&monitor_run(
+        directory.path(),
+        "tail",
+        resumed_request,
+        &records[50..],
+    ));
+    for run in [&full, &resumed] {
+        let summary = &run["summary"];
+        assert_eq!(summary["checked"], 100, "{summary}");
+        assert_eq!(summary["violations"], 3, "{summary}");
+        assert_eq!(summary["gaps"], 1, "{summary}");
+        assert_eq!(summary["clauses"][0]["breaches"], 3, "{summary}");
+        assert_eq!(summary["clauses"][0]["breaches_complete"], true, "{summary}");
+    }
+    assert_eq!(full["summary"]["records"], 101);
+    assert_eq!(full["summary"]["refused"], 1);
+    assert_eq!(resumed["summary"]["records"], 51);
+    assert_eq!(resumed["summary"]["refused"], 0);
+    assert_eq!(full["summary"]["clauses"], resumed["summary"]["clauses"]);
+}
+
+#[test]
+#[trace("FR-644-AC-40")]
+fn a_timestamped_observation_with_missing_valuations_counts_as_one_gap() {
+    let directory = tempfile::tempdir().unwrap();
+    let trace = json!({"kind": "timestamped", "lower_boundary": "authoritative-origin",
+        "binding": binding(STAMPED, "plant-ms")});
+    let records = [
+        json!({"observation": sample(0), "stamp": 0, "missing": []}),
+        json!({"progress": progress(0)}),
+        json!({"observation": sample(0), "stamp": 2,
+            "missing": [{"position": 1, "atom": 1}, {"position": 1, "atom": 1}]}),
+        json!({"progress": progress(2)}),
+    ];
+    let run = result(&monitor_run(
+        directory.path(),
+        "missing-count",
+        monitor_request(json!([{"name": "T"}]), trace),
+        &records,
+    ));
+    assert_eq!(run["summary"]["checked"], 2, "{run}");
+    assert_eq!(run["summary"]["gaps"], 1, "{run}");
+    assert_eq!(run["summary"]["refused"], 0, "{run}");
+}
+
 /// FR-644-AC-2, AC-4 (TC-1668, TC-1669): a malformed record is reported as a
 /// refusal event and the stream goes on; a request naming a missing clause
 /// returns the command-error envelope before any record.

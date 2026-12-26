@@ -345,6 +345,14 @@ admitted package does not hold; no source-route assessment is attempted.
   the outcome of the equivalent `native-analyze/1` request ("Provider-routed
   items"), and the `registry` member that outcome carries (FR-635); a
   request without `items` carries neither member.
+- The temporal summary SHALL carry the cumulative unsigned integer counts
+  `checked` (accepted observations), `violations` (all definite breaches),
+  and `gaps` (refused input records and accepted observations with non-empty
+  `missing`). Each of its clauses carries `breaches` and
+  `breaches_complete`; the latter is false when a resource limit stopped
+  tracking breaches for the clause. These counts continue after resume
+  (FR-643). `records` and `refused` count the current invocation. The
+  protocol summary arm has its own inputs and obligations below.
 - The exit code: FR-285's code of the most severe final category, a settled
   item's category counted beside the clauses', under FR-285's one ranking
   (30, 20, 21, 22, 10, 11, 0). The monitor has no order of its own: every verb
@@ -530,6 +538,7 @@ is its own RFC 8785 re-encoding, and validates each event line against
 | FR-644-AC-37 | A deadline expiring during open or resume produces no session, event or verdict. A deadline expiring while a record is admitted returns the summary of the prior admitted prefix with the direct deadline cancellation cause; batch-file records have the same per-record bound, and neither the protocol nor provider-routed request may opt out. | Test |
 | FR-644-AC-38 | A stream whose every observation is refused exits 20, with a checkpoint record among them or without. | Test |
 | FR-644-AC-39 | Each breach first decided by finish is emitted before the summary, with its absolute observation position and settlement trigger `finish`. Its `record` is the end record's index when present or the number of records read at exhaustion. A cancelled finish emits no finish breach. | Test |
+| FR-644-AC-40 | Through `command::run`, 100 accepted observations, three breaches and one refused record yield `checked: 100`, `violations: 3`, `gaps: 1` and three breaches for the clause, with the same cumulative counts after checkpoint and resume. An accepted observation with nonempty `missing` counts as one gap. The temporal stream's schema and golden records carry the added summary counts. | Test |
 
 ## Dependencies
 

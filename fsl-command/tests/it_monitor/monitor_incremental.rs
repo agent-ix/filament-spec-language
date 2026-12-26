@@ -2432,6 +2432,11 @@ fn recent_reports_incomplete_at_the_retained_positions_limit() {
     );
     assert_eq!(category(&step, 1), Category::Pending);
     assert_eq!(category(&step, 2), Category::Pending);
+    let counts = session.0.counts();
+    assert_eq!(counts.checked, 3);
+    assert_eq!(counts.violations(), 0);
+    assert!(!counts.clauses[0].breaches_complete);
+    assert!(counts.clauses[1..].iter().all(|counts| counts.breaches_complete));
 }
 
 /// FR-643-AC-5 (TC-1667): once progress with scope `closed` is retained, a

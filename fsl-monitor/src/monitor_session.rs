@@ -277,6 +277,7 @@ struct Slot<'a> {
     /// The statuses of the later breaches the current call found, which its
     /// step hands out.
     later: Vec<(MonitorRecord, MonitorSettlement)>,
+    counts: MonitorClauseCounts,
     /// The state at the call that decided a settled clause, which the
     /// checkpoint writes so a resumed session reports the same `B(s)`.
     decided_state: Option<Vec<u8>>,
@@ -287,6 +288,54 @@ struct Slot<'a> {
     announced: bool,
     /// FR-643 "Usage": the work the session charged the clause.
     usage: MonitorUsage,
+}
+
+/// The breaches published for one temporal clause.
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorClauseCounts {
+    /// The number of definite breaches.
+    pub breaches: u64,
+    /// Whether no resource limit has stopped tracking breaches.
+    pub breaches_complete: bool,
+}
+
+impl MonitorClauseCounts {
+    fn record(&mut self, record: &MonitorRecord, settlement: &MonitorSettlement) {
+        if settlement.trigger == SettleTrigger::Limit {
+            self.breaches_complete = false;
+        } else if record.category == filament_semantic_value::catalog::Category::Violation {
+            self.breaches = self.breaches.saturating_add(1);
+        }
+    }
+}
+
+/// Counts carried across a temporal monitor session and resume.
+pub struct MonitorCounts {
+    /// Accepted observations.
+    pub checked: u64,
+    /// Refusals recorded by the ingress and observations with missing data.
+    pub gaps: u64,
+    /// One count per selected clause, in selection order.
+    pub clauses: Vec<MonitorClauseCounts>,
+}
+
+impl MonitorCounts {
+    /// The number of definite breaches across the selected clauses.
+    pub fn violations(&self) -> u64 {
+        self.clauses
+            .iter()
+            .fold(0, |total, clause| total.saturating_add(clause.breaches))
+    }
+
+    /// Add a breach newly decided by the terminal reading.
+    pub fn record_finish(&mut self, clause: usize, status: &ClauseStatus) {
+        if let ClauseStatus::Settled(record, settlement) = status {
+            if let Some(counts) = self.clauses.get_mut(clause) {
+                counts.record(record, settlement);
+            }
+        }
+    }
 }
 
 /// The members one call changes in a slot, as they were before it, kept
@@ -314,6 +363,7 @@ pub struct MonitorSession<'a> {
     ledger: Option<ProgressLedger>,
     /// The number of positions seen.
     seen: u64,
+    gaps: u64,
     /// The newest accepted stamp.
     newest: Option<u64>,
     timed_newest: Option<ExactRational>,
@@ -775,6 +825,7 @@ impl<'a> MonitorSession<'a> {
             limits: *limits,
             authentication,
             seen: 0,
+            gaps: 0,
             newest: None,
             timed_newest: None,
             through: None,
@@ -984,6 +1035,10 @@ impl<'a> MonitorSession<'a> {
                     progress: None,
                     limited: None,
                     later: Vec::new(),
+                    counts: MonitorClauseCounts {
+                        breaches: 0,
+                        breaches_complete: true,
+                    },
                     announced: false,
                     usage: MonitorUsage::default(),
                 })
@@ -1173,6 +1228,20 @@ impl<'a> MonitorSession<'a> {
         self.step_with_checkpoint(observation, cancel, context, &|| {})
     }
 
+    /// Record a refused input whose diagnostic the streaming ingress publishes.
+    pub fn note_refused_record(&mut self) {
+        self.gaps = self.gaps.saturating_add(1);
+    }
+
+    /// Take a snapshot of counts over the admitted prefix.
+    pub fn counts(&self) -> MonitorCounts {
+        MonitorCounts {
+            checked: self.seen,
+            gaps: self.gaps,
+            clauses: self.slots.iter().map(|slot| slot.counts).collect(),
+        }
+    }
+
     /// Take an observation, sampling the caller's clock before committing it.
     pub fn step_with_checkpoint(
         &mut self,
@@ -1228,7 +1297,11 @@ impl<'a> MonitorSession<'a> {
         };
         self.seen = seen;
         self.newest = Some(self.newest.map_or(stamp, |newest| newest.max(stamp)));
-        self.commit(priors, ledger)
+        let step = self.commit(priors, ledger)?;
+        if !observation.missing.is_empty() {
+            self.gaps = self.gaps.saturating_add(1);
+        }
+        Ok(step)
     }
 
     /// Take a timed completeness boundary without adding an observation.
@@ -1858,6 +1931,16 @@ impl<'a> MonitorSession<'a> {
                 .settlement
                 .as_ref()
                 .is_none_or(|settlement| settlement.step == self.calls);
+            if let Some(settlement) = slot
+                .settlement
+                .as_ref()
+                .filter(|settlement| settlement.step == self.calls)
+            {
+                slot.counts.record(&slot.record, settlement);
+            }
+            for (record, settlement) in &later {
+                slot.counts.record(record, settlement);
+            }
             if later.is_empty() || settled_now {
                 statuses.push((clause.clone(), Self::status_of(slot)));
             }
@@ -2277,6 +2360,7 @@ impl<'a> MonitorSession<'a> {
                         _ => Json::Null,
                     },
                     "announced": slot.announced,
+                    "counts": slot.counts,
                 }))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
@@ -2290,6 +2374,7 @@ impl<'a> MonitorSession<'a> {
             "binding": self.binding_identity()?,
             "lower_boundary": self.boundary_identity(),
             "seen": self.seen,
+            "gaps": self.gaps,
             "newest": self.newest,
             "calls": self.calls,
             "assertion": self.assertion.map(assertion_json),
@@ -2346,7 +2431,7 @@ impl<'a> MonitorSession<'a> {
         let document: Json = serde_json::from_slice(&state.0).map_err(|_| state_mismatch())?;
         cancelled(cancel)?;
         let object = document.as_object().ok_or_else(state_mismatch)?;
-        const MEMBERS: [&str; 14] = [
+        const MEMBERS: [&str; 15] = [
             "format",
             "package",
             "integrity",
@@ -2356,6 +2441,7 @@ impl<'a> MonitorSession<'a> {
             "binding",
             "lower_boundary",
             "seen",
+            "gaps",
             "newest",
             "calls",
             "assertion",
@@ -2383,6 +2469,7 @@ impl<'a> MonitorSession<'a> {
             return Err(state_mismatch());
         }
         session.seen = object["seen"].as_u64().ok_or_else(state_mismatch)?;
+        session.gaps = object["gaps"].as_u64().ok_or_else(state_mismatch)?;
         if timed {
             let Object(timing): Object<TimedCheckpoint> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| state_mismatch())?;
@@ -2470,6 +2557,8 @@ impl<'a> MonitorSession<'a> {
             let step = saved["settled_step"].as_u64();
             let slot = &mut session.slots[index];
             slot.announced = saved["announced"].as_bool().ok_or_else(state_mismatch)?;
+            slot.counts = serde_json::from_value(saved["counts"].clone())
+                .map_err(|_| state_mismatch())?;
             let progress_state = saved.get("progress_state").ok_or_else(state_mismatch)?;
             let needs_progress =
                 session.request.kind.carries_progress() && saved["trigger"].as_str().is_some();

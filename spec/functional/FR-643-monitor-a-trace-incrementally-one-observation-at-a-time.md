@@ -205,7 +205,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   fingerprints of its covered samples), and the ledger in
   `filament.progress-ledger/1` form (FR-641). The checkpoint preserves the
   absolute position of the carried suffix and the progress ledger's expiry
-  boundary.
+  boundary, together with the cumulative counts used by FR-644.
 
 ## Behavior
 
@@ -455,6 +455,13 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   `omitted_prefix` count. The monitor's progress ledger keeps its latest
   `K` covered identities per binding and refuses a verified old
   re-delivery under FSpec FR-094.
+- **Counts.** The session SHALL count accepted observations and each
+  definite breach, including breaches decided at finish. It counts each
+  accepted observation with one or more missing valuations as one gap.
+  The streaming ingress may record a refused input as one gap after the
+  refusal is committed. A clause limit that ends breach tracking makes its
+  breach count incomplete. Checkpoint and resume preserve the counts and
+  each clause's completeness flag.
 - **Order.** If an observation's stamp is below the previous one (for `Timed`)
   or at or below the ledger's watermark for its binding (for `Timestamped` and
   `Progressed`), then the session SHALL refuse it with FR-502's contradiction or
@@ -502,6 +509,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-20 | For a fixed-sample `Progressed` origin clause `eventually[0,3] holds(level = 9)`, observe level 0, assert open incomplete progress at 0, then observe level 9 at position 1. It settles success at that observation with horizon 1 and keeps the asserted watermark 0. Checkpoint/resume and `finish` preserve the settlement. An explicit batch request with watermark 0 still refuses the two-position trace under FR-504-AC-7. | Test |
 | FR-643-AC-21 | A finite clause reports each newly definite activation breach and each position whose undefined value is read. Multiple activations reading an undefined value at the same position produce one status for that undefined value. A finite closed reading reports the activations decided by `finish` in ascending position order, with trigger `finish`. A cancelled finish reports the prior admitted prefix and publishes no finish breaches. The first settled report and settlement remain unchanged. | Test |
 | FR-643-AC-22 | In progressed event-position and fixed-sample readings and a timestamped finite-window reading, definite breaches at positions 2, 5 and 6 are reported once each. A refused progress assertion and a cancelled call preserve the checkpoint. Resuming after the first breach preserves the later events, checkpoint and first report. | Test |
+| FR-643-AC-23 | Resume after 49 observations, two breaches and one reported input refusal. After 51 more observations and one more breach, the cumulative counts are 100 observations, three breaches for the clause, and one gap, as in the uninterrupted session. | Test |
 
 ## Dependencies
 

@@ -405,6 +405,9 @@ mod schema_tests {
             "clauses": [],
             "records": 0,
             "refused": 0,
+            "checked": 0,
+            "violations": 0,
+            "gaps": 0,
         });
         let summary = MonitorSummary {
             value,
@@ -1254,6 +1257,7 @@ fn stream(
                         return Ok(false);
                     }
                     refused += 1;
+                    session.note_refused_record();
                     emit(refusal_event(index, position, &member, &reason));
                     return Ok(true);
                 }
@@ -1340,6 +1344,7 @@ fn stream(
                         return Ok(false);
                     }
                     refused += 1;
+                    session.note_refused_record();
                     // FR-350-AC-35: an admission refusal sits at the position it names.
                     let at = match &refusal {
                         MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
@@ -1365,6 +1370,7 @@ fn stream(
     // This is the terminal cancellation decision. finish consumes the
     // session, so a second read of the live handle there could discard all
     // admitted records and settlements instead of reporting the prefix.
+    let mut counts = session.counts();
     let (outcome, terminal_stop, finished) = root
         .next_window()
         .run(|window| {
@@ -1384,6 +1390,9 @@ fn stream(
     if let Some(step) = finished {
         let record = end_record.unwrap_or_else(|| usize::try_from(read).unwrap_or(usize::MAX));
         for (name, status) in step.statuses {
+            if let Some(index) = names.iter().position(|clause| clause == &name) {
+                counts.record_finish(index, &status);
+            }
             let position = match &status.record().report().disposition {
                 fsl_replay::spine::ClauseDisposition::Temporal(
                     fsl_replay::spine::TemporalVerdict::Violated { at }
@@ -1404,9 +1413,10 @@ fn stream(
     let stopped = terminal_stop;
     let mut clauses = Vec::new();
     let mut codes = Vec::new();
-    for (name, (record, settlement)) in names
+    for ((name, (record, settlement)), counts) in names
         .iter()
         .zip(outcome.records.iter().zip(&outcome.settlements))
+        .zip(&counts.clauses)
     {
         let status = ClauseStatus::Pending(record.clone());
         let (disposition, basis, _) = report_value(&status, &mut output, &render_context)?;
@@ -1421,6 +1431,8 @@ fn stream(
             "basis": basis,
             "disposition": disposition,
             "settlement": settlement_value(settlement),
+            "breaches": counts.breaches,
+            "breaches_complete": counts.breaches_complete,
         }));
     }
     let ledger = match &outcome.ledger {
@@ -1441,6 +1453,9 @@ fn stream(
         "clauses": clauses,
         "records": read,
         "refused": refused,
+        "checked": counts.checked,
+        "violations": counts.violations(),
+        "gaps": counts.gaps,
     });
     if inputs.kind.carries_progress() {
         value
