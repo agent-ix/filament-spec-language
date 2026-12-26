@@ -11,6 +11,7 @@
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use filament_checked::model::capability::Capability;
@@ -251,6 +252,21 @@ fn race_candidate(
     }
 }
 
+/// A model the race scan could not admit. A stop, a spent allocation or a
+/// fault says nothing about its accesses; any other refusal leaves the subject
+/// to its ordinary admission path.
+#[implements("FR-224-AC-7", "FR-224-AC-8")]
+fn unadmitted_model(failure: AdmissionFailure) -> Result<(), ExpansionFailure> {
+    match failure {
+        AdmissionFailure::Stopped(stop) => Err(stop.into()),
+        AdmissionFailure::Recorded(record) => Err(record.into()),
+        AdmissionFailure::Fault(fault) => Err(ExpansionFailure::fault(fault.catalog_code())),
+        failure @ (AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => failure
+            .allocation_requested()
+            .map_or(Ok(()), |bytes| Err(ExpansionFailure::allocation(bytes))),
+    }
+}
+
 /// Whether the protocol subject `protocol` binds has a candidate non-atomic shared
 /// access (ADR-025 MA-2): the condition under which its race-freedom item is
 /// derived (FR-224).
@@ -281,13 +297,11 @@ pub(super) fn has_non_atomic_access(
         exec,
     ) {
         Ok(model) => model,
-        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            return Err((stop.into(), None));
+        Err(failure) => {
+            return unadmitted_model(failure)
+                .map(|()| false)
+                .map_err(|failure| (failure, None));
         }
-        Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) => {
-            return Err((record.into(), None));
-        }
-        Err(_) => return Ok(false),
     };
     let scan = classify_accesses(
         &model,
@@ -327,13 +341,7 @@ pub(super) fn package_race_candidate<'a>(
     };
     let model = match ModelSystem::new(selected.model.simulation.clone(), exec) {
         Ok(model) => model,
-        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            return Err(stop.into());
-        }
-        Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) => {
-            return Err(record.into());
-        }
-        Err(_) => return Ok(None),
+        Err(failure) => return unadmitted_model(failure).map(|()| None),
     };
     let input = &selected.model.simulation.input;
     let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol)
@@ -664,6 +672,30 @@ fn claim_for(node: Option<&CheckedTemporalClauseNode>, claim: &OccurrenceKey) ->
 mod race_candidate_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-224-AC-7")]
+    #[test]
+    fn a_model_the_scan_cannot_admit_for_want_of_memory_or_by_fault_is_not_no_candidate() {
+        let record = || {
+            Box::new(fsl_semantics::model::observation::allocation_failed_record(
+                64,
+            ))
+        };
+        for failure in [
+            AdmissionFailure::Refused(record()),
+            AdmissionFailure::Incomplete(record()),
+        ] {
+            assert_eq!(
+                unadmitted_model(failure),
+                Err(ExpansionFailure::allocation(64))
+            );
+        }
+        let fault = fsl_semantics::model::observation::observation_admission("test-invariant");
+        assert!(matches!(
+            unadmitted_model(fault),
+            Err(ExpansionFailure::Fault(_))
+        ));
+    }
 
     #[trace("FR-224-AC-7")]
     #[test]
