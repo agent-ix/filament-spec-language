@@ -1066,8 +1066,14 @@ fn authenticate_trace(
             site.kind_mismatch(trace.kind()),
         ))));
     }
-    let derived_timed_binding = match (trace, authentication) {
+    let derived_binding = match (trace, authentication) {
         (TraceInput::Timed { binding: None, .. }, Some(authentication)) => {
+            clause_trace_binding(site.package, clause.name(), authentication, ctx)
+                .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
+        }
+        (TraceInput::Finite(_), Some(authentication))
+            if fsl_eval::temporal::observed_root_atom(clause).is_some() =>
+        {
             clause_trace_binding(site.package, clause.name(), authentication, ctx)
                 .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
         }
@@ -1076,7 +1082,8 @@ fn authenticate_trace(
     let binding = match trace {
         TraceInput::Progressed { binding, .. } => Some(binding),
         TraceInput::Timestamped { window, .. } => window.binding.as_ref(),
-        TraceInput::Timed { binding, .. } => binding.as_deref().or(derived_timed_binding.as_ref()),
+        TraceInput::Timed { binding, .. } => binding.as_deref().or(derived_binding.as_ref()),
+        TraceInput::Finite(_) if derived_binding.is_some() => derived_binding.as_ref(),
         TraceInput::Finite(_) | TraceInput::Lasso { .. } | TraceInput::Model { .. } => {
             return Ok(None);
         }

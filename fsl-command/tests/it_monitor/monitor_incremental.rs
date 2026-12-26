@@ -1573,8 +1573,9 @@ fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
             temporal_selections: &world.selections,
         };
         let positions = |step: fsl_analyze::monitor_session::MonitorStep| {
-            step.statuses.into_iter().filter_map(|(_, status)| {
-                (status.record().category.exit_code() == 10)
+            let changed = step.changed;
+            step.statuses.into_iter().filter_map(|(name, status)| {
+                (changed.contains(&name) && status.record().category.exit_code() == 10)
                     .then(|| status.settlement()?.reading.as_ref()?.position)
                     .flatten()
             }).collect::<Vec<_>>()

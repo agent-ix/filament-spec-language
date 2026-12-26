@@ -89,7 +89,7 @@ impl WindowProgressState {
 
     pub(super) fn observed_identity(self, positions: usize) -> Option<IdentityStream> {
         (self.base == positions && self.cursor == positions && self.first == 0
-            && self.activated && self.holds.len() == 0
+            && self.activated && self.holds.is_empty()
             && u64::try_from(positions).ok().and_then(|end| end.checked_sub(1)) == self.last_observed
             && self.identity.fits(positions)).then_some(self.identity)
     }

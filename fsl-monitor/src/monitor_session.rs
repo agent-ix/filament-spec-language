@@ -774,6 +774,7 @@ impl<'a> MonitorSession<'a> {
             return Err(observation("ledger", "invalid-value"));
         }
         let mut samples = None;
+        let mut observed_root = false;
         for clause in &request.clauses {
             cancelled(cancel)?;
             let Some(node) = Self::node_in(package, &clause.name) else {
@@ -782,6 +783,7 @@ impl<'a> MonitorSession<'a> {
                 }));
             };
             let model = matches!(node.clause().over().1, ValueType::Reference(_));
+            observed_root |= fsl_eval::temporal::observed_root_atom(node.clause()).is_some();
             let fits = if model {
                 clause.over.is_some()
             } else {
@@ -803,10 +805,10 @@ impl<'a> MonitorSession<'a> {
             }
         }
         let first = request.clauses[0].name.clone();
-        // A `Finite` trace needs no binding or emission (FR-820, FR-283-AC-17):
-        // clock-bearing kinds authenticate, as the batch run does.
+        // The observed-position root needs its configured clock even when its
+        // finite trace carries no separate clock assertion.
         let authentication =
-            if request.kind.carries_progress() || request.kind == MonitorTraceKind::Timed {
+            if observed_root || request.kind.carries_progress() || request.kind == MonitorTraceKind::Timed {
                 Some(Arc::new(
                     authenticate_emission(
                         package,
