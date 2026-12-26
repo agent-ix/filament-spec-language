@@ -219,6 +219,21 @@ fn store(
     Ok(handle)
 }
 
+/// Retain an already admitted clause receiver without charging the value-copy
+/// budget used for authored parameters.
+#[implements("FR-560-AC-2")]
+fn store_admitted_reference(
+    values: &mut Vec<StorageBox<Value>>,
+    exec: &EvalContext<'_>,
+    value: &ObjectReference,
+) -> Result<i64, Halt> {
+    let handle = i64::try_from(values.len())
+        .map_err(|_| Halt::Fault(JitInvariant::ValueHandleOverflow.invariant()))?;
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    values.push(StorageBox::admitted(Value::Reference(value.clone()), bounds, storage)?);
+    Ok(handle)
+}
+
 fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usize, Halt> {
     usize::try_from(handle)
         .ok()
@@ -502,6 +517,21 @@ impl<'a, 'e> KernelState<'a, 'e> {
         })
     }
 
+    /// Retain an already admitted value without charging its copy budget.
+    pub(crate) fn store_admitted_reference(
+        &mut self,
+        value: &ObjectReference,
+    ) -> Result<i64, Stop> {
+        store_admitted_reference(&mut self.values, self.exec, value).map_err(|halt| match halt {
+            Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
+            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
+                Stop::Physical(PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                })
+            }
+        })
+    }
+
     /// The value a register handle names.
     pub(crate) fn value(&self, handle: i64) -> Option<&Value> {
         usize::try_from(handle)
@@ -625,6 +655,17 @@ pub(crate) fn frame_occurrences(
 }
 
 impl KernelState<'_, '_> {
+    /// Admit a root frame after its exact-value arguments were copied.
+    pub(crate) fn admit_initial_frame(
+        &mut self,
+        next: Option<u64>,
+        live_limit: u64,
+    ) -> Result<(), Stop> {
+        self.live_occurrences = admit_live_frame(self.live_occurrences, next, live_limit)?;
+        self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
+        Ok(())
+    }
+
     /// Run `op` on the operands `a` and `b`.
     #[implements(
         "FR-560-AC-2",

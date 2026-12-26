@@ -149,6 +149,24 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         self.state.peak_live_occurrences
     }
 
+    /// Count the root call frame after its arguments have been copied into
+    /// this frame.
+    pub(crate) fn argument_occurrences(
+        &self,
+        arguments: &[&filament_exact::Value],
+    ) -> Result<Option<u64>, Stop> {
+        crate::kernel::frame_occurrences(arguments, self.state.exec())
+    }
+
+    /// Admit a root frame after parameter binding has completed.
+    pub(crate) fn admit_initial_frame(
+        &mut self,
+        next: Option<u64>,
+        live_limit: u64,
+    ) -> Result<(), Stop> {
+        self.state.admit_initial_frame(next, live_limit)
+    }
+
     /// The value the entry returned.
     pub(crate) fn result(&self) -> i64 {
         self.result
@@ -157,6 +175,14 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     /// Store an exact value and return its register handle.
     pub(crate) fn store_value(&mut self, value: &filament_exact::Value) -> Result<i64, Stop> {
         self.state.store_value(value)
+    }
+
+    /// Retain a value the clause binder has already admitted.
+    pub(crate) fn store_admitted_reference(
+        &mut self,
+        value: &filament_exact::ObjectReference,
+    ) -> Result<i64, Stop> {
+        self.state.store_admitted_reference(value)
     }
 
     /// Copy the exact value returned in the result register under the

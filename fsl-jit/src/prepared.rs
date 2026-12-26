@@ -543,19 +543,6 @@ impl PreparedEntries for PreparedJit<'_> {
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
         }
-        if let Some(refusal) =
-            authored_population_preflight(checked_clause, input).map_err(CallFailure::Fault)?
-        {
-            return Ok(Evaluation {
-                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
-                    SemanticStop::Refused(refusal),
-                ))),
-                location: None,
-                losses: Vec::new(),
-                stop: None,
-                peak_live_occurrences: 0,
-            });
-        }
         let self_value = Value::Reference(input.self_object.clone());
         let mut clause_arguments: Vec<&Value> =
             Vec::with_capacity(checked_clause.parameters().len());
@@ -575,20 +562,6 @@ impl PreparedEntries for PreparedJit<'_> {
             };
             clause_arguments.push(value);
         }
-        let initial_live_occurrences = match frame_occurrences(&clause_arguments, exec) {
-            Ok(count) => count.unwrap_or(u64::MAX),
-            Err(stop) => return stopped_before_entry(stop, &compiled.site, exec, 0),
-        };
-        let live = match crate::kernel::admit_live_frame(
-            limits.session.held,
-            Some(initial_live_occurrences),
-            limits.session.live_occurrences,
-        ) {
-            Ok(live) => live,
-            Err(stop) => {
-                return stopped_before_entry(stop, &compiled.site, exec, limits.session.held)
-            }
-        };
         // FR-107 clauses are evaluated against the observation selected for
         // their anchor: `current` for invariants, `pre` for preconditions, and
         // `post` for postconditions. Pre/post inputs intentionally leave
@@ -605,7 +578,9 @@ impl PreparedEntries for PreparedJit<'_> {
             compiled,
             &clause_arguments,
             environment,
-            (live, limits.session.live_occurrences),
+            (limits.session.held, limits.session.live_occurrences),
+            Some((checked_clause, input)),
+            true,
             exec,
         )
     }
@@ -770,6 +745,8 @@ impl<'p> PreparedJit<'p> {
             &arguments,
             Some(environment),
             (live, limits.session.live_occurrences),
+            None,
+            false,
             exec,
         )
     }
@@ -783,6 +760,11 @@ impl<'p> PreparedJit<'p> {
         arguments: &[&Value],
         environment: Option<&ObjectEnvironment>,
         (live, live_limit): (u64, u64),
+        population_preflight: Option<(
+            &filament_checked::model::state_clause::CheckedStateClause,
+            &AdmittedObservations,
+        )>,
+        admit_root_after_binding: bool,
         exec: &mut EvalContext<'_>,
     ) -> Result<Evaluation, CallFailure> {
         let base = exec.frame_height();
@@ -798,7 +780,14 @@ impl<'p> PreparedJit<'p> {
             live,
             live_limit,
         );
-        let evaluation = drive(compiled, arguments, frame);
+        let evaluation = drive(
+            compiled,
+            arguments,
+            frame,
+            population_preflight,
+            admit_root_after_binding,
+            live_limit,
+        );
         while exec.frame_height() > base {
             exec.pop_frame();
         }
@@ -812,8 +801,39 @@ fn drive(
     compiled: &Compiled,
     arguments: &[&Value],
     mut frame: EntryFrame<'_, '_>,
+    population_preflight: Option<(
+        &filament_checked::model::state_clause::CheckedStateClause,
+        &AdmittedObservations,
+    )>,
+    admit_root_after_binding: bool,
+    live_limit: u64,
 ) -> Result<Evaluation, CallFailure> {
-    let registers = registers(compiled, arguments, &mut frame)?;
+    let registers = registers(compiled, arguments, &mut frame, admit_root_after_binding)?;
+    if admit_root_after_binding {
+        let occurrences = match frame.argument_occurrences(arguments) {
+            Ok(occurrences) => occurrences,
+            Err(stop) => return stopped_from_frame(stop, &compiled.site, frame),
+        };
+        if let Err(stop) = frame.admit_initial_frame(occurrences, live_limit) {
+            return stopped_from_frame(stop, &compiled.site, frame);
+        }
+    }
+    let population_refusal = population_preflight
+        .map(|(clause, observations)| authored_population_preflight(clause, observations))
+        .transpose()
+        .map_err(CallFailure::Fault)?
+        .flatten();
+    if let Some(refusal) = population_refusal {
+        return Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(refusal),
+            ))),
+            location: None,
+            losses: Vec::new(),
+            stop: None,
+            peak_live_occurrences: frame.peak_live_occurrences(),
+        });
+    }
     let status = compiled.entry.call(&mut frame, &registers);
     let value = result_value(compiled, &frame).map_err(|stop| {
         let record = frame.stop_record(Some(&stop));
@@ -829,6 +849,19 @@ fn drive(
         (status, halt),
         &compiled.site,
     )
+}
+
+fn stopped_from_frame(
+    stop: Stop,
+    site: &ExpressionLocation,
+    frame: EntryFrame<'_, '_>,
+) -> Result<Evaluation, CallFailure> {
+    if let Stop::Cancelled { cause } = stop {
+        return Err(CallFailure::Cancelled(cause));
+    }
+    let peak_live_occurrences = frame.peak_live_occurrences();
+    let record = frame.stop_record(Some(&stop));
+    stopped(stop, Some(site.clone()), record, peak_live_occurrences)
 }
 
 /// How an entry's run is told apart at its end: the status it returned and
@@ -907,6 +940,7 @@ fn registers(
     compiled: &Compiled,
     arguments: &[&Value],
     frame: &mut EntryFrame<'_, '_>,
+    clause_receiver_is_admitted: bool,
 ) -> Result<Vec<i64>, CallFailure> {
     let broken = || CallFailure::Fault(InternalFault::new("FR-560", "jit-argument-kind"));
     compiled
@@ -918,6 +952,14 @@ fn registers(
             (Some(RegisterKind::Boolean), Value::Boolean(value)) => Ok(i64::from(*value)),
             (Some(RegisterKind::Integer), Value::Integer(value)) => {
                 analysis().to_i64(value).ok_or_else(broken)
+            }
+            (Some(RegisterKind::ExactValue), Value::Reference(reference))
+                if clause_receiver_is_admitted && parameter == 0 =>
+            {
+                frame.store_admitted_reference(reference).map_err(|stop| match stop {
+                    Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                    stop => CallFailure::Storage { parameter, stop },
+                })
             }
             (Some(RegisterKind::ExactValue), value) => {
                 frame.store_value(value).map_err(|stop| match stop {

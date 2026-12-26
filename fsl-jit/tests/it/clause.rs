@@ -569,6 +569,38 @@ fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
         }
         (expected, actual) => panic!("expected matching refusal, got {expected:?} and {actual:?}"),
     }
+
+    // Clause argument binding has precedence over the authored population
+    // bound preflight. With no value occurrences admitted, copying `target`
+    // fails at parameter 1 before either evaluator can report the population
+    // refusal.
+    let zero_value_occurrences = filament_exact::ValueLimits {
+        value_occurrences: 0,
+        ..crate::common::ROOMY
+    };
+    let binding_bounds = crate::common::bounds(zero_value_occurrences);
+    let expected = crate::common::with_ctx(&binding_bounds, None, |ctx| {
+        package.evaluate_clause(&crate::common::name("PreReach"), &over_bound, ctx)
+    });
+    assert!(matches!(
+        expected,
+        Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
+    ));
+    let actual = crate::common::with_ctx(&binding_bounds, None, |ctx| {
+        prepared.evaluate(
+            &crate::common::name("PreReach"),
+            &over_bound,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            binding_bounds.cancel(),
+        )
+    });
+    assert!(matches!(
+        actual,
+        Err(filament_eval::CallFailure::Storage { parameter: 1, .. })
+    ), "JIT binding failure: {actual:?}");
 }
 
 #[trace("FR-560-AC-1", "FR-560-AC-5", "TC-1381")]
