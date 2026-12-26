@@ -897,6 +897,35 @@ pub(super) fn evaluate_integer(term: &Term, route: &dyn Route) -> Result<Option<
     run(&mut Evaluate { route }, term)
 }
 
+/// Evaluate Boolean literals, their negation and closed non-strict integer comparisons.
+#[implements("FR-314-AC-21")]
+pub(super) fn evaluate_boolean(term: &Term, route: &dyn Route) -> Result<Option<bool>, Stop> {
+    let literal = |term: &Term| match term {
+        Term::Symbol(name) => boolean_literal(name),
+        _ => None,
+    };
+    let Term::App(operator, arguments) = term else {
+        return Ok(literal(term));
+    };
+    match (op(operator), arguments.as_slice()) {
+        (Some(Op::Not), [operand]) => Ok(literal(operand).map(|value| !value)),
+        (Some(operator @ (Op::Le | Op::Ge)), [left, right]) => {
+            let Some(left) = evaluate_integer(left, route)? else {
+                return Ok(None);
+            };
+            let Some(right) = evaluate_integer(right, route)? else {
+                return Ok(None);
+            };
+            Ok(Some(if operator == Op::Le {
+                left <= right
+            } else {
+                left >= right
+            }))
+        }
+        _ => Ok(None),
+    }
+}
+
 // ---------------------------------------------------------------------
 // aci_normal
 // ---------------------------------------------------------------------
