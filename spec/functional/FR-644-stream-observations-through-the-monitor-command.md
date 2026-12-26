@@ -351,7 +351,9 @@ admitted package does not hold; no source-route assessment is attempted.
   ranks categories the same way so a caller reads an exit code the same way
   everywhere, and an incomplete or unsupported item means the run did not
   decide everything, which outranks a decided violation. A violation beside
-  an `unknown` or incomplete item therefore exits 22.
+  an `unknown` or incomplete item therefore exits 22. A stream that refused
+  at least one record and took none has judged nothing: FR-285's refusal
+  code is counted beside the others, so it never exits 0.
 
 ## Behavior
 

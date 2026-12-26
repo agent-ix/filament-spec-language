@@ -1050,13 +1050,17 @@ mod state;
 
 impl ClauseStream {
     /// The stream's state form, canonical JSON bytes read back by
-    /// [`Self::from_state`]; `None` for a stream a window refusal ended,
-    /// which the state form does not carry. A
+    /// [`Self::from_state`]; `None` for a stream that a window refusal, an
+    /// incomplete family result or an encoding refusal ended, which the state
+    /// form does not carry. A
     /// stop's undefined reading and refused condition are not written: the
     /// caller holds the position that stopped and reads it again
     /// ([`ClauseStream::reread_stop`]).
     pub fn to_state(&self) -> Option<Vec<u8>> {
-        if matches!(self.ended, Some(Ended::Window(_))) {
+        if matches!(
+            self.ended,
+            Some(Ended::Window(_) | Ended::FamilyIncomplete(_) | Ended::Encoding(_))
+        ) {
             return None;
         }
         Some(state::encode(self))
@@ -1476,6 +1480,19 @@ mod tests {
             position: TemporalPosition::new(4),
         }));
         stream
+    }
+
+    /// A stream whose read ended in a cause the state form does not carry has
+    /// no state form: saved without it, the resumed stream would read on as
+    /// if that position had been applied.
+    #[trace("FR-820-AC-3")]
+    #[test]
+    fn a_stream_ended_by_an_unencoded_cause_has_no_state_form() {
+        let mut stream = holding(vec![Res::Tri(Tri::True)]);
+        stream.ended = Some(Ended::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding("x".to_owned()),
+        ));
+        assert!(stream.to_state().is_none());
     }
 
     /// The 40-deep state form is the bytes the derived serde encoding wrote.

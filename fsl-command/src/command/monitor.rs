@@ -4,6 +4,7 @@
 //! hands the caller one event per clause status change, then a summary.
 //! Nothing here writes to the process streams.
 
+use fsl_replay_base::limits::ValueLimitsExt;
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
@@ -466,6 +467,14 @@ mod schema_tests {
 }
 
 /// The code of the most severe category according to the shared catalog.
+/// The exit code of a stream that refused every record it was given: it
+/// judged nothing, so it does not succeed.
+#[implements("FR-644-AC-6")]
+fn nothing_admitted(refused: u64, admitted: u64) -> Option<u8> {
+    (refused > 0 && admitted == 0)
+        .then(|| filament_semantic_value::catalog::Category::Refusal.exit_code())
+}
+
 fn severity_exit(codes: impl Iterator<Item = u8>) -> u8 {
     Category::most_severe(codes).unwrap_or(0)
 }
@@ -1120,8 +1129,14 @@ fn drive(
                 temporal_selections: selections,
             };
             let package = checked.package();
+            // The caller's `value.*` settings bound what the session reads.
+            let values = <filament_exact::ValueLimits as ValueLimitsExt>::with_entries(
+                *intake.bounds().limits(),
+                caller.value_entries(),
+            );
+            let session_bounds = fsl_replay_spine::route::route_bounds(values, cancel);
             let mut context = fsl_replay_spine::route::route_ctx(
-                intake.bounds(),
+                &session_bounds,
                 filament_eval::StorageLimits::default(),
             );
             let start =
@@ -1191,6 +1206,7 @@ fn stream(
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
     let mut refused = 0_u64;
+    let mut admitted = 0_u64;
     let mut emit = |value: Value| {
         sink(&MonitorEvent { value });
     };
@@ -1263,6 +1279,7 @@ fn stream(
                         }
                         outcome => outcome?,
                     }
+                    admitted += 1;
                     return Ok(true);
                 }
                 Record::Progress(progress) => {
@@ -1301,6 +1318,7 @@ fn stream(
             };
             match stepped {
                 Ok(step) => {
+                    admitted += 1;
                     let position = observed.checked_sub(1);
                     for value in step_events(index, position, &step, &mut output, context)? {
                         emit(value);
@@ -1404,7 +1422,11 @@ fn stream(
     Ok(MonitorSummary {
         value,
         outcome: lifecycle,
-        exit_code: severity_exit(codes.into_iter()),
+        exit_code: severity_exit(
+            codes
+                .into_iter()
+                .chain(nothing_admitted(refused, admitted)),
+        ),
     })
 }
 

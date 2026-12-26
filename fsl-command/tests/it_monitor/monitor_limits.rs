@@ -32,6 +32,11 @@ fn program(terms: u32) -> String {
 /// The exit code of one streaming run of `program(terms)` under one limit,
 /// with the refusal or stop document where the run reports no summary.
 fn run(terms: u32, limit: Option<(Setting, u64)>) -> (u8, String) {
+    run_values(terms, limit, &["0"])
+}
+
+/// [`run`] over one observation per value of `n`, stamped in order.
+fn run_values(terms: u32, limit: Option<(Setting, u64)>, values: &[&str]) -> (u8, String) {
     let directory = tempfile::tempdir().expect("a private working directory");
     std::fs::write(directory.path().join("size.fsl"), program(terms))
         .expect("the source is written");
@@ -53,8 +58,13 @@ fn run(terms: u32, limit: Option<(Setting, u64)>) -> (u8, String) {
             .set(setting, bound)
             .expect("monitor exposes the setting");
     }
-    let records = "{\"observation\":{\"sample\":{\"n\":{\"integer\":\"0\"}}},\"stamp\":\"0\"}\n\
-                   {\"end\":true}\n";
+    let mut records = String::new();
+    for (stamp, n) in values.iter().enumerate() {
+        records.push_str(&format!(
+            "{{\"observation\":{{\"sample\":{{\"n\":{{\"integer\":\"{n}\"}}}}}},\"stamp\":\"{stamp}\"}}\n"
+        ));
+    }
+    records.push_str("{\"end\":true}\n");
     let result = command::monitor(
         &path,
         std::io::Cursor::new(records.as_bytes()).split(b'\n'),
@@ -101,4 +111,53 @@ fn a_read_or_emit_ceiling_names_its_setting() {
         assert!(document.contains(name), "{name}: {document}");
         assert!(!document.contains("strict-read"), "{name}: {document}");
     }
+}
+
+/// A run that admitted none of the records it was given has judged nothing:
+/// it does not exit 0.
+#[trace("FR-644-AC-6")]
+#[test]
+fn a_stream_whose_every_record_is_refused_does_not_succeed() {
+    let (exit, document) = run_values(1, None, &["x", "y"]);
+    assert!(document.contains("\"refused\":2"), "{document}");
+    assert_eq!(exit, 20, "{document}");
+}
+
+/// A caller's `value.*` setting bounds the values the monitor reads: an
+/// integer wider than the bound is refused at its record.
+#[trace("FR-255-AC-32", "FR-644-AC-6")]
+#[test]
+fn a_value_setting_bounds_the_monitored_records() {
+    let (exit, document) = run_values(1, Some((Setting::ValueIntegerBits, 8)), &["4096"]);
+    assert!(document.contains("\"refused\":1"), "{document}");
+    assert_eq!(exit, 20, "{document}");
+}
+
+/// An event-position clause over a progress-carrying trace reads each record
+/// as it arrives: a breach after the last progress assertion is a violation
+/// at that record, not the verdict the assertion left.
+#[trace("FR-643-AC-12")]
+#[test]
+fn a_record_after_the_last_progress_assertion_is_read() {
+    const PROFILE: &str = "filament.temporal.event-position.false-extension/v1";
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile e = \"{PROFILE}\";\n\
+         record R {{ ok: Boolean; }}\n\
+         temporal Ok using e over (r: R) clock \"c\" on each (a: R) {{ always[0,0] holds(r.ok) }}\n"
+    );
+    let record = |ok: bool| json!({"observation": {"sample": {"ok": {"boolean": ok}}}}).to_string();
+    let progress = json!({"progress": {"watermark": 0, "completeness": "incomplete",
+        "scope": "open", "execution": "open"}})
+    .to_string();
+    let (exit, document) = crate::monitor_verdicts::stream(
+        &source,
+        "Ok",
+        json!({"c": {"kind": "event_position", "sequence_authority": "c"}}),
+        json!({"kind": "progressed", "lower_boundary": "authoritative-origin",
+            "binding": {"profile": PROFILE, "clock": "c",
+                "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
+        &[record(true), progress, record(false)],
+    );
+    assert_eq!(exit, 10, "{document}");
 }
