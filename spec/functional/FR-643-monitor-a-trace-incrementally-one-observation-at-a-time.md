@@ -342,7 +342,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     activation or operand reads it: one breach at that position, however many
     activations it decides.
 
-  Each breach SHALL be reported once, at the first counted call or `finish`
+  The monitor SHALL report each breach once, at the first counted call or `finish`
   whose reading makes it definite. A position whose value is still unknown
   delays no other. The first breach is the clause's settlement. Each
   later one is a `Settled` status in the step that finds it, with

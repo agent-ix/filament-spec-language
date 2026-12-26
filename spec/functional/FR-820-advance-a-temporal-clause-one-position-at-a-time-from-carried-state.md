@@ -193,9 +193,10 @@ impl ClauseState {
 - **Positional breaches.** When the incremental monitor requests breach tracking,
   the positional evaluator SHALL read each selected activation of `on each`
   and each operand position in an origin `always` window from its carried
-  evaluation. On each advance it SHALL report every newly definite false
-  position, including positions whose residuals agree. At finish it SHALL
-  read remaining activations that the profile's false extension decides.
+  evaluation. When a call advances the state, the evaluator SHALL report every
+  newly definite false position, including positions whose residuals agree.
+  When a call finishes the stream, the evaluator SHALL read the remaining
+  activations that the profile's false extension decides.
 - **Bytes.** `from_bytes(to_bytes())` SHALL give a state whose later calls
   return what the original's would. `from_bytes` restores the content
   fingerprints, so a restored state still refuses a changed sample at a
