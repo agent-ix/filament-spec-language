@@ -16,8 +16,8 @@ The crate holds the only copy of a case (FR-565). `fsl-conformance` runs them
   states the file name the driver writes it under; the case states the working
   directory (`WorkingDirectory::NewEmpty`: a new empty directory the driver
   creates). `RequestParameters` hold the rest of what the operation is called
-  with: the authored source authority and identity (separate from its file name), the package name, the accounting limits (`work_units` is `execute`'s
-  call limit), `monitor`'s `max_window_values`, an EN-4 item's seed, witness
+  with: the authored source authority and identity (separate from its file name), the package name, the value limits every value of the operation fits (the
+  `accounting` field, a `ValueLimits`), `monitor`'s `max_window_values`, an EN-4 item's seed, witness
   bound and sampler, and an EN-1 or EN-5 item's `max_states`. What the
   parameters do not carry stays at the engine's default: an EN-4 item uses the
   Okamoto method and `StatisticalLimits::default()`, and an EN-1, EN-5 or
