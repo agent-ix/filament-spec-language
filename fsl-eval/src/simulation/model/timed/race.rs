@@ -11,7 +11,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use super::window_start::{AtOrigin, WindowStart};
-use super::{GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
+use super::{DelayInterval, GuardedStep, TimedBehaviour, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
 use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
 use crate::simulation::model::ModelKeyError;
@@ -973,6 +973,287 @@ pub fn sample_timed_race(
         idle: false,
         scheduler_choice: None,
     })
+}
+
+/// The most tied steps [`timed_race_outcomes`] lists the orders of.
+const LISTED_TIE: usize = 4;
+
+/// What one racing identity's delay can be.
+enum Support {
+    /// The listed points its law draws in its window.
+    Points(Vec<Rational>),
+    /// A continuous law: above `low`, and without end where `high` is `None`.
+    Span {
+        low: Rational,
+        high: Option<Rational>,
+    },
+}
+
+/// Every timed state one race from `state` can end in, with a positive
+/// chance under the racing delay laws and the workload's tie order (FSpec
+/// FR-420 "The race"): what a sampled timed chain can do next, with no
+/// outcome it cannot take. A terminal or time-locked state ends in none.
+///
+/// `None` where the outcomes are not finite to list: a free delay, a
+/// continuous law over a model with clocks or in a bounded window, or more
+/// than [`LISTED_TIE`] steps tied.
+///
+/// # Errors
+///
+/// As [`sample_timed_race`] reads windows, weights and steps.
+#[implements("FR-190-AC-5")]
+pub fn timed_race_outcomes(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    workload: &Workload,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<Vec<TimedState>>, TimedRaceStop> {
+    let windows = system
+        .scheduled_windows(state, ctx)
+        .map_err(TimedRaceStop::Timed)?;
+    let mut racing: Vec<(GuardedStep, Support)> = Vec::new();
+    for window in windows {
+        let Some(law) = system.delay_law(&window) else {
+            return Ok(None);
+        };
+        let numbers = Numbers::of(ctx);
+        let zero = numbers.zero()?;
+        let support = match law {
+            DelayDistribution::Discrete(listed) => {
+                let mut points = Vec::new();
+                for (delay, weight) in listed {
+                    let mut admitted = false;
+                    for interval in &window.intervals {
+                        admitted = admitted || interval.contains(delay, ctx)?;
+                    }
+                    if admitted && numbers.order(weight, &zero)? == Ordering::Greater {
+                        points.push(numbers.copy(delay)?);
+                    }
+                }
+                // A window with no listed delay holds no mass: it never fires.
+                if points.is_empty() {
+                    continue;
+                }
+                Support::Points(points)
+            }
+            // A clock reads the delay drawn, so a continuous law over one
+            // reaches no finite set of states.
+            _ if !system.places().is_empty() => return Ok(None),
+            DelayDistribution::Uniform => return Ok(None),
+            DelayDistribution::UniformRange { lower, upper } => {
+                if !whole(&window.intervals, &numbers)? {
+                    return Ok(None);
+                }
+                if numbers.order(lower, upper)? == Ordering::Equal {
+                    Support::Points(vec![numbers.copy(lower)?])
+                } else {
+                    Support::Span {
+                        low: numbers.copy(lower)?,
+                        high: Some(numbers.copy(upper)?),
+                    }
+                }
+            }
+            DelayDistribution::Exponential { .. } => {
+                if !whole(&window.intervals, &numbers)? {
+                    return Ok(None);
+                }
+                Support::Span {
+                    low: zero,
+                    high: None,
+                }
+            }
+        };
+        racing.push((window.transition, support));
+    }
+    let mut ended = Vec::new();
+    // A continuous delay is the least alone, where every other identity can
+    // draw a greater one.
+    for (index, (step, support)) in racing.iter().enumerate() {
+        let Support::Span { low, .. } = support else {
+            continue;
+        };
+        let numbers = Numbers::of(ctx);
+        let mut wins = true;
+        for (other, (_, support)) in racing.iter().enumerate() {
+            if other != index && !exceeds(support, low, &numbers)? {
+                wins = false;
+            }
+        }
+        if wins {
+            // Only a model with no clock gets here, so the delay changes
+            // nothing the state holds.
+            let after = system
+                .steps(state, ctx)
+                .map_err(TimedRaceStop::Timed)?
+                .into_iter()
+                .find(|(taken, _)| taken.transition() == step.transition());
+            ended.extend(after.map(|(_, next)| next));
+        }
+    }
+    // A listed delay is the least for the identities that draw it, each
+    // other identity drawing a greater one.
+    for (_, support) in &racing {
+        let Support::Points(points) = support else {
+            continue;
+        };
+        for delay in points {
+            let numbers = Numbers::of(ctx);
+            let mut must = Vec::new();
+            let mut may = Vec::new();
+            let mut possible = true;
+            for (index, (_, support)) in racing.iter().enumerate() {
+                let later = exceeds(support, delay, &numbers)?;
+                let mut at = false;
+                if let Support::Points(points) = support {
+                    for point in points {
+                        at = at || numbers.order(point, delay)? == Ordering::Equal;
+                    }
+                }
+                match (at, later) {
+                    (true, true) => may.push(index),
+                    (true, false) => must.push(index),
+                    (false, true) => {}
+                    (false, false) => possible = false,
+                }
+            }
+            if !possible {
+                continue;
+            }
+            if must.len().saturating_add(may.len()) > LISTED_TIE {
+                return Ok(None);
+            }
+            for chosen in 0..(1_u32 << may.len()) {
+                let mut tied = must.clone();
+                tied.extend(
+                    may.iter()
+                        .enumerate()
+                        .filter(|(bit, _)| chosen & (1 << bit) != 0)
+                        .map(|(_, index)| *index),
+                );
+                if tied.is_empty() {
+                    continue;
+                }
+                let mut orders = Vec::new();
+                tie_orders(
+                    system,
+                    workload,
+                    &racing,
+                    &tied,
+                    &mut Vec::new(),
+                    &mut orders,
+                    ctx,
+                )?;
+                for order in orders {
+                    ended.extend(take_tied(system, state, delay, &racing, &order, ctx)?);
+                }
+            }
+        }
+    }
+    Ok(Some(ended))
+}
+
+/// Whether `intervals` is every delay from 0 on.
+fn whole(intervals: &[DelayInterval], numbers: &Numbers<'_>) -> Result<bool, Stop> {
+    let [interval] = intervals else {
+        return Ok(false);
+    };
+    Ok(interval.upper().is_none()
+        && numbers.order(interval.lower().0, &numbers.zero()?)? == Ordering::Equal)
+}
+
+/// Whether `support` can draw a delay above `delay`.
+fn exceeds(support: &Support, delay: &Rational, numbers: &Numbers<'_>) -> Result<bool, Stop> {
+    match support {
+        Support::Points(points) => {
+            for point in points {
+                if numbers.order(point, delay)? == Ordering::Greater {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Support::Span { high: None, .. } => Ok(true),
+        Support::Span {
+            high: Some(high), ..
+        } => Ok(numbers.order(high, delay)? == Ordering::Greater),
+    }
+}
+
+/// Every order the workload can take the steps of `tied` in: at each pick an
+/// operation of weight 0 comes only where no other is left.
+fn tie_orders(
+    system: &TimedSystem<'_, '_>,
+    workload: &Workload,
+    racing: &[(GuardedStep, Support)],
+    tied: &[usize],
+    taken: &mut Vec<usize>,
+    orders: &mut Vec<Vec<usize>>,
+    ctx: &EvalContext<'_>,
+) -> Result<(), TimedRaceStop> {
+    if taken.len() == tied.len() {
+        orders.push(taken.clone());
+        return Ok(());
+    }
+    let numbers = Numbers::of(ctx);
+    let zero = numbers.zero()?;
+    let mut weighted = Vec::new();
+    let mut unweighted = Vec::new();
+    for &index in tied.iter().filter(|index| !taken.contains(index)) {
+        let (step, _) = racing.get(index).ok_or(TimedRaceStop::TieDisabled)?;
+        let weight = workload_weight(system, workload, step.operation(), ctx)?;
+        if numbers.order(&weight, &zero)? == Ordering::Greater {
+            weighted.push(index);
+        } else {
+            unweighted.push(index);
+        }
+    }
+    let next = if weighted.is_empty() {
+        unweighted
+    } else {
+        weighted
+    };
+    for index in next {
+        taken.push(index);
+        tie_orders(system, workload, racing, tied, taken, orders, ctx)?;
+        taken.pop();
+    }
+    Ok(())
+}
+
+/// The state the tied steps of `order` reach after `delay`, as
+/// [`sample_timed_race`] takes them; `None` where the delay is refused.
+fn take_tied(
+    system: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    delay: &Rational,
+    racing: &[(GuardedStep, Support)],
+    order: &[usize],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<TimedState>, TimedRaceStop> {
+    let mut current = state.clone();
+    for (position, &index) in order.iter().enumerate() {
+        let (step, _) = racing.get(index).ok_or(TimedRaceStop::TieDisabled)?;
+        let after_delay = if position == 0 {
+            match system
+                .delay(&current, delay, ctx)
+                .map_err(TimedRaceStop::Timed)?
+            {
+                Some(delayed) => delayed,
+                None => return Ok(None),
+            }
+        } else {
+            current.clone()
+        };
+        let reached = system
+            .steps(&after_delay, ctx)
+            .map_err(TimedRaceStop::Timed)?
+            .into_iter()
+            .find(|(taken, _)| taken.transition() == step.transition());
+        if let Some((_, next)) = reached {
+            current = next;
+        }
+    }
+    Ok(Some(current))
 }
 
 struct Chosen {

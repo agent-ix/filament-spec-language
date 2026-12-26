@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-408's regenerative method (FR-190; ADR-024 ST-7): the ratio
 //! estimator over closed regeneration cycles and its Chow–Robbins
-//! half-width `z · √(S² + 1/n) / (L̄ · √n)`, rounded up.
+//! half-width `z · √(S² + max(1, L̄²)/n) / (L̄ · √n)`, rounded up.
 //!
 //! The sums `Σ Y`, `Σ L`, `Σ Y²`, `Σ Y·L` and `Σ L²` are kept exactly, so
 //! `S² = Σ (Y_k − Â·L_k)² / (n − 1)` follows from them after each cycle
@@ -79,7 +79,7 @@ impl Cycles {
     }
 
     /// The estimate and the half-width's upper bound, using `z_upper` for
-    /// `z`, the upper square-root bound of `S² + 1/n`, the exact `L̄` and
+    /// `z`, the upper square-root bound of `S² + max(1, L̄²)/n`, the exact `L̄` and
     /// the lower bound of `√n`. `None` while there is no estimate or fewer
     /// than two cycles, which have no sample variance.
     #[cfg(test)]
@@ -139,7 +139,7 @@ impl Cycles {
         };
         let spread = n.add(&variance, &quotient(&scale, &count, n)?)?;
         if let Some(limit) = limit {
-            // z²·(S² + 1/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
+            // z²·(S² + max(1, L̄²)/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
             let numerator = n.mul(&n.mul(z_upper, z_upper)?, &spread)?;
             let denominator = n.mul(
                 &n.mul(

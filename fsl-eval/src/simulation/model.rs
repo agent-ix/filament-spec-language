@@ -372,14 +372,15 @@ pub use timed::admission::{
 };
 pub use timed::{
     advance_native_plan_frontier, advance_timed, native_plan_regions, native_weighted_draw_regions,
-    sample_timed, sample_timed_from, sample_timed_race, step_rewards, weighted_plan_regions,
-    AtOrigin, BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval,
-    DelaySet, DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, NativeWeightedPlanHistory,
-    NativeWeightedPlanScenario, PlanRegionFailure, ScheduledWindow, TaskArrivalKind,
-    TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour, TimedPosition,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading, TimedSample,
-    TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop, TimedSubjectRefusal,
-    TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart, DEFAULT_MAX_CLOCKS,
+    sample_timed, sample_timed_from, sample_timed_race, step_rewards, timed_race_outcomes,
+    weighted_plan_regions, AtOrigin, BehaviourLetters, BehaviourReading, ClockPlace,
+    ClockValuation, DelayInterval, DelaySet, DelaySpan, GuardedStep, GuardedSteps, MoveRefusal,
+    NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, ScheduledWindow,
+    TaskArrivalKind, TaskReleaseBinding, TaskTimingRow, TimeLock, TimedAdvance, TimedBehaviour,
+    TimedPosition, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedReading,
+    TimedSample, TimedSampleStop, TimedSchedulerChoice, TimedSite, TimedState, TimedStop,
+    TimedSubjectRefusal, TimedSystem, TimedTerminalClass, UndecidedReading, WindowStart,
+    DEFAULT_MAX_CLOCKS,
 };
 pub(crate) use timed::{quiescent_end, tick_actions, workload_weight};
 pub(crate) use walk::{Applied, CandidateCount};

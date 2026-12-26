@@ -3241,7 +3241,7 @@ fn fractions_are_decided_over_the_models_behaviours() {
 /// cycles back to that state can estimate: here `healthy` holds until the
 /// first fault, one tick in a thousand, and never again, so its long-run
 /// fraction is 0, while about nine runs in ten close 100 clean cycles first.
-#[trace("TC-625", "FR-190-AC-2")]
+#[trace("TC-625", "FR-190-AC-4")]
 #[test]
 fn a_long_run_claim_over_a_chain_that_leaves_its_start_is_not_accepted() {
     let claim = "probabilistic Up using ev on M over (n: M::Node) under Steady on origin \
@@ -7663,4 +7663,156 @@ mod time_window_exact {
             "{record:#?}"
         );
     }
+}
+
+/// A `Node` that may fail: `tick` fails a healthy node with one chance in a
+/// thousand, `idle` leaves a node as it is, and `back` has weight `back`.
+fn faulty_node(back: u32, claim: &str) -> prob_world::Model {
+    let mut model = prob_world::health(
+        "self.healthy = (pre(self.healthy) and not fault)",
+        "true: 1, false: 999",
+        false,
+        claim,
+    );
+    for name in ["idle", "back"] {
+        model.operations.push(prob_world::Operation {
+            name,
+            parameters: vec![],
+            modifies: vec!["healthy"],
+            deletes: false,
+        });
+    }
+    model.body = model.body.replace(
+        "workload Steady on M { weight Node::tick = 1; }",
+        &format!(
+            "pre Ticks using v on M::Node::tick {{ self.healthy }}\n\
+             pre Idles using v on M::Node::idle {{ not self.healthy }}\n\
+             post Idled using v on M::Node::idle {{ self.healthy = pre(self.healthy) }}\n\
+             pre Backs using v on M::Node::back {{ not self.healthy }}\n\
+             post Backed using v on M::Node::back {{ self.healthy }}\n\
+             workload Steady on M {{ weight Node::tick = 1; weight Node::idle = 1; \
+             weight Node::back = {back}; }}"
+        ),
+    );
+    model
+}
+
+fn long_run_outcome(model: &prob_world::Model) -> StatisticalOutcome {
+    run(
+        &World::new(model),
+        "Up",
+        StatisticalMethod::Regenerative { min_cycles: 100 },
+        StatisticalLimits::default(),
+        DEFAULT_MAX_WITNESSES,
+    )
+    .expect("the request is checked")
+}
+
+const UP_CLAIM: &str = "probabilistic Up using ev on M over (n: M::Node) under Steady on origin \
+     with alpha 0.01, beta 0.01, indifference 0.01 \
+     { long_run_fraction holds(n.healthy) >= 0.9 }";
+
+/// A return the workload never takes is no return: the weight-0 step back
+/// leaves the start transient, so the claim is not accepted.
+#[trace("FR-190-AC-4")]
+#[test]
+fn a_zero_weight_way_back_does_not_make_the_start_recurrent() {
+    let outcome = long_run_outcome(&faulty_node(0, UP_CLAIM));
+    assert!(
+        matches!(outcome, StatisticalOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
+}
+
+/// A way out the workload never takes does not make the start transient.
+#[trace("FR-190-AC-4")]
+#[test]
+fn a_zero_weight_way_out_leaves_the_start_recurrent() {
+    let mut model = faulty_node(1, UP_CLAIM);
+    model.body = model.body.replace(
+        "weight Node::tick = 1; weight Node::idle = 1",
+        "weight Node::tick = 1; weight Node::idle = 0",
+    );
+    // `back` always returns at once, so the start recurs; the weight-0 `idle`
+    // would stay away for ever.
+    let outcome = long_run_outcome(&model);
+    assert!(
+        matches!(outcome, StatisticalOutcome::Completed(_)),
+        "{outcome:?}"
+    );
+}
+
+fn timed_long_run(declarations: &str, operations: &[(&str, &[&str])]) -> StatisticalOutcome {
+    let world = timed_world_with(operations, declarations);
+    run_timed_method(
+        &world,
+        "Up",
+        StatisticalMethod::Regenerative { min_cycles: 100 },
+        7,
+        fsl_replay::statistical::TimedSampling::default(),
+        1,
+    )
+    .expect("the run ends with an outcome")
+}
+
+/// A timeout that always loses its race to the heartbeat is never taken, so
+/// the absorbing state behind it does not make the start transient.
+#[trace("FR-190-AC-5")]
+#[test]
+fn a_timed_step_that_never_wins_its_race_is_not_taken() {
+    let outcome = timed_long_run(
+        &format!(
+            "pre Beat using v on M::Call::beat {{ self.phase = 0 }}\n\
+             post Beaten using v on M::Call::beat {{ self.phase = 0 and self.x = 0 ms }}\n\
+             delay M::Call::beat ~ discrete {{ 1 ms: 1 }};\n\
+             pre Out using v on M::Call::expire {{ self.phase = 0 }}\n\
+             post Outed using v on M::Call::expire {{ self.phase = 1 }}\n\
+             delay M::Call::expire ~ discrete {{ 5 ms: 1 }};\n\
+             workload Even on M {{ weight Call::beat = 1; weight Call::expire = 1; }}\n\
+             probabilistic Up using ev on M over (c: M::Call) under Even on origin \
+             {UP_DOWN_CONFIDENCE} {{ long_run_fraction holds(c.phase = 0) >= rational(1, 2) }}\n"
+        ),
+        &[("beat", &["phase", "x"]), ("expire", &["phase"])],
+    );
+    assert!(
+        matches!(&outcome, StatisticalOutcome::Completed(verdict) if verdict.decision == Decision::Accepted),
+        "{outcome:?}"
+    );
+}
+
+/// A dead state whose `idle` always beats `revive` never returns, so a claim
+/// over the chain that enters it is not accepted.
+#[trace("FR-190-AC-5")]
+#[test]
+fn a_timed_way_back_that_never_wins_its_race_does_not_return() {
+    let outcome = timed_long_run(
+        &format!(
+            "pre Ok using v on M::Call::tick {{ self.phase = 0 }}\n\
+             post Okd using v on M::Call::tick {{ self.phase = 0 and self.x = 0 ms }}\n\
+             delay M::Call::tick ~ discrete {{ 2 ms: 1 }};\n\
+             pre Fail using v on M::Call::fail {{ self.phase = 0 }}\n\
+             post Failed using v on M::Call::fail {{ self.phase = 1 and self.x = 0 ms }}\n\
+             delay M::Call::fail ~ discrete {{ 1 ms: 1, 3 ms: 999 }};\n\
+             pre Idle using v on M::Call::idle {{ self.phase = 1 }}\n\
+             post Idled using v on M::Call::idle {{ self.phase = 1 and self.x = 0 ms }}\n\
+             delay M::Call::idle ~ discrete {{ 1 ms: 1 }};\n\
+             pre Revive using v on M::Call::revive {{ self.phase = 1 }}\n\
+             post Revived using v on M::Call::revive {{ self.phase = 0 and self.x = 0 ms }}\n\
+             delay M::Call::revive ~ discrete {{ 5 ms: 1 }};\n\
+             workload Even on M {{ weight Call::tick = 1; weight Call::fail = 1; \
+             weight Call::idle = 1; weight Call::revive = 1; }}\n\
+             probabilistic Up using ev on M over (c: M::Call) under Even on origin \
+             {UP_DOWN_CONFIDENCE} {{ long_run_fraction holds(c.phase = 0) >= rational(1, 2) }}\n"
+        ),
+        &[
+            ("tick", &["phase", "x"]),
+            ("fail", &["phase", "x"]),
+            ("idle", &["phase", "x"]),
+            ("revive", &["phase", "x"]),
+        ],
+    );
+    assert!(
+        matches!(outcome, StatisticalOutcome::Stopped { .. }),
+        "{outcome:?}"
+    );
 }

@@ -1045,7 +1045,7 @@ impl ClaimSampler for LongCycles {
 /// cycle length: `n` clean cycles of any length give the half-width `z / n`,
 /// so 100 clean cycles of 1000 positions do not settle an indifference of
 /// 0.001.
-#[trace("TC-625", "FR-190-AC-2")]
+#[trace("TC-625", "FR-190-AC-6")]
 #[test]
 fn long_clean_cycles_do_not_decide_before_the_cycle_count_allows() {
     let claim = claim(

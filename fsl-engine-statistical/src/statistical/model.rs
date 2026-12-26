@@ -2795,9 +2795,30 @@ impl ModelWalk<'_, '_, '_> {
 impl RegenerationWalk for ModelWalk<'_, '_, '_> {
     fn start_recurs(&mut self, max_states: u64) -> Result<bool, SampleHalt> {
         let mut shared = self.shared.borrow_mut();
-        let (_, start) = shared.start(&self.test)?;
-        let Shared { system, ctx, .. } = &mut *shared;
-        recurrence::start_recurs(system, start, max_states, ctx)
+        if shared.timed_system.is_none() {
+            let (_, start) = shared.start(&self.test)?;
+            let Shared {
+                system,
+                workload,
+                ctx,
+                ..
+            } = &mut *shared;
+            return recurrence::untimed_recurs(system, workload, start, max_states, ctx);
+        }
+        let Shared {
+            timed_system,
+            workload,
+            ctx,
+            ..
+        } = &mut *shared;
+        let timed = timed_system.as_ref().ok_or_else(broken)?;
+        let start = timed
+            .initial(ctx)
+            .map_err(SampleHalt::from)?
+            .into_iter()
+            .nth(usize::try_from(self.test.initial).unwrap_or(usize::MAX))
+            .ok_or_else(broken)?;
+        recurrence::timed_recurs(timed, workload, start, max_states, ctx)
     }
 
     fn step(&mut self) -> Result<WalkStep, SampleHalt> {

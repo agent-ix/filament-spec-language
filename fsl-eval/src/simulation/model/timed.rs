@@ -122,9 +122,9 @@ pub use window_start::{AtOrigin, WindowStart};
 mod race;
 pub(crate) use race::quiescent_end;
 pub use race::{
-    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, TimedAdvance,
-    TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop, TimedSample, TimedSampleStop,
-    TimedSchedulerChoice,
+    advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards,
+    timed_race_outcomes, TimedAdvance, TimedRace, TimedRaceDraw, TimedRaceStep, TimedRaceStop,
+    TimedSample, TimedSampleStop, TimedSchedulerChoice,
 };
 pub(crate) use race::{tick_actions, workload_weight};
 
