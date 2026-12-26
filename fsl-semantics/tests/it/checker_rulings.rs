@@ -732,6 +732,26 @@ fn set_steps_outside_the_catalog_refuse() {
     }
 }
 
+/// FR-701-AC-2: a user-defined `min` call cannot be shadowed by the set-fold
+/// catalog's intrinsic min operation.
+#[trace("TC-1907", "FR-701-AC-2")]
+#[test]
+fn user_min_is_not_hidden_by_set_fold_catalog() {
+    let declarations = format!(
+        "{FOLD_TYPES}\ntype BI = Int[0, 9];\n\
+         function min using v(a: BI, b: BI): BI pure {{ if a < 5 then a else b }}"
+    );
+    let function = "function g using v(s: Set<Int[0, 9]>[0, 3]): BI pure { fold<BI>(acc, x in s: min(acc, x), identity: 9) }";
+    let body = format!("{declarations}\n{function}");
+
+    assert_one_refusal(
+        check_source(false, &body),
+        function,
+        Code::AmbiguousDeclaration,
+        "ambiguous-name",
+    );
+}
+
 /// FR-701-AC-3: min/max over ordered bounded values is catalogued for sets and bags.
 #[trace("TC-1907", "FR-701-AC-3")]
 #[test]
