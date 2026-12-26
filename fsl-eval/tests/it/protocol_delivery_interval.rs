@@ -40,7 +40,14 @@ struct Fixture {
 }
 
 fn fixture(delivery: &str, capacity: u64, overflow: &str, run: &str) -> Fixture {
-    with_payload(delivery, capacity, overflow, run, "", "Boolean", "m")
+    with_payload(
+        delivery,
+        capacity,
+        overflow,
+        run,
+        ("", "Boolean", "m"),
+        |_| {},
+    )
 }
 
 fn with_payload(
@@ -48,9 +55,8 @@ fn with_payload(
     capacity: u64,
     overflow: &str,
     run: &str,
-    values: &str,
-    payload: &str,
-    fifo: &str,
+    (values, payload, fifo): (&str, &str, &str),
+    customize: impl FnOnce(&mut serde_json::Value),
 ) -> Fixture {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let mut domain: serde_json::Value =
@@ -70,6 +76,7 @@ fn with_payload(
         "origin": {"generated": {"generatorIdentity": POPULATION,
             "generatorVersion": "1.0.0", "inputIdentities": [POPULATION]}}
     }]);
+    customize(&mut domain);
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
     let packages = fsl_model_intake::package_input(
         [domain.as_slice()],
@@ -130,7 +137,7 @@ fn with_payload(
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
-        .unwrap_or_else(|refusals| panic!("protocol checks: {refusals:?}")),
+        .unwrap_or_else(|refusals| panic!("protocol checks: {refusals:?}\n{source}")),
     );
 
     let bytes = serde_json::to_vec(&json!({
@@ -163,8 +170,11 @@ fn with_payload(
 
 fn system<'a>(fixture: &'a Fixture) -> ProtocolSystem<'a, Sc> {
     let subject = subject(fixture);
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut route::root(&route::bounds()))
-        .expect("model subject built");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("model subject built");
     ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
         .expect("protocol subject built")
 }

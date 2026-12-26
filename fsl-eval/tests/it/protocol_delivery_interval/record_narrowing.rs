@@ -8,9 +8,50 @@ use fsl_eval::simulation::{ExpansionFailure, SubjectSystem, TransitionSystem};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
+use serde_json::{json, Value as Json};
 
-const RECORDS: &str = "record Seed { part: Int[2, 2]; }\n\
-    record Payload { part: Int[0, 3]; workItems: Int[0, 3]; ok: Boolean; free: Boolean; }";
+const RECORDS: &str = r#"
+profile whole = "filament.value.integer-division.truncating/v1";
+record Seed { part: M::WorkIndex; }
+record Payload { part: M::WorkIndex; workItems: M::WorkIndex; ok: Boolean; free: Boolean; }
+function smallQuotient using v(n: M::WorkIndex, denominator: M::WorkIndex): Boolean pure {
+    n div denominator = 0
+}
+"#;
+
+fn bound_model_code(domain: &mut Json) {
+    const INDEX: &str = "ix://acme/orders/WorkIndex";
+    let kind = json!({"module": "acme/orders", "name": "value_type"});
+    let origin = |identity: &str| {
+        json!({"generated": {
+            "generatorIdentity": identity, "generatorVersion": "1.0.0", "inputIdentities": [identity],
+        }})
+    };
+    domain["constructs"].as_array_mut().unwrap().push(json!({
+        "kind": kind, "moduleVersion": "1.0.0", "construct": {
+            "identity": "none", "shape": "record", "members": {},
+            "meaning": "filament.meaning.model.value-type/v1",
+        }
+    }));
+    let types = domain["types"].as_array_mut().unwrap();
+    let widget = types
+        .iter_mut()
+        .find(|row| row["displayName"] == "Widget")
+        .expect("Widget");
+    widget["fields"][0]["typeRef"] = json!(INDEX);
+    let constraints = [("min", "0"), ("max", "3")].map(|(keyword, value)| {
+        let identity = format!("{INDEX}/{keyword}");
+        json!({"identity": identity, "origin": origin(&identity), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"),
+        })
+    });
+    types.push(json!({
+        "identity": INDEX, "displayName": "WorkIndex", "kind": kind,
+        "roles": [], "origin": origin(INDEX), "extensions": [],
+        "unknownPolicy": "reject", "scalar": "integer", "constraints": constraints,
+    }));
+}
 
 fn fixture(send: bool, constraint: &str, max_candidates: u64) -> Fixture {
     let target = if send {
@@ -18,16 +59,16 @@ fn fixture(send: bool, constraint: &str, max_candidates: u64) -> Fixture {
     } else {
         format!("event Target by Seller as (r: Payload) {{ {constraint} }};")
     };
-    let run =
-        format!("sequence Main {{ event Bind by Seller as (seed: Seed) {{ true }}; {target} }}");
+    let run = format!(
+        "sequence Main {{ event Bind by Seller as (seed: Seed) {{ seed.part = 2 }}; {target} }}"
+    );
     let mut fixture = with_payload(
         "at-most-once",
         2,
         "block",
         &run,
-        RECORDS,
-        "Payload",
-        "m.part",
+        (RECORDS, "Payload", "m.part"),
+        bound_model_code,
     );
     fixture.max_candidates = max_candidates;
     fixture
@@ -181,7 +222,7 @@ fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
     for send in [true, false] {
         let unsafe_first = fixture(
             send,
-            "r.workItems div r.part = 0 and r.part = seed.part",
+            "smallQuotient(r.workItems, r.part) and r.part = seed.part",
             64,
         );
         let before =
@@ -194,7 +235,7 @@ fn narrowed_protocol_records_preserve_findings_before_a_restriction() {
 
         let safe_first = fixture(
             send,
-            "r.part = seed.part and r.workItems div r.part = 0",
+            "r.part = seed.part and smallQuotient(r.workItems, r.part)",
             16,
         );
         let after = expand_target(&system(&safe_first)).expect("exclude zero before division");
