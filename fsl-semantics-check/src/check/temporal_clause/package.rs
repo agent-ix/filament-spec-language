@@ -269,7 +269,11 @@ fn package_clause_over(
             _ => None,
         })
         .collect();
-    let horizon = bounded
+    let observed_root = form.profile == TemporalProfile::EventPositionFalseExtension
+        && matches!(form.activation, Activation::Origin)
+        && form.captures.is_empty()
+        && super::bare_always_holds(&formula).is_some();
+    let horizon = (bounded && !observed_root)
         .then(|| package_horizon(formula.nodes()))
         .transpose()?;
     let mut roots: Vec<&ValueType> = vec![&form.over.1];

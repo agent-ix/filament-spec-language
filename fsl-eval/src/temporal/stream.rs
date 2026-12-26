@@ -42,7 +42,7 @@
 use crate::context::EvalContext;
 use std::collections::VecDeque;
 
-use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause, FormulaNodeId, TemporalProfile};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_walk::drop_children;
 use fsl_foundation::stop_record::StopRecord;
@@ -292,6 +292,8 @@ struct Open {
 /// How the trace past its positions reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Reading {
+    /// FR-327's pointwise root over actual event positions.
+    ObservedRoot,
     /// A bounded profile's false extension (FSpec FR-090).
     Closed,
     /// An infinite-trace prefix (FR-328).
@@ -391,6 +393,9 @@ impl ClauseStream {
     ) -> Result<Result<Self, StreamStop>, TemporalRefusal> {
         let profile = clause.profile();
         let reading = match profile {
+            TemporalProfile::EventPositionFalseExtension if observed_root_atom(clause).is_some() => {
+                Reading::ObservedRoot
+            }
             TemporalProfile::EventPositionFalseExtension
             | TemporalProfile::FixedSampleFalseExtension => Reading::Closed,
             TemporalProfile::InfiniteTrace => Reading::Prefix,
@@ -401,7 +406,7 @@ impl ClauseStream {
         };
         let plan = Plan::new(clause.formula()).map_err(TemporalRefusal::Fault)?;
         let refutes =
-            reading == Reading::Closed || plan.is_safety().map_err(TemporalRefusal::Fault)?;
+            reading != Reading::Prefix || plan.is_safety().map_err(TemporalRefusal::Fault)?;
         let reach = plan.past_reach(1, None).map_err(TemporalRefusal::Fault)?;
         let tail =
             count(slot(&reach, plan.root).map_err(TemporalRefusal::Fault)?)?.saturating_add(1);
@@ -654,7 +659,7 @@ impl ClauseStream {
         }
     }
 
-    fn advance<L: TemporalLetters>(
+    pub(super) fn advance<L: TemporalLetters>(
         &mut self,
         clause: &CheckedTemporalClause,
         source: &mut L,
@@ -694,11 +699,15 @@ impl ClauseStream {
         self.admitted |= letter.when == Some(true);
         match &letter.stop {
             None => {}
-            Some(PositionStop::Undefined(undefined)) if self.stopped.is_none() => {
+            Some(PositionStop::Undefined(undefined))
+                if self.stopped.is_none()
+                    && (self.reading != Reading::ObservedRoot || self.violated.is_none()) => {
                 self.stopped = Some(index);
                 self.undefined = Some(undefined.clone());
             }
-            Some(PositionStop::Refused(position)) if self.stopped.is_none() => {
+            Some(PositionStop::Refused(position))
+                if self.stopped.is_none()
+                    && (self.reading != Reading::ObservedRoot || self.violated.is_none()) => {
                 self.stopped = Some(index);
                 self.refused = Some(*position);
             }
@@ -710,6 +719,17 @@ impl ClauseStream {
         // From the first stopped position on, every atom reads unknown, as
         // does a position an `on origin` bounded clause does not read.
         let known = reads && letter.stop.is_none();
+        if self.reading == Reading::ObservedRoot {
+            if known && !letter.short && matches!(letter.atoms.as_slice(), [(_, Tri::False)]) {
+                if self.stopped.is_none() {
+                    self.violated.get_or_insert(index);
+                }
+                if self.monitor_opens.is_some() {
+                    self.monitor_breaches.push(index);
+                }
+            }
+            return Ok(());
+        }
         let atoms = &letter.atoms;
         let position = i128::from(index);
         self.step(
@@ -1080,7 +1100,7 @@ impl ClauseStream {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    fn reading_outcome(
+    pub(super) fn reading_outcome(
         &self,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Result<TemporalOutcome, TemporalRefusal>, Stop> {
@@ -1112,10 +1132,11 @@ impl ClauseStream {
         }
         let mut violated = self.violated;
         let mut every_true = !self.unknown;
-        if !self.opens.is_empty() {
+        if self.reading != Reading::ObservedRoot && !self.opens.is_empty() {
             let sentinel = match self.reading {
                 Reading::Closed => Tri::False,
                 Reading::Prefix => Tri::Unknown,
+                Reading::ObservedRoot => return Err(Stop::Fault(fault("observed-root-has-no-tail"))),
             };
             let mut tail = self.clone();
             let start = i128::from(self.len);
@@ -1135,7 +1156,7 @@ impl ClauseStream {
         }
         if let Some(at) = violated {
             return Ok(Ok(TemporalOutcome::Violated {
-                at: TemporalPosition::new(at),
+                at: TemporalPosition::new(if self.reading == Reading::ObservedRoot { 0 } else { at }),
             }));
         }
         if let Some(undefined) = &self.undefined {
@@ -1155,7 +1176,8 @@ impl ClauseStream {
                 Ok(TemporalOutcome::Holds)
             }
             Reading::Prefix => Ok(TemporalOutcome::Pending),
-            Reading::Closed if every_true => Ok(TemporalOutcome::Holds),
+            Reading::Closed | Reading::ObservedRoot if every_true => Ok(TemporalOutcome::Holds),
+            Reading::ObservedRoot => Ok(TemporalOutcome::Pending),
             Reading::Closed => Err(TemporalRefusal::Fault(fault("definite-trace-read-unknown"))),
         })
     }
@@ -1215,6 +1237,12 @@ impl ClauseStream {
         let mut stream = opened?;
         if carried.cells.len() != stream.cells.len()
             || carried.carries.len() != stream.carries.len()
+            || (stream.reading == Reading::ObservedRoot
+                && (!carried.opens.is_empty()
+                    || carried.monitor_opens.as_ref().is_some_and(|opens| !opens.is_empty())
+                    || carried.violated.is_some_and(|at| at >= carried.len)
+                    || carried.stopped.is_some_and(|at| at >= carried.len)
+                    || matches!((carried.violated, carried.stopped), (Some(at), Some(stop)) if at >= stop)))
         {
             return Ok(None);
         }
@@ -1346,6 +1374,59 @@ impl ClauseStream {
     }
 }
 
+/// The direct atom of an admitted event-position observed root.
+pub fn observed_root_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
+    if clause.profile() != TemporalProfile::EventPositionFalseExtension
+        || clause.activation() != Activation::Origin
+        || !clause.captures().is_empty()
+        || !matches!(clause.over().1, filament_exact::ValueType::Composite(_))
+    {
+        return None;
+    }
+    fsl_semantics::check::bare_always_holds(clause.formula())
+}
+
+/// Read the actual observations of a finite observed root and return the
+/// actual position of its first false reading alongside the origin outcome.
+#[implements("FR-327-AC-16")]
+pub fn evaluate_observed_root<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    len: u64,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+) -> (Result<TemporalOutcome, TemporalRefusal>, Option<u64>) {
+    let result = (|| {
+        let mut stream = match ClauseStream::open(clause, ctx)? {
+            Ok(stream) if stream.reading == Reading::ObservedRoot => stream,
+            _ => return Err(TemporalRefusal::Fault(fault("observed-root-required"))),
+        };
+        for index in 0..len {
+            if let Err(stop) = stream.advance(clause, letters, TemporalPosition::new(index), ctx) {
+                let outcome = match stop {
+                    Stop::Incomplete(record) => Ok(TemporalOutcome::Incomplete(record)),
+                    Stop::FamilyIncomplete(cause) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
+                    Stop::WindowLimit(limit) => Ok(TemporalOutcome::WindowLimitReached(limit)),
+                    other => Err(refusal(other)),
+                };
+                return Ok((outcome, None));
+            }
+            if stream.stopped.is_some() || stream.violated.is_some() {
+                break;
+            }
+        }
+        let outcome = match stream.reading_outcome(ctx) {
+            Ok(outcome) => outcome,
+            Err(Stop::Incomplete(record)) => Ok(TemporalOutcome::Incomplete(record)),
+            Err(other) => Err(refusal(other)),
+        };
+        Ok((outcome, stream.violated))
+    })();
+    match result {
+        Ok(outcome) => outcome,
+        Err(error) => (Err(error), None),
+    }
+}
+
 /// [`ClauseStream::progress`]: operands are progressed in order and joined
 /// after the last one, as `not` and `join` did on the way back up.
 struct Progress<'s> {
@@ -1472,7 +1553,7 @@ fn slot_res(cells: &[Res], index: usize) -> Result<Res, Stop> {
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-fn refusal(stop: Stop) -> TemporalRefusal {
+pub(super) fn refusal(stop: Stop) -> TemporalRefusal {
     match stop {
         Stop::NativeConstruction(outcome) => TemporalRefusal::NativeConstruction(outcome),
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },

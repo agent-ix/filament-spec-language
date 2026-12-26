@@ -20,12 +20,14 @@ mod cover;
 mod identity;
 pub use identity::correction_identity;
 mod lift;
+mod observed_root;
 mod outcome;
 mod progressed;
 mod run;
 mod trace;
 
 pub(crate) use run::{MonitorWindows, WindowBreach, WindowBreachReading};
+pub(super) use observed_root::ObservedRootProgress;
 
 pub use carried::{WindowProgressState, WindowState};
 pub use cover::{ClockCover, Containment, StampInterval};

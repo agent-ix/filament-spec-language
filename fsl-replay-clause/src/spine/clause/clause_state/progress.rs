@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Metadata-only progress admission after a clause has settled.
+//! Metadata-only progress admission for carried monitors.
 
 use std::collections::BTreeSet;
 
@@ -15,6 +15,7 @@ use fsl_replay_spine::spine::trace_input::{
 };
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 
 /// Position metadata retained solely for real progress assertions after
 /// settlement. No atom, aggregate or clause evaluator runs through this type.
@@ -213,6 +214,21 @@ impl ClauseProgress {
             order_key: position.order_key.clone(),
             absent,
         });
+    }
+
+    /// Retain an indexed record observation for a later real progress
+    /// assertion without keeping its sample text.
+    #[implements("FR-643-AC-25")]
+    pub fn observe_record_position(&mut self, position: &AdmittedPosition<'_>) -> Result<(), ClauseRefusal> {
+        let fingerprint = sample_fingerprint_with(&position.reference.identity, &position.absent)
+            .map_err(ClauseRefusal::Fault)?;
+        self.positions.push(Seen {
+            reference: sample_index(position.stamp, Some(&fingerprint)),
+            stamp: position.stamp,
+            order_key: None,
+            absent: position.absent.clone(),
+        });
+        Ok(())
     }
 
     /// Validate a real assertion using FR-502's existing admission, retaining

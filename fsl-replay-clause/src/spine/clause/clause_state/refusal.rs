@@ -27,6 +27,11 @@ pub enum ClauseRefusal {
     /// The progress the call asserts contradicts the retained progress
     /// (FR-502).
     Contradiction(Box<ProgressRefusal>),
+    /// The observed-position root did not bind its configured event clock.
+    ClockBinding {
+        /// The selected clause.
+        clause: String,
+    },
     /// A state document that is not this clause's closed
     /// `filament.clause-state/2`.
     StateMismatch,

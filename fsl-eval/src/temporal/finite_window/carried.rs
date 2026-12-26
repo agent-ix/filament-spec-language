@@ -80,6 +80,20 @@ pub struct WindowProgressState {
 }
 
 impl WindowProgressState {
+    pub(super) fn observed_root(base: usize, last: u64, identity: IdentityStream) -> Self {
+        Self {
+            base, cursor: base, first: 0, last_observed: Some(last), identity,
+            holds: HeldSupport::default(), activated: true,
+        }
+    }
+
+    pub(super) fn observed_identity(self, positions: usize) -> Option<IdentityStream> {
+        (self.base == positions && self.cursor == positions && self.first == 0
+            && self.activated && self.holds.is_empty()
+            && u64::try_from(positions).ok().and_then(|end| end.checked_sub(1)) == self.last_observed
+            && self.identity.fits(positions)).then_some(self.identity)
+    }
+
     /// First observation below which the reading uses only the summary.
     pub fn position_base(&self) -> usize {
         self.base

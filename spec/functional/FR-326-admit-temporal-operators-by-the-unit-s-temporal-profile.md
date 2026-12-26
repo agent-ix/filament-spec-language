@@ -100,11 +100,20 @@ for negotiation whether the claim is bounded.
 
 ### Bounded profiles
 
-- Under a bounded profile, each operator SHALL carry a closed interval
+- Under a bounded profile, each interval operator SHALL carry a closed interval
   `[a,b]` with `a <= b`, checked to `Some(TemporalInterval)`.
+- Under the event-position false-extension profile, the clause MAY instead
+  have the observed-position form `always holds(p)`: the root is bare
+  `always`, its direct operand is `holds`, the subject is a record, the
+  activation is `on origin`, and the clause has no captures. S3 checks the
+  shape and selected role. Emission and strict intake verify the configured
+  event-position clock and its sequence authority (FSpec FR-090 and FR-370).
+  The runtime SHALL verify this binding for the selected occurrence before it
+  admits positions for the observed-position root.
+  The root carries no interval or horizon.
 - When an operator carries no interval under a bounded profile, the check
   SHALL refuse `unsupported_construct`/`expression-form` at the operator's
-  span (ADR-014 A-2).
+  span (ADR-014 A-2), except for that observed-position root.
 - When an interval is `[a,*]` under a bounded profile, the check SHALL
   refuse `unsupported_construct`/`expression-form` at the interval's
   span.
@@ -170,6 +179,7 @@ for negotiation whether the claim is bounded.
 | FR-326-AC-7 | A unit selecting the event-position profile as `ev` and the infinite-trace profile as `inf`, with one clause `using ev` and one `using inf`, checks, each clause under its own alias's profile, with no `unknown_profile` refusal. | Test (TC-2180) |
 | FR-326-AC-5 | A bounded-profile clause over `over (c: Counter)` with no unbounded type has record (`temporal-satisfaction`, `Bounded`); the `[0,2]` interval's key under event-position differs from the `[0,2]` key under fixed-sample. | Test (TC-836) |
 | FR-326-AC-6 | Under the finite-window profile with the clock unit `ms`, `eventually[0,5] holds(p)` checks with the tick interval `[0,5]`; `eventually[0 ms, 5 ms] holds(p)`, `eventually[0 ms, 5 ms) holds(p)`, `eventually[0.5 ms, 5 ms] holds(p)` and `eventually(1 ms, 5 ms] holds(p)` are each refused `ill_typed`/`type-mismatch` at the interval's span; `eventually[3,*] holds(p)` is refused `unsupported_construct`/`expression-form`, and `eventually[3 ms, *] holds(p)` is refused `ill_typed`/`type-mismatch`; the aggregate window `count over past[0 ms, 300 ms] min_count 1 >= 1` checks. | Test (TC-836) |
+| FR-326-AC-8 | The capture-free record clause `always holds(p)` on origin with a configured event-position clock checks and emits a strict package with no interval on the root. A bare `always` at another locus, with a different direct operand, activation, or subject, or under a different bounded profile, retains its profile refusal. A mismatched configured clock refuses admission. | Test |
 
 ## Dependencies
 

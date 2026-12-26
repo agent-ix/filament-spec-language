@@ -173,6 +173,10 @@ pub(super) struct Summary {
 pub(super) struct HeldSupport(std::collections::BTreeMap<usize, Vec<(u64, u64)>>);
 
 impl HeldSupport {
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     fn extend(&mut self, support: impl IntoIterator<Item = SupportPair>) {
         for pair in support {
             let position = pair.position.index();
