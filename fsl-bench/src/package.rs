@@ -269,6 +269,16 @@ pub fn timed_replay_request(
     Ok(request)
 }
 
+/// The input fixture evaluates replay_probe(1). An admitted replay can
+/// still return an incomplete or stopped result.
+#[implements("NFR-141-AC-3")]
+pub fn replay_completed(result: &fsl_replay::ReplayResult) -> bool {
+    matches!(result, fsl_replay::ReplayResult::Input(input)
+        if input.category() == filament_semantic_value::catalog::Category::Success
+            && matches!(input.value(), Some(fsl_replay::EvaluatedValue::Boolean(true)))
+            && input.stop().is_none() && input.pre_call_limit().is_none())
+}
+
 /// Construct the negative control without a selected source observation.
 #[implements("NFR-141-AC-3")]
 pub fn replay_request(
@@ -579,7 +589,7 @@ pub struct ReplayProbeRow {
     /// Process peak RSS; `None` where the platform reports none.
     pub peak_rss_kib: Option<u64>,
     /// Parse calls per source document during the replay.
-    pub parse_calls_per_source_document: u64,
+    pub parse_calls_per_source_document: Option<u64>,
     /// Source documents the request carried.
     pub source_documents: u64,
     /// Whether the replay succeeded.
@@ -600,7 +610,10 @@ impl std::fmt::Display for ReplayProbeRow {
         write!(
             formatter,
             " parse_calls_per_source_document={} source_documents={} succeeded={}",
-            self.parse_calls_per_source_document, self.source_documents, self.succeeded
+            self.parse_calls_per_source_document
+                .map_or_else(|| "unavailable".to_owned(), |n| n.to_string()),
+            self.source_documents,
+            self.succeeded
         )
     }
 }
@@ -640,10 +653,10 @@ impl ReplayProbeRow {
             count: parsed("M", field("M")?)?,
             wall_ms: parsed("wall_ms", field("wall_ms")?)?,
             peak_rss_kib,
-            parse_calls_per_source_document: parsed(
-                "parse_calls_per_source_document",
-                field("parse_calls_per_source_document")?,
-            )?,
+            parse_calls_per_source_document: match field("parse_calls_per_source_document")? {
+                "unavailable" => None,
+                n => Some(parsed("parse_calls_per_source_document", n)?),
+            },
             source_documents: parsed("source_documents", field("source_documents")?)?,
             succeeded: parsed("succeeded", field("succeeded")?)?,
         })
@@ -662,7 +675,7 @@ mod tests {
             count: 10,
             wall_ms: 12.5,
             peak_rss_kib: Some(32_768),
-            parse_calls_per_source_document: 1,
+            parse_calls_per_source_document: Some(1),
             source_documents: 1,
             succeeded: true,
         };
@@ -674,6 +687,7 @@ mod tests {
         let output = format!("setup line\n{printed}\ntrailer");
         assert_eq!(ReplayProbeRow::find(&output), Ok(row.clone()));
         let unavailable = ReplayProbeRow {
+            parse_calls_per_source_document: None,
             peak_rss_kib: None,
             ..row
         };
@@ -817,6 +831,29 @@ mod tests {
         ));
     }
 
+    #[trace("NFR-141-AC-3")]
+    #[test]
+    fn replay_completion_rejects_incomplete_and_wrong_values() {
+        use filament_semantic_value::catalog::Category;
+        use fsl_replay::{
+            EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessCheck,
+        };
+        for (category, value) in [
+            (Category::Incomplete, None),
+            (Category::Success, Some(EvaluatedValue::Boolean(false))),
+        ] {
+            let result = ReplayResult::Input(InputArmResult::settle(
+                ReplayResultVerdict::from_category(Category::Violation),
+                ReplayResultVerdict::from_category(category),
+                category,
+                value,
+                WitnessCheck::Agrees(None),
+                Vec::new(),
+            ));
+            assert!(!super::replay_completed(&result));
+        }
+    }
+
     #[trace("NFR-141-AC-3", "NFR-141-AC-4", "FSpec-FR-207-AC-14")]
     #[test]
     fn timed_replay_round_trip_accepts_independent_pre_state() {
@@ -840,7 +877,7 @@ mod tests {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         );
-        fsl_replay::replay(fsl_replay::ReplayJob::new(
+        let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
             fsl_replay::decode_replay_request(rebuilt, limits),
             &packages,
             limits,
@@ -849,6 +886,7 @@ mod tests {
             &crate::route::builder(),
         ))
         .expect("positive replay control must succeed");
+        assert!(super::replay_completed(&result), "{result:?}");
     }
 
     #[trace("NFR-141-AC-4", "FSpec-FR-323-AC-51", "FSpec-FR-207-AC-14")]

@@ -476,6 +476,8 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     #[cfg(feature = "counters")]
     let (result, parse_calls) =
         fsl_bench::counters::replay_with_parse_calls(request, &packages, limits, &mut output_owner);
+    #[cfg(feature = "counters")]
+    let parse_calls = Some(parse_calls);
     #[cfg(not(feature = "counters"))]
     let (result, parse_calls) = {
         let decoded = fsl_replay::decode_replay_request(request, limits);
@@ -495,7 +497,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
                 &mut output_owner,
                 &storage,
             )),
-            0_u64,
+            None,
         )
     };
     let row = package::ReplayProbeRow {
@@ -504,7 +506,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         peak_rss_kib: peak_rss_kib(),
         parse_calls_per_source_document: parse_calls,
         source_documents: 1,
-        succeeded: result.is_ok(),
+        succeeded: result.as_ref().is_ok_and(package::replay_completed),
     };
     println!("{row}");
     if row.peak_rss_kib.is_none() {
@@ -514,9 +516,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     if row.succeeded {
         ExitCode::SUCCESS
     } else {
-        if let Err(error) = result {
-            eprintln!("replay/request failed: {error:?}");
-        }
+        eprintln!("replay/request failed: {result:?}");
         ExitCode::FAILURE
     }
 }

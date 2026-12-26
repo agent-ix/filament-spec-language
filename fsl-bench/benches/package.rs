@@ -9,18 +9,14 @@ use ix_trace_rs::implements;
 use std::hint::black_box;
 use std::time::Duration;
 
-fn selected_exact_id(axis: &str, count: usize) -> bool {
-    let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let Some(filter) = arguments.iter().find(|argument| !argument.starts_with('-')) else {
-        return true;
-    };
-    !arguments.iter().any(|argument| argument == "--exact") || filter == &format!("{axis}/{count}")
-}
+#[path = "../src/criterion_filter.rs"]
+mod criterion_filter;
 
 #[implements("NFR-141-AC-1", "NFR-141-AC-2", "NFR-141-AC-3")]
 fn package_axes(criterion: &mut Criterion) {
+    let selection = criterion_filter::BenchmarkSelection::from_args(std::env::args().skip(1));
     for count in package::EMIT_MODEL_COUNTS {
-        if !selected_exact_id("package/emit", count) {
+        if !selection.includes(&format!("package/emit/{count}")) {
             continue;
         }
         let fixture = package::fixture(count).expect("timed package fixture compiles");
@@ -48,7 +44,7 @@ fn package_axes(criterion: &mut Criterion) {
         emit_group.finish();
     }
     for count in package::EMIT_MODEL_COUNTS {
-        if !selected_exact_id("package/read", count) {
+        if !selection.includes(&format!("package/read/{count}")) {
             continue;
         }
         let fixture = package::fixture(count).expect("timed package fixture compiles");
@@ -77,7 +73,7 @@ fn package_axes(criterion: &mut Criterion) {
         read_group.finish();
     }
     for count in package::EMIT_MODEL_COUNTS {
-        if !selected_exact_id("replay/request", count) {
+        if !selection.includes(&format!("replay/request/{count}")) {
             continue;
         }
         let fixture = package::fixture(count).expect("timed replay fixture compiles");
@@ -111,7 +107,10 @@ fn package_axes(criterion: &mut Criterion) {
             &mut output_owner,
             &storage,
         ));
-        assert!(result.is_ok(), "replay probe request succeeds: {result:?}");
+        assert!(
+            result.as_ref().is_ok_and(package::replay_completed),
+            "replay probe request succeeds: {result:?}"
+        );
         replay_group.bench_function(BenchmarkId::from_parameter(count), |b| {
             b.iter_batched(
                 || {
@@ -133,17 +132,17 @@ fn package_axes(criterion: &mut Criterion) {
                                 fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
                         },
                     );
-                    black_box(
-                        fsl_replay::replay(fsl_replay::ReplayJob::new(
-                            decoded,
-                            &fixture.packages,
-                            limits,
-                            &mut context,
-                            &mut output_owner,
-                            &storage,
-                        ))
-                        .expect("timed replay succeeds"),
-                    )
+                    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+                        decoded,
+                        &fixture.packages,
+                        limits,
+                        &mut context,
+                        &mut output_owner,
+                        &storage,
+                    ))
+                    .expect("timed replay succeeds");
+                    assert!(package::replay_completed(&result), "{result:?}");
+                    black_box(result)
                 },
                 BatchSize::SmallInput,
             );
