@@ -601,7 +601,6 @@ baseline	function	fsl-semantics-model/src/model/observation/document.rs	admit_va
 baseline	function	fsl-semantics-model/src/model/observation/tree.rs	read_raw_value#1	436
 baseline	function	fsl-semantics-model/src/model/refusal.rs	exhaustive_samples#1	343
 baseline	file	fsl-eval-kernel/src/automaton/timed_claim.rs	-	3002
-baseline	file	fsl-export/src/lower.rs	-	3222
 baseline	file	fsl-package-base/src/wire_id.rs	-	3100
 baseline	file	fsl-package-write/src/emit/tests/temporal_clause.rs	-	3004
 baseline	file	fsl-replay-certificate-check/src/probability_certificate/document/long_run.rs	-	3012
