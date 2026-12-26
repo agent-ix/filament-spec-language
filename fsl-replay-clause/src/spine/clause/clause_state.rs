@@ -3542,6 +3542,13 @@ impl<'a> ClauseState<'a> {
     /// Forget evicted identities after a monitor has committed the whole call.
     #[implements("FSpec-FR-364-AC-30")]
     pub fn evict_identities(&mut self) {
+        if self.progressed_observed_root() {
+            let floor = self.window.get_mut().position_base();
+            let newest = usize::try_from(self.position_count().saturating_sub(1))
+                .unwrap_or(usize::MAX);
+            self.evict_progress_positions(floor.min(newest));
+            return;
+        }
         if self.bounded_future_capture_samples() {
             let Some(scan) = self.value_activations.as_mut() else {
                 return;
@@ -3854,11 +3861,22 @@ impl<'a> ClauseState<'a> {
                 capture_json(value, ctx)?.ok_or_else(|| refusal::fault("capture-has-a-state-form"))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let observed_checkpoint = if self.progressed_observed_root() && self.identity_base != 0 {
+            Some(self.window.borrow().observed_checkpoint()
+                .ok_or_else(|| refusal::fault("observed-root-retains-its-progress-checkpoint"))?)
+        } else {
+            None
+        };
         let stream = match &self.stream {
             Some(stream) => stream
                 .to_state()
                 .and_then(|bytes| stream_json(&bytes))
                 .ok_or_else(|| refusal::fault("stream-has-a-state-form"))?,
+            None if observed_checkpoint.is_some() => {
+                let (_, bytes) = observed_checkpoint.as_ref()
+                    .ok_or_else(|| refusal::fault("observed-root-has-a-state-form"))?;
+                stream_json(bytes).ok_or_else(|| refusal::fault("stream-has-a-state-form"))?
+            }
             None => {
                 stream_json(b"null").ok_or_else(|| refusal::fault("stream-has-a-state-form"))?
             }
@@ -3912,7 +3930,10 @@ impl<'a> ClauseState<'a> {
                 document["snapshot_following"] = Json::Bool(true);
             }
         }
-        if let Some(summaries) = &self.progress_checkpoint {
+        if let Some((summary, _)) = observed_checkpoint {
+            document["progress_checkpoint"] = serde_json::to_value([Some(summary), None])
+                .map_err(|_| refusal::fault("observed-root-progress-serializes"))?;
+        } else if let Some(summaries) = &self.progress_checkpoint {
             document["progress_checkpoint"] = serde_json::to_value(summaries)
                 .map_err(|_| refusal::fault("window-primary-summary-serializes"))?;
         }
@@ -4033,7 +4054,9 @@ impl<'a> ClauseState<'a> {
             state.identity_base = base;
         }
         if (request.kind.carries_progress() || state.finite_record_tape()) && state.identity_base > 0 {
-            if request.kind.carries_progress() && monitor_window.is_none() {
+            if request.kind.carries_progress() && monitor_window.is_none()
+                && !state.progressed_observed_root()
+            {
                 return Err(mismatch());
             }
             state.progress_origin = Some(progress_origin.and_then(Json::as_u64).ok_or_else(mismatch)?);
@@ -4393,10 +4416,22 @@ impl<'a> ClauseState<'a> {
             {
                 return Err(mismatch());
             }
-            let [main, open] = summaries.clone();
-            state.window.get_mut().restore_progress(main);
-            state.open_window.get_mut().restore_progress(open);
-            state.progress_checkpoint = Some(summaries);
+            if state.progressed_observed_root() {
+                let [Some(main), None] = summaries else {
+                    return Err(mismatch());
+                };
+                let stream = ClauseStream::from_state(clause.clause(), stream_text.as_bytes(), ctx)
+                    .map_err(refusal::stream)?
+                    .ok_or_else(mismatch)?;
+                if !state.window.get_mut().restore_observed_checkpoint(main, stream, positions) {
+                    return Err(mismatch());
+                }
+            } else {
+                let [main, open] = summaries.clone();
+                state.window.get_mut().restore_progress(main);
+                state.open_window.get_mut().restore_progress(open);
+                state.progress_checkpoint = Some(summaries);
+            }
         } else if state.progress_origin.is_some() && request.kind.carries_progress() {
             if state.reading == Reading::Snapshot {
                 state.restore_snapshot(stream_text, object["stop"].as_u64(), ctx)?;

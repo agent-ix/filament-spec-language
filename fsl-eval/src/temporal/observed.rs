@@ -1146,6 +1146,24 @@ impl WindowMonitor {
 }
 
 impl CarriedWindow {
+    /// Save the observed root in the existing progress and position-stream
+    /// carriers. A typed evaluation stop still requires its retained input.
+    pub fn observed_checkpoint(&self) -> Option<(super::WindowProgressState, Vec<u8>)> {
+        self.observed_root.as_ref()?.checkpoint()
+    }
+
+    /// Restore the observed root from the admitted progress and stream carriers.
+    pub fn restore_observed_checkpoint(
+        &mut self,
+        summary: super::WindowProgressState,
+        stream: super::ClauseStream,
+        positions: usize,
+    ) -> bool {
+        self.observed_root =
+            super::finite_window::ObservedRootProgress::resume(summary, stream, positions);
+        self.observed_root.is_some()
+    }
+
     /// Keep independent breach positions of the observed-position root.
     pub fn track_observed_root(&mut self) {
         self.track_observed_root = true;
@@ -1226,9 +1244,13 @@ impl CarriedWindow {
 
     /// The first observation the finite-window evaluator can still need.
     pub fn position_base(&self) -> usize {
-        self.state
-            .as_ref()
-            .map_or(0, super::finite_window::WindowState::position_base)
+        if let Some(observed) = &self.observed_root {
+            observed.position_base().unwrap_or(0)
+        } else {
+            self.state
+                .as_ref()
+                .map_or(0, super::finite_window::WindowState::position_base)
+        }
     }
     /// Attach or recover the monitor scan for this reading only.
     pub fn replace_monitor(&mut self, monitor: Option<WindowMonitor>) -> Option<WindowMonitor> {

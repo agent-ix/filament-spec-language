@@ -1558,7 +1558,7 @@ fn observed_event_position_progress_closes_only_the_actual_observations() {
 fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
     let world = observed_root_world();
     let cancel = Cancel::new();
-    let limits = limits(DEFAULT_RETAINED_POSITIONS);
+    let limits = MonitorLimits { retained_identities: 1, ..limits(DEFAULT_RETAINED_POSITIONS) };
     for kind in [MonitorTraceKind::Finite, MonitorTraceKind::Progressed] {
         let progressed = kind == MonitorTraceKind::Progressed;
         let request = || MonitorOpen {

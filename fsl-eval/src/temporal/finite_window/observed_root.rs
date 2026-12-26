@@ -25,6 +25,36 @@ pub(in crate::temporal) struct ObservedRootProgress {
 }
 
 impl ObservedRootProgress {
+    pub(in crate::temporal) fn position_base(&self) -> Option<usize> {
+        self.stream
+            .stopped()
+            .is_none()
+            .then(|| usize::try_from(self.stream.len()).ok())
+            .flatten()
+    }
+
+    pub(in crate::temporal) fn checkpoint(&self) -> Option<(super::WindowProgressState, Vec<u8>)> {
+        let base = self.position_base()?;
+        let last = self.stream.len().checked_sub(1)?;
+        let summary = super::WindowProgressState::observed_root(base, last, self.identity.clone());
+        Some((summary, self.stream.to_state()?))
+    }
+
+    pub(in crate::temporal) fn resume(
+        summary: super::WindowProgressState,
+        stream: ClauseStream,
+        positions: usize,
+    ) -> Option<Self> {
+        if stream.stopped().is_some()
+            || !stream.tracks_breaches()
+            || usize::try_from(stream.len()).ok() != Some(positions)
+        {
+            return None;
+        }
+        let identity = summary.observed_identity(positions)?;
+        Some(Self { stream, identity })
+    }
+
     pub(in crate::temporal) fn open(
         clause: &CheckedTemporalClause,
         ctx: &mut EvalContext<'_>,
@@ -97,6 +127,17 @@ impl ObservedRootProgress {
             position: TemporalPosition::new(at),
             atom,
         };
+        let completed = matches!(outcome, TemporalOutcome::Holds) && closed && complete;
+        let support_bytes = end.saturating_mul(std::mem::size_of::<SupportPair>() as u64);
+        let _support_lease = if completed {
+            Some(
+                ctx.pending()
+                    .reserve(support_bytes)
+                    .map_err(|stop| crate::temporal::visit::refusal(ctx, stop))?,
+            )
+        } else {
+            None
+        };
         let (verdict, basis, support, undefined_atom) = match outcome {
             TemporalOutcome::Violated { .. } => (
                 WindowVerdict::Violated { at: origin },
@@ -117,12 +158,18 @@ impl ObservedRootProgress {
                     Some(atom),
                 )
             }
-            TemporalOutcome::Holds if closed && complete => (
-                WindowVerdict::Holds,
-                Basis::ClosedScope,
-                (0..end).map(pair).collect(),
-                None,
-            ),
+            TemporalOutcome::Holds if completed => {
+                let mut support = Vec::new();
+                support.try_reserve_exact(trace.observed()).map_err(|_| {
+                    TemporalRefusal::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: usize::try_from(support_bytes).unwrap_or(usize::MAX),
+                        },
+                    )
+                })?;
+                support.extend((0..end).map(pair));
+                (WindowVerdict::Holds, Basis::ClosedScope, support, None)
+            }
             TemporalOutcome::Holds | TemporalOutcome::Pending if closed => (
                 WindowVerdict::Indeterminate {
                     at: origin,

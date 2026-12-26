@@ -699,11 +699,15 @@ impl ClauseStream {
         self.admitted |= letter.when == Some(true);
         match &letter.stop {
             None => {}
-            Some(PositionStop::Undefined(undefined)) if self.stopped.is_none() => {
+            Some(PositionStop::Undefined(undefined))
+                if self.stopped.is_none()
+                    && (self.reading != Reading::ObservedRoot || self.violated.is_none()) => {
                 self.stopped = Some(index);
                 self.undefined = Some(undefined.clone());
             }
-            Some(PositionStop::Refused(position)) if self.stopped.is_none() => {
+            Some(PositionStop::Refused(position))
+                if self.stopped.is_none()
+                    && (self.reading != Reading::ObservedRoot || self.violated.is_none()) => {
                 self.stopped = Some(index);
                 self.refused = Some(*position);
             }
