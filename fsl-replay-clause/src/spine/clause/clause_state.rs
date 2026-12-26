@@ -2871,18 +2871,7 @@ impl<'a> ClauseState<'a> {
                 },
             });
         }
-        if timed && state.timed_stamps.len() != state.seen.len() {
-            return Err(mismatch());
-        }
-        if let Some(open) = open_activations {
-            let seen = state.seen.len();
-            if !open.windows(2).all(|pair| pair[0] < pair[1])
-                || open.last().is_some_and(|last| *last >= seen)
-            {
-                return Err(mismatch());
-            }
-            state.timed.get_mut().resume_breaches(seen, open);
-        }
+        state.resume_timed(open_activations).ok_or_else(mismatch)?;
         let indices = |member: &str| -> Result<Vec<u64>, ClauseRefusal> {
             object[member]
                 .as_array()
@@ -3046,6 +3035,26 @@ impl<'a> ClauseState<'a> {
             state.provisional_advance(state.progress, false, ctx)?;
         }
         Ok(state)
+    }
+
+    /// Check a timed state's stamps against the positions read back, and resume
+    /// reading for later breaches from the `open` activations it carried; `None`
+    /// for a state that is not one this clause writes.
+    #[implements("FR-643-AC-19")]
+    fn resume_timed(&mut self, open: Option<Vec<usize>>) -> Option<()> {
+        let seen = self.seen.len();
+        if self.open.kind == ClauseTraceKind::Timed && self.timed_stamps.len() != seen {
+            return None;
+        }
+        if let Some(open) = open {
+            if !open.windows(2).all(|pair| pair[0] < pair[1])
+                || open.last().is_some_and(|last| *last >= seen)
+            {
+                return None;
+            }
+            self.timed.get_mut().resume_breaches(seen, open);
+        }
+        Some(())
     }
 }
 

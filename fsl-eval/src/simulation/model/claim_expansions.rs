@@ -237,9 +237,8 @@ mod tests {
     use super::*;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
     use crate::simulation::test_route::with_ctx;
-    use crate::simulation::TransitionSystem;
 
-    /// A counter that `set(to)` writes: four successors in every state.
+    /// A counter that `set(n)` writes: four successors in every state.
     fn counter() -> World {
         const NAME: &str = "test/counter";
         let level = format!("ix://{NAME}/Level");
@@ -252,10 +251,10 @@ mod tests {
             fields: vec![("level", level.clone())],
             operations: vec![Operation {
                 name: "set",
-                parameters: vec![("to", level)],
+                parameters: vec![("n", level)],
                 modifies: vec!["level"],
             }],
-            body: "post Put using v on M::Counter::set { self.level = to }\n".to_owned(),
+            body: "post Put using v on M::Counter::set { self.level = n }\n".to_owned(),
             initial: json!({"level": {"integer": "0"}}),
         })
     }
