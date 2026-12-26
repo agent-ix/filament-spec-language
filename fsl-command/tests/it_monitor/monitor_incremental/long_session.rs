@@ -13,7 +13,7 @@ temporal Each using t over (r: Reading) clock "plant" on each (x: Reading) {
 
 #[test]
 #[ignore = "release measurement; set FSL_MONITOR_SCENARIO and FSL_MONITOR_RECORDS"]
-#[trace("FR-643-AC-22", "FSpec-FR-114-AC-9")]
+#[trace("FR-643-AC-24")]
 fn release_monitor_session_retention() {
     assert!(
         !cfg!(debug_assertions),

@@ -188,6 +188,119 @@ mod long_session;
 mod timed;
 
 #[test]
+#[trace("FR-643-AC-22", "FSpec-FR-114-AC-9")]
+fn progressing_retention_checkpoints_a_quiet_primary_beyond_the_window() {
+    use filament_semantic_value::catalog::Category;
+    let source = format!(
+        "{UNIT}\n\
+        temporal QuietEvent using e over (r: Reading) clock \"events\" on each (q: Reading) {{ holds(r.level < 2) }}\n\
+        temporal QuietFixed using f over (r: Reading) clock \"samples\" on each (q: Reading) {{ holds(r.level < 2) }}\n\
+        temporal QuietTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"
+    );
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    for (name, kind, binding) in [
+        ("QuietEvent", MonitorTraceKind::Progressed, events_binding()),
+        ("QuietFixed", MonitorTraceKind::Progressed, samples_binding()),
+        ("QuietTime", MonitorTraceKind::Timestamped, stamped_binding()),
+    ] {
+        let request = || MonitorOpen {
+            clauses: clauses(&[name]),
+            kind,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: Some(binding.clone()),
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        };
+        let mut session =
+            MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let mut breaches = Vec::new();
+        for at in 0..12 {
+            let value = text(if [8, 10].contains(&at) { 2 } else { 0 });
+            let input = if kind == MonitorTraceKind::Timestamped { stamped(&value, at) } else { sample(&value) };
+            let observed = session.step(input, &cancel).unwrap_or_else(|failure| panic!("{name} observation {at}: {failure:?}"));
+            let asserted = session.assert_progress(progress(at), &cancel).unwrap_or_else(|failure| panic!("{name} progress {at}: {failure:?}"));
+            for step in [observed, asserted] {
+                for (clause, status) in step.statuses {
+                    if step.changed.contains(&clause) && status.record().category == Category::Violation {
+                        let reading = status.settlement().unwrap().reading.as_ref().unwrap();
+                        breaches.push(reading.position.unwrap());
+                    }
+                }
+            }
+            if at == 7 || at == 9 {
+                let saved = session.checkpoint().unwrap();
+                let state: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+                let live: serde_json::Value =
+                    serde_json::from_str(state["clauses"][0]["state"].as_str().unwrap()).unwrap();
+                assert!(live["identity_window"]["base"].as_u64().unwrap() > 0, "{name}: {live}");
+                if at == 7 {
+                    assert!(live["progress_checkpoint"].is_array(), "{name}: {live}");
+                    assert!(breaches.is_empty());
+                    let mut reader = MonitorSession::resume(
+                        world.unit.package(), &saved, request(), &limits, &cancel,
+                    )
+                    .unwrap();
+                    let wide_limits = MonitorLimits {
+                        retained_identities: 64,
+                        ..limits.clone()
+                    };
+                    let mut full = MonitorSession::open(
+                        world.unit.package(), request(), &wide_limits, &cancel,
+                    )
+                    .unwrap();
+                    let healthy = text(0);
+                    for stamp in 0..=at {
+                        let observation = if kind == MonitorTraceKind::Timestamped {
+                            stamped(&healthy, stamp)
+                        } else {
+                            sample(&healthy)
+                        };
+                        full.step(observation, &cancel).unwrap();
+                        full.assert_progress(progress(stamp), &cancel).unwrap();
+                    }
+                    let closed = ProgressAssertion {
+                        scope: ProgressClosure::Closed,
+                        ..progress(at)
+                    };
+                    reader.assert_progress(closed, &cancel).unwrap();
+                    full.assert_progress(closed, &cancel).unwrap();
+                    let expected = full.finish(&cancel).unwrap();
+                    let actual = reader.finish(&cancel).unwrap();
+                    let observed = actual.records[0].report();
+                    let uninterrupted = expected.records[0].report();
+                    assert_eq!(observed.category(), Category::Success, "{name}");
+                    assert_eq!(
+                        observed.finite_window.as_ref().unwrap().identity(),
+                        uninterrupted.finite_window.as_ref().unwrap().identity(),
+                        "{name}"
+                    );
+                    use fsl_replay::spine::FiniteWindowReportView::Owned;
+                    let (Some(Owned(observed)), Some(Owned(uninterrupted))) =
+                        (&observed.finite_window, &uninterrupted.finite_window)
+                    else {
+                        panic!("an ordinary Holds report for {name}");
+                    };
+                    assert_eq!(observed.support.len(), 8, "{name}");
+                    assert_eq!(observed.support, uninterrupted.support, "{name}");
+                }
+                session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
+                    .unwrap_or_else(|failure| panic!("{name} resume {at}: {failure:?}"));
+                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes(), "{name} at {at}");
+            }
+        }
+        assert_eq!(breaches, [8, 10], "{name}");
+    }
+}
+
+#[test]
 #[trace("FR-643-AC-22", "FSpec-FR-114-AC-9", "FSpec-FR-364-AC-30")]
 fn window_monitor_retention_continues_past_a_quiet_prefix() {
     let source = format!("{UNIT}\n\

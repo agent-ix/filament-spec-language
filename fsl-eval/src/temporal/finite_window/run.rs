@@ -165,6 +165,69 @@ pub(super) struct Summary {
     support: Vec<SupportPair>,
 }
 
+/// Exact successful support, grouped into disjoint contiguous ranges per
+/// atom. A long run reading the same successful atom at consecutive
+/// positions keeps one interval and expands only if it reports Holds.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(transparent)]
+pub(super) struct HeldSupport(std::collections::BTreeMap<usize, Vec<(u64, u64)>>);
+
+impl HeldSupport {
+    fn extend(&mut self, support: impl IntoIterator<Item = SupportPair>) {
+        for pair in support {
+            let position = pair.position.index();
+            let ranges = self.0.entry(pair.atom.index()).or_default();
+            let index = ranges.partition_point(|&(_, end)| end.saturating_add(1) < position);
+            let Some((start, end)) = ranges.get_mut(index) else {
+                ranges.push((position, position));
+                continue;
+            };
+            if position.saturating_add(1) < *start {
+                ranges.insert(index, (position, position));
+                continue;
+            }
+            *start = (*start).min(position);
+            *end = (*end).max(position);
+            let end = *end;
+            if let Some(&(next, next_end)) = ranges.get(index + 1) {
+                if next <= end.saturating_add(1) {
+                    ranges[index].1 = next_end.max(end);
+                    ranges.remove(index + 1);
+                }
+            }
+        }
+    }
+
+    fn pairs(&self) -> impl Iterator<Item = SupportPair> + '_ {
+        self.0.iter().flat_map(|(&atom, ranges)| {
+            ranges.iter().flat_map(move |&(start, end)| {
+                (start..=end).map(move |position| SupportPair {
+                    position: TemporalPosition::new(position),
+                    atom: FormulaNodeId::from_arena_index(atom),
+                })
+            })
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.0.values().flatten().fold(0, |count, &(start, end)| {
+            let positions = end.saturating_sub(start).saturating_add(1);
+            count.saturating_add(usize::try_from(positions).unwrap_or(usize::MAX))
+        })
+    }
+
+    pub(super) fn fits(&self, positions: usize) -> bool {
+        let positions = u64::try_from(positions).unwrap_or(u64::MAX);
+        self.0.values().all(|ranges| {
+            !ranges.is_empty()
+                && ranges.iter().all(|(start, end)| start <= end && *end < positions)
+                && ranges
+                    .windows(2)
+                    .all(|pair| pair[0].1.saturating_add(1) < pair[1].0)
+        })
+    }
+}
+
 /// What the activations before the evaluated ones contributed: nothing for a
 /// batch run, the summarized activations of a carried state (FR-820).
 #[derive(Clone, Debug, Default)]
@@ -175,12 +238,21 @@ pub(super) struct Prior {
     first_open: Option<Summary>,
     /// The union of the decision supports of the true activations, before
     /// any false or open one.
-    holds: std::collections::BTreeSet<SupportPair>,
+    holds: HeldSupport,
     /// Whether any activation was summarized: a guard admitted it.
     activated: bool,
 }
 
 impl Prior {
+    pub(super) fn quiet_support(&self) -> Option<(bool, HeldSupport)> {
+        (self.first_false.is_none() && self.first_open.is_none())
+            .then(|| (self.activated, self.holds.clone()))
+    }
+
+    pub(super) fn from_quiet_support(activated: bool, holds: HeldSupport) -> Self {
+        Self { activated, holds, ..Self::default() }
+    }
+
     /// Add the activation `finished`, which no later position changes.
     pub(super) fn summarize<L: TemporalLetters>(
         &mut self,
@@ -199,7 +271,11 @@ impl Prior {
             })
         };
         match finished.result {
-            Ending::False => self.first_false = Some(summary()?),
+            Ending::False => {
+                self.first_false = Some(summary()?);
+                self.first_open = None;
+                self.holds = HeldSupport::default();
+            }
             Ending::Pending { .. } | Ending::Indeterminate(_) => {
                 if self.first_open.is_none() {
                     self.first_open = Some(summary()?);
@@ -1787,7 +1863,8 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                             } else {
                                 Basis::DecisiveWitness
                             };
-                            let mut support = prior.holds.clone();
+                            let mut support: std::collections::BTreeSet<_> =
+                                prior.holds.pairs().collect();
                             for activation in done {
                                 support.extend(self.support(activation)?);
                             }

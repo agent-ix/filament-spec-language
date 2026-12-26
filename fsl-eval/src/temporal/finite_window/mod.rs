@@ -27,7 +27,7 @@ mod trace;
 
 pub(crate) use run::{MonitorWindows, WindowBreach, WindowBreachReading};
 
-pub use carried::WindowState;
+pub use carried::{WindowProgressState, WindowState};
 pub use cover::{ClockCover, Containment, StampInterval};
 pub use outcome::{
     Assessment, Basis, IndeterminateReason, Premises, ResultIdentity, SupportPair, Valuation,

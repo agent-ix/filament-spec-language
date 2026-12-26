@@ -373,6 +373,8 @@ pub struct ClauseState<'a> {
     progress_origin: Option<u64>,
     /// Whether the monitor has frozen the primary finite-window report.
     progress_following: bool,
+    /// Exact quiet primary summaries at the last physical eviction.
+    progress_checkpoint: Option<[Option<fsl_eval::temporal::WindowProgressState>; 2]>,
     /// The absolute trace position of `seen[0]`.
     identity_base: u64,
     /// The greatest admitted tick, including the uncovered timestamped tail.
@@ -437,6 +439,7 @@ pub struct ClauseMark {
     report: Arc<ClauseRunReport>,
     stream_following: bool,
     progress_following: bool,
+    progress_checkpoint: Option<[Option<fsl_eval::temporal::WindowProgressState>; 2]>,
     evaluated: Option<(usize, Option<ProgressAssertion>)>,
     stream: Option<fsl_replay_spine::spine_eval_api::SpineEvalClauseStream>,
     stop: Option<(u64, Value)>,
@@ -799,6 +802,7 @@ impl<'a> ClauseState<'a> {
             monitor_progress: None,
             progress_origin: None,
             progress_following: false,
+            progress_checkpoint: None,
             identity_base: 0,
             newest_stamp: None,
             streamed_identities: std::collections::VecDeque::new(),
@@ -866,6 +870,7 @@ impl<'a> ClauseState<'a> {
             report: Arc::clone(&self.report),
             stream_following: self.stream_following,
             progress_following: self.progress_following,
+            progress_checkpoint: self.progress_checkpoint.clone(),
             evaluated: self.evaluated,
             stream: self.stream.clone(),
             stop,
@@ -934,6 +939,7 @@ impl<'a> ClauseState<'a> {
         self.report = mark.report;
         self.stream_following = mark.stream_following;
         self.progress_following = mark.progress_following;
+        self.progress_checkpoint = mark.progress_checkpoint;
         self.evaluated = mark.evaluated;
         self.stream = mark.stream;
         self.stop = mark.stop;
@@ -2657,7 +2663,8 @@ impl<'a> ClauseState<'a> {
         };
         let mut replacements = Vec::new();
         for index in self.tape.position_base()..self.tape.len() {
-            let Some(TapeEntry::Held(sample)) = self.tape.entries().get(index) else {
+            let position = u64::try_from(index).unwrap_or(u64::MAX);
+            let Some(TapeEntry::Held(sample)) = self.tape.entry(position) else {
                 continue;
             };
             if let Some(letter) = fsl_eval::temporal::read_anchor_letter(
@@ -2665,7 +2672,7 @@ impl<'a> ClauseState<'a> {
                 self.node,
                 &self.tape,
                 trace,
-                u64::try_from(index).unwrap_or(u64::MAX),
+                position,
                 fsl_eval::temporal::WindowValuations {
                     absent: &[],
                     classes: &[],
@@ -3048,6 +3055,7 @@ impl<'a> ClauseState<'a> {
         }
         if self.identity_limit.is_some() && self.open.kind.carries_progress() {
             self.progress_following = true;
+            self.progress_checkpoint = None;
         }
     }
 
@@ -3120,6 +3128,8 @@ impl<'a> ClauseState<'a> {
                 .forget_before(self.open_window.get_mut().position_base().min(scan));
             if self.progress_following {
                 self.evict_progress_positions(scan);
+            } else if self.identity_limit.is_some() && self.evidence_base() > self.identity_base {
+                self.evict_quiet_progress(scan);
             }
             return;
         }
@@ -3179,13 +3189,34 @@ impl<'a> ClauseState<'a> {
         }
     }
 
-    fn evict_progress_positions(&mut self, scan: usize) {
+    fn evict_quiet_progress(&mut self, scan: usize) {
+        let (Some(main), Some(open)) = (
+            self.window.get_mut().progress_state(),
+            self.open_window.get_mut().progress_state(),
+        ) else {
+            return;
+        };
+        let summaries = [main, open];
+        let Some(summary_floor) = summaries
+            .iter()
+            .flatten()
+            .map(fsl_eval::temporal::WindowProgressState::position_base)
+            .min()
+        else {
+            return;
+        };
+        if self.evict_progress_positions(scan.min(summary_floor)) {
+            self.progress_checkpoint = Some(summaries);
+        }
+    }
+
+    fn evict_progress_positions(&mut self, scan: usize) -> bool {
         let established = self.identity_base.saturating_add(u64::try_from(self.evaluated.map_or(0, |(seen, _)| seen)).unwrap_or(u64::MAX));
         let base = self.evidence_base().min(u64::try_from(scan).unwrap_or(u64::MAX))
             .min(established).min(self.position_count().saturating_sub(1));
         let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
         if drop == 0 {
-            return;
+            return false;
         }
         if self.progress_origin.is_none() {
             self.progress_origin = self.seen.first().map(|position| position.stamp);
@@ -3214,6 +3245,7 @@ impl<'a> ClauseState<'a> {
                 admission.forget_before(base);
             }
         }
+        true
     }
 
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
@@ -3320,6 +3352,10 @@ impl<'a> ClauseState<'a> {
         if let Some(origin) = self.progress_origin {
             document["progress_origin"] = json!(origin);
         }
+        if let Some(summaries) = &self.progress_checkpoint {
+            document["progress_checkpoint"] = serde_json::to_value(summaries)
+                .map_err(|_| refusal::fault("window-primary-summary-serializes"))?;
+        }
         if let Some(monitor) = self.monitor_window.borrow().as_ref() {
             document["monitor_window"] = monitor
                 .state()
@@ -3388,18 +3424,21 @@ impl<'a> ClauseState<'a> {
         let monitor_window = object.get("monitor_window");
         let identity_window = object.get("identity_window");
         let progress_origin = object.get("progress_origin");
+        let progress_checkpoint = object.get("progress_checkpoint");
         if object.len()
             != MEMBERS.len()
                 + usize::from(timed)
                 + usize::from(monitor_window.is_some())
                 + usize::from(identity_window.is_some())
                 + usize::from(progress_origin.is_some())
+                + usize::from(progress_checkpoint.is_some())
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || object["format"] != CLAUSE_STATE_FORMAT
             || object["clause"] != clause.clause().name()
             || object["reading"] != state.reading.name()
             || (monitor_window.is_some() && !request.kind.carries_progress())
+            || (progress_checkpoint.is_some() && progress_origin.is_none())
         {
             return Err(mismatch());
         }
@@ -3678,7 +3717,22 @@ impl<'a> ClauseState<'a> {
             Json::Null => None,
             value => Some(assertion_of(value).ok_or_else(mismatch)?),
         };
-        if state.progress_origin.is_some() {
+        if let Some(summaries) = progress_checkpoint {
+            let summaries: [Option<fsl_eval::temporal::WindowProgressState>; 2] =
+                serde_json::from_value(summaries.clone()).map_err(|_| mismatch())?;
+            let base = usize::try_from(state.identity_base).map_err(|_| mismatch())?;
+            let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
+            let origin = state.progress_origin.ok_or_else(mismatch)?;
+            if summaries.iter().all(Option::is_none)
+                || !summaries.iter().flatten().all(|summary| summary.fits(base, positions, origin))
+            {
+                return Err(mismatch());
+            }
+            let [main, open] = summaries.clone();
+            state.window.get_mut().restore_progress(main);
+            state.open_window.get_mut().restore_progress(open);
+            state.progress_checkpoint = Some(summaries);
+        } else if state.progress_origin.is_some() {
             let evaluated = object["evaluated"].as_object().ok_or_else(mismatch)?;
             let seen = evaluated.get("seen").and_then(Json::as_u64)
                 .and_then(|seen| usize::try_from(seen).ok()).filter(|seen| *seen <= state.seen.len()).ok_or_else(mismatch)?;
@@ -3857,8 +3911,9 @@ impl<'a> ClauseState<'a> {
             state.evaluate(state.progress, false, ctx)?;
         }
         if let Some(monitor) = monitor_window {
+            let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
             *state.monitor_window.get_mut() = Some(
-                fsl_eval::temporal::WindowMonitor::from_state(monitor.clone(), state.seen.len())
+                fsl_eval::temporal::WindowMonitor::from_state(monitor.clone(), positions)
                     .ok_or_else(mismatch)?,
             );
         }

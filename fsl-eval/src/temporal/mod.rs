@@ -78,7 +78,7 @@ pub use finite_window::{
     Assessment, Basis, ClockCover, Containment, IndeterminateReason, LateCutoff, LateObservation,
     Lateness, LowerBoundary, OrderKey, Premises, ProgressedRefusal, ResultIdentity, SampleProgress,
     StampInterval, SupportPair, TimestampedObservation, TimestampedTrace, Valuation, Watermark,
-    WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowState,
+    WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowProgressState, WindowState,
     WindowVerdict, WindowVisit, WindowVisitAdmission,
 };
 pub use input::TemporalTrace;

@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::identity::IdentityStream;
-use super::run::{anchors, reaches, Anchors, Prior, Run, Seed, Tail};
+use super::run::{anchors, reaches, Anchors, HeldSupport, Prior, Run, Seed, Tail};
 use super::trace::{
     canonical, TimestampedObservation, TimestampedTrace, WindowClock, WindowProgress,
 };
@@ -63,6 +63,38 @@ pub struct WindowState {
     /// every instance below it, can read: once the progress establishes
     /// them, no later position or progress changes the activation.
     ahead: i128,
+}
+
+/// A quiet finite-window evaluator's summarized prefix for monitor resume.
+/// The owner supplies the remaining positions separately.
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowProgressState {
+    base: usize,
+    cursor: usize,
+    first: u64,
+    last_observed: Option<u64>,
+    identity: IdentityStream,
+    holds: HeldSupport,
+    activated: bool,
+}
+
+impl WindowProgressState {
+    /// First observation below which the reading uses only the summary.
+    pub fn position_base(&self) -> usize {
+        self.base
+    }
+
+    /// Validate absolute offsets and the summarized support ranges.
+    pub fn fits(&self, first_retained: usize, positions: usize, origin: u64) -> bool {
+        first_retained <= self.base
+            && self.base <= self.cursor
+            && self.cursor <= positions
+            && self.first == origin
+            && self.last_observed.is_none_or(|last| last >= self.first)
+            && self.identity.fits(self.base)
+            && self.holds.fits(positions)
+    }
 }
 
 /// The ticks the formula of `plan` can read from an anchor, backward
@@ -187,6 +219,33 @@ impl WindowState {
         self.base = base;
         self.cursor = base;
         self.first = Some(origin);
+        self
+    }
+
+    /// Keep the exact quiet summary once reads no longer depend on a seed.
+    pub fn progress_state(&self) -> Option<WindowProgressState> {
+        if self.terminal.is_some() || !self.seed.cells.is_empty() || !self.seed.undefined.is_empty() {
+            return None;
+        }
+        let (activated, holds) = self.prior.quiet_support()?;
+        Some(WindowProgressState {
+            base: self.base,
+            cursor: self.cursor,
+            first: self.first?,
+            last_observed: self.last_observed,
+            identity: self.identity.clone(),
+            holds,
+            activated,
+        })
+    }
+
+    pub(in crate::temporal) fn resume_progress(mut self, saved: WindowProgressState) -> Self {
+        self.base = saved.base;
+        self.cursor = saved.cursor;
+        self.first = Some(saved.first);
+        self.last_observed = saved.last_observed;
+        self.identity = saved.identity;
+        self.prior = Prior::from_quiet_support(saved.activated, saved.holds);
         self
     }
 

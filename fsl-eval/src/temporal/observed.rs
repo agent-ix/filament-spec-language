@@ -1035,6 +1035,7 @@ fn evaluate_window_over(
 #[derive(Clone, Debug, Default)]
 pub struct CarriedWindow {
     state: Option<super::finite_window::WindowState>,
+    resume: Option<super::WindowProgressState>,
     /// The first undefined reading of each earlier evaluation: a summarized
     /// activation is not read again, so the reading an `Undefined` verdict
     /// names may come from an earlier step.
@@ -1090,6 +1091,23 @@ impl WindowMonitor {
 }
 
 impl CarriedWindow {
+    /// Return a compact primary reading, if its frozen activations are all quiet.
+    /// An empty cache has no summary.
+    pub fn progress_state(&self) -> Option<Option<super::WindowProgressState>> {
+        if self.undefined.is_some() {
+            return None;
+        }
+        match &self.state {
+            Some(state) => state.progress_state().map(Some),
+            None => Some(self.resume.clone()),
+        }
+    }
+
+    /// Supply the quiet prefix for the next evaluation's retained suffix.
+    pub fn restore_progress(&mut self, saved: Option<super::WindowProgressState>) {
+        self.resume = saved;
+    }
+
     /// The first observation the finite-window evaluator can still need.
     pub fn position_base(&self) -> usize {
         self.state
@@ -1152,6 +1170,9 @@ impl CarriedWindow {
                 trace.clause_identity().to_owned(),
                 trace.clock().to_owned(),
             ) {
+                Ok(state) if self.resume.is_some() => {
+                    state.resume_progress(self.resume.take().expect("the carried prefix is present"))
+                }
                 Ok(state) if trace.position_base() > 0 => {
                     state.resume_suffix(trace.position_base(), trace.origin_stamp())
                 }

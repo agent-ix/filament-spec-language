@@ -788,6 +788,119 @@ fn binding(clock_name: &str) -> TraceBinding {
     }
 }
 
+#[test]
+#[trace("FR-643-AC-22", "FSpec-FR-114-AC-6")]
+fn admitted_nonfinite_model_snapshot_readings_report_every_breach() {
+    use fsl_analyze::monitor_session::{
+        MonitorObservation, MonitorOpen, MonitorPosition, MonitorStamp, MonitorTraceKind,
+    };
+    use fsl_replay::spine::ProgressLowerBoundary;
+
+    let mut documents = ModelDocuments::new(document(false));
+    let refs: Vec<_> = [0, 0, 2, 0, 0, 2, 2, 0]
+        .into_iter()
+        .enumerate()
+        .map(|(index, value)| documents.start(&format!("breach-{index}"), &[("c1", value)]))
+        .collect();
+    let cancel = Cancel::new();
+    let window = "[0,20]";
+    let event_profile = "filament.temporal.event-position.false-extension/v1";
+    let timestamped_binding = binding("model-steps");
+    for (profile, kind, bindings) in [
+        (
+            event_profile,
+            MonitorTraceKind::Progressed,
+            Some(TraceBinding {
+                profile: event_profile.into(),
+                clock_name: "model-steps".into(),
+                parameters: ClockConfiguration::EventPosition {
+                    sequence_authority: "counter-event-sequence".into(),
+                },
+            }),
+        ),
+        (
+            timestamped_binding.profile.as_ref(),
+            MonitorTraceKind::Timestamped,
+            Some(timestamped_binding.clone()),
+        ),
+        ("filament.temporal.timed/v1", MonitorTraceKind::Timed, None),
+    ] {
+        let unit = if kind == MonitorTraceKind::Timed {
+            header(profile).replace(
+                "model M =",
+                "profile model_time = \"filament.temporal.complete/v1\";\nmodel M =",
+            ) + "dimension Time; unit ms : Time = rational(1, 1); time M dense unit ms;\n"
+                + "temporal All using t over (c: M::Counter) clock \"model-time\" on origin { always holds(c.value < 2) }\n"
+        } else {
+            header(profile)
+                + &format!("temporal All using t over (c: M::Counter) clock \"model-steps\" on origin {{ always{window} holds(c.value < 2) }}\n")
+        };
+        let compiled = compile(&documents, unit);
+        let open = || MonitorOpen {
+            clauses: vec![model_clause("All")],
+            kind,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: bindings.clone(),
+            cover: None,
+            ledger: None,
+            sources: &compiled.sources,
+            packages: &documents.packages,
+            temporal_selections: if kind == MonitorTraceKind::Timed {
+                &[]
+            } else {
+                &compiled.selections
+            },
+        };
+        let limit = limits(fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES);
+        let mut session = crate::monitor_incremental::MonitorSession::open(
+            compiled.unit.package(), open(), &limit, &cancel,
+        )
+        .unwrap_or_else(|failure| panic!("{kind:?} open: {failure:?}"));
+        let mut breaches = Vec::new();
+        for (at, reference) in refs.iter().enumerate() {
+            let stamp = match kind {
+                MonitorTraceKind::Timed => Some(MonitorStamp::Exact(
+                    fsl_package::number::ExactRational::new(i64::try_from(at).unwrap(), 1).unwrap()
+                )),
+                MonitorTraceKind::Timestamped => Some(MonitorStamp::Tick(at as u64)),
+                _ => None,
+            };
+            let observation = session.step(MonitorObservation {
+                position: MonitorPosition::Snapshot(documents.snapshots.get(reference).unwrap()),
+                stamp,
+                order_key: None,
+                missing: &[],
+            }, &cancel).unwrap_or_else(|failure| panic!("{kind:?} observation {at}: {failure:?}"));
+            let asserted = (kind != MonitorTraceKind::Timed).then(|| {
+                session.assert_progress(ProgressAssertion {
+                    watermark: at as u64,
+                    completeness: ProgressCompleteness::Complete { through: at as u64 },
+                    scope: ProgressClosure::Open,
+                    execution: ProgressClosure::Open,
+                }, &cancel).unwrap_or_else(|failure| panic!("{kind:?} assertion {at}: {failure:?}"))
+            });
+            for step in std::iter::once(observation).chain(asserted) {
+                for (name, status) in step.statuses {
+                    if step.changed.contains(&name) && status.record().category == Category::Violation {
+                        if let Some(settlement) = status.settlement() {
+                            breaches.push(settlement.reading.as_ref().unwrap().position.unwrap());
+                        }
+                    }
+                }
+            }
+            if at == 3 {
+                let saved = session.checkpoint().unwrap();
+                session = crate::monitor_incremental::MonitorSession::resume(
+                    compiled.unit.package(), &saved, open(), &limit, &cancel,
+                ).unwrap_or_else(|failure| panic!("{kind:?} resume: {failure:?}"));
+                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes(), "{kind:?}");
+            }
+        }
+        assert_eq!(breaches, [2, 5, 6], "{kind:?}");
+        assert_eq!(session.finish(&cancel).unwrap().records[0].category, Category::Violation);
+    }
+}
+
 /// FR-283-AC-15: a `Typed` `Timestamped` trace is authenticated against the
 /// emission of `temporal_selections`; its unresolved atom reads
 /// `Indeterminate` naming the atom by source text, needs `sources`, and a

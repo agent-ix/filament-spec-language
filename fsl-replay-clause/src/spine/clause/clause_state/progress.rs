@@ -64,7 +64,9 @@ impl ClauseProgress {
         });
         Self {
             timestamped: state.open.kind == ClauseTraceKind::Timestamped,
-            first: u64::try_from(covered).unwrap_or(u64::MAX),
+            first: state
+                .identity_base
+                .saturating_add(u64::try_from(covered).unwrap_or(u64::MAX)),
             fixed: state
                 .evaluated
                 .map_or(0, |(seen, _)| seen.saturating_sub(covered)),
