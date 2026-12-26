@@ -403,10 +403,9 @@ fn guard_families_deep_clone_compare_debug_and_drop_use_heap_walks() {
         .unwrap();
 }
 
-/// FR-940-AC-77: a foreign package may hold both `P` and `A::P`; its bare
-/// state-clause inventory must preserve the ambiguous root claim for refusal
-/// instead of silently dropping it.
-#[trace("FR-940-AC-77")]
+/// A foreign package may hold both `P` and `A::P`; its bare state-clause
+/// inventory must preserve the ambiguous root claim for refusal instead of
+/// silently dropping it.
 #[test]
 fn foreign_ambiguous_bare_state_clause_name_is_not_omitted() {
     const FOREIGN_FIXTURE: &str = "fixtures/positive-clause-operations.json";
