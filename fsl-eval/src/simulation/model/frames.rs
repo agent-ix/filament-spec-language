@@ -2746,6 +2746,7 @@ impl Run<'_, '_, '_, '_> {
             let found = self.walk.system.evaluator().evaluate_post_targets(
                 &info.qualified,
                 &observations,
+                &|field| self.target_slot(field).is_some(),
                 &mut self.walk.ctx(),
             );
             let found = match found {

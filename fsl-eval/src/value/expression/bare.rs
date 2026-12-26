@@ -2325,6 +2325,7 @@ pub(crate) fn post_targets(
     package: &BarePackage<'_>,
     name: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
+    admitted: &dyn Fn(&super::post_targets::PostField) -> bool,
     ctx: &mut EvalContext<'_>,
 ) -> Result<super::post_targets::PostTargets, CallFailure> {
     use filament_checked::model::observation::Observation;
@@ -2360,6 +2361,7 @@ pub(crate) fn post_targets(
         ReaderNode::root(clause.projection()),
         binds_result,
         &frame,
+        admitted,
         |node| {
             let frame = copy_frame(ctx, &frame)?;
             Machine::with_world(

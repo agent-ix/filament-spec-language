@@ -448,6 +448,47 @@ impl World {
         self.admit().expect("the system admits")
     }
 
+    /// Exercise the same fixture through emitted, strictly admitted package bytes.
+    pub(crate) fn with_package_system<T>(&self, exercise: impl FnOnce(ModelSystem<'_>) -> T) -> T {
+        let limits = fsl_package::V2ReadLimits::fixture();
+        let read = fsl_package::read_evaluation_package(
+            &self.package,
+            fsl_semantics::library::LibraryName::new("fixture").expect("library name"),
+            self.packages(),
+            limits,
+            fsl_package::EmitLimits::fixture(),
+        )
+        .expect("strict package admission");
+        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+        let admitted = read.admitted();
+        let identities = fsl_package::identity_rows(read.emission(), admitted, &bounds, &storage)
+            .expect("the emitted identity rows");
+        let equality = fsl_package::equality_witness(read.emission(), admitted, &bounds, &storage)
+            .expect("the emitted equality witness");
+        let bare = fsl_package::BarePackage::new(admitted)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &bounds,
+                &storage,
+            )
+            .expect("package supplies admit");
+        let input = crate::simulation::model::PackageModelInput::of_bounded(
+            &bare,
+            self.packages(),
+            ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("package model input");
+        exercise(
+            self.admit_input(input.input(), 1_000_000)
+                .expect("package model system"),
+        )
+    }
+
     /// The workload declared `name`.
     /// The domain packages the world's unit selects.
     pub(crate) fn packages(&self) -> &fsl_semantics::model::intake::ModelPackageInput {

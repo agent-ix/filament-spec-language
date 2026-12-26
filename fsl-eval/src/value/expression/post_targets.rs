@@ -81,11 +81,18 @@ pub struct PostTargets {
 /// The targets of the postcondition `body`, whose slot 0 is `self` and whose
 /// slot 1 is `result` when `binds_result`. `evaluate` computes one `e` or
 /// guard; it is called only for one that reads no post-state.
-#[implements("FR-851-AC-6", "FR-851-AC-7", "FR-851-AC-8", "FR-120-AC-44")]
+#[implements(
+    "FR-851-AC-6",
+    "FR-851-AC-7",
+    "FR-851-AC-8",
+    "FR-851-AC-9",
+    "FR-120-AC-44"
+)]
 pub(super) fn targets<'a, N: NodeSource<'a>>(
     body: N,
     binds_result: bool,
     frame: &[Option<Value>],
+    admitted: &dyn Fn(&PostField) -> bool,
     mut evaluate: impl FnMut(N) -> Result<FamilyOutcome<Value>, CallFailure>,
 ) -> Result<PostTargets, CallFailure> {
     if binds_result && reads_slot(body, 1) {
@@ -150,7 +157,9 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
                     }
                     // The left operand is evaluated first, so its own fault
                     // on some candidate is the conjunct's.
-                    Guard::Right if !operands_defined(left, &mut completed)? => break,
+                    Guard::Right if !operands_defined(left, frame, admitted, &mut completed)? => {
+                        break
+                    }
                     Guard::Left | Guard::Right => {}
                 }
                 continue;
@@ -175,13 +184,8 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
                 let right = conjunct.at(*right);
                 let equation = if let Some(equation) = oriented(left, right) {
                     Some(equation)
-                } else if let Some((field, read, e)) = argument_equation(left, right, frame) {
-                    if completed(read)?.is_none() {
-                        break;
-                    }
-                    Some((field, e))
                 } else {
-                    None
+                    admitted_argument_equation(left, right, frame, admitted, &mut completed)?
                 };
                 match equation {
                     Some((field, e)) => {
@@ -294,8 +298,11 @@ fn plain_operand<'a, N: NodeSource<'a>>(node: N) -> bool {
 /// Whether `node`, a tree of connectives and `not`, has a value on every
 /// candidate: each of its leaves does, `completed` giving the value of a part
 /// that reads no post-state.
+#[implements("FR-851-AC-9")]
 fn operands_defined<'a, N: NodeSource<'a>>(
     node: N,
+    frame: &[Option<Value>],
+    admitted: &dyn Fn(&PostField) -> bool,
     completed: &mut impl FnMut(N) -> Result<Option<Value>, CallFailure>,
 ) -> Result<bool, CallFailure> {
     let mut pending = vec![node];
@@ -311,6 +318,16 @@ fn operands_defined<'a, N: NodeSource<'a>>(
                 continue;
             }
             _ if pre_only(next) => Some(next),
+            NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                let left = next.at(*left);
+                let right = next.at(*right);
+                if let Some((_, e)) = oriented(left, right) {
+                    Some(e)
+                } else {
+                    admitted_argument_equation(left, right, frame, admitted, completed)?
+                        .map(|(_, e)| e)
+                }
+            }
             NodeKind::Equality(_, _, left, right)
             | NodeKind::IeeeNumericEquality(left, right)
             | NodeKind::Order(_, _, left, right) => {
@@ -394,6 +411,25 @@ fn argument_equation<'a, N: NodeSource<'a>>(
                 )
             })
         })
+}
+
+/// Confirm the argument field against the application's live slots and the
+/// clause's observation before using it to prove an equation is defined.
+#[implements("FR-851-AC-9", "FR-120-AC-44")]
+fn admitted_argument_equation<'a, N: NodeSource<'a>>(
+    left: N,
+    right: N,
+    frame: &[Option<Value>],
+    admitted: &dyn Fn(&PostField) -> bool,
+    completed: &mut impl FnMut(N) -> Result<Option<Value>, CallFailure>,
+) -> Result<Option<(PostField, N)>, CallFailure> {
+    let Some((field, read, e)) = argument_equation(left, right, frame) else {
+        return Ok(None);
+    };
+    if admitted(&field) && completed(read)?.is_some() {
+        return Ok(Some((field, e)));
+    }
+    Ok(None)
 }
 
 /// `op` read with its operands swapped: `e < self.f` is `self.f > e`.

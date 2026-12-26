@@ -33,52 +33,151 @@ const PACKAGE: &str = "test/rover";
 /// defined prefix and the application builds only its one successor.
 #[trace("TC-2411", "FR-120-AC-44")]
 #[test]
-fn two_object_wide_frame_solves_both_objects() {
+fn qsl5004_two_object_wide_frame_solves_both_objects() {
     const LIMIT: u64 = 2_048;
-    let apply = |world: &World| {
-        let system = world.system();
-        let state = initial(&system);
-        crate::simulation::test_route::with_ctx(|ctx| {
-            let rows = rows_of(&system, state.state(), ctx).expect("two nodes");
-            assert_eq!(rows.len(), 2);
-            let node = rows[0].type_id();
-            let operation = OperationRef {
-                declaring: node.clone(),
-                name: "step",
-                receiver: node.clone(),
-            };
-            let mut budget = CandidateCount::new(LIMIT);
-            let applications = system.apply_operation_matching(
-                &state,
-                &operation,
-                &|_| true,
-                None,
-                &mut budget,
-                ctx,
-            );
-            let successors = applications.map(|applications| {
-                assert!(applications.findings.is_empty());
-                keyed_applications(&system, &applications)
-            });
-            (successors, budget.used())
-        })
+    let apply = |system: ModelSystem<'_>| {
+        let (applications, used) = apply_pair(&system, LIMIT);
+        let successors = applications.map(|applications| {
+            assert!(applications.findings.is_empty());
+            for applied in &applications.successors {
+                let [Value::Reference(argument)] = applied.arguments.as_slice() else {
+                    panic!("one object argument");
+                };
+                assert_eq!(argument.object().as_str(), "target");
+                assert_eq!(applied.receiver.object().as_str(), "source");
+            }
+            keyed_applications(&system, &applications)
+        });
+        (successors, used)
     };
-    let (receiver, used) = apply(&two_object_world(true, PostForm::Direct));
-    let receiver = receiver.expect("the receiver-only frame fits");
-    assert_eq!(used, 4 + 1);
-    assert_eq!(receiver.len(), 1);
+    let receiver_only = two_object_world(true, PostForm::Direct);
+    let (receiver, used) = apply(receiver_only.system());
+    assert_eq!(used, 5);
+    assert_eq!(
+        receiver
+            .as_ref()
+            .expect("the receiver-only frame fits")
+            .len(),
+        1
+    );
+    assert_eq!(
+        receiver_only.with_package_system(apply),
+        (receiver.clone(), used)
+    );
 
-    let (wide, used) = apply(&two_object_world(false, PostForm::Direct));
-    assert_eq!(wide.expect("the wide frame fits"), receiver);
-    assert_eq!(used, 4 + 1);
-
-    for post in [PostForm::Hidden, PostForm::Aliased] {
-        let (wide, used) = apply(&two_object_world(false, post));
-        assert!(matches!(wide, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates)));
-        assert_eq!(used, LIMIT);
+    for post in [PostForm::Direct, PostForm::Hidden, PostForm::Aliased] {
+        let world = two_object_world(false, post);
+        let (source, used) = apply(world.system());
+        if matches!(post, PostForm::Direct) {
+            assert_eq!(source, receiver);
+            assert_eq!(used, 5);
+        } else {
+            assert!(
+                matches!(&source, Err(stop) if stop.limit() == Some(ExpansionLimit::MaxCandidates))
+            );
+            assert_eq!(used, LIMIT);
+        }
+        assert_eq!(world.with_package_system(apply), (source, used));
     }
 }
 
+fn apply_pair(
+    system: &ModelSystem<'_>,
+    limit: u64,
+) -> (
+    Result<Applications, crate::simulation::expansion::ExpansionFailure>,
+    u64,
+) {
+    let state = initial(system);
+    crate::simulation::test_route::with_ctx(|ctx| {
+        let rows = rows_of(system, state.state(), ctx).expect("two nodes");
+        assert_eq!(rows.len(), 2);
+        let node = rows[0].type_id();
+        let operation = OperationRef {
+            declaring: node.clone(),
+            name: "step",
+            receiver: node.clone(),
+        };
+        let mut budget = CandidateCount::new(limit);
+        let applications =
+            system.apply_operation_matching(&state, &operation, &|_| true, None, &mut budget, ctx);
+        (applications, budget.used())
+    })
+}
+
+#[trace("TC-2411", "FR-851-AC-9")]
+#[test]
+fn qsl5004_true_right_guard_preserves_bounds_and_undefined_findings() {
+    let compare = |left, max, limit, expected_count, findings| {
+        let actual = argument_guard_world(left, max, false);
+        let reference = argument_guard_world(left, max, true);
+        let actual = actual.system();
+        let reference = reference.system();
+        let (solved, used) = apply_pair(&actual, limit);
+        let (enumerated, full) = apply_pair(&reference, u64::MAX);
+        let solved = solved.expect("the guarded application fits");
+        let enumerated = enumerated.expect("forced enumeration fits the reference limit");
+        assert_eq!(used, expected_count);
+        assert_eq!(full, 4 + u64::try_from(max).unwrap() + 1);
+        assert_eq!(solved.successors.len(), 1);
+        assert_eq!(
+            keyed_applications(&actual, &solved),
+            keyed_applications(&reference, &enumerated)
+        );
+        assert_eq!(undetermined(&solved).len(), findings);
+        assert_eq!(undetermined(&solved), undetermined(&enumerated));
+    };
+    compare("target.b = pre(target.b)", 4095, 2_048, 5, 0);
+    compare("target.b = pre(target.b) and self.isReady()", 3, 8, 8, 1);
+}
+
+fn argument_guard_world(left: &str, max: i64, enumerated: bool) -> World {
+    let mut post = format!("(({left}) or pre(self.x) = 0) and self.x <= pre(self.x)");
+    if enumerated {
+        post = format!("({post}) = true");
+    }
+    let fields = |source| json!({"source": {"boolean": source}, "b": {"boolean": true}, "x": {"integer": "0"}});
+    let model = Model {
+        package: PACKAGE,
+        object: "Node",
+        population: "nodes",
+        key: "source",
+        integers: vec![("X", 0, max)],
+        fields: vec![
+            ("source", BOOLEAN.to_owned()),
+            ("b", BOOLEAN.to_owned()),
+            ("x", format!("ix://{PACKAGE}/X")),
+        ],
+        operations: vec![
+            Operation {
+                name: "step",
+                parameters: vec![("target", format!("ix://{PACKAGE}/Node"))],
+                modifies: vec!["x"],
+            },
+            Operation {
+                name: "isReady",
+                parameters: Vec::new(),
+                modifies: Vec::new(),
+            },
+        ],
+        body: format!(
+            "pre Pair using v on M::Node::step {{ self.source and not target.source }}\n\
+             post Step using v on M::Node::step {{ {post} }}\n\
+             pre QueryDefined using v on M::Node::isReady {{ self.x != 1 }}\n\
+             body Query using v on M::Node::isReady() {{ true }}"
+        ),
+        initial: fields(true),
+    };
+    World::with_population(&model, &[("target", fields(false))], |document| {
+        let ops = &mut document["types"][1]["operations"];
+        let frame = &mut ops[0]["frame"];
+        frame["modifies_receiver"] = std::mem::replace(&mut frame["modifies"], json!([]));
+        ops[1]["returns"] = json!({"typeRef": BOOLEAN,
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true}, "nullable": false});
+    })
+}
+
+#[derive(Clone, Copy)]
 enum PostForm {
     Direct,
     Hidden,

@@ -115,8 +115,8 @@ pub struct ProbabilityPredicateInput<'a, 'b> {
 }
 
 use crate::value::{
-    CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, PostTargets, ProtocolSlot,
-    ProtocolSlotEvaluation, ProtocolSupply, WrittenCollection,
+    CheckedPackageEvaluation, ClauseEvaluation, ClauseSetEvaluation, PostField, PostTargets,
+    ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply, WrittenCollection,
 };
 use fsl_foundation::QualifiedName;
 
@@ -3406,6 +3406,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
+        admitted: &dyn Fn(&PostField) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure>;
 
@@ -4514,9 +4515,10 @@ impl ModelEvaluator for CheckedPackage {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
+        admitted: &dyn Fn(&PostField) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure> {
-        crate::value::source_post_targets(self, clause, observations, ctx)
+        crate::value::source_post_targets(self, clause, observations, admitted, ctx)
     }
 
     fn evaluate_hyper_holds(
@@ -5542,9 +5544,10 @@ impl ModelEvaluator for BarePackage<'_> {
         &self,
         clause: &QualifiedName,
         observations: &AdmittedObservations,
+        admitted: &dyn Fn(&PostField) -> bool,
         ctx: &mut EvalContext<'_>,
     ) -> Result<PostTargets, CallFailure> {
-        crate::value::bare_post_targets(self, clause, observations, ctx)
+        crate::value::bare_post_targets(self, clause, observations, admitted, ctx)
     }
 
     fn evaluate_hyper_holds(
