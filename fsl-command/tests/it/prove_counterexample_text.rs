@@ -14,7 +14,7 @@ const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
       id: Int[0, 9];\n\
       status: Status;\n\
       operation to_blocked(): Boolean modifies self.status;\n\
-      operation to_review(): Boolean modifies self.status;\n\
+      operation to_review(image: Status, passes: Boolean): Boolean modifies self.status;\n\
     }\n\
     population changes: Change;\n";
 
@@ -24,7 +24,7 @@ const PROGRAM: &str = "language \"ix:native\" edition \"1-draft\";\n\
     model R = \"example/review\";\n\
     pre CanBlock using values on R::Change::to_blocked { self.status = R::Status::Planned }\n\
     post Blocks using values on R::Change::to_blocked { self.status = R::Status::Blocked }\n\
-    pre CanReview using values on R::Change::to_review { self.status = R::Status::Blocked }\n\
+    pre CanReview using values on R::Change::to_review { self.status = R::Status::Blocked and image = R::Status::Planned and passes }\n\
     post Reviews using values on R::Change::to_review { self.status = R::Status::InReview }\n\
     temporal NeverInReview using paths over (c: R::Change) clock \"model-steps\" on origin {\n\
       always holds(c.status != R::Status::InReview)\n\
@@ -55,7 +55,7 @@ fn source(file: &str) -> Value {
 /// The refuted claim's text lists the steps that reach `InReview` through
 /// `Blocked`, by case name and in order.
 #[test]
-#[trace("FR-865-AC-26")]
+#[trace("FR-865-AC-26", "FR-865-AC-27")]
 fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
@@ -79,4 +79,26 @@ fn a_refuted_claim_text_lists_the_counterexample_steps_with_enum_case_names() {
     let blocked = text.find("Blocked").unwrap_or_else(|| panic!("{text}"));
     let review = text.find("InReview").unwrap_or_else(|| panic!("{text}"));
     assert!(blocked < review, "{text}");
+    assert!(text.contains("Change::to_review(Planned, true) on c1"), "{text}");
+}
+
+#[test]
+#[trace("FR-865-AC-27")]
+fn an_observed_rover_counterexample_names_the_recorded_states() {
+    let state = |name: &str| {
+        json!({"document": {
+            "authority": "example",
+            "identity": format!("ix://example/rover/data/{name}")
+        }})
+    };
+    let counterexample = json!({
+        "trace": "observed",
+        "prefix": [state("t0-driving"), state("t1-lidar-lost"), state("u2-still-driving")],
+        "loop": [state("u5-stopped")]
+    });
+    let text = fsl_inspect::counterexample_lines(&counterexample).unwrap().join("\n");
+    let mut remaining = text.as_str();
+    for name in ["t0-driving", "t1-lidar-lost", "u2-still-driving", "u5-stopped"] {
+        remaining = remaining.split_once(name).unwrap_or_else(|| panic!("{text}")).1;
+    }
 }
