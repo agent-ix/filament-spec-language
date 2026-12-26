@@ -32,11 +32,13 @@ use fsl_semantics::check::{
     workload_node_key, ClaimReadFault, ProbabilisticFeature, SchedulerRead, Statement,
 };
 use ix_trace_rs::implements;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 
 use super::{
     body_reference_targets, checked_literal_json, claim_aggregate, claim_binding, node_id,
-    push_scalar_type, source_artifact, Admission, CheckedNodeTag, EmitRefusal, Location, GRAPH_V2,
+    node_index::WrittenGraph, source_artifact, Admission, CheckedNodeTag, EmitRefusal, Location,
+    GRAPH_V2,
 };
 
 /// A written node with its declaration occurrence's `region`.
@@ -61,37 +63,59 @@ pub(super) fn append_probabilistic_nodes(
     storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
     let model = graph.checked().probabilistic_model();
+    let mut package = WrittenGraph::new(nodes, source_map);
+    let mut dense = DenseUnits::default();
     let mut pending = Vec::new();
     for random in model.random_parameters() {
         pending.push(random_parameter_node(
-            ids, graph, nodes, source_map, random, bounds, storage,
+            ids,
+            graph,
+            &mut package,
+            random,
+            bounds,
+            storage,
         )?);
     }
     for workload in model.workloads() {
         pending.push(workload_node(
-            ids, graph, nodes, source_map, workload, bounds, storage,
+            ids,
+            graph,
+            &mut package,
+            workload,
+            bounds,
+            storage,
         )?);
     }
     for delay in model.delays() {
         pending.push(delay_node(
-            ids, graph, nodes, source_map, delay, bounds, storage,
+            ids,
+            graph,
+            &mut package,
+            &mut dense,
+            delay,
+            Admission { bounds, storage },
         )?);
     }
     for reward in model.rewards() {
         pending.push(reward_node(
-            ids, graph, nodes, source_map, reward, bounds, storage,
+            ids,
+            graph,
+            &mut package,
+            reward,
+            bounds,
+            storage,
         )?);
     }
     pending.sort_by(|left, right| left.node.node_id.cmp(&right.node.node_id));
     for Pending { node, region } in pending {
-        source_map.push(CheckedSourceMapEntry {
+        let entry = CheckedSourceMapEntry {
             temporal_intervals: None,
             node_id: node.node_id.clone(),
             role: CheckedOccurrenceRole::Declaration,
             ordinal: 0,
             regions: vec![region],
-        });
-        nodes.push(node);
+        };
+        package.push(node, entry);
     }
     Ok(())
 }
@@ -164,7 +188,7 @@ fn reference(target: CheckedNodeId) -> CheckedTerm {
 fn model_node(
     ids: &StructuralIds,
     package_name: &str,
-    nodes: &[CheckedSemanticNodeV2],
+    package: &mut WrittenGraph<'_>,
     declaration: &DeclarationKey,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -175,10 +199,7 @@ fn model_node(
         return Ok(None);
     };
     let id = node_id(ids, &key);
-    Ok(nodes
-        .iter()
-        .any(|node| node.node_id == id)
-        .then_some((key, id)))
+    Ok(package.holds(&id).then_some((key, id)))
 }
 
 /// The built-in scalar type node of `form`, written beside the declaration
@@ -186,8 +207,7 @@ fn model_node(
 fn scalar_type(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
+    package: &mut WrittenGraph<'_>,
     scalar: BuiltinScalar,
     region: &CheckedSourceRegion,
     admission: Admission<'_>,
@@ -201,7 +221,7 @@ fn scalar_type(
         storage,
     )?;
     let id = node_id(ids, key);
-    push_scalar_type(nodes, source_map, &id, form, region);
+    package.push_scalar_type(&id, form, region);
     Ok(id)
 }
 
@@ -249,8 +269,7 @@ fn region_of(
 fn random_parameter_node(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
+    package: &mut WrittenGraph<'_>,
     random: &CheckedRandomParameter,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -270,7 +289,7 @@ fn random_parameter_node(
     let (_, declaring) = model_node(
         ids,
         graph.checked().package_name(),
-        nodes,
+        package,
         operation.declaring_key().ok_or_else(unwritable)?,
         bounds,
         storage,
@@ -281,8 +300,7 @@ fn random_parameter_node(
     let text = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Text,
         &region,
         Admission { bounds, storage },
@@ -290,8 +308,7 @@ fn random_parameter_node(
     let rational = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Rational,
         &region,
         Admission { bounds, storage },
@@ -303,8 +320,7 @@ fn random_parameter_node(
                 let type_id = scalar_type(
                     ids,
                     graph,
-                    nodes,
-                    source_map,
+                    package,
                     BuiltinScalar::Boolean,
                     &region,
                     Admission { bounds, storage },
@@ -315,8 +331,7 @@ fn random_parameter_node(
                 let type_id = scalar_type(
                     ids,
                     graph,
-                    nodes,
-                    source_map,
+                    package,
                     BuiltinScalar::Integer,
                     &region,
                     Admission { bounds, storage },
@@ -338,7 +353,7 @@ fn random_parameter_node(
                     UnitId::Declared(key) => node_id(ids, key),
                     UnitId::Compound(_) => return Err(unwritable()),
                 };
-                if !nodes.iter().any(|node| node.node_id == unit) {
+                if !package.holds(&unit) {
                     return Err(unwritable());
                 }
                 literal(
@@ -349,7 +364,7 @@ fn random_parameter_node(
             }
             Value::Enum(member) => {
                 let owner = node_id(ids, member.variant().owner());
-                if !nodes.iter().any(|node| node.node_id == owner) {
+                if !package.holds(&owner) {
                     return Err(unwritable());
                 }
                 literal(&owner, LiteralKind::Enum, &member.variant().case())?
@@ -380,8 +395,7 @@ fn random_parameter_node(
 fn workload_node(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
+    package: &mut WrittenGraph<'_>,
     workload: &Workload,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -399,8 +413,7 @@ fn workload_node(
     let text = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Text,
         &region,
         Admission { bounds, storage },
@@ -408,8 +421,7 @@ fn workload_node(
     let rational = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Rational,
         &region,
         Admission { bounds, storage },
@@ -418,7 +430,7 @@ fn workload_node(
         workload_model_node_key(workload, graph.checked().package_name(), bounds, storage)?
             .ok_or_else(unwritable)?;
     let model = node_id(ids, model_key);
-    if !nodes.iter().any(|node| node.node_id == model) {
+    if !package.holds(&model) {
         return Err(unwritable());
     }
     let key = workload_node_key(workload, graph.checked().package_name(), bounds, storage)?
@@ -428,7 +440,7 @@ fn workload_node(
         let (_, declaring) = model_node(
             ids,
             graph.checked().package_name(),
-            nodes,
+            package,
             operation.declaring_key().ok_or_else(unwritable)?,
             bounds,
             storage,
@@ -472,99 +484,179 @@ fn member(term: &CheckedTerm, position: usize) -> Option<&CheckedTerm> {
     }
 }
 
-/// The unit node of the `dense` time source of the timed model rooted on
-/// `declaring`, read from the timed nodes already written. IR's reader
-/// types each delay time by this node (FR-640 Reader rule 5).
-#[ix_trace_rs::string_edge]
-pub(super) fn dense_unit(
-    nodes: &[CheckedSemanticNodeV2],
-    declaring: &CheckedNodeId,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<CheckedNodeId>, Stop> {
-    let reference_of = |term: Option<&CheckedTerm>| match term {
-        Some(CheckedTerm::Reference { target }) => Some(target.clone()),
+fn target_of(term: Option<&CheckedTerm>) -> Option<&CheckedNodeId> {
+    match term {
+        Some(CheckedTerm::Reference { target }) => Some(target),
         _ => None,
-    };
-    let Some(root) = nodes.iter().find(|node| {
-        CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
-            && &*node.semantic_form == "timed_model"
-            && reference_of(member(&node.body, 0)).as_ref() == Some(declaring)
-    }) else {
-        return Ok(None);
-    };
-    let Some(source) = reference_of(member(&root.body, 2)) else {
-        return Ok(None);
-    };
-    let Some(source) = nodes.iter().find(|node| node.node_id == source) else {
-        return Ok(None);
-    };
-    let Some(kind) = member(&source.body, 0) else {
-        return Ok(None);
-    };
-    let dense = kind
-        .literal_read(bounds, storage)?
-        .is_some_and(|read| matches!(read.value, CheckedLiteralValue::Text("dense")));
-    Ok(dense
-        .then(|| reference_of(member(&source.body, 1)))
-        .flatten())
+    }
 }
 
-/// The unit of the `dense` source of the timed model of the source unit that
-/// declares `declaring`: the timed roots over the types of that unit alone
-/// type a delay on any of its types, as FR-230 gives each unit's source model
-/// one time member. `None` when the unit has no such root or its roots
-/// disagree.
-fn source_dense_unit(
-    nodes: &[CheckedSemanticNodeV2],
-    declaring: &CheckedNodeId,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> Result<Option<CheckedNodeId>, Stop> {
-    let Some(owner) = nodes
-        .iter()
-        .find(|node| &node.node_id == declaring)
-        .and_then(|node| node.owner.as_ref())
-    else {
-        return Ok(None);
-    };
-    if !matches!(owner, CheckedNodeOwner::Source { .. }) {
-        return Ok(None);
+/// The units of the `dense` time sources a graph's timed roots name, each
+/// source read once. The graph gains no timed root between two reads.
+#[derive(Default)]
+pub(super) struct DenseUnits {
+    roots: Option<TimedRoots>,
+    /// The unit of each model node read, by its position.
+    of_models: HashMap<usize, Option<CheckedNodeId>>,
+    /// The unit of each source unit read, by its authority and identity.
+    of_sources: HashMap<(String, String), Option<CheckedNodeId>>,
+}
+
+/// Where a graph's timed roots are, read in one pass over it.
+#[derive(Default)]
+struct TimedRoots {
+    /// The first timed root over each model node, both by position.
+    first: HashMap<usize, usize>,
+    /// The model nodes each source unit declares and a timed root names, in
+    /// root order.
+    by_source: HashMap<(String, String), Vec<usize>>,
+}
+
+/// The authority and identity of the source unit that owns `node`.
+fn source_owner(node: &CheckedSemanticNodeV2) -> Option<(String, String)> {
+    match &node.owner {
+        Some(CheckedNodeOwner::Source {
+            authority,
+            identity,
+        }) => Some((authority.to_string(), identity.to_string())),
+        _ => None,
     }
-    let mut unit: Option<CheckedNodeId> = None;
-    for root in nodes.iter().filter(|node| {
-        CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
-    }) {
-        let Some(CheckedTerm::Reference { target }) = member(&root.body, 0) else {
-            continue;
-        };
-        let Some(model) = nodes.iter().find(|node| &node.node_id == target) else {
-            continue;
-        };
-        if model.owner.as_ref() != Some(owner) {
-            continue;
+}
+
+impl TimedRoots {
+    fn read(package: &mut WrittenGraph<'_>) -> Self {
+        let named: Vec<(usize, bool, CheckedNodeId)> = package
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| {
+                CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::TimedModel)
+            })
+            .filter_map(|(root, node)| {
+                let model = target_of(member(&node.body, 0))?.clone();
+                Some((root, &*node.semantic_form == "timed_model", model))
+            })
+            .collect();
+        let mut roots = Self::default();
+        for (root, is_root, model) in named {
+            let Some(at) = package.position(&model) else {
+                continue;
+            };
+            if is_root {
+                roots.first.entry(at).or_insert(root);
+            }
+            if let Some(owner) = package.nodes().get(at).and_then(source_owner) {
+                roots.by_source.entry(owner).or_default().push(at);
+            }
         }
-        let Some(found) = dense_unit(nodes, target, bounds, storage)? else {
-            continue;
-        };
-        match &unit {
-            None => unit = Some(found),
-            Some(first) if *first == found => {}
-            Some(_) => return Ok(None),
+        roots
+    }
+}
+
+impl DenseUnits {
+    fn roots(&mut self, package: &mut WrittenGraph<'_>) -> &TimedRoots {
+        self.roots.get_or_insert_with(|| TimedRoots::read(package))
+    }
+
+    /// The unit node of the `dense` time source of the timed model rooted on
+    /// `declaring`, read from the timed nodes already written. IR's reader
+    /// types each delay time by this node (FR-640 Reader rule 5).
+    pub(super) fn of_model(
+        &mut self,
+        package: &mut WrittenGraph<'_>,
+        declaring: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<CheckedNodeId>, Stop> {
+        match package.position(declaring) {
+            Some(model) => self.of_position(package, model, bounds, storage),
+            None => Ok(None),
         }
     }
-    Ok(unit)
+
+    #[ix_trace_rs::string_edge]
+    fn of_position(
+        &mut self,
+        package: &mut WrittenGraph<'_>,
+        model: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<CheckedNodeId>, Stop> {
+        if let Some(unit) = self.of_models.get(&model) {
+            return Ok(unit.clone());
+        }
+        let source = self
+            .roots(package)
+            .first
+            .get(&model)
+            .and_then(|root| package.nodes().get(*root))
+            .and_then(|root| target_of(member(&root.body, 2)))
+            .cloned();
+        let source = source.and_then(|source| package.node(&source));
+        let unit = match source.and_then(|source| Some((source, member(&source.body, 0)?))) {
+            Some((source, kind)) => kind
+                .literal_read(bounds, storage)?
+                .is_some_and(|read| matches!(read.value, CheckedLiteralValue::Text("dense")))
+                .then(|| target_of(member(&source.body, 1)).cloned())
+                .flatten(),
+            None => None,
+        };
+        self.of_models.insert(model, unit.clone());
+        Ok(unit)
+    }
+
+    /// The unit of the `dense` source of the timed model of the source unit
+    /// that declares `declaring`: the timed roots over the types of that unit
+    /// alone type a delay on any of its types, as FR-230 gives each unit's
+    /// source model one time member. `None` when the unit has no such root or
+    /// its roots disagree.
+    fn of_source(
+        &mut self,
+        package: &mut WrittenGraph<'_>,
+        declaring: &CheckedNodeId,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<CheckedNodeId>, Stop> {
+        let Some(owner) = package.node(declaring).and_then(source_owner) else {
+            return Ok(None);
+        };
+        if let Some(unit) = self.of_sources.get(&owner) {
+            return Ok(unit.clone());
+        }
+        let models = self
+            .roots(package)
+            .by_source
+            .get(&owner)
+            .cloned()
+            .unwrap_or_default();
+        let mut unit: Option<CheckedNodeId> = None;
+        for model in models {
+            let Some(found) = self.of_position(package, model, bounds, storage)? else {
+                continue;
+            };
+            match &unit {
+                None => unit = Some(found),
+                Some(first) if *first == found => {}
+                Some(_) => {
+                    unit = None;
+                    break;
+                }
+            }
+        }
+        self.of_sources.insert(owner, unit.clone());
+        Ok(unit)
+    }
 }
 
 fn delay_node(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
+    package: &mut WrittenGraph<'_>,
+    dense: &mut DenseUnits,
     delay: &CheckedDelay,
-    bounds: &Bounds,
-    storage: &StorageBudget,
+    admission: Admission<'_>,
 ) -> Result<Pending, EmitRefusal> {
+    let Admission { bounds, storage } = admission;
     let operation = delay.operation();
     let location = declaration_location(delay.declared());
     let unwritable = || {
@@ -579,7 +671,7 @@ fn delay_node(
     let (_, declaring) = model_node(
         ids,
         graph.checked().package_name(),
-        nodes,
+        package,
         operation.declaring_key().ok_or_else(unwritable)?,
         bounds,
         storage,
@@ -589,10 +681,10 @@ fn delay_node(
         .ok_or_else(unwritable)?;
     // IR's reader admits a delay only on a model with a timed root whose
     // source is `dense`, and types every time by that source's unit.
-    let unit = match dense_unit(nodes, &declaring, bounds, storage)? {
+    let unit = match dense.of_model(package, &declaring, bounds, storage)? {
         Some(unit) => Some(unit),
         None if operation.model().is_empty() => {
-            source_dense_unit(nodes, &declaring, bounds, storage)?
+            dense.of_source(package, &declaring, bounds, storage)?
         }
         None => None,
     }
@@ -600,8 +692,7 @@ fn delay_node(
     let text = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Text,
         &region,
         Admission { bounds, storage },
@@ -609,8 +700,7 @@ fn delay_node(
     let rational = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Rational,
         &region,
         Admission { bounds, storage },
@@ -683,8 +773,7 @@ const REWARD_TYPE_FORMS: [(&str, &str); 6] = [
 fn reward_node(
     ids: &StructuralIds,
     graph: &SourceCheckedGraph,
-    nodes: &mut Vec<CheckedSemanticNodeV2>,
-    source_map: &mut Vec<CheckedSourceMapEntry>,
+    package: &mut WrittenGraph<'_>,
     reward: &CheckedReward,
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -702,7 +791,7 @@ fn reward_node(
     let region = region_of(graph, &location)?;
     let declaring_key = reward.declaring_node().ok_or_else(unwritable)?.clone();
     let declaring = node_id(ids, &declaring_key);
-    if !nodes.iter().any(|node| node.node_id == declaring) {
+    if !package.holds(&declaring) {
         return Err(unwritable());
     }
     // The key carries the content operand: the key of the expression node the
@@ -713,16 +802,12 @@ fn reward_node(
         .ok_or_else(unwritable)?;
     let function_key = reward.function().ok_or_else(unwritable)?;
     let function = node_id(ids, function_key);
-    let function_node = nodes
-        .iter()
-        .find(|node| node.node_id == function)
-        .ok_or_else(unwritable)?;
+    let function_node = package.node(&function).ok_or_else(unwritable)?;
     let value_type = function_node.semantic_type.clone();
-    let typed = nodes.iter().any(|node| {
-        node.node_id == value_type
-            && REWARD_TYPE_FORMS
-                .iter()
-                .any(|(tag, form)| node.node_tag.as_ref() == *tag && &*node.semantic_form == *form)
+    let typed = package.node(&value_type).is_some_and(|node| {
+        REWARD_TYPE_FORMS
+            .iter()
+            .any(|(tag, form)| node.node_tag.as_ref() == *tag && &*node.semantic_form == *form)
     });
     if !typed {
         return Err(unwritable());
@@ -730,8 +815,7 @@ fn reward_node(
     let text = scalar_type(
         ids,
         graph,
-        nodes,
-        source_map,
+        package,
         BuiltinScalar::Text,
         &region,
         Admission { bounds, storage },
@@ -749,6 +833,27 @@ fn reward_node(
     })
 }
 
+/// The id of `key` when the graph holds its node.
+fn emitted(
+    ids: &StructuralIds,
+    package: &mut WrittenGraph<'_>,
+    key: &NodeKey,
+) -> Option<CheckedNodeId> {
+    let id = node_id(ids, key);
+    package.holds(&id).then_some(id)
+}
+
+/// A reference to the node of each of `keys`; `None` when one is not emitted.
+fn references(
+    ids: &StructuralIds,
+    package: &mut WrittenGraph<'_>,
+    keys: &[NodeKey],
+) -> Option<Vec<CheckedTerm>> {
+    keys.iter()
+        .map(|key| emitted(ids, package, key).map(reference))
+        .collect()
+}
+
 /// The term of `statement` in a claim body: a text as a text literal, a
 /// reference as a reference to its emitted node, an exact value as a literal of
 /// its type node. A referenced node is named by its current id
@@ -756,7 +861,7 @@ fn reward_node(
 #[ix_trace_rs::string_edge]
 fn statement_term(
     ids: &StructuralIds,
-    nodes: &[CheckedSemanticNodeV2],
+    package: &mut WrittenGraph<'_>,
     text: &CheckedNodeId,
     renamed: &[(NodeKey, NodeKey)],
     statement: &Statement,
@@ -764,7 +869,7 @@ fn statement_term(
     match fold(
         &mut StatementFold {
             ids,
-            nodes,
+            package,
             text,
             renamed,
             statements: PhantomData,
@@ -779,15 +884,15 @@ fn statement_term(
 
 /// Writes a [`Statement`] as a claim-body term bottom-up. The walk's error
 /// is `None` for a node that is not emitted, or the refusal that ended it.
-struct StatementFold<'a, 't> {
+struct StatementFold<'a, 'g, 't> {
     ids: &'a StructuralIds,
-    nodes: &'a [CheckedSemanticNodeV2],
+    package: &'a mut WrittenGraph<'g>,
     text: &'a CheckedNodeId,
     renamed: &'a [(NodeKey, NodeKey)],
     statements: PhantomData<&'t Statement>,
 }
 
-impl<'t> Fold for StatementFold<'_, 't> {
+impl<'t> Fold for StatementFold<'_, '_, 't> {
     type Node = &'t Statement;
     /// The names of an aggregate's bindings, in member order.
     type Frame = &'t [(&'static str, Statement)];
@@ -799,12 +904,12 @@ impl<'t> Fold for StatementFold<'_, 't> {
         statement: &'t Statement,
         kids: &mut Kids<'_, '_, &'t Statement>,
     ) -> Result<Entered<Self::Frame, CheckedTerm>, Option<EmitRefusal>> {
-        let emitted = |key: &NodeKey| {
-            let id = node_id(self.ids, super::current_key(self.renamed, key));
-            self.nodes
-                .iter()
-                .any(|node| node.node_id == id)
-                .then_some(id)
+        let mut emitted = |key: &NodeKey| {
+            emitted(
+                self.ids,
+                self.package,
+                super::current_key(self.renamed, key),
+            )
         };
         let term = match statement {
             Statement::Text(value) => text_literal(self.text, value),
@@ -869,12 +974,13 @@ pub(super) fn write_claim_bodies(
     storage: &StorageBudget,
 ) -> Result<(), EmitRefusal> {
     let model = graph.checked().probabilistic_model();
-    let package = graph.checked().package_name();
+    let package_name = graph.checked().package_name();
     let rewards: Vec<Option<NodeKey>> = model
         .rewards()
         .iter()
-        .map(|reward| reward_node_key(reward, package, bounds, storage))
+        .map(|reward| reward_node_key(reward, package_name, bounds, storage))
         .collect::<Result<_, Stop>>()?;
+    let mut package = WrittenGraph::new(nodes, source_map);
     for (claim, facts) in model
         .claims()
         .iter()
@@ -887,7 +993,7 @@ pub(super) fn write_claim_bodies(
             .occurrence()
             .map(|occurrence| node_id(ids, super::current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
-        let reads = claim_reads(claim, facts, package, model, &rewards, bounds, storage)?;
+        let reads = claim_reads(claim, facts, package_name, model, &rewards, bounds, storage)?;
         match &reads.fault {
             Some(ClaimReadFault::Workload(workload)) => {
                 return Err(fsl_package_base::EmitRefusal::UnresolvedClaimWorkload {
@@ -910,27 +1016,16 @@ pub(super) fn write_claim_bodies(
         let text = scalar_type(
             ids,
             graph,
-            nodes,
-            source_map,
+            &mut package,
             BuiltinScalar::Text,
             &region,
             Admission { bounds, storage },
         )?;
-        // Each node the claim reads is emitted before it.
-        let emitted = |key: &NodeKey| {
-            let id = node_id(ids, key);
-            nodes.iter().any(|node| node.node_id == id).then_some(id)
-        };
-        let refs = |keys: &[NodeKey]| {
-            keys.iter()
-                .map(|key| emitted(key).map(reference))
-                .collect::<Option<Vec<_>>>()
-        };
         let missing = || fsl_package_base::EmitRefusal::UnresolvedNodeReference;
-        let subject = emitted(&reads.subject).ok_or_else(missing)?;
+        let subject = emitted(ids, &mut package, &reads.subject).ok_or_else(missing)?;
         let scheduler = match &reads.scheduler {
             Some(SchedulerRead::Workload(workload)) => {
-                let workload_id = emitted(workload).ok_or_else(|| {
+                let workload_id = emitted(ids, &mut package, workload).ok_or_else(|| {
                     fsl_package_base::EmitRefusal::UnresolvedClaimWorkload {
                         claim: claim.name().to_owned(),
                         workload: match claim.scheduler() {
@@ -944,7 +1039,8 @@ pub(super) fn write_claim_bodies(
             Some(SchedulerRead::Every(fairness)) => {
                 let mut members = Vec::with_capacity(fairness.len());
                 for constraint in fairness {
-                    let declaring = emitted(&constraint.declaring).ok_or_else(missing)?;
+                    let declaring =
+                        emitted(ids, &mut package, &constraint.declaring).ok_or_else(missing)?;
                     members.push(claim_aggregate(vec![
                         claim_binding("kind", text_literal(&text, constraint.kind)?),
                         claim_binding("granularity", text_literal(&text, constraint.granularity)?),
@@ -956,18 +1052,19 @@ pub(super) fn write_claim_bodies(
             }
             None => return Err(missing()),
         };
-        let read_rewards = refs(&reads.rewards).ok_or_else(|| {
+        let read_rewards = references(ids, &mut package, &reads.rewards).ok_or_else(|| {
             fsl_package_base::EmitRefusal::UnresolvedClaimReward {
                 claim: claim.name().to_owned(),
                 reward: claim_reward_read(claim).unwrap_or_default().to_owned(),
             }
         })?;
-        let distributions = refs(&reads.distributions).ok_or_else(missing)?;
-        let delays = refs(&reads.delays).ok_or_else(missing)?;
+        let distributions =
+            references(ids, &mut package, &reads.distributions).ok_or_else(missing)?;
+        let delays = references(ids, &mut package, &reads.delays).ok_or_else(missing)?;
         let statement = facts.statement().ok_or_else(unkeyed)?;
         let CheckedTerm::Aggregate {
             members: stated, ..
-        } = statement_term(ids, nodes, &text, renamed, statement).ok_or_else(missing)??
+        } = statement_term(ids, &mut package, &text, renamed, statement).ok_or_else(missing)??
         else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
@@ -1000,12 +1097,7 @@ pub(super) fn write_claim_bodies(
             members,
             temporal_profile,
         };
-        let written = nodes
-            .iter_mut()
-            .find(|node| node.node_id == claim_id)
-            .ok_or_else(unkeyed)?;
-        written.dependencies = body_reference_targets(&body);
-        written.body = body;
+        package.set_body(&claim_id, body).ok_or_else(unkeyed)?;
     }
     Ok(())
 }
@@ -1098,6 +1190,19 @@ mod stack_safety {
         ])
     }
 
+    /// [`statement_term`] over a graph of `nodes`.
+    fn term_over(
+        ids: &StructuralIds,
+        nodes: &[CheckedSemanticNodeV2],
+        text: &CheckedNodeId,
+        renamed: &[(NodeKey, NodeKey)],
+        statement: &Statement,
+    ) -> Option<Result<CheckedTerm, EmitRefusal>> {
+        let (mut nodes, mut source_map) = (nodes.to_vec(), Vec::new());
+        let mut package = WrittenGraph::new(&mut nodes, &mut source_map);
+        statement_term(ids, &mut package, text, renamed, statement)
+    }
+
     /// The fold writes an ordinary statement as the recursive form did, and
     /// stops at a node that is not emitted with the same outcome.
     #[test]
@@ -1109,18 +1214,18 @@ mod stack_safety {
         for ordinals in [vec![0, 1, 2, 3, 11], vec![0, 1, 2, 11], vec![0, 1], vec![]] {
             let nodes = emitted_nodes(&ids, &ordinals);
             assert_eq!(
-                statement_term(&ids, &nodes, &text, &renamed, &statement()),
+                term_over(&ids, &nodes, &text, &renamed, &statement()),
                 recursive_statement(&ids, &nodes, &text, &renamed, &statement()),
                 "{ordinals:?}"
             );
         }
         let nodes = emitted_nodes(&ids, &[0, 1, 2, 3, 11]);
         assert!(matches!(
-            statement_term(&ids, &nodes, &text, &renamed, &statement()),
+            term_over(&ids, &nodes, &text, &renamed, &statement()),
             Some(Ok(_))
         ));
         assert_eq!(
-            statement_term(&ids, &nodes[..1], &text, &renamed, &statement()),
+            term_over(&ids, &nodes[..1], &text, &renamed, &statement()),
             None
         );
     }
@@ -1136,7 +1241,7 @@ mod stack_safety {
             let statement = (0..DEPTH).fold(Statement::Text("x".to_owned()), |inner, _| {
                 Statement::Aggregate(vec![("n", inner)])
             });
-            let term = statement_term(&ids, &nodes, &text, &[], &statement)
+            let term = term_over(&ids, &nodes, &text, &[], &statement)
                 .expect("every node is emitted")
                 .expect("a writable statement");
             assert!(matches!(term, CheckedTerm::Aggregate { .. }));

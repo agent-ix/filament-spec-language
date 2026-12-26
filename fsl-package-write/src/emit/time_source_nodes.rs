@@ -290,6 +290,9 @@ pub(super) fn append_time_source_nodes(
             model.literal_types.integer = Some(integer_type);
         }
         for nominal in &source.nominal_nodes {
+            if !existing_node_ids.insert(nominal.key.clone()) {
+                continue;
+            }
             write_time_nominal(
                 ids,
                 graph,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940 / FSpec FR-825: carry the checker's scalar requirement facts in V2.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::wire_id::StructuralIds;
 use filament_checked::model::capability::Capability;
@@ -24,8 +24,8 @@ use ix_trace_rs::implements;
 
 use super::{
     body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,
-    claim_binding, claim_literal, node_id, push_scalar_type, source_artifact,
-    Admission, EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
+    claim_binding, claim_literal, node_id, node_index::WrittenGraph, source_artifact, Admission,
+    EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
 };
 
 mod frames;
@@ -194,12 +194,13 @@ pub(super) fn record_names(
     let mut guards = GuardRows::default();
     // A relation-owned `operation-contract` record is never written (FSpec
     // FR-825, FR-290), so it names nothing the omission closure could follow.
+    let relation_owned = relation_owned(graph);
     let records = graph
         .requirements()
         .iter()
         .filter(|(claim, source)| {
             !(source.requirements().kind() == Capability::OperationContract
-                && relation_owned(graph, claim))
+                && relation_owned.contains(claim.node()))
         })
         .map(|(claim, source)| record_names_of(graph, claim, source, Some(&mut guards)))
         .collect::<Result<_, _>>()?;
@@ -351,18 +352,19 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
     .map_err(EmitRefusal::from)
 }
 
-struct OperationContractAppend<'a> {
+struct OperationContractAppend<'a, 'g> {
     renamed: &'a [(NodeKey, NodeKey)],
     ids: &'a StructuralIds,
     graph: &'a SourceCheckedGraph,
     claim: &'a OccurrenceKey,
     source: &'a RequirementRecord,
-    nodes: &'a mut Vec<CheckedSemanticNodeV2>,
-    source_map: &'a mut Vec<CheckedSourceMapEntry>,
+    package: &'a mut WrittenGraph<'g>,
     region: &'a dyn Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
     omitted: &'a Omitted,
     written: &'a BTreeSet<CheckedNodeId>,
     omissions: &'a mut Vec<OmittedNode>,
+    /// The unwritten claim nodes `omissions` names already.
+    omitted_claims: &'a mut BTreeSet<CheckedNodeId>,
     records: &'a mut OperationRecords,
     ordinal: &'a mut u64,
     types_written: &'a mut bool,
@@ -374,19 +376,19 @@ struct OperationContractAppend<'a> {
 }
 
 #[implements("FSpec-FR-825-AC-3")]
-fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), EmitRefusal> {
+fn append_operation_contract(input: OperationContractAppend<'_, '_>) -> Result<(), EmitRefusal> {
     let OperationContractAppend {
         renamed,
         ids,
         graph,
         claim,
         source,
-        nodes,
-        source_map,
+        package,
         region,
         omitted,
         written,
         omissions,
+        omitted_claims,
         records,
         ordinal,
         types_written,
@@ -441,9 +443,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         // The emitter decides to write no node for this claim, so the claim is
         // itself an omitted node (once, however many records name it) and the
         // record goes with it: an omission names a node that is omitted.
-        if !omissions.iter().any(|omission| {
-            fsl_package_base::internal::omitted_node_fields(omission).0 == &claim_id
-        }) {
+        if omitted_claims.insert(claim_id.clone()) {
             omissions.push(fsl_package_base::internal::omitted_node(
                 claim_id.clone(),
                 OmissionCause::NoClauseNode,
@@ -466,9 +466,9 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         end: region.end(),
     };
     if !*types_written {
-        push_scalar_type(nodes, source_map, text_type, "string", &region);
-        push_scalar_type(nodes, source_map, integer, "integer", &region);
-        push_scalar_type(nodes, source_map, boolean, "boolean", &region);
+        package.push_scalar_type(text_type, "string", &region);
+        package.push_scalar_type(integer, "integer", &region);
+        package.push_scalar_type(boolean, "boolean", &region);
         *types_written = true;
     }
 
@@ -566,14 +566,16 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         check_mode: None,
         body,
     };
-    nodes.push(node);
-    source_map.push(CheckedSourceMapEntry {
-        temporal_intervals: None,
-        node_id: id.clone(),
-        role: occurrence.role,
-        ordinal: occurrence.ordinal,
-        regions: vec![region],
-    });
+    package.push(
+        node,
+        CheckedSourceMapEntry {
+            temporal_intervals: None,
+            node_id: id.clone(),
+            role: occurrence.role,
+            ordinal: occurrence.ordinal,
+            regions: vec![region],
+        },
+    );
     if records
         .insert(
             claim.clone(),
@@ -596,20 +598,24 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     Ok(())
 }
 
-/// Whether `claim` is owned by a model refinement or a step relation. Those
+/// The nodes of the claims owned by a model refinement or a step relation. Those
 /// carry their own capability rows (`refinement`, `temporal-satisfaction`); an
 /// `operation-contract` record is written only for a state clause or an
 /// operation frame (FSpec FR-825, FR-290).
-fn relation_owned(graph: &SourceCheckedGraph, claim: &OccurrenceKey) -> bool {
-    graph.refinement_facts().iter().any(|facts| {
-        facts
-            .requirement_occurrence()
-            .is_some_and(|key| key.node() == claim.node())
-    }) || graph.checked().step_relations().iter().any(|relation| {
-        relation
-            .occurrence()
-            .is_some_and(|key| key.node() == claim.node())
-    })
+fn relation_owned(graph: &SourceCheckedGraph) -> HashSet<&NodeKey> {
+    graph
+        .refinement_facts()
+        .iter()
+        .filter_map(|facts| facts.requirement_occurrence())
+        .chain(
+            graph
+                .checked()
+                .step_relations()
+                .iter()
+                .filter_map(|relation| relation.occurrence()),
+        )
+        .map(|key| key.node())
+        .collect()
 }
 
 #[implements("FSpec-FR-825-AC-3")]
@@ -668,10 +674,11 @@ pub(super) fn append(
     // frame, never an expression to which timed lowering rewrote its key.
     // CW-05's presence read therefore remains an unwritten clause claim.
     // Find the actual permitted claim nodes in one pass.
+    let relation_owned = relation_owned(graph);
     let mut wanted = BTreeSet::<CheckedNodeId>::new();
     for (claim, source) in graph.requirements().iter() {
         if source.requirements().kind() == Capability::OperationContract
-            && !relation_owned(graph, claim)
+            && !relation_owned.contains(claim.node())
         {
             wanted.insert(node_id(ids, super::current_key(renamed, claim.node())));
         }
@@ -685,9 +692,11 @@ pub(super) fn append(
         })
         .map(|node| node.node_id.clone())
         .collect();
+    let mut omitted_claims = BTreeSet::new();
+    let mut package = WrittenGraph::new(nodes, source_map);
     for (claim, source) in graph.requirements().iter() {
         if source.requirements().kind() == Capability::OperationContract
-            && relation_owned(graph, claim)
+            && relation_owned.contains(claim.node())
         {
             continue;
         }
@@ -698,12 +707,12 @@ pub(super) fn append(
                 graph,
                 claim,
                 source,
-                nodes,
-                source_map,
+                package: &mut package,
                 region: regions,
                 omitted,
                 written: &written,
                 omissions: &mut omissions,
+                omitted_claims: &mut omitted_claims,
                 records: &mut operation_records,
                 ordinal: &mut operation_ordinal,
                 types_written: &mut operation_types_written,
@@ -728,7 +737,7 @@ pub(super) fn append(
                     .function_identity(owner_name)
                     .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
                 let id = node_id(ids, &key);
-                if !omitted.contains_key(&key) && !nodes.iter().any(|node| node.node_id == id) {
+                if !omitted.contains_key(&key) && !package.holds(&id) {
                     return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
                 }
                 entry.insert((key, id))
@@ -839,8 +848,8 @@ pub(super) fn append(
             end: region.end(),
         };
         if !types_written {
-            push_scalar_type(nodes, source_map, &integer, "integer", &region);
-            push_scalar_type(nodes, source_map, &boolean, "boolean", &region);
+            package.push_scalar_type(&integer, "integer", &region);
+            package.push_scalar_type(&boolean, "boolean", &region);
             types_written = true;
         }
         let ordinal = ordinals.entry(owner_name.to_owned()).or_default();
@@ -878,7 +887,7 @@ pub(super) fn append(
                 claim_aggregate(objects.iter().map(reference).collect()),
             ),
         ]);
-        nodes.push(CheckedSemanticNodeV2 {
+        let node = CheckedSemanticNodeV2 {
             node_id: id.clone(),
             schema_version: GRAPH_V2.into(),
             node_tag: "claim".into(),
@@ -894,14 +903,17 @@ pub(super) fn append(
             owner_model: None,
             check_mode: None,
             body,
-        });
-        source_map.push(CheckedSourceMapEntry {
-            temporal_intervals: None,
-            node_id: id.clone(),
-            role: occurrence.role,
-            ordinal: occurrence.ordinal,
-            regions: vec![region],
-        });
+        };
+        package.push(
+            node,
+            CheckedSourceMapEntry {
+                temporal_intervals: None,
+                node_id: id.clone(),
+                role: occurrence.role,
+                ordinal: occurrence.ordinal,
+                regions: vec![region],
+            },
+        );
         if records
             .insert(
                 claim.clone(),
@@ -972,10 +984,11 @@ pub(super) fn rows(
         .iter()
         .map(|row| ((row.claim.clone(), row.occurrence.clone()), row))
         .collect();
+    let relation_owned = relation_owned(graph);
     let mut rows = Vec::new();
     for (claim, source) in graph.requirements().iter() {
         if source.requirements().kind() == Capability::OperationContract
-            && relation_owned(graph, claim)
+            && relation_owned.contains(claim.node())
         {
             continue;
         }

@@ -16,7 +16,8 @@ use fsl_semantics::model::view_declarations::DeclarationRef;
 use ix_trace_rs::implements;
 
 use super::{
-    node_id, push_scalar_type, source_artifact, Admission, EmitRefusal, OutputSteps, GRAPH_V2,
+    node_id, node_index::WrittenGraph, source_artifact, Admission, EmitRefusal, OutputSteps,
+    GRAPH_V2,
 };
 
 /// Append one model-correspondence node per `model_root` that has an admitted
@@ -97,8 +98,9 @@ pub(super) fn append<'a>(
             storage,
         )?,
     );
-    push_scalar_type(nodes, source_map, &text_type, "text", first_region);
-    push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
+    let mut written = WrittenGraph::new(nodes, source_map);
+    written.push_scalar_type(&text_type, "text", first_region);
+    written.push_scalar_type(&integer_type, "integer", first_region);
 
     let mut correspondence_nodes = Vec::with_capacity(selected.len());
     for (index, view, region) in selected {

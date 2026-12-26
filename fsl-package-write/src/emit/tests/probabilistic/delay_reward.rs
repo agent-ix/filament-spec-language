@@ -305,10 +305,14 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
         )
         .expect("the declaring type has a node key"),
     );
-    let unit =
-        super::super::super::probabilistic::dense_unit(&nodes, &declaring, &bounds, &storage)
-            .expect("the root of the declaring node has a dense source")
-            .expect("the root has a unit");
+    let (mut nodes, mut source_map) = (nodes, Vec::new());
+    let mut written =
+        super::super::super::node_index::WrittenGraph::new(&mut nodes, &mut source_map);
+    let mut dense = super::super::super::probabilistic::DenseUnits::default();
+    let unit = dense
+        .of_model(&mut written, &declaring, &bounds, &storage)
+        .expect("the root of the declaring node has a dense source")
+        .expect("the root has a unit");
     let source = package.checker_record().time_sources()[0].unit_node.clone();
     assert_eq!(
         unit,
@@ -316,7 +320,7 @@ pub(super) fn the_delay_unit_is_that_of_the_dense_source_of_the_declaring_nodes_
         "the unit is the source's"
     );
     assert_eq!(
-        super::super::super::probabilistic::dense_unit(&nodes, &unit, &bounds, &storage),
+        dense.of_model(&mut written, &unit, &bounds, &storage),
         Ok(None),
         "a node that roots no timed model has no unit"
     );

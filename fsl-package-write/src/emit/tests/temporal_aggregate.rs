@@ -365,7 +365,7 @@ fn the_aggregate_spans_resolve_through_the_source_map() {
 
 /// The `example/config-version` package's time unit `unit` as the clock's
 /// `timestamp_unit`: its FCD identity, the last segment of its node path.
-fn package_unit(unit: &str) -> String {
+pub(super) fn package_unit(unit: &str) -> String {
     format!("ix://example/config-version/unit/{unit}")
 }
 
@@ -384,8 +384,17 @@ pub(super) fn package_window(declarations: &str, window: &str) -> String {
     )
 }
 
-/// `text` checked with its one clause's clock in `timestamp_unit`, given to
-/// S3 as the spine gives it, then emitted with that clock selected.
+/// A timestamped unit selecting `example/config-version` as `Config` with the
+/// record `Sample` and `clauses` over it.
+pub(super) fn sample_clauses(clauses: &str) -> String {
+    unit(
+        TIMESTAMPED,
+        &format!("record Sample {{ v: Int[0, 9]; }}\n{clauses}"),
+    )
+}
+
+/// `text` checked with each clause's clock in `timestamp_unit`, given to S3 as
+/// the spine gives it, then emitted with those clocks selected.
 pub(super) fn emit_with_clock(
     text: &str,
     timestamp_unit: &str,
@@ -401,15 +410,22 @@ pub(super) fn emit_with_clock(
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the clause checks without a clock: {refusals:?}"));
-    let [temporal] = probe.checked().temporal_clauses() else {
-        panic!("one clause");
-    };
-    let span = crate::emit::tests::temporal_span(&probe, temporal);
-    let declarations =
-        assembled().with_clock_units(vec![fsl_semantics::check::ClockUnitSelection {
-            declaration_span: span,
-            clock: (&clock_in(timestamp_unit)).into(),
-        }]);
+    let spans: Vec<_> = probe
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .map(|temporal| crate::emit::tests::temporal_span(&probe, temporal))
+        .collect();
+    assert!(!spans.is_empty(), "the unit has a clause");
+    let declarations = assembled().with_clock_units(
+        spans
+            .iter()
+            .map(|span| fsl_semantics::check::ClockUnitSelection {
+                declaration_span: *span,
+                clock: (&clock_in(timestamp_unit)).into(),
+            })
+            .collect(),
+    );
     let mut owner =
         crate::UseEmissionBudget::new(EmitLimits::fixture(), &filament_exact::Cancel::new());
     let graph = owner
@@ -426,11 +442,16 @@ pub(super) fn emit_with_clock(
                 panic!("fixture source preparation is funded: {refusal:?}")
             }
         })?;
-    let selections = [crate::emit::temporal_clock_selection(
-        graph.source().clone(),
-        span,
-        clock_in(timestamp_unit),
-    )];
+    let selections: Vec<_> = spans
+        .iter()
+        .map(|span| {
+            crate::emit::temporal_clock_selection(
+                graph.source().clone(),
+                *span,
+                clock_in(timestamp_unit),
+            )
+        })
+        .collect();
     Ok(emit_selected(
         &crate::link_prepared(graph, owner).expect("source owner links"),
         &selections,
