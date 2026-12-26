@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-349
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-346
+    type: depends_on
   - target: ix://agent-ix/filament-contract-ir/FR-380
     type: references
   - target: ix://agent-ix/filament-contract-codegen/FR-058
@@ -159,15 +161,18 @@ selection and conflicting/foreign definitions refuse before query generation.
 
 FSL SHALL expose scalar encoding through the public replay facade, retaining
 semantic encoding in the existing evaluation layer. It SHALL print SMT-LIB 2
-as UTF-8 ASCII with LF endings, one command per line and one final LF; declare
-parameters as `p0`, `p1`, ... in target declaration order; print exact integer
+as UTF-8 ASCII with LF endings, one command per line and one final LF; print exact integer
 numerals in decimal (`0`, positive digits without leading zero, negative
 values as `(- N)`); and recursively print fully parenthesized prefix terms
 in checked operand order with single separating spaces. It SHALL print
-`(set-logic QF_LIA)`, parameter declarations, one assertion of parameter-domain
-and checked-path assumptions conjoined with the zero-divisor condition (or
-the element-domain assumptions and predicate negation), and `(check-sat)`
-in that order. Empty conjunction is `true`. Definition selection and local
+`(set-logic QF_LIA)`, declarations, one assertion and `(check-sat)` in that
+order. A definedness query declares the target's parameters as `p0`, `p1`,
+... in target declaration order and asserts the parameter-domain and
+checked-path assumptions conjoined with the zero-divisor condition. A
+universal query declares `p0` for its checked integer element binder and
+asserts its element-domain assumptions conjoined with predicate negation.
+The universal keeps the original set parameter's identity in the target
+binding and assignment. Empty conjunction is `true`. Definition selection and local
 bindings SHALL follow checked traversal order, with no solver-selected
 rewrite or host iteration order. The scalar translation SHALL be
 shared by encoding and core query reconstruction. Successful encoding of the
@@ -187,11 +192,12 @@ would suit another target. Source/package names alone cannot authorize it.
 
 For `sat`, FSL SHALL decode exactly one value for every declared SMT constant
 from the same invocation's model. Boolean values and integer numerals,
-including unary-minus integer numerals, are decoded exactly. Solver model
-entry order does not change declaration-order assignment. Missing, duplicate,
-unknown parameter declarations, ill-sorted or non-integral values and values
-outside declared domains return typed model failures without replay or a
-partial assignment. No absent parameter receives a default, even if unused.
+including unary-minus integer numerals, are decoded exactly. The definedness
+assignment follows parameter declaration order. The universal assignment
+restores the original set parameter with the singleton of the decoded
+element. Missing, duplicate or unknown model entries, ill-sorted or
+non-integral values and values outside declared domains return typed model
+failures. An incomplete model cannot supply a replay assignment.
 
 ### Replay, proof trust and resource ownership
 
@@ -205,21 +211,21 @@ cause. Native incomplete, cancellation and fault retain their own outcomes.
 Replay of saved evidence SHALL make no live solver call and SHALL require no
 solver executable or provider registration.
 
-A successful `unsat` invocation is solver-asserted proof evidence, never a
-core certificate by itself. The arm SHALL check whether the selected site is
-demanded under the existing execution bounds and the item's case limit,
-using the descriptor default when none is supplied. One reached assignment
-suffices. Exhausting a finite admitted domain without reaching the site
-settles `inconclusive` with FSpec FR-483's vacuity cause `kani_vacuous_proof`.
-For a mathematical Integer parameter the native search probes -1, 0 and 1
-and up to eight direct integer comparison literals from the checked path
-prefixes with their immediate neighbors. A reached assignment in this
-finite subset establishes demand over the admitted domain. Exhausting the
-subset leaves demand unestablished and
-settles `inconclusive`, `solver-inconclusive`. A search stopped by a limit or
-cancellation preserves its owning outcome. The canonical zero-divisor query
-and its `unsat` status are unchanged. For a reached site, the first-party
-result is `proved, uncertified`; third-party proof trust remains `trusted`.
+A successful `unsat` invocation supplies solver-asserted proof evidence.
+The arm SHALL check demand under the original execution bounds and the
+item's case limit, using the descriptor default when none is supplied.
+The definedness check uses one reached native assignment. Exhausting its
+finite admitted domain without reaching the site settles `inconclusive`
+with FSpec FR-483's vacuity cause `kani_vacuous_proof`. For a mathematical
+Integer parameter that search probes -1, 0 and 1 and up to eight direct
+integer comparison literals from the checked path prefixes with their
+immediate neighbors. Exhausting this subset with demand unestablished
+settles `inconclusive`, `solver-inconclusive`. The universal check evaluates
+the typed singleton described above at the original clause. Demand stops
+and refusals preserve the owning cause. An accepted demand observation
+leaves the exact canonical query and its authenticated `unsat` unchanged.
+The first-party result is `proved, uncertified` when demand is established.
+Third-party proof trust remains `trusted`.
 This initial slice offers no scalar
 certificate basis and SHALL NOT settle certified. A later scalar certification
 extension requires the owning core-checker contract to accept an exact scalar
@@ -266,12 +272,16 @@ unanswered item, `Unknown`, solver failure or semantic unsupported. Existing
 model-bound refusals retain their original typed cause and locus. Encoding and
 model decoding SHALL honor cancellation before the corresponding charged
 operation and before exposing a complete result.
-Native replay retains its own meter and case/scalar limits. CG owns solver
-input, time, capture and optional memory limits and child cancellation; the
-provider deadline remains the caller's deadline, not a fresh deadline per
-phase. Linked execution does not reinterpret FR-462 process-plugin transport
-limits as semantic bounds. Any limit/cancel stop retains its original owner,
-cause and locus; it never becomes `unsat`, `refuted` or a narrower query.
+Native replay retains its own meter and case/scalar limits. CG enforces
+solver input and capture budgets, the enforceable decimal 16 GB ceiling on
+production launches, and the shared FR-315 solver run limits. Both tools
+observe `smt.max_solver_time` per query; cvc5 also observes
+`smt.max_solver_steps`. The common stop record carries the original named
+setting, bound and observed needed amount when supplied. Caller cancellation,
+backend timeout and named stops follow FR-315's precedence. The outer caller
+deadline remains absolute across probes and solving. FR-462 process-plugin
+transport limits retain their transport ownership. Limit and cancellation
+settlements retain the original owner, cause and locus.
 Solver `unknown` is inconclusive; missing provider retains ordinary pending
 or unsupported negotiation, and missing solver retains typed unavailable
 execution. No non-response proves a claim.
