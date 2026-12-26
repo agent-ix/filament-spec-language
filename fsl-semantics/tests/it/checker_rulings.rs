@@ -772,6 +772,23 @@ fn bounded_min_max_folds_and_reductions_check() {
     }
 }
 
+/// FR-701-AC-3: min and max accept same-typed element expressions and
+/// contextual numeric literals as the non-accumulator operand.
+#[trace("TC-1907", "FR-701-AC-3")]
+#[test]
+fn min_max_fold_accepts_typed_elements_and_literals() {
+    let declarations = format!("{FOLD_TYPES}\ntype BI = Int[0, 9];\nrecord R {{ value: BI; }}");
+    for function in [
+        "function min_field using v(s: Set<R>[0, 3]): BI pure { fold<BI>(acc, x in s: min(acc, x.value), identity: 9) }",
+        "function max_field using v(s: Bag<R>[0, 3]): BI pure { fold<BI>(acc, x in s: max(x.value, acc), identity: 0) }",
+        "function min_literal using v(s: Set<BI>[0, 3]): BI pure { fold<BI>(acc, x in s: min(acc, 5), identity: 9) }",
+        "function max_literal using v(s: Bag<BI>[0, 3]): BI pure { fold<BI>(acc, x in s: max(acc, 5), identity: 0) }",
+    ] {
+        let body = format!("{declarations}\n{function}");
+        checks(check_source(false, &body), function);
+    }
+}
+
 /// FR-701-AC-3: min/max reject unordered accumulators and mismatched values.
 #[trace("TC-1907", "FR-701-AC-3")]
 #[test]
