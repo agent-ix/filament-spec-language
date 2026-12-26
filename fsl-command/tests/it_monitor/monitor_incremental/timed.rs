@@ -825,6 +825,55 @@ fn timed_origin_capture_outlives_the_original_sample_and_stamp() {
 
 #[test]
 #[trace("FR-643-AC-19", "FR-820-AC-8")]
+fn undefined_timed_origin_capture_settles_once_and_releases_the_reader() {
+    let source = dividing("capture start: Integer = k(r.level); always holds(r.level >= start)")
+        .replace("on each (q: Reading) when (q.go)", "on origin");
+    let world = world_source_mode(&source, Some(CheckMode::Kernel));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(3) };
+    let request = || MonitorOpen {
+        clauses: clauses(&["Divides"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let observe = |session: &mut MonitorSession<'_>, at, level| {
+        let record = format!(r#"{{"level":{{"integer":"{level}"}},"go":{{"boolean":true}}}}"#);
+        session.step(MonitorObservation {
+            position: MonitorPosition::Sample(&record),
+            stamp: Some(MonitorStamp::Exact(stamp(at, 1))),
+            order_key: None,
+            missing: &[],
+        }, &cancel).unwrap()
+    };
+    let first = observe(&mut session, 0, 0);
+    let status = &first.statuses[0].1;
+    assert_eq!(status.record().verdict, MonitorVerdict::Undefined);
+    assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(0));
+    let saved = session.checkpoint().unwrap();
+    let mut resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    assert_eq!(resumed.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    for monitor in [&mut session, &mut resumed] {
+        for at in 1..=12 {
+            let step = observe(monitor, at, 1);
+            assert!(step.changed.is_empty(), "published the origin again at {at}");
+        }
+        let checkpoint = monitor.checkpoint().unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(checkpoint.as_bytes()).unwrap();
+        assert!(wire["clauses"][0]["state"].is_null());
+        assert_eq!(wire["clauses"][0]["counts"]["breaches"], 1);
+        assert_eq!(wire["clauses"][0]["counts"]["breaches_complete"], true);
+    }
+}
+
+#[test]
+#[trace("FR-643-AC-19", "FR-820-AC-8")]
 fn timed_undefined_checkpoint_recovers_the_older_activation_capture() {
     let source = dividing(
         "capture start: Int[0,9] = q.level; always[0 ms,2 ms] holds(k(start + 1 - r.level) >= 0)",

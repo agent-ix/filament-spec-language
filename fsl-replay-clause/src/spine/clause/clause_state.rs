@@ -2386,11 +2386,29 @@ impl<'a> ClauseState<'a> {
         cancelled(ctx)?;
         let mut advance = finish_advance(report, decided);
         if following {
+            use fsl_eval::temporal::ObservedLocus;
+            use fsl_replay_base::model_check::counterexample::{
+                ClauseRunCounterexample, ObservedTemporalKind,
+            };
+
             advance.breaches = self.found_breaches(&advance.report);
+            // Every operand of an origin always uses the same captures.
+            // If an initializer was undefined, no later operand can run.
+            let origin_capture_failed = self.timed_origin_captures()
+                && advance.breaches.iter().any(|breach| match &breach.counterexample {
+                    Some(ClauseRunCounterexample::Observed(evidence)) => matches!(
+                        evidence.kind,
+                        ObservedTemporalKind::UndefinedEvaluation {
+                            locus: ObservedLocus::Capture(_),
+                            ..
+                        }
+                    ),
+                    _ => false,
+                });
             advance.finished = matches!(
                 advance.report.disposition,
                 ClauseDisposition::Temporal(TemporalVerdict::Holds)
-            );
+            ) || origin_capture_failed;
             if self.timed_searching {
                 if let Some(first) = advance.breaches.first() {
                     self.timed_primary = match first.disposition {
@@ -2399,10 +2417,10 @@ impl<'a> ClauseState<'a> {
                             let activation = self.timed.borrow().undefined_activation(at)
                                 .map(|anchor| if matches!(self.node.clause().activation(), Activation::Origin) { 0 } else { anchor });
                             let atom = match first.counterexample.as_ref() {
-                                Some(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(evidence)) => {
+                                Some(ClauseRunCounterexample::Observed(evidence)) => {
                                     match &evidence.kind {
-                                        fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation {
-                                            locus: fsl_eval::temporal::ObservedLocus::Atom(atom), ..
+                                        ObservedTemporalKind::UndefinedEvaluation {
+                                            locus: ObservedLocus::Atom(atom), ..
                                         } => Some(atom.index()),
                                         _ => None,
                                     }
