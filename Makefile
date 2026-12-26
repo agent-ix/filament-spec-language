@@ -622,6 +622,12 @@ fuzz-typed_expression:
 fuzz-eval_checked:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -s none eval_checked -- -runs=$(FUZZ_RUNS)
+
+.PHONY: fuzz-jit_differential
+fuzz-jit_differential:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" jit_differential corpus/jit_differential -- -runs=8 -seed=1958
+
 .PHONY: fuzz-request_intake
 fuzz-request_intake:
 	cp Cargo.lock fuzz/Cargo.lock
