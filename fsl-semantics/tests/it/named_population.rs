@@ -417,6 +417,25 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
     );
 }
 
+/// TC-1904 (FR-391-AC-10): a bounded named population and a `where` filter
+/// give `sum` the interval `[0, 6]` for a summand in `Int[0, 2]`.
+#[trace("TC-1904", "FR-391-AC-10")]
+#[test]
+fn a_bounded_population_sum_with_where_has_a_proved_range() {
+    const SUM: &str = "invariant Sum using v on M::Counter at current { \
+                       sum(o in M::counters where o.v = 2: o.v) >= 0 }";
+    let graph = checked(false, &format!("{BOUND}\n{SUM}")).graph;
+    let clause = graph.checked().state_clause("Sum").expect("Sum");
+    let sum = nodes(clause.body().root())
+        .into_iter()
+        .find(|node| matches!(node.kind(), NodeKind::Query { visit: Visit::Sum, .. }))
+        .expect("a sum query");
+    assert_eq!(
+        sum.value_type(),
+        &ValueType::Int(crate::kernel::interval(0_i64.into(), 6_i64.into()).expect("an interval"))
+    );
+}
+
 /// TC-1076 row 10, FR-391-AC-8's function-body case: `M::counters` in a
 /// function body names no population, `missing_declaration`/`missing-name`
 /// at `counters`. The type-level invariant case has no fixture here (a
