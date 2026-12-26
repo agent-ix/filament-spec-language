@@ -167,4 +167,40 @@ fn an_observed_rover_counterexample_names_the_recorded_states() {
             .1;
     }
     state_view::assert_observed_view(counterexample);
+    let escaped = fsl_inspect::counterexample_lines(&json!({
+        "trace": "observed",
+        "prefix": [state("first\nsecond\u{001b}")]
+    }))
+    .unwrap();
+    assert_eq!(escaped.len(), 2, "{escaped:?}");
+    assert_eq!(
+        escaped[1],
+        r#"    step 1: "ix://example/rover/data/first\nsecond\u{1b}""#
+    );
+}
+
+#[test]
+#[trace("FR-865-AC-27")]
+fn text_arguments_keep_delimiters_and_newlines_inside_the_argument() {
+    let lines = |first: &str, second: &str| {
+        fsl_inspect::counterexample_lines(&json!({"prefix": [{
+            "transition": {"type": "transition", "operation": "ix://example/review/Incident/retest",
+                           "receiver": null, "arguments": [
+                {"type": "text", "value": first},
+                {"type": "text", "value": second}
+            ]}
+        }]}))
+        .unwrap()
+    };
+    assert_eq!(
+        lines("a, b", "c")[1],
+        r#"    step 1: Incident::retest("a, b", "c")"#
+    );
+    assert_eq!(
+        lines("a", "b, c")[1],
+        r#"    step 1: Incident::retest("a", "b, c")"#
+    );
+    let with_newline = lines("first\nsecond", "last").join("\n");
+    assert_eq!(with_newline.lines().count(), 2, "{with_newline}");
+    assert!(with_newline.contains(r#"Incident::retest("first\nsecond", "last")"#));
 }

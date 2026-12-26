@@ -42,7 +42,7 @@ pub(crate) fn lines_with_operations(
     for (name, label) in SECTIONS {
         for (index, step) in steps_of(name).into_iter().flatten().enumerate() {
             if let Some(document) = step.get("document").and_then(document_identity) {
-                text.push(label, index, document);
+                text.observed(label, index, document);
             } else {
                 text.model(label, index, step.get("transition"), || {
                     decode_state_fields(step.get("post_state")?)
@@ -62,7 +62,7 @@ pub(crate) fn view_lines(
         for (index, step) in steps.iter().enumerate() {
             match step {
                 TraceStep::Observed { document } => {
-                    text.push(
+                    text.observed(
                         label,
                         index,
                         document_identity(document).unwrap_or_default(),
@@ -101,6 +101,17 @@ impl<'a> Text<'a> {
     fn push(&mut self, label: &str, index: usize, description: &str) {
         self.lines
             .push(format!("    {label} {}: {description}", index + 1));
+    }
+
+    fn observed(&mut self, label: &str, index: usize, document: &str) {
+        if document
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            self.push(label, index, &format!("{document:?}"));
+        } else {
+            self.push(label, index, document);
+        }
     }
 
     fn model(
@@ -157,7 +168,7 @@ fn transition_text(transition: Option<&Value>, operations: &CounterexampleOperat
                 label.push_str(&names[index]);
                 label.push_str(" = ");
             }
-            label.push_str(&value_text(argument));
+            label.push_str(&argument_text(argument));
         }
         label.push(')');
     }
@@ -169,6 +180,18 @@ fn transition_text(transition: Option<&Value>, operations: &CounterexampleOperat
         Some(identity) => format!("{label} on {}", identity_text(identity)),
         None => label,
     }
+}
+
+fn argument_text(argument: &Value) -> String {
+    if matches!(
+        argument.get("type").and_then(Value::as_str),
+        Some("text" | "string")
+    ) {
+        if let Some(text) = argument.get("value").filter(|text| text.is_string()) {
+            return text.to_string();
+        }
+    }
+    value_text(argument)
 }
 
 /// An object identity: the hex of its UTF-8 text when it is that, else as is.
