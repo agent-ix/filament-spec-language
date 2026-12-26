@@ -217,6 +217,41 @@ fn a_leading_blank_line_is_one_refused_record() {
     assert_eq!(summary["refused"], 1, "{summary}");
 }
 
+/// FR-026-AC-9: `monitor` has no intake option, so a stream's intake stop
+/// names its setting and value alone.
+#[trace("FR-026-AC-9")]
+#[test]
+fn a_stream_intake_stop_names_no_option() {
+    let (_case, path) = load();
+    let error = fsl_command::command::monitor(
+        &path,
+        std::io::Cursor::new(records(&[2], true)).split(b'\n'),
+        &mut |_| {},
+        fsl_command::command::MonitorProviders {
+            negotiate: &mut crate::negotiation::Fr290,
+            providers: Vec::new(),
+            options: &fsl_analyze::provider::ProviderOptions::default(),
+        },
+        fsl_command::command::RunLimits {
+            dependent_bytes: 1,
+            ..Default::default()
+        },
+        &fsl_command::command::CommandLimits::monitor(
+            fsl_command::command::MonitorPreparationLimits {
+                work: 16_777_216,
+                storage: 268_435_456,
+            },
+        ),
+        &Cancel::new(),
+    )
+    .err()
+    .expect("the program passes the one-byte ceiling");
+    assert_eq!(error.category().exit_code(), 22);
+    let text = serde_json::to_string(&error.outcome_document()).unwrap();
+    assert!(text.contains("dependent_bytes limit 1 exceeded"), "{text}");
+    assert!(!text.contains("--"), "{text}");
+}
+
 /// QSL-2671 Behavior: a blank or whitespace-only line between records is
 /// refused too, and leaves the session as the stream without it. An empty
 /// stdin stream (not an absent source) stays a legitimate empty trace.

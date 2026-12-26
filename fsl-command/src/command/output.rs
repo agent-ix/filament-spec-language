@@ -544,24 +544,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 IntakeLimitKind::FileBytes => types::Details::FileBytes {
                     limit: kind.as_str(),
                 },
-                IntakeLimitKind::RequestBytes { maximum } => types::Details::ConfiguredBytes {
-                    limit: kind.as_str(),
-                    maximum: *maximum,
-                    option: "--request-bytes",
-                },
-                IntakeLimitKind::FixedRequestBytes { maximum } => types::Details::FixedBytes {
-                    limit: kind.as_str(),
-                    maximum: *maximum,
-                },
-                IntakeLimitKind::DependentBytes { maximum } => types::Details::ConfiguredBytes {
-                    limit: kind.as_str(),
-                    maximum: *maximum,
-                    option: "--dependent-bytes",
-                },
-                IntakeLimitKind::FixedDependentBytes { maximum } => types::Details::FixedBytes {
-                    limit: kind.as_str(),
-                    maximum: *maximum,
-                },
+                IntakeLimitKind::RequestBytes { maximum }
+                | IntakeLimitKind::DependentBytes { maximum }
+                | IntakeLimitKind::FixedRequestBytes { maximum }
+                | IntakeLimitKind::FixedDependentBytes { maximum } => {
+                    let (limit, maximum) = (kind.as_str(), *maximum);
+                    match error.intake_option() {
+                        Some(option) => types::Details::ConfiguredBytes {
+                            limit,
+                            maximum,
+                            option,
+                        },
+                        None => types::Details::FixedBytes { limit, maximum },
+                    }
+                }
                 IntakeLimitKind::SelectedFiles {
                     category,
                     requested,

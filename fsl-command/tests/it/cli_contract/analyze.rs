@@ -601,11 +601,11 @@ fn an_ill_typed_program_refuses() {
     assert!(diagnostic["details"].is_null(), "{diagnostic}");
 }
 
-/// FR-624-AC-6: the request byte ceiling one byte short stops at intake, exit 22
-/// naming `request_bytes` and `--request-bytes`; at the exact size the request
-/// runs.
+/// FR-624-AC-6, FR-026-AC-9: each intake ceiling one byte short stops at intake,
+/// exit 22 naming its setting and value and no option, since `analyze` has
+/// none; at the exact size the request runs.
 #[test]
-#[trace("FR-624-AC-6")]
+#[trace("FR-624-AC-6", "FR-026-AC-9")]
 fn request_byte_ceiling_is_reached_and_raised() {
     let (_case, path) = counter(
         SOURCE.as_bytes(),
@@ -625,9 +625,23 @@ fn request_byte_ceiling_is_reached_and_raised() {
     over.expect("analyze", "incomplete", 22);
     let text = over.document.to_string();
     assert!(
-        text.contains("request_bytes") && text.contains("--request-bytes"),
+        text.contains(&format!("request_bytes limit {} exceeded", size - 1)),
         "{text}"
     );
+    assert!(!text.contains("--"), "{text}");
+    let over = analyze_under(
+        &path,
+        RunLimits {
+            dependent_bytes: 1,
+            ..RunLimits::default()
+        },
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    );
+    over.expect("analyze", "incomplete", 22);
+    let text = over.document.to_string();
+    assert!(text.contains("dependent_bytes limit 1 exceeded"), "{text}");
+    assert!(!text.contains("--"), "{text}");
     let fits = analyze_under(
         &path,
         limits(size),
