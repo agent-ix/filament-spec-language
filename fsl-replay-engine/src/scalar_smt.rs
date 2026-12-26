@@ -7,10 +7,10 @@ use std::sync::Arc;
 mod script;
 
 use filament_checked::node::{
-    Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
+    Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeId, NodeKind, OrderedKind,
 };
 use filament_checked::CheckedNode;
-use filament_exact::{NodeKey, OrderingOperator, Stop, Value};
+use filament_exact::{Integer, NodeKey, OrderingOperator, Stop, Value};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
@@ -20,6 +20,9 @@ use ix_trace_rs::implements;
 use self::script::{Comparison, IntLiteral, Script, Sort, Term};
 use crate::value_check::{ClaimForm, ParameterDomain, ValueTarget};
 use fsl_eval::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal};
+
+/// At most this many distinct comparison literals seed a native demand search.
+const DEMAND_BOUNDARIES: usize = 8;
 
 /// A canonical QF_LIA query bound to one authentic selected value target.
 ///
@@ -32,6 +35,7 @@ pub struct ScalarSmtQuery {
     claim: OccurrenceKey,
     parameters: Arc<[NodeKey]>,
     operation: ScalarSmtOperation,
+    demand_boundaries: [Option<NodeId>; DEMAND_BOUNDARIES],
     binding: Arc<()>,
     target_binding: Arc<()>,
 }
@@ -91,6 +95,24 @@ impl ScalarSmtQuery {
     /// Equal bytes from another target selection do not carry this binding.
     pub fn has_same_binding(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.binding, &other.binding)
+    }
+
+    /// Author-written integer comparison literals on the selected site's
+    /// path. These are candidates for native evidence of demand, independent
+    /// of the canonical query bytes and solver status.
+    #[implements("FR-1065-AC-10")]
+    pub fn demand_boundaries<'p>(
+        &self,
+        target: &ValueTarget<'p>,
+    ) -> [Option<&'p Integer>; DEMAND_BOUNDARIES] {
+        if !self.is_for_target(target) {
+            return [None; DEMAND_BOUNDARIES];
+        }
+        let root = target.scalar_smt_source().map(|(_, root)| root);
+        self.demand_boundaries.map(|hint| match root?.at(hint?).kind() {
+            NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => Some(value),
+            _ => None,
+        })
     }
 }
 
@@ -245,6 +267,7 @@ pub fn encode_scalar_smt_query(
         }
     }
     let mut path_terms = Vec::new();
+    let mut demand_boundaries = [None; DEMAND_BOUNDARIES];
     let mut locals = Vec::new();
     for (ancestor, child_id) in path {
         let child_position = ancestor
@@ -258,6 +281,7 @@ pub fn encode_scalar_smt_query(
                 )
             })?;
         for prefix in ancestor.children_iter().take(child_position) {
+            remember_demand_boundaries(prefix, &mut demand_boundaries);
             let prefix_term = encode_term(prefix, graph, parameters, target, &mut locals, ctx, 0)?;
             if !matches!(prefix_term, ScalarTerm::Boolean(_) | ScalarTerm::Integer(_)) {
                 return Err(unsupported(
@@ -449,9 +473,37 @@ pub fn encode_scalar_smt_query(
             IntegerDivisionOperator::Rem => ScalarSmtOperation::Rem,
             IntegerDivisionOperator::Mod => ScalarSmtOperation::Mod,
         },
+        demand_boundaries,
         binding: Arc::new(()),
         target_binding: target.scalar_smt_identity(),
     })
+}
+
+/// Keep direct literals of a comparison in an evaluated prefix. A site can
+/// occur repeatedly through shared checked syntax, so keep each node once.
+fn remember_demand_boundaries(
+    prefix: CheckedNode<'_>,
+    hints: &mut [Option<NodeId>; DEMAND_BOUNDARIES],
+) {
+    let (left, right) = match prefix.kind() {
+        NodeKind::Order(_, OrderedKind::Integers, left, right)
+        | NodeKind::Equality(_, _, left, right) => (*left, *right),
+        _ => return,
+    };
+    for id in [left, right] {
+        if !matches!(
+            prefix.at(id).kind(),
+            NodeKind::Literal(CheckedLiteral(Value::Integer(_)))
+        )
+            || hints.contains(&Some(id))
+        {
+            continue;
+        }
+        let Some(slot) = hints.iter_mut().find(|slot| slot.is_none()) else {
+            break;
+        };
+        *slot = Some(id);
+    }
 }
 
 /// `value` as a script literal, rendered under the route's bounds.

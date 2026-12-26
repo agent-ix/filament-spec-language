@@ -137,11 +137,13 @@ impl ValueTargetService for NativeValueTargetRef<'_, '_> {
 pub(crate) fn check_proved_value_target(
     target: &ValueTarget<'_>,
     budget: std::num::NonZeroU64,
+    demand_boundaries: &[Option<&filament_exact::Integer>],
     exec: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome, ValueRefusal> {
     fsl_engine_arms::value_check::check_proved_value_target(
         &NativeValueTargetRef(target),
         budget,
+        demand_boundaries,
         exec,
     )
 }

@@ -4979,6 +4979,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             emit: self.limits.subject.emit,
                             read: self.limits.read,
                             value: self.limits.value,
+                            max_cases: item.options.max_cases,
                             target,
                         },
                     )
