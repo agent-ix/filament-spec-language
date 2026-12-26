@@ -182,6 +182,14 @@ impl WindowState {
         self.base
     }
 
+    /// Resume subsequent readings once the monitor has saved its deciding result.
+    pub fn resume_suffix(mut self, base: usize, origin: u64) -> Self {
+        self.base = base;
+        self.cursor = base;
+        self.first = Some(origin);
+        self
+    }
+
     /// Whether no observation was admitted.
     pub fn is_empty(&self) -> bool {
         self.len() == 0

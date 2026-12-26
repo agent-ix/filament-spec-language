@@ -89,12 +89,25 @@ struct TimedCheckpoint<Stamps> {
     stamps: Stamps,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin: Option<ExactRational>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    searching: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    primary: Option<TimedPrimary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cursor: Option<usize>,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
     /// The activations still open of a clause read for later breaches (FR-643
     /// "Later breaches"); `null` for any other.
     #[serde(deserialize_with = "Option::deserialize")]
     open: Option<Vec<usize>>,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+enum TimedPrimary {
+    False { at: u64 },
+    Undefined { at: u64 },
 }
 
 /// The kind of trace a carried clause state reads (FR-641).
@@ -322,6 +335,8 @@ pub struct ClauseState<'a> {
     timed_stamps: Vec<ExactRational>,
     /// The trace origin after the timed reader has forgotten its first stamp.
     timed_origin: Option<ExactRational>,
+    timed_searching: bool,
+    timed_primary: Option<TimedPrimary>,
     through: Option<ExactRational>,
     tape: fsl_replay_spine::spine_eval_api::SpineEvalLetterTape,
     /// The samples held by value, by position.
@@ -354,6 +369,10 @@ pub struct ClauseState<'a> {
     /// A monitor's finite identity evidence window, when this reading can evict it.
     identity_limit: Option<u64>,
     monitor_progress: Option<u64>,
+    /// The original stamp of a finite-window trace after it forgets position zero.
+    progress_origin: Option<u64>,
+    /// Whether the monitor has frozen the primary finite-window report.
+    progress_following: bool,
     /// The absolute trace position of `seen[0]`.
     identity_base: u64,
     /// The greatest admitted tick, including the uncovered timestamped tail.
@@ -404,6 +423,8 @@ pub struct ClauseMark {
     newest_stamp: Option<u64>,
     streamed_identities: usize,
     timed_stamps: usize,
+    timed_searching: bool,
+    timed_primary: Option<TimedPrimary>,
     through: Option<ExactRational>,
     tape: usize,
     snapshots: usize,
@@ -415,6 +436,7 @@ pub struct ClauseMark {
     ledger: Option<ProgressLedger>,
     report: Arc<ClauseRunReport>,
     stream_following: bool,
+    progress_following: bool,
     evaluated: Option<(usize, Option<ProgressAssertion>)>,
     stream: Option<fsl_replay_spine::spine_eval_api::SpineEvalClauseStream>,
     stop: Option<(u64, Value)>,
@@ -757,6 +779,8 @@ impl<'a> ClauseState<'a> {
             seen: Vec::new(),
             timed_stamps: Vec::new(),
             timed_origin: None,
+            timed_searching: false,
+            timed_primary: None,
             through: None,
             tape: LetterTape::new(),
             values: BTreeMap::new(),
@@ -773,6 +797,8 @@ impl<'a> ClauseState<'a> {
             fresh_undefined: None,
             identity_limit: None,
             monitor_progress: None,
+            progress_origin: None,
+            progress_following: false,
             identity_base: 0,
             newest_stamp: None,
             streamed_identities: std::collections::VecDeque::new(),
@@ -826,6 +852,8 @@ impl<'a> ClauseState<'a> {
             newest_stamp: self.newest_stamp,
             streamed_identities: self.streamed_identities.len(),
             timed_stamps: self.timed_stamps.len(),
+            timed_searching: self.timed_searching,
+            timed_primary: self.timed_primary,
             through: self.through,
             tape: self.tape.len(),
             snapshots: self.snapshots.len(),
@@ -837,6 +865,7 @@ impl<'a> ClauseState<'a> {
             ledger: self.ledger.clone(),
             report: Arc::clone(&self.report),
             stream_following: self.stream_following,
+            progress_following: self.progress_following,
             evaluated: self.evaluated,
             stream: self.stream.clone(),
             stop,
@@ -877,7 +906,8 @@ impl<'a> ClauseState<'a> {
         if let Some((from, seen, entries)) = mark.tail {
             self.seen.truncate(from);
             self.seen.extend(seen);
-            self.tape.truncate(from);
+            self.tape
+                .truncate(self.tape.position_base().saturating_add(from));
             for entry in entries {
                 self.tape.push(entry);
             }
@@ -886,6 +916,8 @@ impl<'a> ClauseState<'a> {
         self.newest_stamp = mark.newest_stamp;
         self.streamed_identities.truncate(mark.streamed_identities);
         self.timed_stamps.truncate(mark.timed_stamps);
+        self.timed_searching = mark.timed_searching;
+        self.timed_primary = mark.timed_primary;
         self.through = mark.through;
         self.tape.truncate(mark.tape);
         if self.snapshots.len() > mark.snapshots {
@@ -901,6 +933,7 @@ impl<'a> ClauseState<'a> {
         self.ledger = mark.ledger;
         self.report = mark.report;
         self.stream_following = mark.stream_following;
+        self.progress_following = mark.progress_following;
         self.evaluated = mark.evaluated;
         self.stream = mark.stream;
         self.stop = mark.stop;
@@ -1636,7 +1669,7 @@ impl<'a> ClauseState<'a> {
                                 .absent
                                 .iter()
                                 .map(move |atom| TimestampedMissingValuation {
-                                    position: u64::try_from(index).unwrap_or(u64::MAX),
+                                    position: self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX)),
                                     atom: *atom,
                                 })
                         })
@@ -1863,7 +1896,8 @@ impl<'a> ClauseState<'a> {
                         snapshot: Some(snapshot),
                         admission: Some(admission),
                         timed: Some(timed),
-                        timed_base: self.identity_base,
+                        listing_base: self.identity_base,
+                        origin_stamp: self.progress_origin.unwrap_or(0),
                         evidence_base: self.evidence_base(),
                         monitor_progress: self.monitor_progress,
                     }),
@@ -1895,7 +1929,8 @@ impl<'a> ClauseState<'a> {
                     snapshot: None,
                     admission: Some(admission),
                     timed: Some(timed),
-                    timed_base: self.identity_base,
+                    listing_base: self.identity_base,
+                    origin_stamp: self.progress_origin.unwrap_or(0),
                     evidence_base: self.evidence_base(),
                     monitor_progress: self.monitor_progress,
                 })
@@ -2081,6 +2116,23 @@ impl<'a> ClauseState<'a> {
                 advance.report.disposition,
                 ClauseDisposition::Temporal(TemporalVerdict::Holds)
             );
+            if self.timed_searching {
+                if let Some(first) = advance.breaches.first() {
+                    self.timed_primary = match first.disposition {
+                        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => Some(TimedPrimary::False { at }),
+                        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, .. }) => Some(TimedPrimary::Undefined { at }),
+                        _ => None,
+                    };
+                    if let Some(primary) = self.timed_primary {
+                        let report = match primary {
+                            TimedPrimary::False { at } => Arc::new(self.first_timed_violation(at, first)),
+                            TimedPrimary::Undefined { .. } => Arc::clone(first),
+                        };
+                        advance.report = Arc::clone(&report);
+                        advance.decided = Some(report);
+                    }
+                }
+            }
         } else if self.open.kind == ClauseTraceKind::Finite {
             let positions = self
                 .stream
@@ -2173,6 +2225,17 @@ impl<'a> ClauseState<'a> {
             authenticated_temporal_selection: report.authenticated_temporal_selection.clone(),
             ..pending_report()
         }
+    }
+
+    fn first_timed_violation(&self, at: u64, report: &ClauseRunReport) -> ClauseRunReport {
+        let origin = matches!(self.node.clause().activation(), filament_checked::model::temporal::Activation::Origin);
+        let position = if origin { 0 } else { at };
+        let mut report = self.breach_report(0, report);
+        report.disposition = ClauseDisposition::Temporal(TemporalVerdict::Violated { at: position });
+        if let Some(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(evidence)) = &mut report.counterexample {
+            evidence.trace_position = fsl_eval::temporal::TemporalPosition::new(position);
+        }
+        report
     }
 
     fn positional_breaches(&self, positions: Vec<u64>, advance: &mut Advance) {
@@ -2345,6 +2408,15 @@ impl<'a> ClauseState<'a> {
         if self.open.kind != ClauseTraceKind::Timed {
             return Ok(None);
         }
+        if let Some(primary) = self.timed_primary.take() {
+            self.timed_searching = false;
+            let at = match primary { TimedPrimary::False { at } | TimedPrimary::Undefined { at } => at };
+            return Ok(Some(LaterBreaches {
+                first: Some(at),
+                reports: advance.breaches.iter().skip(1).cloned().collect(),
+                finished: advance.finished,
+            }));
+        }
         self.timed.get_mut().read_breaches();
         let seen = self.seen.len();
         let report = {
@@ -2510,7 +2582,7 @@ impl<'a> ClauseState<'a> {
             .iter()
             .enumerate()
             .flat_map(|(index, position)| {
-                let index = u64::try_from(index).unwrap_or(u64::MAX);
+                            let index = self.identity_base.saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
                 position.absent.iter().map(move |atom| (index, *atom))
             })
             .collect();
@@ -2584,7 +2656,7 @@ impl<'a> ClauseState<'a> {
             return Ok(Vec::new());
         };
         let mut replacements = Vec::new();
-        for index in 0..self.tape.len() {
+        for index in self.tape.position_base()..self.tape.len() {
             let Some(TapeEntry::Held(sample)) = self.tape.entries().get(index) else {
                 continue;
             };
@@ -2654,7 +2726,7 @@ impl<'a> ClauseState<'a> {
             (Some(left), Some(right)) => canonical_order(left, right),
             _ => std::cmp::Ordering::Equal,
         });
-        let first = u64::try_from(from).unwrap_or(u64::MAX);
+        let first = self.identity_base.saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
         // FR-330-AC-18: an observed sample is cited by its canonical index from
         // here on, as the batch run names it, and its text is dropped. The
         // evaluator orders index identities as the indices
@@ -2693,8 +2765,9 @@ impl<'a> ClauseState<'a> {
             self.seen.extend(reordered);
             self.tape.reorder_tail(from, &order);
             // The carried admission holds the positions before them only.
-            self.admission.get_mut().truncate(from);
-            self.open_admission.get_mut().truncate(from);
+            let absolute = usize::try_from(first).unwrap_or(usize::MAX);
+            self.admission.get_mut().truncate(absolute);
+            self.open_admission.get_mut().truncate(absolute);
             truncate_listing(&mut self.trace, from);
             truncate_listing(&mut self.open_trace, from);
             // A snapshot's bytes and failed admission move with its position.
@@ -2724,9 +2797,8 @@ impl<'a> ClauseState<'a> {
         // A sample still held by value keeps its text, at its new place.
         for (at, index) in order.iter().enumerate() {
             let place = first.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
-            let held = usize::try_from(place)
-                .ok()
-                .and_then(|place| self.tape.entries().get(place))
+            let held = self.tape
+                .entry(place)
                 .is_some_and(|entry| matches!(entry, TapeEntry::Held(_) | TapeEntry::Anchored(..)));
             if let (true, Some(Some(text))) = (held, texts.get_mut(*index).map(Option::take)) {
                 self.texts.insert(place, text);
@@ -2819,10 +2891,9 @@ impl<'a> ClauseState<'a> {
                 },
             },
         };
-        let Some(last) = self.seen.len().checked_sub(1) else {
+        let Some(last) = self.position_count().checked_sub(1) else {
             return Ok(None);
         };
-        let last = u64::try_from(last).map_err(|_| refusal::fault("position-count-in-u64"))?;
         let progress = match (clause.profile(), self.open.kind, assertion) {
             (
                 TemporalProfile::FixedSampleFalseExtension,
@@ -2957,6 +3028,11 @@ impl<'a> ClauseState<'a> {
         }
         if self.open.kind.carries_progress() {
             self.monitor_progress = Some(limit);
+            if self.reading == Reading::Observed && self.node.clause().aggregates().is_empty()
+                && self.node.clause().captures().is_empty()
+            {
+                self.identity_limit = Some(limit);
+            }
         }
     }
 
@@ -2969,6 +3045,9 @@ impl<'a> ClauseState<'a> {
     pub fn resume_later_breaches(&mut self) {
         if self.identity_limit.is_some() && self.reading == Reading::Streamed {
             self.stream_following = true;
+        }
+        if self.identity_limit.is_some() && self.open.kind.carries_progress() {
+            self.progress_following = true;
         }
     }
 
@@ -3018,6 +3097,7 @@ impl<'a> ClauseState<'a> {
             && self.reading == Reading::Observed
             && self.node.clause().captures().is_empty()
         {
+            self.start_timed_window();
             let timed = self.timed.get_mut();
             timed.forget_before(timed.stamp_count());
             if self.identity_limit.is_some() {
@@ -3038,6 +3118,10 @@ impl<'a> ClauseState<'a> {
             self.open_admission
                 .get_mut()
                 .forget_before(self.open_window.get_mut().position_base().min(scan));
+            if self.progress_following {
+                self.evict_progress_positions(scan);
+            }
+            return;
         }
         let base = self.evidence_base();
         let drop =
@@ -3079,6 +3163,59 @@ impl<'a> ClauseState<'a> {
         self.evaluated = Some((self.seen.len(), None));
     }
 
+    fn start_timed_window(&mut self) {
+        if self.timed.get_mut().reads_breaches() || self.identity_limit.is_none_or(|limit| self.position_count() <= limit) {
+            return;
+        }
+        if !matches!(self.report.disposition, ClauseDisposition::Temporal(TemporalVerdict::Pending)) {
+            return;
+        }
+        let clause = self.node.clause();
+        let multiple = matches!(clause.activation(), filament_checked::model::temporal::Activation::Each { .. })
+            || matches!(clause.formula().nodes().get(clause.formula().root().index()), Some(FormulaNode::Unary { operator: UnaryTemporal::Always, .. }));
+        if multiple {
+            self.timed.get_mut().read_breaches();
+            self.timed_searching = true;
+        }
+    }
+
+    fn evict_progress_positions(&mut self, scan: usize) {
+        let established = self.identity_base.saturating_add(u64::try_from(self.evaluated.map_or(0, |(seen, _)| seen)).unwrap_or(u64::MAX));
+        let base = self.evidence_base().min(u64::try_from(scan).unwrap_or(u64::MAX))
+            .min(established).min(self.position_count().saturating_sub(1));
+        let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
+        if drop == 0 {
+            return;
+        }
+        if self.progress_origin.is_none() {
+            self.progress_origin = self.seen.first().map(|position| position.stamp);
+        }
+        self.seen.drain(..drop);
+        self.tape.forget_before(usize::try_from(base).unwrap_or(usize::MAX));
+        self.texts.retain(|index, _| *index >= base);
+        for listing in [self.trace.get_mut(), self.open_trace.get_mut()] {
+            match listing {
+                Some(TraceInput::Progressed { trace, .. }) => { trace.drain(..drop.min(trace.len())); }
+                Some(TraceInput::Timestamped { observations, .. }) => { observations.drain(..drop.min(observations.len())); }
+                _ => {}
+            }
+        }
+        self.identity_base = base;
+        self.evaluated = self.evaluated.map(|(seen, assertion)| (seen.saturating_sub(drop), assertion));
+        let base = usize::try_from(base).unwrap_or(usize::MAX);
+        for (window, admission) in [
+            (self.window.get_mut(), self.admission.get_mut()),
+            (self.open_window.get_mut(), self.open_admission.get_mut()),
+        ] {
+            if window.position_base() < base {
+                *window = CarriedWindow::default();
+                admission.reset_listing();
+            } else {
+                admission.forget_before(base);
+            }
+        }
+    }
+
     /// FR-820: the state's bytes, read back by [`Self::from_bytes`].
     ///
     /// # Errors
@@ -3086,7 +3223,7 @@ impl<'a> ClauseState<'a> {
     /// A fault when a capture's value has no state form.
     #[implements("FR-643-AC-4")]
     pub fn to_bytes(&self, ctx: &EvalContext<'_>) -> Result<Vec<u8>, ClauseRefusal> {
-        let skip = if self.open.kind == ClauseTraceKind::Timed {
+        let skip = if self.open.kind == ClauseTraceKind::Timed || self.open.kind.carries_progress() {
             0
         } else {
             usize::try_from(self.evidence_base().saturating_sub(self.identity_base))
@@ -3108,7 +3245,7 @@ impl<'a> ClauseState<'a> {
                 let document = match self.reading {
                     Reading::Snapshot => u64::try_from(index)
                         .ok()
-                        .and_then(|index| self.objects.bytes.get(&index)),
+                        .and_then(|index| self.objects.bytes.get(&self.identity_base.saturating_add(index))),
                     _ => self.snapshots.get(&position.reference),
                 };
                 // FR-993: a sample's identity is its index; its content
@@ -3170,13 +3307,18 @@ impl<'a> ClauseState<'a> {
             })),
         });
         if let Some(limit) = self.identity_limit {
-            let base = if self.open.kind == ClauseTraceKind::Timed {
+            let base = if self.open.kind == ClauseTraceKind::Timed || self.open.kind.carries_progress() {
                 self.identity_base
             } else {
                 self.evidence_base()
             };
             document["identity_window"] = json!({"base": base, "limit": limit});
-            document["evaluated"]["seen"] = json!(positions.len());
+            if self.reading == Reading::Streamed {
+                document["evaluated"]["seen"] = json!(positions.len());
+            }
+        }
+        if let Some(origin) = self.progress_origin {
+            document["progress_origin"] = json!(origin);
         }
         if let Some(monitor) = self.monitor_window.borrow().as_ref() {
             document["monitor_window"] = monitor
@@ -3187,6 +3329,13 @@ impl<'a> ClauseState<'a> {
             document["timed"] = serde_json::to_value(TimedCheckpoint {
                 stamps: self.timed_stamps.as_slice(),
                 origin: self.timed_origin,
+                searching: self.timed_searching,
+                primary: self.timed_primary,
+                cursor: {
+                    let carry = self.timed.borrow();
+                    let cursor = carry.activation_cursor();
+                    (carry.reads_breaches() && u64::try_from(cursor).ok() != Some(self.position_count())).then_some(cursor)
+                },
                 through: self.through,
                 open: {
                     let carry = self.timed.borrow();
@@ -3238,11 +3387,13 @@ impl<'a> ClauseState<'a> {
         let timed = request.kind == ClauseTraceKind::Timed;
         let monitor_window = object.get("monitor_window");
         let identity_window = object.get("identity_window");
+        let progress_origin = object.get("progress_origin");
         if object.len()
             != MEMBERS.len()
                 + usize::from(timed)
                 + usize::from(monitor_window.is_some())
                 + usize::from(identity_window.is_some())
+                + usize::from(progress_origin.is_some())
             || MEMBERS.iter().any(|member| !object.contains_key(*member))
             || timed != object.contains_key("timed")
             || object["format"] != CLAUSE_STATE_FORMAT
@@ -3271,14 +3422,27 @@ impl<'a> ClauseState<'a> {
             }
             state.identity_base = base;
         }
+        if request.kind.carries_progress() && state.identity_base > 0 {
+            if monitor_window.is_none() {
+                return Err(mismatch());
+            }
+            state.progress_origin = Some(progress_origin.and_then(Json::as_u64).ok_or_else(mismatch)?);
+            state.tape = LetterTape::starting_at(usize::try_from(state.identity_base).map_err(|_| mismatch())?);
+        } else if progress_origin.is_some() {
+            return Err(mismatch());
+        }
         let mut open_activations = None;
+        let mut timed_cursor = None;
         if timed {
             let Object(timing): Object<TimedCheckpoint<Vec<ExactRational>>> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
             state.timed_stamps = timing.stamps;
             state.timed_origin = timing.origin;
+            state.timed_searching = timing.searching;
+            state.timed_primary = timing.primary;
             state.through = timing.through;
             open_activations = timing.open;
+            timed_cursor = timing.cursor;
             if state.identity_base > 0 {
                 let origin = state.timed_origin.ok_or_else(mismatch)?;
                 let base = usize::try_from(state.identity_base).map_err(|_| mismatch())?;
@@ -3441,8 +3605,34 @@ impl<'a> ClauseState<'a> {
                 },
             });
         }
-        state.resume_timed(open_activations).ok_or_else(mismatch)?;
-        if timed && state.identity_base > 0 {
+        state.resume_timed(open_activations, timed_cursor).ok_or_else(mismatch)?;
+        if let Some(primary) = state.timed_primary {
+            if !state.timed_searching || !state.timed.get_mut().reads_breaches() {
+                return Err(mismatch());
+            }
+            let read = state.seen.len();
+            let report = {
+                let trace = state.trace_of(read, Self::open_assertion(), ctx)?;
+                state.run(&trace, read, false, ctx)
+            };
+            let verdict = match primary {
+                TimedPrimary::False { at } if at < state.position_count() => state.first_timed_violation(at, &report),
+                TimedPrimary::False { .. } => return Err(mismatch()),
+                TimedPrimary::Undefined { at } => {
+                    let sample = match state.tape.entry(at) {
+                        Some(TapeEntry::Held(sample) | TapeEntry::Anchored(sample, _)) => sample,
+                        _ => return Err(mismatch()),
+                    };
+                    let undefined = read_sample_stop(package, clause, sample, at, ctx).undefined.ok_or_else(mismatch)?;
+                    state.undefined_breach(undefined, ctx)
+                }
+            };
+            state.report = Arc::new(verdict);
+            state.evaluated = Some((read, None));
+            cancelled(ctx)?;
+            return Ok(state);
+        }
+        if timed && (state.identity_base > 0 || state.timed_searching) {
             if state.reading != Reading::Observed
                 || !state.node.clause().captures().is_empty()
                 || ["values", "pinned", "atoms", "captures"]
@@ -3488,6 +3678,22 @@ impl<'a> ClauseState<'a> {
             Json::Null => None,
             value => Some(assertion_of(value).ok_or_else(mismatch)?),
         };
+        if state.progress_origin.is_some() {
+            let evaluated = object["evaluated"].as_object().ok_or_else(mismatch)?;
+            let seen = evaluated.get("seen").and_then(Json::as_u64)
+                .and_then(|seen| usize::try_from(seen).ok()).filter(|seen| *seen <= state.seen.len()).ok_or_else(mismatch)?;
+            let assertion = match evaluated.get("progress") {
+                None | Some(Json::Null) => None,
+                Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
+            };
+            let positions = usize::try_from(state.position_count()).map_err(|_| mismatch())?;
+            let monitor = monitor_window.cloned().ok_or_else(mismatch)?;
+            let monitor = fsl_eval::temporal::WindowMonitor::from_state(monitor, positions).ok_or_else(mismatch)?;
+            state.monitor_window.replace(Some(monitor));
+            state.evaluated = Some((seen, assertion));
+            cancelled(ctx)?;
+            return Ok(state);
+        }
         // A stop is refused, never carried in a state, so a state that names
         // one is not this format's.
         if !object["exhausted"].is_null() {
@@ -3663,7 +3869,7 @@ impl<'a> ClauseState<'a> {
     /// reading for later breaches from the `open` activations it carried; `None`
     /// for a state that is not one this clause writes.
     #[implements("FR-643-AC-19")]
-    fn resume_timed(&mut self, open: Option<Vec<usize>>) -> Option<()> {
+    fn resume_timed(&mut self, open: Option<Vec<usize>>, cursor: Option<usize>) -> Option<()> {
         let seen = self.seen.len();
         if self.open.kind == ClauseTraceKind::Timed && self.timed_stamps.len() != seen {
             return None;
@@ -3671,13 +3877,17 @@ impl<'a> ClauseState<'a> {
         if let Some(open) = open {
             let end = usize::try_from(self.position_count()).ok()?;
             let base = usize::try_from(self.identity_base).ok()?;
+            let cursor = cursor.unwrap_or(end);
             if !open.windows(2).all(|pair| pair[0] < pair[1])
+                || !(base..=end).contains(&cursor)
                 || open.first().is_some_and(|first| *first < base)
-                || open.last().is_some_and(|last| *last >= end)
+                || open.last().is_some_and(|last| *last >= cursor)
             {
                 return None;
             }
-            self.timed.get_mut().resume_breaches(end, open);
+            self.timed.get_mut().resume_breaches(cursor, open);
+        } else if cursor.is_some() {
+            return None;
         }
         Some(())
     }

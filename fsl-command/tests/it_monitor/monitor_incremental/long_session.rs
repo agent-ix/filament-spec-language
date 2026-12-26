@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! One independent process per scenario and length measures peak RSS.
+
+use std::time::{Duration, Instant};
+
+use super::*;
+
+const EACH_TIMED: &str = r#"
+temporal Each using t over (r: Reading) clock "plant" on each (x: Reading) {
+    holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack)
+}
+"#;
+
+#[test]
+#[ignore = "release measurement; set FSL_MONITOR_SCENARIO and FSL_MONITOR_RECORDS"]
+#[trace("FR-643-AC-22", "FSpec-FR-114-AC-9")]
+fn release_monitor_session_retention() {
+    assert!(
+        !cfg!(debug_assertions),
+        "run the measurement in release mode"
+    );
+    let scenario = std::env::var("FSL_MONITOR_SCENARIO").unwrap();
+    let length: u64 = std::env::var("FSL_MONITOR_RECORDS")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!([400_000, 4_000_000].contains(&length));
+    let (source, names, kind, binding) = match scenario.as_str() {
+        "finite" => (UNIT.to_owned(), &["Never"][..], MonitorTraceKind::Finite, None),
+        "timed" => (
+            format!("{}{EACH_TIMED}", timed::SOURCE),
+            &["Ack", "Each"][..],
+            MonitorTraceKind::Timed,
+            None,
+        ),
+        "progressed" => (
+            format!("{UNIT}\ntemporal LongEvent using e over (r: Reading) clock \"events\" on each (q: Reading) {{ holds(r.level < 2) }}"),
+            &["LongEvent"][..],
+            MonitorTraceKind::Progressed,
+            Some(events_binding()),
+        ),
+        "timestamped" => (
+            format!("{UNIT}\ntemporal LongTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}"),
+            &["LongTime"][..],
+            MonitorTraceKind::Timestamped,
+            Some(stamped_binding()),
+        ),
+        _ => panic!("unknown monitor scenario {scenario}"),
+    };
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let healthy = text(0);
+    let violating = text(2);
+    let timed_healthy = r#"{"req":{"boolean":false},"ack":{"boolean":false}}"#;
+    let timed_request = r#"{"req":{"boolean":true},"ack":{"boolean":false}}"#;
+    let expected = [8192, 65_536, length - 4096];
+    let mut actual = vec![Vec::new(); names.len()];
+    let mut session = world
+        .open(names, kind, binding, DEFAULT_RETAINED_POSITIONS)
+        .unwrap();
+    let mut early = Duration::ZERO;
+    let mut late = Duration::ZERO;
+    for position in 0..length {
+        let violates = expected.contains(&position);
+        let letters = if violates { &violating } else { &healthy };
+        let observation = match kind {
+            MonitorTraceKind::Timed => MonitorObservation {
+                position: MonitorPosition::Sample(if violates {
+                    timed_request
+                } else {
+                    timed_healthy
+                }),
+                stamp: Some(MonitorStamp::Exact(
+                    fsl_package::number::ExactRational::new(
+                        i64::try_from(position * 250).unwrap(),
+                        1,
+                    )
+                    .unwrap(),
+                )),
+                order_key: None,
+                missing: &[],
+            },
+            MonitorTraceKind::Timestamped => stamped(letters, position),
+            _ => sample(letters),
+        };
+        let start = Instant::now();
+        let first = session.step(observation, &cancel).unwrap();
+        let asserted = (kind == MonitorTraceKind::Progressed
+            || kind == MonitorTraceKind::Timestamped)
+            .then(|| {
+                session
+                    .assert_progress(progress(position), &cancel)
+                    .unwrap()
+            });
+        let elapsed = start.elapsed();
+        if (100_000..200_000).contains(&position) {
+            early += elapsed;
+        }
+        if position >= length - 100_000 {
+            late += elapsed;
+        }
+        for step in std::iter::once(first).chain(asserted) {
+            for (name, status) in step.statuses {
+                let category = status.record().category.exit_code();
+                assert_ne!(category, 22, "{scenario} at {position}");
+                if category == 10 && step.changed.contains(&name) {
+                    let clause = names.iter().position(|name_at| *name_at == name).unwrap();
+                    actual[clause].push(
+                        status
+                            .settlement()
+                            .unwrap()
+                            .reading
+                            .as_ref()
+                            .unwrap()
+                            .position
+                            .unwrap(),
+                    );
+                }
+            }
+        }
+    }
+    let outcome = session.finish(&cancel).unwrap();
+    assert!(outcome
+        .records
+        .iter()
+        .all(|record| record.category.exit_code() == 10));
+    for positions in &actual {
+        assert_eq!(positions.as_slice(), expected);
+    }
+    println!(
+        "scenario={scenario} records={length} scope=MonitorSession early_mean_ns={} late_mean_ns={} breaches={actual:?}",
+        early.as_nanos() / 100_000,
+        late.as_nanos() / 100_000,
+    );
+}

@@ -304,6 +304,11 @@ impl TimedCarry {
         self.each.positions()
     }
 
+    /// The next absolute position at which another activation can start.
+    pub fn activation_cursor(&self) -> usize {
+        self.each.cursor
+    }
+
     /// The positions the latest call found violated, ascending; the next call
     /// starts with none.
     pub fn take_violated(&mut self) -> Vec<u64> {

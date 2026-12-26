@@ -184,7 +184,61 @@ use crate::run_package_temporal_with_cancel;
 use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
+mod long_session;
 mod timed;
+
+#[test]
+#[trace("FR-643-AC-22", "FSpec-FR-114-AC-9", "FSpec-FR-364-AC-30")]
+fn window_monitor_retention_continues_past_a_quiet_prefix() {
+    let source = format!("{UNIT}\n\
+         temporal EvictedEvent using e over (r: Reading) clock \"events\" on origin {{ always[0,19] holds(r.level < 2) }}\n\
+         temporal EvictedSample using f over (r: Reading) clock \"samples\" on origin {{ always[0,19] holds(r.level < 2) }}\n\
+         temporal EvictedTime using w over (r: Reading) clock \"plant-ms\" on each (q: Reading) {{ holds(r.level < 2) }}");
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(DEFAULT_RETAINED_POSITIONS) };
+    for (name, kind, binding) in [
+        ("EvictedEvent", MonitorTraceKind::Progressed, events_binding()),
+        ("EvictedSample", MonitorTraceKind::Progressed, samples_binding()),
+        ("EvictedTime", MonitorTraceKind::Timestamped, stamped_binding()),
+    ] {
+        let request = || MonitorOpen {
+            clauses: clauses(&[name]), kind, lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: Some(binding.clone()), cover: None, ledger: None, packages: &world.packages,
+            sources: &world.sources, temporal_selections: &world.selections,
+        };
+        let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+        let mut found = Vec::new();
+        for position in 0..14 {
+            let level = if [6, 9, 13].contains(&position) { 2 } else { 0 };
+            let value = text(level);
+            let observation = if kind == MonitorTraceKind::Timestamped { stamped(&value, position) } else { sample(&value) };
+            let step = session.step(observation, &cancel).unwrap_or_else(|failure| panic!("{name} step {position}: {failure:?}"));
+            let progress = session.assert_progress(progress(position), &cancel).unwrap_or_else(|failure| panic!("{name} progress {position}: {failure:?}"));
+            for step in [step, progress] {
+                for (clause, status) in step.statuses {
+                    if step.changed.contains(&clause) && status.record().category.exit_code() == 10 {
+                        if let Some(settlement) = status.settlement() {
+                            found.push(settlement.reading.as_ref().unwrap().position.unwrap());
+                        }
+                    }
+                }
+            }
+            if position == 11 {
+                let saved = session.checkpoint().unwrap();
+                let document: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+                let live: serde_json::Value = serde_json::from_str(document["clauses"][0]["state"].as_str().unwrap()).unwrap();
+                let first = live["identity_window"]["base"].as_u64().unwrap();
+                assert!((7..=8).contains(&first), "{name}: {live}");
+                session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
+                    .unwrap_or_else(|failure| panic!("{name} resume: {failure:?}"));
+                assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes(), "{name}");
+            }
+        }
+        assert_eq!(found, [6, 9, 13], "{name}");
+        assert_eq!(session.finish(&cancel).unwrap().records[0].category.exit_code(), 10, "{name}");
+    }
+}
 
 #[test]
 #[trace("FR-502-AC-13", "FSpec-FR-094-AC-14")]

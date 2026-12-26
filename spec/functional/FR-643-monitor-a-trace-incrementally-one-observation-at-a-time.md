@@ -112,10 +112,9 @@ and `lower_boundary` are the members FR-641 gives that kind. `MonitorLimits` add
 observation values one clause's evaluation state holds at once (FR-820
 `retained()`): a bound on the admitted values the session holds, not a
 count of positions seen. It also adds `retained_identities` (setting
-`monitor.retained_identities`, published default 1,048,576), the most
-position identities one unsettled clause keeps for the counterexample it may
-still report (FR-820 `cited()`). Together the two bound every part of the
-session's state that grows with the trace. `assert_through` is the `Timed`
+`monitor.retained_identities`, published default 4,096), the length of the
+sliding position-identity window for observed counterexamples and covered
+progress. `assert_through` is the `Timed`
 kind's completeness assertion: FR-642's `through`, the stamp up to which the
 recording is complete.
 
@@ -204,7 +203,9 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   unsettled clause and of each settled clause still read for later breaches
   (which hold the admitted values it retains and the FR-993 content
   fingerprints of its covered samples), and the ledger in
-  `filament.progress-ledger/1` form (FR-641).
+  `filament.progress-ledger/1` form (FR-641). The checkpoint preserves the
+  absolute position of the carried suffix and the progress ledger's expiry
+  boundary.
 
 ## Behavior
 
@@ -290,8 +291,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   - `step`: `s`, the counted call at which the clause settled ("Counted
     calls"), a decimal string;
   - `trigger`: `decided` (its profile's evaluator decided it, "Settling"),
-    `limit` (it settled `incomplete` on `retained_positions` or
-    `retained_identities`, "Retained state") or `finish` (it settled at
+    `limit` (it settled `incomplete` on a clause limit, "Retained state")
+    or `finish` (it settled at
     `finish`);
   - `basis`: for `decided`, the FSpec FR-243 basis of the deciding reading:
     the basis of FR-820's `decided` report for an event-position or
@@ -328,8 +329,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   session SHALL stop evaluating that clause, except to find its later
   breaches. A later breach never changes the settled report, settlement,
   category or truth.
-- **Later breaches.** The session SHALL report every breach of a `Timed`
-  clause, not only the one that settles it. A breach is:
+- **Later breaches.** For every admitted trace kind, temporal profile and
+  subject reading, the session SHALL report every breach. A breach is:
   - for a clause activated `on each`, an activation whose formula is violated
     (a guarded position counts when its guard holds); its position is the
     activation's;
@@ -341,9 +342,9 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     activation or operand reads it: one breach at that position, however many
     activations it decides.
 
-  Each breach SHALL be reported once, at the first counted call at which it is
-  known, whatever the state of earlier positions: a position whose value is
-  still unknown delays no other. The first is the clause's settlement. Each
+  Each breach SHALL be reported once, at the first counted call or `finish`
+  whose reading makes it definite. A position whose value is still unknown
+  delays no other. The first breach is the clause's settlement. Each
   later one is a `Settled` status in the step that finds it, with
   - a `Settlement` whose `step` is that call, `trigger` is `decided`,
     `position` is the breach's and `horizon` is the stamp or `through` that
@@ -355,7 +356,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 
   Breaches found by one call SHALL be reported in this order: the one that
   settles the clause when the call settles it, the violated ones by position,
-  the undefined one. In a step that finds later breaches of a clause settled
+  then the undefined positions in position order. A breach decided by
+  `finish` carries trigger `finish`. In a step that finds later breaches of a clause settled
   before, these are the clause's statuses; in every other step the clause has
   the one status "Finality" gives.
   A clause has no later breach, and the session SHALL drop its state, when it
@@ -363,11 +365,10 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   formula is not an `always`, because it has one activation; and once the
   `always` window has ended with every operand in it decided.
   When the state of a clause read for later breaches would exceed
-  `retained_positions` or `retained_identities`, or a call reaches one of the
+  `retained_positions`, or a call reaches one of the
   clause's bounds, the session SHALL report one last `Settled` status with the
   limit report and `trigger` `limit`, and drop the state: breaches after that
   call are not reported. The clause's settled report stays the violation.
-  Clauses of the other trace kinds report the breach that settles them.
 - **Settling.** The session SHALL settle a clause at the first call at which
   its profile's evaluator returns a decided verdict over the observations
   seen, and SHALL NOT settle it at any other call before `finish`:
@@ -437,25 +438,23 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   not let a later record revise; a `Timed` trace is complete up to its
   latest `through` (FR-642). A caller that wants a closed progressed trace
   asserts progress with scope `closed` before finishing.
-- **Retained state.** The two limits SHALL bound the memory of the session.
-  Each clause's evaluation is FR-820's carried `ClauseState`, advanced once
-  per call, and the session SHALL hold an observation's admitted value only
-  while some unsettled clause's state holds it (FR-820 "Summarized
-  positions"), and a position's identity only while some unsettled clause
-  may still cite it (FR-820 "Identities"). A position no unsettled clause
-  reads or cites is dropped. When advancing a clause would make its
-  `retained()` exceed `retained_positions`, that clause SHALL settle
-  `incomplete` with the limit record `{limit: "node count", value, setting:
-  "monitor.retained_positions"}`; when it would make its `cited()` exceed
-  `retained_identities`, that clause SHALL settle `incomplete` with
-  `{limit: "node count", value, setting: "monitor.retained_identities"}`.
-  A settled clause read for later breaches keeps its settled report instead
-  ("Later breaches").
-  In either case the session SHALL drop that clause's `ClauseState`, so
-  neither count grows past its limit, and the other clauses SHALL continue. A pending infinite-trace `always` over
-  an unending stream therefore stops `incomplete` at `retained_identities`
-  positions instead of growing without bound; a caller who needs a longer
-  run raises the setting (FR-255).
+- **Retained state.** Each clause's evaluation is FR-820's carried
+  `ClauseState`, advanced once per call. The session SHALL hold an
+  admitted value only while a clause can still read it (FR-820 "Summarized
+  positions"). When advancing a clause would make its `retained()` exceed
+  `retained_positions`, that clause SHALL settle `incomplete` with the limit
+  record `{limit: "node count", value, setting: "monitor.retained_positions"}`.
+  A settled clause read for later breaches keeps its first report and emits
+  one final limit status. The session drops the clause's live state and the
+  other clauses continue.
+  For a configured window of length `K`, the session SHALL retain the
+  latest `K` identities for each live observed counterexample. The floor is
+  `max(0, n - K)` after `n` observations. Positions, settlements, and
+  watermarks remain absolute. A counterexample that requires an earlier
+  prefix reports the retained suffix and FSpec FR-364's canonical decimal
+  `omitted_prefix` count. The monitor's progress ledger keeps its latest
+  `K` covered identities per binding and refuses a verified old
+  re-delivery under FSpec FR-094.
 - **Order.** If an observation's stamp is below the previous one (for `Timed`)
   or at or below the ledger's watermark for its binding (for `Timestamped` and
   `Progressed`), then the session SHALL refuse it with FR-502's contradiction or

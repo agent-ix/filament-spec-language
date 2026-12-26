@@ -10,7 +10,7 @@ use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 #[path = "../../../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
 
-const SOURCE: &str = r#"language "ix:native" edition "1-draft";
+pub(super) const SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
 profile t = "filament.temporal.timed/v1";
 dimension Time;
@@ -1464,4 +1464,35 @@ fn a_timed_identity_window_does_not_end_breach_reading() {
     assert!(saved["clauses"][0]["state"].is_string());
     let outcome = session.finish(&Cancel::new()).unwrap();
     assert_eq!(outcome.records[0].verdict, MonitorVerdict::Violated);
+}
+
+#[test]
+#[trace("FR-643-AC-19", "FSpec-FR-114-AC-8")]
+fn timed_window_forgets_a_quiet_prefix_before_the_first_breach() {
+    let world = world_source(SOURCE);
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 4, ..limits(DEFAULT_RETAINED_POSITIONS) };
+    let mut session = MonitorSession::open(world.unit.package(), ack_open(&world), &limits, &cancel).unwrap();
+    for at in [0, 100, 200, 300, 400, 500, 600] {
+        let step = feed(&mut session, false, false, stamp(at, 1)).unwrap();
+        assert!(step.statuses.iter().all(|(_, status)| !status.is_settled()));
+    }
+    let saved = session.checkpoint().unwrap();
+    let document: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let state: serde_json::Value = serde_json::from_str(document["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(state["identity_window"]["base"], 3);
+    assert_eq!(state["timed"]["stamps"].as_array().unwrap().len(), 4);
+    session = MonitorSession::resume(world.unit.package(), &saved, ack_open(&world), &limits, &cancel).unwrap();
+    assert_eq!(session.checkpoint().unwrap(), saved);
+    feed(&mut session, true, false, stamp(700, 1)).unwrap();
+    let step = feed(&mut session, false, false, stamp(950, 1)).unwrap();
+    assert_eq!(reported(8, &step), [at(8, 7, 950)]);
+    let report = published_document(step.statuses[0].1.record().report());
+    let evidence = &report["disposition"]["temporal"]["counterexample"];
+    assert_eq!(evidence["omitted_prefix"], "5");
+    assert_eq!(evidence["prefix"][0]["sample"], "5");
+    let finished = session.checkpoint().unwrap();
+    let resumed = MonitorSession::resume(world.unit.package(), &finished, ack_open(&world), &limits, &cancel).unwrap();
+    assert_eq!(resumed.checkpoint().unwrap(), finished);
+    assert_eq!(members(resumed.finish(&cancel).unwrap().records[0].report()), members(step.statuses[0].1.record().report()));
 }

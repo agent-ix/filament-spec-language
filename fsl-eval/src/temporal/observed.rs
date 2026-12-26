@@ -1152,6 +1152,9 @@ impl CarriedWindow {
                 trace.clause_identity().to_owned(),
                 trace.clock().to_owned(),
             ) {
+                Ok(state) if trace.position_base() > 0 => {
+                    state.resume_suffix(trace.position_base(), trace.origin_stamp())
+                }
                 Ok(state) => state,
                 Err(refusal) => {
                     return ObservedWindowRun {

@@ -463,6 +463,20 @@ impl TimestampedTrace {
         self.base
     }
 
+    /// Open the retained listing of a restored monitor. Its earlier results
+    /// have already settled, so only the surviving observation suffix is read.
+    pub fn resume_suffix(mut self, base: usize, origin: u64) -> Self {
+        self.base = base;
+        self.observed = base;
+        self.first = origin;
+        self
+    }
+
+    /// The original position zero's stamp, even when the suffix starts later.
+    pub fn origin_stamp(&self) -> u64 {
+        self.first
+    }
+
     /// One retained observation by its absolute trace index.
     pub fn position_at(&self, index: usize) -> Option<&TimestampedObservation> {
         index
