@@ -153,31 +153,40 @@ pub enum PackageSelection {
 pub struct TargetParameter {
     node: NodeKey,
     domain: ParameterDomain,
-    integer_set: Option<Arc<CollectionType>>,
+    integer_set: Option<ValueType>,
 }
 
 impl TargetParameter {
-    fn new(node: NodeKey, domain: ParameterDomain, value_type: &ValueType) -> Self {
+    fn new(
+        node: NodeKey,
+        domain: ParameterDomain,
+        value_type: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let integer_set = match value_type {
             ValueType::Collection(collection)
                 if collection.kind() == CollectionKind::Set
                     && matches!(collection.element(), ValueType::Integer | ValueType::Int(_)) =>
             {
-                Some(Arc::clone(collection))
+                Some(value_type.checked_copy(bounds, storage)?)
             }
             _ => None,
         };
-        Self {
+        Ok(Self {
             node,
             domain,
             integer_set,
-        }
+        })
     }
 
     /// The declared integer set type for this parameter, when present. The
     /// finite native check still cannot enumerate this parameter.
     pub(crate) fn integer_set(&self) -> Option<&CollectionType> {
-        self.integer_set.as_deref()
+        match &self.integer_set {
+            Some(ValueType::Collection(collection)) => Some(collection),
+            _ => None,
+        }
     }
 
     /// The parameter's node.
@@ -358,11 +367,13 @@ impl<'p> ValueTarget<'p> {
             .into_iter()
             .zip(callable.parameters())
             .map(|(node, (_, value_type))| {
-                Ok(TargetParameter::new(
+                TargetParameter::new(
                     node,
                     parameter_domain(value_type, types, bounds, storage)?,
                     value_type,
-                ))
+                    bounds,
+                    storage,
+                )
             })
             .collect::<Result<_, Stop>>()
             .map_err(selected_stop)?;
@@ -524,11 +535,13 @@ impl<'p> ValueTarget<'p> {
             .parameters
             .iter()
             .map(|parameter| {
-                Ok(TargetParameter::new(
+                TargetParameter::new(
                     parameter.node.clone(),
                     parameter_domain(&parameter.value_type, world.types(), bounds, storage)?,
                     &parameter.value_type,
-                ))
+                    bounds,
+                    storage,
+                )
             })
             .collect::<Result<_, Stop>>()
             .map_err(stopped)?;
@@ -651,6 +664,31 @@ impl<'p> ValueTarget<'p> {
     /// The claim's form.
     pub fn form(&self) -> ClaimForm {
         self.form
+    }
+
+    /// The FR-349 technique named by the original checked value target.
+    #[implements("FR-075-AC-25", "FSpec-FR-349-AC-2")]
+    pub fn solver_obligation_form(&self) -> Option<fsl_foundation::ObligationForm> {
+        use filament_checked::node::{NodeKind, Visit};
+        use fsl_foundation::ObligationForm;
+
+        if self.induction().is_some() {
+            return Some(ObligationForm::Induction);
+        }
+        match self.form() {
+            ClaimForm::Clause => self.scalar_smt_source().and_then(|(_, root)| {
+                matches!(
+                    root.kind(),
+                    NodeKind::Query {
+                        visit: Visit::Forall | Visit::Exists,
+                        ..
+                    }
+                )
+                .then_some(ObligationForm::Quantification)
+            }),
+            ClaimForm::ScalarOperation => matches!(self.result_bound(), Some(ValueType::Integer))
+                .then_some(ObligationForm::MathematicalInteger),
+        }
     }
 
     /// The result domain recorded for a scalar-operation claim, if it has one.

@@ -173,7 +173,10 @@ impl ScalarSmtQuery {
         let Some(collection) = singleton_type(target) else {
             return Ok(None);
         };
-        if !collection.element().admits(&element) {
+        if !collection
+            .element()
+            .admits(&element, ctx.bounds(), ctx.builder())?
+        {
             return Ok(None);
         }
         let _elements = ctx
@@ -200,7 +203,9 @@ impl ScalarSmtQuery {
     ) -> Result<Option<Value>, Stop> {
         let zero = Integer::zero();
         let element = match singleton_type(target).map(CollectionType::element) {
-            Some(ValueType::Int(interval)) if !interval.contains(&zero) => {
+            Some(ValueType::Int(interval))
+                if &zero < interval.lower() || &zero > interval.upper() =>
+            {
                 interval.lower().checked_copy(ctx.bounds(), ctx.builder())?
             }
             _ => zero,
