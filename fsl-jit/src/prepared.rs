@@ -11,7 +11,10 @@ use filament_eval::{
     FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
     UntranslatableConstruct,
 };
-use filament_exact::{Cancel, Integer, NodeKey, Outcome, Refusal, SemanticStop, Stop, Value};
+use filament_exact::{
+    BoundViolation, Cancel, CardinalityBound, CollectionKind, Integer, NodeKey, Outcome, Refusal,
+    SemanticStop, Stop, Value,
+};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
@@ -28,13 +31,13 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::implements;
 
-use fsl_plan::analysis::analysis;
-use fsl_plan::coverage;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
 use crate::shim::{register_kind, Op, RegisterKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
+use fsl_plan::analysis::analysis;
+use fsl_plan::coverage;
 
 /// The just-in-time backend (ADR-029 EB-1): it translates the entries inside
 /// [`coverage`] and lists every other selected entry unsupported.
@@ -233,20 +236,29 @@ impl Jit {
                     continue;
                 };
                 let carries_reaches_self = contains_reaches(clause.body().root());
-                let params = clause.parameters().iter().enumerate().map(|(position, (_, ty))| {
-                    if position == 0 && !carries_reaches_self {
-                        None
-                    } else {
-                        fsl_plan::Rep::for_type(ty)
-                    }
-                }).collect();
-                roots.push(fsl_plan::Root::Body { params, body: clause.body().root() });
+                let params = clause
+                    .parameters()
+                    .iter()
+                    .enumerate()
+                    .map(|(position, (_, ty))| {
+                        if position == 0 && !carries_reaches_self {
+                            None
+                        } else {
+                            fsl_plan::Rep::for_type(ty)
+                        }
+                    })
+                    .collect();
+                roots.push(fsl_plan::Root::Body {
+                    params,
+                    body: clause.body().root(),
+                });
                 requests.push((selection, name.clone(), None));
             } else {
                 let Some(callable) = graph.checked().functions().callable(&name_string) else {
                     continue;
                 };
-                let index = *indices.get(callable.identity())
+                let index = *indices
+                    .get(callable.identity())
                     .ok_or_else(|| fault("jit-callable-without-index"))?;
                 roots.push(fsl_plan::Root::Function(index));
                 requests.push((selection, name.clone(), Some(index)));
@@ -265,7 +277,12 @@ impl Jit {
             }
         }
         let emitted = crate::emit_plan::emit(
-            machine.module(), &shim, lowered.plan, &functions, &mut ops, &mut meter,
+            machine.module(),
+            &shim,
+            lowered.plan,
+            &functions,
+            &mut ops,
+            &mut meter,
         )?;
         for ((name, index), entry) in requested.into_iter().zip(emitted) {
             if let Some(index) = index {
@@ -448,6 +465,46 @@ fn stopped_before_entry(
     stopped(stop, Some(site.clone()), record, peak_live_occurrences)
 }
 
+/// Check every authored clause population before generated evaluation, in the
+/// same population-key and observation order as the interpreter's preflight.
+/// Reaches may be short-circuited by a Boolean parent, but an over-bound
+/// selected observation refuses the clause before any body node runs.
+#[implements("FR-380-AC-7", "FR-560-AC-5")]
+fn authored_population_preflight(
+    clause: &filament_checked::model::state_clause::CheckedStateClause,
+    observations: &AdmittedObservations,
+) -> Result<Option<Refusal>, InternalFault> {
+    let mut maxima = BTreeMap::new();
+    for bound in clause.population_bounds() {
+        maxima
+            .entry(&bound.population)
+            .and_modify(|maximum: &mut u64| *maximum = (*maximum).min(bound.maximum))
+            .or_insert(bound.maximum);
+    }
+    let environments = [&observations.current, &observations.pre, &observations.post];
+    for (population, maximum) in maxima {
+        let key = fsl_semantics::model::key::PopulationKey::from_declaration(population);
+        for observation in environments.into_iter().flatten() {
+            let Some(count) = observation
+                .environment
+                .population_size(&key)
+                .filter(|count| *count > maximum)
+            else {
+                continue;
+            };
+            let bound = CardinalityBound::new(0, maximum)
+                .map_err(|_| InternalFault::new("S6a", "authored-population-bound-invalid"))?;
+            return Ok(Some(Refusal::CardinalityOutOfBound {
+                violation: BoundViolation::AboveMaximum,
+                kind: CollectionKind::Set,
+                bound,
+                count,
+            }));
+        }
+    }
+    Ok(None)
+}
+
 impl PreparedEntries for PreparedJit<'_> {
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)] {
         &self.unsupported
@@ -458,7 +515,7 @@ impl PreparedEntries for PreparedJit<'_> {
         self.call_with_exec(request)
     }
 
-    #[implements("FR-568-AC-3")]
+    #[implements("FR-568-AC-3", "FR-560-AC-5")]
     fn evaluate(
         &self,
         clause: &QualifiedName,
@@ -485,6 +542,19 @@ impl PreparedEntries for PreparedJit<'_> {
             .ok_or_else(|| InputRefusal::UnknownClause(clause.render_double_colon()))?;
         if input.clause != *checked_clause.identity() {
             return Err(InputRefusal::ObservationsMismatch.into());
+        }
+        if let Some(refusal) =
+            authored_population_preflight(checked_clause, input).map_err(CallFailure::Fault)?
+        {
+            return Ok(Evaluation {
+                outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Refused(refusal),
+                ))),
+                location: None,
+                losses: Vec::new(),
+                stop: None,
+                peak_live_occurrences: 0,
+            });
         }
         let self_value = Value::Reference(input.self_object.clone());
         let mut clause_arguments: Vec<&Value> =
@@ -519,10 +589,18 @@ impl PreparedEntries for PreparedJit<'_> {
                 return stopped_before_entry(stop, &compiled.site, exec, limits.session.held)
             }
         };
-        let environment = input
-            .current
-            .as_ref()
-            .map(|observation| &observation.environment);
+        // FR-107 clauses are evaluated against the observation selected for
+        // their anchor: `current` for invariants, `pre` for preconditions, and
+        // `post` for postconditions. Pre/post inputs intentionally leave
+        // `current` unset, so selecting only it made field-edge reaches fault
+        // before the kernel could inspect the admitted environment.
+        let selected_observation = match checked_clause.observation() {
+            filament_checked::model::observation::Observation::Current => input.current.as_ref(),
+            filament_checked::model::observation::Observation::Pre => input.pre.as_ref(),
+            filament_checked::model::observation::Observation::Post => input.post.as_ref(),
+        }
+        .ok_or(InputRefusal::ObservationsMismatch)?;
+        let environment = Some(&selected_observation.environment);
         self.run_entry(
             compiled,
             &clause_arguments,
@@ -793,15 +871,13 @@ pub(super) fn finish_evaluation(
         (Status::Stopped, Some(Halt::Stop(stop, location, record))) => {
             stopped(stop, Some(location), record, peak_live_occurrences)
         }
-        (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => {
-            Ok(Evaluation {
-                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
-                location: Some(location),
-                losses,
-                stop: Some(record),
-                peak_live_occurrences,
-            })
-        }
+        (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => Ok(Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
+            location: Some(location),
+            losses,
+            stop: Some(record),
+            peak_live_occurrences,
+        }),
         (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location, record))) => {
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),

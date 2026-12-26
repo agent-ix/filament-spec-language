@@ -388,11 +388,13 @@ fn jit_executes_map_filter_count_sum_and_fold() {
 #[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-5")]
 #[test]
 fn forall_and_exists_match_the_interpreter_on_empty_and_early_deciding_sequences() {
-    let package = package_of(
+    let package = crate::common::package_with_mode(
         "function every using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { forall(x in s: x < 3) }\n\
-         function some using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { exists(x in s: x = 2) }\n",
+         function some using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { exists(x in s: x = 2) }\n\
+         function orderedSome using v(s: Sequence<Int[0, 3]>[0, 4]): Boolean pure { exists(x in s: x = 2 or convert<Rational[-3, 3; 1, 1]>(1) / convert<Rational[-3, 3; 1, 1]>(x - 1) > convert<Rational[-3, 3; 1, 1]>(0)) }\n",
+        filament_semantic_value::checking::CheckMode::Kernel,
     );
-    let prepared = prepare(&package, &["every", "some"]);
+    let prepared = prepare(&package, &["every", "some", "orderedSome"]);
     assert!(
         prepared.unsupported().is_empty(),
         "{:?}",
@@ -406,7 +408,17 @@ fn forall_and_exists_match_the_interpreter_on_empty_and_early_deciding_sequences
             filament_exact::CardinalityBound::new(0, 4).expect("the sequence bound includes empty"),
         ),
     );
-    for values in [vec![], vec![0, 1], vec![3, 0], vec![0, 2, 3]] {
+    let mut generated = vec![vec![]];
+    for first in 0..=3 {
+        generated.push(vec![first]);
+        for second in 0..=3 {
+            generated.push(vec![first, second]);
+            for third in 0..=3 {
+                generated.push(vec![first, second, third]);
+            }
+        }
+    }
+    for values in generated {
         let Outcome::Completed(input @ Value::Collection(_)) = crate::common::admitted_form(
             &sequence_type,
             values
@@ -416,7 +428,7 @@ fn forall_and_exists_match_the_interpreter_on_empty_and_early_deciding_sequences
         ) else {
             panic!("the sequence input is admitted");
         };
-        for function in ["every", "some"] {
+        for function in ["every", "some", "orderedSome"] {
             let arguments = std::slice::from_ref(&input);
             let expected = interpreted(&package, function, arguments, crate::common::ROOMY);
             let actual = crate::common::jitted(
@@ -429,6 +441,29 @@ fn forall_and_exists_match_the_interpreter_on_empty_and_early_deciding_sequences
             assert_eq!(actual.result, expected.result, "{function} over {values:?}");
         }
     }
+
+    let ordered = |values: Vec<i64>| {
+        let Outcome::Completed(input @ Value::Collection(_)) = crate::common::admitted_form(
+            &sequence_type,
+            values
+                .into_iter()
+                .map(|value| Value::Integer(Integer::from(value)))
+                .collect(),
+        ) else {
+            panic!("the ordered sequence input is admitted");
+        };
+        compared_call(&package, &prepared, "orderedSome", &[input])
+    };
+    let early_true = ordered(vec![2, 1]);
+    let later_refusal = ordered(vec![1, 2]);
+    assert!(matches!(
+        early_true.outcome,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+    ));
+    assert!(matches!(
+        later_refusal.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(_))
+    ));
 }
 
 /// Fold absorption reads a bounded integer step from its native register.

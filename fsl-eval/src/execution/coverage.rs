@@ -69,7 +69,15 @@ fn first_outside_body(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<OutsideCoverage>, PrepareFailure> {
-    first_outside_body_with_calls(graph, parameters, body, coverage, bounds, storage, |_, _| {})
+    first_outside_body_with_calls(
+        graph,
+        parameters,
+        body,
+        coverage,
+        bounds,
+        storage,
+        |_, _| {},
+    )
 }
 
 /// Visit the calls preceding the first local coverage failure in clause-node
@@ -271,7 +279,8 @@ fn lists_type_inner(
                 if !visited.insert(key.clone()) {
                     continue;
                 }
-                let Some(declaration) = graph.scope().types().composite(key, bounds, storage)? else {
+                let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
+                else {
                     return Ok(false);
                 };
                 match declaration.shape() {
@@ -339,6 +348,7 @@ fn covered_named_population(node: CheckedNode<'_>) -> bool {
     matches!(node.kind(), NodeKind::NamedPopulation { members, .. } if members.len() == 1)
 }
 
+#[implements("FR-560-AC-3", "FR-560-AC-5")]
 fn outside_node(
     graph: &CheckedGraph,
     node: CheckedNode<'_>,
@@ -360,7 +370,9 @@ fn outside_node(
         && !coverage.lists_type(graph, node.value_type(), bounds, storage)?
     {
         let value_type = node.value_type().checked_copy(bounds, storage)?;
-        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
+        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
+            value_type,
+        ))));
     }
     for child in node.children_iter() {
         bounds.poll()?;
@@ -368,7 +380,9 @@ fn outside_node(
             && !coverage.lists_type(graph, child.value_type(), bounds, storage)?
         {
             let value_type = child.value_type().checked_copy(bounds, storage)?;
-            return Ok(Some(UntranslatableConstruct::ValueType(Box::new(value_type))));
+            return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
+                value_type,
+            ))));
         }
     }
     let Some(operation) = operation_of(graph, node, bounds, storage)? else {
@@ -478,8 +492,7 @@ fn operation_of(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Option<CoverageOperation>, Stop> {
-    let coverage_type =
-        |value_type: &ValueType| coverage_type(graph, value_type, bounds, storage);
+    let coverage_type = |value_type: &ValueType| coverage_type(graph, value_type, bounds, storage);
     if let NodeKind::Query { visit, source, .. } = node.kind() {
         let source = node.at(*source);
         return Ok(Some(CoverageOperation {
@@ -572,6 +585,13 @@ fn operation_of(
         }
         NodeKind::ConvertText(..) => CoverageOperator::Other("convert-text".to_owned()),
         NodeKind::Reaches { .. } => CoverageOperator::Other("reaches".to_owned()),
+        // `ReachesEnd` is FR-365's relationship-extent traversal, distinct
+        // from FR-107's covered field-edge `reaches`. Keep the user-visible
+        // form name `reaches`, but report the unlisted operation rather than
+        // claiming the relationship-end node is covered.
+        NodeKind::ReachesEnd { .. } => {
+            CoverageOperator::Other("reaches-relationship-end".to_owned())
+        }
         // `ConvertScalar` is an internal equality-plan adapter. The parent
         // Equality node publishes and checks the user-visible operation.
         NodeKind::ConvertScalar(..) => return Ok(None),
@@ -592,7 +612,6 @@ fn operation_of(
         | NodeKind::Attribute { .. }
         | NodeKind::Navigate { .. }
         | NodeKind::Field { .. }
-        | NodeKind::ReachesEnd { .. }
         | NodeKind::Case { .. } => return Ok(None),
         other => CoverageOperator::Other(variant_name(other)),
     };

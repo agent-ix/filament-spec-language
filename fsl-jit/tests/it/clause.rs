@@ -3,13 +3,14 @@
 //! in coverage; clauses with outside constructs are listed unsupported.
 
 use filament_checked::key::DeclarationKey;
+use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
     Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment, Presence,
-    UniverseId, Value,
+    SemanticStop, Stop, UniverseId, Value,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -27,7 +28,8 @@ use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Extent, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
-    PopulationRecord, RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
+    OperationMemberRecord, OperationParameterRecord, PopulationRecord,
+    RelationshipDirection, RelationshipEnd, RelationshipRecord, ScalarTypeRecord,
     ScalarValueDomain, ValueTypeRef,
 };
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
@@ -186,6 +188,44 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
             redefines: None,
             position: 0,
         }),
+        DomainPackageRecord::Population(PopulationRecord {
+            key: key("nodes"),
+            member_types: vec![key("Node")],
+            extent: Extent::Closed,
+            symmetric: false,
+        }),
+        DomainPackageRecord::OperationMember(OperationMemberRecord {
+            key: key("Node/reroute"),
+            owner: key("Node"),
+            parameters: vec![OperationParameterRecord {
+                key: key("Node/reroute/target"),
+                value_type: ValueTypeRef::Package(key("Node")),
+                presence: filament_exact::Presence::Required,
+                multiplicity: one(),
+            }],
+            result: None,
+            effect: OperationEffect::default(),
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            has_body: false,
+            redefines: None,
+        }),
+        DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+            key("relationship/Node-links"),
+            None,
+            RelationshipEnd {
+                type_identity: key("Node"),
+                role: Some("outgoing".to_owned()),
+                multiplicity: Some(one()),
+            },
+            RelationshipEnd {
+                type_identity: key("Node"),
+                role: Some("incoming".to_owned()),
+                multiplicity: Some(one()),
+            },
+            RelationshipDirection::Bidirectional,
+            false,
+        )),
     ];
     let model = DomainPackage::new(DomainPackageRef::fixture("bundle.reaches"), records);
     let identity = model.model_selection.identity.clone();
@@ -193,7 +233,10 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
-         invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n"
+         bound B on M::nodes [2]\n\
+         invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
+         invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
+         pre PreReach using v on M::Node::reroute {{ reaches(self, target, next) }}\n"
     )
     .into_bytes();
     let selected = SelectedModels::fixture(
@@ -304,7 +347,13 @@ fn reach_observations(package: &CheckedPackage, cycle: bool) -> AdmittedObservat
                 authority: "test".to_owned(),
                 identity: if cycle { "cycle" } else { "chain" }.to_owned(),
             },
-            environment: ObjectEnvironment::new(closure),
+            environment: ObjectEnvironment::new(closure).with_population_sizes(
+                [(
+                    fsl_semantics::model::key::PopulationKey::from_declaration(&key("nodes")),
+                    2,
+                )]
+                .into(),
+            ),
             populations: Default::default(),
             out_of_range: Vec::new(),
         }),
@@ -388,6 +437,167 @@ fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
     assert_eq!(report.backends[0].compared, 2);
     assert!(report.backends[0].unsupported.is_empty());
     assert!(report.backends[0].findings.is_empty());
+}
+
+#[trace("FR-560-AC-5", "FR-107-AC-3", "TC-466")]
+#[test]
+fn pre_reaches_uses_pre_environment_and_preserves_population_bound_refusal() {
+    let (package, _) = reach_package();
+    let package = Arc::new(package);
+    let selection = EntrySelection::clause(crate::common::name("PreReach"));
+    let prepared = Jit
+        .prepare(
+            &package,
+            std::slice::from_ref(&selection),
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the field-edge precondition prepares");
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+
+    let bounds = crate::common::bounds(crate::common::ROOMY);
+    for (cycle, expected) in [(false, false), (true, true)] {
+        let mut input = reach_observations(&package, cycle);
+        let pre = input
+            .current
+            .take()
+            .expect("the fixture has its pre snapshot");
+        input.pre = Some(pre);
+        input.clause = crate::common::with_ctx(&bounds, None, |ctx| {
+            let clause = package
+                .checker_record()
+                .checked()
+                .state_clause("PreReach")
+                .expect("the precondition is checked");
+            fsl_foundation::node_wire::node_key_from_view(
+                clause.identity().view(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+        })
+        .expect("the precondition identity is admitted");
+        input.parameters = vec![(
+            "target".to_owned(),
+            Value::Reference(input.self_object.clone()),
+        )];
+
+        let expected_evaluation = crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&crate::common::name("PreReach"), &input, ctx)
+        })
+        .expect("the interpreter evaluates the precondition");
+        assert!(matches!(
+            expected_evaluation.evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) if value == expected
+        ));
+        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate(
+                &crate::common::name("PreReach"),
+                &input,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("the JIT evaluates the precondition");
+        assert!(matches!(
+            actual.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) if value == expected
+        ));
+    }
+
+    let mut over_bound = reach_observations(&package, true);
+    let pre = over_bound
+        .current
+        .take()
+        .expect("the fixture has its pre snapshot");
+    let population = fsl_semantics::model::key::PopulationKey::from_declaration(&key("nodes"));
+    over_bound.pre = Some(Observation {
+        environment: pre
+            .environment
+            .with_population_sizes([(population, 3)].into()),
+        ..pre
+    });
+    over_bound.clause = crate::common::with_ctx(&bounds, None, |ctx| {
+        let clause = package
+            .checker_record()
+            .checked()
+            .state_clause("PreReach")
+            .expect("the precondition is checked");
+        fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    })
+    .expect("the precondition identity is admitted");
+    over_bound.parameters = vec![(
+        "target".to_owned(),
+        Value::Reference(over_bound.self_object.clone()),
+    )];
+    let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+        package.evaluate_clause(&crate::common::name("PreReach"), &over_bound, ctx)
+    })
+    .expect("the interpreter returns the authored bound refusal");
+    let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+        prepared.evaluate(
+            &crate::common::name("PreReach"),
+            &over_bound,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            ctx,
+            bounds.cancel(),
+        )
+    })
+    .expect("the JIT preserves the authored bound refusal");
+    match (&expected.evaluation.outcome, &actual.outcome) {
+        (
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(expected),
+            ))),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(actual),
+            ))),
+        ) => {
+            assert_eq!(actual, expected);
+        }
+        (expected, actual) => panic!("expected matching refusal, got {expected:?} and {actual:?}"),
+    }
+}
+
+#[trace("FR-560-AC-1", "FR-560-AC-5", "TC-1381")]
+#[test]
+fn relationship_end_reaches_is_reported_as_an_unlisted_operation() {
+    let (package, _) = reach_package();
+    let selection = EntrySelection::clause(crate::common::name("ReachEnd"));
+    let prepared = Jit
+        .prepare(
+            &package,
+            std::slice::from_ref(&selection),
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("an unsupported relationship-end entry prepares as a listing");
+    assert_eq!(prepared.unsupported().len(), 1);
+    assert_eq!(prepared.unsupported()[0].0, selection);
+    let UnsupportedCause::Untranslatable { construct, .. } = &prepared.unsupported()[0].1.cause
+    else {
+        panic!("relationship-end reaches is an unsupported operation");
+    };
+    assert!(matches!(construct, UntranslatableConstruct::Operation(_)));
+    assert!(fsl_jit::coverage().operations.iter().any(|operation| {
+        operation.operator == fsl_eval::execution::CoverageOperator::Other("reaches".to_owned())
+    }));
+    assert!(!fsl_jit::coverage().operations.iter().any(|operation| {
+        operation.operator
+            == fsl_eval::execution::CoverageOperator::Other("reaches-relationship-end".to_owned())
+    }));
 }
 
 #[trace("FR-560-AC-7", "TC-1381")]
