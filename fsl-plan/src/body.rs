@@ -20,6 +20,9 @@ use crate::{
     OpId, Operation, Rep, Repr, SlotId, Terminator,
 };
 
+mod collection;
+use collection::CollectionWork;
+
 /// A refusal to lower one body, or a stop of the shared prepare operation.
 pub enum BodyFailure {
     /// The body uses a construct outside the plan's coverage.
@@ -138,6 +141,7 @@ enum Work<'g> {
         node: CheckedNode<'g>,
         operands: [Option<CheckedNode<'g>>; 2],
     },
+    Collection(CollectionWork<'g>),
 }
 
 struct Lower<'g, 'm, 'limits> {
@@ -317,6 +321,7 @@ impl<'g> Lower<'g, '_, '_> {
                 let value = self.compute(node, [a, b], operands)?;
                 self.values.push(value);
             }
+            Work::Collection(work) => self.collection(work)?,
         }
         Ok(())
     }
@@ -395,6 +400,13 @@ impl<'g> Lower<'g, '_, '_> {
                     self.work.push(Work::Visit(node.at(argument)));
                 }
             }
+            NodeKind::Record { .. }
+            | NodeKind::Tuple { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Query { .. }
+            | NodeKind::Fold { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::PopulationObjects { .. } => self.collection_node(node)?,
             NodeKind::Not(operand) => self.apply(
                 node,
                 KernelOp::Not,
