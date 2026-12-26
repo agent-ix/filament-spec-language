@@ -10,7 +10,8 @@ use super::{ProofOutcome, Query, Reading};
 fn query() -> Query {
     let root = exec_fixture::Root::new();
     super::read_query(
-        b"(declare-const x Int) (declare-const y Int) (declare-const p Bool) (assert (= x y))",
+        b"(declare-const x Int) (declare-const y Int) (declare-const p Bool)
+          (declare-const r Real) (assert (= x y))",
         &root.ctx(),
     )
     .unwrap()
@@ -54,11 +55,18 @@ fn cvc5_authored_integer_proofs_refute_their_queries() {
         let invalid = proof.invalid_step(&query, &ctx).unwrap();
         assert_eq!(invalid, None, "{role} proof must check every step");
         let outcome = proof.outcome(&query, &ctx).unwrap();
-        assert_eq!(
-            outcome,
-            ProofOutcome::Refutes,
-            "{role} proof must be fully verified"
-        );
+        if outcome != ProofOutcome::Refutes {
+            let undecided: Vec<_> = proof
+                .commands
+                .iter()
+                .enumerate()
+                .filter_map(|(index, command)| {
+                    (command.judge(&query, &ctx).unwrap() == super::Check::Undecided)
+                        .then_some(index)
+                })
+                .collect();
+            panic!("{role} proof has unchecked commands at {undecided:?}");
+        }
         assert_eq!(
             proof.not_refutation(),
             None,
@@ -157,6 +165,12 @@ fn authored_local_rules_reject_false_results() {
             "rare_rewrite",
             r#" :args ("arith-eq-elim-int" x y)"#,
         ),
+        (
+            "(= (<= x y) (not (>= x (+ y 1))))",
+            "(= (<= x y) (not (>= x (+ x 1))))",
+            "rare_rewrite",
+            r#" :args ("arith-leq-norm" x y)"#,
+        ),
         ("(= (<= 0 -1) false)", "(= (<= 0 -1) true)", "evaluate", ""),
         (
             "(= (>= (+ 1 1) 2) true)",
@@ -183,17 +197,18 @@ fn authored_local_rules_reject_false_results() {
             }
         }
     }
-    let Reading::Read(proof) = super::read_proof(
-        b"(step t (cl (= (>= x y) true)) :rule evaluate)",
-        &query,
-        &ctx,
-    ) else {
-        panic!("symbolic comparison must parse");
-    };
-    assert_eq!(
-        proof.outcome(&query, &ctx).unwrap(),
-        ProofOutcome::Unverifiable { step: 0 }
-    );
+    for unsupported in [
+        "(step t (cl (= (>= x y) true)) :rule evaluate)",
+        r#"(step t (cl (= (<= x r) (not (>= x (+ r 1))))) :rule rare_rewrite :args ("arith-leq-norm" x r))"#,
+    ] {
+        let Reading::Read(proof) = super::read_proof(unsupported.as_bytes(), &query, &ctx) else {
+            panic!("{unsupported} must parse");
+        };
+        assert_eq!(
+            proof.outcome(&query, &ctx).unwrap(),
+            ProofOutcome::Unverifiable { step: 0 }
+        );
+    }
 }
 
 #[trace("TC-893", "FR-314-AC-21")]

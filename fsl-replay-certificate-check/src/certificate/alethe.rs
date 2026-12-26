@@ -1987,7 +1987,9 @@ impl Step {
             return Ok(Check::Undecided);
         };
         if name == RareRewrite::ArithLeqNorm
-            && matches!(arguments, [_, bound] if !matches!(bound.as_ref(), Term::Number { real: false, .. }))
+            && matches!(arguments, [_, bound]
+                if !matches!(bound.as_ref(), Term::Number { real: false, .. })
+                    && !matches!(bound.as_ref(), Term::Symbol(symbol) if query.integers.contains(symbol)))
         {
             return Ok(Check::Undecided);
         }
