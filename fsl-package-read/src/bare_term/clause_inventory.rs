@@ -33,7 +33,7 @@ struct RankedClaim<'a> {
     declaration_count: usize,
 }
 
-#[implements("FR-940-AC-67")]
+#[implements("FR-940-AC-67", "FR-940-AC-87")]
 pub(crate) fn prepared_rows<'a>(
     admitted: &'a CheckedPackageV2,
     input: &mut InputPreparation<'_>,
@@ -41,7 +41,7 @@ pub(crate) fn prepared_rows<'a>(
     input.at_locus(LOCUS, |input| ordered_rows(admitted, input))
 }
 
-#[implements("FR-940-AC-67")]
+#[implements("FR-940-AC-67", "FR-940-AC-87")]
 fn ordered_rows<'a>(
     admitted: &'a CheckedPackageV2,
     input: &mut InputPreparation<'_>,

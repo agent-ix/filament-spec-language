@@ -34,7 +34,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// The original native stop or the ordinary clause reader's typed refusal.
-    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    #[implements("FR-1039-AC-19", "FR-940-AC-77", "FR-940-AC-87")]
     pub fn state_clause_declarations_in_model(
         &self,
         model: &StateModel,
