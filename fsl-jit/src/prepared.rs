@@ -418,7 +418,7 @@ fn untranslatable(outside: Outside) -> UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::Untranslatable {
             construct: outside.construct,
-            location: outside.location,
+            location: outside.location.expression_location(),
         },
     }
 }

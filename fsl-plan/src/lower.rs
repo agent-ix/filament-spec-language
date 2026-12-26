@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::ValueType;
-use fsl_eval::execution::coverage::{first_outside_body_with_calls, OutsideCoverage};
+use fsl_eval::execution::coverage::{
+    first_outside_body_with_calls, CoverageLocation, OutsideCoverage,
+};
 use fsl_eval::execution::{BackendCoverage, PrepareFailure, PrepareSteps};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
@@ -264,7 +266,7 @@ fn outside_type(node: CheckedNode<'_>) -> Result<OutsideCoverage, PrepareFailure
             node.value_type()
                 .checked_copy(context.bounds(), context.storage())?,
         )),
-        location: node.location().clone(),
+        location: CoverageLocation::expression(node.location().clone()),
     })
 }
 
@@ -353,7 +355,7 @@ fn call_outside(
         .ok_or_else(|| fault("plan-call-site-has-key"))?;
     Ok(OutsideCoverage {
         construct: UntranslatableConstruct::Operation(key.clone()),
-        location: site.location().clone(),
+        location: CoverageLocation::expression(site.location().clone()),
     })
 }
 

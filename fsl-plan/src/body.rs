@@ -9,7 +9,7 @@ use filament_eval::UntranslatableConstruct;
 use filament_exact::{
     NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, Value, ValueType,
 };
-use fsl_eval::execution::coverage::OutsideCoverage;
+use fsl_eval::execution::coverage::{CoverageLocation, OutsideCoverage};
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use ix_trace_rs::implements;
 
@@ -1208,6 +1208,6 @@ fn native_arithmetic(
 fn outside(node: CheckedNode<'_>, form: &str) -> BodyFailure {
     BodyFailure::Outside(OutsideCoverage {
         construct: UntranslatableConstruct::ExpressionForm(form.to_owned()),
-        location: node.location().clone(),
+        location: CoverageLocation::expression(node.location().clone()),
     })
 }

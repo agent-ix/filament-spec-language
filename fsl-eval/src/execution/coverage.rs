@@ -13,7 +13,7 @@ use filament_exact::ArithmeticOperator;
 use filament_exact::{OrderingOperator, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
-use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
@@ -29,7 +29,46 @@ pub struct OutsideCoverage {
     /// FR-294's typed unsupported cause.
     pub construct: UntranslatableConstruct,
     /// Source location of the first uncovered construct.
-    pub location: ExpressionLocation,
+    pub location: CoverageLocation,
+}
+
+/// A coverage failure's location, including parameter declarations that are
+/// not expression nodes.
+#[derive(Clone, Debug)]
+pub enum CoverageLocation {
+    /// A checked expression node.
+    Expression(ExpressionLocation),
+    /// A function parameter, identified by its function body owner and slot.
+    /// The existing expression-only unsupported-result API can expose only
+    /// the body root until it carries this parameter location directly.
+    FunctionParameter {
+        /// The owning function body root.
+        body: ExpressionLocation,
+        /// The declared function name.
+        function: String,
+        /// The zero-based parameter slot.
+        slot: usize,
+    },
+}
+
+impl CoverageLocation {
+    /// Wrap an ordinary expression node location.
+    #[must_use]
+    pub fn expression(location: ExpressionLocation) -> Self {
+        Self::Expression(location)
+    }
+
+    /// The expression-only compatibility location used by existing
+    /// unsupported-cause APIs. A parameter result currently maps to its body
+    /// root; callers needing the parameter slot must retain this enum.
+    #[implements("FR-560-AC-8")]
+    #[must_use]
+    pub fn expression_location(&self) -> ExpressionLocation {
+        match self {
+            Self::Expression(location) => location.clone(),
+            Self::FunctionParameter { body, .. } => body.clone(),
+        }
+    }
 }
 
 /// Find the first function parameter, form, type or operator outside coverage.
@@ -60,7 +99,7 @@ pub fn first_outside(
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key,
 /// or the stop of a declaration read or type copy.
-#[implements("FR-560-AC-3", "FR-560-AC-8")]
+#[implements("FR-560-AC-3")]
 fn first_outside_body(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
@@ -86,7 +125,7 @@ fn first_outside_body(
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key,
 /// or the stop of a declaration read or type copy.
-#[implements("FR-560-AC-3")]
+#[implements("FR-560-AC-3", "FR-560-AC-8")]
 pub fn first_outside_body_with_calls<'a>(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
@@ -96,14 +135,27 @@ pub fn first_outside_body_with_calls<'a>(
     storage: &StorageBudget,
     mut visit_call: impl FnMut(usize, CheckedNode<'a>),
 ) -> Result<Option<OutsideCoverage>, PrepareFailure> {
-    for (_, value_type) in parameters {
+    for (slot, (_, value_type)) in parameters.iter().enumerate() {
         bounds.poll()?;
         if let Some(value_type) =
             first_unlisted_type(graph, &coverage.value_types, value_type, bounds, storage)?
         {
+            let function = match &body.location().origin {
+                ExpressionOwner::Body { function, .. } => function.clone(),
+                _ => {
+                    return Err(PrepareFailure::Fault(InternalFault::new(
+                        "execution-coverage",
+                        "function-parameter-location-has-body-owner",
+                    )));
+                }
+            };
             return Ok(Some(OutsideCoverage {
                 construct: UntranslatableConstruct::ValueType(Box::new(value_type)),
-                location: body.location().clone(),
+                location: CoverageLocation::FunctionParameter {
+                    body: body.location().clone(),
+                    function,
+                    slot,
+                },
             }));
         }
     }
@@ -113,7 +165,7 @@ pub fn first_outside_body_with_calls<'a>(
         if let Some(construct) = outside_node(graph, node, coverage, bounds, storage)? {
             return Ok(Some(OutsideCoverage {
                 construct,
-                location: node.location().clone(),
+                location: CoverageLocation::Expression(node.location().clone()),
             }));
         }
         if let NodeKind::Call { function, .. } = node.kind() {

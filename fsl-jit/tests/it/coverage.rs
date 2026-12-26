@@ -7,6 +7,7 @@ use filament_eval::{
     UntranslatableConstruct,
 };
 use filament_exact::{Cancel, Integer, Outcome, Value, ValueType};
+use fsl_eval::execution::coverage::{first_outside, CoverageLocation};
 use fsl_eval::execution::PreparedEntries;
 use fsl_eval::execution::{CoverageOperation, CoverageOperator, CoverageValueType, Interpreter};
 use fsl_jit::Jit;
@@ -59,7 +60,6 @@ fn the_published_coverage_lists_the_value_floor() {
         assert!(coverage.value_types.contains(&value_type), "{value_type:?}");
     }
     assert!(!coverage.value_types.contains(&CoverageValueType::Timestamp));
-    assert!(!coverage.expression_forms.contains("case"));
     for (operator, value_type, result_type) in [
         (
             CoverageOperator::Add,
@@ -144,7 +144,8 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
          function makeFlag using v(item: Boolean): Choice pure { Choice::Flag(item) }\n\
          function inspect using v(item: Choice): Integer pure { case item { Choice::Number(n): n; Choice::Flag(flag): if flag then 9 else 0; } }\n\
          function makeSequence using v(): Sequence<Integer>[3, 3] pure { sequence[1, 2, 3] }\n\
-         function mixedIdentity using v(item: Mixed): Mixed pure { item }\n";
+         function mixedIdentity using v(item: Mixed): Mixed pure { item }\n\
+         function mixedCase using v(item: Mixed): Integer pure { case item { Mixed::Safe(n): n; Mixed::Timed(t): 0; } }\n";
     let package = package_of(source);
     let prepared = prepare(
         &package,
@@ -160,7 +161,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     );
     assert_eq!(
         unsupported_names(&prepared),
-        vec!["mixedIdentity".to_owned()]
+        vec!["mixedIdentity".to_owned(), "mixedCase".to_owned()]
     );
     let (_, unsupported) = &prepared.unsupported()[0];
     let UnsupportedCause::Untranslatable { construct, .. } = &unsupported.cause else {
@@ -173,6 +174,52 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         *construct,
         UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
     );
+    let location_bounds = crate::common::bounds(crate::common::ROOMY);
+    let location_storage = crate::common::fixture_storage();
+    let outside = first_outside(
+        &package,
+        "mixedIdentity",
+        fsl_jit::coverage(),
+        &location_bounds,
+        &location_storage,
+    )
+    .expect("coverage walk succeeds")
+    .expect("the union parameter is outside coverage");
+    assert!(matches!(
+        outside.location,
+        CoverageLocation::FunctionParameter { function, slot: 0, .. }
+            if function == "mixedIdentity"
+    ));
+    let mixed_case = prepared
+        .unsupported()
+        .iter()
+        .find(|(selection, _)| {
+            selection
+                .name()
+                .is_some_and(|name| name.render_double_colon() == "mixedCase")
+        })
+        .expect("the union parameter remains first with case");
+    let UnsupportedCause::Untranslatable { construct, .. } = &mixed_case.1.cause else {
+        panic!("expected the unlisted union member type");
+    };
+    assert_eq!(
+        *construct,
+        UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp))
+    );
+    let outside = first_outside(
+        &package,
+        "mixedCase",
+        fsl_jit::coverage(),
+        &location_bounds,
+        &location_storage,
+    )
+    .expect("coverage walk succeeds")
+    .expect("the case parameter is outside coverage");
+    assert!(matches!(
+        outside.location,
+        CoverageLocation::FunctionParameter { function, slot: 0, .. }
+            if function == "mixedCase"
+    ));
 
     let number = compared_call(&package, &prepared, "makeNumber", &[int(7)]);
     let FamilyOutcome::Evaluated(Outcome::Completed(number)) = number.outcome else {
@@ -197,7 +244,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
     }];
     let parity_package = Arc::new(package_of(source));
     let mut parity_inputs = ParityInputs::new(parity_corpus.path());
-    parity_inputs.count = 0;
+    parity_inputs.count = 1;
     parity_inputs.functions.extend([
         ParityFunctionCase {
             id: "union-parameter-without-case".to_owned(),
@@ -244,7 +291,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
         "{:#?}",
         parity_report.backends[0].findings
     );
-    assert_eq!(parity_report.backends[0].compared, 3);
+    assert!(parity_report.backends[0].compared > 3);
     assert!(parity_report.backends[0].unsupported.is_empty());
     assert!(parity_report.backends[0].findings.is_empty());
 
