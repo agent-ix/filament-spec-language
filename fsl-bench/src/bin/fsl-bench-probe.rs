@@ -182,13 +182,18 @@ fn probe_eval(functions: usize) -> ExitCode {
     let start = Instant::now();
     let evaluation = call_head(&package, &objects);
     let elapsed = start.elapsed();
+    let valid = completed_with_five(&evaluation);
     println!(
         "eval frames={functions} wall_us={:.1} completed_with_five={} peak_rss_kib={}",
         elapsed.as_secs_f64() * 1e6,
-        completed_with_five(&evaluation),
+        valid,
         rss()
     );
-    ExitCode::SUCCESS
+    if valid {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn probe_timed_idle_tail(pieces: usize, parser: &fsl_cst::ParserContext) -> ExitCode {
@@ -339,7 +344,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let parse_calls =
         parse_calls.map_or_else(|| "unavailable".to_owned(), |calls| calls.to_string());
     println!(
-        "axis={axis} M={count} wall_ms={elapsed_ms:.6} peak_rss_kib={peak_rss} parse_calls_per_source_document={parse_calls} source_documents=1 succeeded={succeeded}"
+        "axis={axis} M={count} package_bytes={} wall_ms={elapsed_ms:.6} peak_rss_kib={peak_rss} parse_calls_per_source_document={parse_calls} source_documents=1 succeeded={succeeded}", fixture.emission.package().bytes().len()
     );
     if succeeded {
         ExitCode::SUCCESS
@@ -430,7 +435,7 @@ fn prepare_replay_probe_artifact(count: usize, path: &std::path::Path) -> ExitCo
     };
     let unit = package::source(count);
     let invocation = package::invocation_reference();
-    let request = match package::replay_request(&fixture, &unit, &invocation) {
+    let request = match package::timed_replay_request(&fixture, &unit, &invocation) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("replay request refused: {error}");
@@ -471,6 +476,8 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     #[cfg(feature = "counters")]
     let (result, parse_calls) =
         fsl_bench::counters::replay_with_parse_calls(request, &packages, limits, &mut output_owner);
+    #[cfg(feature = "counters")]
+    let parse_calls = Some(parse_calls);
     #[cfg(not(feature = "counters"))]
     let (result, parse_calls) = {
         let decoded = fsl_replay::decode_replay_request(request, limits);
@@ -490,7 +497,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
                 &mut output_owner,
                 &storage,
             )),
-            0_u64,
+            None,
         )
     };
     let row = package::ReplayProbeRow {
@@ -499,7 +506,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
         peak_rss_kib: peak_rss_kib(),
         parse_calls_per_source_document: parse_calls,
         source_documents: 1,
-        succeeded: result.is_ok(),
+        succeeded: result.as_ref().is_ok_and(package::replay_completed),
     };
     println!("{row}");
     if row.peak_rss_kib.is_none() {
@@ -509,6 +516,7 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     if row.succeeded {
         ExitCode::SUCCESS
     } else {
+        eprintln!("replay/request failed: {result:?}");
         ExitCode::FAILURE
     }
 }
@@ -728,7 +736,11 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
         "sample" => {
             let epsilon = u32::try_from(at(0)?).map_err(|e| AxisError(e.to_string()))?;
             let world = mc::service(epsilon, parser)?;
-            timed(&mut || mc::run_sample(&world, 1))
+            let count = sizes.get(1).copied().unwrap_or(1);
+            if count == 0 {
+                return Err(AxisError("zero workers".to_owned()));
+            }
+            timed(&mut || mc::run_sample(&world, count))
         }
         other => Err(AxisError(format!("unknown axis {other}"))),
     }
@@ -957,19 +969,21 @@ fn main() -> ExitCode {
             (Some("emit" | "read"), Some(count)) if count > 0 => {
                 probe_package(arguments[1].as_str(), count)
             }
-            (Some("replay/request"), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
+            (Some("replay/request"), Some(count))
+                if package::EMIT_MODEL_COUNTS.contains(&count) =>
+            {
                 probe_package("replay/request", count)
             }
             _ => usage(),
         },
         Some("package-fixture-worker") => match (size(arguments.get(1)), arguments.get(2)) {
-            (Some(count), Some(path)) if package::MODEL_COUNTS.contains(&count) => {
+            (Some(count), Some(path)) if package::EMIT_MODEL_COUNTS.contains(&count) => {
                 prepare_replay_probe_artifact(count, std::path::Path::new(path))
             }
             _ => usage(),
         },
         Some("package-replay-worker") => match (size(arguments.get(1)), arguments.get(2)) {
-            (Some(count), Some(path)) if package::MODEL_COUNTS.contains(&count) => {
+            (Some(count), Some(path)) if package::EMIT_MODEL_COUNTS.contains(&count) => {
                 replay_probe_worker(count, std::path::Path::new(path))
             }
             _ => usage(),

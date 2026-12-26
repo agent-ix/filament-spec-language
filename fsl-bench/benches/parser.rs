@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Parser benchmarks: wall time of one `fsl_cst::parse` call.
 //!
-//! - `parser/depth/<outcome>/<d>`: one function whose body nests `d`
-//!   parenthesis pairs. At the configured depth 5 and above is refused with
-//!   `resource_exhausted`; a refused parse is still timed, because the cost
-//!   of reaching the refusal is part of the measured outcome.
-//! - `parser/volume/<outcome>/<n>`: `n` one-line functions. 3,000 is
-//!   refused at the baseline (work budget).
+//! - `parser/depth/<outcome>/<d>` nests parenthesis pairs.
+//! - `parser/volume/<outcome>/<n>` generates one-line functions.
+//! Run the parse probe to locate admission boundaries for this revision.
 //!
 //! `<outcome>` (`admitted`, `recovered` or `refused`) is the input's parse
 //! outcome, decided once at setup: when a parser change turns a refusal
@@ -21,10 +18,10 @@ use fsl_bench::widen;
 use ix_trace_rs::trace;
 use std::hint::black_box;
 
-/// Depths either side of today's refusal boundary (4 parses, 5 refuses).
+/// Depth samples.
 const DEPTHS: [usize; 7] = [0, 1, 2, 3, 4, 5, 8];
 
-/// Function counts, up to one past today's volume refusal.
+/// Function counts.
 const VOLUMES: [usize; 5] = [100, 500, 1_000, 2_000, 3_000];
 
 #[trace("NFR-141-AC-11")]

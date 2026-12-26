@@ -151,6 +151,7 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
         .ok_or_else(|| format!("case {system}/{id} has no integer expect_exit"))?;
     let expected_exit = i32::try_from(expected_exit)
         .map_err(|_| format!("case {system}/{id} expect_exit does not fit i32"))?;
+    let command = current_command(system, id, command);
     let parts = command.split_whitespace().collect::<Vec<_>>();
     let (command, request) = match parts.as_slice() {
         ["analyze", request] => (CommandKind::Analyze, *request),
@@ -210,4 +211,34 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
         ));
     }
     Ok(elapsed)
+}
+
+// CommandLimits no longer admits the removed I2 work counter. Run just
+// this historical fixture under today's defaults and retain its exit oracle.
+fn current_command<'a>(system: &str, id: &str, command: &'a str) -> &'a str {
+    match (system, id, command) {
+        (
+            "lock",
+            "analyze-served-weak-each",
+            "analyze requests/analyze/served-weak-each.json --limit i2.work_units=50000000",
+        ) => "analyze requests/analyze/served-weak-each.json",
+        _ => command,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn analyze_steps_preserves_unrecognized_commands_for_rejection() {
+        let id = "analyze-served-weak-each";
+        let plain = "analyze requests/analyze/served-weak-each.json";
+        let old = format!("{plain} --limit i2.work_units=50000000");
+        assert_eq!(super::current_command("lock", id, &old), plain);
+        assert_eq!(super::current_command("other", id, &old), old);
+        assert_eq!(super::current_command("lock", "other", &old), old);
+        for setting in ["i2.steps=0", "i2.work_units=1", "other=100"] {
+            let changed = format!("{plain} --limit {setting}");
+            assert_eq!(super::current_command("lock", id, &changed), changed);
+        }
+    }
 }

@@ -1156,7 +1156,10 @@ fn parse_probe_estimate(output: &str, size: usize) -> Result<ProbeEstimate, Stri
     let Some(peak_rss_kib) = row.peak_rss_kib else {
         return Err(format!("probe report has no peak RSS measurement: {row}"));
     };
-    if peak_rss_kib == 0 || row.parse_calls_per_source_document == 0 {
+    let parse_calls_per_source_document = row
+        .parse_calls_per_source_document
+        .ok_or_else(|| format!("probe report has no parse count: {row}"))?;
+    if peak_rss_kib == 0 || parse_calls_per_source_document == 0 {
         return Err(format!(
             "probe report contains a zero RSS or parse-call value: {row}"
         ));
@@ -1164,7 +1167,7 @@ fn parse_probe_estimate(output: &str, size: usize) -> Result<ProbeEstimate, Stri
     Ok(ProbeEstimate {
         milliseconds: row.wall_ms,
         peak_rss_kib,
-        parse_calls_per_source_document: row.parse_calls_per_source_document,
+        parse_calls_per_source_document,
         source_documents: row.source_documents,
     })
 }
@@ -1714,11 +1717,16 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
-    #[trace("NFR-141-AC-4")]
+    #[trace("NFR-141-AC-4", "NFR-141-AC-5")]
     #[test]
     fn isolated_replay_probe_report_requires_numeric_peak_rss() {
         let measured = "axis=replay/request M=1 wall_ms=12.500 peak_rss_kib=32768 parse_calls_per_source_document=1 source_documents=1 succeeded=true";
         assert!(complete_probe_report(measured));
+        let no_counter = measured.replace(
+            "parse_calls_per_source_document=1",
+            "parse_calls_per_source_document=unavailable",
+        );
+        assert!(!complete_probe_report(&no_counter));
         let unavailable = "axis=replay/request M=1 wall_ms=12.500 peak_rss_kib=unavailable parse_calls_per_source_document=1 source_documents=1 succeeded=true";
         assert!(!complete_probe_report(unavailable));
     }
