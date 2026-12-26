@@ -1112,20 +1112,32 @@ impl<'a> MonitorSession<'a> {
             }
             if stamp <= assertion.watermark {
                 if let Some(ledger) = &self.ledger {
+                    let identity = match observation_in.position {
+                        MonitorPosition::Snapshot(bytes) => document_reference(bytes).map(|document| {
+                            fsl_replay_spine::spine::trace_input::document_identity(&document)
+                        }),
+                        MonitorPosition::Sample(_) => None,
+                    };
+                    let fingerprint = std::cell::OnceCell::new();
                     for (binding, entry) in ledger.entries() {
-                        let Some(boundary) = entry.expired_stamp(stamp) else {
+                        let Some(boundary) = entry.expired_position(stamp, |retained| {
+                            match observation_in.position {
+                                MonitorPosition::Snapshot(_) => identity.as_ref() == Some(&retained.identity),
+                                MonitorPosition::Sample(text) => {
+                                    let supplied = fingerprint.get_or_init(|| {
+                                        let absent = observation_in.missing.iter().map(|entry| entry.atom).collect::<Vec<_>>();
+                                        fsl_replay_clause::spine::clause::sample_fingerprint_with(text, &absent).ok()
+                                    });
+                                    supplied.as_ref().is_some_and(|fingerprint| retained.fingerprint.as_ref() == Some(fingerprint))
+                                }
+                            }
+                        }) else {
                             continue;
                         };
-                        let identity = match observation_in.position {
-                            MonitorPosition::Snapshot(bytes) => document_reference(bytes)
-                                .map(|document| {
-                                    fsl_replay_spine::spine::trace_input::document_identity(
-                                        &document,
-                                    )
-                                })
-                                .unwrap_or_else(|| "observation".to_owned()),
+                        let identity = identity.unwrap_or_else(|| match observation_in.position {
+                            MonitorPosition::Snapshot(_) => "observation".to_owned(),
                             MonitorPosition::Sample(_) => "record sample".to_owned(),
-                        };
+                        });
                         return Err(StageFailure::Refused(MonitorRefusal::Contradiction(
                             Box::new(ProgressRefusal::from(ProgressContradiction {
                                 dimension: ContradictedDimension::Completeness,
@@ -1527,7 +1539,8 @@ impl<'a> MonitorSession<'a> {
             &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_replay::spine::Advance, ClauseRefusal>,
     {
-        let step = self.calls + 1;
+        let step = self.calls.checked_add(1)
+            .ok_or_else(|| state_fault("counted-calls-fit-in-u64"))?;
         let last = seen.saturating_sub(1);
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
@@ -1582,7 +1595,7 @@ impl<'a> MonitorSession<'a> {
                             ledger.as_ref().unwrap_or(&fresh),
                             &binding,
                             assertion,
-                            self.limits.retained_identities,
+                            (self.limits.retained_identities, self.limits.clause.covered_positions),
                         )
                         .map_err(|disposition| match &*disposition {
                             ClauseDisposition::ProgressContradiction(_) => {
@@ -2497,6 +2510,11 @@ impl<'a> MonitorSession<'a> {
             newest => Some(newest.as_u64().ok_or_else(state_mismatch)?),
         };
         session.calls = object["calls"].as_u64().ok_or_else(state_mismatch)?;
+        if session.calls == u64::MAX || session.calls < session.seen
+            || (session.request.kind == MonitorTraceKind::Finite && session.calls != session.seen)
+        {
+            return Err(state_mismatch());
+        }
         session.assertion = match &object["assertion"] {
             Json::Null => None,
             value => Some(assertion_of(value).ok_or_else(state_mismatch)?),
@@ -2554,10 +2572,26 @@ impl<'a> MonitorSession<'a> {
         }
         for (index, saved) in clauses.iter().enumerate() {
             cancelled(cancel)?;
+            const SLOT_MEMBERS: &[&str] = &[
+                "state", "decided_state", "progress_state", "settled_step", "trigger",
+                "reading", "limited", "incomplete", "announced", "counts",
+            ];
+            let members = saved.as_object().ok_or_else(state_mismatch)?;
+            if members.len() != SLOT_MEMBERS.len()
+                || SLOT_MEMBERS.iter().any(|member| !members.contains_key(*member))
+            {
+                return Err(state_mismatch());
+            }
             let clause = session.request.clauses[index].clone();
             let node = session.node(&clause.name)?;
             let open = session.clause_open(&clause);
             let step = saved["settled_step"].as_u64();
+            let trigger = saved["trigger"].as_str();
+            if (trigger.is_none() && (!saved["trigger"].is_null() || !saved["settled_step"].is_null()))
+                || (trigger.is_some() && step.is_none_or(|step| step == 0 || step > session.calls))
+            {
+                return Err(state_mismatch());
+            }
             let slot = &mut session.slots[index];
             slot.announced = saved["announced"].as_bool().ok_or_else(state_mismatch)?;
             slot.counts = serde_json::from_value(saved["counts"].clone())

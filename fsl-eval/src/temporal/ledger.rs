@@ -146,12 +146,16 @@ impl LedgerEntry {
         self.monitor_boundary
     }
 
-    /// A covered stamp with no retained entry left to compare at that stamp.
-    pub fn expired_stamp(&self, stamp: u64) -> Option<MonitorCoverageBoundary> {
+    /// A covered position without its retained identity or sample fingerprint.
+    pub fn expired_position(
+        &self,
+        stamp: u64,
+        matches: impl Fn(&ObservedPosition) -> bool,
+    ) -> Option<MonitorCoverageBoundary> {
         let boundary = self.monitor_boundary?;
         (stamp <= boundary.expired_through
             && matches!(self.completeness, ProgressCompleteness::Complete { through } if stamp <= through)
-            && !self.covered().any(|position| position.stamp == stamp))
+            && !self.covered().any(|position| position.stamp == stamp && matches(position)))
         .then_some(boundary)
     }
 
@@ -215,7 +219,7 @@ impl ProgressLedger {
         assertion: ProgressAssertion,
         first: u64,
         positions: &[ObservedPosition],
-        limit: u64,
+        (limit, covered_positions): (u64, u64),
     ) -> Result<Self, LedgerRefusal> {
         let retained = self.entry(binding);
         let boundary = retained.and_then(LedgerEntry::monitor_boundary);
@@ -263,6 +267,13 @@ impl ProgressLedger {
         let mut entry = LedgerEntry::new(assertion, covered);
         entry.monitor_boundary = boundary;
         entry.limit_monitor_coverage(limit);
+        if u64::try_from(entry.covered.len()).unwrap_or(u64::MAX) > covered_positions {
+            return Err(LedgerRefusal::LimitReached(CoveredPositionsLimitReached {
+                limit: COVERED_POSITIONS_LIMIT,
+                value: covered_positions,
+                setting: COVERED_POSITIONS_SETTING,
+            }));
+        }
         let mut entries = self.entries.clone();
         entries.insert(binding.clone(), entry);
         Ok(Self { entries })
@@ -499,7 +510,7 @@ mod tests {
             .collect();
         let complete = |through| assertion(through, complete(through));
         let ledger = ProgressLedger::new()
-            .admit_monitor_window(&binding, complete(4), 0, &positions[..5], 4)
+            .admit_monitor_window(&binding, complete(4), 0, &positions[..5], (4, 4))
             .unwrap();
         let held = ledger.entry(&binding).unwrap();
         assert_eq!(
@@ -521,7 +532,7 @@ mod tests {
         let restored = ProgressLedger::from_entries([(binding.clone(), restored)]);
         for ledger in [ledger, restored] {
             let refusal = ledger
-                .admit_monitor_window(&binding, complete(4), 0, &positions[..1], 4)
+                .admit_monitor_window(&binding, complete(4), 0, &positions[..1], (4, 4))
                 .unwrap_err();
             assert!(
                 matches!(refusal, LedgerRefusal::Contradiction(ProgressContradiction {
@@ -533,12 +544,12 @@ mod tests {
             );
             assert_eq!(
                 ledger
-                    .admit_monitor_window(&binding, complete(4), 1, &positions[1..2], 4)
+                .admit_monitor_window(&binding, complete(4), 1, &positions[1..2], (4, 4))
                     .unwrap(),
                 ledger
             );
             let advanced = ledger
-                .admit_monitor_window(&binding, complete(5), 5, &positions[5..], 4)
+                .admit_monitor_window(&binding, complete(5), 5, &positions[5..], (4, 4))
                 .unwrap();
             assert_eq!(
                 advanced

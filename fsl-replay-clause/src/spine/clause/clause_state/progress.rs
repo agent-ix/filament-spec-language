@@ -227,7 +227,7 @@ impl ClauseProgress {
         ledger: &ProgressLedger,
         binding: &LedgerBinding,
         assertion: ProgressAssertion,
-        retained_identities: u64,
+        (retained_identities, covered_positions): (u64, u64),
     ) -> Result<ProgressLedger, Box<ClauseDisposition>> {
         let mut positions = self.positions.clone();
         if self.timestamped {
@@ -261,7 +261,7 @@ impl ClauseProgress {
                 assertion,
                 self.first,
                 &observed,
-                retained_identities,
+                (retained_identities, covered_positions),
             )
             .map_err(progress_refusal)?;
         let covered = positions

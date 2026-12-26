@@ -78,7 +78,7 @@ pub use package_selection::{
 /// The absence set is FR-194/FR-641 `missing` content: a changed absence at a
 /// covered index changes the fingerprint (FR-993). An empty set fingerprints
 /// only the sample's canonical bytes.
-pub(crate) fn sample_fingerprint_with(
+pub fn sample_fingerprint_with(
     text: &str,
     absent: &[u64],
 ) -> Result<String, filament_semantic_value::catalog::InternalFault> {
@@ -651,7 +651,7 @@ fn admit_carried_progress(
             assertion,
             u64::try_from(from).unwrap_or(u64::MAX),
             &positions,
-            limit,
+            (limit, covered_positions),
         ),
         None => ledger.admit_continued(binding, assertion, covered, &positions, covered_positions),
     }
