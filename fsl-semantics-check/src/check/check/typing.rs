@@ -4211,10 +4211,15 @@ impl<'a> Typer<'a> {
         let ValueType::Collection(source) = &local.value_type else {
             return Ok(false);
         };
-        if !matches!(
-            source.kind(),
-            CollectionKind::Sequence | CollectionKind::OrderedSet
-        ) || source.element() != &ValueType::Collection(frame.collection_type.clone())
+        if !matches!(source.kind(), CollectionKind::Sequence | CollectionKind::OrderedSet) {
+            return Ok(false);
+        }
+        let ValueType::Collection(indexed_result) = source.element() else {
+            return Ok(false);
+        };
+        if indexed_result.kind() != frame.collection_type.kind()
+            || indexed_result.bound() != frame.collection_type.bound()
+            || indexed_result.element() != frame.collection_type.element()
         {
             return Ok(false);
         }
@@ -4234,7 +4239,7 @@ impl<'a> Typer<'a> {
         let Some((minimum, maximum)) = self.static_range(index, &index.location)? else {
             return Ok(false);
         };
-        Ok(minimum >= Integer::zero() && bound.minimum().clone() > maximum)
+        Ok(minimum >= Integer::zero() && Integer::from(bound.minimum()) > maximum)
     }
 
     /// Check the next key or value, then build the checked map once every
