@@ -1024,7 +1024,6 @@ mod tests {
             .expect("native expected identity")
     }
 
-    #[trace("FR-226-AC-13")]
     #[test]
     fn deep_projection_stack_capacity_requests_grow_quadratically_not_cubically() {
         fn requested_profile_bytes(depth: usize) -> u64 {
@@ -1061,7 +1060,6 @@ mod tests {
         );
     }
 
-    #[trace("FR-226-AC-13")]
     #[test]
     fn deep_projection_stack_admission_refuses_before_allocating() {
         let key = node("root", Vec::new());
