@@ -5,8 +5,8 @@
 use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_package_base::CheckedPackage;
 use fsl_package_base::obligation_identity::ObligationIdentity;
+use fsl_package_base::CheckedPackage;
 
 /// Why an identity could not be minted. The claim refuses; no identity is
 /// ever produced from an error.

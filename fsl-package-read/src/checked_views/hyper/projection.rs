@@ -134,7 +134,11 @@ impl BarePackage<'_> {
         let hyper = crate::resolve_hyper_root(self.package(), claim, bounds, storage)?
             .map_err(|_| malformed(claim))?;
         let wrapper = self
-            .node_by_key(hyper.body().ok_or_else(|| malformed(claim))?, bounds, storage)?
+            .node_by_key(
+                hyper.body().ok_or_else(|| malformed(claim))?,
+                bounds,
+                storage,
+            )?
             .ok_or_else(|| malformed(claim))?;
         let filament_contract_model::CheckedTerm::Application { arguments, .. } = &wrapper.body
         else {

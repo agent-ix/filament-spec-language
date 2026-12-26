@@ -61,8 +61,11 @@ fn routes(
     .expect("strict package read");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
-    let supply = fsl_package::source_supply(&read, witness_bounds, &witness_storage).expect("original source witnesses");
-    let bare = supply.bare(&read, witness_bounds, &witness_storage).expect("witnesses join");
+    let supply = fsl_package::source_supply(&read, witness_bounds, &witness_storage)
+        .expect("original source witnesses");
+    let bare = supply
+        .bare(&read, witness_bounds, &witness_storage)
+        .expect("witnesses join");
     let owner = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
@@ -72,7 +75,10 @@ fn routes(
     )
     .expect("package model input")
     .with_reference_budget(
-        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            witness_bounds,
+            &witness_storage,
+        )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1 << 24,
         },
@@ -102,7 +108,11 @@ fn run(
         ModelCheckRequest {
             subject: ModelSubject {
                 simulation: subject.simulation.clone(),
-                proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                proof_bounds: subject
+                    .proof_bounds
+                    .iter()
+                    .map(FixtureCheckedCopy::fixture_copy)
+                    .collect(),
             },
             workers: 1,
             temporal_clock_selections: &[],
@@ -161,7 +171,14 @@ fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
             assert!(!certificate.states.is_empty());
             let request = ModelCheckRequest::certificate_request_over(
                 |subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
                 },
                 subject,
                 &[],

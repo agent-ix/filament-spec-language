@@ -70,7 +70,10 @@ fn request<'a>(
 
 /// Run `run` over the model input of `world`'s genuine emission, bound to
 /// its original native context.
-fn with_input<T>(world: &World, run: impl FnOnce(PackageModelInput<'_>, SharedReference) -> T) -> T {
+fn with_input<T>(
+    world: &World,
+    run: impl FnOnce(PackageModelInput<'_>, SharedReference) -> T,
+) -> T {
     let emit = fsl_package::EmitLimits::fixture();
     let graph = world.package.checker_record();
     let selections = [fsl_package::temporal_clock_selection(

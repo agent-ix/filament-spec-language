@@ -17,8 +17,8 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_exact::{
-    Bounds, DecimalType, Integer, Presence, Rational, RationalDomain, Stop, StorageBox, StorageBudget,
-    TextType, ValueType,
+    Bounds, DecimalType, Integer, Presence, Rational, RationalDomain, Stop, StorageBox,
+    StorageBudget, TextType, ValueType,
 };
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;

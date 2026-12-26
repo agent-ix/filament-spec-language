@@ -353,9 +353,7 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
     use filament_checked::key::DeclarationKey;
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
-    use fsl_replay::{
-        ProbabilityCheckSubject, ProbabilityDocumentLimits, ProbabilitySubjectInput,
-    };
+    use fsl_replay::{ProbabilityCheckSubject, ProbabilityDocumentLimits, ProbabilitySubjectInput};
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
     let text = source(
         "holds(m.attempts = 0) until holds(m.delivered)",
@@ -374,30 +372,32 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
     let snapshots = [(document.clone(), SNAPSHOT.to_vec())]
         .into_iter()
         .collect();
-    let subject = super::bounded::with_route(&Cancel::new(), |ctx| ProbabilityCheckSubject::from_checked(
-        checked.package(),
-        ProbabilitySubjectInput {
-            packages: &packages,
-            snapshots: &snapshots,
-            initial: vec![document],
-            universes: vec![PopulationUniverse {
-                population: DeclarationKey {
-                    package: "test/link".to_owned(),
-                    node: "ix://test/link/msgs".to_owned(),
+    let subject = super::bounded::with_route(&Cancel::new(), |ctx| {
+        ProbabilityCheckSubject::from_checked(
+            checked.package(),
+            ProbabilitySubjectInput {
+                packages: &packages,
+                snapshots: &snapshots,
+                initial: vec![document],
+                universes: vec![PopulationUniverse {
+                    population: DeclarationKey {
+                        package: "test/link".to_owned(),
+                        node: "ix://test/link/msgs".to_owned(),
+                    },
+                    keys: vec!["m".to_owned()],
+                }],
+                limits: fsl_eval::simulation::model::SubjectRunLimits {
+                    normalization: stages.model,
+                    observation: ObservationLimits::default(),
+                    expansion: ExpansionLimits {
+                        max_candidates: 100_000,
+                    },
+                    emit: stages.package.emit(),
                 },
-                keys: vec!["m".to_owned()],
-            }],
-            limits: fsl_eval::simulation::model::SubjectRunLimits {
-                normalization: stages.model,
-                observation: ObservationLimits::default(),
-                expansion: ExpansionLimits {
-                    max_candidates: 100_000,
-                },
-                emit: stages.package.emit(),
             },
-        },
-        ctx,
-    ))
+            ctx,
+        )
+    })
     .unwrap();
     let graph = checked.package().checker_record();
     let claims = graph.checked().probabilistic_model().claims();

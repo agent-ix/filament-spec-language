@@ -645,21 +645,41 @@ mod tests {
             #[cfg(feature = "test-support")]
             fn extra() { crate::test_support::undefined_finite_kernel_report(); }
         "#;
-        write(root, "fsl-replay-clause/src/lib.rs", &format!("{LIB}{local}"));
-        assert!(problems(&dir).iter().any(|line| line.contains("caller in fsl-replay-clause")));
+        write(
+            root,
+            "fsl-replay-clause/src/lib.rs",
+            &format!("{LIB}{local}"),
+        );
+        assert!(problems(&dir)
+            .iter()
+            .any(|line| line.contains("caller in fsl-replay-clause")));
         write(root, "fsl-replay-clause/src/lib.rs", LIB);
-        write(root, "Cargo.toml", r#"[workspace]
+        write(
+            root,
+            "Cargo.toml",
+            r#"[workspace]
 members = ["fsl-replay", "fsl-replay-clause", "peer"]
-"#);
-        write(root, "peer/Cargo.toml", "[package]\nname = \"peer\"\nversion = \"0.1.0\"\n");
-        write(root, "peer/src/lib.rs", r#"
+"#,
+        );
+        write(
+            root,
+            "peer/Cargo.toml",
+            "[package]\nname = \"peer\"\nversion = \"0.1.0\"\n",
+        );
+        write(
+            root,
+            "peer/src/lib.rs",
+            r#"
             #[cfg(feature = "test-support")]
             mod inner {
                 use fsl_replay_clause::test_support as helper;
                 pub fn extra() { helper::undefined_finite_kernel_report(); }
             }
-        "#);
-        assert!(problems(&dir).iter().any(|line| line.contains("caller in peer")));
+        "#,
+        );
+        assert!(problems(&dir)
+            .iter()
+            .any(|line| line.contains("caller in peer")));
     }
 
     #[test]

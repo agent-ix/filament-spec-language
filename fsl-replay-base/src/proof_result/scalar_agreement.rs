@@ -708,6 +708,8 @@ mod value_tests {
             panic!("divergence must return its original value");
         };
         assert!(std::ptr::eq(value.as_ref(), original));
-        assert!(matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!"));
+        assert!(
+            matches!(value.as_ref(), Value::String(text) if text.as_str() == content.clone() + "!")
+        );
     }
 }

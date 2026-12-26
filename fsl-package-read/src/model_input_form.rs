@@ -172,7 +172,9 @@ impl BarePackage<'_> {
             {
                 continue;
             }
-            if form != UnreadModelForm::TimedModel && !(item_scope && form == UnreadModelForm::Hybrid) {
+            if form != UnreadModelForm::TimedModel
+                && !(item_scope && form == UnreadModelForm::Hybrid)
+            {
                 return Ok(Some((form, &node.node_id)));
             }
         }
@@ -271,9 +273,7 @@ fn transition_clause_locus() -> filament_contract_model::NativeJoinLocus {
 }
 
 #[implements("FR-630-AC-13")]
-fn transition_work(
-    budget: &mut InputPreparation<'_>,
-) -> Result<(), ImportedClauseFailure> {
+fn transition_work(budget: &mut InputPreparation<'_>) -> Result<(), ImportedClauseFailure> {
     Ok(budget.poll()?)
 }
 
@@ -309,12 +309,9 @@ impl<'a> TransitionNodeIndex<'a> {
             while low < high {
                 budget.poll()?;
                 let middle = low + (high - low) / 2;
-                let order = crate::wire_id::compare_node_ids_native(
-                    rows[middle].0,
-                    &node.node_id,
-                    budget,
-                )
-                .map_err(crate::input_preparation::InputPreparationFailure::from)?;
+                let order =
+                    crate::wire_id::compare_node_ids_native(rows[middle].0, &node.node_id, budget)
+                        .map_err(crate::input_preparation::InputPreparationFailure::from)?;
                 if order.is_le() {
                     low = middle + 1;
                 } else {
@@ -399,7 +396,10 @@ fn transition_is_covered<'p>(
     node: &CheckedSemanticNodeV2,
     refinements: &[crate::RefinementView<'_>],
     model: Option<&fsl_semantics::model::state::StateModel>,
-    clauses: &mut Vec<(&'p CheckedSemanticNodeV2, &'p filament_contract_model::ClaimNameRow)>,
+    clauses: &mut Vec<(
+        &'p CheckedSemanticNodeV2,
+        &'p filament_contract_model::ClaimNameRow,
+    )>,
     transition_index: &mut Option<TransitionNodeIndex<'p>>,
     budget: &mut InputPreparation<'_>,
 ) -> Result<bool, ImportedClauseFailure> {
@@ -565,7 +565,8 @@ fn transition_is_covered<'p>(
         }
         let Some(row) = budget.at_locus(transition_clause_locus(), |budget| {
             transition_clause_row(package, id, budget)
-        })? else {
+        })?
+        else {
             return Ok(false);
         };
         if model.is_some() {
@@ -678,7 +679,8 @@ fn transition_clause_row<'p>(
         budget.poll()?;
         if !crate::wire_id::compare_node_ids_native(&row.declaration, id, budget)
             .map_err(crate::input_preparation::InputPreparationFailure::from)?
-            .is_eq() {
+            .is_eq()
+        {
             break;
         }
         if row.occurrence.role != CheckedOccurrenceRole::Claim {
@@ -688,8 +690,11 @@ fn transition_clause_row<'p>(
         if let Some(previous) = selected {
             let held = &previous.declaration_region;
             budget.poll()?;
-            if (&candidate.source.authority, &candidate.source.identity, candidate.start)
-                >= (&held.source.authority, &held.source.identity, held.start)
+            if (
+                &candidate.source.authority,
+                &candidate.source.identity,
+                candidate.start,
+            ) >= (&held.source.authority, &held.source.identity, held.start)
             {
                 continue;
             }

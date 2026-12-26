@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original observed-temporal settlement and wire retention oracle.
 use crate::observed_temporal_fixture::{
-    observed_replay_request, replay_observed, rewrite_observed_payload,
-    ObservedReplayExpectation,
+    observed_replay_request, replay_observed, rewrite_observed_payload, ObservedReplayExpectation,
 };
 use crate::temporal_input_fixture::Unit;
 use filament_semantic_value::catalog::Category;
@@ -170,6 +169,9 @@ fn observed_temporal_replay_retains_short_incomplete_and_mismatched_values() {
     ));
     assert_eq!(replayed.category(), Category::Incomplete);
     let stop = replayed.stop().expect("the stop is retained");
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
     assert_eq!(stop.setting, Some("value.integer_bits"));
 }

@@ -30,9 +30,11 @@ fn retracting_the_latest_occurrence_of_a_role_keeps_the_others() {
     map.retract_last(&node, OccurrenceRole::Declaration);
     map.retract_last(&node, OccurrenceRole::Claim);
 
-    let left: Vec<_> = map.iter(exact)
+    let left: Vec<_> = map
+        .iter(exact)
         .expect("identities rank")
-        .map(|(_, _, span)| *span).collect();
+        .map(|(_, _, span)| *span)
+        .collect();
     assert_eq!(left, ["anchor", "earlier"]);
 }
 

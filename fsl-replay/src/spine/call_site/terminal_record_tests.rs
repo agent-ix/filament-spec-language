@@ -14,8 +14,8 @@ use ix_trace_rs::trace;
 #[test]
 fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
     use filament_semantic_value::catalog::InternalFault;
-    use fsl_replay_base::test_support::fixture_identifier;
     use fsl_foundation::QualifiedName;
+    use fsl_replay_base::test_support::fixture_identifier;
 
     let compile = CallSiteRefusal::Compile {
         code: Code::StaleDependency,

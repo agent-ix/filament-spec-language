@@ -615,15 +615,14 @@ fn braking2_restored_nodes_match_fspec_vectors() {
     });
     let (bounds, storage) = crate::emit::tests::execution();
     crate::wire_id::resolve_operand_slots_bounded(&mut vector_document, &bounds, &storage)
-    .expect("vector references resolve in their published holders");
+        .expect("vector references resolve in their published holders");
     let vector_nodes = vector_document["semantic_graph"]["nodes"]
         .as_array()
         .unwrap();
     let (base, expected) = vector_nodes.split_at(base.len());
     let vectors = WireGraph::of_package_value(&vector_document, &bounds, &storage)
         .expect("resolved vector graph");
-    let emitted = WireGraph::of_package_value(&wire, &bounds, &storage)
-        .expect("the emitted graph");
+    let emitted = WireGraph::of_package_value(&wire, &bounds, &storage).expect("the emitted graph");
     let key_text = |graph: &WireGraph, id: &Value| {
         crate::emit::tests::key_text(
             &graph
@@ -885,12 +884,8 @@ fn read_back_hybrids(emission: &Emission, wire: &Value) -> HybridRead {
         &evidence,
     )
     .unwrap_or_else(|failure| panic!("the I2 read admits the package: {failure:?}"));
-    read_hybrids(
-        &read.into_value().admitted,
-        &execution().0,
-        &execution().1,
-    )
-    .expect("the package reads back")
+    read_hybrids(&read.into_value().admitted, &execution().0, &execution().1)
+        .expect("the package reads back")
 }
 
 /// Each read model equals the checked model of its name, and each read claim

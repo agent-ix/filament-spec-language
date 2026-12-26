@@ -469,14 +469,12 @@ fn store_buffering_model() -> SelectedModel {
             operation("Core", "read", &[("src", "Cell")], &["r"]),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(
-            &package,
-            ModelNormalizationLimits::UNLIMITED,
-            crate::check::test_exact::bounds(),
-            crate::check::test_exact::storage(),
-        )
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    ) else {
         panic!("the store-buffering model normalizes");
     };
     SelectedModel {
@@ -955,7 +953,10 @@ fn a_refused_protocol_leaves_later_protocols_access_records() {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{source}: {refusals:?}"));
-        let checked = graph.checked().protocol(name).expect("the checked protocol");
+        let checked = graph
+            .checked()
+            .protocol(name)
+            .expect("the checked protocol");
         let records = checked
             .memory()
             .accesses()

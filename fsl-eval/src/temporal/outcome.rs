@@ -348,9 +348,9 @@ impl TemporalRefusal {
 #[cfg(test)]
 mod retained_family_tests {
     use super::*;
+    use filament_exact::{PhysicalStop, StorageClass};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
-    use filament_exact::{PhysicalStop, StorageClass};
     use fsl_foundation::semantic_incomplete::IncompleteFields;
     use ix_trace_rs::trace;
     use std::sync::Arc;

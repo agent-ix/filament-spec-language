@@ -515,7 +515,9 @@ mod tests {
         )
         .expect_err("the actual engine entry returns the route's stop");
         assert_eq!(
-            error.native_prefix().and_then(NativeProtocolPrefixRefusal::cancellation),
+            error
+                .native_prefix()
+                .and_then(NativeProtocolPrefixRefusal::cancellation),
             expected.cancellation()
         );
     }

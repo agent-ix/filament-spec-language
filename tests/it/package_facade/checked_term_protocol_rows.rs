@@ -84,7 +84,7 @@ fn wire(package: &CheckedPackage) -> Value {
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     )
-        .expect("every operand slot names its emitted node");
+    .expect("every operand slot names its emitted node");
     wire
 }
 
@@ -394,7 +394,8 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
             }
         })
         .collect::<Vec<_>>();
-    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency, &bounds, &storage).unwrap());
+    dependencies
+        .sort_by_key(|dependency| graph.key_of_value(dependency, &bounds, &storage).unwrap());
     wrong_kind["semantic_graph"]["nodes"][clause_position]["dependencies"] =
         Value::Array(dependencies);
     let refusal = protocol_owner_refusal(&wrong_kind, &domain);
@@ -414,7 +415,8 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
         .clone();
     dependencies.retain(|dependency| dependency != &owner);
     dependencies.push(other_model);
-    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency, &bounds, &storage).unwrap());
+    dependencies
+        .sort_by_key(|dependency| graph.key_of_value(dependency, &bounds, &storage).unwrap());
     dependencies.dedup();
     emitted["semantic_graph"]["nodes"][clause_position]["dependencies"] =
         Value::Array(dependencies);
@@ -607,7 +609,7 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-            .expect("every operand slot names its emitted node");
+        .expect("every operand slot names its emitted node");
         (package, wire, emission.source_map().clone())
     };
     let (base_package, base, base_map) = compile(&source(&format!("{call_from} {call_both}")));

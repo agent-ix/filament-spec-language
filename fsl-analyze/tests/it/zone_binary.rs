@@ -3,12 +3,12 @@
 
 #[path = "../support/claims.rs"]
 pub mod claims;
-#[path = "../support/world.rs"]
-mod shared_world;
 #[path = "../support/route.rs"]
 mod route;
 #[path = "../support/schedule_source.rs"]
 mod schedule_source;
+#[path = "../support/world.rs"]
+mod shared_world;
 
 mod analyze_cli_support;
 #[allow(
@@ -46,6 +46,7 @@ mod litmus;
 mod model_intake_support;
 mod model_settle_support;
 mod open_upper_rover;
+mod prepared_key_paths;
 mod provider_schema_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
@@ -60,7 +61,6 @@ mod stack_safe_support;
 mod stack_safe_zone_live;
 mod task_automaton_crosscheck;
 mod task_automaton_lowering;
-mod prepared_key_paths;
 mod task_product_certificate;
 mod task_product_producer;
 #[allow(

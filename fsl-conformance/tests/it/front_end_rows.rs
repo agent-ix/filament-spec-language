@@ -125,8 +125,8 @@ fn the_incomplete_cells_are_one_below_the_counter_their_input_reaches() {
         };
         if verb == Verb::Package {
             use fsl_replay::spine::{
-                check, package, parse, select, DependencyInput, PackageEmissionLimits, ParseRequest,
-                SpineLimits,
+                check, package, parse, select, DependencyInput, PackageEmissionLimits,
+                ParseRequest, SpineLimits,
             };
             let fixture = FixtureContext::new().with_limits(case.parameters.accounting);
             let bounds = fixture.bounds();

@@ -728,13 +728,8 @@ where
                 AtomReading::True => letter = letter.with(atom),
                 AtomReading::False => {}
                 AtomReading::Undefined(cause) => {
-                    let site = self.site(
-                        node,
-                        None,
-                        UndefinedLocus::Atom(*formula_atom),
-                        None,
-                        ctx,
-                    )?;
+                    let site =
+                        self.site(node, None, UndefinedLocus::Atom(*formula_atom), None, ctx)?;
                     let kind = CounterexampleKind::UndefinedEvaluation(UndefinedEvaluation {
                         site,
                         cause,
@@ -878,16 +873,8 @@ mod tests {
         let ab = || vec![lane(1, b"a", b"", None), lane(2, b"b", b"", None)];
         let ba = || vec![lane(2, b"b", b"", None), lane(1, b"a", b"", None)];
         assert_eq!(
-            store
-                .intern(ab(), u64::MAX)
-                .expect("ab")
-                .handle
-                .index(),
-            store
-                .intern(ba(), u64::MAX)
-                .expect("ba")
-                .handle
-                .index()
+            store.intern(ab(), u64::MAX).expect("ab").handle.index(),
+            store.intern(ba(), u64::MAX).expect("ba").handle.index()
         );
     }
 

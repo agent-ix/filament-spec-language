@@ -2,8 +2,7 @@
 
 use super::*;
 use filament_contract_model::{
-    CheckedNodePathSegment, CheckedSourceRef, NativeJoinLocus,
-    NativeJoinLocusSource,
+    CheckedNodePathSegment, CheckedSourceRef, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{CancelCause, Stop};
 use ix_trace_rs::trace;

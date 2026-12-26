@@ -813,8 +813,11 @@ mod tests {
         let spellings = spellings();
         let read = |unit: &str, name: &str| match spellings.spelled(Some(&source(unit)), name) {
             Spelled::Model(found) => found.map(|name| {
-                name.checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
-                    .expect("within the fixture limits")
+                name.checked_copy(
+                    crate::check::test_exact::bounds(),
+                    crate::check::test_exact::storage(),
+                )
+                .expect("within the fixture limits")
             }),
             Spelled::Other => panic!("{name} is a model spelling"),
         };

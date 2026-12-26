@@ -36,7 +36,7 @@ fn replay(
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("fixture clause identity copies within bounds");
+    .expect("fixture clause identity copies within bounds");
     let role = filament_exact::Role::construct(
         node.claim().role().as_str().to_owned(),
         fixture.bounds(),
@@ -56,7 +56,7 @@ fn replay(
             fixture.bounds(),
             fixture.storage(),
         )
-            .expect("fixture occurrence identity copies within bounds"),
+        .expect("fixture occurrence identity copies within bounds"),
         origin,
     );
     crate::model_intake_support::replay_model_trace(

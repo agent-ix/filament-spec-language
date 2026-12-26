@@ -312,8 +312,8 @@ fn check_event_window_routes(
         let key = package_owner
             .prepare_node_key(&bare, &row.declaration, &bounds, &storage)
             .expect("the exact emitted policy declaration");
-        let role = Role::construct("claim".to_owned(), &bounds, &storage)
-            .expect("the claim role admits");
+        let role =
+            Role::construct("claim".to_owned(), &bounds, &storage).expect("the claim role admits");
         let origin = Origin::construct(role, row.occurrence, &bounds, &storage)
             .expect("the original claim occurrence admits");
         let occurrence = OccurrenceKey::new(key, origin);

@@ -656,9 +656,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             return Err(error.clone());
         }
         result.map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-                self.record_stop(stop)
-            }
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => self.record_stop(stop),
             other => NativeProtocolPrefixRefusal::Key(other),
         })
     }

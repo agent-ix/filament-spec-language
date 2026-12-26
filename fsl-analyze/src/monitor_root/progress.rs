@@ -443,7 +443,8 @@ impl PlanRoot {
         }
         // Retain one index into the original immutable checked source slice.
         selection_budget.storage(std::mem::size_of::<usize>())?;
-        let (_, source, time_source_slot) = selected_time_source_bounded(&self, &mut selection_budget)?;
+        let (_, source, time_source_slot) =
+            selected_time_source_bounded(&self, &mut selection_budget)?;
         let association = progress.association()?;
         check_observation_selection(
             &association,
@@ -544,7 +545,9 @@ impl PlanRoot {
             let mut plans = package.monitor_plans();
             let final_plan = plans.next().ok_or(PlanAuthorityRefusal::FinalEmission)?;
             selection_budget.poll()?;
-            if plans.next().is_some() || !selection_budget.checked_node(final_plan.clause(), declaration)? {
+            if plans.next().is_some()
+                || !selection_budget.checked_node(final_plan.clause(), declaration)?
+            {
                 return Err(PlanAuthorityRefusal::FinalEmission);
             }
             let mut named = false;
@@ -571,20 +574,17 @@ impl PlanRoot {
                 role: CheckedOccurrenceRole::Claim,
                 ordinal: claim.occurrence().origin().ordinal(),
             };
-            let clock = match final_plan.clock_for_claim_bounded(
-                declaration,
-                &occurrence,
-                bounds,
-                storage,
-            ) {
-                Ok(clock) => clock,
-                Err(CheckedMonitorClockBoundedReadError::Refused(error)) => {
-                    return Err(PlanAuthorityRefusal::ClockRead(error));
-                }
-                Err(CheckedMonitorClockBoundedReadError::Stopped(stop)) => {
-                    return Err(PlanAuthorityRefusal::Stopped(stop));
-                }
-            };
+            let clock =
+                match final_plan.clock_for_claim_bounded(declaration, &occurrence, bounds, storage)
+                {
+                    Ok(clock) => clock,
+                    Err(CheckedMonitorClockBoundedReadError::Refused(error)) => {
+                        return Err(PlanAuthorityRefusal::ClockRead(error));
+                    }
+                    Err(CheckedMonitorClockBoundedReadError::Stopped(stop)) => {
+                        return Err(PlanAuthorityRefusal::Stopped(stop));
+                    }
+                };
             time_source::checked_period(&package, clock.clock(), row, &mut selection_budget)?
         };
         progress.association_canonical_bytes()?;

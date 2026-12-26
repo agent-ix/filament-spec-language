@@ -2,7 +2,7 @@
 //! S1 parser inputs: complete-V1 source text for `fsl_cst::parse`, and the
 //! classification of what one parse returned.
 
-use fsl_cst::{SyntaxLimits, ParsedSource, ParserContext};
+use fsl_cst::{ParsedSource, ParserContext, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::implements;
 

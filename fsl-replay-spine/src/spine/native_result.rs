@@ -1083,9 +1083,7 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 && matches!(value.category, Category::Incomplete)
                 && refusal.code == "invalid_runtime_input"
                 && refusal.cause.as_deref() == Some("missing-member");
-            if !absent_member
-                && catalog_category(&refusal.code) != Some(value.category.as_str())
-            {
+            if !absent_member && catalog_category(&refusal.code) != Some(value.category.as_str()) {
                 return Err(invalid(
                     "disposition.category",
                     "category disagrees with refusal catalog code",

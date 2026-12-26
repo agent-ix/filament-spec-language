@@ -18,9 +18,9 @@
 //! change that made these walks iterative) the test overflows its stack and
 //! aborts (SIGABRT); at b43bda9f30 (the parent of this Block) it passes.
 
-use fsl_analyze::protocol_analysis::recording::{assess_recording, RecordingVerdict};
 use filament_eval::StorageLimits;
 use filament_exact::Cancel;
+use fsl_analyze::protocol_analysis::recording::{assess_recording, RecordingVerdict};
 use fsl_replay_base::test_support::scalar_limits;
 use ix_trace_rs::trace;
 use serde_json::json;

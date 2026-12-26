@@ -686,9 +686,7 @@ impl<C: CatalogCoded, P> StageFailure<C, P> {
             Self::Limit(_)
             | Self::LimitWithPayload(_, _)
             | Self::Cancelled(_)
-            | Self::Stopped(_) => {
-                Category::Incomplete
-            }
+            | Self::Stopped(_) => Category::Incomplete,
             Self::Fault(fault) => fault.category(),
             Self::Refused(cause) => match Code::from_code(cause.catalog_code().code()) {
                 Some(code) if code.is_unsupported() => Category::Unsupported,

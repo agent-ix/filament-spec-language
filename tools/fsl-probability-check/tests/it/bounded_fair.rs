@@ -12,13 +12,8 @@ const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
 
 fn bounded_fair_proof(source: &str, snapshot: &[u8], domain: &[u8], kernel: bool) -> Value {
-    let (request, settlement) = request_with_mode(
-        source,
-        snapshot,
-        ExactProbLimits::default(),
-        domain,
-        kernel,
-    );
+    let (request, settlement) =
+        request_with_mode(source, snapshot, ExactProbLimits::default(), domain, kernel);
     request.unwrap_or_else(|| panic!("bounded-fair source emits its document: {settlement:?}"))
 }
 

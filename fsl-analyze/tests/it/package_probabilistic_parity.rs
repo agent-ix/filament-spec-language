@@ -571,8 +571,9 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source handoff compiles for evaluator comparison");
-    let packages = fsl_model_intake::package_input([LINK_MODEL], fixture_bounds(), fixture_storage())
-        .expect("the Link model admits");
+    let packages =
+        fsl_model_intake::package_input([LINK_MODEL], fixture_bounds(), fixture_storage())
+            .expect("the Link model admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
@@ -677,7 +678,11 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
             predicate,
             checked.checked().scope().types(),
             &objects,
-            Some(bounded_object_reference(over, fixture_bounds(), fixture_storage())),
+            Some(bounded_object_reference(
+                over,
+                fixture_bounds(),
+                fixture_storage(),
+            )),
             Vec::new(),
             &mut exec,
         )
@@ -686,9 +691,16 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() 
         .evaluate_probability_predicate(ProbabilityPredicateInput {
             claim: package_form.occurrence().unwrap(),
             predicate: package_predicate,
-            types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
+            types: bare
+                .world(fixture_bounds(), fixture_storage())
+                .expect("the package world")
+                .types(),
             objects: &objects,
-            over: Some(bounded_object_reference(over, fixture_bounds(), fixture_storage())),
+            over: Some(bounded_object_reference(
+                over,
+                fixture_bounds(),
+                fixture_storage(),
+            )),
             further: Vec::new(),
             ctx: &mut exec,
         })

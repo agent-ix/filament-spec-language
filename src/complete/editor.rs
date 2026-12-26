@@ -13,8 +13,8 @@ mod checking;
 use authoring::{CompilerInputs, Snapshot};
 use fsl_replay::spine::PreparedPositionInputs;
 use fsl_semantics::check::{
-    AuthoringDeclarationIdentity, CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile,
-    ResolvedDeclarationType,
+    AuthoringDeclarationIdentity, CheckedCompletion, CompletionAnswer, HyperBindingSlot,
+    PositionProfile, ResolvedDeclarationType,
 };
 
 /// Owner-issued identity of one immutable authoring snapshot.

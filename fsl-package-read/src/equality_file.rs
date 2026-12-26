@@ -24,9 +24,9 @@ use filament_contract_model::{
 use filament_exact::{
     BoundedQuantityType, Bounds, CardinalityBound, CarriedQuantityType, CollectionKind,
     CollectionType, DecimalType, EffectiveId, EnumShape, FloatType, IeeeWidth, Integer,
-    IntegerInterval, Location, MapType, NodeKey, OriginalDeclarationKey, Quantity,
-    QuantityCarrier, RationalDomain, RoundingMode, Stop, StorageBudget, TextProfile, TextType,
-    UnitId, ValueType, VariantId,
+    IntegerInterval, Location, MapType, NodeKey, OriginalDeclarationKey, Quantity, QuantityCarrier,
+    RationalDomain, RoundingMode, Stop, StorageBudget, TextProfile, TextType, UnitId, ValueType,
+    VariantId,
 };
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use ix_trace_rs::implements;
@@ -1835,10 +1835,7 @@ impl ReadEqualityRows {
         application: &CheckedNodeId,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        LeasedEqualityDecision,
-        EqualityDecisionFailure,
-    > {
+    ) -> Result<LeasedEqualityDecision, EqualityDecisionFailure> {
         bounds.poll().map_err(EqualityDecisionFailure::Stopped)?;
         if self.package != package.name() {
             return Err(EqualityDecisionFailure::Witness(
@@ -1867,10 +1864,12 @@ impl ReadEqualityRows {
                 storage,
             )
             .map_err(|error| match error {
-                AdmittedEqualityBoundedReadError::Stopped(stop) =>
-                    EqualityDecisionFailure::Stopped(stop),
-                AdmittedEqualityBoundedReadError::Refused(_) =>
+                AdmittedEqualityBoundedReadError::Stopped(stop) => {
+                    EqualityDecisionFailure::Stopped(stop)
+                }
+                AdmittedEqualityBoundedReadError::Refused(_) => {
                     EqualityDecisionFailure::Witness(EqualityWitnessRefusal::Unknown)
+                }
             })
     }
 
@@ -1881,10 +1880,7 @@ impl ReadEqualityRows {
         application: &CheckedNodeId,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        LeasedEqualityDecision,
-        EqualityDecisionFailure,
-    > {
+    ) -> Result<LeasedEqualityDecision, EqualityDecisionFailure> {
         self.decision_impl(package, application, bounds, storage)
     }
 
@@ -1896,10 +1892,7 @@ impl ReadEqualityRows {
         application: &CheckedNodeId,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        LeasedEqualityDecision,
-        EqualityDecisionFailure,
-    > {
+    ) -> Result<LeasedEqualityDecision, EqualityDecisionFailure> {
         self.decision_impl(package, application, bounds, storage)
     }
 

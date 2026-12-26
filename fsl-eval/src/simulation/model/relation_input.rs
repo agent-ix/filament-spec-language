@@ -81,7 +81,10 @@ impl ModelRelationDescriptor {
         if selected.executions() != relation.executions()
             || selected.execution_aliases() != relation.execution_aliases()
             || selected.aliases() != relation.aliases()
-            || !selected.body().identity().ptr_eq(relation.body().identity())
+            || !selected
+                .body()
+                .identity()
+                .ptr_eq(relation.body().identity())
         {
             return Err(fault());
         }
@@ -174,11 +177,12 @@ impl ModelRelationDescriptor {
         storage: &StorageBudget,
     ) -> Result<Self, fsl_package_read::BareSelectionFailure> {
         let projected = package.project_model_relation(form, bounds, storage)?;
-        let parameters = copy_parameters(projected.parameters(), bounds, storage).map_err(|stop| {
-            fsl_package_read::BareSelectionFailure::Slot(
-                fsl_package_read::SlotSelectionFailure::Stopped(stop),
-            )
-        })?;
+        let parameters =
+            copy_parameters(projected.parameters(), bounds, storage).map_err(|stop| {
+                fsl_package_read::BareSelectionFailure::Slot(
+                    fsl_package_read::SlotSelectionFailure::Stopped(stop),
+                )
+            })?;
         Ok(Self::from_parts(RelationDescriptorParts {
             occurrence: form.occurrence().clone(),
             name: form.name().to_owned(),

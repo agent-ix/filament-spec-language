@@ -22,13 +22,9 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
     let [row] = emission.equality_producer_identity_rows() else {
         panic!("one equality")
     };
-    let witness = crate::emit::equality_reader::equality_witness(
-        &emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("budgeted witness");
+    let witness =
+        crate::emit::equality_reader::equality_witness(&emission, &admitted, &bounds, &storage)
+            .expect("budgeted witness");
     let bytes = witness
         .to_bytes(&admitted, &bounds, &storage)
         .expect("authentic equality bytes");
@@ -65,7 +61,10 @@ fn producer_and_bytes_equality_share_the_decision_and_refuse_without_storage() {
     .expect_err("no storage admits no decision");
     assert!(matches!(
         failure.stop(),
-        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound: 0,
+            ..
+        }))
     ));
     assert!(matches!(
         read.decision(&admitted, row.checked_node(), &bounds, &empty),
@@ -83,20 +82,12 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
     let Read::Verified { admitted, .. } = read_back(&emission) else {
         panic!("native reader admits")
     };
-    let identities = crate::emit::identity_rows::identity_rows(
-        &emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("original identities");
-    let witness = crate::emit::equality_reader::equality_witness(
-        &emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("budgeted witness");
+    let identities =
+        crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+            .expect("original identities");
+    let witness =
+        crate::emit::equality_reader::equality_witness(&emission, &admitted, &bounds, &storage)
+            .expect("budgeted witness");
     let bytes = witness
         .to_bytes(&admitted, &bounds, &storage)
         .expect("owner bytes");
@@ -134,7 +125,10 @@ fn bare_admission_retains_equality_and_refuses_without_storage() {
         .expect_err("no storage admits no package");
     assert!(matches!(
         error.stop(),
-        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound: 0,
+            ..
+        }))
     ));
     assert_eq!(empty.live(), 0);
 }

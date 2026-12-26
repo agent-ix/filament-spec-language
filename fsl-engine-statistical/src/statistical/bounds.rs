@@ -107,11 +107,7 @@ fn sqrt_at(x: &Rational, bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsF
 /// Bounds on an alternating series whose terms decrease in magnitude past
 /// `partial`: the partial sum and the partial sum plus the next, signed,
 /// term.
-fn alternating(
-    partial: Rational,
-    next_term: &Rational,
-    n: &Numbers<'_>,
-) -> Result<Interval, Stop> {
+fn alternating(partial: Rational, next_term: &Rational, n: &Numbers<'_>) -> Result<Interval, Stop> {
     let other = n.add(&partial, next_term)?;
     Ok(if n.lt(&other, &partial)? {
         Interval {
@@ -159,8 +155,14 @@ fn pi(bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
     let small = atan(&quotient(&n.int(1)?, &n.int(239)?, n)?, bits, n)?;
     let (sixteen, four) = (n.int(16)?, n.int(4)?);
     Ok(Interval {
-        lower: n.sub(&n.mul(&fifth.lower, &sixteen)?, &n.mul(&small.upper, &four)?)?,
-        upper: n.sub(&n.mul(&fifth.upper, &sixteen)?, &n.mul(&small.lower, &four)?)?,
+        lower: n.sub(
+            &n.mul(&fifth.lower, &sixteen)?,
+            &n.mul(&small.upper, &four)?,
+        )?,
+        upper: n.sub(
+            &n.mul(&fifth.upper, &sixteen)?,
+            &n.mul(&small.lower, &four)?,
+        )?,
     })
 }
 
@@ -182,12 +184,7 @@ fn inverse_root_two_pi(bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFai
 /// first term past `z²` whose successor is below `2^-bits`; from there its
 /// terms decrease in magnitude, so the partial sum and the next term bound
 /// it.
-fn phi(
-    z: &Rational,
-    c: &Interval,
-    bits: u64,
-    n: &Numbers<'_>,
-) -> Result<Interval, BoundsFailure> {
+fn phi(z: &Rational, c: &Interval, bits: u64, n: &Numbers<'_>) -> Result<Interval, BoundsFailure> {
     let series = phi_series(z, bits, n)?;
     let zero = n.int(0)?;
     let product_lower = if n.ge(&series.lower, &zero)? {
@@ -335,18 +332,11 @@ mod tests {
             .integer(&BigInt::parse_bytes(digits.as_bytes(), 10).expect("decimal digits"))
             .expect("an integer");
         n.rational(&value)
-            .and_then(|whole| {
-                whole.divided_by_power_of_ten(scale, n.bounds(), n.storage())
-            })
+            .and_then(|whole| whole.divided_by_power_of_ten(scale, n.bounds(), n.storage()))
             .expect("a decimal")
     }
 
-    fn within(
-        bounds: &Interval,
-        truth_lower: &Rational,
-        truth_upper: &Rational,
-        n: &Numbers<'_>,
-    ) {
+    fn within(bounds: &Interval, truth_lower: &Rational, truth_upper: &Rational, n: &Numbers<'_>) {
         assert!(
             n.le(&bounds.lower, truth_lower).expect("order"),
             "lower bound above the value"
@@ -357,7 +347,8 @@ mod tests {
         );
         let width = n.sub(&bounds.upper, &bounds.lower).expect("width");
         assert!(
-            n.lt(&width, &epsilon(64, n).expect("epsilon")).expect("order"),
+            n.lt(&width, &epsilon(64, n).expect("epsilon"))
+                .expect("order"),
             "bounds wider than 2^-64"
         );
     }
@@ -369,7 +360,12 @@ mod tests {
         // √2 = 1.41421356237309504880168872420969807856967187537694…
         let lower = decimal("141421356237309504880168872420969807856", 38, &n);
         let upper = decimal("141421356237309504880168872420969807857", 38, &n);
-        within(&sqrt(&n.int(2).expect("2"), &n).expect("√2"), &lower, &upper, &n);
+        within(
+            &sqrt(&n.int(2).expect("2"), &n).expect("√2"),
+            &lower,
+            &upper,
+            &n,
+        );
         let exact = sqrt(&n.int(9).expect("9"), &n).expect("√9");
         assert_eq!(exact.lower, n.int(3).expect("3"));
         assert!(n.gt(&exact.upper, &n.int(3).expect("3")).expect("order"));
@@ -402,18 +398,19 @@ mod tests {
                 quotient(&n.int(1).expect("1"), &n.int(100).expect("100"), &n).expect("1/100"),
                 "2326347874040841100885606163346911723351817",
             ),
-            (
-                tenth(10),
-                "6361340902404056204695375828265221679203937",
-            ),
+            (tenth(10), "6361340902404056204695375828265221679203937"),
         ] {
             let z = normal_quantile_upper(&delta, &n).expect("a quantile");
             let lower = decimal(digits, 42, &n);
             let upper = n.add(&lower, &tenth(42)).expect("sum");
-            assert!(n.ge(&z, &upper).expect("order"), "the upper end is below the quantile");
+            assert!(
+                n.ge(&z, &upper).expect("order"),
+                "the upper end is below the quantile"
+            );
             let gap = n.sub(&z, &lower).expect("gap");
             assert!(
-                n.lt(&gap, &epsilon(64, &n).expect("epsilon")).expect("order"),
+                n.lt(&gap, &epsilon(64, &n).expect("epsilon"))
+                    .expect("order"),
                 "the upper end is not within 2^-64"
             );
         }

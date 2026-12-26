@@ -1334,10 +1334,12 @@ pub fn strongly_connected_components_bounded(
 ) -> Result<Vec<Vec<usize>>, BoundedCompositionGraphRefusal> {
     let mut provision = BoundedCompositionProvision {
         bounds,
-        held: storage.reserve(0).map_err(BoundedCompositionGraphRefusal::Stopped)?,
+        held: storage
+            .reserve(0)
+            .map_err(BoundedCompositionGraphRefusal::Stopped)?,
     };
-    let mut components = crate::check::scc::components(successors, &mut provision).map_err(
-        |error| match error {
+    let mut components =
+        crate::check::scc::components(successors, &mut provision).map_err(|error| match error {
             crate::check::scc::Error::Stopped(refusal) => refusal,
             crate::check::scc::Error::InvalidSuccessor { row, index, len } => {
                 CompositionGraphRefusal::IndexOutOfRange { row, index, len }.into()
@@ -1345,10 +1347,11 @@ pub fn strongly_connected_components_bounded(
             crate::check::scc::Error::Allocation(error) => {
                 CompositionGraphRefusal::Allocation(error).into()
             }
-        },
-    )?;
+        })?;
     for component in &mut components {
-        bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)?;
+        bounds
+            .poll()
+            .map_err(BoundedCompositionGraphRefusal::Stopped)?;
         component.sort_unstable();
     }
     Ok(components)
@@ -1374,7 +1377,9 @@ impl crate::check::scc::VisitBound for BoundedCompositionProvision<'_> {
     type Error = BoundedCompositionGraphRefusal;
 
     fn poll(&mut self) -> Result<(), Self::Error> {
-        self.bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)
+        self.bounds
+            .poll()
+            .map_err(BoundedCompositionGraphRefusal::Stopped)
     }
 
     fn visit(&mut self, _row: usize) -> Result<(), Self::Error> {
@@ -1382,10 +1387,8 @@ impl crate::check::scc::VisitBound for BoundedCompositionProvision<'_> {
     }
 
     fn reserve_entries(&mut self, amount: u128) -> Result<(), Self::Error> {
-        let bytes = u64::try_from(
-            amount.saturating_mul(std::mem::size_of::<usize>() as u128),
-        )
-        .unwrap_or(u64::MAX);
+        let bytes = u64::try_from(amount.saturating_mul(std::mem::size_of::<usize>() as u128))
+            .unwrap_or(u64::MAX);
         let total = self.held.bytes().saturating_add(bytes);
         self.held
             .resize(total)
@@ -1477,19 +1480,12 @@ mod bounded_components_tests {
     #[test]
     fn bounded_components_release_their_storage_when_the_walk_ends() {
         let graph = vec![vec![1], vec![0]];
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 32);
-        strongly_connected_components_bounded(
-            &graph,
-            crate::check::test_exact::bounds(),
-            &storage,
-        )
-        .unwrap();
-        strongly_connected_components_bounded(
-            &graph,
-            crate::check::test_exact::bounds(),
-            &storage,
-        )
-        .unwrap();
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 32);
+        strongly_connected_components_bounded(&graph, crate::check::test_exact::bounds(), &storage)
+            .unwrap();
+        strongly_connected_components_bounded(&graph, crate::check::test_exact::bounds(), &storage)
+            .unwrap();
         assert_eq!(storage.live(), 0);
     }
 }

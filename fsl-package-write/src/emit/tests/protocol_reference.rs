@@ -162,7 +162,9 @@ fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
         unit,
         vec![super::config_version_model(false)],
         Vec::new(),
-     &bounds, &storage)
+        &bounds,
+        &storage,
+    )
     .expect("the declarations assemble")
     .check_with_protocol_results(
         CheckMode::Linked,

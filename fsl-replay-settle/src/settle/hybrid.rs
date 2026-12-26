@@ -100,15 +100,10 @@ pub fn settle_hybrid_answer(
         }
     };
     let settled = match verdict {
-        HybridVerdict::Solved(result) => {
-            result.settle_certified_for(input, certificate, bounds)
+        HybridVerdict::Solved(result) => result.settle_certified_for(input, certificate, bounds),
+        HybridVerdict::Refuted(candidate) => {
+            HybridSettlement::from_provider_certified_for(input, *candidate, certificate, bounds)
         }
-        HybridVerdict::Refuted(candidate) => HybridSettlement::from_provider_certified_for(
-            input,
-            *candidate,
-            certificate,
-            bounds,
-        ),
         HybridVerdict::Unsupported(construct) => {
             return Err(HybridTerminalRefusal::Unsupported(Box::new(construct)))
         }
@@ -131,7 +126,11 @@ pub fn settle_hybrid_answer(
     let storage = if decisive && matches!(subject, HybridTerminalSubject::Source(_)) {
         let bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContextInput>()
             .saturating_add(occurrence.origin().role().as_str().len());
-        match ctx.bounds().poll().and_then(|()| ctx.builder().reserve(filament_exact::length_amount(bytes))) {
+        match ctx
+            .bounds()
+            .poll()
+            .and_then(|()| ctx.builder().reserve(filament_exact::length_amount(bytes)))
+        {
             Ok(storage) => Some(storage),
             Err(stop) => return Err(HybridTerminalRefusal::Retention(Box::new(settled), stop)),
         }

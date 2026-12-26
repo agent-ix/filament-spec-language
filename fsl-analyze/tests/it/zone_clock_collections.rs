@@ -6,9 +6,9 @@
 //! EN-6.
 
 use filament_exact::Cancel;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_replay::CounterexampleKind;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{
@@ -154,7 +154,10 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
                         .unwrap_or_else(|stop| std::panic::panic_any(stop))
             })
             .map(|(index, place)| {
-                (place.slots()[0], after.clocks().values()[index].fixture_copy())
+                (
+                    place.slots()[0],
+                    after.clocks().values()[index].fixture_copy(),
+                )
             })
             .collect();
         assert_eq!(
@@ -169,7 +172,9 @@ temporal Stable using inf over (c: M::Call) clock "model-steps" on origin {{ alw
         else {
             panic!("the infinite-trace profile reads positions");
         };
-        let letters = system.clause_letters(node, &exec).expect("the clause's letters");
+        let letters = system
+            .clause_letters(node, &exec)
+            .expect("the clause's letters");
         let instance = ModelInstance {
             population: filament_checked::key::DeclarationKey {
                 package: "test/timed".to_owned(),
@@ -263,8 +268,7 @@ fn en6_settles_the_bare_clock_counts() {
 
     let unbounded = bare_clocks(0, None, false);
     let system: ModelSystem<'_> = unbounded.system();
-    let timed =
-        TimedSystem::with_max_clocks(
+    let timed = TimedSystem::with_max_clocks(
         &system,
         "M",
         std::num::NonZeroU64::new(2).expect("2"),

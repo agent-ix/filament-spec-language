@@ -405,7 +405,10 @@ fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
                                     recorded,
                                     offered,
                                 } => vec![
-                                    ("node", fsl_foundation::identity_text::node_for_message(node)),
+                                    (
+                                        "node",
+                                        fsl_foundation::identity_text::node_for_message(node),
+                                    ),
                                     ("recorded", format!("{recorded:?}")),
                                     ("offered", format!("{offered:?}")),
                                 ],
@@ -415,8 +418,14 @@ fn fault_of_leaf(refusal: &CompileRefusal) -> Option<InternalFault> {
                                     offered,
                                 } => vec![
                                     ("declaration", format!("{declaration:?}")),
-                                    ("recorded", fsl_foundation::identity_text::node_for_message(recorded)),
-                                    ("offered", fsl_foundation::identity_text::node_for_message(offered)),
+                                    (
+                                        "recorded",
+                                        fsl_foundation::identity_text::node_for_message(recorded),
+                                    ),
+                                    (
+                                        "offered",
+                                        fsl_foundation::identity_text::node_for_message(offered),
+                                    ),
                                 ],
                             },
                             _ => Vec::new(),
@@ -454,9 +463,7 @@ pub enum FrontEndStop {
     Fault(InternalFault),
 }
 
-pub fn refusal_or_fault(
-    failure: FrontEndFailure,
-) -> Result<Box<CompileRefusal>, FrontEndStop> {
+pub fn refusal_or_fault(failure: FrontEndFailure) -> Result<Box<CompileRefusal>, FrontEndStop> {
     match failure {
         StageFailure::Refused(refusal) => Ok(refusal),
         StageFailure::RefusedWithPayload(refusal, _) => Ok(*refusal),
@@ -1760,12 +1767,17 @@ pub(super) fn parse_inventory_clause(
     body: &str,
     limits: SourceLimits,
     cancel: &Cancel,
-) -> Result<Staged<Result<fsl_forms::StateClauseForm, fsl_forms::ClauseTextRefusal>>, FrontEndFailure> {
-    let input_bytes = fsl_forms::CLAUSE_TEXT_OFFSET.saturating_add(body.len()).saturating_add(3);
+) -> Result<Staged<Result<fsl_forms::StateClauseForm, fsl_forms::ClauseTextRefusal>>, FrontEndFailure>
+{
+    let input_bytes = fsl_forms::CLAUSE_TEXT_OFFSET
+        .saturating_add(body.len())
+        .saturating_add(3);
     stage(cancel, &|_| Some(input_bytes), || {
         let parsed = fsl_forms::parse_clause_form(context, body, limits, cancel);
         match parsed {
-            Err(fsl_forms::ClauseTextRefusal::Source(diagnostic)) if diagnostic.limit().is_some() => {
+            Err(fsl_forms::ClauseTextRefusal::Source(diagnostic))
+                if diagnostic.limit().is_some() =>
+            {
                 Err(Box::new(CompileRefusal::Source(diagnostic)))
             }
             other => Ok(other),
@@ -1829,8 +1841,8 @@ pub fn select_units(
             .iter()
             .map(|unit| unit.unit().selections().models.as_slice())
             .collect();
-        let models = admit_units(&selections, packages, limits, bounds, storage)
-            .map_err(|refusal| {
+        let models =
+            admit_units(&selections, packages, limits, bounds, storage).map_err(|refusal| {
                 let source = admitted
                     .units()
                     .iter()
@@ -1840,7 +1852,7 @@ pub fn select_units(
                                 && selection.identity == refusal.identity
                                 && selection.span == refusal.span
                         })
-                })
+                    })
                     .map(|unit| unit.source().reference());
                 Box::new(CompileRefusal::Intake {
                     region: source.and_then(|source| region(source, refusal.span)),
@@ -2226,7 +2238,12 @@ pub fn check_units_controlled<W: SourceWriter>(
                     })
                 };
             let build_provenance = BuildProvenance { limits };
-            let type_report = type_report(package.checker_record(), source.reference(), bounds, storage)?;
+            let type_report = type_report(
+                package.checker_record(),
+                source.reference(),
+                bounds,
+                storage,
+            )?;
             let protocol_check_sites =
                 protocol_check_sites(parsed, package.checker_record(), &type_report);
             checked_units.push(CheckedUnit {
@@ -2500,11 +2517,14 @@ pub fn package_with_temporal_selections_and_probe(
     probe: &mut dyn fsl_package::test_support::EmitProbe,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
-        checked, selections, limits, cancel,
+        checked,
+        selections,
+        limits,
+        cancel,
         |_owner, package, selections, limits, cancel, output| {
             let probe = std::cell::RefCell::new(probe);
-            let produced = fsl_package::original_source_operation(package)?
-                .emit(&fsl_package::EmitRequest::new(limits)
+            let produced = fsl_package::original_source_operation(package)?.emit(
+                &fsl_package::EmitRequest::new(limits)
                     .selections(selections)
                     .cancel(cancel)
                     .probe(&probe)
@@ -2539,80 +2559,81 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
         &std::sync::OnceLock<(fsl_semantics::check::SourceUseIdentity, pkg::EmittedPackage)>,
     ) -> Result<ProtocolProvision<'a>, pkg::EmitRefusal>,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
-    stage(
-        cancel,
-        &|_| None,
-        || -> Result<EmittedUnit, StageError> {
-            for selection in selections {
-                let (_, _, selection_source, selection_span, _) =
+    stage(cancel, &|_| None, || -> Result<EmittedUnit, StageError> {
+        for selection in selections {
+            let (_, _, selection_source, selection_span, _) =
+                fsl_package_base::internal::temporal_clock_selection_fields(selection);
+            let source_is_compiled = checked
+                .sources
+                .iter()
+                .any(|source| selection_source == source.reference())
+                || checked
+                    .libraries
+                    .iter()
+                    .any(|source| selection_source == source.reference());
+            if !source_is_compiled {
+                return Err(Box::new(CompileRefusal::Emit(
+                    fsl_package_base::EmitRefusal::SurplusTemporalClockSelection {
+                        source_ref: selection_source.clone(),
+                        span: selection_span,
+                    },
+                    None,
+                ))
+                .into());
+            }
+        }
+        let own: Vec<_> = selections
+            .iter()
+            .filter(|selection| {
+                let (_, _, selection_source, _, _) =
                     fsl_package_base::internal::temporal_clock_selection_fields(selection);
-                let source_is_compiled = checked
+                checked
                     .sources
                     .iter()
-                    .any(|source| selection_source == source.reference())
-                    || checked
-                        .libraries
+                    .any(|source| source.reference() == selection_source)
+            })
+            .cloned()
+            .collect();
+        // E4 continues the source-use owner retained by the original
+        // check and linked package.
+        let mut owner = W::begin_for_e4(limits.emit(), cancel);
+        let output = std::sync::OnceLock::new();
+        let mut protocol_emission = produce(
+            owner.as_mut(),
+            &checked.package,
+            &own,
+            limits.emit(),
+            cancel,
+            &output,
+        )
+        .map_err(emit_refusal)?;
+        let results = merge_emission_results(
+            &checked.protocol_results,
+            lifecycle_emission_results(&protocol_emission, &checked.source),
+        );
+        let emission = match &protocol_emission.aggregate {
+            ProtocolEmissionAggregate::Emitted => {
+                if checked.protocol_failure.is_some()
+                    || results
                         .iter()
-                        .any(|source| selection_source == source.reference());
-                if !source_is_compiled {
-                    return Err(Box::new(CompileRefusal::Emit(
-                        fsl_package_base::EmitRefusal::SurplusTemporalClockSelection {
-                            source_ref: selection_source.clone(),
-                            span: selection_span,
+                        .any(|result| matches!(result, super::ProtocolResult::Refused { .. }))
+                {
+                    let refusal = checked.protocol_failure.as_ref().map_or_else(
+                        || {
+                            Box::new(CompileRefusal::Emit(
+                                fsl_package_base::EmitRefusal::ProtocolResultInvariant,
+                                None,
+                            ))
                         },
-                        None,
-                    ))
-                    .into());
+                        |failure| Box::new(failure.to_refusal()),
+                    );
+                    return Err(StageError::with_protocol_results(refusal, results));
                 }
-            }
-            let own: Vec<_> = selections
-                .iter()
-                .filter(|selection| {
-                    let (_, _, selection_source, _, _) =
-                        fsl_package_base::internal::temporal_clock_selection_fields(selection);
-                    checked
-                        .sources
-                        .iter()
-                        .any(|source| source.reference() == selection_source)
-                })
-                .cloned()
-                .collect();
-            // E4 continues the source-use owner retained by the original
-            // check and linked package.
-            let mut owner = W::begin_for_e4(limits.emit(), cancel);
-            let output = std::sync::OnceLock::new();
-            let mut protocol_emission = produce(
-                owner.as_mut(),
-                &checked.package,
-                &own,
-                limits.emit(),
-                cancel,
-                &output,
-            )
-            .map_err(emit_refusal)?;
-            let results = merge_emission_results(
-                &checked.protocol_results,
-                lifecycle_emission_results(&protocol_emission, &checked.source),
-            );
-            let emission = match &protocol_emission.aggregate {
-                ProtocolEmissionAggregate::Emitted => {
-                    if checked.protocol_failure.is_some()
-                        || results
-                            .iter()
-                            .any(|result| matches!(result, super::ProtocolResult::Refused { .. }))
-                    {
-                        let refusal = checked.protocol_failure.as_ref().map_or_else(
-                            || {
-                                Box::new(CompileRefusal::Emit(
-                                    fsl_package_base::EmitRefusal::ProtocolResultInvariant,
-                                    None,
-                                ))
-                            },
-                            |failure| Box::new(failure.to_refusal()),
-                        );
-                        return Err(StageError::with_protocol_results(refusal, results));
-                    }
-                    protocol_emission.emission.take().map(Arc::new).ok_or_else(|| {
+                protocol_emission
+                    .emission
+                    .take()
+                    .map(Arc::new)
+                    .ok_or_else(|| {
                         Box::new(CompileRefusal::Emit(
                             fsl_package_base::EmitRefusal::NothingToEmit {
                                 omitted: Vec::new(),
@@ -2620,63 +2641,62 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
                             None,
                         ))
                     })?
-                }
-                ProtocolEmissionAggregate::Refused { .. } => {
-                    let refusal = checked.protocol_failure.as_ref().map_or_else(
-                        || {
-                            Box::new(check_failure(
-                                checked
-                                    .package
-                                    .checker_record()
-                                    .protocol_refusals()
-                                    .iter()
-                                    .flat_map(|refused| {
-                                        checked
-                                            .package
-                                            .checker_record()
-                                            .retained_protocol_refusals(&refused.declaration)
-                                    })
-                                    .map(|refusal| (refusal, None)),
-                            ))
-                        },
-                        |failure| Box::new(failure.to_refusal()),
-                    );
-                    return Err(StageError::with_protocol_results(refusal, results));
-                }
-                ProtocolEmissionAggregate::Incomplete { primary } => {
-                    let limit =
-                        LimitExceeded::new(primary.kind.setting(), primary.limit, primary.actual)
-                            .at(primary.region.clone().map(Locus::Region));
-                    return Err(StageError::with_protocol_results(
-                        Box::new(CompileRefusal::Limit(limit)),
-                        results,
-                    ));
-                }
-            };
-            let original = checked.package.checker_record();
-            if emission.artifact_identity() != original.source()
-                || emission.package().name() != checked.package.checked().package_name()
-                || !output.get().is_some_and(|(graph, bytes)| {
-                    graph.matches(original) && bytes.same_output(emission.package())
-                })
-            {
-                return Err(emit_refusal(pkg::EmitRefusal::SourceUseContextChanged).into());
             }
-            let sources = checked
-                .sources
-                .iter()
-                .chain(&checked.libraries)
-                .cloned()
-                .collect();
-            Ok(EmittedUnit {
-                emission,
-                sources,
-                static_subject: checked.static_subject.clone(),
-                build_provenance: checked.build_provenance,
-                admitted_context: (),
+            ProtocolEmissionAggregate::Refused { .. } => {
+                let refusal = checked.protocol_failure.as_ref().map_or_else(
+                    || {
+                        Box::new(check_failure(
+                            checked
+                                .package
+                                .checker_record()
+                                .protocol_refusals()
+                                .iter()
+                                .flat_map(|refused| {
+                                    checked
+                                        .package
+                                        .checker_record()
+                                        .retained_protocol_refusals(&refused.declaration)
+                                })
+                                .map(|refusal| (refusal, None)),
+                        ))
+                    },
+                    |failure| Box::new(failure.to_refusal()),
+                );
+                return Err(StageError::with_protocol_results(refusal, results));
+            }
+            ProtocolEmissionAggregate::Incomplete { primary } => {
+                let limit =
+                    LimitExceeded::new(primary.kind.setting(), primary.limit, primary.actual)
+                        .at(primary.region.clone().map(Locus::Region));
+                return Err(StageError::with_protocol_results(
+                    Box::new(CompileRefusal::Limit(limit)),
+                    results,
+                ));
+            }
+        };
+        let original = checked.package.checker_record();
+        if emission.artifact_identity() != original.source()
+            || emission.package().name() != checked.package.checked().package_name()
+            || !output.get().is_some_and(|(graph, bytes)| {
+                graph.matches(original) && bytes.same_output(emission.package())
             })
-        },
-    )
+        {
+            return Err(emit_refusal(pkg::EmitRefusal::SourceUseContextChanged).into());
+        }
+        let sources = checked
+            .sources
+            .iter()
+            .chain(&checked.libraries)
+            .cloned()
+            .collect();
+        Ok(EmittedUnit {
+            emission,
+            sources,
+            static_subject: checked.static_subject.clone(),
+            build_provenance: checked.build_provenance,
+            admitted_context: (),
+        })
+    })
 }
 
 test_support_public!(pub(crate),
@@ -2815,9 +2835,9 @@ fn build_parsed_unit(
                     .expect("a non-empty diagnostic slice builds a refusal");
                 let diagnostic = &parsed.diagnostics()[0];
                 let report = ParseReport::from_parsed(&parsed);
-                if let Some(results) =
-                    bounded_protocol_results_around_nonprotocol_diagnostic(&parsed, diagnostic, cancel)
-                {
+                if let Some(results) = bounded_protocol_results_around_nonprotocol_diagnostic(
+                    &parsed, diagnostic, cancel,
+                ) {
                     return Err(StageError::with_protocol_results(refusal, results)
                         .with_parsed_report(report));
                 }
@@ -2852,9 +2872,10 @@ fn observe_source_tokens(parsed: &ParsedUnitSource, observation: &AuthoringObser
     let tokens = parsed.syntax().cst().tokens();
     let point = observation.byte_offset();
     let index = tokens.partition_point(|token| token.span().end <= point);
-    if let Some(token) = tokens.get(index).filter(|token| {
-        token.class() == fsl_cst::TokenClass::Token && token.span().start <= point
-    }) {
+    if let Some(token) = tokens
+        .get(index)
+        .filter(|token| token.class() == fsl_cst::TokenClass::Token && token.span().start <= point)
+    {
         observation.token_at_query(token.span());
         if token.kind() == fsl_cst::TokenKind::Identifier {
             observation.identifier_at_query();
@@ -3486,14 +3507,19 @@ fn admit_models(
     storage: &StorageBudget,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let raw = parsed.source().reference();
-    admit_unit(&parsed.unit.selections().models, packages, limits, bounds, storage)
-        .map_err(|refusal| {
-            Box::new(CompileRefusal::Intake {
-                region: region(raw, refusal.span),
-                refusal,
-            })
-        },
+    admit_unit(
+        &parsed.unit.selections().models,
+        packages,
+        limits,
+        bounds,
+        storage,
     )
+    .map_err(|refusal| {
+        Box::new(CompileRefusal::Intake {
+            region: region(raw, refusal.span),
+            refusal,
+        })
+    })
 }
 
 /// FR-366: parses the text of each type-level `Invariant` and `Guard` of `model`
@@ -3530,12 +3556,7 @@ fn parse_operation_clauses(
     let parser_context = fsl_cst::ParserContext::new();
     models
         .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_form(
-                &parser_context,
-                text,
-                limits,
-                cancel,
-            )
+            fsl_forms::parse_clause_form(&parser_context, text, limits, cancel)
         })
         .map_err(|failure| {
             Box::new(CompileRefusal::OperationClause {
@@ -3594,8 +3615,8 @@ fn emit_unit<W: SourceWriter>(
     cancel: &Cancel,
     limits: PackageEmissionLimits,
 ) -> Result<Arc<Emission>, Box<CompileRefusal>> {
-    let emission = W::dependency(package, selections, limits.emit(), cancel)
-        .map_err(emit_refusal)?;
+    let emission =
+        W::dependency(package, selections, limits.emit(), cancel).map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
         return Err(Box::new(CompileRefusal::Omitted(
             emission.omitted().to_vec(),
@@ -3779,7 +3800,11 @@ fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringOb
                         return;
                     }
                     if let CstElement::Node(index) = element {
-                        if let Some(node) = cst.nodes().get(*index).filter(|node| node.production() == Production::QualifiedName) {
+                        if let Some(node) = cst
+                            .nodes()
+                            .get(*index)
+                            .filter(|node| node.production() == Production::QualifiedName)
+                        {
                             qualified = Some(node.span());
                             break;
                         }
@@ -3795,8 +3820,16 @@ fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringOb
             if !observation.admit_source_work() {
                 return;
             }
-            let CstElement::Node(index) = element else { continue };
-            let Some(field) = cst.nodes().get(*index).filter(|field| field.production() == field_kind) else { continue };
+            let CstElement::Node(index) = element else {
+                continue;
+            };
+            let Some(field) = cst
+                .nodes()
+                .get(*index)
+                .filter(|field| field.production() == field_kind)
+            else {
+                continue;
+            };
             if let Some(token) = name(field) {
                 observation.record_field_token(record, position, token);
             }
@@ -3821,10 +3854,16 @@ fn authoring_dispatch_tokens(
         if !observation.admit_source_work() {
             return;
         }
-        let fsl_cst::CstElement::Token(index) = element else { continue };
-        let Some(token) = cst.tokens().get(*index)
+        let fsl_cst::CstElement::Token(index) = element else {
+            continue;
+        };
+        let Some(token) = cst
+            .tokens()
+            .get(*index)
             .filter(|token| token.class() == fsl_cst::TokenClass::Token)
-        else { continue };
+        else {
+            continue;
+        };
         suffix = match (suffix, token.spelling()) {
             // The parsed postfix grammar has already admitted this token as
             // MemberName, which includes words such as `size`.
@@ -3832,7 +3871,10 @@ fn authoring_dispatch_tokens(
             (Suffix::Member(member), b"(") => Suffix::Call(member),
             (Suffix::Call(member), b")") => {
                 observation.dispatch_token(
-                    fsl_foundation::Span { start: postfix.span().start, end: token.span().end },
+                    fsl_foundation::Span {
+                        start: postfix.span().start,
+                        end: token.span().end,
+                    },
                     member,
                 );
                 Suffix::Other
@@ -3885,13 +3927,20 @@ fn authoring_function_tokens(
                 }
             }
             if imported.is_none() {
-                for (slot, span) in declaration.parameter_spans().into_iter().flatten().enumerate() {
+                for (slot, span) in declaration
+                    .parameter_spans()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
                     if !observation.admit_source_work() {
                         return;
                     }
                     let start = tokens.partition_point(|token| token.span().start < span.start);
                     if let Some(token) = tokens.get(start) {
-                        if token.kind() == fsl_cst::TokenKind::Identifier && token.span().end <= span.end {
+                        if token.kind() == fsl_cst::TokenKind::Identifier
+                            && token.span().end <= span.end
+                        {
                             observation.formal_definition(index, slot, token.span());
                         }
                     }
@@ -4156,24 +4205,30 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             .iter()
             .map(|unit| unit.unit().selections().models.as_slice())
             .collect();
-        let models = admit_units(&selections, packages, limits.model, self.bounds, self.storage)
-                .map_err(|refusal| {
-                    let source = admitted
-                        .units()
-                        .iter()
-                        .find(|unit| {
-                            unit.unit().selections().models.iter().any(|selection| {
-                                selection.alias == refusal.alias
-                                    && selection.identity == refusal.identity
-                                    && selection.span == refusal.span
-                            })
-                        })
-                        .map(|unit| unit.source().reference());
-                    Box::new(CompileRefusal::Intake {
-                        region: source.and_then(|source| region(source, refusal.span)),
-                        refusal,
+        let models = admit_units(
+            &selections,
+            packages,
+            limits.model,
+            self.bounds,
+            self.storage,
+        )
+        .map_err(|refusal| {
+            let source = admitted
+                .units()
+                .iter()
+                .find(|unit| {
+                    unit.unit().selections().models.iter().any(|selection| {
+                        selection.alias == refusal.alias
+                            && selection.identity == refusal.identity
+                            && selection.span == refusal.span
                     })
-                })?;
+                })
+                .map(|unit| unit.source().reference());
+            Box::new(CompileRefusal::Intake {
+                region: source.and_then(|source| region(source, refusal.span)),
+                refusal,
+            })
+        })?;
         let models = parse_type_invariants(
             parse_operation_clauses(models, limits.source, cancel)?,
             limits.source,
@@ -4326,7 +4381,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 declarations.function_modes = modes.clone();
             }
             if let Some(observation) = self.authoring {
-                declarations = PackageDeclarations::with_authoring(declarations, observation.clone());
+                declarations =
+                    PackageDeclarations::with_authoring(declarations, observation.clone());
             }
         }
         // FR-354: the extensions the package's units were parsed against are
@@ -4367,8 +4423,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let mut source_use = W::begin(limits.package.emit(), self.bounds, self.storage);
         let expected_owner = source_use.source_use_owner();
         let mut checked = None;
-        let graph = match source_use.prepare(
-            fsl_semantics::check::SourcePreparation::new_with_execution(
+        let graph =
+            match source_use.prepare(fsl_semantics::check::SourcePreparation::new_with_execution(
                 declarations,
                 self.check_mode,
                 limits.checking,
@@ -4377,61 +4433,61 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 self.storage,
                 frame.raw == self.continuation_source,
                 &mut checked,
-            ),
-        ) {
-            Ok(()) => {
-                checked.ok_or_else(|| emit_refusal(pkg::EmitRefusal::SourceUseOwnerRequired))?
-            }
-            Err(failure) => {
-                let refusals = match failure {
-                    fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(refusals) => refusals,
-                    fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
-                        return Err(emit_refusal(W::source_refusal(refusal)))
-                    }
-                    fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
-                        return Err(emit_refusal(pkg::EmitRefusal::from(stop)))
-                    }
-                };
-                let mut refusals = pending.report(refusals);
-                if let Some(clocks) = by_name_clocks {
-                    super::clocks::normalize_check_clock_refusals(clocks, &mut refusals);
-                    if let Some(refusal) = refusals
-                        .first()
-                        .and_then(|refusal| super::clocks::check_clock_refusal(refusal, &regions))
-                    {
-                        return Err(refusal);
-                    }
+            )) {
+                Ok(()) => {
+                    checked.ok_or_else(|| emit_refusal(pkg::EmitRefusal::SourceUseOwnerRequired))?
                 }
-                let region = refusals.first().and_then(|refusal| match &*refusal.cause {
-                    CheckCause::EmptyPackage { .. } => {
-                        frame.source_units.first().and_then(|unit| {
-                            region(unit.source().reference(), language_header_span(unit))
-                        })
+                Err(failure) => {
+                    let refusals = match failure {
+                        fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(
+                            refusals,
+                        ) => refusals,
+                        fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                            refusal,
+                        ) => return Err(emit_refusal(W::source_refusal(refusal))),
+                        fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                            return Err(emit_refusal(pkg::EmitRefusal::from(stop)))
+                        }
+                    };
+                    let mut refusals = pending.report(refusals);
+                    if let Some(clocks) = by_name_clocks {
+                        super::clocks::normalize_check_clock_refusals(clocks, &mut refusals);
+                        if let Some(refusal) = refusals.first().and_then(|refusal| {
+                            super::clocks::check_clock_refusal(refusal, &regions)
+                        }) {
+                            return Err(refusal);
+                        }
                     }
-                    _ => regions
-                        .refusal_region(refusal)
-                        .or_else(|| match &*refusal.cause {
-                            CheckCause::MissingName(name)
-                                if frame.execution_points.contains_key(name) =>
-                            {
-                                SourceRegion::new(frame.raw.clone(), 0, 0).ok()
-                            }
-                            _ => None,
-                        }),
-                });
-                name_operand(&mut refusals, region.as_ref(), &frame.source_units);
-                let mut refusal_regions: Vec<_> = refusals
-                    .iter()
-                    .map(|refusal| regions.refusal_region(refusal))
-                    .collect();
-                if let Some(first_region) = refusal_regions.first_mut() {
-                    *first_region = region.clone();
+                    let region = refusals.first().and_then(|refusal| match &*refusal.cause {
+                        CheckCause::EmptyPackage { .. } => {
+                            frame.source_units.first().and_then(|unit| {
+                                region(unit.source().reference(), language_header_span(unit))
+                            })
+                        }
+                        _ => regions
+                            .refusal_region(refusal)
+                            .or_else(|| match &*refusal.cause {
+                                CheckCause::MissingName(name)
+                                    if frame.execution_points.contains_key(name) =>
+                                {
+                                    SourceRegion::new(frame.raw.clone(), 0, 0).ok()
+                                }
+                                _ => None,
+                            }),
+                    });
+                    name_operand(&mut refusals, region.as_ref(), &frame.source_units);
+                    let mut refusal_regions: Vec<_> = refusals
+                        .iter()
+                        .map(|refusal| regions.refusal_region(refusal))
+                        .collect();
+                    if let Some(first_region) = refusal_regions.first_mut() {
+                        *first_region = region.clone();
+                    }
+                    return Err(Box::new(check_failure(
+                        refusals.into_iter().zip(refusal_regions),
+                    )));
                 }
-                return Err(Box::new(check_failure(
-                    refusals.into_iter().zip(refusal_regions),
-                )));
-            }
-        };
+            };
         // The protocol continuation check keeps a refused state clause on the
         // graph instead of failing: report it the same way (FR-302).
         let graph = if graph.unit_refusals().is_empty() {
@@ -4573,7 +4629,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 .and_then(|import| region(&parent.raw, import.span));
             let view = W::dependencies(&package, self.limits.package.emit(), Some(&self.admitted))
                 .and_then(|dependencies| {
-                    let closure = pkg::ClosureProvision::new(dependencies, emission.evidence().clone());
+                    let closure =
+                        pkg::ClosureProvision::new(dependencies, emission.evidence().clone());
                     fsl_package_read::read_import_view(
                         emission.package(),
                         package.checker_record().source().clone(),

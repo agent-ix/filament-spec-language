@@ -5,9 +5,7 @@ use crate::clause_request_fixture::{at_most_one, config_version_request_for};
 use crate::temporal_fixture::config_version_document_ref;
 use filament_eval::FamilyOutcome;
 use filament_exact::Outcome;
-use fsl_replay_clause::spine::clause::{
-    run_clause, ClauseDisposition, ClauseRunReport,
-};
+use fsl_replay_clause::spine::clause::{run_clause, ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::{CallOutcome, CallRefusal, ClauseRunSelection, ClauseRunStage};
 use fsl_semantics::model::observation::{ClauseSelection, ClauseSelectionInput, SelectedAnchor};
 use ix_trace_rs::trace;

@@ -199,7 +199,7 @@ fn references_into<'term>(
         pending.try_reserve_exact(1).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Exact(
-                    std::mem::size_of::<&CheckedNodeId>() as u64,
+                    std::mem::size_of::<&CheckedNodeId>() as u64
                 ),
             })
         })?;
@@ -230,7 +230,7 @@ pub(in crate::reader_protocol_projection) fn refusal_existing(
             storage: None,
         },
     )
-        .expect("the ordinary equality precheck has no caller-admission failure")
+    .expect("the ordinary equality precheck has no caller-admission failure")
 }
 
 #[implements("FR-226-AC-13")]

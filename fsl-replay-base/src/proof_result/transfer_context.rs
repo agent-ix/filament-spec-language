@@ -206,7 +206,8 @@ mod tests {
     struct Authority;
 
     fn context(value: &TerminalValue) -> Arc<TransferContextInput> {
-        let node = crate::test_support::fixture_key("fixture", vec![PathSegment::Text("P".to_owned())], 0);
+        let node =
+            crate::test_support::fixture_key("fixture", vec![PathSegment::Text("P".to_owned())], 0);
         let mut declarations = fsl_semantics::check::PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture",
@@ -234,9 +235,11 @@ mod tests {
             )
             .expect("the empty fixture graph checks");
         Arc::new(TransferContextInput {
-            storage: crate::test_support::fixture_storage().reserve(filament_exact::length_amount(
-                super::super::shared_storage_bytes::<TransferContextInput>(),
-            )).unwrap(),
+            storage: crate::test_support::fixture_storage()
+                .reserve(filament_exact::length_amount(
+                    super::super::shared_storage_bytes::<TransferContextInput>(),
+                ))
+                .unwrap(),
             owner: TransferOwner::Source(Arc::new(graph)),
             claim: filament_semantic_value::provenance::OccurrenceKey::new(
                 node,

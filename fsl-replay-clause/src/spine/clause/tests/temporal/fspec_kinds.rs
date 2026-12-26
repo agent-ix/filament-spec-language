@@ -25,9 +25,7 @@ fn read(value: &Value) -> Result<(), String> {
     }
 }
 
-fn restored_verdict(
-    record: &fsl_replay_spine::spine::TemporalRecord,
-) -> Option<TemporalVerdict> {
+fn restored_verdict(record: &fsl_replay_spine::spine::TemporalRecord) -> Option<TemporalVerdict> {
     let fixture = FixtureContext::new();
     record
         .verdict(fixture.bounds(), fixture.storage())
@@ -333,8 +331,8 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
             else {
                 panic!("clause record");
             };
-            let restored = restored_verdict(record.temporal().expect("temporal row"))
-                .expect("verdict");
+            let restored =
+                restored_verdict(record.temporal().expect("temporal row")).expect("verdict");
             let restored_value = match restored {
                 TemporalVerdict::WindowLimitReached { value, .. } => value,
                 TemporalVerdict::ProgressLimitReached(limit) => limit.value,
@@ -366,8 +364,8 @@ fn limit_values_read_decimal_strings_and_refuse_other_encodings() {
 #[trace("FSpec-TC-1485", "FSpec-FR-352-AC-16", "FSpec-FR-352-AC-17")]
 #[test]
 fn progress_contradictions_read_exact_refusals() {
-    use fsl_replay_spine::spine::ProgressRefusal;
     use fsl_foundation::progress::{ContradictedDimension, ProgressContradiction};
+    use fsl_replay_spine::spine::ProgressRefusal;
 
     let contradiction = ProgressContradiction {
         dimension: ContradictedDimension::Watermark,

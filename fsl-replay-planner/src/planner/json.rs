@@ -442,7 +442,8 @@ mod deep_tests {
             fsl_package_base::V2ReadLimits::bounded(0).value_limits(),
             filament_exact::Cancel::new(),
         );
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, STORAGE);
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, STORAGE);
         let context = super::super::accounting::AccountingContext::new(
             &bounds,
             &storage,

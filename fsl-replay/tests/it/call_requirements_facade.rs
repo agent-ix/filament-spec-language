@@ -210,9 +210,7 @@ fn a_function_with_no_application_has_no_member_and_a_caller_does_not_own_its_ca
 #[test]
 fn arguments_do_not_select_items() {
     let source = k();
-    let at = |x| {
-        members(&source, &call("sq", vec![argument("x", integer(x))]))
-    };
+    let at = |x| members(&source, &call("sq", vec![argument("x", integer(x))]));
     assert_eq!(at(0), at(9));
     let wrong = call("sq", vec![argument("x", Value::Boolean(true))]);
     assert!(matches!(

@@ -401,7 +401,10 @@ pub(crate) fn body_function(
     let function = body_clause(operation, clauses, parameters)?;
     Ok((
         function,
-        (copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?, copy_type(result, exact)?),
+        (
+            copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?,
+            copy_type(result, exact)?,
+        ),
     ))
 }
 
@@ -601,23 +604,24 @@ fn effective_terms(
             member,
             MissingClauseField::OwnPrecondition,
         )?;
-        let terms =
-            match below {
-                None => Some(vec![own]),
-                Some(None) => None,
-                Some(Some(parent_terms)) => {
-                    let parent = redefinition_parents
-                        .get(member)
-                        .ok_or_else(|| missing(member, MissingClauseField::OwnPrecondition))?;
-                    let (member_parameters, _) = require_signature(clauses, member)?;
-                    let (parent_parameters, _) = require_signature(clauses, parent)?;
-                    let mut terms = vec![own];
-                    terms.extend(parent_terms.iter().map(|term| {
-                        rename_parameters(term, parent_parameters, member_parameters)
-                    }));
-                    Some(terms)
-                }
-            };
+        let terms = match below {
+            None => Some(vec![own]),
+            Some(None) => None,
+            Some(Some(parent_terms)) => {
+                let parent = redefinition_parents
+                    .get(member)
+                    .ok_or_else(|| missing(member, MissingClauseField::OwnPrecondition))?;
+                let (member_parameters, _) = require_signature(clauses, member)?;
+                let (parent_parameters, _) = require_signature(clauses, parent)?;
+                let mut terms = vec![own];
+                terms.extend(
+                    parent_terms
+                        .iter()
+                        .map(|term| rename_parameters(term, parent_parameters, member_parameters)),
+                );
+                Some(terms)
+            }
+        };
         memo.insert(member.clone(), terms.clone());
         below = Some(terms);
     }
@@ -1154,7 +1158,10 @@ pub(crate) fn checked_dispatch_core(
         let declared_parameters = opaque_parameters(parameters);
         resolved_signatures.insert(
             index,
-            (copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?, ValueType::Boolean),
+            (
+                copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?,
+                ValueType::Boolean,
+            ),
         );
         model_clauses.insert(
             index,
@@ -1209,7 +1216,11 @@ pub(crate) fn checked_dispatch_core(
                 let declared_parameters = opaque_parameters(parameters);
                 resolved_signatures.insert(
                     index,
-                    (copy_parameters(parameters, exact).map_err(DispatchBridgeRefusal::Stopped)?, ValueType::Boolean),
+                    (
+                        copy_parameters(parameters, exact)
+                            .map_err(DispatchBridgeRefusal::Stopped)?,
+                        ValueType::Boolean,
+                    ),
                 );
                 model_clauses.insert(
                     index,

@@ -80,7 +80,12 @@ fn triple(
 ) -> Result<OccurrenceKey, Stop> {
     Ok(OccurrenceKey::new(
         key.clone(),
-        crate::exact::origin(CheckedOccurrenceRole::Claim.as_wire(), ordinal, bounds, storage)?,
+        crate::exact::origin(
+            CheckedOccurrenceRole::Claim.as_wire(),
+            ordinal,
+            bounds,
+            storage,
+        )?,
     ))
 }
 
@@ -95,7 +100,9 @@ pub fn schedulability_roots<'a>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<Vec<SchedulabilityRoot<'a>>, InternalFault>, Stop> {
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
+        NODE_ID_FAULT
+    })? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };
@@ -129,7 +136,9 @@ pub fn resolve_schedulability_root<'a>(
     let unresolved = || ClauseRootUnresolved {
         root: triple.clone(),
     };
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
+        NODE_ID_FAULT
+    })? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };
@@ -154,8 +163,10 @@ pub fn resolve_schedulability_root<'a>(
         claim.declaration() == &node.node_id
             && claim.occurrence().ordinal == triple.origin().ordinal()
     });
-    Ok(Ok(found.ok_or_else(unresolved).map(|claim| SchedulabilityRoot {
-        occurrence: triple.clone(),
-        claim,
+    Ok(Ok(found.ok_or_else(unresolved).map(|claim| {
+        SchedulabilityRoot {
+            occurrence: triple.clone(),
+            claim,
+        }
     })))
 }

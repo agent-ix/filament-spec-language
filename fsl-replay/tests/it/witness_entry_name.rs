@@ -3,9 +3,7 @@
 //! escape transcript delimiters.
 
 use filament_exact::{Bounds, PathSegment, Stop, StorageBudget};
-use fsl_replay::{
-    DecodeRefusal, NodeKey, Witness, WitnessBinding, WitnessValue, WitnessValueType,
-};
+use fsl_replay::{DecodeRefusal, NodeKey, Witness, WitnessBinding, WitnessValue, WitnessValueType};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
@@ -26,7 +24,10 @@ fn witness_entry_name(node: &NodeKey) -> Result<String, Stop> {
     fsl_replay::witness_entry_name(node, bounds, storage)
 }
 
-fn decode(witness: &Witness, bindings: &[WitnessBinding]) -> Result<Vec<WitnessValue>, DecodeRefusal> {
+fn decode(
+    witness: &Witness,
+    bindings: &[WitnessBinding],
+) -> Result<Vec<WitnessValue>, DecodeRefusal> {
     witness.decode(bindings, fixture_bounds(), fixture_storage())
 }
 

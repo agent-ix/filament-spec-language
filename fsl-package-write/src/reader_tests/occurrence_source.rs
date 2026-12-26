@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod tests {
+    use filament_contract_model::{
+        CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal,
+    };
     use fsl_package_read::occurrence_source::{
         body_source, occurrence_source, BodySourceCoordinate, OccurrenceSourceRefusal,
         UseSourceRefusal,
     };
-    use filament_contract_model::{
-        CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal,
-    };
-    use std::cmp::Ordering;
     use ix_trace_rs::trace;
+    use std::cmp::Ordering;
 
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
     #[test]
@@ -86,14 +86,23 @@ mod tests {
                 &package,
                 &repeated[0].0.application,
                 &repeated[0].0.occurrence,
-                Some(&second.region)
-            , &bounds, &storage),
+                Some(&second.region),
+                &bounds,
+                &storage
+            ),
             Err(OccurrenceSourceRefusal::UnknownRegion)
         );
         let mut unknown = repeated[0].0.occurrence.clone();
         unknown.ordinal = u64::MAX;
         assert_eq!(
-            occurrence_source(&package, &repeated[0].0.application, &unknown, None, &bounds, &storage),
+            occurrence_source(
+                &package,
+                &repeated[0].0.application,
+                &unknown,
+                None,
+                &bounds,
+                &storage
+            ),
             Err(OccurrenceSourceRefusal::UnknownOccurrence)
         );
         assert_eq!(first.same_source_order(&second), Some(Ordering::Less));
@@ -103,8 +112,7 @@ mod tests {
                 CheckedBodyLocationReadError::MissingRow
             )))
         ));
-        let none =
-            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+        let none = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
         assert!(matches!(
             source_at(&repeated[0].0, &repeated[0].1, &none),
             Err(UseSourceRefusal::Native(error)) if error.stop().is_some()

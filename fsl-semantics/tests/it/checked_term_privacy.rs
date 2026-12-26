@@ -58,7 +58,10 @@ fn assert_fails_with(directory: &Path, source: &str, text: &str) {
     let output = compile(directory, source);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "probe compiled: {source}");
-    assert!(stderr.contains(text), "expected {text} for {source}, got: {stderr}");
+    assert!(
+        stderr.contains(text),
+        "expected {text} for {source}, got: {stderr}"
+    );
 }
 
 #[test]

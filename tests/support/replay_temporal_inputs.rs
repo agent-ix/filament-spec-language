@@ -215,7 +215,9 @@ impl Unit {
     pub(crate) fn profile(self) -> &'static str {
         match self {
             Self::Bounded | Self::RenamedTwin => BOUNDED_PROFILE,
-            Self::Infinite | Self::Safety | Self::Descent | Self::RefusingInfinite => INFINITE_PROFILE,
+            Self::Infinite | Self::Safety | Self::Descent | Self::RefusingInfinite => {
+                INFINITE_PROFILE
+            }
             Self::Undefined => crate::temporal_fixture::UNDEFINED_PROFILE,
             Self::AggregateModel
             | Self::Guarded

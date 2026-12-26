@@ -958,21 +958,9 @@ fn refusals_are_run_with_requirements_refusals() {
     let cancelled = Cancel::new();
     cancelled.cancel(filament_exact::CancelCause::Requested);
     let cases: [(&str, Call, &Cancel); 4] = [
-        (
-            &unit(""),
-            call("nope", integer(3)),
-            &Cancel::new(),
-        ),
-        (
-            &unit(""),
-            call("q", Value::Boolean(true)),
-            &Cancel::new(),
-        ),
-        (
-            "not a program",
-            call("q", integer(3)),
-            &Cancel::new(),
-        ),
+        (&unit(""), call("nope", integer(3)), &Cancel::new()),
+        (&unit(""), call("q", Value::Boolean(true)), &Cancel::new()),
+        ("not a program", call("q", integer(3)), &Cancel::new()),
         (&unit(""), call("q", integer(3)), &cancelled),
     ];
     for (source, call, cancel) in &cases {

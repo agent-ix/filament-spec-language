@@ -1452,7 +1452,10 @@ mod tests {
             }
             assert_ne!(nodes, published, "{fixture}: some list moved");
             assert!(
-                matches!(order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage), Ok(true)),
+                matches!(
+                    order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage),
+                    Ok(true)
+                ),
                 "{fixture}"
             );
             assert_eq!(
@@ -1460,7 +1463,10 @@ mod tests {
                 "{fixture}: the published order is restored"
             );
             assert!(
-                matches!(order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage), Ok(false)),
+                matches!(
+                    order_timed_aggregates(&mut nodes, &source_map, &bounds, &storage),
+                    Ok(false)
+                ),
                 "{fixture}: an ordered package does not move"
             );
         }

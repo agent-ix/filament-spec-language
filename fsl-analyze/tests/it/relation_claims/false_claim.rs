@@ -37,7 +37,7 @@ fn r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let nondeterministic ="post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
+    let nondeterministic = "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let (false_package, false_relation, false_document) =
         package_and_relation(Vault::Custom(nondeterministic), DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&false_document);

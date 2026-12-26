@@ -133,10 +133,11 @@ fn through_doctored_rows<T>(
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let (witness_bounds, witness_storage) = V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &witness_bounds, &witness_storage)
-        .expect("the identity rows join the package");
+    let (witness_bounds, witness_storage) =
+        V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let rows =
+        fsl_package::identity_rows(read.emission(), admitted, &witness_bounds, &witness_storage)
+            .expect("the identity rows join the package");
     let text = String::from_utf8(
         rows.to_bytes(
             admitted,
@@ -146,9 +147,13 @@ fn through_doctored_rows<T>(
         .expect("the rows write"),
     )
     .expect("the rows are text");
-    let rows =
-        fsl_package::ReadIdentityRows::read(doctor(text).as_bytes(), admitted, &witness_bounds, &witness_storage)
-            .expect("the doctored rows still join the package");
+    let rows = fsl_package::ReadIdentityRows::read(
+        doctor(text).as_bytes(),
+        admitted,
+        &witness_bounds,
+        &witness_storage,
+    )
+    .expect("the doctored rows still join the package");
     let bare = BarePackage::new(admitted)
         .with_supply(
             BareSupply {

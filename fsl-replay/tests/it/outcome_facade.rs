@@ -111,7 +111,10 @@ fn strict_package_read_stop_uses_the_closed_common_record_schema() {
         ("/diagnostics/0/details/stop/foreign", json!(true)),
         ("/diagnostics/0/details/stop/needed/amount", Value::Null),
         ("/diagnostics/0/details/stop/needed/unit", json!("work")),
-        ("/diagnostics/0/details/stop/location", json!("invalid-pointer")),
+        (
+            "/diagnostics/0/details/stop/location",
+            json!("invalid-pointer"),
+        ),
     ] {
         let mut malformed = wire.clone();
         let (parent, member) = pointer.rsplit_once('/').expect("member pointer");

@@ -2495,8 +2495,7 @@ fn a_record_claims_routed_item_is_its_record_item_at_the_request_index() {
         .requirements()
         .iter()
         .find(|(_, record)| {
-            record.requirements().kind() == Capability::ValueValidity
-                && record.owner() == Some("q")
+            record.requirements().kind() == Capability::ValueValidity && record.owner() == Some("q")
         })
         .map(|(key, _)| key.clone())
         .expect("a value-validity record of q");

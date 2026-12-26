@@ -61,7 +61,14 @@ function f using v(): Boolean pure { true }
         cancel,
     )?
     .into_value();
-    let models = select(&parsed, &Default::default(), limits.model, &bounds, &storage)?.into_value();
+    let models = select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        &bounds,
+        &storage,
+    )?
+    .into_value();
     check::<W>(
         &parsed,
         UnitCheckOptions::new(
@@ -197,8 +204,8 @@ impl<const AT_LINK: bool, const STRIP_OWNER: bool, const SWAP: bool, const FOREI
             if SWAP { &own } else { output },
         )?;
         if SWAP {
-            let other = compile_under::<UseEmissionBudget>("second", cancel)
-                .expect("second real package");
+            let other =
+                compile_under::<UseEmissionBudget>("second", cancel).expect("second real package");
             let replacement =
                 super::package::<UseEmissionBudget>(&other, SpineLimits::default().package, cancel)
                     .expect("second real emission")
@@ -300,8 +307,7 @@ fn identical_bytes_from_a_second_operation_on_the_same_checked_graph_are_refused
         SpineLimits::default().package,
         &Cancel::new(),
     );
-    let error = result
-        .expect_err("second operation replaced the original emission");
+    let error = result.expect_err("second operation replaced the original emission");
     assert!(matches!(
         *refusal_or_fault(error).expect("typed refusal"),
         CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)
@@ -317,8 +323,7 @@ fn a_second_emission_with_a_consistent_writer_receipt_is_refused() {
         SpineLimits::default().package,
         &Cancel::new(),
     );
-    let failure = result
-        .expect_err("swapped emission cannot stand for the original source");
+    let failure = result.expect_err("swapped emission cannot stand for the original source");
     assert!(matches!(
         *refusal_or_fault(failure).expect("typed refusal"),
         CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)

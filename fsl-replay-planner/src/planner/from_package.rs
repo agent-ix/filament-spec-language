@@ -36,12 +36,12 @@ use super::declaration::{
     ClauseFacts, ClauseForm, Contracts, DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole,
     PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
+use super::interface_mismatch;
 use super::json::canonical_text;
 use super::key::{
     ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
     OperationRef, SlotKey,
 };
-use super::interface_mismatch;
 
 /// Why a checked package yields no planner declaration for a node.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

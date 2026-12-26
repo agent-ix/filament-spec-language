@@ -133,7 +133,10 @@ fn legacy_probability_selection(refusal: ProbabilityReadFailure) -> BareSelectio
 #[derive(Clone, Copy)]
 pub(crate) enum ProbabilityRoute<'r, 'a, 'b> {
     Timed(&'r TimedReadContext<'a, 'b>),
-    Plain(&'r filament_exact::Bounds, &'r filament_exact::StorageBudget),
+    Plain(
+        &'r filament_exact::Bounds,
+        &'r filament_exact::StorageBudget,
+    ),
 }
 
 impl<'r, 'a, 'b> ProbabilityRoute<'r, 'a, 'b> {
@@ -146,7 +149,12 @@ impl<'r, 'a, 'b> ProbabilityRoute<'r, 'a, 'b> {
     }
 
     /// The caller's bounds and storage owner on either route.
-    pub(crate) fn limits(self) -> (&'r filament_exact::Bounds, &'r filament_exact::StorageBudget) {
+    pub(crate) fn limits(
+        self,
+    ) -> (
+        &'r filament_exact::Bounds,
+        &'r filament_exact::StorageBudget,
+    ) {
         match self {
             Self::Timed(context) => {
                 let preparation = context.preparation.borrow();
@@ -376,7 +384,9 @@ impl BarePackage<'_> {
         let malformed = || {
             BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
         };
-        if context.timed().is_some_and(|context| !context.keys.belongs_to(self.package()))
+        if context
+            .timed()
+            .is_some_and(|context| !context.keys.belongs_to(self.package()))
             || claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire()
         {
             return Err(malformed().into());
@@ -964,9 +974,13 @@ impl BarePackage<'_> {
         context
             .work(magnitude.numerator.len() as u128 + magnitude.denominator.len() as u128 + 1)?;
         let (bounds, storage) = ProbabilityRoute::Timed(context).limits();
-        let Some(magnitude) =
-            spelled_ratio(&magnitude.numerator, &magnitude.denominator, bounds, storage)
-                .map_err(preparation_stop)?
+        let Some(magnitude) = spelled_ratio(
+            &magnitude.numerator,
+            &magnitude.denominator,
+            bounds,
+            storage,
+        )
+        .map_err(preparation_stop)?
         else {
             return Ok(None);
         };

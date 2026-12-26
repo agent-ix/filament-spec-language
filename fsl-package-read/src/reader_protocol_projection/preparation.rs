@@ -100,7 +100,8 @@ impl LocationAdmission<'_> {
         }
         if let Some(caller) = self.caller {
             caller.bounds().poll()?;
-            let bytes = u64::try_from(bytes).map_err(|_| WireGraphPreparationError::SizeOverflow)?;
+            let bytes =
+                u64::try_from(bytes).map_err(|_| WireGraphPreparationError::SizeOverflow)?;
             match &mut self.held {
                 Some(held) => {
                     let total = held

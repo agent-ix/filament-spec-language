@@ -747,9 +747,13 @@ impl Forms<'_> {
                 }
                 conversion.reserve_slots::<(String, Json)>(entries.len())?;
                 path.push("fields");
-                kids.extend(entries.iter().zip(fields).enumerate().map(
-                    |(index, (entry, field))| CanonicalNode::Field(entry, field, index),
-                ));
+                kids.extend(
+                    entries
+                        .iter()
+                        .zip(fields)
+                        .enumerate()
+                        .map(|(index, (entry, field))| CanonicalNode::Field(entry, field, index)),
+                );
                 Ok(CanonicalBuild::Record(legacy_name, fields))
             }
             CompositeShape::Tuple(positions) => {

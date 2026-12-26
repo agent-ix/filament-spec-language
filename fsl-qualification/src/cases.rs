@@ -857,11 +857,10 @@ mod differential_route_tests {
         evidence: ProbabilityEvidence,
     }
 
-    fn rational(
-        value: &serde_json::Value,
-        bounds: &Bounds,
-    ) -> Result<Option<(i64, i64)>, Stop> {
-        let Some(numerator) = value["numerator"].as_str().and_then(|s| s.parse::<i64>().ok())
+    fn rational(value: &serde_json::Value, bounds: &Bounds) -> Result<Option<(i64, i64)>, Stop> {
+        let Some(numerator) = value["numerator"]
+            .as_str()
+            .and_then(|s| s.parse::<i64>().ok())
         else {
             return Ok(None);
         };
@@ -895,10 +894,8 @@ mod differential_route_tests {
         item: EngineItem,
     ) -> RouteResult<ProbabilityObservation, String> {
         let cancel = Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_foundation::default_value_limits(),
-            &cancel,
-        );
+        let bounds =
+            fsl_replay_spine::route::route_bounds(fsl_foundation::default_value_limits(), &cancel);
         let source = Box::leak(model.source.clone().into_boxed_slice());
         let mut subject = LINK_SUBJECT;
         subject.unit = Input {
@@ -950,20 +947,14 @@ mod differential_route_tests {
                 Some("rejected") => false,
                 _ => return RouteResult::NonDecision(format!("unclassified-sample:{item}")),
             };
-            let lower = match rational(
-                &item["verdict"]["interval"]["lower"],
-                &bounds,
-            ) {
+            let lower = match rational(&item["verdict"]["interval"]["lower"], &bounds) {
                 Ok(Some(value)) => value,
                 Ok(None) => {
                     return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"))
                 }
                 Err(stop) => return RouteResult::Stopped(stop),
             };
-            let upper = match rational(
-                &item["verdict"]["interval"]["upper"],
-                &bounds,
-            ) {
+            let upper = match rational(&item["verdict"]["interval"]["upper"], &bounds) {
                 Ok(Some(value)) => value,
                 Ok(None) => {
                     return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"))
@@ -981,14 +972,9 @@ mod differential_route_tests {
                 Some("disproved") => false,
                 _ => return RouteResult::NonDecision(format!("unclassified-exact:{item}")),
             };
-            let value = match rational(
-                &item["basis"]["entries"][0]["value"]["value"],
-                &bounds,
-            ) {
+            let value = match rational(&item["basis"]["entries"][0]["value"]["value"], &bounds) {
                 Ok(Some(value)) => value,
-                Ok(None) => {
-                    return RouteResult::NonDecision(format!("exact-without-value:{item}"))
-                }
+                Ok(None) => return RouteResult::NonDecision(format!("exact-without-value:{item}")),
                 Err(stop) => return RouteResult::Stopped(stop),
             };
             ProbabilityEvidence::Exact { decision, value }
@@ -1090,11 +1076,15 @@ mod differential_route_tests {
     #[test]
     fn package_and_monitor_cells_keep_one_cancel_owner() {
         for cell in lifecycle_matrix() {
-            let MatrixCell::Case(case) = cell else { continue };
+            let MatrixCell::Case(case) = cell else {
+                continue;
+            };
             let pinned = matches!(
                 (case.verb, case.kind),
-                (Verb::Package, OutcomeKind::Success | OutcomeKind::Incomplete)
-                    | (Verb::Monitor, OutcomeKind::Incomplete)
+                (
+                    Verb::Package,
+                    OutcomeKind::Success | OutcomeKind::Incomplete
+                ) | (Verb::Monitor, OutcomeKind::Incomplete)
             );
             if !pinned {
                 continue;

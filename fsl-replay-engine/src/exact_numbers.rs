@@ -33,7 +33,11 @@ impl<'c> Numbers<'c> {
     }
 
     /// `numerator / denominator`, reduced.
-    pub(crate) fn ratio(&self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
+    pub(crate) fn ratio(
+        &self,
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<Rational, Stop> {
         Rational::from_parts(numerator, denominator, self.bounds, self.storage)
     }
 

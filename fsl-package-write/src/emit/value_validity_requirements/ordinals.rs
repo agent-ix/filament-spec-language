@@ -1315,6 +1315,3 @@ mod rewalk_tests {
         ));
     }
 }
-
-
-

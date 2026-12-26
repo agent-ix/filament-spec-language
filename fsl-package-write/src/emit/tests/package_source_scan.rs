@@ -351,20 +351,11 @@ mod tests {
             "mod.rs",
             "pub fn read_root() { LeafTerm::literal(); } mod nested;",
         );
-        write_source(
-            &reader,
-            "nested.rs",
-            "pub fn read_child() { node_key(); }",
-        );
+        write_source(&reader, "nested.rs", "pub fn read_child() { node_key(); }");
 
         assert_eq!(
-            find_forbidden_calls_from_file(
-                &source,
-                &reader.join("mod.rs"),
-                &reader,
-                FORBIDDEN,
-            )
-            .unwrap(),
+            find_forbidden_calls_from_file(&source, &reader.join("mod.rs"), &reader, FORBIDDEN,)
+                .unwrap(),
             [
                 "read/mod.rs calls LeafTerm::literal(",
                 "read/nested.rs calls node_key(",

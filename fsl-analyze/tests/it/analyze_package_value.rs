@@ -200,10 +200,12 @@ fn a_package_value_record_parameter_has_the_source_domain_refusal() {
     assert_eq!(result.1, 21, "{}", result.0);
     let item = assert_result_parity(result);
     assert_eq!(label(&item), "unsupported", "{item}");
-    assert_eq!(item["record"]["cause"]["code"], "unsupported_projection", "{item}");
     assert_eq!(
-        item["record"]["cause"]["refusal"],
-        "parameter-domain-not-enumerable",
+        item["record"]["cause"]["code"], "unsupported_projection",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["cause"]["refusal"], "parameter-domain-not-enumerable",
         "{item}"
     );
 }

@@ -30,13 +30,8 @@ pub(crate) fn effective_id(seed: impl AsRef<[u8]>) -> EffectiveId {
         storage,
     )
     .expect("a fixture declaration identity is well formed");
-    EffectiveId::construct(
-        None,
-        original,
-        bounds,
-        storage,
-    )
-    .expect("a fixture effective identity is well formed")
+    EffectiveId::construct(None, original, bounds, storage)
+        .expect("a fixture effective identity is well formed")
 }
 
 /// A structural fixture universe identity named by `seed`.

@@ -246,8 +246,13 @@ impl Projection<'_> {
     }
 
     fn reserve_storage(&mut self, requested: usize) -> Result<(), Error> {
-        let requested = self.held.bytes().checked_add(filament_exact::length_amount(requested))
-            .ok_or(Error::Capacity { requested: usize::MAX })?;
+        let requested = self
+            .held
+            .bytes()
+            .checked_add(filament_exact::length_amount(requested))
+            .ok_or(Error::Capacity {
+                requested: usize::MAX,
+            })?;
         self.held.resize(requested).map_err(Error::Stopped)
     }
 
@@ -399,7 +404,10 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
     }
     #[implements("FR-1051-AC-43")]
     fn begin_array(&mut self) -> Result<(), Error> {
-        self.output.owner.admit_projected_nodes(1).map_err(Error::Policy)?;
+        self.output
+            .owner
+            .admit_projected_nodes(1)
+            .map_err(Error::Policy)?;
         self.output.reserve(&mut self.frames, 1)?;
         self.frames.push(Vec::new());
         Ok(())
@@ -430,9 +438,9 @@ impl NodeIdentitySink for NodeProjection<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::BoundKey;
     use super::*;
     use crate::test_support::{fixture_bounds, fixture_storage};
-    use super::super::BoundKey;
     use filament_checked::key::DeclarationKey;
     use filament_exact::PathSegment;
     use fsl_foundation::bound::DomainKind;
@@ -446,11 +454,7 @@ mod tests {
     }
 
     fn node(package: &str, path: &str, ordinal: u64) -> NodeKey {
-        crate::test_support::fixture_key(
-            package,
-            vec![PathSegment::Text(path.to_owned())],
-            ordinal,
-        )
+        crate::test_support::fixture_key(package, vec![PathSegment::Text(path.to_owned())], ordinal)
     }
 
     fn big(text: &str) -> Integer {
@@ -463,8 +467,10 @@ mod tests {
             Bound::Depth(maximum) => Bound::Depth(*maximum),
             Bound::Variants(members) => Bound::Variants(members.clone()),
             Bound::IntegerRange(low, high) => Bound::IntegerRange(
-                low.checked_copy(fixture_bounds(), fixture_storage()).unwrap(),
-                high.checked_copy(fixture_bounds(), fixture_storage()).unwrap(),
+                low.checked_copy(fixture_bounds(), fixture_storage())
+                    .unwrap(),
+                high.checked_copy(fixture_bounds(), fixture_storage())
+                    .unwrap(),
             ),
         }
     }
@@ -498,7 +504,9 @@ mod tests {
     }
 
     fn scope(identity: &SubjectIdentity) -> Value {
-        identity.to_settlement_scope(&mut owner(), fixture_bounds(), fixture_storage()).unwrap()
+        identity
+            .to_settlement_scope(&mut owner(), fixture_bounds(), fixture_storage())
+            .unwrap()
     }
 
     #[test]
@@ -556,7 +564,9 @@ mod tests {
             };
             let supplied = [ProofBound::new(domain(), kind, native).unwrap()];
             assert_eq!(
-                identity.to_settlement_scope(&mut output, fixture_bounds(), fixture_storage()).unwrap(),
+                identity
+                    .to_settlement_scope(&mut output, fixture_bounds(), fixture_storage())
+                    .unwrap(),
                 project_settlement_scope(
                     &identity.initial,
                     &identity.universes,
@@ -574,9 +584,7 @@ mod tests {
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn supplied_scope_rows_keep_the_invocations_projected_node_denial() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 3,
-        });
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 3 });
         output.admit_projected_nodes(3).unwrap();
         assert!(matches!(
             project_settlement_scope(
@@ -648,11 +656,14 @@ mod tests {
         let mut identified = duplicate(variants.last().unwrap());
         let original = scope(&identified);
         identified.proof_bounds.clear();
-        add_bound(&mut identified, (
-            domain(),
-            Some(DomainKind::Integer),
-            Bound::IntegerRange(negative(), huge()),
-        ));
+        add_bound(
+            &mut identified,
+            (
+                domain(),
+                Some(DomainKind::Integer),
+                Bound::IntegerRange(negative(), huge()),
+            ),
+        );
         assert_ne!(
             scope(&identified),
             original,
@@ -660,14 +671,17 @@ mod tests {
         );
         let mut population = duplicate(&identified);
         let (_, kind, bound) = population.proof_bounds.remove(0);
-        add_bound(&mut population, (
-            DomainKey::Population {
-                member_type: node("p", "N", 7),
-                ordinal: 1,
-            },
-            kind,
-            bound,
-        ));
+        add_bound(
+            &mut population,
+            (
+                DomainKey::Population {
+                    member_type: node("p", "N", 7),
+                    ordinal: 1,
+                },
+                kind,
+                bound,
+            ),
+        );
         assert_ne!(
             scope(&population),
             scope(&identified),
@@ -733,16 +747,22 @@ mod tests {
         assert_ne!(scope(&first), scope(&other));
         first.universes.clear();
         other.universes.clear();
-        add_bound(&mut first, (
-            domain(),
-            None,
-            Bound::Variants(vec!["a".into(), "b".into()]),
-        ));
-        add_bound(&mut other, (
-            domain(),
-            None,
-            Bound::Variants(vec!["b".into(), "a".into()]),
-        ));
+        add_bound(
+            &mut first,
+            (
+                domain(),
+                None,
+                Bound::Variants(vec!["a".into(), "b".into()]),
+            ),
+        );
+        add_bound(
+            &mut other,
+            (
+                domain(),
+                None,
+                Bound::Variants(vec!["b".into(), "a".into()]),
+            ),
+        );
         assert_ne!(scope(&first), scope(&other));
     }
 
@@ -787,7 +807,8 @@ mod tests {
         value.packages.clear();
         value.packages.insert("other".into());
         changed.push(value);
-        let nested = crate::test_support::fixture_key("p", vec![PathSegment::Node(node("p", "N", 7))], 7);
+        let nested =
+            crate::test_support::fixture_key("p", vec![PathSegment::Node(node("p", "N", 7))], 7);
         for domain in [
             DomainKey::Node {
                 node: node("other", "N", 7),
@@ -853,14 +874,18 @@ mod tests {
     fn scope_metadata_debits_the_original_owner_and_preserves_its_denial() {
         let identity = SubjectIdentity::default();
         let mut measured = owner();
-        identity.to_settlement_scope(&mut measured, fixture_bounds(), fixture_storage()).unwrap();
+        identity
+            .to_settlement_scope(&mut measured, fixture_bounds(), fixture_storage())
+            .unwrap();
         let required = measured.projected_nodes();
         let mut exact = OutputAdmission::new(OutputAdmissionLimits {
             projected_nodes: required + 17,
         });
         exact.admit_projected_nodes(17).unwrap();
         assert_eq!(
-            identity.to_settlement_scope(&mut exact, fixture_bounds(), fixture_storage()).unwrap(),
+            identity
+                .to_settlement_scope(&mut exact, fixture_bounds(), fixture_storage())
+                .unwrap(),
             scope(&identity)
         );
         assert_eq!(exact.projected_nodes(), required + 17);
@@ -874,9 +899,9 @@ mod tests {
         let storage = StorageBudget::new(filament_exact::StorageClass::Builder, 0);
         assert!(matches!(
             identity.to_settlement_scope(&mut owner(), fixture_bounds(), &storage),
-            Err(Error::Stopped(Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-                bound: 0, ..
-            })))
+            Err(Error::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
         ));
     }
 }

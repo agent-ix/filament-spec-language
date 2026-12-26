@@ -38,28 +38,18 @@ fn with_fixture<R>(
     check: impl FnOnce(&BarePackage<'_>, &TimedReadContext<'_, '_>) -> R,
 ) -> R {
     let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
-    let packages = fsl_model_intake::package_input(
-        fixture.domains.iter().copied(),
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input(fixture.domains.iter().copied(), &bounds, &storage)
+            .unwrap();
     let admitted = crate::package_admission::admit_checked_package(
         fixture.package,
         &packages,
         V2ReadLimits::fixture(),
     )
     .unwrap();
-    let identities = ReadIdentityRows::read(
-        fixture.identities, &admitted, &bounds, &storage,
-    ).unwrap();
-    let equality = ReadEqualityRows::read(
-        fixture.equality,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let identities =
+        ReadIdentityRows::read(fixture.identities, &admitted, &bounds, &storage).unwrap();
+    let equality = ReadEqualityRows::read(fixture.equality, &admitted, &bounds, &storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -216,7 +206,11 @@ fn predicate_policy_requires_the_graph_of_the_held_package() {
         assert_eq!(
             context
                 .keys
-                .key(&policy.node, preparation.bounds(), preparation.storage_owner())
+                .key(
+                    &policy.node,
+                    preparation.bounds(),
+                    preparation.storage_owner()
+                )
                 .unwrap(),
             *claim.node()
         );
@@ -437,7 +431,11 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
         assert_eq!(
             context
                 .keys
-                .key(&policy.node, preparation.bounds(), preparation.storage_owner())
+                .key(
+                    &policy.node,
+                    preparation.bounds(),
+                    preparation.storage_owner()
+                )
                 .unwrap(),
             *claim.node()
         );
@@ -456,7 +454,9 @@ fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node()
         );
         let predicate = context.key(source).unwrap();
         let (bounds, storage) = V2ReadLimits::fixture().execution_resources(&Cancel::new());
-        let Err(rejected) = bare.project_probability_predicate_node(&claim, &predicate, &bounds, &storage) else {
+        let Err(rejected) =
+            bare.project_probability_predicate_node(&claim, &predicate, &bounds, &storage)
+        else {
             panic!("ordinary projection must refuse the original physical clock predicate");
         };
         let BareSelectionFailure::Unsupported(view) = rejected else {

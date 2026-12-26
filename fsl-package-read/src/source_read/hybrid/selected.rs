@@ -147,7 +147,9 @@ impl PackageHybridReader<'_> {
         preparation: &mut InputPreparation<'_>,
     ) -> Result<bool, SelectedHybridReadError> {
         Self::with_preparation(preparation, |native| {
-            let Some(row) = self.find_name(name, native)? else { return Ok(false) };
+            let Some(row) = self.find_name(name, native)? else {
+                return Ok(false);
+            };
             self.has_hybrid_model(row, native)
         })
     }
@@ -204,12 +206,17 @@ impl PackageHybridReader<'_> {
     ) -> Result<bool, HybridReadError> {
         let package = self.package;
         let lookup = |id: &CheckedNodeId| {
-            native.node(package, id).map_err(|_| HybridReadError::Preparation).and_then(shape)
+            native
+                .node(package, id)
+                .map_err(|_| HybridReadError::Preparation)
+                .and_then(shape)
         };
         let node = lookup(&row.declaration)?;
         let (arguments, _) = application(&node.body)?;
         let over = lookup(target(shape(arguments.first())?)?)?;
-        let kind = native.kind(package, &over.semantic_type).map_err(|_| HybridReadError::Preparation)?;
+        let kind = native
+            .kind(package, &over.semantic_type)
+            .map_err(|_| HybridReadError::Preparation)?;
         Ok(kind == Some(CheckedNodeKind::Hybrid(HybridForm::Model)))
     }
 

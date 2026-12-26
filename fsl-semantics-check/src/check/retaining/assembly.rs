@@ -329,9 +329,8 @@ pub(in crate::check) fn assemble(
     let checked_hybrid_syntheses =
         filament_exact::StorageBox::admitted(claims.checked_hybrid_syntheses, bounds, storage)
             .map_err(retained)?;
-    let requirements =
-        claims::RequirementMap::from_records(records.requirements, bounds, storage)
-            .map_err(retained)?;
+    let requirements = claims::RequirementMap::from_records(records.requirements, bounds, storage)
+        .map_err(retained)?;
     let mut graph = SourceCheckedGraph {
         checked: std::sync::Arc::new(checked),
         source: environment.source,

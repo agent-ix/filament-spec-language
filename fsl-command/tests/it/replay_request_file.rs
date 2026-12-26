@@ -357,11 +357,8 @@ impl Fixture {
             String::from_utf8_lossy(&output.stderr)
         );
         let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        let expected = crate::support::replay_with_model_input(
-            wire,
-            ReplayLimits::default(),
-        )
-        .expect("the in-process replay settles");
+        let expected = crate::support::replay_with_model_input(wire, ReplayLimits::default())
+            .expect("the in-process replay settles");
         let context = FixtureContext::new();
         let wire_limits =
             fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.storage());
@@ -879,10 +876,8 @@ fn a_replay_request_file_replays_a_library_clock_from_the_package() {
         .as_object_mut()
         .unwrap()
         .remove("dependency_clock_selections");
-    let output = run_file(&fixture.request_file(
-        &missing,
-        fsl_replay_base::limits::default_value_limits(),
-    ));
+    let output =
+        run_file(&fixture.request_file(&missing, fsl_replay_base::limits::default_value_limits()));
     assert_ne!(output.status.code(), Some(0));
     let envelope = refusal(&output).to_string();
     for named in ["missing-clock-selection", "lib-ms", LIBRARY] {

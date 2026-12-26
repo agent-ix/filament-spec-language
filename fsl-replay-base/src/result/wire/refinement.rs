@@ -627,7 +627,6 @@ mod tests {
         )
     }
 
-
     fn pair(expected: Failure, recomputed: Failure) -> DisagreementCause {
         let member = |failure| {
             Box::new(FailureEvidence {
@@ -661,10 +660,7 @@ mod tests {
     fn failure_wire_round_trips_a_lasso() {
         let constraint = FairnessConstraint::new(
             FairnessKind::Strong,
-            FairnessOperation::new(
-                crate::test_support::fixture_effective(1),
-                "release".into(),
-            ),
+            FairnessOperation::new(crate::test_support::fixture_effective(1), "release".into()),
             FairnessGranularity::Each,
         );
         let value = round_trip(pair(
@@ -723,13 +719,18 @@ mod tests {
             json!({"cause":"failure","expected":{"kind":"stutter-changed","position":"2"},"recomputed":{"kind":"no-abstract-match","position":"2"}})
         );
         let accepts = |row: &Value| {
-            DisagreementCause::validate_json_shape_for(&row.to_string(), CauseFamily::Refinement, w())
-                .is_ok()
+            DisagreementCause::validate_json_shape_for(
+                &row.to_string(),
+                CauseFamily::Refinement,
+                w(),
+            )
+            .is_ok()
         };
         assert!(accepts(&value));
         for family in [CauseFamily::Other, CauseFamily::Witness] {
             assert!(
-                DisagreementCause::validate_json_shape_for(&value.to_string(), family, w()).is_err()
+                DisagreementCause::validate_json_shape_for(&value.to_string(), family, w())
+                    .is_err()
             );
         }
         for bad in [

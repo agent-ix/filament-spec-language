@@ -67,9 +67,7 @@ pub fn node_key_from_view(
     ) -> Result<(), filament_exact::Stop> {
         if items.len() == items.capacity() {
             let before = items.capacity();
-            let grown = before
-                .checked_mul(2)
-                .map_or(4, |double| double.max(4));
+            let grown = before.checked_mul(2).map_or(4, |double| double.max(4));
             let width = core::mem::size_of::<T>();
             reserve_more(lease, grown.saturating_sub(before).saturating_mul(width))?;
             items

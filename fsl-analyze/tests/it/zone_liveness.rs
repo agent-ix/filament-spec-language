@@ -294,10 +294,7 @@ fn an_undefined_position_refutes_a_liveness_claim() {
     assert_eq!(names(&counterexample, 0), ["step", "step"]);
     assert_eq!(
         delays(&counterexample),
-        [
-            fixture_rational(1, 1),
-            fixture_rational(1, 1)
-        ]
+        [fixture_rational(1, 1), fixture_rational(1, 1)]
     );
     let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind else {
         panic!("an undefined evaluation: {:?}", counterexample.kind);
@@ -561,7 +558,10 @@ fn a_liveness_certificate_states_its_non_zeno() {
             fsl_replay::NonZeno::NotRequired,
         ),
     ] {
-        let ZoneCheckOutcome::Holds { mut certificate, .. } = decide(&world) else {
+        let ZoneCheckOutcome::Holds {
+            mut certificate, ..
+        } = decide(&world)
+        else {
             panic!("a proof");
         };
         assert_eq!(certificate.non_zeno, Some(expected));
@@ -620,7 +620,11 @@ fn a_cancelled_liveness_request_stops_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let outcome = claim(&response(4, ""), ZoneCheckLimits::default(), fixture.bounds().cancel());
+    let outcome = claim(
+        &response(4, ""),
+        ZoneCheckLimits::default(),
+        fixture.bounds().cancel(),
+    );
     assert!(
         matches!(
             outcome,

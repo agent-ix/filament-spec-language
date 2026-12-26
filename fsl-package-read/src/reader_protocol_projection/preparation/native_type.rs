@@ -9,8 +9,8 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{EffectiveId, NodeKey, UnitId, ValueType};
-use ix_trace_rs::implements;
 use fsl_semantics::model::state::StateModel;
+use ix_trace_rs::implements;
 
 use super::super::TypeError;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
@@ -376,7 +376,6 @@ impl<'a> NativeTypePreparation<'a> {
     fn codec<T>(&self, error: WireGraphPreparationError) -> Result<T, TypeError> {
         self.apply(|_| Err(InputPreparationFailure::Codec(error)))
     }
-
 }
 
 struct RowFunding<'a, 'input>(&'a NativeTypePreparation<'input>);
@@ -388,11 +387,7 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for ComparisonFund
         self.0.apply(|input| input.poll().map_err(Into::into))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn row_reserve(
-        &mut self,
-        _at: NativeJoinLocus,
-        _bytes: u128,
-    ) -> Result<(), Self::Error> {
+    fn row_reserve(&mut self, _at: NativeJoinLocus, _bytes: u128) -> Result<(), Self::Error> {
         self.0.apply(|input| input.poll().map_err(Into::into))
     }
 }
@@ -403,11 +398,7 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
         self.0.apply(|input| input.poll().map_err(Into::into))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn row_reserve(
-        &mut self,
-        _at: NativeJoinLocus,
-        _bytes: u128,
-    ) -> Result<(), Self::Error> {
+    fn row_reserve(&mut self, _at: NativeJoinLocus, _bytes: u128) -> Result<(), Self::Error> {
         // The materialization methods reserve their own actual allocation bytes.
         self.0.apply(|input| input.poll().map_err(Into::into))
     }
@@ -415,7 +406,11 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
 
 impl NativeTypeProvision for NativeTypePreparation<'_> {
     fn work_at(&self, _units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
-        self.apply(|input| input.at_locus(locus, |input| input.poll()).map_err(Into::into))
+        self.apply(|input| {
+            input
+                .at_locus(locus, |input| input.poll())
+                .map_err(Into::into)
+        })
     }
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     fn model_type_identity(
@@ -429,7 +424,8 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
             node: self.text(node)?,
         };
         self.apply(|preparation| {
-            model.type_identity_with_work(&owner, &mut |_| preparation.poll())?
+            model
+                .type_identity_with_work(&owner, &mut |_| preparation.poll())?
                 .map(|identity| preparation.copy_effective(identity))
                 .transpose()
         })
@@ -460,11 +456,7 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn storage(&self, _units: usize, bytes: usize) -> Result<(), TypeError> {
-        self.apply(|input| {
-            input
-                .reserve_bytes(bytes as u128)
-                .map_err(Into::into)
-        })
+        self.apply(|input| input.reserve_bytes(bytes as u128).map_err(Into::into))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn permit(&self, _bytes: usize) -> Result<(), TypeError> {

@@ -8,10 +8,7 @@
 //! live here, in layer 6, because ADR-024 ST-1 places every verdict type the
 //! settlement map (`fsl-replay-settle`) and CG read in the replay crates.
 
-pub use self::claim::{
-    Coverage, MeasureHorizon, MeasureValue, StatisticalMethod,
-};
-pub use fsl_replay_base::result::terminal_data::{IdleTailReason, IdleTailUndecided};
+pub use self::claim::{Coverage, MeasureHorizon, MeasureValue, StatisticalMethod};
 pub use self::verdict::{
     ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
     StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
@@ -19,6 +16,7 @@ pub use self::verdict::{
 };
 pub use self::witness::sampled_witness_counterexample;
 pub use self::witness::vocabulary::WitnessReader;
+pub use fsl_replay_base::result::terminal_data::{IdleTailReason, IdleTailUndecided};
 
 pub use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
 pub use fsl_replay_base::model_check::bound::verdict::{
@@ -65,12 +63,7 @@ mod tests {
 
     #[test]
     fn confidence_parameters_lie_in_the_open_unit_interval() {
-        assert!(StatisticalConfidence::new(
-            ratio(1, 100),
-            ratio(1, 100),
-            ratio(1, 100)
-        )
-        .is_ok());
+        assert!(StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(1, 100)).is_ok());
         assert_eq!(
             StatisticalConfidence::new(ratio(0, 1), ratio(1, 100), ratio(1, 100)),
             Err(ConfidenceRefusal::Alpha)

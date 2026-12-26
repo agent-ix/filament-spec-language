@@ -545,8 +545,7 @@ fn check_declared(
     // FSL FR-249: the `release` and `mode` switch declarations, resolved
     // against the task sets and the operations of the admitted models.
     if admitted {
-        let mut causes =
-            task_set::check_releases(
+        let mut causes = task_set::check_releases(
             &unit.task_set_forms,
             &probabilistic_input,
             &mut task_sets,

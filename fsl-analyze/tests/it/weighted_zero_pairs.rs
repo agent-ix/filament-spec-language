@@ -103,7 +103,10 @@ fn phase(state: &fsl_eval::simulation::model::ModelSimState) -> usize {
     let Value::Integer(value) = &**object.fields.values().next().unwrap() else {
         panic!("phase is integer")
     };
-    value.fixture_to_string().parse().expect("the fixture phase is a small integer")
+    value
+        .fixture_to_string()
+        .parse()
+        .expect("the fixture phase is a small integer")
 }
 struct Golden<'a> {
     positive: (i64, i64),
@@ -121,11 +124,7 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         root.exec(),
         fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     );
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut exec.ctx_mut(),
-    )
-    .unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut exec.ctx_mut()).unwrap();
     let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
         .unwrap()
         .reference;
@@ -141,11 +140,18 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             at,
             fsl_replay::model_state_product_key(
                 Some(&binding),
-                &system.state_key(&state, Default::default(), &exec.ctx()).unwrap().0,
+                &system
+                    .state_key(&state, Default::default(), &exec.ctx())
+                    .unwrap()
+                    .0,
             )
             .unwrap(),
         );
-        for action in system.actions(&state, &mut exec.ctx_mut()).unwrap().unwrap() {
+        for action in system
+            .actions(&state, &mut exec.ctx_mut())
+            .unwrap()
+            .unwrap()
+        {
             let operation = action.identity.operation.clone();
             schedules.insert(
                 (at, operation),
@@ -422,8 +428,11 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
         // sole recurrent class has zero denominator. Positive recurrence is
         // a separate obligation, located at the least parent key.
         let mut changed = fsl_replay::read_weighted_long_run_probability_certificate(
-            &bytes, limits(), &Cancel::new(),
-        ).unwrap();
+            &bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
         let component = &mut changed.certificate.components[0];
         component.value = q(9, 10);
         component.bias = rows(&[(0, 0, 1), (1, -9, 5), (2, 0, 1)]);
@@ -445,8 +454,11 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
     }
     if keys.len() == 2 && golden.witness.len() == 1 {
         let mut changed = fsl_replay::read_weighted_long_run_probability_certificate(
-            &bytes, limits(), &Cancel::new(),
-        ).unwrap();
+            &bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
         let component = &mut changed.certificate.components[0];
         component.value = q(0, 1);
         component.bias = rows(&[(0, 0, 1), (1, 0, 1)]);
@@ -476,8 +488,11 @@ fn check_pair(world: &World, predicate: &[bool], name: &str, golden: Golden<'_>)
             ),
         );
         let mut changed = fsl_replay::read_weighted_long_run_probability_certificate(
-            &bytes, limits(), &Cancel::new(),
-        ).unwrap();
+            &bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
         changed.certificate.components[0]
             .zero_weight
             .as_mut()
@@ -690,9 +705,9 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
     // FR-412: the scheduled-witness route checks no zero-weight pair, so an
     // extra pair on the honest refutation is malformed at `components`.
     let mut tampered = document;
-    let mut copied = fsl_replay::read_weighted_long_run_probability_certificate(
-        bytes, limits(), &Cancel::new(),
-    ).unwrap();
+    let mut copied =
+        fsl_replay::read_weighted_long_run_probability_certificate(bytes, limits(), &Cancel::new())
+            .unwrap();
     let copied = copied.certificate.components.remove(0);
     let component = &mut tampered.certificate.components[0];
     component.zero_weight = Some(LongRunClassPair {
@@ -703,9 +718,9 @@ fn assert_actual_refutation(world: &World, name: &str, expected: i64) {
     });
     assert!(witness.paths.is_empty());
     let mut forged = crate::state_probabilistic_replay::copy_witness(&world, witness);
-    forged.subsystem = Some(Box::new(fsl_replay::subsystem_from_weighted_long_run(
-        &tampered, limits(), &Cancel::new(),
-    ).unwrap()));
+    forged.subsystem = Some(Box::new(
+        fsl_replay::subsystem_from_weighted_long_run(&tampered, limits(), &Cancel::new()).unwrap(),
+    ));
     let refused = world.checker().replay_witness(
         &forged.item,
         &forged,
@@ -1036,8 +1051,11 @@ fn scalar_zero_pair_coverage_of_every_component_is_decided_before_any_equation()
     };
     for (bad_gain, missing) in [(0, 1), (1, 0)] {
         let mut document = fsl_replay::read_weighted_long_run_probability_certificate(
-            &honest_bytes, limits(), &Cancel::new(),
-        ).unwrap();
+            &honest_bytes,
+            limits(),
+            &Cancel::new(),
+        )
+        .unwrap();
         document.certificate.components[bad_gain].gain = q(1, 1);
         document.certificate.components[missing].zero_weight = None;
         let checked = check(&document);

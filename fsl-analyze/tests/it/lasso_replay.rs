@@ -16,10 +16,10 @@ use crate::shared_world::ModelDocuments;
 use std::borrow::Borrow;
 
 use crate::lasso_support::bounded_fixture;
+use crate::route::TestRoot;
 use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::UndefinedCause;
@@ -72,14 +72,14 @@ pub(crate) fn clause_identity(fixture: &Fixture) -> (NodeKey, OccurrenceKey) {
         context.bounds(),
         context.storage(),
     )
-        .expect("fixture clause identity copies within bounds");
+    .expect("fixture clause identity copies within bounds");
     let occurrence = OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(
             node.identity().view(),
             context.bounds(),
             context.storage(),
         )
-            .expect("fixture occurrence identity copies within bounds"),
+        .expect("fixture occurrence identity copies within bounds"),
         copy_origin(node.claim(), context.bounds(), context.storage()),
     );
     (id, occurrence)
@@ -135,24 +135,16 @@ fn package_handoff(fixture: &Fixture) -> (fsl_replay::ReplayRequestWire, Vec<u8>
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("identity rows")
-        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-        .expect("identities.json");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("equality rows")
-        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-        .expect("equality.json");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identity rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("identities.json");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("equality.json");
     let mut wire = request(
         &fixture.package,
         &fixture.temporal_clock_selections,
@@ -182,14 +174,18 @@ fn native_join_limits_bound_model_trace_replay_from_package() {
         // Keep subsequent clause-reference lookups funded separately, as
         // for a package run retaining its original reference ledger.
         let references_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let (_, references_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(references_bounds.cancel());
+        let (_, references_storage) =
+            fsl_package::V2ReadLimits::fixture().execution_resources(references_bounds.cancel());
         let result = crate::model_intake_support::replay_model_trace_from_package_with_context(
             request,
             supply,
             &subject_of(&fixture),
             &envelope,
             Some((
-                std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(references_bounds, &references_storage)),
+                std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                    references_bounds,
+                    &references_storage,
+                )),
                 Default::default(),
             )),
             ReplayLimits::default(),
@@ -244,7 +240,11 @@ pub(crate) fn found_from_checked(fixture: &Fixture) -> TemporalCounterexample {
             &fixture.keys,
         )
     };
-    let system = ModelSystem::new(model().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        model().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -391,7 +391,11 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         fixture.initial.clone(),
         &fixture.keys,
     );
-    let system = ModelSystem::new(model_subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        model_subject.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &crate::route::TestRoot::new().exec())
@@ -654,14 +658,14 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
         context.bounds(),
         context.storage(),
     )
-        .expect("fixture clause identity copies within bounds");
+    .expect("fixture clause identity copies within bounds");
     let original_occurrence = OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(
             occurrence.node().view(),
             context.bounds(),
             context.storage(),
         )
-            .expect("fixture occurrence identity copies within bounds"),
+        .expect("fixture occurrence identity copies within bounds"),
         copy_origin(occurrence.origin(), context.bounds(), context.storage()),
     );
     assert!(replay_at(original_node, original_occurrence).is_ok());
@@ -673,7 +677,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
             context.bounds(),
             context.storage(),
         )
-            .expect("fixture foreign identity copies within bounds"),
+        .expect("fixture foreign identity copies within bounds"),
         copy_origin(occurrence.origin(), context.bounds(), context.storage()),
     );
     let replay_other = fsl_foundation::node_wire::node_key_from_view(
@@ -681,13 +685,13 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
         context.bounds(),
         context.storage(),
     )
-        .expect("fixture foreign identity copies within bounds");
+    .expect("fixture foreign identity copies within bounds");
     let expected_other = fsl_foundation::node_wire::node_key_from_view(
         other.view(),
         context.bounds(),
         context.storage(),
     )
-        .expect("fixture foreign identity copies within bounds");
+    .expect("fixture foreign identity copies within bounds");
     let (cause, code, tag) = refusal(replay_at(replay_other, other_key));
     assert_eq!(
         cause,
@@ -703,7 +707,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
             context.bounds(),
             context.storage(),
         )
-            .expect("fixture clause identity copies within bounds"),
+        .expect("fixture clause identity copies within bounds"),
         fsl_replay_base::test_support::fixture_origin("claim", 9),
     );
     let (cause, ..) = refusal(replay_at(node, moved));
@@ -741,9 +745,10 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                |subject| fsl_analyze::analyze::checked_model_subject(
-                    subject, &TestRoot::new().exec(),
-                ).expect("the proof bounds fit"),
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                        .expect("the proof bounds fit")
+                },
                 &subject(
                     &fixture.package,
                     &fixture.documents,
@@ -818,9 +823,10 @@ fn a_liveness_violation_settles_refuted_through_replay() {
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                |subject| fsl_analyze::analyze::checked_model_subject(
-                    subject, &TestRoot::new().exec(),
-                ).expect("the proof bounds fit"),
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(subject, &TestRoot::new().exec())
+                        .expect("the proof bounds fit")
+                },
                 &subject(
                     &fixture.package,
                     &fixture.documents,
@@ -1188,7 +1194,9 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
     )
     .expect("the subject admits");
     let node = &fixture.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("the clause has letters");
     let outcome = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
             fingerprint: None,

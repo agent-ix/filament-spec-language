@@ -379,9 +379,7 @@ pub fn call_site<W: super::SourceWriter, S: CallSiteSelection>(
             Err(spine::FrontEndStop::Cancelled(cause)) => Box::new(CallSiteRefusal::KernelStop(
                 filament_exact::Stop::Cancelled { cause },
             )),
-            Err(spine::FrontEndStop::Kernel(stop)) => {
-                Box::new(CallSiteRefusal::KernelStop(stop))
-            }
+            Err(spine::FrontEndStop::Kernel(stop)) => Box::new(CallSiteRefusal::KernelStop(stop)),
             Err(spine::FrontEndStop::Fault(fault)) => Box::new(CallSiteRefusal::Fault(fault)),
         },
     };

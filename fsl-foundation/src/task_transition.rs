@@ -92,8 +92,13 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn rational(numerator: i64, bounds: &Bounds, scratch: &StorageBudget) -> Rational {
-        Rational::from_parts(&Integer::from(numerator), &Integer::from(1_i64), bounds, scratch)
-            .expect("a small rational")
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(1_i64),
+            bounds,
+            scratch,
+        )
+        .expect("a small rational")
     }
 
     /// One job quantity admitted under `storage`, as a task-product producer
@@ -143,7 +148,10 @@ mod tests {
         let storage = StorageBudget::new(StorageClass::Builder, 1 << 16);
         let one = quantity(1, &bounds, &scratch, &storage).expect("one quantity");
         let per_quantity = storage.live();
-        assert!(per_quantity > 0, "a quantity reserves its shared allocation");
+        assert!(
+            per_quantity > 0,
+            "a quantity reserves its shared allocation"
+        );
         drop(one);
         assert_eq!(storage.live(), 0);
 

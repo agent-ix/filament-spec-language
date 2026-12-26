@@ -39,7 +39,7 @@ use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
 use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{EffectiveView, ModelRefusalCause, NormalizeOutcome};
 use fsl_semantics::model::population::{
-    admit_binding, lookup, AdmissionSteps, AdmissionOutcome, LookupKey, LookupOutcome,
+    admit_binding, lookup, AdmissionOutcome, AdmissionSteps, LookupKey, LookupOutcome,
     PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
 };
 use fsl_semantics::value::environment_stage::stage_failure;
@@ -450,8 +450,7 @@ fn a_thousand_type_chain_admits_its_flattened_slots_and_a_small_owner_stops() {
         1_000
     );
 
-    let small =
-        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 10);
+    let small = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 10);
     let stopped = TypeEnvironment::bounded(
         [],
         linear_chain(1_000),

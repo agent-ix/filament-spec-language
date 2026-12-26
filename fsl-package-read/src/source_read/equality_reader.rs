@@ -3,11 +3,11 @@
 
 use crate::native_row::{self as charge, NativeLedger};
 use crate::NativeRowError;
+use filament_contract_model::{AdmittedEqualityBoundedReadError, LeasedEqualityDecision};
 use filament_contract_model::{
     CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, SelectedEqualityApplicationRow,
     SelectedEqualityFactRow,
 };
-use filament_contract_model::{AdmittedEqualityBoundedReadError, LeasedEqualityDecision};
 use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
@@ -86,10 +86,12 @@ pub(crate) fn admitted_equality_from(
 #[cfg(feature = "test-support")]
 fn propagate_stop(error: AdmittedEqualityBoundedReadError) -> fsl_package_base::NativeJoinFailure {
     match error {
-        AdmittedEqualityBoundedReadError::Refused(error) =>
-            fsl_package_base::NativeJoinFailure::Equality(Box::new(error)),
-        AdmittedEqualityBoundedReadError::Stopped(stop) =>
-            crate::row_ledger::stopped("equality_decision")(stop).into(),
+        AdmittedEqualityBoundedReadError::Refused(error) => {
+            fsl_package_base::NativeJoinFailure::Equality(Box::new(error))
+        }
+        AdmittedEqualityBoundedReadError::Stopped(stop) => {
+            crate::row_ledger::stopped("equality_decision")(stop).into()
+        }
     }
 }
 
@@ -112,7 +114,11 @@ pub fn equality_witness(
         .map_err(crate::row_ledger::stopped("equality_witness"))?;
     let locus = charge::start(&mut ledger, "equality_witness")?;
     charge::text(&mut ledger, locus, package.name())?;
-    charge::items(&mut ledger, locus, emission.selected_source_unit_rows().len())?;
+    charge::items(
+        &mut ledger,
+        locus,
+        emission.selected_source_unit_rows().len(),
+    )?;
     for (index, unit) in emission.selected_source_unit_rows().iter().enumerate() {
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::AdapterRow(index),

@@ -5,9 +5,9 @@
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::protocol::{MemorySelection, ProtocolSystem, StepKind, Tso};
@@ -181,9 +181,10 @@ fn a_repeat_visible_and_guard_read_the_latest_body_attempt_result() {
     );
 
     let root = crate::route::TestRoot::new();
-    let model = ModelSystem::new(subject.model.simulation.clone(), &mut root.exec()).expect("the subject admits");
-    let system =
-        ProtocolSystem::new(model, &subject, Tso::new(4), &mut root.exec()).expect("the TSO protocol system builds");
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut root.exec())
+        .expect("the subject admits");
+    let system = ProtocolSystem::new(model, &subject, Tso::new(4), &mut root.exec())
+        .expect("the TSO protocol system builds");
     let reached = system
         .reachable(
             std::num::NonZeroUsize::new(1).expect("one is nonzero"),

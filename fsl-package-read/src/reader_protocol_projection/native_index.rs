@@ -3,7 +3,9 @@
 use super::*;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::WireGraphPreparationError;
-use filament_contract_model::{CheckedReferenceTraversalError, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{
+    CheckedReferenceTraversalError, NativeJoinLocus, NativeJoinLocusSource,
+};
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
@@ -248,32 +250,31 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             let bounds = input.bounds();
             let storage = input.storage_owner();
             term.visit_reference_targets_bounded(bounds, storage, |id| {
-                    input.poll()?;
-                    input.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-                    if references.len() == references.capacity() {
-                        let additional = references.len().max(1);
-                        let bytes = references
-                            .len()
-                            .checked_add(additional)
-                            .and_then(|length| {
-                                length.checked_mul(std::mem::size_of::<&CheckedNodeId>())
-                            })
-                            .ok_or_else(|| {
-                                Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                                    requested: filament_exact::Needed::Unrepresentable,
-                                })
-                            })?;
-                        input.reserve_bytes(bytes as u128)?;
-                        references.try_reserve_exact(additional).map_err(|_| {
-                            Stop::Physical(filament_exact::PhysicalStop::Allocation {
-                                requested_bytes: bytes,
+                input.poll()?;
+                input.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
+                if references.len() == references.capacity() {
+                    let additional = references.len().max(1);
+                    let bytes = references
+                        .len()
+                        .checked_add(additional)
+                        .and_then(|length| {
+                            length.checked_mul(std::mem::size_of::<&CheckedNodeId>())
+                        })
+                        .ok_or_else(|| {
+                            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                                requested: filament_exact::Needed::Unrepresentable,
                             })
                         })?;
-                    }
-                    references.push(id);
-                    Ok(())
-                },
-            )
+                    input.reserve_bytes(bytes as u128)?;
+                    references.try_reserve_exact(additional).map_err(|_| {
+                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: bytes,
+                        })
+                    })?;
+                }
+                references.push(id);
+                Ok(())
+            })
             .map_err(|original| match original {
                 CheckedReferenceTraversalError::Budget(original) => {
                     InputPreparationFailure::Stop(original)
@@ -292,18 +293,17 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         &self,
         value: &str,
     ) -> Result<Option<filament_exact::JsonObject>, TypeError> {
-        self.types()
-            .apply(|input| {
-                match filament_exact::JsonObject::from_json_text(
-                    value,
-                    input.bounds(),
-                    input.storage_owner(),
-                ) {
-                    Ok(object) => Ok(Some(object)),
-                    Err(Stop::Semantic(filament_exact::SemanticStop::JsonObject(_))) => Ok(None),
-                    Err(stop) => Err(stop.into()),
-                }
-            })
+        self.types().apply(|input| {
+            match filament_exact::JsonObject::from_json_text(
+                value,
+                input.bounds(),
+                input.storage_owner(),
+            ) {
+                Ok(object) => Ok(Some(object)),
+                Err(Stop::Semantic(filament_exact::SemanticStop::JsonObject(_))) => Ok(None),
+                Err(stop) => Err(stop.into()),
+            }
+        })
     }
     #[implements("FR-752-AC-26")]
     fn compare_keys(
@@ -452,8 +452,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                     if declaration.qualified_name.len() != 1 {
                         continue;
                     }
-                    preparation
-                        .poll()?;
+                    preparation.poll()?;
                     if declaration.qualified_name[0].as_ref() == name
                         && matches!(
                             admitted.node_kind_with_budget(

@@ -96,7 +96,12 @@ impl Admission<'_> {
             }
             BuildError::Preparation
         })?;
-        table.insert(0, self.copy_id(id)?, next, self.0.map(MapFunding::Diagnostic))?;
+        table.insert(
+            0,
+            self.copy_id(id)?,
+            next,
+            self.0.map(MapFunding::Diagnostic),
+        )?;
         Ok(previous)
     }
     #[implements("FR-226-AC-13")]

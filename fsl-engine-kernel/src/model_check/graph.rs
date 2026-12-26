@@ -661,7 +661,9 @@ pub fn model_restore_error(
             StateRebuildError::Expansion(stop.into())
         }
         ModelRestoreError::Key(ModelKeyError::KernelFailure(failure)) => {
-            StateRebuildError::Expansion(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+            StateRebuildError::Expansion(fsl_eval::simulation::ExpansionFailure::from_stop(
+                failure.0,
+            ))
         }
         other => StateRebuildError::Restore(other.to_string()),
     }

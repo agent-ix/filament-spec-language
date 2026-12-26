@@ -5,9 +5,9 @@ use crate::route::TestRoot;
 use filament_exact::{StorageBox, Value};
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_expected_reward, decide_long_run_mdp, decide_reachability,
-    decide_reachability_threshold, ExactProbLimits, ExtRational, ItemExec, LongRunResult, MonitorVerdict,
-    ProbBuild, ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedError,
-    UnboundedObjective, UnboundedOutcome, Q, Rewards,
+    decide_reachability_threshold, ExactProbLimits, ExtRational, ItemExec, LongRunResult,
+    MonitorVerdict, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, Rewards,
+    UnboundedError, UnboundedObjective, UnboundedOutcome, Q,
 };
 use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::test_support::{
@@ -20,7 +20,8 @@ fn ratio(n: u64, d: u64) -> Q {
 }
 
 fn rewards(cost: Option<i64>) -> Rewards {
-    let values = cost.into_iter()
+    let values = cost
+        .into_iter()
         .map(|cost| {
             (
                 fixture_identifier("cost"),

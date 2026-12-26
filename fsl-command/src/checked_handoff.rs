@@ -293,17 +293,14 @@ fn package_graph(
 ) -> Result<fsl_package_base::wire_id::WireGraph, Error> {
     use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
 
-    WireGraph::read_package_bytes_bounded(
-        bytes,
-        exec.bounds(),
-        exec.storage().budget(),
-    )
-    .map_err(|error| match error {
-        BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
-        BoundedWireGraphError::Graph(error) => Error::Unnameable {
-            what: error.to_string(),
+    WireGraph::read_package_bytes_bounded(bytes, exec.bounds(), exec.storage().budget()).map_err(
+        |error| match error {
+            BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
+            BoundedWireGraphError::Graph(error) => Error::Unnameable {
+                what: error.to_string(),
+            },
         },
-    })
+    )
 }
 
 impl Error {
@@ -495,8 +492,13 @@ impl Environment for CommandEnvironment<'_> {
     }
 }
 
-/// The read limits the writer uses for every read it makes.
-pub const READ_LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits::bounded();
+/// The read limits the writer uses for every read it makes: the reader's
+/// bounded graph ceilings, and the package byte ceiling every other FSL
+/// package read has.
+pub const READ_LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits {
+    bytes: fsl_foundation::setting::DEFAULT_I2_INPUT_BYTES,
+    ..CheckedPackageReadLimits::bounded()
+};
 
 /// Compile `request` and write its handoff directory at `directory`, a path
 /// that does not exist yet. See the module documentation for the layout.
@@ -598,7 +600,13 @@ fn stage_compiled(
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let package = admit(
         environment
-            .read(bytes, limits, &evidence, exec.bounds(), exec.storage().budget())
+            .read(
+                bytes,
+                limits,
+                &evidence,
+                exec.bounds(),
+                exec.storage().budget(),
+            )
             .map_err(Error::Stopped)?,
     )?;
     let selection = CheckedHandoffSelection::derive(
@@ -623,7 +631,9 @@ fn stage_compiled(
     )
     .map_err(|refusal| match refusal {
         fsl_package::EmitRefusal::Stopped(stop) => Error::Stopped(*stop),
-        other => Error::ReadBackDiffers { detail: other.to_string() },
+        other => Error::ReadBackDiffers {
+            detail: other.to_string(),
+        },
     })?;
     for (index, plan) in plans.iter().enumerate() {
         poll_cancel(cancel)?;
@@ -666,19 +676,11 @@ fn stage_compiled(
         )?;
         files.insert(
             &format!("{directory}/identities.json"),
-            emission_identity_file(
-                &dependency.emission,
-                &dependency.package,
-                exec,
-            )?,
+            emission_identity_file(&dependency.emission, &dependency.package, exec)?,
         )?;
         files.insert(
             &format!("{directory}/equality.json"),
-            emission_equality_file(
-                &dependency.emission,
-                &dependency.package,
-                exec,
-            )?,
+            emission_equality_file(&dependency.emission, &dependency.package, exec)?,
         )?;
     }
     files.insert(
@@ -692,13 +694,7 @@ fn stage_compiled(
     )?;
     if request.corpus == Corpus::Standard {
         poll_cancel(cancel)?;
-        let cases = corpus::build(
-            bytes,
-            &selection,
-            &evidence,
-            environment,
-            exec,
-        )?;
+        let cases = corpus::build(bytes, &selection, &evidence, environment, exec)?;
         for (path, contents) in cases.files()? {
             files.insert(&path, contents)?;
         }
@@ -972,10 +968,7 @@ fn insert_inputs(
     let unit_file = source_file::unit_file(source, command_source_file)?;
     files.copy(&unit_file, &compiled.source)?;
     for library in &compiled.libraries {
-        files.copy(
-            &source_file::library_file(&library.path)?,
-            &library.bytes,
-        )?;
+        files.copy(&source_file::library_file(&library.path)?, &library.bytes)?;
     }
     for (index, model) in compiled.models.iter().enumerate() {
         files.copy(&format!("models/{index}.json"), model)?;
@@ -1200,24 +1193,29 @@ mod message_tests {
             fsl_replay_base::limits::default_value_limits(),
             &filament_exact::Cancel::new(),
         );
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
         let refusal = Error::ReaderRefused(Box::new(
-            CheckedPackageRefusal::from_data(CheckedPackageRefusalData {
-            code: CheckedPackageRefusalCode::InvalidPackage,
-            loci: vec![CheckedPackageRefusalLocation {
-                path: None,
-                source_region: None,
-            }],
-            cause: Some(CheckedPackageRefusalCause::StaleNodeKey),
-            locus: None,
-            contract_version: None,
-            document_pointer: None,
-            extension_detail: None,
-            protocol_detail: None,
-            type_argument_detail: None,
-            selected_function_name: None,
-            clause_occurrence: None,
-        }, &bounds, &storage)
+            CheckedPackageRefusal::from_data(
+                CheckedPackageRefusalData {
+                    code: CheckedPackageRefusalCode::InvalidPackage,
+                    loci: vec![CheckedPackageRefusalLocation {
+                        path: None,
+                        source_region: None,
+                    }],
+                    cause: Some(CheckedPackageRefusalCause::StaleNodeKey),
+                    locus: None,
+                    contract_version: None,
+                    document_pointer: None,
+                    extension_detail: None,
+                    protocol_detail: None,
+                    type_argument_detail: None,
+                    selected_function_name: None,
+                    clause_occurrence: None,
+                },
+                &bounds,
+                &storage,
+            )
             .expect("the refusal fits test storage"),
         ))
         .to_string();

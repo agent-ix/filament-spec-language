@@ -213,8 +213,12 @@ pub trait LedgerView {
 }
 
 impl LedgerView for EvidenceLedgerFile {
-    fn rows(&self) -> &[LedgerResult] { &self.results }
-    fn format_tag(&self) -> &str { &self.format }
+    fn rows(&self) -> &[LedgerResult] {
+        &self.results
+    }
+    fn format_tag(&self) -> &str {
+        &self.format
+    }
 }
 
 /// Ordered comparison inputs for the correction reader.
@@ -226,22 +230,40 @@ pub trait EvidenceKeyView {
 }
 
 impl EvidenceKeyView for EvidenceKey {
-    fn labels(&self) -> [&str; 3] { [&self.package, &self.clause, &self.occurrence.role] }
-    fn ordinal(&self) -> u64 { self.occurrence.ordinal }
-    fn trigger(&self) -> Option<&str> { self.trigger.as_deref() }
+    fn labels(&self) -> [&str; 3] {
+        [&self.package, &self.clause, &self.occurrence.role]
+    }
+    fn ordinal(&self) -> u64 {
+        self.occurrence.ordinal
+    }
+    fn trigger(&self) -> Option<&str> {
+        self.trigger.as_deref()
+    }
 }
 
 impl LedgerResult {
     #[doc(hidden)]
-    pub fn key(&self) -> &EvidenceKey { &self.key }
+    pub fn key(&self) -> &EvidenceKey {
+        &self.key
+    }
     #[doc(hidden)]
-    pub fn result_identity(&self) -> &str { &self.result_identity }
+    pub fn result_identity(&self) -> &str {
+        &self.result_identity
+    }
     #[doc(hidden)]
-    pub fn input_identity(&self) -> &str { &self.input_identity }
+    pub fn input_identity(&self) -> &str {
+        &self.input_identity
+    }
     #[doc(hidden)]
-    pub fn has_correspondence(&self) -> bool { self.correspondence.is_some() }
+    pub fn has_correspondence(&self) -> bool {
+        self.correspondence.is_some()
+    }
     #[doc(hidden)]
-    pub fn lineage(&self) -> u64 { self.lineage }
+    pub fn lineage(&self) -> u64 {
+        self.lineage
+    }
     #[doc(hidden)]
-    pub fn superseded(&self) -> &[String] { &self.superseded }
+    pub fn superseded(&self) -> &[String] {
+        &self.superseded
+    }
 }

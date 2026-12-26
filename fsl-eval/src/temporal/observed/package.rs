@@ -71,7 +71,13 @@ fn evaluate_package_timed_with_context(
         active: None,
     };
     let closed = loop_start.is_some() || through.is_some();
-    let result = timed_result(clause, &mut letters, (stamps, loop_start, through), ctx, None);
+    let result = timed_result(
+        clause,
+        &mut letters,
+        (stamps, loop_start, through),
+        ctx,
+        None,
+    );
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,
@@ -173,17 +179,15 @@ impl PackageLetters<'_> {
         let (objects, over) = self.subject(position, &*ctx)?;
         let captures = self.active_captures()?;
         let evaluated = match self.context {
-            Some(context) => {
-                self.evaluator.evaluate_aggregate_component(
-                    self.key,
-                    &slot,
-                    over,
-                    captures,
-                    objects,
-                    ctx,
-                    Some(context.claim),
-                )
-            }
+            Some(context) => self.evaluator.evaluate_aggregate_component(
+                self.key,
+                &slot,
+                over,
+                captures,
+                objects,
+                ctx,
+                Some(context.claim),
+            ),
             None => self
                 .evaluator
                 .evaluate_aggregate_component(self.key, &slot, over, captures, objects, ctx, None),
@@ -560,13 +564,10 @@ impl TemporalLetters for PackageLetters<'_> {
         let (objects, over) = self.subject(position, &*ctx)?;
         let consuming_slot = filament_contract_model::CheckedUseLocationSlot::ActivationGuard;
         let evaluation = if let Some(context) = self.context {
-            match self.evaluator.evaluate_guard_for_use(
-                self.key,
-                over,
-                objects,
-                ctx,
-                context.claim,
-            ) {
+            match self
+                .evaluator
+                .evaluate_guard_for_use(self.key, over, objects, ctx, context.claim)
+            {
                 Ok(evaluation) => Ok(evaluation),
                 Err(crate::value::TemporalUseFailure::Call(failure)) => Err(failure),
                 Err(crate::value::TemporalUseFailure::Use(failure)) => {

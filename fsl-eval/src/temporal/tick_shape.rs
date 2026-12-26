@@ -131,7 +131,10 @@ impl TickShape {
     ) -> Result<Self, Stop> {
         let numbers = Numbers::under(limits, storage);
         let zero = || int(0, numbers);
-        let width = numbers.add(&int(1, numbers)?, &numbers.mul(&int(2, numbers)?, uncertainty)?)?;
+        let width = numbers.add(
+            &int(1, numbers)?,
+            &numbers.mul(&int(2, numbers)?, uncertainty)?,
+        )?;
         let arena = formula.nodes();
         let operands = |index: usize| -> Vec<usize> {
             let (_, _, left, right) =
@@ -160,9 +163,7 @@ impl TickShape {
             }
             let value = match bounds.get(&index) {
                 Some(bound) if future => match (&bound.upper, below) {
-                    (Some(upper), Some(b)) => {
-                        Some(numbers.add(&numbers.add(upper, &width)?, &b)?)
-                    }
+                    (Some(upper), Some(b)) => Some(numbers.add(&numbers.add(upper, &width)?, &b)?),
                     _ => None,
                 },
                 Some(_) => below,

@@ -372,9 +372,9 @@ impl Reader<'_, '_, '_, '_, '_> {
             .iter()
             .filter(|reward| selected_functions.contains(&reward.function))
         {
-            let projection = self
-                .package
-                .project_clause_function(&reward.function, bounds, storage)?;
+            let projection =
+                self.package
+                    .project_clause_function(&reward.function, bounds, storage)?;
             let selected = projection
                 .selected_function()
                 .ok_or_else(|| self.pending("probabilistic-reward-unit"))?;

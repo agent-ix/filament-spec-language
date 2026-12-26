@@ -23,10 +23,11 @@ use crate::observed_temporal_fixture::{
 use crate::spine::clause::ClauseRunReport;
 use crate::temporal_fixture::{over, temporal_clock_selections};
 use crate::temporal_input_fixture::assert_undecided;
-use crate::temporal_input_fixture::{
-    finite_window_binding, ghost, outcome, request, timestamped, timestamped_named, timestamped_with,
-};
 pub(in crate::spine::clause::tests) use crate::temporal_input_fixture::{finite, lasso, Unit};
+use crate::temporal_input_fixture::{
+    finite_window_binding, ghost, outcome, request, timestamped, timestamped_named,
+    timestamped_with,
+};
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_spine::spine::{TemporalTraceRefusal, TemporalVerdict, TraceInput};
 use std::collections::BTreeMap;
@@ -55,11 +56,16 @@ fn exit_code(report: &ClauseRunReport) -> u8 {
 }
 
 fn assert_integer_bits_stop(stop: &fsl_foundation::stop_record::StopRecord) {
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
     assert_eq!(stop.setting, Some("value.integer_bits"));
     assert_eq!(stop.bound, Some(0));
     assert_eq!(
-        stop.needed.as_ref().map(|needed| (needed.amount, needed.unit)),
+        stop.needed
+            .as_ref()
+            .map(|needed| (needed.amount, needed.unit)),
         Some((
             filament_exact::Needed::Exact(1),
             fsl_foundation::stop_record::StopUnit::Bits
@@ -110,10 +116,7 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
     use fsl_replay_spine::spine::CompileRefusal;
 
     for batch in [false, true] {
-        for setting in [
-            Setting::I2ReadStorageBytes,
-            Setting::I2Nodes,
-        ] {
+        for setting in [Setting::I2ReadStorageBytes, Setting::I2Nodes] {
             let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
             match setting {
                 Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
@@ -572,9 +575,8 @@ fn observed_temporal_source_and_target_refusals_precede_admission() {
         0,
         ObservedReplayExpectation::Formula,
     );
-    ordinary_state_clause.source = std::sync::Arc::new(
-        fsl_replay_base::result::ReplaySource::Input(Vec::new()),
-    );
+    ordinary_state_clause.source =
+        std::sync::Arc::new(fsl_replay_base::result::ReplaySource::Input(Vec::new()));
     assert!(matches!(
         replay_observed(
             ordinary_state_clause,
@@ -815,7 +817,10 @@ fn a_value_stopped_run_and_repeated_temporal_runs_report_equal() {
     stopped.accounting.integer_bits = 0;
     let stopped = report(stopped);
     let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
-        panic!("the value limit must stop before a truth value: {:?}", stopped.disposition);
+        panic!(
+            "the value limit must stop before a truth value: {:?}",
+            stopped.disposition
+        );
     };
     assert_integer_bits_stop(stop);
     assert_eq!(stopped.disposition.truth(), None);
@@ -2212,7 +2217,10 @@ fn a_value_stopped_decisive_search_has_no_decisive_record() {
     request.accounting.integer_bits = 0;
     let run = report(request);
     let TemporalVerdict::Incomplete(stop) = outcome(&run) else {
-        panic!("the value limit must stop before a verdict: {:?}", run.disposition);
+        panic!(
+            "the value limit must stop before a verdict: {:?}",
+            run.disposition
+        );
     };
     assert_integer_bits_stop(stop);
     assert_eq!(run.disposition.truth(), None);
@@ -2836,7 +2844,10 @@ fn timestamped_category_label_and_exit_come_from_one_mapping() {
     stopped_request.accounting.integer_bits = 0;
     let stopped = report(stopped_request);
     let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
-        panic!("the value limit stops before a verdict: {:?}", stopped.disposition);
+        panic!(
+            "the value limit stops before a verdict: {:?}",
+            stopped.disposition
+        );
     };
     assert_integer_bits_stop(stop);
     assert_eq!(stopped.disposition.category(), Category::Incomplete);
@@ -2992,7 +3003,8 @@ fn retained_ledger() -> (
         .ledger
         .expect("an accepted request returns its updated ledger");
     let binding = ledger
-        .entries().map(|(binding, _)| binding)
+        .entries()
+        .map(|(binding, _)| binding)
         .next()
         .expect("the request retained one binding")
         .clone();
@@ -3105,7 +3117,8 @@ fn run_clause_returns_the_updated_ledger_and_preserves_it_on_regression() {
         .ledger
         .expect("the accepted run returns its updated ledger");
     let binding = ledger
-        .entries().map(|(binding, _)| binding)
+        .entries()
+        .map(|(binding, _)| binding)
         .next()
         .expect("the accepted run retained its binding");
     assert_eq!(
@@ -3338,7 +3351,10 @@ fn a_refused_request_returns_the_ledger_it_supplied() {
     unledgered.accounting.integer_bits = 0;
     let stopped = report(unledgered);
     let TemporalVerdict::Incomplete(stop) = outcome(&stopped) else {
-        panic!("the value limit stops the unledgered request: {:?}", stopped.disposition);
+        panic!(
+            "the value limit stops the unledgered request: {:?}",
+            stopped.disposition
+        );
     };
     assert_integer_bits_stop(stop);
     assert_eq!(stopped.disposition.category(), Category::Incomplete);
@@ -3612,7 +3628,8 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
         .expect("a lower watermark under another occurrence is accepted");
     assert_eq!(updated.len(), 2);
     let twin = updated
-        .entries().map(|(binding, _)| binding)
+        .entries()
+        .map(|(binding, _)| binding)
         .find(|binding| **binding != bounded)
         .expect("a second binding")
         .clone();
@@ -3641,7 +3658,11 @@ fn two_clauses_with_one_body_keep_separate_progress_bindings() {
     ));
     let after = renamed.ledger.expect("the renamed clause is accepted");
     let keys = |ledger: &fsl_eval::temporal::ProgressLedger| {
-        ledger.entries().map(|(binding, _)| binding).cloned().collect::<Vec<_>>()
+        ledger
+            .entries()
+            .map(|(binding, _)| binding)
+            .cloned()
+            .collect::<Vec<_>>()
     };
     assert_eq!(keys(&after), keys(&updated));
 }
@@ -3918,12 +3939,9 @@ fn mixed_unit_clock_with_declarations(
          "scale": "1/1000", "offset": "0", "origin": origin},
     ]);
     let document = serde_json::to_vec(&document).expect("the fixture stays JSON");
-    let packages = fsl_model_intake::package_input(
-        [document.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -3970,8 +3988,8 @@ fn mixed_unit_clock_with_declarations(
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("I1 admits the package")
-        .into_value();
+    .expect("I1 admits the package")
+    .into_value();
     let checked = check(
         fsl_replay_spine::spine::CheckSubject {
             parsed: &parsed,
@@ -4332,11 +4350,9 @@ fn item_path_reemits_in(library: &str) {
     };
     let fixture = FixtureContext::new();
     let mut ctx = fixture_eval_context(fixture.bounds());
-    let system = fsl_eval::simulation::model::ModelSystem::new(
-        subject.simulation.clone(),
-        &mut ctx,
-    )
-    .unwrap_or_else(|failure| panic!("the subject admits: {failure:?}"));
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone(), &mut ctx)
+            .unwrap_or_else(|failure| panic!("the subject admits: {failure:?}"));
     let with = item.instances_for(
         fsl_package::provide_package,
         fsl_replay_base::model_check::item::ModelCheckInstanceContext {

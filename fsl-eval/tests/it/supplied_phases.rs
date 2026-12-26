@@ -343,7 +343,9 @@ fn a_denied_event_names_its_rooted_locus() {
     // The endpoint 9 has 4 bits. The element type chain is compared under
     // the run's kernel bounds. The supplied limit bounds each value-in-domain
     // comparison, which stops on the declared upper endpoint.
-    let stop = stop_of(call(SuppliedLimits::default().with_numeric_magnitude_bits(3)));
+    let stop = stop_of(call(
+        SuppliedLimits::default().with_numeric_magnitude_bits(3),
+    ));
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 3);

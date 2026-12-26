@@ -2,18 +2,16 @@
 //! The ownerless model declaration denoted by authenticated context candidates.
 
 use crate::wire_id::{StructuralKeyMaterializationError, StructuralKeys, WireIdError};
-use filament_contract_model::{
-    NativeJoinLocus, SelectedExactIdentity,
-};
+use filament_contract_model::{NativeJoinLocus, SelectedExactIdentity};
 use filament_exact::{EffectiveId, NodeKey};
 use ix_trace_rs::implements;
 
 use crate::native_row::NativeRowError;
 #[cfg(feature = "test-support")]
 use crate::native_row::{self, NativeLedger};
+use crate::{BarePackage, BareSelectionFailure, OwnedNodeRef};
 #[cfg(feature = "test-support")]
 use filament_contract_model::SelectedExactDeclarationRow;
-use crate::{BarePackage, BareSelectionFailure, OwnedNodeRef};
 
 /// Equal model declaration facts may be retained by several component
 /// libraries. This projection assigns no library owner to their common value.
@@ -109,7 +107,8 @@ impl<'p> BarePackage<'p> {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "composition_model_context",
         };
-        let stopped = |stop| CompositionModelContextRefusal::Native(NativeRowError::stopped(stop, locus));
+        let stopped =
+            |stop| CompositionModelContextRefusal::Native(NativeRowError::stopped(stop, locus));
         bounds.poll().map_err(stopped)?;
         let mut keys = StructuralKeys::default();
         let mut common: Option<BoundedCompositionModelContext<'a>> = None;
@@ -151,7 +150,8 @@ impl<'p> BarePackage<'p> {
             let selected = BoundedCompositionModelContext {
                 document: &row.selected_document,
                 identity,
-                node: keys.try_key(&row.structural_node, bounds, storage, locus)
+                node: keys
+                    .try_key(&row.structural_node, bounds, storage, locus)
                     .map_err(|error| match error {
                         StructuralKeyMaterializationError::Wire(error) => error.into(),
                         StructuralKeyMaterializationError::Stopped { stop, .. } => stopped(stop),
@@ -173,7 +173,6 @@ impl<'p> BarePackage<'p> {
         }
         common.ok_or(CompositionModelContextRefusal::MissingObject)
     }
-
 }
 
 fn bounded_equal_text(

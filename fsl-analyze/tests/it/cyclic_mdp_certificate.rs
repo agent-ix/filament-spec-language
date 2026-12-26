@@ -6,12 +6,12 @@ use crate::route::TestRoot;
 use filament_exact::CancelCause;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
+use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
     read_probability_proof_document, CyclicMdpProbabilityPhase as P,
     ExactProbabilityCertificateCheck, PhaseProbe, ProbabilityDocumentError,
 };
-use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_replay_base::test_support::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 fn produce(world: &World, name: &str) -> Vec<u8> {
@@ -88,12 +88,19 @@ fn kernel_world(op: &str, target: &str) -> World {
     World::new_with_mode(&model(op, target), CheckMode::Kernel)
 }
 
-fn certificate(document: &fsl_replay::ProbabilityProofDocument) -> fsl_replay::ExactProbabilityCertificate {
+fn certificate(
+    document: &fsl_replay::ProbabilityProofDocument,
+) -> fsl_replay::ExactProbabilityCertificate {
     fsl_replay::ExactProbabilityCertificate {
-        values: document.document().values.iter().map(|entry| fsl_replay::ExactProbabilityValue {
-            state: entry.state.clone(),
-            value: entry.value.fixture_copy(),
-        }).collect(),
+        values: document
+            .document()
+            .values
+            .iter()
+            .map(|entry| fsl_replay::ExactProbabilityValue {
+                state: entry.state.clone(),
+                value: entry.value.fixture_copy(),
+            })
+            .collect(),
     }
 }
 
@@ -104,7 +111,8 @@ fn first_hit_candidate_does_not_evaluate_query_after_target_and_original_model_s
         let world = kernel_world(op, "if x.phase = 3 then (1 mod 0 = 0) else x.phase = 1");
         let bytes = produce(&world, "Likely");
         let document =
-            read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+            read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel())
+                .unwrap();
         assert!(document.is_cyclic_mdp());
         assert_eq!(
             document.document().values.len(),
@@ -160,26 +168,29 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     for tiny in [0, 1, 128] {
         let mut bound = limits();
         bound.storage_bytes = tiny;
-        assert!(matches!(
-            subject.check_document(
-                claims,
-                &item,
-                &bytes,
-                bound,
-                TestRoot::new().bounds().cancel()
+        assert!(
+            matches!(
+                subject.check_document(
+                    claims,
+                    &item,
+                    &bytes,
+                    bound,
+                    TestRoot::new().bounds().cancel()
+                ),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        && record.setting == Some("certificate_check.max_working_bytes")
+                        && record.bound == Some(tiny)
+                        && record.needed.is_some_and(|needed|
+                            needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                                && matches!(
+                                    needed.amount,
+                                    filament_exact::Needed::Exact(n)
+                                        | filament_exact::Needed::AtLeast(n) if n > tiny
+                                ))
             ),
-            Err(ProbabilityDocumentError::Stopped(record))
-                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                    && record.setting == Some("certificate_check.max_working_bytes")
-                    && record.bound == Some(tiny)
-                    && record.needed.is_some_and(|needed|
-                        needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
-                            && matches!(
-                                needed.amount,
-                                filament_exact::Needed::Exact(n)
-                                    | filament_exact::Needed::AtLeast(n) if n > tiny
-                            ))
-        ), "storage bound {tiny}");
+            "storage bound {tiny}"
+        );
     }
     let empty = world("<=", "false");
     let empty_bytes = produce(&empty, "Likely");
@@ -227,12 +238,21 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
     assert!(error.actual() > 0);
     let mut tight = limits();
     tight.scalar_bits = 1;
-    let result = subject.check_document(claims, &item, &bytes, tight, TestRoot::new().bounds().cancel());
-    assert!(matches!(&result,
-        Err(ProbabilityDocumentError::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
-                && record.setting == Some("exact_prob.max_rational_bits")
-    ), "the scalar bound stops the checker: {result:?}");
+    let result = subject.check_document(
+        claims,
+        &item,
+        &bytes,
+        tight,
+        TestRoot::new().bounds().cancel(),
+    );
+    assert!(
+        matches!(&result,
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                    && record.setting == Some("exact_prob.max_rational_bits")
+        ),
+        "the scalar bound stops the checker: {result:?}"
+    );
 }
 
 #[trace("TC-1404", "FR-201-AC-42")]
@@ -241,7 +261,8 @@ fn fallback_attempts_observe_the_caller_storage_bound() {
     let fixture = world(">=", "x.phase = 1");
     let bytes = produce(&fixture, "Likely");
     let document =
-        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel())
+            .unwrap();
     let certificate = certificate(&document);
     let system = ModelSystem::new(
         fixture.subject().simulation,
@@ -275,11 +296,17 @@ fn fallback_attempts_observe_the_caller_storage_bound() {
                 )
             };
             if storage_bytes == 0 {
-                assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
-                    limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                    bound: 0,
-                    ..
-                })), "the construction preserves the caller's byte bound: {result:?}");
+                assert!(
+                    matches!(
+                        result,
+                        Err(ProbabilityDocumentError::Limit {
+                            limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                            bound: 0,
+                            ..
+                        })
+                    ),
+                    "the construction preserves the caller's byte bound: {result:?}"
+                );
             } else {
                 result.expect("the actual bounded proof document constructs");
             }
@@ -294,7 +321,8 @@ fn undefined_query_after_target_does_not_skip_original_markov_admission() {
     let valid = kernel_world(">=", target);
     let bytes = produce(&valid, "Likely");
     let document =
-        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel())
+            .unwrap();
     let certificate = certificate(&document);
     let mut invalid = model(">=", target);
     invalid.body = invalid.body.replace(
@@ -330,7 +358,8 @@ fn pre_target_undefined_retains_its_actual_cause_in_new_and_old_adapters() {
     let valid = world(">=", "x.phase = 1");
     let bytes = produce(&valid, "Likely");
     let document =
-        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel()).unwrap();
+        read_probability_proof_document(&bytes, limits(), TestRoot::new().bounds().cancel())
+            .unwrap();
     let certificate = certificate(&document);
     for dtmc in [false, true] {
         let mut specification = model(">=", "if x.phase = 0 then (1 mod 0 = 0) else x.phase = 1");

@@ -59,12 +59,7 @@ pub fn acquire_checked_closure(
         CompileRequest::new(unit, packages, dependencies, limits, replay_limits),
         exec,
     )?;
-    retain_compiled_closure(
-        &compiled.checked,
-        compiled.emitted,
-        compiled.package,
-        exec,
-    )
+    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package, exec)
 }
 
 /// Compile the request as [`compile_package`] does and return the
@@ -112,10 +107,5 @@ pub fn acquire_checked_closure_with_integer_division(
         },
         exec,
     )?;
-    retain_compiled_closure(
-        &compiled.checked,
-        compiled.emitted,
-        compiled.package,
-        exec,
-    )
+    retain_compiled_closure(&compiled.checked, compiled.emitted, compiled.package, exec)
 }

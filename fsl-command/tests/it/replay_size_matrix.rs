@@ -436,10 +436,8 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         &replay_storage,
     ))
     .expect("in-process replay completes");
-    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
-        replay_ctx.bounds(),
-        replay_ctx.builder(),
-    );
+    let wire_limits =
+        fsl_foundation::identity_text::WireLimits::new(replay_ctx.bounds(), replay_ctx.builder());
     let expected: Value = serde_json::from_str(
         &replay_result_function_json(&in_process, Some(&mut output_owner), &wire_limits)
             .expect("in-process result serializes"),

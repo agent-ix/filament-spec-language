@@ -105,24 +105,24 @@ fn graph_edges(
         let bounds = preparation.bounds();
         let storage = preparation.storage_owner();
         let mut callback_failure = None;
-        let walked = node
-            .body
-            .visit_reference_targets_bounded(bounds, storage, |target| {
-                match edge(positions, reverse, row, target, preparation) {
-                    Ok(()) => Ok(()),
-                    Err(SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
-                        stop,
-                    ))) => Err(stop),
-                    Err(error) => {
-                        callback_failure = Some(error);
-                        Err(filament_exact::Stop::Physical(
-                            filament_exact::PhysicalStop::Capacity {
-                                requested: filament_exact::Needed::Unrepresentable,
-                            },
-                        ))
+        let walked =
+            node.body
+                .visit_reference_targets_bounded(bounds, storage, |target| {
+                    match edge(positions, reverse, row, target, preparation) {
+                        Ok(()) => Ok(()),
+                        Err(SourceModelInputReadError::Preparation(
+                            InputPreparationFailure::Stop(stop),
+                        )) => Err(stop),
+                        Err(error) => {
+                            callback_failure = Some(error);
+                            Err(filament_exact::Stop::Physical(
+                                filament_exact::PhysicalStop::Capacity {
+                                    requested: filament_exact::Needed::Unrepresentable,
+                                },
+                            ))
+                        }
                     }
-                }
-            });
+                });
         if let Some(error) = callback_failure {
             return Err(error);
         }

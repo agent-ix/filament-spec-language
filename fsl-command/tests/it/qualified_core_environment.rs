@@ -17,12 +17,12 @@ use fsl_inspect::query::{query_view, ViewDocument};
 use fsl_inspect::{InspectLimits, RenderSources};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
-use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use fsl_replay::{
-    DependencyInput, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
-    RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
+    DependencyInput, InvocationDocumentRef, QualifiedName as ReplayQualifiedName, RenderLimits,
+    ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
     StateEnvironment,
 };
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as JsonValue};
@@ -99,7 +99,7 @@ fn lifecycle_outcome() -> JsonValue {
         context.bounds().clone(),
         context.storage().clone(),
     )
-        .expect("the supplied-value run starts");
+    .expect("the supplied-value run starts");
     let executed = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         execution::execute(
             checked.package(),
@@ -220,8 +220,9 @@ fn replay_outcome() -> JsonValue {
         .into_value();
     let function = ReplayQualifiedName::new(vec![fixture_identifier("counterexample")])
         .expect("qualified function name");
-    let site = fsl_replay::locate_in_checked(&checked, "counterexample", &function, &context.exec())
-        .expect("the counterexample function is located");
+    let site =
+        fsl_replay::locate_in_checked(&checked, "counterexample", &function, &context.exec())
+            .expect("the counterexample function is located");
     let invocation = InvocationDocumentRef {
         authority: "test".to_owned(),
         identity: "ix://test/invocation".to_owned(),

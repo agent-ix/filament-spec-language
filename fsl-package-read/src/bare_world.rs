@@ -252,13 +252,9 @@ fn source_clock_value_type(
             "unbounded" if minimum == 0 => None,
             "unbounded" => return Ok(None),
             maximum => {
-                let Some(bound) = maximum
-                    .parse::<u64>()
-                    .ok()
-                    .and_then(|maximum| {
-                        filament_exact::CardinalityBound::new(minimum, maximum).ok()
-                    })
-                else {
+                let Some(bound) = maximum.parse::<u64>().ok().and_then(|maximum| {
+                    filament_exact::CardinalityBound::new(minimum, maximum).ok()
+                }) else {
                     return Ok(None);
                 };
                 Some(bound)
@@ -315,11 +311,11 @@ fn admit_world_types(
         },
     )
     .map_err(|failure: EnvironmentError| match failure {
-        EnvironmentError::Stopped(stop) => BareSelectionFailure::NativeJoin(Box::new(
-            fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
-                "bare-world-type-environment",
-            )(stop)),
-        )),
+        EnvironmentError::Stopped(stop) => {
+            BareSelectionFailure::NativeJoin(Box::new(fsl_package_base::NativeJoinFailure::Rows(
+                crate::row_ledger::stopped("bare-world-type-environment")(stop),
+            )))
+        }
         EnvironmentError::Failure(_) => fault("bare-composites-are-a-closed-environment"),
     })
 }
@@ -735,14 +731,13 @@ impl BarePackage<'_> {
             let filament_contract_model::CheckedTerm::StepIdentityType { kind } = node.body else {
                 continue;
             };
-            let declaration =
-                step_identity_declaration(
-                    step_identity_field(kind),
-                    &node.node_id.package,
-                    bounds,
-                    storage,
-                )
-                .map_err(BareSelectionFailure::stopped("bare-world-step-identity"))?;
+            let declaration = step_identity_declaration(
+                step_identity_field(kind),
+                &node.node_id.package,
+                bounds,
+                storage,
+            )
+            .map_err(BareSelectionFailure::stopped("bare-world-step-identity"))?;
             composites.insert(declaration.key(), declaration);
         }
         let mut objects: BTreeMap<_, _> = objects
@@ -750,19 +745,23 @@ impl BarePackage<'_> {
             .map(|declaration| (declaration.key(), declaration))
             .collect();
         let units = if include_units {
-            crate::bare_units::world_units(self, bounds, storage).map_err(|failure| match failure {
-                UnitTableReadFailure::Stopped(stop) => {
-                    BareSelectionFailure::stopped("bare-world-units")(stop)
-                }
-                UnitTableReadFailure::Refused(refusal) => fault(match refusal {
-                    UnitDefinitionRefusal::Disagreement => "authenticated-unit-definitions-agree",
-                    UnitDefinitionRefusal::Read(_)
-                    | UnitDefinitionRefusal::Graph
-                    | UnitDefinitionRefusal::Unjoined => {
-                        "admitted-unit-definitions-form-a-world-graph"
+            crate::bare_units::world_units(self, bounds, storage).map_err(
+                |failure| match failure {
+                    UnitTableReadFailure::Stopped(stop) => {
+                        BareSelectionFailure::stopped("bare-world-units")(stop)
                     }
-                }),
-            })?
+                    UnitTableReadFailure::Refused(refusal) => fault(match refusal {
+                        UnitDefinitionRefusal::Disagreement => {
+                            "authenticated-unit-definitions-agree"
+                        }
+                        UnitDefinitionRefusal::Read(_)
+                        | UnitDefinitionRefusal::Graph
+                        | UnitDefinitionRefusal::Unjoined => {
+                            "admitted-unit-definitions-form-a-world-graph"
+                        }
+                    }),
+                },
+            )?
         } else {
             filament_semantic_value::quantity::UnitTable::default()
         };
@@ -796,7 +795,10 @@ impl BarePackage<'_> {
             }
         }
         let types = admit_world_types(
-            composites.into_values().collect(), objects.into_values(), bounds, storage,
+            composites.into_values().collect(),
+            objects.into_values(),
+            bounds,
+            storage,
         )?
         .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();

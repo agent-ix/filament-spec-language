@@ -255,8 +255,8 @@ pub(crate) use result_views::{
     CounterexampleView, ModelCheckStateGraphView, OutcomeView, StateGraphView, TraceView,
 };
 
-mod fault;
 mod counterexample_text;
+mod fault;
 pub use counterexample_text::counterexample_lines;
 mod render;
 pub(crate) use render::render_view;

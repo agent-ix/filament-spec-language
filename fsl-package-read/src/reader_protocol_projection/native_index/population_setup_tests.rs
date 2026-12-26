@@ -2,7 +2,7 @@
 //! Population preparation stops before allocating a projection request.
 use super::*;
 use crate::input_preparation::InputPreparationStop;
-use filament_contract_model::{SelectedExactIdentities};
+use filament_contract_model::SelectedExactIdentities;
 use filament_exact::{CancelCause, Stop};
 use ix_trace_rs::trace;
 use std::sync::Arc;
@@ -52,7 +52,8 @@ fn prepare(
         fsl_package_base::V2ReadLimits::fixture().value_limits(),
         filament_exact::Cancel::new(),
     );
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, storage);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, storage);
     let mut entered = 0;
     let failure = 'prepared: {
         let mut preparation = InputPreparation::new(&bounds, &storage, locus());

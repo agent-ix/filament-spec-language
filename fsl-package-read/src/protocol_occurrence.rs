@@ -858,12 +858,14 @@ fn read_nodes(
             });
         };
         let operator = control_operator(&key, form, operator)?;
-        let mut lookup = |id: &filament_contract_model::CheckedNodeId| {
-            match graph.key(id, limits.bounds, limits.storage) {
-                Ok(key) => Ok(Some(key)),
-                Err(WireIdError::Stopped(stop)) => Err(stop),
-                Err(_) => Ok(None),
-            }
+        let mut lookup = |id: &filament_contract_model::CheckedNodeId| match graph.key(
+            id,
+            limits.bounds,
+            limits.storage,
+        ) {
+            Ok(key) => Ok(Some(key)),
+            Err(WireIdError::Stopped(stop)) => Err(stop),
+            Err(_) => Ok(None),
         };
         let mut args = Vec::new();
         for argument in arguments {
@@ -1015,10 +1017,7 @@ fn read_model_member(role: &Raw) -> Result<Option<RoleModelMember>, OccurrenceRe
     }
 }
 
-fn derive(
-    nodes: &[Raw],
-    limits: Limits<'_>,
-) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
+fn derive(nodes: &[Raw], limits: Limits<'_>) -> Result<Vec<ProtocolOccurrence>, OccurrenceRefusal> {
     let by_key: BTreeMap<&NodeKey, &Raw> = nodes.iter().map(|node| (&node.key, node)).collect();
     let lookup = |from: &Raw, key: &NodeKey| -> Result<&Raw, OccurrenceRefusal> {
         by_key
@@ -1186,10 +1185,10 @@ fn derive(
 
 /// Derives the occurrence schema and runtime binding requirements of
 /// every local protocol from the in-process protocol nodes (FR-384).
-    ///
-    /// The result is ordered by protocol clause key and is a function of the
-    /// nodes alone: no source text, source position, display string or name
-    /// is read for a node's key, and no runtime value is fabricated.
+///
+/// The result is ordered by protocol clause key and is a function of the
+/// nodes alone: no source text, source position, display string or name
+/// is read for a node's key, and no runtime value is fabricated.
 pub fn protocol_occurrence_schemas(
     package: &CheckedPackage,
     bounds: &Bounds,

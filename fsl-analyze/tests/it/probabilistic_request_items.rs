@@ -47,7 +47,10 @@ fn key(fill: u8) -> OccurrenceKey {
 /// The record S3 writes for the claim `name` of `world`, keyed by `fill`.
 fn record(world: &World, name: &str, fill: u8) -> RequirementRecord {
     RequirementRecord::model_claim(
-        fsl_semantics::check::probabilistic_claim_requirements(world.claim(name).claim(), node(fill)),
+        fsl_semantics::check::probabilistic_claim_requirements(
+            world.claim(name).claim(),
+            node(fill),
+        ),
         node(99),
         fixture_bounds(),
         fixture_storage(),
@@ -127,21 +130,25 @@ fn summary(
 #[test]
 fn the_request_builder_names_the_evidence_kind_of_each_probabilistic_item() {
     let world = World::new(&prob_world::service(CLAIMS));
-    let records = RequirementMap::from_records([
-        (key(1), record(&world, "P95", 1)),
-        (key(2), record(&world, "FairTerminates", 2)),
-        (key(3), record(&world, "Reach", 3)),
-        (
-            key(4),
-            RequirementRecord::model_claim(
-                Requirements::new(Capability::ValueValidity, ClaimExtent::Bounded),
-                node(99),
-                fixture_bounds(),
-                fixture_storage(),
-            )
-            .expect("bounded requirement record"),
-        ),
-    ], fixture_bounds(), fixture_storage())
+    let records = RequirementMap::from_records(
+        [
+            (key(1), record(&world, "P95", 1)),
+            (key(2), record(&world, "FairTerminates", 2)),
+            (key(3), record(&world, "Reach", 3)),
+            (
+                key(4),
+                RequirementRecord::model_claim(
+                    Requirements::new(Capability::ValueValidity, ClaimExtent::Bounded),
+                    node(99),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("bounded requirement record"),
+            ),
+        ],
+        fixture_bounds(),
+        fixture_storage(),
+    )
     .expect("bounded requirement map");
     let registry = registry();
     let en4 = vec!["en-4".to_owned()];

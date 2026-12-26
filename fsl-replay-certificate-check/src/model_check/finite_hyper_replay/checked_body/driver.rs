@@ -1103,8 +1103,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             ) => {
                 // FR-142: no unit edge, no rounding and no loss record; the
                 // bound is decided after every addition.
-                let quantity =
-                    carried_sum::add(carried, &total, &summand, self.exec)?;
+                let quantity = carried_sum::add(carried, &total, &summand, self.exec)?;
                 Ok(Value::Quantity(quantity))
             }
             _ => Err(invariant("sum-accumulator-value-invalid")),

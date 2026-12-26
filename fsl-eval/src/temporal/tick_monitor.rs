@@ -367,12 +367,10 @@ impl Thresholds {
         width: &Rational,
         numbers: Numbers<'_>,
     ) -> Result<Self, Stop> {
-        let ceiling = |value: &Rational| -> Result<i128, Stop> {
-            tick_of(&numbers.ceiling(value)?, numbers)
-        };
-        let floor = |value: &Rational| -> Result<i128, Stop> {
-            tick_of(&numbers.floor(value)?, numbers)
-        };
+        let ceiling =
+            |value: &Rational| -> Result<i128, Stop> { tick_of(&numbers.ceiling(value)?, numbers) };
+        let floor =
+            |value: &Rational| -> Result<i128, Stop> { tick_of(&numbers.floor(value)?, numbers) };
         let zero = numbers.zero()?;
         let from_zero = numbers.order(&zero, lower)?;
         let above = from_zero.is_gt() || (from_zero.is_eq() && lower_closed);
@@ -563,7 +561,13 @@ impl<'f> TickMonitorReference<'f> {
         storage: &StorageBudget,
     ) -> Result<Self, Stop> {
         let numbers = Numbers::under(limits, storage);
-        let shape = TickShape::of(spec.formula, &spec.bounds, &spec.uncertainty, limits, storage)?;
+        let shape = TickShape::of(
+            spec.formula,
+            &spec.bounds,
+            &spec.uncertainty,
+            limits,
+            storage,
+        )?;
         let width = shape.width();
         let mut thresholds = BTreeMap::new();
         for (node, bound) in &spec.bounds {
@@ -628,7 +632,13 @@ impl<'f> TickMonitorReference<'f> {
         limits: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Vec<usize>, Stop> {
-        let shape = TickShape::of(spec.formula, &spec.bounds, &spec.uncertainty, limits, storage)?;
+        let shape = TickShape::of(
+            spec.formula,
+            &spec.bounds,
+            &spec.uncertainty,
+            limits,
+            storage,
+        )?;
         Ok(shape
             .nodes()
             .iter()
@@ -734,7 +744,10 @@ impl<'f> TickMonitorReference<'f> {
         let (reached, absent) = if self.spec.exact {
             (dmin >= bound.lower_ceiling, dmax < bound.lower_ceiling)
         } else {
-            (dmin >= bound.cover_lower_from, dmax <= bound.cover_lower_until)
+            (
+                dmin >= bound.cover_lower_from,
+                dmax <= bound.cover_lower_until,
+            )
         };
         if reached {
             phi

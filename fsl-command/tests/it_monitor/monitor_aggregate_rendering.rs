@@ -2,13 +2,14 @@
 //! FR-283: aggregate names come from actual caller regions or checked components.
 
 use crate::shared_world::ModelDocuments;
+use crate::{monitor, run_package_temporal};
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
-    MonitorTrace, MonitorVerdict,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest, MonitorTrace,
+    MonitorVerdict,
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
@@ -28,7 +29,6 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
-use crate::{monitor, run_package_temporal};
 
 use crate::counter::document;
 
@@ -254,20 +254,22 @@ fn monitor_samples(
         .expect("the checked record type")
         .key();
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let samples = [crate::expect_completed(filament_exact::from_admitted_slots(
-        sample_type.clone(),
-        vec![
-            FieldValue::Present(Value::Integer(
-                fsl_replay_base::test_support::fixture_integer_value(0),
-            )),
-            FieldValue::Present(Value::Integer(
-                fsl_replay_base::test_support::fixture_integer_value(1),
-            )),
-        ]
-        .into_boxed_slice(),
-        fixture.bounds(),
-        fixture.storage(),
-    ))];
+    let samples = [crate::expect_completed(
+        filament_exact::from_admitted_slots(
+            sample_type.clone(),
+            vec![
+                FieldValue::Present(Value::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(0),
+                )),
+                FieldValue::Present(Value::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(1),
+                )),
+            ]
+            .into_boxed_slice(),
+            fixture.bounds(),
+            fixture.storage(),
+        ),
+    )];
     monitor(
         package,
         &MonitorRequest {

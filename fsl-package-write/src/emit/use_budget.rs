@@ -49,9 +49,7 @@ impl UseEmissionBudget {
 }
 
 impl UseEmissionBudget {
-    pub(crate) fn from_shared(
-        state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>,
-    ) -> Self {
+    pub(crate) fn from_shared(state: Arc<Mutex<fsl_package_base::UseEmissionBudgetState>>) -> Self {
         let held = state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -75,9 +73,7 @@ impl UseEmissionBudget {
         }
     }
 
-    pub(crate) fn shared_state(
-        &self,
-    ) -> Arc<Mutex<fsl_package_base::UseEmissionBudgetState>> {
+    pub(crate) fn shared_state(&self) -> Arc<Mutex<fsl_package_base::UseEmissionBudgetState>> {
         Arc::clone(&self.state)
     }
 
@@ -87,11 +83,11 @@ impl UseEmissionBudget {
         fsl_package_base::SourceUseOwnerIdentity::of(&self.state)
     }
 
-    fn with_state<R>(
-        &self,
-        f: impl FnOnce(&fsl_package_base::UseEmissionBudgetState) -> R,
-    ) -> R {
-        let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn with_state<R>(&self, f: impl FnOnce(&fsl_package_base::UseEmissionBudgetState) -> R) -> R {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&state)
     }
 
@@ -99,7 +95,10 @@ impl UseEmissionBudget {
         &mut self,
         f: impl FnOnce(&mut fsl_package_base::UseEmissionBudgetState) -> R,
     ) -> R {
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         f(&mut state)
     }
 }
@@ -110,8 +109,7 @@ impl UseEmissionBudget {
     }
 
     pub(crate) fn matches_context(&self, limits: EmitLimits, cancel: &Cancel) -> bool {
-        self.bounds.cancel() == cancel
-            && self.use_location_storage == limits.use_location_storage
+        self.bounds.cancel() == cancel && self.use_location_storage == limits.use_location_storage
     }
     /// Preserve a prepared capture's original denial in the emitter envelope.
     pub fn source_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
@@ -165,19 +163,23 @@ impl UseEmissionBudget {
         fsl_semantics::check::ContextSourcePreparedCheckRefusal<EmitRefusal>,
     > {
         let mut checked = None;
-        self.prepare_source_in_context(fsl_semantics::check::SourcePreparation::new_with_execution(
-            declarations,
-            mode,
-            limits,
-            evaluator,
-            bounds,
-            storage,
-            continue_protocols,
-            &mut checked,
-        ))?;
-        checked.ok_or(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
-            SourceUseRefusal::Budget(EmitRefusal::SourceUseOwnerRequired),
-        ))
+        self.prepare_source_in_context(
+            fsl_semantics::check::SourcePreparation::new_with_execution(
+                declarations,
+                mode,
+                limits,
+                evaluator,
+                bounds,
+                storage,
+                continue_protocols,
+                &mut checked,
+            ),
+        )?;
+        checked.ok_or(
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                SourceUseRefusal::Budget(EmitRefusal::SourceUseOwnerRequired),
+            ),
+        )
     }
 
     /// Admit source captures under the route resources in the preparation.
@@ -185,14 +187,14 @@ impl UseEmissionBudget {
         &mut self,
         request: fsl_semantics::check::SourcePreparation<'_>,
     ) -> Result<(), fsl_semantics::check::ContextSourcePreparedCheckRefusal<EmitRefusal>> {
-        if self
-            .with_state(|state| {
-                state.prepared_graph.is_some() || state.bounds.cancel() != request.cancel()
-            })
-        {
-            return Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
-                SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
-            ));
+        if self.with_state(|state| {
+            state.prepared_graph.is_some() || state.bounds.cancel() != request.cancel()
+        }) {
+            return Err(
+                fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                    SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
+                ),
+            );
         }
         let identity = request.check_in_context(self)?;
         self.with_state_mut(|state| state.prepared_graph = Some(identity));
@@ -204,11 +206,9 @@ impl UseEmissionBudget {
         &mut self,
         request: fsl_semantics::check::SourcePreparation<'_>,
     ) -> Result<(), fsl_semantics::check::SourcePreparedCheckRefusal<EmitRefusal>> {
-        if self
-            .with_state(|state| {
-                state.prepared_graph.is_some() || state.bounds.cancel() != request.cancel()
-            })
-        {
+        if self.with_state(|state| {
+            state.prepared_graph.is_some() || state.bounds.cancel() != request.cancel()
+        }) {
             return Err(fsl_semantics::check::SourcePreparedCheckRefusal::Source(
                 SourceUseRefusal::Budget(EmitRefusal::SourceUseContextChanged),
             ));
@@ -219,9 +219,12 @@ impl UseEmissionBudget {
     }
 
     pub(crate) fn prepared_for(&self, graph: &fsl_semantics::check::SourceCheckedGraph) -> bool {
-        self.with_state(|state| state.prepared_graph
-            .as_ref()
-            .is_some_and(|identity| identity.matches(graph)))
+        self.with_state(|state| {
+            state
+                .prepared_graph
+                .as_ref()
+                .is_some_and(|identity| identity.matches(graph))
+        })
     }
 
     pub(crate) fn reserve_source_grant(&mut self) -> Result<(), EmitRefusal> {

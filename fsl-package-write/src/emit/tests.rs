@@ -45,7 +45,11 @@ use super::*;
 mod tc235_k2;
 
 /// The node key `(package, path, ordinal)`, admitted under [`execution`].
-pub(crate) fn node_key(package: &str, path: Vec<filament_exact::PathSegment>, ordinal: u64) -> filament_exact::NodeKey {
+pub(crate) fn node_key(
+    package: &str,
+    path: Vec<filament_exact::PathSegment>,
+    ordinal: u64,
+) -> filament_exact::NodeKey {
     let (bounds, storage) = execution();
     filament_exact::NodeKey::construct(package.to_owned(), path, ordinal, &bounds, &storage)
         .expect("an admissible fixture node key")
@@ -198,6 +202,7 @@ mod guarantee;
 mod hybrid;
 mod hyper_clause;
 mod identity_budget;
+mod imported_operation_clauses;
 mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
@@ -236,7 +241,6 @@ mod protocol_terminal;
 mod protocol_view;
 mod reachability;
 mod receiver_frames;
-mod imported_operation_clauses;
 mod reference_sets;
 mod refinement_rows;
 mod refused_package;
@@ -388,11 +392,15 @@ fn package(functions: Vec<FunctionDeclaration>) -> CheckedPackage {
 fn tree() -> CheckedPackage {
     let (bounds, storage) = crate::emit::tests::execution();
     let tree = fixture_type_key("Tree");
-    let kids = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Composite(tree.clone()),
-        Some(CardinalityBound::new(0, 3).unwrap()),
-    ), &bounds, &storage)
+    let kids = ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Sequence,
+            ValueType::Composite(tree.clone()),
+            Some(CardinalityBound::new(0, 3).unwrap()),
+        ),
+        &bounds,
+        &storage,
+    )
     .expect("within the limits");
     let types = crate::emit::tests::type_environment(
         [CompositeDeclaration::new(
@@ -935,7 +943,8 @@ fn assert_equality_reader_outcomes(emission: &Emission, read: Read) {
         .collect::<Vec<_>>();
 
     let (bounds, _) = execution();
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
     for (index, decision) in decisions.iter().enumerate() {
         let row = emission
             .equality_producer_identity_rows()
@@ -1512,7 +1521,8 @@ fn recursive_f() -> CheckedPackage {
 fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
     let (bounds, storage) = crate::emit::tests::execution();
     let graph = package.checker_record();
-    let mut recorded = recorded_occurrences(graph, &bounds, &storage).expect("every role is FR-322's");
+    let mut recorded =
+        recorded_occurrences(graph, &bounds, &storage).expect("every role is FR-322's");
     let candidates: Vec<Candidate<'_>> = graph
         .semantic_graph()
         .nodes()
@@ -1532,9 +1542,13 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
         .into_iter()
         .map(|candidate| {
             candidate
-                .wire_node(&StructuralIds::default(), &BTreeSet::new(), &|_, _| {
-                    Some(CheckMode::Linked)
-                }, &bounds, &storage)
+                .wire_node(
+                    &StructuralIds::default(),
+                    &BTreeSet::new(),
+                    &|_, _| Some(CheckMode::Linked),
+                    &bounds,
+                    &storage,
+                )
                 .unwrap()
         })
         .collect();
@@ -1620,7 +1634,7 @@ fn recursion_group_members_are_written_in_ascending_node_id_order() {
 /// and a `bounded_domain` node's semantic type.
 fn rebuilt_dependencies(graph: &WireGraph, node: &Value) -> Vec<Value> {
     fn walk(graph: &WireGraph, term: &Value, found: &mut BTreeSet<NodeKey>) {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         match term {
             Value::Object(members) => {
                 if members.get("term") == Some(&json!("reference")) {
@@ -1636,7 +1650,11 @@ fn rebuilt_dependencies(graph: &WireGraph, node: &Value) -> Vec<Value> {
                         .and_then(|operation| operation.get("member"))
                         .and_then(|member| member.get(key))
                     {
-                        found.insert(graph.key_of_value(named, &bounds, &storage).expect("a structural member key"));
+                        found.insert(
+                            graph
+                                .key_of_value(named, &bounds, &storage)
+                                .expect("a structural member key"),
+                        );
                     }
                 }
                 members.values().for_each(|value| walk(graph, value, found));
@@ -1686,7 +1704,11 @@ fn dependencies_are_the_lists_the_rules_rebuild() {
         .filter(|node| node.get("recursion_group").is_some())
         .collect();
     let graph = WireGraph::of_node_values(&nodes, &bounds, &storage).unwrap();
-    let key = |id: &Value| graph.key_of_value(id, &bounds, &storage).expect("a structural key");
+    let key = |id: &Value| {
+        graph
+            .key_of_value(id, &bounds, &storage)
+            .expect("a structural key")
+    };
     let ids: BTreeSet<NodeKey> = members.iter().map(|node| key(&node["node_id"])).collect();
     let mut next = BTreeMap::new();
     for member in &members {
@@ -1867,7 +1889,7 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
             package
                 .checker_record()
                 .occurrences(&bounds, &storage)
-        .expect("the occurrences copy")
+                .expect("the occurrences copy")
                 .any(
                     |(_, origin, location)| origin.role().as_str() == "declaration"
                         && *location == site
@@ -1882,8 +1904,9 @@ fn a_record_and_a_tuple_are_written_with_their_declarations() {
     for (name, form) in [("Point", "record"), ("Pair", "tuple")] {
         let node = declared(&wire, name);
         assert_eq!(node["semantic_form"], form);
-        let key = fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage)
-            .expect("the structural node id is written");
+        let key =
+            fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage)
+                .expect("the structural node id is written");
         assert_eq!(
             node["occurrences"],
             json!([{"role": "declaration", "ordinal": 0}]),
@@ -1904,7 +1927,8 @@ fn a_declaration_without_its_occurrence_is_omitted() {
     let (bounds, storage) = crate::emit::tests::execution();
     let package = declared_types(Vec::new(), Vec::new());
     let graph = package.checker_record();
-    let mut recorded = recorded_occurrences(graph, &bounds, &storage).expect("every role is FR-322's");
+    let mut recorded =
+        recorded_occurrences(graph, &bounds, &storage).expect("every role is FR-322's");
     let point = graph
         .semantic_graph()
         .nodes()
@@ -2065,18 +2089,25 @@ fn status_enum(owner: Value, name: &str) -> fsl_semantics::check::EnumBinding {
     };
     use fsl_semantics::value::{NodeOwner, OwnerSelection};
 
-    let preimage = EnumDeclarationPreimage::from_json(json!({
-        "version": "filament.enum-declaration-node/v1",
-        "owner": owner,
-        "qualified_declaration": [name],
-        "ordered": true,
-        "members": ["Ready", "Done"],
-    }), &bounds, &storage)
+    let preimage = EnumDeclarationPreimage::from_json(
+        json!({
+            "version": "filament.enum-declaration-node/v1",
+            "owner": owner,
+            "qualified_declaration": [name],
+            "ordered": true,
+            "members": ["Ready", "Done"],
+        }),
+        &bounds,
+        &storage,
+    )
     .expect("a schema-valid preimage");
     let owners = OwnerSelection::new([NodeOwner::clone(preimage.owner())]);
-    let key = preimage.key(&bounds, &storage).expect("the enum has a structural key");
+    let key = preimage
+        .key(&bounds, &storage)
+        .expect("the enum has a structural key");
     let declaration =
-        AdmittedEnumDeclaration::admit(preimage, key.clone(), &owners, &bounds, &storage).expect("admitted");
+        AdmittedEnumDeclaration::admit(preimage, key.clone(), &owners, &bounds, &storage)
+            .expect("admitted");
     let members = ["Ready", "Done"]
         .into_iter()
         .map(|case| {
@@ -2091,14 +2122,8 @@ fn status_enum(owner: Value, name: &str) -> fsl_semantics::check::EnumBinding {
             declaration.admit_member(&member, member_key, &bounds, &storage).unwrap()
         })
         .collect();
-    fsl_semantics::check::EnumBinding::new(
-        name.to_owned(),
-        declaration,
-        members,
-        &bounds,
-        &storage,
-    )
-    .expect("the enum shape admits")
+    fsl_semantics::check::EnumBinding::new(name.to_owned(), declaration, members, &bounds, &storage)
+        .expect("the enum shape admits")
 }
 
 /// QSL-238 (FR-092 rule 1): lowering builds the enum declaration and member
@@ -2375,9 +2400,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::UnresolvedClaimReward { .. }) => {
                 panic!("emission emits every recorded reward a claim reads")
             }
-            Err(EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. }) => {
-                Seen::TimedModelWriterInvariant
-            }
+            Err(
+                EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. },
+            ) => Seen::TimedModelWriterInvariant,
             Err(EmitRefusal::MonitorPlanInvariant(_)) => Seen::MonitorPlanInvariant,
             Err(EmitRefusal::RequirementRowCarry(_)) => {
                 panic!(
@@ -3049,14 +3074,20 @@ fn metre_units_owned_by(owner: Value) -> (filament_semantic_value::quantity::Uni
     use fsl_semantics::value::{
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
-    let length = DimensionPreimage::from_json(json!({
-        "version": "filament.dimension-node/v1",
-        "owner": owner,
-        "qualified_declaration": ["Example", "Length"],
-        "terms": [],
-    }), &bounds, &storage)
+    let length = DimensionPreimage::from_json(
+        json!({
+            "version": "filament.dimension-node/v1",
+            "owner": owner,
+            "qualified_declaration": ["Example", "Length"],
+            "terms": [],
+        }),
+        &bounds,
+        &storage,
+    )
     .expect("a base dimension");
-    let length_key = length.key(&bounds, &storage).expect("the dimension has a structural key");
+    let length_key = length
+        .key(&bounds, &storage)
+        .expect("the dimension has a structural key");
     let metre = UnitPreimage::from_json(json!({
         "version": "filament.unit-node/v1",
         "owner": owner,
@@ -3067,7 +3098,9 @@ fn metre_units_owned_by(owner: Value) -> (filament_semantic_value::quantity::Uni
         "offset": {"numerator": "0", "denominator": "1"},
     }), &bounds, &storage)
     .expect("a root unit");
-    let metre_key = metre.key(&bounds, &storage).expect("the unit has a structural key");
+    let metre_key = metre
+        .key(&bounds, &storage)
+        .expect("the unit has a structural key");
     let selection: NodeOwner = serde_json::from_value(owner).expect("an owner");
     let graph = admit_unit_graph(
         [(length, length_key)],
@@ -3319,14 +3352,22 @@ fn try_package_from_text(declarations: &str) -> Result<CheckedPackage, Vec<Seman
     .expect("S1 admits the unit");
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .map(CheckedPackage::link)
+    PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .map(CheckedPackage::link)
 }
 
 /// The number of cases in the FSpec text-literal vector file (TX-01..TX-14
@@ -3501,14 +3542,22 @@ fn spine_compile_package() -> CheckedPackage {
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("the package checks");
+    let graph = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .expect("the package checks");
     CheckedPackage::link(graph)
 }
 
@@ -3574,8 +3623,16 @@ fn assemble_with_models_in(
             fsl_forms::parse_clause_text(&clause_context, text, fsl_cst::SyntaxLimits::default())
         })
         .map_err(|failure| format!("type invariant: {failure:?}"))?;
-    PackageDeclarations::assemble(raw, package_name.to_owned(), unit, models, Vec::new(), &bounds, &storage)
-        .map_err(|refusal| format!("{refusal:?}"))
+    PackageDeclarations::assemble(
+        raw,
+        package_name.to_owned(),
+        unit,
+        models,
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .map_err(|refusal| format!("{refusal:?}"))
 }
 
 /// The spine-model fixture's inherited field access, which FSL's I2 read
@@ -3675,7 +3732,9 @@ fn a_model_bearing_unit_emits_its_model_selection_and_reads_back_verified() {
         id
     };
     let (gadget, widget) = (object("Gadget"), object("Widget"));
-    assert!(declarations.types.conforms(&gadget, &widget, &bounds, &storage)
+    assert!(declarations
+        .types
+        .conforms(&gadget, &widget, &bounds, &storage)
         .expect("conformance"));
     assert!(!declarations
         .types
@@ -3876,21 +3935,15 @@ fn reference_equalities_require_the_admitted_witness_for_projection() {
         let Read::Verified { admitted, .. } = read else {
             panic!("the emitted reference comparison is admitted");
         };
-        let identities = crate::emit::identity_rows::identity_rows(
-            &emission,
-            &admitted,
-            &bounds,
-            &storage,
-        )
-        .expect("the original identity rows");
-        let equality = crate::emit::equality_reader::equality_witness(
-            &emission,
-            &admitted,
-            &bounds,
-            &storage,
-        )
-        .expect("the retained producer equality witness");
-        let bytes = equality.to_bytes(&admitted, &bounds, &storage).expect("the equality handoff");
+        let identities =
+            crate::emit::identity_rows::identity_rows(&emission, &admitted, &bounds, &storage)
+                .expect("the original identity rows");
+        let equality =
+            crate::emit::equality_reader::equality_witness(&emission, &admitted, &bounds, &storage)
+                .expect("the retained producer equality witness");
+        let bytes = equality
+            .to_bytes(&admitted, &bounds, &storage)
+            .expect("the equality handoff");
         let equality = crate::ReadEqualityRows::read(&bytes, &admitted, &bounds, &storage)
             .expect("the admitted equality handoff rows");
         let bare = crate::BarePackage::new(&admitted)
@@ -4173,8 +4226,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
                 ceiling(),
             )
             .expect("the fresh dependency emits during linking");
-            let linked = crate::dependency_emission(&package, &identity)
-                .expect("link snapshot");
+            let linked = crate::dependency_emission(&package, &identity).expect("link snapshot");
             let remembered = crate::remembered_emission(&dependency).expect("link emitted it");
             assert_eq!(linked.package().bytes(), remembered.package().bytes());
             assert_eq!(package.dependency_selections().len(), level + 1);
@@ -4631,9 +4683,12 @@ fn config_version_model(with_sub: bool) -> fsl_semantics::model::intake::Selecte
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) else {
         panic!("the ConfigVersion fixture normalizes");
     };
     fsl_semantics::model::intake::SelectedModel {
@@ -5129,14 +5184,22 @@ pub(crate) fn package_from_text(declarations: &str) -> (String, CheckedPackage) 
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .expect("the package checks");
+    let graph = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .expect("the package checks");
     (text, CheckedPackage::link(graph))
 }
 
@@ -5160,9 +5223,16 @@ pub(crate) fn package_from_text_prepared(declarations: &str) -> (String, Checked
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations =
-        PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
-            .expect("the unit assembles");
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .expect("the unit assembles");
     let (graph, owner) = check_prepared(declarations, CheckMode::Linked, CheckingLimits::default())
         .expect("the package checks");
     (
@@ -5412,8 +5482,7 @@ fn a_package_remembers_its_emission_and_link_with_reuses_it() {
     let shared = Arc::new(dependency("test/units"));
     assert!(crate::remembered_emission(&shared).is_none());
     let first = emit_checked(&shared).expect("the dependency emits");
-    let remembered = crate::remembered_emission(&shared)
-        .expect("the emit remembers its emission");
+    let remembered = crate::remembered_emission(&shared).expect("the emit remembers its emission");
     assert_eq!(remembered.package(), first.package());
     let again = emit_checked(&shared).expect("a repeat emit");
     assert_eq!(again.package(), first.package());
@@ -5456,8 +5525,8 @@ fn dimension_equivalence_refuses_a_foreign_package_operand_and_keeps_local_ones(
     let key = |package: &str, name: &str| {
         crate::emit::tests::node_key(package, vec![PathSegment::Text(name.to_owned())], 0)
     };
-    let scale = || Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, &storage)
-        .expect("one");
+    let scale =
+        || Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, &storage).expect("one");
     let equivalence = key("pkg", "equivalence");
     let ids = StructuralIds::default();
 
@@ -5465,7 +5534,14 @@ fn dimension_equivalence_refuses_a_foreign_package_operand_and_keeps_local_ones(
         [key("pkg", "Time"), key("other", "Time")],
         scale(),
     ));
-    match nominal_term(&ids, &equivalence, &foreign, &BTreeSet::new(), &bounds, &storage) {
+    match nominal_term(
+        &ids,
+        &equivalence,
+        &foreign,
+        &BTreeSet::new(),
+        &bounds,
+        &storage,
+    ) {
         Err(EmitRefusal::ForeignDimensionOperand { node, operand }) => {
             assert_eq!(node.package.as_ref(), "pkg");
             assert_eq!(operand.package.as_ref(), "other");
@@ -5478,7 +5554,15 @@ fn dimension_equivalence_refuses_a_foreign_package_operand_and_keeps_local_ones(
         scale(),
     ));
     assert!(
-        nominal_term(&ids, &equivalence, &local, &BTreeSet::new(), &bounds, &storage).is_ok(),
+        nominal_term(
+            &ids,
+            &equivalence,
+            &local,
+            &BTreeSet::new(),
+            &bounds,
+            &storage
+        )
+        .is_ok(),
         "same-package operands stay Local"
     );
 }
@@ -5500,12 +5584,18 @@ fn dimension_equivalence_emits_a_package_operand_for_a_selected_model() {
     let equivalence = key("acme/rpc", "equivalence");
     let payload = NominalPayload::DimensionEquivalence(DimensionEquivalencePayload::new(
         [local.clone(), foreign.clone()],
-        Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, &storage)
-        .expect("one"),
+        Rational::from_parts(&Integer::one(), &Integer::one(), &bounds, &storage).expect("one"),
     ));
     let selected = BTreeSet::from(["acme/rpc", "acme/flow"]);
-    let term = nominal_term(&StructuralIds::default(), &equivalence, &payload, &selected, &bounds, &storage)
-        .expect("both operands belong to selected models");
+    let term = nominal_term(
+        &StructuralIds::default(),
+        &equivalence,
+        &payload,
+        &selected,
+        &bounds,
+        &storage,
+    )
+    .expect("both operands belong to selected models");
     let CheckedTerm::NominalBody(body) = term else {
         panic!("the equivalence has its typed nominal body");
     };
@@ -6114,8 +6204,3 @@ fn every_model_declaration_node_has_one_generated_entry_at_its_roots_regions() {
         "the package holds model declaration nodes"
     );
 }
-
-
-
-
-

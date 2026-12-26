@@ -5,27 +5,32 @@
 //! from the compiled package, with the unit's source, the domain package and
 //! the observation documents in the byte provision.
 
-use fsl_replay_certificate_check::execute::refusal::target_member_pointer;
 use super::frame::object;
 use super::frame_replay::{
     config_version_unit, packet, request, unit_for, wire, witness_source, Unit, IDENTITY,
 };
 use super::*;
-use fsl_replay_base::result::{ReplaySource, StateClauseCounterexample};
-use fsl_replay_base::witness::{FamilyPayload, WitnessEnvelope};
-use fsl_replay_base::target::ReplayTarget;
-use fsl_replay_base::result::{DisagreementCause, EvaluatedValue, InputSettlement, ReplayResult, ReplayResultVerdict, WitnessSettlement};
-use fsl_replay_base::request::ReplayRequestRefusal;
-use fsl_semantics::model::observation::{ObservationForm, SnapshotValue};
-use filament_semantic_value::temporal::StateClauseKind;
-use fsl_replay_certificate_check::execute::refusal::{ReplayRefusal, causes::ClauseIdentityMismatch};
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use crate::spine::clause::StateClauseReplayResult;
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::temporal::StateClauseKind;
+use fsl_replay_base::request::ReplayRequestRefusal;
+use fsl_replay_base::result::{
+    DisagreementCause, EvaluatedValue, InputSettlement, ReplayResult, ReplayResultVerdict,
+    WitnessSettlement,
+};
+use fsl_replay_base::result::{ReplaySource, StateClauseCounterexample};
+use fsl_replay_base::target::ReplayTarget;
+use fsl_replay_base::witness::{FamilyPayload, WitnessEnvelope};
+use fsl_replay_certificate_check::execute::refusal::target_member_pointer;
+use fsl_replay_certificate_check::execute::refusal::{
+    causes::ClauseIdentityMismatch, ReplayRefusal,
+};
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_semantics::model::observation::{ObservationForm, SnapshotValue};
 
 fn replay_state_clause(
     wire: ReplayRequestWire,
@@ -48,7 +53,10 @@ fn derive_state_clause_witness(
     wire: ReplayRequestWire,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     limits: fsl_replay_base::bounds::ReplayLimits,
-) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
+) -> Result<
+    Option<fsl_replay_base::result::SeparatingWitnessRecord>,
+    crate::spine::clause::DerivationRefusal,
+> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = FixtureContext::new();
     crate::derive_state_clause_witness(
@@ -325,7 +333,10 @@ fn case_with_comparison_witness(
 
 /// Returns FR-265's comparison record for the same clause-run selection and
 /// documents carried by a replay case.
-fn comparison_witness(clause: &str, documents: &Documents) -> fsl_replay_base::result::SeparatingWitnessRecord {
+fn comparison_witness(
+    clause: &str,
+    documents: &Documents,
+) -> fsl_replay_base::result::SeparatingWitnessRecord {
     let selection = ClauseSelection {
         name: clause.to_owned(),
         input: documents.observation.clone(),
@@ -386,7 +397,8 @@ fn case_targeting_with_witness(
     adjust: impl FnOnce(&mut ReplayRequestWire, &mut (NodeKey, OccurrenceKey)),
 ) -> Case {
     let mut identity = clause_identity(&unit, clause);
-    let function_target = request_target.member() == Ok(fsl_replay_base::target::TargetMember::Function);
+    let function_target =
+        request_target.member() == Ok(fsl_replay_base::target::TargetMember::Function);
     let mut wire = request(
         &unit.bytes,
         &unit.domain_document,
@@ -427,10 +439,16 @@ fn case_targeting_with_witness(
 }
 
 pub(super) fn replay(case: Case) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    replay_state_clause(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
+    replay_state_clause(
+        case.wire,
+        &case.envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
 }
 
-pub(super) fn witness_arm(result: &StateClauseReplayResult) -> &fsl_replay_base::result::WitnessArmResult {
+pub(super) fn witness_arm(
+    result: &StateClauseReplayResult,
+) -> &fsl_replay_base::result::WitnessArmResult {
     match result.result() {
         ReplayResult::Witness(arm) => arm,
         ReplayResult::Input(arm) => panic!("expected the witness arm, got {arm:?}"),
@@ -462,7 +480,10 @@ fn assert_reproduces_keeping_identities(case: Case, clause: &str) -> StateClause
     let read = case.documents.read.clone();
     let result = replay(case).expect("the replay settles");
     let arm = witness_arm(&result);
-    assert!(arm.stop().is_none(), "no evaluation stop was injected: {arm:?}");
+    assert!(
+        arm.stop().is_none(),
+        "no evaluation stop was injected: {arm:?}"
+    );
     assert_eq!(
         arm.settlement(),
         WitnessSettlement::ReproducedWithEvaluatedWitness,
@@ -1092,7 +1113,8 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
         Some(fsl_replay_base::target::test_key()),
     );
     let frame = ReplayTarget::FrameOperation(fsl_replay_base::target::FrameOperation {
-        object: fsl_foundation::QualifiedName::new(vec![name("Config"), name("ConfigVersion")]).unwrap(),
+        object: fsl_foundation::QualifiedName::new(vec![name("Config"), name("ConfigVersion")])
+            .unwrap(),
         operation: name("attemptUpdate"),
     });
     let own = clause_target("VersionUnchanged");
@@ -1149,7 +1171,10 @@ fn a_replay_target_the_entry_does_not_read_refuses_before_the_recompile() {
                     },
                 ) => {
                     assert_eq!(**target, request_target);
-                    assert_eq!(*entry, fsl_replay_base::target::ReplayEntry::ReplayStateClause);
+                    assert_eq!(
+                        *entry,
+                        fsl_replay_base::target::ReplayEntry::ReplayStateClause
+                    );
                     assert_eq!(*member, fsl_replay_base::target::TargetMember::StateClause);
                     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);
                     assert_eq!(refusal.cause(), Some("unknown-member"));
@@ -1292,10 +1317,16 @@ fn public_witness_derivation_refuses_out_of_range_post_state_before_clause_truth
             "VersionUnchanged",
             invocation(&pre, &post),
         );
-        let refusal =
-            derive_state_clause_witness(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
-                .expect_err("an out-of-range post value takes precedence over clause truth");
-        assert_eq!(refusal.code(), fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str());
+        let refusal = derive_state_clause_witness(
+            case.wire,
+            &case.envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect_err("an out-of-range post value takes precedence over clause truth");
+        assert_eq!(
+            refusal.code(),
+            fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str()
+        );
         assert_eq!(refusal.cause(), Some("invalid-value"));
         assert_eq!(
             refusal.pointer().as_deref(),

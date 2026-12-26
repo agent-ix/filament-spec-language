@@ -262,11 +262,7 @@ pub trait NativeRowFunding {
     /// Observe cancellation before the next row operation.
     fn row_poll(&mut self, locus: NativeJoinLocus) -> Result<(), Self::Error>;
     /// Reserve owned bytes before materializing a row.
-    fn row_reserve(
-        &mut self,
-        locus: NativeJoinLocus,
-        bytes: u128,
-    ) -> Result<(), Self::Error>;
+    fn row_reserve(&mut self, locus: NativeJoinLocus, bytes: u128) -> Result<(), Self::Error>;
 }
 
 impl<B: NativeRowFunding + ?Sized> NativeRowFunding for &mut B {
@@ -278,11 +274,7 @@ impl<B: NativeRowFunding + ?Sized> NativeRowFunding for &mut B {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn row_reserve(
-        &mut self,
-        locus: NativeJoinLocus,
-        bytes: u128,
-    ) -> Result<(), Self::Error> {
+    fn row_reserve(&mut self, locus: NativeJoinLocus, bytes: u128) -> Result<(), Self::Error> {
         (**self).row_reserve(locus, bytes)
     }
 }
@@ -302,15 +294,12 @@ impl NativeRowFunding for NativeLedger<'_> {
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn row_poll(&mut self, locus: NativeJoinLocus) -> Result<(), Self::Error> {
-        self.poll().map_err(|stop| NativeRowError::stopped(stop, locus))
+        self.poll()
+            .map_err(|stop| NativeRowError::stopped(stop, locus))
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn row_reserve(
-        &mut self,
-        locus: NativeJoinLocus,
-        bytes: u128,
-    ) -> Result<(), Self::Error> {
+    fn row_reserve(&mut self, locus: NativeJoinLocus, bytes: u128) -> Result<(), Self::Error> {
         self.reserve_bytes(bytes)
             .map_err(|stop| NativeRowError::stopped(stop, locus))
     }
@@ -359,10 +348,7 @@ pub fn text_length<B: NativeRowFunding + ?Sized>(
 ) -> Result<(), B::Error> {
     poll(budget, locus)?;
     if length != 0 {
-        budget.row_reserve(
-            locus,
-            1_u128.saturating_add(length as u128),
-        )?;
+        budget.row_reserve(locus, 1_u128.saturating_add(length as u128))?;
     }
     Ok(())
 }
@@ -522,10 +508,7 @@ pub fn integer<B: NativeRowFunding + ?Sized>(
     poll(budget, locus)?;
     let footprint = value.copy_footprint();
     if footprint.bytes != 0 {
-        budget.row_reserve(
-            locus,
-            1_u128.saturating_add(footprint.bytes as u128),
-        )?;
+        budget.row_reserve(locus, 1_u128.saturating_add(footprint.bytes as u128))?;
     }
     Ok(())
 }

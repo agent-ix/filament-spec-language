@@ -81,7 +81,8 @@ fn at(
     source: ReplaySource,
 ) -> ReplayRequestWire {
     let mut wire = request(source_text.as_bytes(), compiled, name(&[function]), source);
-    wire.replay_target = fsl_replay_base::target::RequestTargetWire::function(name(&[function]), key.clone());
+    wire.replay_target =
+        fsl_replay_base::target::RequestTargetWire::function(name(&[function]), key.clone());
     wire
 }
 
@@ -99,8 +100,12 @@ fn settled(result: Result<ReplayResult, ReplayRefusal>) -> Settled {
         ReplayResult::Input(arm) => match arm.settlement() {
             InputSettlement::ReproducedWithoutWitness => Settled::Reproduced(arm.value()),
             InputSettlement::Inconclusive => match arm.disagreement() {
-                Some(fsl_replay_base::result::DisagreementCause::Verdicts { .. }) => Settled::Verdicts(arm.value()),
-                Some(fsl_replay_base::result::DisagreementCause::NoValue { .. }) => Settled::NoValue,
+                Some(fsl_replay_base::result::DisagreementCause::Verdicts { .. }) => {
+                    Settled::Verdicts(arm.value())
+                }
+                Some(fsl_replay_base::result::DisagreementCause::NoValue { .. }) => {
+                    Settled::NoValue
+                }
                 other => panic!("unexpected disagreement {other:?}"),
             },
         },
@@ -254,17 +259,24 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
             value: int(0),
         }]),
     );
-    identified.obligation_identity =
-        fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(9), None, 0);
+    identified.obligation_identity = fsl_package_base::ObligationIdentity::new(
+        fsl_replay_base::test_support::fixture_node(9),
+        None,
+        0,
+    );
     assert_eq!(
         settled(replay_function_control(identified, ReplayLimits::default())),
         Settled::Verdicts(boolean(true))
     );
     // The identity is carried unchanged into the request the result settles
     // from: a distinct identity per request survives decoding.
-    for identity in
-        [1_u8, 2].map(|n| fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(n), None, 0))
-    {
+    for identity in [1_u8, 2].map(|n| {
+        fsl_package_base::ObligationIdentity::new(
+            fsl_replay_base::test_support::fixture_node(n),
+            None,
+            0,
+        )
+    }) {
         let mut wire = at(
             &source,
             &compiled,
@@ -276,7 +288,9 @@ fn tc_444_the_occurrence_key_selects_the_predicate_or_the_application_claim() {
             }]),
         );
         wire.obligation_identity = identity.clone();
-        let request = fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default()).unwrap();
+        let request =
+            fsl_replay_certificate_check::request::decoder::decode(wire, ReplayLimits::default())
+                .unwrap();
         assert_eq!(request.obligation_identity(), identity);
     }
 }
@@ -390,7 +404,11 @@ fn tc_444_binder_bodies_are_observed_and_unread_parameters_are_filled() {
     assert!(matches!(refused, ReplayRefusal::NotAPredicate { .. }));
     // A witness transcript may likewise leave the unread parameter out.
     let transcript = ReplaySource::Witness(
-        Witness::parse(format!("<<<assertion|h|c|{}=0>>>", fsl_replay_base::test_support::pn(&x))).unwrap(),
+        Witness::parse(format!(
+            "<<<assertion|h|c|{}=0>>>",
+            fsl_replay_base::test_support::pn(&x)
+        ))
+        .unwrap(),
     );
     assert_eq!(
         settled(replay_function_control(
@@ -538,8 +556,10 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
         )
     };
     let mut unknown = build();
-    unknown.replay_target =
-        fsl_replay_base::target::RequestTargetWire::function(name(&["nope"]), r_application.clone());
+    unknown.replay_target = fsl_replay_base::target::RequestTargetWire::function(
+        name(&["nope"]),
+        r_application.clone(),
+    );
     assert!(matches!(
         replay_function_control(unknown, ReplayLimits::default()).unwrap_err(),
         ReplayRefusal::UnknownFunction { .. }
@@ -808,7 +828,9 @@ fn tc_1784_a_forged_recorded_mode_is_refused() {
             value: int(0),
         }]),
     );
-    wire.package = fsl_replay_base::request::package::ReplayPackage::read(forged.as_bytes(), 1 << 30).expect("JSON");
+    wire.package =
+        fsl_replay_base::request::package::ReplayPackage::read(forged.as_bytes(), 1 << 30)
+            .expect("JSON");
     let refusal = replay_function_control(wire, ReplayLimits::default())
         .expect_err("a forged mode is refused");
     assert!(format!("{refusal:?}").contains("Nonzero"), "{refusal:?}");
@@ -839,12 +861,17 @@ fn tc_1784_a_recorded_mode_that_differs_from_the_recompile_is_refused() {
     );
     let refusal = check_recorded_modes(&edited, compiled.emitted_unit.emission())
         .expect_err("g records kernel but recompiles linked");
-    let ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::PackageMember { pointer, cause }) =
-        refusal
+    let ReplayRefusal::Request(fsl_replay_base::request::ReplayRequestRefusal::PackageMember {
+        pointer,
+        cause,
+    }) = refusal
     else {
         panic!("a package-member refusal: {refusal:?}");
     };
-    assert_eq!(cause, fsl_replay_base::request::PackageMemberCause::CheckModeMismatch);
+    assert_eq!(
+        cause,
+        fsl_replay_base::request::PackageMemberCause::CheckModeMismatch
+    );
     let document: serde_json::Value = serde_json::from_slice(original).expect("JSON");
     let linked = document["semantic_graph"]["nodes"]
         .as_array()

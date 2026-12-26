@@ -22,9 +22,7 @@ pub fn abstract_side(refinement: &dyn RefinementRead) -> &AbstractSide {
 }
 
 /// Return the refinement's optional concrete protocol identity.
-pub fn concrete_protocol(
-    refinement: &dyn RefinementRead,
-) -> Option<&filament_exact::NodeKey> {
+pub fn concrete_protocol(refinement: &dyn RefinementRead) -> Option<&filament_exact::NodeKey> {
     match refinement.member_view() {
         RefinementMemberView::Source(owner) => owner.concrete_protocol(),
         RefinementMemberView::Package(owner) => owner.concrete_protocol.as_ref(),

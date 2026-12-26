@@ -95,11 +95,8 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
     let mut forged = refuted(&super::leaky());
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = ModelSystem::new(
-        secure.subject().simulation,
-        &mut exec,
-    )
-    .expect("the subject admits");
+    let system =
+        ModelSystem::new(secure.subject().simulation, &mut exec).expect("the subject admits");
     let start = system
         .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
@@ -111,10 +108,16 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
     for trace in &mut forged.traces {
         trace.initial = 0;
         trace.steps = vec![
-            HyperStep::Model(first.copy_within(fixture_bounds(), fixture_storage())
-                .expect("the first step copies within storage")),
-            HyperStep::Model(second.copy_within(fixture_bounds(), fixture_storage())
-                .expect("the second step copies within storage")),
+            HyperStep::Model(
+                first
+                    .copy_within(fixture_bounds(), fixture_storage())
+                    .expect("the first step copies within storage"),
+            ),
+            HyperStep::Model(
+                second
+                    .copy_within(fixture_bounds(), fixture_storage())
+                    .expect("the second step copies within storage"),
+            ),
         ];
     }
     let settled = secure.replay(&forged).expect("the replay settles");

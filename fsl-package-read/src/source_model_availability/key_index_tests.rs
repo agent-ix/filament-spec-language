@@ -78,7 +78,13 @@ fn populate(
 fn boundary(bounds: &Bounds, storage: &StorageBudget) -> Result<u64, SourceModelInputReadError> {
     let mut preparation = InputPreparation::new(bounds, storage, locus(0));
     populate(&mut preparation).unwrap();
-    key_index::insert(&mut Vec::new(), original_key("Final"), 5, &mut preparation, 0)?;
+    key_index::insert(
+        &mut Vec::new(),
+        original_key("Final"),
+        5,
+        &mut preparation,
+        0,
+    )?;
     Ok(preparation.into_held().map_or(0, |lease| lease.bytes()))
 }
 

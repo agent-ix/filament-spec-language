@@ -88,9 +88,13 @@ pub fn overlapping_population_candidates(
             let overlapping = model.populations_overlapping(&object, authored, |sub, sup| {
                 types.conforms(sub, sup, bounds, storage)
             })?;
-            found.extend(overlapping.into_iter().map(|(ordinal, key, member, bound)| {
-                (key, (member, ordinal, bound.map(|bound| bound.maximum)))
-            }));
+            found.extend(
+                overlapping
+                    .into_iter()
+                    .map(|(ordinal, key, member, bound)| {
+                        (key, (member, ordinal, bound.map(|bound| bound.maximum)))
+                    }),
+            );
         }
     }
     found.sort_by_key(|(key, _)| *key);

@@ -311,11 +311,9 @@ impl Fixture {
     fn result(&self) -> Value {
         let request = self.model_request();
         let cancel = request.cancel.clone();
-        let (report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
-            request,
-            &cancel,
-        )
-        .expect("the source request reports");
+        let (report, selection) =
+            fsl_replay::spine::run_clause_with_cancel_and_selection(request, &cancel)
+                .expect("the source request reports");
         if matches!(
             report.counterexample,
             Some(fsl_replay::ClauseRunCounterexample::Model(_))
@@ -819,11 +817,9 @@ fn source_model_undefined_writes_guard_and_capture_loci() {
     ] {
         let request = fixture.model_request();
         let cancel = request.cancel.clone();
-        let (mut report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
-            request,
-            &cancel,
-        )
-        .expect("the source request reports");
+        let (mut report, selection) =
+            fsl_replay::spine::run_clause_with_cancel_and_selection(request, &cancel)
+                .expect("the source request reports");
         let Some(ClauseRunCounterexample::Model(model)) = &mut report.counterexample else {
             panic!("a model counterexample")
         };
@@ -980,8 +976,8 @@ fn package_result(fixture: &Fixture) -> Value {
     else {
         panic!("a temporal selection")
     };
-    let route = fsl_replay_base::test_support::FixtureContext::new()
-        .with_limits(request.accounting);
+    let route =
+        fsl_replay_base::test_support::FixtureContext::new().with_limits(request.accounting);
     let mut context = fsl_replay_spine::route::route_ctx(
         route.bounds(),
         filament_eval::StorageLimits {

@@ -770,7 +770,8 @@ fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_ef
             explicit["observations"][4]["evidence"] = serde_json::json!({"definition":original["observations"][3]["evidence"]["definition"]});
             let explicit = assess_declared_checkpoint(system, budget, cancel, &explicit).unwrap();
             assert_eq!(
-                legacy.obligations(), explicit.obligations(),
+                legacy.obligations(),
+                explicit.obligations(),
                 "admitted omission and actual explicit definition have identical raw results"
             );
             let root = crate::route::TestRoot::with_cancel(cancel);

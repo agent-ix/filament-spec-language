@@ -100,9 +100,7 @@ fn select_repeated(
                 ))
                 && bare.package().resolved_graph().nodes.iter().any(|node| {
                     keys.key(&node.node_id, &original.0, &original.1).unwrap()
-                        == keys
-                            .key(&root.model, &original.0, &original.1)
-                            .unwrap()
+                        == keys.key(&root.model, &original.0, &original.1).unwrap()
                         && matches!(&node.owner, Some(CheckedNodeOwner::Model { .. }))
                 })
         })
@@ -118,12 +116,8 @@ fn select_repeated(
             .expect("one selected owner");
         assert_eq!(actual, expected);
         assert_ne!(
-            keys
-                .key(&actual.model, &original.0, &original.1)
-                .unwrap(),
-            keys
-                .key(&subject, &original.0, &original.1)
-                .unwrap()
+            keys.key(&actual.model, &original.0, &original.1).unwrap(),
+            keys.key(&subject, &original.0, &original.1).unwrap()
         );
     }
     Ok(3)
@@ -238,11 +232,10 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
                     keys: &keys,
                     preparation: std::cell::RefCell::new(&mut preparation),
                 };
-                assert!(
-                    bare.probability_timed_root(&subject, &context)
-                        .unwrap()
-                        .is_none()
-                );
+                assert!(bare
+                    .probability_timed_root(&subject, &context)
+                    .unwrap()
+                    .is_none());
                 assert!(matches!(
                     without.probability_timed_root(&selected.model, &context),
                     Err(ProbabilityReadFailure::Form(
@@ -261,17 +254,14 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
                     keys: &keys,
                     preparation: std::cell::RefCell::new(&mut preparation),
                 };
-                assert!(
-                    bare.probability_timed_root(&subject, &context)
-                        .unwrap()
-                        .is_none()
-                );
-                assert!(
-                    without
-                        .probability_timed_root(&selected.model, &context)
-                        .unwrap()
-                        .is_none()
-                );
+                assert!(bare
+                    .probability_timed_root(&subject, &context)
+                    .unwrap()
+                    .is_none());
+                assert!(without
+                    .probability_timed_root(&selected.model, &context)
+                    .unwrap()
+                    .is_none());
             }
             {
                 let context = TimedReadContext {
@@ -279,11 +269,10 @@ fn package_time_owner_membership_rejects_foreign_ambiguous_and_missing_witnesses
                     keys: &keys,
                     preparation: std::cell::RefCell::new(&mut preparation),
                 };
-                assert!(
-                    bare.probability_timed_root(&subject, &context)
-                        .unwrap()
-                        .is_none()
-                );
+                assert!(bare
+                    .probability_timed_root(&subject, &context)
+                    .unwrap()
+                    .is_none());
             }
         }
 
@@ -614,8 +603,15 @@ fn repeated_probability_constraints_share_one_projection() {
     let package = package();
     let bare = BarePackage::new(&package);
     let original = resources();
-    let keys = keys(&package, &mut InputPreparation::new(&original.0, &original.1, locus()));
-    let models = projection(&package, &mut InputPreparation::new(&original.0, &original.1, locus())).unwrap();
+    let keys = keys(
+        &package,
+        &mut InputPreparation::new(&original.0, &original.1, locus()),
+    );
+    let models = projection(
+        &package,
+        &mut InputPreparation::new(&original.0, &original.1, locus()),
+    )
+    .unwrap();
     for root in &models {
         let wire = package
             .resolved_graph()
@@ -660,8 +656,7 @@ fn repeated_probability_constraints_share_one_projection() {
     )
     .unwrap();
     assert!(count >= 3, "repeat real admitted constraints");
-    let declared =
-        TimedModelNodes::from_admitted(&package, &original.0, &original.1).unwrap();
+    let declared = TimedModelNodes::from_admitted(&package, &original.0, &original.1).unwrap();
     assert_eq!(
         models, declared,
         "funding preserves every admitted table and its declared order"
@@ -674,8 +669,15 @@ fn timed_projection_and_repeated_constraint_reads_observe_cancellation() {
     let package = package();
     let bare = BarePackage::new(&package);
     let original = resources();
-    let keys = keys(&package, &mut InputPreparation::new(&original.0, &original.1, locus()));
-    let models = projection(&package, &mut InputPreparation::new(&original.0, &original.1, locus())).unwrap();
+    let keys = keys(
+        &package,
+        &mut InputPreparation::new(&original.0, &original.1, locus()),
+    );
+    let models = projection(
+        &package,
+        &mut InputPreparation::new(&original.0, &original.1, locus()),
+    )
+    .unwrap();
     for in_projection in [true, false] {
         let cancelled = resources();
         cancelled.0.cancel().cancel(CancelCause::Deadline);

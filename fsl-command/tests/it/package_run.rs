@@ -1346,7 +1346,10 @@ fn a_state_clause_reading_reaches_over_a_package_equals_the_source_report() {
     );
     assert_eq!(from_source.0, 0, "{from_source:?}");
     assert_eq!(from_source.1["disposition"]["truth"], true);
-    assert_eq!(from_source.1["witness"]["deciding_element"]["object_identity"], "c");
+    assert_eq!(
+        from_source.1["witness"]["deciding_element"]["object_identity"],
+        "c"
+    );
     assert_eq!(from_package, from_source);
 }
 /// FR-1039-AC-14: a `{file}` selection builds no model world and refuses.
@@ -1612,8 +1615,11 @@ fn a_model_based_test_over_a_package_matches_source() {
         if initialization {
             let mut snapshot = graph_snapshot();
             snapshot["anchor"] = json!({"kind": "initialization", "name": "start"});
-            std::fs::write(directory.path().join("data/current.json"),
-                serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            std::fs::write(
+                directory.path().join("data/current.json"),
+                serde_json::to_vec(&snapshot).unwrap(),
+            )
+            .unwrap();
         }
         let (from_source, from_package) = from_source_then_package(
             directory.path(),
@@ -1621,10 +1627,20 @@ fn a_model_based_test_over_a_package_matches_source() {
             json!({"model_based_test": {"clause": "Origin", "seed": 1, "max_cases": 1,
                 "max_trace_length": 2, "initial": "data/current.json"}}),
         );
-        assert_eq!(from_source.0, if initialization { 0 } else { 20 }, "{from_source:?}");
+        assert_eq!(
+            from_source.0,
+            if initialization { 0 } else { 20 },
+            "{from_source:?}"
+        );
         if initialization {
-            assert_eq!(from_source.1["model_based_test"]["result"], "tested", "{from_source:?}");
-            assert_eq!(from_source.1["model_based_test"]["cases"]["generated"], 1, "{from_source:?}");
+            assert_eq!(
+                from_source.1["model_based_test"]["result"], "tested",
+                "{from_source:?}"
+            );
+            assert_eq!(
+                from_source.1["model_based_test"]["cases"]["generated"], 1,
+                "{from_source:?}"
+            );
         }
         assert_eq!(from_package, from_source);
     }
@@ -1643,10 +1659,15 @@ fn model_based_test_selection_is_checked_before_initial_snapshot_io() {
         let directory = tempfile::tempdir().unwrap();
         let models = compile_graph(directory.path());
         let (from_source, from_package) = from_source_then_package(
-            directory.path(), &models, json!({"model_based_test": selection}),
+            directory.path(),
+            &models,
+            json!({"model_based_test": selection}),
         );
         assert_eq!(from_source.0, 20, "{from_source:?}");
-        assert_eq!(from_source.1["code"], "invalid_runtime_input", "{from_source:?}");
+        assert_eq!(
+            from_source.1["code"], "invalid_runtime_input",
+            "{from_source:?}"
+        );
         assert_eq!(from_package, from_source);
     }
 }
@@ -1695,7 +1716,12 @@ fn a_verification_plan_over_a_package_locates_a_missing_document() {
     );
     assert_ne!(exit, 0, "{value}");
     assert_eq!(value["code"], "io-error", "{value}");
-    assert!(value.to_string().contains("/request/verification_plan/document"), "{value}");
+    assert!(
+        value
+            .to_string()
+            .contains("/request/verification_plan/document"),
+        "{value}"
+    );
 }
 
 /// FR-1039-AC-15: each argument form a function selection reads (a bare
@@ -1928,12 +1954,17 @@ fn a_frame_run_over_a_handoff_equals_the_source_report() {
     use crate::config_version_spine::cases::Case;
     for (case, name, wanted_exit) in [
         (Case::Advanced, "Config::ConfigVersion::attemptUpdate", 0),
-        (Case::ForbiddenParent, "Config::ConfigVersion::attemptUpdate", 10),
+        (
+            Case::ForbiddenParent,
+            "Config::ConfigVersion::attemptUpdate",
+            10,
+        ),
         (Case::Advanced, "Nope::ConfigVersion::attemptUpdate", 20),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let (source, package) = config_version_clause(
-            directory.path(), case,
+            directory.path(),
+            case,
             json!({"frame": {"operation": name, "invocation": "call"}}),
         );
         assert_eq!(source.0, wanted_exit, "{source:?}");
@@ -1946,15 +1977,13 @@ fn a_frame_run_over_a_handoff_equals_the_source_report() {
     }
 }
 
-fn add_config_version_contract(
-    document: &mut Value,
-    requires: &[&str],
-    ensures: &[&str],
-) -> bool {
+fn add_config_version_contract(document: &mut Value, requires: &[&str], ensures: &[&str]) -> bool {
     match document {
         Value::Object(row) => {
             if let (Some(owner), Some(operations)) = (
-                row.get("identity").and_then(Value::as_str).map(str::to_owned),
+                row.get("identity")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 row.get_mut("operations").and_then(Value::as_array_mut),
             ) {
                 if let Some(operation) = operations
@@ -1988,9 +2017,12 @@ fn add_config_version_contract(
                     return true;
                 }
             }
-            row.values_mut().any(|child| add_config_version_contract(child, requires, ensures))
+            row.values_mut()
+                .any(|child| add_config_version_contract(child, requires, ensures))
         }
-        Value::Array(rows) => rows.iter_mut().any(|child| add_config_version_contract(child, requires, ensures)),
+        Value::Array(rows) => rows
+            .iter_mut()
+            .any(|child| add_config_version_contract(child, requires, ensures)),
         _ => false,
     }
 }
@@ -2000,16 +2032,44 @@ fn add_config_version_contract(
 fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() {
     use crate::config_version_spine::cases::Case;
     for (requires, ensures, bounds, wanted_exit, category) in [
-        ("self.versionNumber > 5", "false", json!({}), 10, "violation"),
-        ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", json!({}), 10, "violation"),
-        ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", json!({}), 0, "success"),
+        (
+            "self.versionNumber > 5",
+            "false",
+            json!({}),
+            10,
+            "violation",
+        ),
+        (
+            "self.versionNumber < 5",
+            "self.versionNumber = pre(self.versionNumber)",
+            json!({}),
+            10,
+            "violation",
+        ),
+        (
+            "self.versionNumber < 5",
+            "pre(self.versionNumber) < self.versionNumber",
+            json!({}),
+            0,
+            "success",
+        ),
         ("true", "self.probe()", json!({}), 10, "undefined"),
-        ("true", "convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1", json!({"integer_bits": 0}), 22, "incomplete"),
+        (
+            "true",
+            "convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1",
+            json!({"integer_bits": 0}),
+            22,
+            "incomplete",
+        ),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let model = compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
             let mut document = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            assert!(add_config_version_contract(&mut document, &[requires], &[ensures]));
+            assert!(add_config_version_contract(
+                &mut document,
+                &[requires],
+                &[ensures]
+            ));
             std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
             if category == "undefined" {
                 use std::io::Write as _;
@@ -2030,19 +2090,29 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
             "bounds": bounds,
             "observations": {"call": "spine-invocation.json",
                 "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
-        let (source, package) = from_source_then_package(directory.path(), &model, json!({"clause": clause}));
+        let (source, package) =
+            from_source_then_package(directory.path(), &model, json!({"clause": clause}));
         assert_eq!(source.0, wanted_exit, "{category}: {source:?}");
         let disposition = &source.1["disposition"];
         if category == "undefined" {
             assert_eq!(disposition["category"], "violation", "{source:?}");
             assert_eq!(disposition["outcome"]["kind"], "undefined", "{source:?}");
-            assert_eq!(disposition["outcome"]["reason"], "precondition-false", "{source:?}");
+            assert_eq!(
+                disposition["outcome"]["reason"], "precondition-false",
+                "{source:?}"
+            );
         } else {
             assert_eq!(disposition["category"], category, "{source:?}");
         }
         if category == "incomplete" {
-            assert_eq!(disposition["outcome"]["limit"], "integer_bits", "{source:?}");
-            assert_eq!(disposition["outcome"]["setting"], "value.integer_bits", "{source:?}");
+            assert_eq!(
+                disposition["outcome"]["limit"], "integer_bits",
+                "{source:?}"
+            );
+            assert_eq!(
+                disposition["outcome"]["setting"], "value.integer_bits",
+                "{source:?}"
+            );
         }
         assert_eq!(package, source, "{requires}, {ensures}");
     }
@@ -2055,25 +2125,29 @@ fn a_package_frame_uses_the_inherited_declaring_frame_and_the_selected_context()
     let directory = tempfile::tempdir().unwrap();
     let subtype = "ix://example/config-version/Sub";
     let base = "ix://example/config-version/ConfigVersion";
-    let models =
-        compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
-            let mut document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            let types = document["types"].as_array_mut().expect("type declarations");
-            types.push(json!({
-                "identity": subtype, "displayName": "Sub",
-                "kind": {"module": "example/config-version", "name": "object_type"},
-                "roles": [], "constraints": [], "extensions": [], "unknownPolicy": "reject",
-                "origin": {"generated": {"generatorIdentity": subtype,
-                    "generatorVersion": "1.0.0", "inputIdentities": [base]}},
-                "supertypes": [base], "fields": [], "operations": [],
-            }));
-            std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
-        });
+    let models = compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
+        let mut document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let types = document["types"].as_array_mut().expect("type declarations");
+        types.push(json!({
+            "identity": subtype, "displayName": "Sub",
+            "kind": {"module": "example/config-version", "name": "object_type"},
+            "roles": [], "constraints": [], "extensions": [], "unknownPolicy": "reject",
+            "origin": {"generated": {"generatorIdentity": subtype,
+                "generatorVersion": "1.0.0", "inputIdentities": [base]}},
+            "supertypes": [base], "fields": [], "operations": [],
+        }));
+        std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+    });
     for file in ["spine-pre-snapshot.json", "spine-post-snapshot.json"] {
         let path = directory.path().join(file);
         let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
-        let child = objects.iter_mut().find(|object| object["key"] == "child").unwrap();
+        let objects = snapshot["populations"][0]["objects"]
+            .as_array_mut()
+            .unwrap();
+        let child = objects
+            .iter_mut()
+            .find(|object| object["key"] == "child")
+            .unwrap();
         child["type"] = json!(subtype);
         std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     }
@@ -2085,7 +2159,8 @@ fn a_package_frame_uses_the_inherited_declaring_frame_and_the_selected_context()
         "operation": "Config::Sub::attemptUpdate", "invocation": "call"}},
         "observations": {"call": "spine-invocation.json",
             "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
-    let (source, package) = from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+    let (source, package) =
+        from_source_then_package(directory.path(), &models, json!({"clause": clause}));
     assert_eq!(source.0, 0, "{source:?}");
     assert_eq!(package, source);
 }
@@ -2097,21 +2172,23 @@ fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_config_version(directory.path(), Case::Advanced);
     let operation = "Config::ConfigVersion::attemptUpdate";
-    let request = |package: Value| json!({"models": models, "package": package,
+    let request = |package: Value| {
+        json!({"models": models, "package": package,
         "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
-            "observations": {"call": "spine-invocation.json"}}});
-    let (exit, refusal) = run(directory.path(), request(json!({
-        "file": "package.json", "equality": "handoff/equality.json"
-    })));
+            "observations": {"call": "spine-invocation.json"}}})
+    };
+    let (exit, refusal) = run(
+        directory.path(),
+        request(json!({
+            "file": "package.json", "equality": "handoff/equality.json"
+        })),
+    );
     assert_eq!(exit, 21, "{refusal}");
     assert_eq!(refusal["code"], "unknown_required_feature", "{refusal}");
     let message = refusal["message"].as_str().unwrap();
     assert!(message.contains(operation), "{message}");
     assert!(message.contains("frame-model-alias"), "{message}");
-    let (exit, value) = run(
-        directory.path(),
-        request(json!({"directory": "absent"})),
-    );
+    let (exit, value) = run(directory.path(), request(json!({"directory": "absent"})));
     assert_ne!(value["code"], "unknown_required_feature", "{value}");
     assert_eq!(exit, 20, "{value}");
 
@@ -2122,9 +2199,18 @@ fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
     for (case, aliases) in [
         ("omitted", None),
         ("duplicate", Some(json!([binding, binding]))),
-        ("invalid", Some(json!([{"alias": "X::Y", "model": "example/config-version"}]))),
-        ("foreign", Some(json!([{"alias": "Config", "model": "example/foreign"}]))),
-        ("unknown-member", Some(json!([{"alias": "Config", "model": "example/config-version", "extra": true}]))),
+        (
+            "invalid",
+            Some(json!([{"alias": "X::Y", "model": "example/config-version"}])),
+        ),
+        (
+            "foreign",
+            Some(json!([{"alias": "Config", "model": "example/foreign"}])),
+        ),
+        (
+            "unknown-member",
+            Some(json!([{"alias": "Config", "model": "example/config-version", "extra": true}])),
+        ),
         ("old-format", Some(json!([binding]))),
     ] {
         let mut changed = identity.clone();
@@ -2140,7 +2226,11 @@ fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
         let (exit, refusal) = run(directory.path(), request(json!({"directory": "handoff"})));
         assert_eq!(exit, 20, "{case}: {refusal}");
         assert_eq!(refusal["code"], "invalid_package", "{case}: {refusal}");
-        let expected = if case == "old-format" { "identities/7" } else { "model_aliases" };
+        let expected = if case == "old-format" {
+            "identities/7"
+        } else {
+            "model_aliases"
+        };
         assert!(refusal.to_string().contains(expected), "{case}: {refusal}");
     }
 }
@@ -2199,25 +2289,44 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
             "call": {"function": "start", "arguments": []}}),
     );
     assert_eq!(exit, 0, "{source_answer}");
-    compile_named(directory.path(), unit, source("unit.native")["identity"].as_str().unwrap());
+    compile_named(
+        directory.path(),
+        unit,
+        source("unit.native")["identity"].as_str().unwrap(),
+    );
     let (exit, mut package_answer) = run(
         directory.path(),
         json!({"models": [], "package": {"directory": "handoff"},
             "call": {"function": "start", "arguments": []}}),
     );
     assert_eq!(exit, 0, "{package_answer}");
-    assert!(source_answer.as_object_mut().unwrap().remove("source").is_some());
+    assert!(source_answer
+        .as_object_mut()
+        .unwrap()
+        .remove("source")
+        .is_some());
     let package_echo = package_answer.as_object_mut().unwrap().remove("package");
     assert_eq!(package_echo, Some(json!({"directory": "handoff"})));
     assert_eq!(package_answer, source_answer);
     let answer = &package_answer["outcome"]["value"];
     let fields = answer["fields"].as_array().expect("record fields");
-    let point = &fields.iter().find(|field| field["name"] == "point").unwrap()["value"];
-    let path = &fields.iter().find(|field| field["name"] == "points").unwrap()["value"];
+    let point = &fields
+        .iter()
+        .find(|field| field["name"] == "point")
+        .unwrap()["value"];
+    let path = &fields
+        .iter()
+        .find(|field| field["name"] == "points")
+        .unwrap()["value"];
     assert_eq!(point["type"], "record", "{answer}");
     assert_eq!(path["type"], "sequence", "{answer}");
     assert_eq!(
-        point["fields"].as_array().unwrap().iter().find(|field| field["name"] == "note").unwrap()["value"],
+        point["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == "note")
+            .unwrap()["value"],
         json!({"type": "boolean", "value": true}),
         "{answer}"
     );
@@ -2226,7 +2335,12 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
     let item = &elements[0];
     assert_eq!(item["name"], point["name"], "{answer}");
     assert_eq!(
-        item["fields"].as_array().unwrap().iter().find(|field| field["name"] == "note").unwrap()["value"],
+        item["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["name"] == "note")
+            .unwrap()["value"],
         Value::Null,
         "{answer}"
     );
@@ -2240,6 +2354,12 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
     assert!(message.contains("unknown_required_feature"), "{message}");
     assert!(message.contains("\"function\":\"start\""), "{message}");
     assert!(message.contains("`start`"), "{message}");
-    assert!(message.contains("missing-source-record-witness"), "{message}");
-    assert!(message.contains("Select the package directory"), "{message}");
+    assert!(
+        message.contains("missing-source-record-witness"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Select the package directory"),
+        "{message}"
+    );
 }

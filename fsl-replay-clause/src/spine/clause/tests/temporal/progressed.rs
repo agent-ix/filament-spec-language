@@ -10,12 +10,10 @@
 use super::*;
 use crate::spine::clause::FiniteWindowReport;
 use fsl_eval::temporal::ProgressLedger;
-use fsl_replay_spine::spine::{
-    ProgressLowerBoundary, TemporalIndeterminateReason,
-};
 use fsl_foundation::progress::{
     ContradictedDimension, ProgressAssertion, ProgressClosure, ProgressCompleteness,
 };
+use fsl_replay_spine::spine::{ProgressLowerBoundary, TemporalIndeterminateReason};
 
 const OPEN: ProgressClosure = ProgressClosure::Open;
 const CLOSED: ProgressClosure = ProgressClosure::Closed;
@@ -69,7 +67,9 @@ impl Progressed {
 
     fn request_with(
         &self,
-        binding: impl FnOnce(fsl_eval::temporal::evidence::TraceBinding) -> fsl_eval::temporal::evidence::TraceBinding,
+        binding: impl FnOnce(
+            fsl_eval::temporal::evidence::TraceBinding,
+        ) -> fsl_eval::temporal::evidence::TraceBinding,
     ) -> ClauseRunRequest {
         request(
             self.unit,
@@ -389,12 +389,13 @@ fn a_finite_trace_is_unchanged_and_inconsistent_progress_is_refused() {
 #[test]
 fn a_progressed_binding_that_asserts_another_profile_or_clock_is_refused() {
     let progressed = Progressed::new(Unit::FixedEventually, &[0], 3, complete(3));
-    let profile = report(
-        progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
-            profile: "filament.temporal.event-position.false-extension/v1".into(),
-            ..binding
-        }),
-    );
+    let profile =
+        report(
+            progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
+                profile: "filament.temporal.event-position.false-extension/v1".into(),
+                ..binding
+            }),
+        );
     assert_admit_invalid_value(&profile);
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &profile.disposition else {
         panic!(
@@ -410,12 +411,13 @@ fn a_progressed_binding_that_asserts_another_profile_or_clock_is_refused() {
         Some("Profile")
     );
 
-    let clock = report(
-        progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
-            clock_name: "ms".into(),
-            ..binding
-        }),
-    );
+    let clock =
+        report(
+            progressed.request_with(|binding| fsl_eval::temporal::evidence::TraceBinding {
+                clock_name: "ms".into(),
+                ..binding
+            }),
+        );
     assert_admit_invalid_value(&clock);
     let ClauseDisposition::Admit(AdmissionFailure::Refused(record)) = &clock.disposition else {
         panic!("expected an admission refusal, got {:?}", clock.disposition);

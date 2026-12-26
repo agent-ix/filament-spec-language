@@ -58,7 +58,10 @@ fn subtract(
 
 fn copy_zone(zone: &Zone) -> Zone {
     let fixture = FixtureContext::new();
-    zone_result(zone.copy(&fixture.exec()), "a fixture zone fits its context")
+    zone_result(
+        zone.copy(&fixture.exec()),
+        "a fixture zone fits its context",
+    )
 }
 
 fn exact_add(left: &Integer, right: &Integer) -> Integer {

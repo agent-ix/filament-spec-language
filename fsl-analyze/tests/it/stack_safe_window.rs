@@ -94,9 +94,8 @@ fn stack_safe_window_deep() {
     let unit = unit();
     let decided = on_small_stack(move || {
         let package = deep_unit(&document, unit, 2 * DEPTH + 16);
-        let packages =
-            package_input([document.as_slice()], fixture_bounds(), fixture_storage())
-                .expect("the domain admits");
+        let packages = package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+            .expect("the domain admits");
         let object_type = format!("ix://{PACKAGE}/Call");
         let snapshot = json!({
             "format": "filament.state.snapshot/v1",

@@ -120,7 +120,9 @@ pub fn replay_realizability_counterexample(
     // expected record's spelling into that view.
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     bounds.poll()?;
-    let _expected_storage = storage.reserve(filament_exact::length_amount(expected_record.measured_bytes()))?;
+    let _expected_storage = storage.reserve(filament_exact::length_amount(
+        expected_record.measured_bytes(),
+    ))?;
     let expected_wire = fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire::of(
         &expected_record,
         &fsl_foundation::identity_text::WireLimits { bounds, storage },
@@ -228,7 +230,11 @@ fn walk(
         return Ok(Err(RealizabilityDisagreement::StepNotSuccessor { at: 0 }));
     };
     let wire = WireLimits::new(ctx.bounds(), ctx.builder());
-    let seen = arena.bind(&initial, Seen::new(arena.names.roles().len(), &wire)?, wire.bounds)?;
+    let seen = arena.bind(
+        &initial,
+        Seen::new(arena.names.roles().len(), &wire)?,
+        wire.bounds,
+    )?;
     walk_from(arena, (initial, seen), &play.steps, ctx)
 }
 

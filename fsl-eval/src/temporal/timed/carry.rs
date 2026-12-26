@@ -599,8 +599,14 @@ impl TimedCarry {
                 values: std::mem::take(&mut carried.rows),
                 derived: Vec::new(),
             };
-            let solved =
-                Self::scan(carried, formula, target, &mut evaluator, &temporal, (at, read));
+            let solved = Self::scan(
+                carried,
+                formula,
+                target,
+                &mut evaluator,
+                &temporal,
+                (at, read),
+            );
             carried.rows = std::mem::take(&mut evaluator.values);
             return Exit::Done(match solved {
                 Ok(value) => Ok(outcome(value, position)),
@@ -692,8 +698,7 @@ impl TimedCarry {
             carried.scans.fill(Scan::default());
             carried.scanned_at = at;
         }
-        let holds_temporal =
-            |index: usize| temporal.get(index).copied().unwrap_or(false);
+        let holds_temporal = |index: usize| temporal.get(index).copied().unwrap_or(false);
         let valued = valued_nodes(formula, target);
         // The connectives under the operators, at the positions not valued.
         for (index, node) in valued.iter().copied() {
@@ -743,8 +748,7 @@ impl TimedCarry {
                 .scans
                 .get_mut(index)
                 .ok_or_else(|| broken("scan-slot-allocated"))?;
-            let value =
-                evaluator.resume(slot, (at, read), window, (guard, witness, dual))?;
+            let value = evaluator.resume(slot, (at, read), window, (guard, witness, dual))?;
             evaluator.set(index, at, value)?;
         }
         evaluator.value(target, at)
@@ -936,7 +940,10 @@ impl Evaluator<'_, '_> {
                 Some(guard) => self.value(guard, position)?.flip(dual),
                 None => Tri::True,
             };
-            next = self.value(witness, position)?.flip(dual).max(held.min(next));
+            next = self
+                .value(witness, position)?
+                .flip(dual)
+                .max(held.min(next));
             self.set(node, position, next.flip(dual))?;
         }
         Ok(())

@@ -130,7 +130,14 @@ pub fn check_widened(
         evidence.verify(root, facade, item)?;
         original.push((segments(item), evidence.original()));
     }
-    check_items(&packages(root)?.members, facade, ranks, facade_ranks, rows, &original)
+    check_items(
+        &packages(root)?.members,
+        facade,
+        ranks,
+        facade_ranks,
+        rows,
+        &original,
+    )
 }
 
 #[implements("FR-059-AC-25")]
@@ -149,15 +156,23 @@ fn check_items(
     let mut facade_scan = Scan::default();
     let mut reexports = BTreeMap::new();
     for (name, package) in packages {
-        if name != facade && !name.starts_with(&prefix)
-            && !package.dependencies.iter().any(|edge| edge.target.starts_with(&prefix)) {
+        if name != facade
+            && !name.starts_with(&prefix)
+            && !package
+                .dependencies
+                .iter()
+                .any(|edge| edge.target.starts_with(&prefix))
+        {
             continue;
         }
-        let externs = package.dependencies.iter()
+        let externs = package
+            .dependencies
+            .iter()
             .filter(|edge| edge.target.starts_with(&prefix))
             .map(|edge| (edge.alias.replace('-', "_"), edge.target.replace('-', "_")))
             .collect();
-        let mut scan = scan_with_dependencies(&name.replace('-', "_"), &package.root, false, &externs)?;
+        let mut scan =
+            scan_with_dependencies(&name.replace('-', "_"), &package.root, false, &externs)?;
         if !name.starts_with(&prefix) {
             scan.hidden.clear();
         }
@@ -230,7 +245,10 @@ fn check_items(
     let hidden: BTreeSet<&Vec<String>> = scans.values().flat_map(|scan| &scan.hidden).collect();
     for (item, old_path) in original {
         if !hidden.contains(item)
-            || !facade_scan.reexports.get(old_path).is_some_and(|path| follow(&reexports, path) == *item)
+            || !facade_scan
+                .reexports
+                .get(old_path)
+                .is_some_and(|path| follow(&reexports, path) == *item)
             || !listed.insert(item.clone())
         {
             problems.push(format!("{}: pre-existing public item needs one hidden definition and its original facade export", item.join("::")));
@@ -272,25 +290,51 @@ fn check_items(
             .and_then(|index| item.get(index))
             .is_some_and(|owner| owner.starts_with(char::is_uppercase));
         if verdicts.contains(&item) {
-            problems.push(format!("{}: a widened constructor returns a verdict", row.item));
+            problems.push(format!(
+                "{}: a widened constructor returns a verdict",
+                row.item
+            ));
         }
         let mut allowed = BTreeSet::from([row.caller.as_str()]);
         for caller in &row.also_called_by {
-            if !allowed.insert(caller.as_str()) || !packages.contains_key(caller)
-                || definer == Some(caller) {
+            if !allowed.insert(caller.as_str())
+                || !packages.contains_key(caller)
+                || definer == Some(caller)
+            {
                 problems.push(format!("{}: invalid additional caller {caller}", row.item));
             }
         }
-        for (name, scan) in scans.iter().map(|(n,s)| (n.as_str(),s))
-            .chain(std::iter::once((facade, &facade_scan))) {
-            if definer.is_some_and(|owner| owner == name) || allowed.contains(name) || (name == facade && exported) {
+        for (name, scan) in scans
+            .iter()
+            .map(|(n, s)| (n.as_str(), s))
+            .chain(std::iter::once((facade, &facade_scan)))
+        {
+            if definer.is_some_and(|owner| owner == name)
+                || allowed.contains(name)
+                || (name == facade && exported)
+            {
                 continue;
             }
             let owner = &item[..item.len().saturating_sub(1)];
-            let names_owner = member && (scan.inferred.contains(owner) || scan.imported.iter().any(|path| follow(&reexports, path) == owner)
-                || scan.callers.values().any(|references| references.calls(owner, false)));
-            if scan.imported.iter().any(|path| follow(&reexports, path) == item)
-                || scan.callers.values().any(|references| references.calls(&item, names_owner)) {
+            let names_owner = member
+                && (scan.inferred.contains(owner)
+                    || scan
+                        .imported
+                        .iter()
+                        .any(|path| follow(&reexports, path) == owner)
+                    || scan
+                        .callers
+                        .values()
+                        .any(|references| references.calls(owner, false)));
+            if scan
+                .imported
+                .iter()
+                .any(|path| follow(&reexports, path) == item)
+                || scan
+                    .callers
+                    .values()
+                    .any(|references| references.calls(&item, names_owner))
+            {
                 problems.push(format!("{}: unlisted caller {name}", row.item));
             }
         }
@@ -452,7 +496,8 @@ pub(crate) fn test_support_facade(
 
 /// The canonical workspace package reader for the closed scenario inventory.
 pub(crate) fn test_support_package_roots(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
-    Ok(packages(root)?.members
+    Ok(packages(root)?
+        .members
         .into_iter()
         .map(|(name, package)| (name, package.root))
         .collect())
@@ -559,9 +604,10 @@ fn sources(source_root: &Path, include_gated: bool) -> Result<Vec<Source>, Strin
             .iter()
             .map(|part| part.to_string_lossy().into_owned())
             .collect();
-        if !include_gated && module
-            .iter()
-            .any(|part| part == "tests" || part.ends_with("_tests"))
+        if !include_gated
+            && module
+                .iter()
+                .any(|part| part == "tests" || part.ends_with("_tests"))
         {
             continue;
         }
@@ -630,7 +676,6 @@ impl<'ast> Visit<'ast> for Bindings {
             }
         }
     }
-
 }
 
 /// Each leaf of a `use` tree: the name it binds (none for a glob) and its path.
@@ -795,11 +840,15 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .items
             .iter()
             .filter_map(|member| match member {
-                syn::TraitItem::Fn(function) if self.include_gated || !walk::test_only(&function.attrs) => {
+                syn::TraitItem::Fn(function)
+                    if self.include_gated || !walk::test_only(&function.attrs) =>
+                {
                     self.record_result(path.clone(), &function.sig.output);
                     Some(function.sig.ident.to_string())
                 }
-                syn::TraitItem::Const(constant) if self.include_gated || !walk::test_only(&constant.attrs) => {
+                syn::TraitItem::Const(constant)
+                    if self.include_gated || !walk::test_only(&constant.attrs) =>
+                {
                     Some(constant.ident.to_string())
                 }
                 _ => None,
@@ -970,14 +1019,22 @@ impl<'ast> Visit<'ast> for Collector<'_> {
             .iter()
             .map(|segment| segment.ident.to_string())
             .collect();
-        if let Some(bound) = written.first().and_then(|first| self.bindings.imports.get(first)) {
+        if let Some(bound) = written
+            .first()
+            .and_then(|first| self.bindings.imports.get(first))
+        {
             written.splice(..1, bound.iter().cloned());
         } else if let Some(first) = written.first() {
             if !matches!(first.as_str(), "self" | "crate" | "super" | "Self") {
                 for glob in &self.bindings.globs {
                     let mut qualified = self.absolute(glob);
                     qualified.extend(written.iter().cloned());
-                    self.scan.callers.entry(self.caller.clone()).or_default().named.insert(qualified);
+                    self.scan
+                        .callers
+                        .entry(self.caller.clone())
+                        .or_default()
+                        .named
+                        .insert(qualified);
                 }
             }
         }
@@ -1055,11 +1112,17 @@ mod tests {
     #[trace("FR-059-AC-25")]
     fn widened_caller_list_excludes_other_direct_consumers() {
         let dir = fixture("", BASE, ENGINE, "app-base = {}\n");
-        write(dir.path(), "tool/src/lib.rs",
-            "use app_base::hex_bytes as build; fn run() { build(); }");
+        write(
+            dir.path(),
+            "tool/src/lib.rs",
+            "use app_base::hex_bytes as build; fn run() { build(); }",
+        );
         let found = problems(&dir, &[ROW]);
-        assert!(found.iter().any(|line| line.contains("app_base::hex_bytes")
-            && line.contains("unlisted caller tool")), "{found:?}");
+        assert!(
+            found.iter().any(|line| line.contains("app_base::hex_bytes")
+                && line.contains("unlisted caller tool")),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -1068,17 +1131,30 @@ mod tests {
         let base = "pub struct TerminalRecord; #[doc(hidden)] pub fn mint() -> Option<TerminalRecord> { Some(TerminalRecord) }";
         let dir = fixture("", base, "fn read() { app_base::mint(); }", "");
         let found = problems(&dir, &[("app_base::mint", "app-engine")]);
-        assert!(found.iter().any(|line| line.contains("app_base::mint")
-            && line.contains("verdict")), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|line| line.contains("app_base::mint") && line.contains("verdict")),
+            "{found:?}"
+        );
     }
 
     #[test]
     #[trace("FR-059-AC-25")]
     fn caller_imports_resolve_dependency_renames_in_the_declaring_package() {
         let dir = fixture("", BASE, ENGINE, "local = { package = \"app-base\" }\n");
-        write(dir.path(), "tool/src/lib.rs", "pub use local::hex_bytes as other;");
+        write(
+            dir.path(),
+            "tool/src/lib.rs",
+            "pub use local::hex_bytes as other;",
+        );
         let found = problems(&dir, &[ROW]);
-        assert!(found.iter().any(|line| line.contains("unlisted caller tool")), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|line| line.contains("unlisted caller tool")),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -1087,16 +1163,28 @@ mod tests {
         let base = "use crate::TerminalRecord as R; pub struct TerminalRecord; #[doc(hidden)] pub fn mint() -> Box<R> { todo!() }";
         let dir = fixture("", base, "fn run() { app_base::mint(); }", "");
         let found = problems(&dir, &[("app_base::mint", "app-engine")]);
-        assert!(found.iter().any(|line| line.contains("returns a verdict")), "{found:?}");
+        assert!(
+            found.iter().any(|line| line.contains("returns a verdict")),
+            "{found:?}"
+        );
     }
 
     #[test]
     #[trace("FR-059-AC-25")]
     fn a_glob_does_not_let_an_unlisted_package_call_a_widened_item() {
         let dir = fixture("", BASE, ENGINE, "app-base = {}\n");
-        write(dir.path(), "tool/src/lib.rs", "use app_base::*; fn run() { hex_bytes(); }");
+        write(
+            dir.path(),
+            "tool/src/lib.rs",
+            "use app_base::*; fn run() { hex_bytes(); }",
+        );
         let found = problems(&dir, &[ROW]);
-        assert!(found.iter().any(|line| line.contains("unlisted caller tool")), "{found:?}");
+        assert!(
+            found
+                .iter()
+                .any(|line| line.contains("unlisted caller tool")),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -1105,7 +1193,10 @@ mod tests {
         let base = "pub struct TerminalRecord; type Stored = Box<TerminalRecord>; #[doc(hidden)] pub fn mint() -> Stored { todo!() }";
         let dir = fixture("", base, "fn run() { app_base::mint(); }", "");
         let found = problems(&dir, &[("app_base::mint", "app-engine")]);
-        assert!(found.iter().any(|line| line.contains("returns a verdict")), "{found:?}");
+        assert!(
+            found.iter().any(|line| line.contains("returns a verdict")),
+            "{found:?}"
+        );
     }
 
     #[test]
@@ -1113,9 +1204,16 @@ mod tests {
     fn a_sibling_module_alias_cannot_hide_an_owned_verdict() {
         let base = "pub struct TerminalRecord; mod types; #[doc(hidden)] pub fn mint() -> types::Stored { todo!() }";
         let dir = fixture("", base, "fn read() { app_base::mint(); }", "");
-        write(dir.path(), "app-base/src/types.rs", "pub type Stored = Box<crate::TerminalRecord>;");
+        write(
+            dir.path(),
+            "app-base/src/types.rs",
+            "pub type Stored = Box<crate::TerminalRecord>;",
+        );
         let found = problems(&dir, &[("app_base::mint", "app-engine")]);
-        assert_eq!(found, ["app_base::mint: a widened constructor returns a verdict"]);
+        assert_eq!(
+            found,
+            ["app_base::mint: a widened constructor returns a verdict"]
+        );
     }
 
     #[test]
@@ -1124,9 +1222,16 @@ mod tests {
         let base = "pub struct TerminalRecord; mod types; use types::*;
                     #[doc(hidden)] pub fn mint() -> Stored { todo!() }";
         let dir = fixture("", base, "fn read() { app_base::mint(); }", "");
-        write(dir.path(), "app-base/src/types.rs", "pub type Stored = Box<crate::TerminalRecord>;");
+        write(
+            dir.path(),
+            "app-base/src/types.rs",
+            "pub type Stored = Box<crate::TerminalRecord>;",
+        );
         let found = problems(&dir, &[("app_base::mint", "app-engine")]);
-        assert_eq!(found, ["app_base::mint: a widened constructor returns a verdict"]);
+        assert_eq!(
+            found,
+            ["app_base::mint: a widened constructor returns a verdict"]
+        );
     }
 
     #[test]
@@ -1134,13 +1239,22 @@ mod tests {
     fn an_inferred_receiver_cannot_hide_an_unlisted_caller() {
         let base = "pub struct Widget; impl Widget { #[doc(hidden)] pub fn widened(&self) {} }
                     pub fn make() -> Widget { Widget }";
-        let dir = fixture("", base, "fn allowed() { app_base::Widget.widened(); }", "app-base = {}\n");
+        let dir = fixture(
+            "",
+            base,
+            "fn allowed() { app_base::Widget.widened(); }",
+            "app-base = {}\n",
+        );
         let row = ("app_base::Widget::widened", "app-engine");
         // The unrelated outside-dependency rule reports tool -> app-base in
         // both cases. Only the unlisted call should change the diagnostics.
         let mut expected = check_outside_dependencies(dir.path(), "app").unwrap();
         assert_eq!(problems(&dir, &[row]), expected);
-        write(dir.path(), "tool/src/lib.rs", "fn call() { app_base::make().widened(); }");
+        write(
+            dir.path(),
+            "tool/src/lib.rs",
+            "fn call() { app_base::make().widened(); }",
+        );
         expected.push("app_base::Widget::widened: unlisted caller tool".to_owned());
         assert_eq!(problems(&dir, &[row]), expected);
     }
@@ -1158,7 +1272,7 @@ mod tests {
         let row = WidenedRow {
             item: base_item.to_owned(),
             caller: "app".to_owned(),
-                also_called_by: Vec::new(),
+            also_called_by: Vec::new(),
         };
         check(dir.path(), "app", &ranks, &facade_ranks, &[row]).unwrap()
     }

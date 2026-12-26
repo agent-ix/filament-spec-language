@@ -39,7 +39,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::{ObjectReference, ValueType};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::model_check::{
     check_model, check_state_graph, ModelCheckRefusal, ModelCheckRequest, StateGraphItem,
@@ -62,6 +61,7 @@ use fsl_replay::{
     SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate, StateGraphCertificateRequest,
     StateGraphOutcome,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 
 use fsl_semantics::model::observation::{document_reference, AdmissionFailure, DocumentRef};
 use ix_trace_rs::trace;
@@ -852,8 +852,12 @@ impl Case {
         let world = World {
             documents: ModelDocuments {
                 document: document.clone(),
-                packages: fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
-                    .expect("a package input"),
+                packages: fsl_model_intake::package_input(
+                    [document.as_slice()],
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("a package input"),
                 snapshots: BTreeMap::from([(
                     document_reference(&bytes).expect("a document names itself"),
                     bytes,
@@ -969,8 +973,11 @@ fn prove_and_check(
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
     let node = &letters_from.package.checked().temporal_clauses()[0];
-    let system = ModelSystem::new(letters_from.subject().simulation, &mut exec).expect("the letters admit");
-    let letters = system.clause_letters(node, &exec).expect("an unguarded clause");
+    let system =
+        ModelSystem::new(letters_from.subject().simulation, &mut exec).expect("the letters admit");
+    let letters = system
+        .clause_letters(node, &exec)
+        .expect("an unguarded clause");
     let item = || ModelCheckItem::Clause {
         clause: node.clause(),
         letters: &letters,
@@ -1129,10 +1136,7 @@ fn check_state_graph_library(cases: &[Case]) {
         let claim = &library.package.checked().state_graph_claims()[0];
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let run = check_state_graph(
-            library.state_graph(claim),
-            &mut exec,
-        );
+        let run = check_state_graph(library.state_graph(claim), &mut exec);
         if !matches!(case.expect, Expect::Instances(_)) {
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
@@ -1195,32 +1199,32 @@ fn check_state_graph_library(cases: &[Case]) {
                         .expect("bounded subject projection")
                         .expect("the subject names its package"),
                     claim,
-            over: instance.over.as_ref().map(|reference| {
-                let universe = filament_exact::UniverseId::construct(
-                    reference.universe().root_type().clone(),
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .expect("the bounded instance universe copies");
-                let object_type = reference
-                    .object_type()
-                    .checked_copy(exec.bounds(), exec.builder())
-                    .expect("the bounded instance type copies");
-                let object = filament_exact::ObjectId::construct(
-                    reference.object().as_str().to_owned(),
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .expect("the bounded instance identity copies");
-                ObjectReference::construct(
-                    universe,
-                    object_type,
-                    object,
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .expect("the bounded instance reference copies")
-            }),
+                    over: instance.over.as_ref().map(|reference| {
+                        let universe = filament_exact::UniverseId::construct(
+                            reference.universe().root_type().clone(),
+                            exec.bounds(),
+                            exec.builder(),
+                        )
+                        .expect("the bounded instance universe copies");
+                        let object_type = reference
+                            .object_type()
+                            .checked_copy(exec.bounds(), exec.builder())
+                            .expect("the bounded instance type copies");
+                        let object = filament_exact::ObjectId::construct(
+                            reference.object().as_str().to_owned(),
+                            exec.bounds(),
+                            exec.builder(),
+                        )
+                        .expect("the bounded instance identity copies");
+                        ObjectReference::construct(
+                            universe,
+                            object_type,
+                            object,
+                            exec.bounds(),
+                            exec.builder(),
+                        )
+                        .expect("the bounded instance reference copies")
+                    }),
                 },
                 certificate,
                 &ModelCheckLimits::default(),
@@ -1432,7 +1436,11 @@ impl Library {
                         .map(|subject| {
                             fsl_replay::checked_subject(
                                 &subject.simulation,
-                                subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                                subject
+                                    .proof_bounds
+                                    .iter()
+                                    .map(FixtureCheckedCopy::fixture_copy)
+                                    .collect(),
                             )
                             .expect("native checked owner")
                         })
@@ -2087,19 +2095,17 @@ fn plan_policy_refuses_conflicting_identity() {
          synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
          temporal C using t0 over (x: M::Animal) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
     );
-    let system = ModelSystem::new(library.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        library.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &library.package.checked().temporal_clauses()[0];
     let synthesis = &library.package.checker_record().syntheses()[0];
 
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let rules = CheckedPlanReader::new(
-        &library.package,
-        synthesis,
-        &system,
-        vec![node],
-        &mut exec,
-    )
+    let rules = CheckedPlanReader::new(&library.package, synthesis, &system, vec![node], &mut exec)
         .map(|_| ())
         .map_err(|error| format!("{error:?}"));
     let listed = system
@@ -2130,7 +2136,11 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
          synthesis Reach using t0 grammar M::Animal domain Lengths satisfies { true };\n\
          temporal C using t0 over (x: M::Cat) clock \"model-steps\" on origin { always holds(x.age <= 9) }\n",
     );
-    let system = ModelSystem::new(library.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        library.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &library.package.checked().temporal_clauses()[0];
     let synthesis = &library.package.checker_record().syntheses()[0];
     let over = &node.clause().over().1;
@@ -2140,13 +2150,7 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
 
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    CheckedPlanReader::new(
-        &library.package,
-        synthesis,
-        &system,
-        vec![node],
-        &mut exec,
-    )
+    CheckedPlanReader::new(&library.package, synthesis, &system, vec![node], &mut exec)
         .map(|_| ())
         .expect("the plan rules admit the subject");
     let listed = system
@@ -2165,7 +2169,11 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
         .expect("the original type owner fits the bounds");
     let declared = filament_exact::EffectiveId::construct(
         owner.as_ref(),
-        declared.owner_chain().last().expect("effective declaration").clone(),
+        declared
+            .owner_chain()
+            .last()
+            .expect("effective declaration")
+            .clone(),
         exec.bounds(),
         exec.builder(),
     )

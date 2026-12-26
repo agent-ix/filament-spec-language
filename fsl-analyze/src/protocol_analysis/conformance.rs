@@ -3735,8 +3735,16 @@ fn behavior_obligations(
         let node = protocol.order_keys.subject(awaited.node())?;
         let declaring = node.anchor.clone();
         let written = fsl_foundation::identity_text::node_for_message(&declaring);
-        rows.push((PublicationKey::new(Subject::Window { node, declaring }, Occurrence::Static),
-            output(serde_json::json!({"kind":"window","node":written,"clock":awaited.clock()}), "explored", verdict, cause.clone(), witness.clone())));
+        rows.push((
+            PublicationKey::new(Subject::Window { node, declaring }, Occurrence::Static),
+            output(
+                serde_json::json!({"kind":"window","node":written,"clock":awaited.clock()}),
+                "explored",
+                verdict,
+                cause.clone(),
+                witness.clone(),
+            ),
+        ));
     }
     for (index, compensation) in protocol.obligations.compensations.iter().enumerate() {
         rows.push((

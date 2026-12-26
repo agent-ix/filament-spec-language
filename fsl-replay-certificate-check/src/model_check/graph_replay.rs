@@ -39,8 +39,8 @@ use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::replay::{
-    admit_handoff_package, fault, handoff_equality_refusal, handoff_identities_refusal, join_owner_refusal,
-    handoff_join_refusal, refused, stop_refusal, ModelTraceRefusal,
+    admit_handoff_package, fault, handoff_equality_refusal, handoff_identities_refusal,
+    handoff_join_refusal, join_owner_refusal, refused, stop_refusal, ModelTraceRefusal,
 };
 use crate::model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, ModelPath, TrapClosure, WitnessPath,
@@ -1774,7 +1774,9 @@ impl CheckedDigitalGraph {
                     DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
                 }
                 fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
-                    DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+                    DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(
+                        failure.0,
+                    ))
                 }
                 _ => DigitalStop::Unbounded,
             })

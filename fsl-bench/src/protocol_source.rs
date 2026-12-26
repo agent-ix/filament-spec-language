@@ -298,12 +298,8 @@ impl Input {
         let document = model();
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let storage = crate::route::builder();
-        let inputs = fsl_model_intake::package_input(
-            [document.as_slice()],
-            &bounds,
-            &storage,
-        )
-        .expect("the fixed model reads");
+        let inputs = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage)
+            .expect("the fixed model reads");
         match self.check(&inputs, parser, &bounds, &storage) {
             Ok(checked) => {
                 let refusals = checked

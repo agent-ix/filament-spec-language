@@ -3,8 +3,8 @@
 
 use crate::{Code, ReplayRefusal};
 use filament_semantic_value::catalog::Category;
-use ix_trace_rs::trace;
 use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
+use ix_trace_rs::trace;
 /// A checked value copy retains its own funding failure without borrowing a
 /// proof-basis or codec-specific refusal label.
 #[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
@@ -12,9 +12,10 @@ use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 fn value_materialization_preserves_funding_failure_kind() {
     use filament_exact::{Needed, PhysicalStop, Stop};
 
-    let allocation = ReplayRefusal::ValueMaterialization(Stop::Physical(
-        PhysicalStop::Allocation { requested_bytes: 47 },
-    ));
+    let allocation =
+        ReplayRefusal::ValueMaterialization(Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 47,
+        }));
     assert_eq!(allocation.code(), Code::ResourceExhausted);
     assert_eq!(allocation.cause(), Some("allocation-failed"));
     assert_eq!(allocation.output_admission_failure(), None);

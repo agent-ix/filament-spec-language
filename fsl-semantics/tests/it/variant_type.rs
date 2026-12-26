@@ -32,7 +32,6 @@ use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-
 use crate::model_operations::{
     admit_and_assemble_with_body, config_unit_with_body, config_version_document, empty_frame,
     operation, operation_parameter, parse_and_build, PACKAGE_IDENTITY,
@@ -164,7 +163,8 @@ fn read(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> {
 
 fn admitted(document: &Value) -> DomainPackage {
     let package = read(document).expect("the variant types are read");
-    let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
+    let (outcome, _) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     assert!(
         matches!(outcome, NormalizeOutcome::Completed(_)),
         "{outcome:?}"
@@ -179,7 +179,8 @@ fn refusals(document: &Value) -> Vec<ModelRefusal> {
         Ok(package) => package,
         Err(refusals) => return refusals,
     };
-    let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
+    let (outcome, _) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
         other => panic!("the document must refuse, got {other:?}"),
@@ -871,7 +872,8 @@ fn an_undeclared_signature_type_keeps_the_operations_origin() {
             }
         }
     }
-    let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
+    let (outcome, _) =
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     let NormalizeOutcome::Refused(found) = outcome else {
         panic!("the undeclared type must refuse: {outcome:?}");
     };
@@ -887,7 +889,9 @@ fn an_undeclared_signature_type_keeps_the_operations_origin() {
         };
         assert_eq!(operation, &key("ConfigVersion/setCount"));
         assert_eq!(site.artifact.as_deref(), Some(id("spec").as_str()));
-        let coordinates = site.span.expect("the operation's original coordinates are retained");
+        let coordinates = site
+            .span
+            .expect("the operation's original coordinates are retained");
         assert_eq!(coordinates.start.line.get(), 1);
         assert_eq!(coordinates.start.column.get(), 1);
         assert_eq!(coordinates.end, coordinates.start);

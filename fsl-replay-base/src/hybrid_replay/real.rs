@@ -105,11 +105,7 @@ impl Root {
 /// The rational of least denominator strictly between `a` and `b`,
 /// `a < b` (the first of a continued fraction that lands between them).
 #[implements("FR-356-AC-5")]
-fn simplest_between<O: ExactOps + ?Sized>(
-    a: &Rational,
-    b: &Rational,
-    ops: &O,
-) -> Res<Rational, O> {
+fn simplest_between<O: ExactOps + ?Sized>(a: &Rational, b: &Rational, ops: &O) -> Res<Rational, O> {
     /// What the result of the narrowed problem is turned into.
     enum Wrap {
         Negate,
@@ -247,9 +243,7 @@ impl ExactReal {
         match (self, other) {
             (Self::Rational(a), Self::Rational(b)) => ops.compare(a, b),
             (Self::Root(a), Self::Rational(b)) => compare_root_rational(a, b, ops),
-            (Self::Rational(a), Self::Root(b)) => {
-                Ok(compare_root_rational(b, a, ops)?.reverse())
-            }
+            (Self::Rational(a), Self::Root(b)) => Ok(compare_root_rational(b, a, ops)?.reverse()),
             (Self::Root(a), Self::Root(b)) => {
                 let (mut a, mut b) = (a.copy(ops)?, b.copy(ops)?);
                 // The roots' common factor does not change as the intervals
@@ -317,8 +311,7 @@ pub trait ExactRealExt: Sized {
     /// # Errors
     ///
     /// The caller's stop from [`ExactOps`].
-    fn between<O: ExactOps + ?Sized>(&self, above: &Self, ops: &O)
-        -> Result<Rational, O::Error>;
+    fn between<O: ExactOps + ?Sized>(&self, above: &Self, ops: &O) -> Result<Rational, O::Error>;
 }
 
 impl ExactRealExt for ExactReal {
@@ -352,8 +345,7 @@ impl ExactRealExt for ExactReal {
                 // counts the roots left in the interval.
                 let sequence = square_free.sturm(ops)?;
                 loop {
-                    if square_free.roots_between_by(&sequence, &root.lower, &root.upper, ops)?
-                        == 0
+                    if square_free.roots_between_by(&sequence, &root.lower, &root.upper, ops)? == 0
                     {
                         return poly.sign_at(&midpoint(&root.lower, &root.upper, ops)?, ops);
                     }
@@ -365,11 +357,7 @@ impl ExactRealExt for ExactReal {
         }
     }
 
-    fn between<O: ExactOps + ?Sized>(
-        &self,
-        above: &Self,
-        ops: &O,
-    ) -> Result<Rational, O::Error> {
+    fn between<O: ExactOps + ?Sized>(&self, above: &Self, ops: &O) -> Result<Rational, O::Error> {
         let mut low = self.copy(ops)?;
         let mut high = above.copy(ops)?;
         loop {
@@ -445,16 +433,26 @@ mod deep_tests {
                 let next = ops.add(&fib[i - 1], &fib[i - 2]).expect("a sum");
                 fib.push(next);
             }
-            let a = ops.div(&fib[5_000], &fib[5_001]).expect("a nonzero divisor");
-            let b = ops.div(&fib[5_002], &fib[5_003]).expect("a nonzero divisor");
+            let a = ops
+                .div(&fib[5_000], &fib[5_001])
+                .expect("a nonzero divisor");
+            let b = ops
+                .div(&fib[5_002], &fib[5_003])
+                .expect("a nonzero divisor");
             let (low, high) = if ops.compare(&a, &b).expect("an order") == Ordering::Less {
                 (a, b)
             } else {
                 (b, a)
             };
             let simplest = simplest_between(&low, &high, &ops).expect("a rational between");
-            assert_eq!(ops.compare(&low, &simplest).expect("an order"), Ordering::Less);
-            assert_eq!(ops.compare(&simplest, &high).expect("an order"), Ordering::Less);
+            assert_eq!(
+                ops.compare(&low, &simplest).expect("an order"),
+                Ordering::Less
+            );
+            assert_eq!(
+                ops.compare(&simplest, &high).expect("an order"),
+                Ordering::Less
+            );
             // The negated interval has the negated answer.
             let mirrored = simplest_between(
                 &ops.neg(&high).expect("a negation"),
@@ -476,14 +474,31 @@ mod deep_tests {
             .roots_in(&n(-2), &n(2), &ops)
             .expect("the roots");
         assert_eq!(roots.len(), 2);
-        assert_eq!(roots[0].compare(&roots[1], &ops).expect("an order"), Ordering::Less);
-        assert_eq!(roots[1].compare(&roots[0], &ops).expect("an order"), Ordering::Greater);
-        assert_eq!(roots[1].compare(&roots[1], &ops).expect("an order"), Ordering::Equal);
+        assert_eq!(
+            roots[0].compare(&roots[1], &ops).expect("an order"),
+            Ordering::Less
+        );
+        assert_eq!(
+            roots[1].compare(&roots[0], &ops).expect("an order"),
+            Ordering::Greater
+        );
+        assert_eq!(
+            roots[1].compare(&roots[1], &ops).expect("an order"),
+            Ordering::Equal
+        );
         let back = roots[1]
             .shifted(&n(3), &ops)
             .and_then(|up| up.shifted(&n(-3), &ops))
             .expect("shifted");
-        assert_eq!(back.compare(&roots[1], &ops).expect("an order"), Ordering::Equal);
-        assert_eq!(roots[1].compare(&ExactReal::Rational(n(2)), &ops).expect("an order"), Ordering::Less);
+        assert_eq!(
+            back.compare(&roots[1], &ops).expect("an order"),
+            Ordering::Equal
+        );
+        assert_eq!(
+            roots[1]
+                .compare(&ExactReal::Rational(n(2)), &ops)
+                .expect("an order"),
+            Ordering::Less
+        );
     }
 }

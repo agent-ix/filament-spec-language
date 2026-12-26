@@ -1038,17 +1038,13 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
         ExactTypeProjectionBoundedError, ExactTypeProjectionErrorCode, SelectedExactIdentities,
     };
     let bounds = fixture_bounds();
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
 
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).expect("the plan root");
     let package = admitted(&root);
     let rows = ir_source_record_rows(&root);
-    let handoff = fsl_package::identity_rows(
-        &root.emission(),
-        &package,
-        bounds,
-        &storage,
-    )
+    let handoff = fsl_package::identity_rows(&root.emission(), &package, bounds, &storage)
         .expect("the final emission retains required handoff facts");
     let bytes = handoff
         .to_bytes(&package, fixture_bounds(), fixture_storage())
@@ -1203,7 +1199,8 @@ fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them(
         ExactTypeProjectionBoundedError, ExactTypeProjectionErrorCode, SelectedExactIdentities,
     };
     let bounds = fixture_bounds();
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
 
     let extra = "enum Color { RED, BLUE }\n\
         tuple Pair(Integer, Boolean);\n\
@@ -1543,7 +1540,9 @@ enum ReachedModelType {
 /// Emits a monitor plan whose typed input reaches one model-owned type, then
 /// joins that type through the native selected monitor closure.
 fn reach_model_type(reached: ReachedModelType) {
-    use filament_contract_model::{SelectedMonitorClosureRows, SelectedMonitorTypeClosureBoundedError};
+    use filament_contract_model::{
+        SelectedMonitorClosureRows, SelectedMonitorTypeClosureBoundedError,
+    };
     use serde_json::json;
 
     let union = !matches!(reached, ReachedModelType::Enum);
@@ -1675,9 +1674,15 @@ fn reach_model_type(reached: ReachedModelType) {
     .unwrap()
     .into_value();
     let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
-    let models = select(&parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
-        .unwrap()
-        .into_value();
+    let models = select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1755,7 +1760,8 @@ fn reach_model_type(reached: ReachedModelType) {
         other => panic!("the genuine custom-domain plan root must read: {other:?}"),
     };
     let bounds = fixture_bounds();
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 100_000_000);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 100_000_000);
     let identities = fsl_package::identity_rows(&emission, &package, bounds, &storage)
         .expect("same-emission identity rows");
     let equality = fsl_package::equality_witness(&emission, &package, bounds, &storage)
@@ -1884,7 +1890,12 @@ fn reach_model_type(reached: ReachedModelType) {
             ]
         ));
         let projected = package
-            .project_exact_type_bounded(&row.structural_node, closure.identities(), bounds, &storage)
+            .project_exact_type_bounded(
+                &row.structural_node,
+                closure.identities(),
+                bounds,
+                &storage,
+            )
             .expect("the joined authentic model union projects through native IR");
         assert_eq!(
             projected.value_type(),

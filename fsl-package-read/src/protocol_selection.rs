@@ -219,7 +219,13 @@ fn checked_slots(
         .iter()
         .enumerate()
         .map(|(level, binder)| {
-            frame_slot(binder.name().to_owned(), level, binder.value_type(), bounds, storage)
+            frame_slot(
+                binder.name().to_owned(),
+                level,
+                binder.value_type(),
+                bounds,
+                storage,
+            )
         })
         .collect()
 }
@@ -235,7 +241,13 @@ fn capture_entries(
         .filter_map(|index| protocol.obligations().captures().get(*index))
         // The enclosing protocol's checked parameter key supplies the canonical level.
         .map(|capture| {
-            frame_slot(capture.name().to_owned(), 0, capture.declared_type(), bounds, storage)
+            frame_slot(
+                capture.name().to_owned(),
+                0,
+                capture.declared_type(),
+                bounds,
+                storage,
+            )
         })
         .collect()
 }
@@ -251,7 +263,13 @@ fn protocol_captures(
         .iter()
         .filter(|capture| capture.owner() == CaptureOwner::Protocol)
         .map(|capture| {
-            frame_slot(capture.name().to_owned(), 0, capture.declared_type(), bounds, storage)
+            frame_slot(
+                capture.name().to_owned(),
+                0,
+                capture.declared_type(),
+                bounds,
+                storage,
+            )
         })
         .collect()
 }
@@ -267,7 +285,13 @@ fn protocol_input(
         .binders()
         .first()
         .map(|binder| {
-            frame_slot(binder.name().to_owned(), 0, binder.value_type(), bounds, storage)
+            frame_slot(
+                binder.name().to_owned(),
+                0,
+                binder.value_type(),
+                bounds,
+                storage,
+            )
         })
         .into_iter()
         .collect()
@@ -284,7 +308,13 @@ fn activation_binder(
             binder,
             record_type,
             ..
-        } => Ok(vec![frame_slot(binder.clone(), 1, record_type, bounds, storage)?]),
+        } => Ok(vec![frame_slot(
+            binder.clone(),
+            1,
+            record_type,
+            bounds,
+            storage,
+        )?]),
     }
 }
 
@@ -487,7 +517,13 @@ pub(crate) fn select<'a>(
                     body,
                     vec![
                         frame_slot(binder.clone(), 0, record_type, bounds, storage)?,
-                        frame_slot(over.name().to_owned(), 1, over.value_type(), bounds, storage)?,
+                        frame_slot(
+                            over.name().to_owned(),
+                            1,
+                            over.value_type(),
+                            bounds,
+                            storage,
+                        )?,
                     ],
                 )
             }
@@ -591,7 +627,12 @@ pub(crate) fn select<'a>(
                 )
             };
             let activation = || {
-                capture_entries(protocol, compensation.activation_captures(), bounds, storage)
+                capture_entries(
+                    protocol,
+                    compensation.activation_captures(),
+                    bounds,
+                    storage,
+                )
             };
             let input = || protocol_input(protocol, bounds, storage);
             let captures = || protocol_captures(protocol, bounds, storage);

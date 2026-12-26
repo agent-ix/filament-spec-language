@@ -1660,10 +1660,12 @@ pub(super) fn checker_admission_error<T>(
     match result {
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached)) => {
             let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-            meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
-                kind: "state",
-                index: bound,
-            });
+            meter
+                .exec()
+                .set_position(fsl_foundation::stop_record::RoutePosition {
+                    kind: "state",
+                    index: bound,
+                });
             Err(checker_limit_record(
                 meter,
                 fsl_foundation::stop_record::StopCause::SearchLimit,
@@ -1675,10 +1677,12 @@ pub(super) fn checker_admission_error<T>(
         }
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached)) => {
             let bound = u64::try_from(limits.edges).unwrap_or(u64::MAX);
-            meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
-                kind: "edge",
-                index: bound,
-            });
+            meter
+                .exec()
+                .set_position(fsl_foundation::stop_record::RoutePosition {
+                    kind: "edge",
+                    index: bound,
+                });
             Err(checker_limit_record(
                 meter,
                 fsl_foundation::stop_record::StopCause::SearchLimit,
@@ -1705,14 +1709,16 @@ pub(super) fn checker_admission_error<T>(
                 meter.storage_limit_error(limit.setting(), bound, actual)
             }
             ProbabilityDocumentLimit::States | ProbabilityDocumentLimit::Edges => {
-                meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
-                    kind: if limit == ProbabilityDocumentLimit::States {
-                        "state"
-                    } else {
-                        "edge"
-                    },
-                    index: bound,
-                });
+                meter
+                    .exec()
+                    .set_position(fsl_foundation::stop_record::RoutePosition {
+                        kind: if limit == ProbabilityDocumentLimit::States {
+                            "state"
+                        } else {
+                            "edge"
+                        },
+                        index: bound,
+                    });
                 checker_limit_record(
                     meter,
                     fsl_foundation::stop_record::StopCause::SearchLimit,

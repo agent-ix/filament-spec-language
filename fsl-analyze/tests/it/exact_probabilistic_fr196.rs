@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Focused FR-196 acceptance coverage isolated from FR191's shared tests.
 
+use crate::route::TestRoot;
 use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::claim_identity;
-use crate::route::TestRoot;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild, ProductRefusal, ProductStop};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem as _;
@@ -279,7 +279,11 @@ fn model_system<'a>(
 ) -> (ModelSystem<'a>, fsl_replay::ClaimRef<'a>) {
     let request = world.request(claim_name, ModelCheckLimits::default());
     let claim = world.claim(claim_name);
-    let system = ModelSystem::new(request.subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the checked model admits");
+    let system = ModelSystem::new(
+        request.subject.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the checked model admits");
     (system, claim)
 }
 
@@ -640,7 +644,8 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         world
             .request("Min", ModelCheckLimits::default())
             .subject
-            .simulation, &mut crate::route::TestRoot::new().exec(),
+            .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the SCC reset model admits");
     let claims = world.package.checked().probabilistic_model().claims();
@@ -783,7 +788,8 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
         world
             .request("Min", ModelCheckLimits::default())
             .subject
-            .simulation, &mut crate::route::TestRoot::new().exec(),
+            .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the multi-root reset model admits");
     let claims = world.package.checked().probabilistic_model().claims();
@@ -803,22 +809,26 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     ));
     let mut storage_limited = limits;
     storage_limited.storage_bytes = 0;
-    let storage_error = match world
-        .checker()
-        .on_each_outcome(claims, &item, storage_limited, 64, &Cancel::new())
-    {
-        Err(error) => error,
-        Ok(_) => panic!("zero storage must refuse the on-each check"),
-    };
-    assert!(matches!(
-        &storage_error,
-        fsl_replay::ProbabilityDocumentError::Stopped(record)
-            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && record.setting == Some("exact_prob.storage_bytes")
-                && record.bound == Some(0)
-                && record.needed.is_some_and(|needed|
-                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
-    ), "zero-storage on-each check returns the typed stop: {storage_error:?}");
+    let storage_error =
+        match world
+            .checker()
+            .on_each_outcome(claims, &item, storage_limited, 64, &Cancel::new())
+        {
+            Err(error) => error,
+            Ok(_) => panic!("zero storage must refuse the on-each check"),
+        };
+    assert!(
+        matches!(
+            &storage_error,
+            fsl_replay::ProbabilityDocumentError::Stopped(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(0)
+                    && record.needed.is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+        ),
+        "zero-storage on-each check returns the typed stop: {storage_error:?}"
+    );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
         .on_each_outcome(claims, &item, limits, 64, &Cancel::new())
@@ -1032,7 +1042,8 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
         world
             .request("Min", ModelCheckLimits::default())
             .subject
-            .simulation, &mut crate::route::TestRoot::new().exec(),
+            .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the active multi-root model admits");
     let claims = world.package.checked().probabilistic_model().claims();

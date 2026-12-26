@@ -15,18 +15,20 @@
 
 use super::frame::identifier;
 use super::*;
-use fsl_replay_spine::spine::OperationName;
+use filament_exact::NodeKey;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::QualifiedName;
 use fsl_replay_base::target::FrameOperation;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_engine::spine::call_site;
 use fsl_replay_spine::spine::call_site::{
     CallSite, CallSiteRefusal, ClauseName, ClauseSite, OperationSite,
 };
-use filament_exact::NodeKey;
-use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::QualifiedName;
-use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_spine::spine::OperationName;
 
-fn admit_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> fsl_semantics::model::intake::ModelPackageInput {
+fn admit_packages<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> fsl_semantics::model::intake::ModelPackageInput {
     let fixture = FixtureContext::new();
     fsl_model_intake::package_input(documents, fixture.bounds(), fixture.storage())
         .expect("fixture model packages admit")
@@ -159,8 +161,16 @@ fn locate<S: fsl_replay_spine::spine::call_site::CallSiteSelection>(
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
-        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+            "fixture".to_owned(),
+            "call-site.native",
+            unit.as_bytes(),
+        ),
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         selection,
         &fixture.exec(),
     )
@@ -176,7 +186,10 @@ fn clause_nodes_of(graph: &fsl_semantics::check::SourceCheckedGraph, kind: &str)
 }
 
 fn claim(node: NodeKey) -> OccurrenceKey {
-    OccurrenceKey::new(node, fsl_replay_base::test_support::fixture_origin("claim", 0))
+    OccurrenceKey::new(
+        node,
+        fsl_replay_base::test_support::fixture_origin("claim", 0),
+    )
 }
 
 /// FR-121-AC-3: `attemptUpdate`'s selection returns the compiled package's
@@ -206,7 +219,10 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
     );
     assert_eq!(
         operation.frame_occurrence,
-        OccurrenceKey::new(frame, fsl_replay_base::test_support::fixture_origin("generated", 0))
+        OccurrenceKey::new(
+            frame,
+            fsl_replay_base::test_support::fixture_origin("generated", 0)
+        )
     );
     assert_eq!(operation.obligation_identity().node(), &operation.frame);
     assert_eq!(operation.obligation_identity().ordinal(), 0);
@@ -236,7 +252,10 @@ fn call_site_locates_an_operations_anchor_frame_and_clauses() {
     assert_eq!(clause.node, post.clone());
     assert_eq!(
         clause.occurrence,
-        OccurrenceKey::new(post.clone(), fsl_replay_base::test_support::fixture_origin("claim", 0))
+        OccurrenceKey::new(
+            post.clone(),
+            fsl_replay_base::test_support::fixture_origin("claim", 0)
+        )
     );
 }
 
@@ -450,8 +469,16 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
         call_site(
             &fsl_cst::ParserContext::new(),
             source(),
-            fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "pq.native", unit.as_bytes()),
-            fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+            fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+                "fixture".to_owned(),
+                "pq.native",
+                unit.as_bytes(),
+            ),
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies: &dependencies,
+                clocks: &clocks,
+            },
             &fsl_foundation::QualifiedName::new(vec![identifier(name)]).unwrap(),
             &fixture.exec(),
         )
@@ -481,14 +508,20 @@ fn function_site_names_its_function_node_and_declaration_occurrence() {
     );
     assert_eq!(
         p.declaration,
-        OccurrenceKey::new(p.function.clone(), fsl_replay_base::test_support::fixture_origin("declaration", 0))
+        OccurrenceKey::new(
+            p.function.clone(),
+            fsl_replay_base::test_support::fixture_origin("declaration", 0)
+        )
     );
     assert_eq!(p.obligation_identity().node(), &p.function);
     assert_eq!(p.obligation_identity().model(), None);
     assert_eq!(p.obligation_identity().ordinal(), 0);
     assert_eq!(
         q.declaration,
-        OccurrenceKey::new(q.function.clone(), fsl_replay_base::test_support::fixture_origin("declaration", 0))
+        OccurrenceKey::new(
+            q.function.clone(),
+            fsl_replay_base::test_support::fixture_origin("declaration", 0)
+        )
     );
     assert_eq!(p.parameters, q.parameters, "one shared parameter node");
     assert_ne!(p.function, q.function);
@@ -556,8 +589,16 @@ fn call_site_refuses_an_unsupplied_domain_package_as_model_intake() {
     let refusal = call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
-        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+            "fixture".to_owned(),
+            "call-site.native",
+            unit.as_bytes(),
+        ),
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &ClauseName(identifier("ParentOrder")),
         &fixture.exec(),
     )
@@ -598,8 +639,16 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
     let refusal = call_site(
         &fsl_cst::ParserContext::new(),
         source(),
-        fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), "call-site.native", unit.as_bytes()),
-        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+        fsl_replay_spine::spine::call_site::CallSiteUnit::new(
+            "fixture".to_owned(),
+            "call-site.native",
+            unit.as_bytes(),
+        ),
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &ClauseName(identifier("ParentOrder")),
         &fixture.exec(),
     )
@@ -613,10 +662,7 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
         &document,
         &[],
         fsl_replay_base::target::ReplayTarget::function(
-            fsl_foundation::QualifiedName::new(vec![
-                identifier("attemptUpdate")
-            ])
-            .unwrap(),
+            fsl_foundation::QualifiedName::new(vec![identifier("attemptUpdate")]).unwrap(),
             Some(fsl_replay_base::target::test_key()),
         ),
     );
@@ -635,10 +681,16 @@ fn call_site_refusal_codes_for_operations_clauses_and_intake() {
                 .expect("the invocation is set"),
             &observation,
         ));
-    let replayed = crate::replay_packages::replay_with_fixture_packages(wire, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect_err("no domain package is provided");
+    let replayed = crate::replay_packages::replay_with_fixture_packages(
+        wire,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect_err("no domain package is provided");
     assert!(
-        matches!(replayed, fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Recompile { .. }),
+        matches!(
+            replayed,
+            fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Recompile { .. }
+        ),
         "{replayed:?}"
     );
     assert_eq!(refusal.code(), replayed.code());
@@ -681,7 +733,11 @@ fn sub_with_fields_document() -> Vec<u8> {
     envelope.to_string().into_bytes()
 }
 
-fn field(model: &str, object: &str, field: &str) -> fsl_replay_base::outcome::call_site_refusal::FieldName {
+fn field(
+    model: &str,
+    object: &str,
+    field: &str,
+) -> fsl_replay_base::outcome::call_site_refusal::FieldName {
     fsl_replay_base::outcome::call_site_refusal::FieldName {
         model: identifier(model),
         object: identifier(object),

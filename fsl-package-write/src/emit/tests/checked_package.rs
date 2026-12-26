@@ -10,10 +10,8 @@ use ix_trace_rs::trace;
 #[test]
 fn emitted_package_retains_declared_name() {
     const TEXT: &[u8] = b"function f using v(): Boolean pure { true }";
-    let source = fsl_semantics::check::admitted_source(
-        fsl_foundation::SourceIdentity::new("a", "u"),
-        TEXT,
-    );
+    let source =
+        fsl_semantics::check::admitted_source(fsl_foundation::SourceIdentity::new("a", "u"), TEXT);
     let mut declarations = PackageDeclarations::new(
         source.clone(),
         "test/package",
@@ -37,12 +35,8 @@ fn emitted_package_retains_declared_name() {
         )
         .expect("a constant function checks");
     let whole_unit = move |_: &_| {
-        fsl_foundation::source::provenance::SourceRegion::new(
-            source.clone(),
-            0,
-            TEXT.len() as u64,
-        )
-        .ok()
+        fsl_foundation::source::provenance::SourceRegion::new(source.clone(), 0, TEXT.len() as u64)
+            .ok()
     };
     let lock = crate::emit::emit(
         &CheckedPackage::link(graph),

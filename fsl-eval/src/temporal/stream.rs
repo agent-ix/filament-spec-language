@@ -533,15 +533,20 @@ impl ClauseStream {
             }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
-                let shared = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
-                    cause,
-                    ctx.bounds(),
-                    ctx.builder(),
-                )
-                .map_err(|(original, stop)| {
-                    let record = ctx.portable_stop(stop.clone(), None).ok();
-                    StreamStop::FamilyRetention { original, stop, record }
-                })?;
+                let shared =
+                    fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                        cause,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(|(original, stop)| {
+                        let record = ctx.portable_stop(stop.clone(), None).ok();
+                        StreamStop::FamilyRetention {
+                            original,
+                            stop,
+                            record,
+                        }
+                    })?;
                 self.ended = Some(Ended::FamilyIncomplete(shared));
                 self.len = self.len.saturating_add(1);
                 Ok(())

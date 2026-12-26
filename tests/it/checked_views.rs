@@ -79,12 +79,10 @@ fn bounds(view: &TemporalSubjectView<'_>) -> Vec<(String, Bounds)> {
         .iter()
         .map(|used| {
             let interval = used.interval.as_ref().map(|interval| match interval {
-                CheckedOperationInterval::Integer { lower, upper } => {
-                    (
-                        lower.fixture_to_string(),
-                        upper.as_ref().map(|value| value.fixture_to_string()),
-                    )
-                }
+                CheckedOperationInterval::Integer { lower, upper } => (
+                    lower.fixture_to_string(),
+                    upper.as_ref().map(|value| value.fixture_to_string()),
+                ),
                 timed => panic!("an integer interval: {timed:?}"),
             });
             (used.operation.to_owned(), interval)

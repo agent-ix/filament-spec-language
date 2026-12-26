@@ -91,8 +91,7 @@ fn source_bound(pointer: &str) -> bool {
     if segments.len() > 3 && segments[1] == "slots" && segments[3] == "record" {
         return true;
     }
-    if segments.contains(&"record")
-        || segments.windows(2).any(|pair| pair == ["result", "result"])
+    if segments.contains(&"record") || segments.windows(2).any(|pair| pair == ["result", "result"])
     {
         return false;
     }

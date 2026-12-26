@@ -10,9 +10,7 @@ use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
 use ix_trace_rs::trace;
 
-use crate::counter::{
-    document, instance, package_with_clauses, subject, Letters, CONTRACT,
-};
+use crate::counter::{document, instance, package_with_clauses, subject, Letters, CONTRACT};
 
 /// Over the Counter subject with `a` at 0 and `b` at 3 and the universe
 /// `[a, b]`, `always holds(c.value < 2)` is refuted at `a` after two `inc`

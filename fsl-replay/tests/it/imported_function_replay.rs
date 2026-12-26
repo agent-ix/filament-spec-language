@@ -6,9 +6,6 @@
 //! direct import or the function is not callable. The package-identity clauses
 //! of FR-121 are not tagged: the code has no `package_id`.
 
-use fsl_replay_base::limits::default_value_limits;
-use fsl_replay_base::test_support::fixture_identifier;
-use fsl_replay_spine::route::{route_exec, test_bounds};
 use fsl_replay::{
     call_site, CallSite, CanonicalAssignment, Code, DependencyEntryWire, DependencyInput,
     EnvironmentLabels, EvaluatedValue, FunctionSite, Identifier, ImportedFunctionName,
@@ -17,6 +14,9 @@ use fsl_replay::{
     RequestClocks, RequestTargetWire, SourceIdentity, StateEnvironment, SuppliedLibrary,
     WitnessValue,
 };
+use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::test_support::fixture_identifier;
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
 

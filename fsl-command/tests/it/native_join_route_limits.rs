@@ -279,10 +279,7 @@ fn tuple_and_union_member_types_project_under_bounded_storage() {
             matches!(
                 refusal,
                 filament_contract_model::SelectedTypeDeclarationsBoundedError::Stopped(
-                    Stop::Physical(PhysicalStop::WorkspaceLimit {
-                    bound: 0,
-                    ..
-                    })
+                    Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
                 )
             ),
             "{refusal:?}"

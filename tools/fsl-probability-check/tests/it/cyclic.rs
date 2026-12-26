@@ -2,8 +2,7 @@
 //! Real cyclic proofs cross a fresh qualified-core process boundary.
 
 use super::bounded::{
-    alter_keys, document, key, mutate, try_request_with, try_replace_source, run,
-    run_with,
+    alter_keys, document, key, mutate, run, run_with, try_replace_source, try_request_with,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -60,7 +59,8 @@ fn proof(source: &str) -> Result<Value, filament_exact::Stop> {
         ExactProbLimits::default(),
         domain().as_bytes(),
     )?;
-    Ok(request.unwrap_or_else(|| panic!("cyclic proof must retain a document: {settlement:?}\n{source}")))
+    Ok(request
+        .unwrap_or_else(|| panic!("cyclic proof must retain a document: {settlement:?}\n{source}")))
 }
 
 fn accepted(request: &Value, n: &str, d: &str) {
@@ -69,10 +69,10 @@ fn accepted(request: &Value, n: &str, d: &str) {
     assert_eq!(output["value"], json!({"numerator": n, "denominator": d}));
 }
 
-
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-24", "FR-282-AC-18")]
 #[test]
-fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() -> Result<(), filament_exact::Stop> {
+fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances(
+) -> Result<(), filament_exact::Stop> {
     for transient in [false, true] {
         for op in [">=", "<="] {
             let source = claim(
@@ -158,7 +158,8 @@ fn self_loop_and_transient_scc_accept_exact_values_and_shortest_distances() -> R
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-25", "FR-282-AC-18")]
 #[trace("FR-202-AC-21")]
 #[test]
-fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_choice() -> Result<(), filament_exact::Stop> {
+fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_choice(
+) -> Result<(), filament_exact::Stop> {
     let closed = model(true).replace("0: 2, 1: 1, 2: 1", "0: 1");
     let source = claim(
         &closed,
@@ -263,7 +264,8 @@ fn target_free_recurrence_forces_zero_and_early_target_cannot_hide_scheduler_cho
 
 #[trace("TC-636", "FR-201-AC-23", "FR-201-AC-25", "FR-282-AC-19")]
 #[test]
-fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence() -> Result<(), filament_exact::Stop> {
+fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence(
+) -> Result<(), filament_exact::Stop> {
     for (target, op, threshold) in [
         ("true", ">=", "rational(1,2)"),
         ("m.delivered", "<=", "rational(1,2)"),
@@ -290,7 +292,8 @@ fn explicit_cyclic_profile_admits_acyclic_dtmc_and_target_precedence() -> Result
 
 #[trace("TC-636", "FR-201-AC-24", "FR-201-AC-25", "FR-282-AC-18")]
 #[test]
-fn authored_workload_checks_its_resolved_rational_distribution() -> Result<(), filament_exact::Stop> {
+fn authored_workload_checks_its_resolved_rational_distribution() -> Result<(), filament_exact::Stop>
+{
     let base = model(false)
         .replace("pre B using v on M::Msg::send_b { false }", "pre B using v on M::Msg::send_b { self.attempts < 2 or self.delivered }")
         .replace("post A_done using v on M::Msg::send_a { self.attempts - (if lost = 0 then 0 else 2) = 0 and self.delivered = (lost = 1) }", "post A_done using v on M::Msg::send_a { self.attempts = pre(self.attempts) and self.delivered = pre(self.delivered) }")
@@ -330,7 +333,8 @@ fn authored_workload_checks_its_resolved_rational_distribution() -> Result<(), f
     "FR-282-AC-19"
 )]
 #[test]
-fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance() -> Result<(), filament_exact::Stop> {
+fn cyclic_evidence_mutations_and_caller_controls_prevent_acceptance(
+) -> Result<(), filament_exact::Stop> {
     let base = model(false);
     let source = claim(
         &base,
@@ -476,10 +480,9 @@ fn native_acyclicity_probe_uses_native_counts_and_working_storage_without_transp
                 emit: spine.package.emit(),
             },
         };
-        let system = super::bounded::with_route(&Cancel::new(), |ctx| {
-            ModelSystem::new(request, ctx)
-        })
-        .unwrap();
+        let system =
+            super::bounded::with_route(&Cancel::new(), |ctx| ModelSystem::new(request, ctx))
+                .unwrap();
         super::bounded::with_item_exec(cancel, exact.max_state_edge_visits, |exec| {
             fsl_analyze::analyze::acyclic_model_graph(&system, &exact, cancel, exec)
         })

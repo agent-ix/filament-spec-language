@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The recording item's accounting owner and the outcome document's accounting view.
 
-use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::outcome::accounting::ItemAccountingExt as _;
 use ix_trace_rs::implements;
 use serde::Serialize;
 
-use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting};
+use fsl_replay_base::outcome::accounting::{
+    AccountingError, AccountingMethod, AccountingSettlement, ItemAccounting,
+};
 
 /// The original accounting value and the lease that holds its storage.
-type Recorded = (Result<ItemAccounting, AccountingError>, filament_exact::StorageLease);
+type Recorded = (
+    Result<ItemAccounting, AccountingError>,
+    filament_exact::StorageLease,
+);
 
 /// Storage reserved before native work for the original finished accounting value.
 #[derive(Debug)]
@@ -32,7 +37,10 @@ impl RecordingAccountingStorage {
         original: &fsl_eval::simulation::model::ReferenceBudget,
         bounds: &filament_exact::Bounds,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<Self, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+    ) -> Result<
+        Self,
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+    > {
         let lease = fsl_replay_engine::protocol_analysis::reserve_native_protocol_storage(
             system,
             original,
@@ -150,10 +158,7 @@ impl OutcomeAccounting {
 
     #[implements("FR-286-AC-3")]
     #[doc(hidden)]
-    pub fn from_identity(
-        request_index: RequestIndex,
-        settled_by: AccountingSettlement,
-    ) -> Self {
+    pub fn from_identity(request_index: RequestIndex, settled_by: AccountingSettlement) -> Self {
         Self {
             core: ItemAccounting::new(request_index, settled_by).map(Some),
             original_recording: None,

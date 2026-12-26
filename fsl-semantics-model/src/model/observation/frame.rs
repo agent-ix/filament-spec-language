@@ -788,8 +788,6 @@ fn typed_values_equal<'t>(
         ),
         // A left-out optional member and an explicit `{"absent": {}}` admit as
         // the same Absent value, so they are equal; a present value is not.
-        (Some(only), None) | (None, Some(only)) => {
-            Ok(matches!(only.value.form(), RawForm::Absent))
-        }
+        (Some(only), None) | (None, Some(only)) => Ok(matches!(only.value.form(), RawForm::Absent)),
     }
 }

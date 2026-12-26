@@ -198,7 +198,12 @@ fn root(
     Ok(StateGraphRoot {
         occurrence: OccurrenceKey::new(
             id.clone(),
-            crate::exact::origin(CheckedOccurrenceRole::Claim.as_wire(), ordinal, bounds, storage)?,
+            crate::exact::origin(
+                CheckedOccurrenceRole::Claim.as_wire(),
+                ordinal,
+                bounds,
+                storage,
+            )?,
         ),
         kind: kind_of(node).ok_or(BODY_FAULT)?,
         over: reference(node, "over", &|id| graph.key(id, bounds, storage))?,
@@ -328,6 +333,14 @@ pub fn resolve_state_graph_root(
         }) else {
             return Ok(Err(unresolved()));
         };
-        root(&graph, node, triple.node(), occurrence.ordinal, bounds, storage).map(Ok)
+        root(
+            &graph,
+            node,
+            triple.node(),
+            occurrence.ordinal,
+            bounds,
+            storage,
+        )
+        .map(Ok)
     })())
 }

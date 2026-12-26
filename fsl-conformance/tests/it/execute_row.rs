@@ -95,7 +95,11 @@ fn execute_returns_each_applicable_kind() {
     );
     assert!(matches!(
         stop_of(&incomplete),
-        Stop::ValueLimit { limit: LimitKind::ValueOccurrences, bound: 0, .. }
+        Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            bound: 0,
+            ..
+        }
     ));
 
     let fault = outcome_of(Verb::Execute, OutcomeKind::ToolFailure);
@@ -127,7 +131,11 @@ function seven using v(): Integer pure { 3 + 4 }
     assert_eq!(limited.exit_code(), 22);
     assert!(matches!(
         stop_of(&limited),
-        Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 0, .. }
+        Stop::ValueLimit {
+            limit: LimitKind::IntegerBits,
+            bound: 0,
+            ..
+        }
     ));
     let document = written(&limited);
     assert_eq!(document["result"]["kind"], "incomplete", "{document}");

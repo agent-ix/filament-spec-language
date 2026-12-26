@@ -212,21 +212,14 @@ impl Fixture {
             other => panic!("strict package read: {other:?}"),
         };
         let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            witness_bounds,
-            &witness_storage,
-        )
-        .expect("identities");
-        let equality = fsl_package::equality_witness(
-            &emission,
-            &admitted,
-            witness_bounds,
-            &witness_storage,
-        )
-        .expect("equality");
+        let (_, witness_storage) =
+            V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+                .expect("identities");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+                .expect("equality");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -1220,24 +1213,16 @@ fn replay_both(
     let admitted = crate::protocol_projection::admitted(&fixture.checked, PACKAGE, &fixture.model);
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .expect("identity rows")
-    .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-    .expect("identity bytes");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .expect("equality rows")
-    .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-    .expect("equality bytes");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("identity rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("identity bytes");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("equality rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("equality bytes");
     let mut native = make_wire();
     native.byte_provision.clear();
     let packages = crate::model_intake_support::packages_for_wire(&native);

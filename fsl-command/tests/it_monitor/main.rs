@@ -9,10 +9,10 @@
 mod counter;
 #[path = "../../../fsl-analyze/tests/support/letters.rs"]
 mod letters;
-#[path = "../../../fsl-analyze/tests/support/units.rs"]
-mod units;
 #[path = "../../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
+#[path = "../../../fsl-analyze/tests/support/units.rs"]
+mod units;
 
 #[path = "../../../fsl-analyze/tests/it/litmus.rs"]
 mod litmus;
@@ -116,8 +116,6 @@ pub(crate) fn monitor_with_evaluator(
     fsl_foundation::diagnostic::StageFailure<fsl_analyze::monitor::MonitorRefusal>,
 > {
     with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-        fsl_analyze::monitor::monitor_with_evaluator(
-            evaluator, package, request, limits, context,
-        )
+        fsl_analyze::monitor::monitor_with_evaluator(evaluator, package, request, limits, context)
     })
 }

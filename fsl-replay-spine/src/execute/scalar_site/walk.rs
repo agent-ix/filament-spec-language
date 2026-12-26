@@ -14,11 +14,7 @@ use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
 /// follows every node a body names through its leaves, and stops at another
 /// function's node: a call to another function is not that function's body.
 #[doc(hidden)]
-pub fn in_body(
-    graph: &SemanticGraph,
-    function: &NodeKey,
-    target: impl Borrow<NodeKey>,
-) -> bool {
+pub fn in_body(graph: &SemanticGraph, function: &NodeKey, target: impl Borrow<NodeKey>) -> bool {
     let target = target.borrow();
     let mut seen = std::collections::BTreeSet::from([function.clone()]);
     let mut pending = vec![function.clone()];

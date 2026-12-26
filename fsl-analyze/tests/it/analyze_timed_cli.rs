@@ -8,18 +8,18 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
     check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
-use crate::route::TestRoot;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::model::{ModelSimState, TimedSystem};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
-use fsl_eval::context::EvalContext;
 use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
@@ -1114,14 +1114,23 @@ fn certified_delayed_send(item: &Value) -> &Value {
         step["transition"]["operation"], "ix://test/timed/Call/send",
         "{item}"
     );
-    let numerator = fixture_integer(step["delay"]["numerator"].as_str().expect("a delay numerator"));
+    let numerator = fixture_integer(
+        step["delay"]["numerator"]
+            .as_str()
+            .expect("a delay numerator"),
+    );
     let denominator = fixture_integer(
         step["delay"]["denominator"]
             .as_str()
             .expect("a delay denominator"),
     );
-    let delay = Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
-        .expect("an exact delay");
+    let delay = Rational::from_parts(
+        &numerator,
+        &denominator,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("an exact delay");
     assert!(
         !fixture_less(&delay, &fixture_rational(1, 1)),
         "the send guard requires at least 1 ms: {item}"
@@ -1235,8 +1244,13 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     .expect("the same compiled package is admitted");
     let fixture = FixtureContext::new();
     let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, fixture.bounds(), fixture.storage())
-        .expect("the original identity rows join");
+    let identities = fsl_package::ReadIdentityRows::read(
+        &identities,
+        &admitted,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the original identity rows join");
     let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
     let equality = fsl_package::ReadEqualityRows::read(
         &equality,
@@ -1244,7 +1258,7 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the original equality rows join");
+    .expect("the original equality rows join");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -1279,9 +1293,7 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     )
     .expect("the same snapshot and population bind to the package");
     let timed = TimedSystem::new(&system, &model_name, &exec).expect("the carried timed model");
-    let initial = timed
-        .initial(&exec)
-        .expect("the original initial state");
+    let initial = timed.initial(&exec).expect("the original initial state");
     let [initial] = initial.as_slice() else {
         panic!("one original initial state");
     };
@@ -1508,9 +1520,12 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
         &["a", "z"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let inner = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+    let inner = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let letters = DifferentBindingAtoms {
         inner: &inner,
         reads: RefCell::new(BTreeMap::new()),
@@ -1527,8 +1542,8 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &mut TestRoot::new().exec())
-        .expect("digital route accepts");
+    let outcome =
+        check_digital(&request, &mut TestRoot::new().exec()).expect("digital route accepts");
     let ModelCheckOutcome::Violated { stats, .. } = outcome.outcome else {
         panic!("the false binding refutes: {outcome:?}");
     };
@@ -1664,9 +1679,12 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let letters = UndefinedOnIdleActivation {
         inner: &letters,
         activation_reads: Cell::new(0),
@@ -1683,8 +1701,8 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &mut TestRoot::new().exec())
-        .expect("digital route accepts");
+    let outcome =
+        check_digital(&request, &mut TestRoot::new().exec()).expect("digital route accepts");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
         panic!("the idle-tail read is a violation: {outcome:?}");
     };
@@ -1747,9 +1765,12 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
     for keys in [["a", "z"], ["z", "a"]] {
         let world = undefined_beside_a_refuted_branch(&keys);
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
+        let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+            .expect("timed model");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("clause letters");
         let request = DigitalRequest {
             subject: &timed,
             clause: node.clause(),
@@ -1765,8 +1786,8 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
                 max_automaton_states: u64::MAX,
             },
         };
-        let outcome = check_digital(&request, &mut TestRoot::new().exec())
-            .expect("digital route accepts");
+        let outcome =
+            check_digital(&request, &mut TestRoot::new().exec()).expect("digital route accepts");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
             panic!("{keys:?}: the cycle at phase 2 refutes instance a: {outcome:?}");
         };
@@ -2311,9 +2332,12 @@ fn digital_on(
     world: &crate::timed_world::World,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) -> ModelCheckOutcome {
-    let timed = TimedSystem::new(system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
+    let timed =
+        TimedSystem::new(system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
@@ -2331,9 +2355,12 @@ fn digital_on(
 /// (FR-243 rule (f)).
 fn digital_declines_fairness(world: &crate::timed_world::World) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
@@ -2342,8 +2369,7 @@ fn digital_declines_fairness(world: &crate::timed_world::World) {
         letters: &letters,
         limits: UNLIMITED,
     };
-    let found = check_digital(&request, &mut TestRoot::new().exec())
-        .map(|checked| checked.outcome);
+    let found = check_digital(&request, &mut TestRoot::new().exec()).map(|checked| checked.outcome);
     assert!(
         matches!(
             found,
@@ -2422,7 +2448,11 @@ fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
             identity: "locked".to_owned(),
         },
     );
-    let system = fsl_eval::simulation::model::ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        request,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     assert_eq!(
         system
             .initial_states(&crate::route::TestRoot::new().exec())
@@ -2532,9 +2562,12 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         &format!("{}{body}", crate::timed_world::DENSE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
+    let timed =
+        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let inner = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+    let inner = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let letters = CountedLetters::new(&inner, undefine_first_false);
     let request = DigitalRequest {
         subject: &timed,
@@ -2544,8 +2577,8 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         letters: &letters,
         limits: UNLIMITED,
     };
-    let outcome = check_digital(&request, &mut TestRoot::new().exec())
-        .expect("digital route accepts");
+    let outcome =
+        check_digital(&request, &mut TestRoot::new().exec()).expect("digital route accepts");
     (outcome.outcome, letters.atoms.get())
 }
 
@@ -3070,9 +3103,8 @@ fn no_component_reason_certifies_a_divergent_undefined_reading() {
         Some(ComponentReason::Lacks(AcceptanceSet::Position)),
         Some(ComponentReason::Lacks(AcceptanceSet::Automaton(0))),
     ];
-    certificate.obligation.kind = fsl_route::deadlock::ObligationKind::Authored(
-        crate::zone_search::claim_occurrence(&open),
-    );
+    certificate.obligation.kind =
+        fsl_route::deadlock::ObligationKind::Authored(crate::zone_search::claim_occurrence(&open));
     for reason in reasons {
         if let Some(reason) = &reason {
             let components = certificate.components.as_mut().expect("a component part");

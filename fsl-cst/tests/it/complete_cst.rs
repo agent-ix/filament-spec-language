@@ -577,14 +577,12 @@ fn recover_under(body: &str, limits: SyntaxLimits) -> Result<fsl_cst::ParsedSour
 #[test]
 fn recovery_stops_at_the_work_budget() {
     let records_first_error = |work: usize| {
-        recover_under(THREE_RECORDS, SyntaxLimits::default().with_steps(work)).is_ok_and(
-            |parsed| {
-                parsed
-                    .diagnostics()
-                    .first()
-                    .is_some_and(|diagnostic| diagnostic.cause == CompleteCause::UnexpectedToken)
-            },
-        )
+        recover_under(THREE_RECORDS, SyntaxLimits::default().with_steps(work)).is_ok_and(|parsed| {
+            parsed
+                .diagnostics()
+                .first()
+                .is_some_and(|diagnostic| diagnostic.cause == CompleteCause::UnexpectedToken)
+        })
     };
     let (mut low, mut high) = (0_usize, SyntaxLimits::default().steps);
     assert!(records_first_error(high));

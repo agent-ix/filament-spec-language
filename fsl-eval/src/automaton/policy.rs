@@ -5,9 +5,7 @@ use filament_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{
-    NodeKey, NodePathIter, Origin, PhysicalStop, Stop, StopRecord, StorageClass,
-};
+use filament_exact::{NodeKey, NodePathIter, Origin, PhysicalStop, Stop, StopRecord, StorageClass};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
@@ -183,9 +181,7 @@ impl PolicyStateError {
     #[implements("FR-1012-AC-19")]
     pub const fn code(&self) -> PolicyStateCode {
         match self {
-            Self::Stopped(record)
-                if fsl_foundation::stop_record::is_interruption(record) =>
-            {
+            Self::Stopped(record) if fsl_foundation::stop_record::is_interruption(record) => {
                 PolicyStateCode::Cancelled
             }
             Self::Stopped(_) => PolicyStateCode::Stopped,

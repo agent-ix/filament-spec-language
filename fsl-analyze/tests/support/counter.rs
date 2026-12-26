@@ -13,15 +13,15 @@ use filament_semantic_value::checking::CheckMode;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{ObjectId, ObjectReference, Value, ValueLimits};
-use fsl_eval::context::EvalContext;
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, PopulationUniverse,
 };
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -603,8 +603,7 @@ pub(crate) fn reference(
     ObjectReference::construct(
         universe,
         effective,
-        ObjectId::construct(object.to_owned(), context.bounds(), context.storage())
-            .expect("an id"),
+        ObjectId::construct(object.to_owned(), context.bounds(), context.storage()).expect("an id"),
         context.bounds(),
         context.storage(),
     )

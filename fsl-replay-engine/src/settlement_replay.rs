@@ -227,7 +227,10 @@ impl<'a> TraceReplayData<'a> {
             retained_clause,
         } = subject;
         replay::poll_cancel(ctx)?;
-        let mut wire_storage = ctx.builder().reserve(0).map_err(ReplayRefusal::ValueMaterialization)?;
+        let mut wire_storage = ctx
+            .builder()
+            .reserve(0)
+            .map_err(ReplayRefusal::ValueMaterialization)?;
         let (package, dependencies, byte_provision, supply, emission_selections) = match (
             self.route,
             selected.package,
@@ -253,7 +256,14 @@ impl<'a> TraceReplayData<'a> {
                     match native.emission {
                         fsl_package_base::AnalysisEmission::GraphOnly { graph, .. } => {
                             fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows(), ctx)?;
-                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
+                            bind_trace_limits(
+                                self.stage_limits,
+                                selected.limits,
+                                identity,
+                                owner,
+                                ctx,
+                                &mut wire_storage,
+                            )?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         fsl_package_base::AnalysisEmission::Refused(refusal) => {
@@ -288,7 +298,14 @@ impl<'a> TraceReplayData<'a> {
                     fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
                         if let Some(claim) = retained_clause {
                             fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows(), ctx)?;
-                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
+                            bind_trace_limits(
+                                self.stage_limits,
+                                selected.limits,
+                                identity,
+                                owner,
+                                ctx,
+                                &mut wire_storage,
+                            )?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         return Err(ReplayRefusal::Provision(Box::new(
@@ -336,7 +353,14 @@ impl<'a> TraceReplayData<'a> {
             EnvelopeSource::ModelTrace => ReplaySource::ModelTrace,
             _ => return Err(fault("settlement-replay-source-is-trace")),
         };
-        let stage_limits = bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
+        let stage_limits = bind_trace_limits(
+            self.stage_limits,
+            selected.limits,
+            identity,
+            owner,
+            ctx,
+            &mut wire_storage,
+        )?;
         let wire = ReplayRequestWire {
             package,
             dependencies,
@@ -365,7 +389,13 @@ impl<'a> TraceReplayData<'a> {
                 .map(|domain| domain.checked_copy(ctx.bounds(), ctx.builder()))
                 .collect::<Result<_, _>>()
                 .map_err(|stop| replay::stop_refusal(ctx, stop))?,
-            documents: documents(selected, &self.excluded_documents, owner, ctx, &mut wire_storage)?,
+            documents: documents(
+                selected,
+                &self.excluded_documents,
+                owner,
+                ctx,
+                &mut wire_storage,
+            )?,
         };
         Ok(PreparedTraceReplay::Wire {
             wire: Box::new(wire),
@@ -835,7 +865,8 @@ fn bind_trace_limits(
     ctx: &EvalContext<'_>,
     storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
-    let mut stage = crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner, ctx, storage)?;
+    let mut stage =
+        crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner, ctx, storage)?;
     crate::graph_settlement_replay::bind_settings(
         &mut stage,
         &[(
@@ -915,7 +946,11 @@ pub(crate) fn documents(
 ) -> Result<Vec<Vec<u8>>, ReplayRefusal> {
     let mut result = Vec::new();
     for document in selected.binding.packages.values() {
-        let mut counter = ByteCount { bytes: 0, bounds: ctx.bounds(), stop: None };
+        let mut counter = ByteCount {
+            bytes: 0,
+            bounds: ctx.bounds(),
+            stop: None,
+        };
         let measured = serde_json::to_writer(&mut counter, document.tree());
         if let Some(stop) = counter.stop {
             return Err(replay::stop_refusal(ctx, stop));
@@ -975,10 +1010,13 @@ pub(crate) fn reserve_wire_storage(
     storage: &mut filament_exact::StorageLease,
     bytes: usize,
 ) -> Result<(), ReplayRefusal> {
-    let needed = storage.bytes()
+    let needed = storage
+        .bytes()
         .checked_add(filament_exact::length_amount(bytes))
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    storage.resize(needed).map_err(ReplayRefusal::ValueMaterialization)
+    storage
+        .resize(needed)
+        .map_err(ReplayRefusal::ValueMaterialization)
 }
 
 struct ByteCount<'a> {

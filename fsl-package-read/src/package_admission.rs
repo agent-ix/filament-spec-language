@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use filament_contract_model::{
     CheckedArtifactRef, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
-    CheckedPackageV2,
+    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
 };
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
@@ -256,14 +255,13 @@ pub fn read_checked_package_with_extensions_bounded(
         bounds,
         storage,
     ) {
-        Read::AdmittedV2(package) => match crate::plan_candidate::plan_candidate_refusal_bounded(
-            &package,
-            bounds,
-            storage,
-        )? {
-            Some(refusal) => Ok(Read::Refused(refusal)),
-            None => Ok(Read::AdmittedV2(package)),
-        },
+        Read::AdmittedV2(package) => {
+            match crate::plan_candidate::plan_candidate_refusal_bounded(&package, bounds, storage)?
+            {
+                Some(refusal) => Ok(Read::Refused(refusal)),
+                None => Ok(Read::AdmittedV2(package)),
+            }
+        }
         Read::Refused(refusal) => Ok(Read::Refused(
             crate::plan_candidate::locate_plan_candidate_refusal_bounded(
                 bytes, refusal, bounds, storage,
@@ -289,8 +287,10 @@ pub fn admit_checked_package_with_catalog(
     storage: &filament_exact::StorageBudget,
 ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
     use filament_contract_model::CheckedPackageDispatchResult as Read;
-    match read_checked_package_with_extensions_bounded(bytes, evidence, extensions, limits, bounds, storage)
-        .map_err(stopped_refusal)?
+    match read_checked_package_with_extensions_bounded(
+        bytes, evidence, extensions, limits, bounds, storage,
+    )
+    .map_err(stopped_refusal)?
     {
         Read::AdmittedV2(package) => Ok(*package),
         Read::Refused(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),

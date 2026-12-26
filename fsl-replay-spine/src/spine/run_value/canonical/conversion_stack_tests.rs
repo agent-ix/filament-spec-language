@@ -429,8 +429,7 @@ fn deep_mixed_native_and_canonical_reads_and_refusals_use_a_small_stack() {
                 };
             }
             current["value"] = Json::String("wrong".into());
-            let Err(ReadStop::Defect(error)) = forms.read_canonical(&canonical.0, &ty)
-            else {
+            let Err(ReadStop::Defect(error)) = forms.read_canonical(&canonical.0, &ty) else {
                 panic!("the deepest Boolean must refuse");
             };
             assert!(error.path.ends_with("/value"));

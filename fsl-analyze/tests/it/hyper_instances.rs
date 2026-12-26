@@ -6,8 +6,8 @@
 //! requirements and worked by hand over the fixtures here.
 
 use crate::counter::CounterStarts as _;
-use crate::shared_world::ModelDocuments;
 use crate::route::TestRoot;
+use crate::shared_world::ModelDocuments;
 use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::BTreeSet;
 
@@ -1099,7 +1099,10 @@ fn assert_distinct(members: &[Json], count: usize, automaton: usize) {
 
 /// The certificate of the one instance of a holding HP-2, HP-3 or HP-6 run.
 fn held_certificate(outcome: HyperOutcome) -> ProductClosureCertificate {
-    let HyperOutcome::Holds { mut certificates, .. } = outcome else {
+    let HyperOutcome::Holds {
+        mut certificates, ..
+    } = outcome
+    else {
         panic!("the body holds: {outcome:?}");
     };
     assert_eq!(certificates.len(), 1, "one instance: {certificates:?}");
@@ -1180,8 +1183,8 @@ fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
 fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
     let held = Pets::LAMP.initial();
     let package = checked(&held, &exists("Thing", WINDOW));
-    let run = run_single(&held, &package, &[("pets", &["l", "m"])])
-        .expect("the run is not refused");
+    let run =
+        run_single(&held, &package, &[("pets", &["l", "m"])]).expect("the run is not refused");
     let [decided] = run.instances.as_slice() else {
         panic!("one instance: {}", run.instances.len());
     };
@@ -1271,8 +1274,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
     ));
 
     let unadmitted = world(&[("pets", &["Thing"])], &[("pets", &[])]);
-    let run = run_single(&unadmitted, &single, &[("pets", &["m"])])
-        .expect("not a fault");
+    let run = run_single(&unadmitted, &single, &[("pets", &["m"])]).expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&unadmitted, &pair, &[("pets", &["m"])]).expect("not a fault"),
@@ -1287,12 +1289,8 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         &[("P1", &[("l", "Lamp")]), ("P2", &[("l", "Switch")])],
     );
     let package = checked(&two, &exists("Thing", &always(READ)));
-    let refusal = run_single(
-        &two,
-        &package,
-        &[("P1", &["l"]), ("P2", &["l"])],
-    )
-    .expect_err("one key has two types");
+    let refusal = run_single(&two, &package, &[("P1", &["l"]), ("P2", &["l"])])
+        .expect_err("one key has two types");
     let ModelCheckRefusal::Admission(failure) = refusal else {
         panic!("an admission refusal: {refusal:?}");
     };

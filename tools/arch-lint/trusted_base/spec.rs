@@ -472,7 +472,9 @@ pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
             differences.push(format!("route rule {id}: duplicate owner row"));
         }
         // Count before deduplication so a repeated path also fails.
-        let path = owner.strip_prefix('`').and_then(|cell| cell.split_once('`'));
+        let path = owner
+            .strip_prefix('`')
+            .and_then(|cell| cell.split_once('`'));
         match path {
             Some((name, "" | " (B-12)")) if !name.trim().is_empty() => {
                 rule_owners.insert(format!("{id}:{name}"));

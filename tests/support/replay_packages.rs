@@ -34,7 +34,9 @@ pub(crate) fn replay_with_temporal_selections(
     let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let storage = ctx.builder().clone();
     replay(ReplayJob {
-        route: ReplayRoute::Source { temporal_selections },
+        route: ReplayRoute::Source {
+            temporal_selections,
+        },
         ..ReplayJob::new(
             Ok(request),
             &packages,

@@ -44,41 +44,43 @@ pub(super) fn read(
         ctx.bounds(),
         &storage,
     )
-        .map(Box::new)
-        .map_err(|refusal| {
-            if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
-                refusal.reader_failure.as_deref()
-            {
-                return Box::new(
-                    match LimitExceeded::of_storage_stop(Setting::I2ReadStorageBytes, stop) {
-                        Some(limit) => ClauseDisposition::Compile(Box::new(CompileRefusal::Limit(limit))),
-                        None => stopped_disposition(ctx, stop.clone()),
-                    },
-                );
-            }
-            if let Some(limit) = refusal.limit {
-                let locus = match refusal.pointer {
-                    Some(pointer) => match pointer.parse() {
-                        Ok(pointer) => Some(Locus::Artifact {
-                            identity: identity.clone(),
-                            pointer,
-                        }),
-                        Err(_) => {
-                            return Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
-                                "I2",
-                                "reader-limit-pointer-is-rfc6901",
-                            )));
-                        }
-                    },
-                    None => None,
-                };
-                return Box::new(ClauseDisposition::Compile(Box::new(CompileRefusal::Limit(
-                    limit.at(locus),
-                ))));
-            }
-            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
-                "FR-050",
-                "emitted-checked-package-strict-read-admits",
-            )))
-        })
+    .map(Box::new)
+    .map_err(|refusal| {
+        if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+            refusal.reader_failure.as_deref()
+        {
+            return Box::new(
+                match LimitExceeded::of_storage_stop(Setting::I2ReadStorageBytes, stop) {
+                    Some(limit) => {
+                        ClauseDisposition::Compile(Box::new(CompileRefusal::Limit(limit)))
+                    }
+                    None => stopped_disposition(ctx, stop.clone()),
+                },
+            );
+        }
+        if let Some(limit) = refusal.limit {
+            let locus = match refusal.pointer {
+                Some(pointer) => match pointer.parse() {
+                    Ok(pointer) => Some(Locus::Artifact {
+                        identity: identity.clone(),
+                        pointer,
+                    }),
+                    Err(_) => {
+                        return Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+                            "I2",
+                            "reader-limit-pointer-is-rfc6901",
+                        )));
+                    }
+                },
+                None => None,
+            };
+            return Box::new(ClauseDisposition::Compile(Box::new(CompileRefusal::Limit(
+                limit.at(locus),
+            ))));
+        }
+        Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
+            "FR-050",
+            "emitted-checked-package-strict-read-admits",
+        )))
+    })
 }

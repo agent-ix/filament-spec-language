@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, NodeKey, Value};
-use fsl_replay_base::test_support::fixture_origin;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -37,6 +36,7 @@ use fsl_replay::{
     ReplaySource, StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope,
     WitnessPacket,
 };
+use fsl_replay_base::test_support::fixture_origin;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::reductions::Reductions;
 

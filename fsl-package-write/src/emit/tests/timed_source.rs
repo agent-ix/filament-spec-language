@@ -623,7 +623,7 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
                     &storage
                 )
                 .ok()
-                    .as_ref()
+                .as_ref()
                     == Some(key)),
             "the model-owned nominal node {key:?} is emitted"
         );

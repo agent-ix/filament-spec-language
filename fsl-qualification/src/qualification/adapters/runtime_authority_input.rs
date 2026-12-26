@@ -260,10 +260,8 @@ mod tests {
             fsl_replay_base::limits::default_value_limits(),
             &cancel,
         );
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let (source, claim) = input
             .checked_selection(&bounds, exec.builder())
             .unwrap_or_else(|error| panic!("bounded checked selection: {error:?}"));

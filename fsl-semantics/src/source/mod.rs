@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-041 rank-3 `source` paths.
 
+pub use fsl_semantics_check::check::{ModelTimeSource, PackageProbabilityClaimForm};
 pub use fsl_semantics_check::source::{
     admit_universes, admitted_population_type, claim_domain_kinds, claim_predicates,
     claim_requirements, claim_requirements_over, duration_window_model_nodes,
@@ -32,7 +33,6 @@ pub use fsl_semantics_check::source::{
     StateClauseKind, StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts, TimedModelDraft,
     TimedModelFacts, TimedSite, UrgencyFacts,
 };
-pub use fsl_semantics_check::check::{ModelTimeSource, PackageProbabilityClaimForm};
 pub use fsl_semantics_check::source::{
     package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
     package_task_sets, PackageTask, PackageTaskRefusal,

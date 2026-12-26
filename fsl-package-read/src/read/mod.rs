@@ -77,7 +77,10 @@ pub(crate) fn admitted_packages_from_map(
 /// identities selected by each package lock. Every read uses the caller's
 /// bounds and live storage owner.
 #[implements("FR-640-AC-17")]
-#[allow(clippy::too_many_arguments, reason = "The package binding, evidence and route resources are explicit.")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The package binding, evidence and route resources are explicit."
+)]
 pub fn read_import_view(
     package: &EmittedPackage,
     artifact_identity: RawSourceRef,
@@ -282,17 +285,15 @@ fn source_map_has_identity(
     storage: &filament_exact::StorageBudget,
 ) -> Result<bool, ImportViewRefusal> {
     let package = &*read.admitted;
-    let graph = wire_graph(package, bounds, storage).map_err(|error| {
-        ImportViewRefusal::Read {
-            package: LibraryName::of_package(package),
-            refusal: Box::new(match error {
-                WireIdError::Stopped(stop) => stopped_stage_failure(stop),
-                _ => StageFailure::Fault(InternalFault::new(
-                    "I2",
-                    "admitted-node-ids-rebuild-structural-keys",
-                )),
-            }),
-        }
+    let graph = wire_graph(package, bounds, storage).map_err(|error| ImportViewRefusal::Read {
+        package: LibraryName::of_package(package),
+        refusal: Box::new(match error {
+            WireIdError::Stopped(stop) => stopped_stage_failure(stop),
+            _ => StageFailure::Fault(InternalFault::new(
+                "I2",
+                "admitted-node-ids-rebuild-structural-keys",
+            )),
+        }),
     })?;
     let found = graph.keys().iter().any(|node| {
         read.source_map
@@ -323,10 +324,10 @@ pub use state_graph_root::{
 };
 pub use timed_model::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
-    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
-    ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, ResolvedClockPathStep,
-    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure,
-    TimedNodeMetadata, UrgencyNode,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode,
+    ResolvedClockPathStep, TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes,
+    TimedModelReadFailure, TimedNodeMetadata, UrgencyNode,
 };
 
 pub(crate) fn project_clock_place(
@@ -707,12 +708,11 @@ pub fn read_checked_package_v2_at(
                     }),
                 });
             }
-            let plan_refusal = match crate::internal::plan_candidate_refusal_bounded(
-                &package, bounds, storage,
-            ) {
-                Ok(refusal) => refusal,
-                Err(stop) => return Err(stopped_stage_failure(stop)),
-            };
+            let plan_refusal =
+                match crate::internal::plan_candidate_refusal_bounded(&package, bounds, storage) {
+                    Ok(refusal) => refusal,
+                    Err(stop) => return Err(stopped_stage_failure(stop)),
+                };
             if let Some(refusal) = plan_refusal {
                 let locus = Artifact::new(artifact_identity)
                     .at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref()));
@@ -726,7 +726,9 @@ pub fn read_checked_package_v2_at(
             }
             let timed_models = match TimedModelNodes::from_admitted(&package, bounds, storage) {
                 Ok(models) => models,
-                Err(TimedModelReadFailure::Stopped(stop)) => return Err(stopped_stage_failure(stop)),
+                Err(TimedModelReadFailure::Stopped(stop)) => {
+                    return Err(stopped_stage_failure(stop))
+                }
                 Err(TimedModelReadFailure::Preparation(_)) => {
                     return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
@@ -801,19 +803,18 @@ pub fn read_checked_package_v2_at(
                     admitted: Arc::from(package),
                     timed_models,
                 })),
-                Err(fsl_semantics::library::LibraryFailure::Refused(refusal)) => {
-                    refused(fsl_package_base::V2ReadRefusal::Structural(Box::new(refusal)))
-                }
+                Err(fsl_semantics::library::LibraryFailure::Refused(refusal)) => refused(
+                    fsl_package_base::V2ReadRefusal::Structural(Box::new(refusal)),
+                ),
             }
         }
         CheckedPackageDispatchResult::Refused(refusal) => {
-            let refusal =
-                match crate::internal::locate_plan_candidate_refusal_bounded(
-                    bytes, refusal, bounds, storage,
-                ) {
-                    Ok(refusal) => refusal,
-                    Err(stop) => return Err(stopped_stage_failure(stop)),
-                };
+            let refusal = match crate::internal::locate_plan_candidate_refusal_bounded(
+                bytes, refusal, bounds, storage,
+            ) {
+                Ok(refusal) => refusal,
+                Err(stop) => return Err(stopped_stage_failure(stop)),
+            };
             let artifact = Artifact::new(artifact_identity);
             let locus =
                 match artifact.at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref())) {

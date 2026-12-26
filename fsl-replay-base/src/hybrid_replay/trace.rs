@@ -8,9 +8,9 @@
 
 use filament_exact::Rational;
 use fsl_foundation::diagnostic::JsonPointer;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_semantics::check::CheckedHybridModel;
 use fsl_semantics::check::ModeIndex;
-use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 
 /// Why a reader refuses a trace before replaying it: FSpec FR-193 "Hybrid
@@ -133,11 +133,7 @@ enum AdmitStop {
 }
 
 /// Whether `a > b`, ordered under the caller's bounds.
-fn greater(
-    a: &Rational,
-    b: &Rational,
-    w: &WireLimits<'_>,
-) -> Result<bool, filament_exact::Stop> {
+fn greater(a: &Rational, b: &Rational, w: &WireLimits<'_>) -> Result<bool, filament_exact::Stop> {
     match filament_exact::order_numbers(
         filament_exact::OrderingOperator::Greater,
         filament_exact::OrderedOperands::Rationals(a, b),
@@ -266,7 +262,10 @@ fn enclosure_wire(
             .iter()
             .zip(enclosure)
             .map(|(variable, interval)| {
-                Ok((variable.name.as_str().to_owned(), interval_wire(interval, w)?))
+                Ok((
+                    variable.name.as_str().to_owned(),
+                    interval_wire(interval, w)?,
+                ))
             })
             .collect::<Result<_, filament_exact::Stop>>()?,
     ))
@@ -408,8 +407,9 @@ fn read_rational(
     if denominator.is_zero() {
         return shape(at, Kind::Invalid);
     }
-    let reduced = filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)
-        .map_err(HybridWireRefusal::Stopped)?;
+    let reduced =
+        filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)
+            .map_err(HybridWireRefusal::Stopped)?;
     if reduced.numerator() == &numerator && reduced.denominator() == &denominator {
         Ok(reduced)
     } else {
@@ -534,7 +534,6 @@ impl HybridTrace {
     ) -> Result<Self, HybridWireRefusal> {
         Self::from_wire_at(wire, &JsonPointer::root(), model, w)
     }
-
 }
 
 /// Internal operations on [`HybridTrace`] used by higher replay layers.
@@ -749,11 +748,11 @@ fn copy_enclosure(
     storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<ExactInterval>, filament_exact::Stop> {
     let mut copied = Vec::new();
-    copied
-        .try_reserve_exact(enclosure.len())
-        .map_err(|_| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+    copied.try_reserve_exact(enclosure.len()).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
             requested_bytes: enclosure.len().saturating_mul(size_of::<ExactInterval>()),
-        }))?;
+        })
+    })?;
     for interval in enclosure {
         copied.push(interval.checked_copy(bounds, storage)?);
     }

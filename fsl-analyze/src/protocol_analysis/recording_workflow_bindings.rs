@@ -9,9 +9,6 @@
     )
 )]
 
-pub use fsl_engine_protocol::protocol_analysis::recording_workflow_bindings::{
-    RecordingWorkflowBinding, RecordingWorkflowBindings, WorkflowBindingsShapeError,
-};
 #[cfg(feature = "test-support")]
 use super::recording::{
     assess_selected_recording_native, assess_selected_recording_native_prefixes, AssessedPrefixes,
@@ -20,12 +17,15 @@ use super::recording::{
 };
 #[cfg(feature = "test-support")]
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
+pub use fsl_engine_protocol::protocol_analysis::recording_workflow_bindings::{
+    RecordingWorkflowBinding, RecordingWorkflowBindings, WorkflowBindingsShapeError,
+};
 #[cfg(feature = "test-support")]
 use fsl_eval::context::EvalContext;
 #[cfg(feature = "test-support")]
-use std::sync::Arc;
-#[cfg(feature = "test-support")]
 use ix_trace_rs::implements;
+#[cfg(feature = "test-support")]
+use std::sync::Arc;
 
 /// Assess an original native source/package subject through the production
 /// raw-row projector and the same crate-private lifecycle entry.

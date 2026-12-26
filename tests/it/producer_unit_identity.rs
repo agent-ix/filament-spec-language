@@ -130,13 +130,8 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
             .expect("the producer checked the unit"),
         );
     }
-    UnitGraph::from_checked_nodes(
-        &dimensions,
-        &units,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the producer's complete topology")
+    UnitGraph::from_checked_nodes(&dimensions, &units, fixture.bounds(), fixture.storage())
+        .expect("the producer's complete topology")
 }
 
 fn one() -> Rational {
@@ -179,11 +174,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
     let mut scope = UnitScope::new(context.unit_table());
     let fixture = FixtureContext::new();
     scope
-        .form(
-            formed,
-            fixture.bounds(),
-            fixture.storage(),
-        )
+        .form(formed, fixture.bounds(), fixture.storage())
         .expect("the formed unit stays within fixture bounds");
     let resolved = scope.resolve(&compound).expect("the compound arm resolves");
     assert!(matches!(resolved.unit(), QuantityUnit::Compound(_)));
@@ -223,11 +214,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .collect();
     let target = QuantityUnit::Compound(
         graph
-            .compound_unit(
-                &terms,
-                fixture.bounds(),
-                fixture.storage(),
-            )
+            .compound_unit(&terms, fixture.bounds(), fixture.storage())
             .expect("the admitted roots form a target"),
     );
     assert!(
@@ -236,11 +223,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
     );
     let source_unit = QuantityUnit::Compound(
         graph
-            .compound_unit(
-                &[],
-                fixture.bounds(),
-                fixture.storage(),
-            )
+            .compound_unit(&[], fixture.bounds(), fixture.storage())
             .expect("dimensionless source"),
     );
     let source_id = source_unit
@@ -297,11 +280,7 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         assert_eq!(quantity.unit(), &identified.id());
         assert_eq!(
             scope
-                .form(
-                    identified,
-                    fixture.bounds(),
-                    fixture.storage(),
-                )
+                .form(identified, fixture.bounds(), fixture.storage(),)
                 .expect("retain the identified unit"),
             *quantity.unit()
         );

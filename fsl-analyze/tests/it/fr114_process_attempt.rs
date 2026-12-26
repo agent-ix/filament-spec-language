@@ -89,9 +89,12 @@ fn flow_process_model() -> fsl_semantics::model::intake::SelectedModel {
         },
         records,
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, fixture_bounds(), fixture_storage())
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        fixture_bounds(),
+        fixture_storage(),
+    ) else {
         panic!("the Flow process fixture normalizes");
     };
     fsl_semantics::model::intake::SelectedModel {
@@ -208,7 +211,11 @@ fn a_process_attempt_binds_the_process_anchor_frame_and_contract() {
     assert_eq!(anchor_count, 1, "one operation_anchor node for go");
     assert_eq!(frame_count, 1, "one frame node for go");
     let selection = graph
-        .resolve_operation(&fixture_identifier("Config"), &fixture_identifier("Flow"), &fixture_identifier("go"))
+        .resolve_operation(
+            &fixture_identifier("Config"),
+            &fixture_identifier("Flow"),
+            &fixture_identifier("go"),
+        )
         .expect("the process operation resolves");
     let (context, operation_frame) = graph
         .operation_frame(&selection, fixture_bounds(), fixture_storage())

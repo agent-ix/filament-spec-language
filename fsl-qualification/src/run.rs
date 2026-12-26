@@ -4,9 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{
-    Bounds, Cancel, Integer, Stop, StorageBudget, StorageClass, Value,
-};
+use filament_exact::{Bounds, Cancel, Integer, Stop, StorageBudget, StorageClass, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{

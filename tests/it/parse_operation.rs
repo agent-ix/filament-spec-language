@@ -291,10 +291,7 @@ fn parse_takes_caller_limits_as_given() {
     assert_eq!(document_value(&parsed)["category"], "success");
 
     for (tokens, exit) in [(0, 22), (defaults.tokens, 0)] {
-        let limits = SyntaxLimits {
-            tokens,
-            ..defaults
-        };
+        let limits = SyntaxLimits { tokens, ..defaults };
         let (_, document) = parse_with(&identity, "unit.native", FIXTURE, limits);
         assert_eq!(document.category().exit_code(), exit, "{tokens}");
         if exit == 22 {

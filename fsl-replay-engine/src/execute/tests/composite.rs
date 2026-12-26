@@ -12,8 +12,8 @@ use ix_trace_rs::trace;
 
 use super::*;
 use crate::replay_composite::{fixture, fixture_with_raised_limits, int, model_fixture, Fixture};
-use fsl_replay_base::witness::{QuantityMagnitude, WitnessBinding, WitnessField, WitnessSlot};
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::witness::{QuantityMagnitude, WitnessBinding, WitnessField, WitnessSlot};
 
 fn field(name: &str, slot: WitnessSlot) -> WitnessField {
     WitnessField {
@@ -369,7 +369,8 @@ fn convert_one(
 #[trace("TC-906", "FR-098-AC-10")]
 #[test]
 fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
-    let declared_unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
+    let declared_unit =
+        filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
     let declared = ValueType::Quantity(declared_unit.clone());
     let quantity = |unit: filament_exact::UnitId| WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
@@ -378,8 +379,12 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
         },
         unit,
     };
-    let converted =
-        convert_one(&declared, &quantity(declared_unit.clone()), &fsl_replay_base::limits::default_value_limits()).expect("converts");
+    let converted = convert_one(
+        &declared,
+        &quantity(declared_unit.clone()),
+        &fsl_replay_base::limits::default_value_limits(),
+    )
+    .expect("converts");
     let filament_exact::Value::Quantity(converted) = converted else {
         panic!("a quantity");
     };
@@ -391,7 +396,9 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
     assert_eq!(converted.unit(), &declared_unit);
     let refused = convert_one(
         &declared,
-        &quantity(filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(8))),
+        &quantity(filament_exact::UnitId::Declared(
+            fsl_replay_base::test_support::fixture_node(8),
+        )),
         &fsl_replay_base::limits::default_value_limits(),
     );
     assert_eq!(
@@ -408,7 +415,8 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
 #[test]
 fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
-    let declared_unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
+    let declared_unit =
+        filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
     let value = WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
             coefficient: fixture_integer_value(1),
@@ -538,8 +546,11 @@ impl DeepSum {
             })
             .unwrap_or_default();
         ReplayRequestWire {
-            package: fsl_replay_base::request::package::ReplayPackage::read(&self.package_bytes, 1 << 30)
-                .expect("actual emitted replay package"),
+            package: fsl_replay_base::request::package::ReplayPackage::read(
+                &self.package_bytes,
+                1 << 30,
+            )
+            .expect("actual emitted replay package"),
             replay_target: self.target.clone(),
             source: std::sync::Arc::new(source),
             invocation,
@@ -548,7 +559,11 @@ impl DeepSum {
             certificate: None,
             profile_selections: vec![],
             dependencies: vec![],
-            obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
+            obligation_identity: fsl_package_base::ObligationIdentity::new(
+                fsl_replay_base::test_support::fixture_node(2),
+                None,
+                0,
+            ),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
             value_limits: fsl_replay_base::limits::default_value_limits(),
@@ -583,7 +598,8 @@ fn rss(terms: usize, stage: &str) {
     if std::env::var_os("QSL_2894_RSS").is_none() {
         return;
     }
-    let hwm = crate::rss_fixture::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
+    let hwm =
+        crate::rss_fixture::peak_rss_kib().map_or_else(|| "?".to_owned(), |kib| kib.to_string());
     eprintln!("RSS scenario=deep_sum terms={terms} stage={stage} vm_hwm_kb={hwm}");
 }
 
@@ -814,7 +830,11 @@ fn convert_via_witness(
     );
     let decoded = super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[binding])
         .expect("the entry decodes");
-    convert_one(declared, &decoded[0], &fsl_replay_base::limits::default_value_limits())
+    convert_one(
+        declared,
+        &decoded[0],
+        &fsl_replay_base::limits::default_value_limits(),
+    )
 }
 
 /// The typed refusal a native payload carries: its parameter, its catalog
@@ -840,7 +860,9 @@ fn payload_refusal(
             ),
             other => panic!("expected a native payload refusal, got {other:?}"),
         },
-        argument::Stopped::Kernel(_) => panic!("expected a native payload refusal, not a kernel stop"),
+        argument::Stopped::Kernel(_) => {
+            panic!("expected a native payload refusal, not a kernel stop")
+        }
         other @ argument::Stopped::Supplied(_) => {
             panic!("expected a native payload refusal, got {other:?}")
         }
@@ -854,7 +876,11 @@ fn both_arms(
     value: &WitnessValue,
 ) -> [Result<filament_exact::Value, argument::Stopped>; 2] {
     [
-        convert_one(declared, value, &fsl_replay_base::limits::default_value_limits()),
+        convert_one(
+            declared,
+            value,
+            &fsl_replay_base::limits::default_value_limits(),
+        ),
         convert_via_witness(declared, value),
     ]
 }
@@ -993,7 +1019,11 @@ fn tc_1028_another_kind_at_a_native_parameter_is_wrong_value_kind() {
         (ValueType::Integer, timestamp("0")),
         (ValueType::Boolean, uuid(UUID_TEXT)),
     ] {
-        let Err(stopped) = convert_one(&declared, &value, &fsl_replay_base::limits::default_value_limits()) else {
+        let Err(stopped) = convert_one(
+            &declared,
+            &value,
+            &fsl_replay_base::limits::default_value_limits(),
+        ) else {
             panic!("{declared:?}: expected a refusal");
         };
         assert_eq!(refused_parameter(&stopped), Some(0), "{declared:?}");

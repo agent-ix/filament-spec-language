@@ -65,9 +65,9 @@ pub(super) fn claim_binding_with_meter(
     match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
         Ok(binding) => Ok(binding),
         Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
-            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
-                bounded::document_error(meter.stop_record_error(record)),
-            ),
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Err(bounded::document_error(meter.stop_record_error(record)))
+            }
             stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
             )),

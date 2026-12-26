@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The two intakes of one compiled unit feed the same model engine.
 
-use crate::route::TestRoot;
 use crate::counter::{self, CounterStarts, CONTRACT};
+use crate::route::TestRoot;
 use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_package::{
     AnalysisView, BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits,
 };
-use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -24,7 +24,10 @@ fn occurrence(
             .node_key(&selected.declaration, fixture_bounds(), fixture_storage())
             .expect("the claim identity fits fixture bounds")
             .expect("the original claim identity"),
-        fixture_origin(selected.occurrence.role.as_wire(), selected.occurrence.ordinal),
+        fixture_origin(
+            selected.occurrence.role.as_wire(),
+            selected.occurrence.ordinal,
+        ),
     )
 }
 
@@ -116,13 +119,18 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
         let mut request = subject.simulation.clone();
         request.input = package_input;
         let systems = [
-            ModelSystem::new(subject.simulation.clone(), &mut TestRoot::new().exec()).expect("source model"),
+            ModelSystem::new(subject.simulation.clone(), &mut TestRoot::new().exec())
+                .expect("source model"),
             ModelSystem::new(request, &mut TestRoot::new().exec()).expect("package model"),
         ];
         let steps = systems.map(|system| {
-            let initial = system.try_initial(&mut TestRoot::new().exec()).expect("initial domain");
+            let initial = system
+                .try_initial(&mut TestRoot::new().exec())
+                .expect("initial domain");
             assert_eq!(initial.len(), 1);
-            let expansion = system.successors(&initial[0], &mut TestRoot::new().exec()).expect("same engine expands");
+            let expansion = system
+                .successors(&initial[0], &mut TestRoot::new().exec())
+                .expect("same engine expands");
             assert_eq!(expansion.successors.len(), 1, "inc moves 0 to 1");
             expansion
                 .successors
@@ -188,21 +196,31 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
             package_request.snapshots = package_provisions[index]
                 .as_ref()
                 .expect("the package alias has its own snapshot provision");
-            let source =
-                ModelSystem::for_hyper_alias(source_request, &world.extra.clause, alias.as_str(), &mut TestRoot::new().exec())
-                    .expect("source canonical identity scopes");
-            let package = ModelSystem::for_hyper_alias(package_request, &clause, alias.as_str(), &mut TestRoot::new().exec())
-                .expect("package canonical identity scopes");
+            let source = ModelSystem::for_hyper_alias(
+                source_request,
+                &world.extra.clause,
+                alias.as_str(),
+                &mut TestRoot::new().exec(),
+            )
+            .expect("source canonical identity scopes");
+            let package = ModelSystem::for_hyper_alias(
+                package_request,
+                &clause,
+                alias.as_str(),
+                &mut TestRoot::new().exec(),
+            )
+            .expect("package canonical identity scopes");
             assert_eq!(source.populations().len(), 1);
             assert_eq!(source.populations()[0].key, package.populations()[0].key);
             assert_eq!(source.populations()[0].key.package, identity);
             assert_eq!(source.input().operations, package.input().operations);
         }
         for request in [subject.simulation.clone(), request] {
-            let failure = match ModelSystem::for_alias(request, "test/absent", &mut TestRoot::new().exec()) {
-                Ok(_) => panic!("an unselected identity must not broaden to all models"),
-                Err(failure) => failure,
-            };
+            let failure =
+                match ModelSystem::for_alias(request, "test/absent", &mut TestRoot::new().exec()) {
+                    Ok(_) => panic!("an unselected identity must not broaden to all models"),
+                    Err(failure) => failure,
+                };
             let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = failure
             else {
                 panic!("unknown identity must refuse: {failure:?}");
@@ -245,15 +263,19 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
             .expect("admitted HP-5 clause");
         let mut witnessed = Vec::new();
         for (clause, input) in [
-            (&*world.extra.clause, ModelCheckInput::source(&world.package)),
+            (
+                &*world.extra.clause,
+                ModelCheckInput::source(&world.package),
+            ),
             (&package_clause, owned.input()),
         ] {
             let mut simulation = subject.simulation.clone();
             simulation.input = input;
             let alias = clause.identity().aliases().first().expect("the HP-5 alias");
             assert_eq!(alias.as_str(), "V");
-            let system = ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str(), &mut exec)
-                .expect("the authored alias resolves");
+            let system =
+                ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str(), &mut exec)
+                    .expect("the authored alias resolves");
             assert_eq!(system.model(), Some("test/vault"));
             let letters = CheckedHyperLetters::for_evaluator(
                 simulation.input.evaluator,
@@ -305,16 +327,13 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                 seed: 0,
                 state_constraint: false,
             };
-            let settled = fsl_replay::settle_existential(
-                &check,
-                instance,
-                &method,
-                &mut output,
-                &mut exec,
-            )
-            .expect("the checker derives its own selected model and accepts the witness");
+            let settled =
+                fsl_replay::settle_existential(&check, instance, &method, &mut output, &mut exec)
+                    .expect("the checker derives its own selected model and accepts the witness");
             assert_eq!(settled.record.label(), ResultLabel::Proved);
-            let source = settled.into_source().expect("the proved witness retains its source");
+            let source = settled
+                .into_source()
+                .expect("the proved witness retains its source");
             let ExistentialOutcome::Witnessed { lassos } = source.outcome else {
                 panic!("the proof retains its witnessed outcome");
             };
@@ -351,10 +370,18 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
         )
         .expect("both models admit");
         let package_clause = owned
-            .hyper_clause(&occurrence(package, "Equal"), 100_000, fixture_bounds(), fixture_storage())
+            .hyper_clause(
+                &occurrence(package, "Equal"),
+                100_000,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("admitted universal clause");
         for (clause, input) in [
-            (&*world.extra.clause, ModelCheckInput::source(&world.package)),
+            (
+                &*world.extra.clause,
+                ModelCheckInput::source(&world.package),
+            ),
             (&package_clause, owned.input()),
         ] {
             let mut simulation = subject.simulation.clone();

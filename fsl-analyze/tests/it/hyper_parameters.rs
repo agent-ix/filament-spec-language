@@ -64,17 +64,24 @@ fn the_adr_clauses_check_with_their_aliases_instances_and_match_conjuncts() {
     )
     .expect("the subject admits");
     let fixture = FixtureContext::new();
-    let owner = parameter.object().checked_owner_effective_type(fixture.bounds(), fixture.storage())
+    let owner = parameter
+        .object()
+        .checked_owner_effective_type(fixture.bounds(), fixture.storage())
         .expect("the parameter's reference owner fits");
     let object = filament_exact::EffectiveId::construct(
         owner.as_ref(),
         parameter.object().original().clone(),
         fixture.bounds(),
         fixture.storage(),
-    ).expect("the parameter's reference type fits");
+    )
+    .expect("the parameter's reference type fits");
     assert_eq!(
         system
-            .instances(&filament_exact::ValueType::Reference(object), fixture.bounds(), fixture.storage())
+            .instances(
+                &filament_exact::ValueType::Reference(object),
+                fixture.bounds(),
+                fixture.storage()
+            )
             .expect("the vaults have a universe"),
         [ModelInstance {
             population: key("vaults"),

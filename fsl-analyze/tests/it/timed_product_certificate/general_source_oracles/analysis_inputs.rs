@@ -33,10 +33,12 @@ fn native_general_analysis_input_certifies_the_carried_package_claim() {
     .expect("the original emitter's complete package strictly admits");
     let native_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, native_storage) = read_limits.execution_resources(native_bounds.cancel());
-    let identities = fsl_package::identity_rows(&emission, &admitted, native_bounds, &native_storage)
-        .expect("the original identity rows admit");
-    let equality = fsl_package::equality_witness(&emission, &admitted, native_bounds, &native_storage)
-        .expect("the original equality witness admits");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, native_bounds, &native_storage)
+            .expect("the original identity rows admit");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, native_bounds, &native_storage)
+            .expect("the original equality witness admits");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

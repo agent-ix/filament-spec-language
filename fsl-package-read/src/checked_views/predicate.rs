@@ -354,8 +354,14 @@ fn instance_bound_atoms_read(
         let Some(term) = term else {
             return Ok(false);
         };
-        Ok(super::subject::parameter_name(term, bounds, storage)?
-            .is_some_and(|name| subject.capture_names().iter().any(|capture| capture == name)))
+        Ok(
+            super::subject::parameter_name(term, bounds, storage)?.is_some_and(|name| {
+                subject
+                    .capture_names()
+                    .iter()
+                    .any(|capture| capture == name)
+            }),
+        )
     };
     let mut leaves = subject.predicate_leaves().iter();
     let mut atoms = Vec::new();

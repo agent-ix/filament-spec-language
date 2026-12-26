@@ -4,20 +4,20 @@ pub(crate) use fsl_replay_spine::spine::call_site::*;
 
 #[cfg(test)]
 mod tests {
-    use crate::test_support::{fixture_bounds, fixture_identifier};
     use super::CallSiteInputs;
+    use crate::test_support::{fixture_bounds, fixture_identifier};
     use filament_exact::ValueLimits;
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
-    use crate::call_site;
     use super::{CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
+    use crate::call_site;
     use crate::request::decoder::ReplayRequestWire;
     use crate::request::StateEnvironment;
     use crate::spine::DependencyInput;
-    use fsl_replay_base::result::ReplaySource;
     use crate::witness::CanonicalAssignment;
     use fsl_foundation::QualifiedName;
+    use fsl_replay_base::result::ReplaySource;
 
     /// The TC-452 fixture unit `F`: one function `f` of one parameter `x`.
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -124,18 +124,21 @@ mod tests {
             identity: "call-site-observation".to_owned(),
         };
         let documents = crate::test_support::function_source_documents(&invocation, &observation);
-        let package = crate::compile_package(crate::CompileRequest::new(
-            crate::CompileUnit {
-                source: SourceIdentity::new("a", "u"),
-                package_name: "fixture".to_owned(),
-                path: "u",
-                bytes,
-            },
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            crate::StageLimits::default(),
-            crate::ReplayLimits::default(),
-        ), &fsl_replay_spine::route::route_exec(fixture_bounds()))
+        let package = crate::compile_package(
+            crate::CompileRequest::new(
+                crate::CompileUnit {
+                    source: SourceIdentity::new("a", "u"),
+                    package_name: "fixture".to_owned(),
+                    path: "u",
+                    bytes,
+                },
+                &fsl_semantics::model::intake::ModelPackageInput::new(),
+                &DependencyInput::default(),
+                crate::StageLimits::default(),
+                crate::ReplayLimits::default(),
+            ),
+            &fsl_replay_spine::route::route_exec(fixture_bounds()),
+        )
         .expect("actual source package");
         ReplayRequestWire {
             certificate: None,
@@ -188,7 +191,10 @@ mod tests {
                 value: crate::witness::WitnessValue::Integer(3),
             }],
         );
-        let result = crate::replay_packages::replay_with_fixture_packages(request, crate::ReplayLimits::default());
+        let result = crate::replay_packages::replay_with_fixture_packages(
+            request,
+            crate::ReplayLimits::default(),
+        );
         assert!(
             result.is_ok(),
             "call_site's node id for x must be the one replay accepts: {result:?}"
@@ -205,11 +211,9 @@ mod tests {
     #[test]
     fn call_site_refuses_an_unknown_function_name() {
         function_site(UNIT.as_bytes(), "f").expect("f names a real function of the compiled unit");
-        let qualified = QualifiedName::new(vec![
-            fixture_identifier("module"),
-            fixture_identifier("f"),
-        ])
-        .unwrap();
+        let qualified =
+            QualifiedName::new(vec![fixture_identifier("module"), fixture_identifier("f")])
+                .unwrap();
         for selection in [name("nope"), name("F"), qualified] {
             let refusal = call_site(
                 &fsl_cst::ParserContext::new(),

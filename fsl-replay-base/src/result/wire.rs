@@ -384,12 +384,12 @@ impl CauseWire<ElementSlot> {
                     .map(Box::new),
                 failure: failure.read()?,
             },
-            Self::HybridTrace { disagreement } => DisagreementCause::HybridTrace(
-                disagreement.read(
+            Self::HybridTrace { disagreement } => {
+                DisagreementCause::HybridTrace(disagreement.read(
                     hybrid_model.ok_or(CauseCodecError::MissingHybridModel)?,
                     &keys.limits(),
-                )?,
-            ),
+                )?)
+            }
         })
     }
 }
@@ -432,10 +432,18 @@ impl HybridDisagreementWire {
     ) -> Result<HybridTraceDisagreement, CauseCodecError> {
         match self {
             Self::NotReproduced { counterexample } => Ok(HybridTraceDisagreement::NotReproduced {
-                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model, w)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(
+                    &counterexample,
+                    model,
+                    w,
+                )?),
             }),
             Self::NotExact { counterexample } => Ok(HybridTraceDisagreement::NotExact {
-                counterexample: Box::new(HybridCounterexample::from_wire(&counterexample, model, w)?),
+                counterexample: Box::new(HybridCounterexample::from_wire(
+                    &counterexample,
+                    model,
+                    w,
+                )?),
             }),
         }
     }
@@ -770,8 +778,11 @@ mod tc235_path_tests {
         };
         let first = path("a1");
         let second = path("b2");
-        let json = serde_json::to_value(RuntimeValuePathWire::of(&first, &wire_limits()).unwrap()).unwrap();
-        let second_json = serde_json::to_value(RuntimeValuePathWire::of(&second, &wire_limits()).unwrap()).unwrap();
+        let json = serde_json::to_value(RuntimeValuePathWire::of(&first, &wire_limits()).unwrap())
+            .unwrap();
+        let second_json =
+            serde_json::to_value(RuntimeValuePathWire::of(&second, &wire_limits()).unwrap())
+                .unwrap();
         assert_ne!(json, second_json);
         assert_eq!(json["root"]["subject"]["tag"], "invocation");
         assert_eq!(json["root"]["subject"]["invocation"]["authority"], "test");
@@ -809,7 +820,8 @@ mod tc235_path_tests {
             )),
             steps: vec![ValuePathStep::MapKey(Value::Boolean(true))],
         };
-        let encoded = serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
+        let encoded =
+            serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
         let equivalent = RuntimeValuePath {
             observation: path.observation.clone(),
             subject: path.subject.clone(),
@@ -833,7 +845,8 @@ mod tc235_path_tests {
         );
         assert_eq!(
             serde_json::to_vec(&RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap(),
-            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent, &wire_limits()).unwrap()).unwrap(),
+            serde_json::to_vec(&RuntimeValuePathWire::of(&equivalent, &wire_limits()).unwrap())
+                .unwrap(),
             "typed equality and the established path wire have identical identity semantics"
         );
         let different_key = RuntimeValuePath {
@@ -859,9 +872,7 @@ mod tc235_path_tests {
             .unwrap()
         );
         let mut denied = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes: 0,
-            },
+            fsl_foundation::budget::OutputAdmissionLimits { projected_nodes: 0 },
         );
         assert!(matches!(
             fsl_foundation::runtime_value_path::runtime_value_path_equal(
@@ -910,7 +921,8 @@ mod tc235_path_tests {
                 ValuePathStep::Reference(object("root")),
             ],
         };
-        let json = serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
+        let json =
+            serde_json::to_value(RuntimeValuePathWire::of(&path, &wire_limits()).unwrap()).unwrap();
         assert_eq!(
             json["steps"][1],
             serde_json::json!({

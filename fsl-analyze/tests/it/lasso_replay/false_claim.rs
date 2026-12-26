@@ -98,24 +98,16 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("identity rows")
-        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-        .expect("identities.json");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("equality rows")
-        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
-        .expect("equality.json");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identity rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("identities.json");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("equality.json");
     let result = crate::model_intake_support::replay_model_trace_from_package(
         wire,
         fsl_replay::HandoffSupply {

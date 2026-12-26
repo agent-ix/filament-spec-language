@@ -184,7 +184,8 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
         let request_path = write(directory.path(), &request);
         let mut negotiate = crate::negotiation::Fr290;
         let mut run_request = command::RunRequest::new(&request_path, &mut negotiate);
-        let output = command::run(&mut run_request).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let output =
+            command::run(&mut run_request).unwrap_or_else(|error| panic!("{name}: {error}"));
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
             .unwrap_or_else(|error| panic!("{name}: strict native result: {error}"));
@@ -202,7 +203,9 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
 
 fn assessed_root() -> fsl_replay::protocol_analysis::AssessedRootDraft {
     use filament_exact::{EffectiveId, OriginalDeclarationKey, UniverseId};
-    use fsl_replay_base::test_support::{fixture_bounds, fixture_object_reference, fixture_storage};
+    use fsl_replay_base::test_support::{
+        fixture_bounds, fixture_object_reference, fixture_storage,
+    };
 
     let (bounds, storage) = (fixture_bounds(), fixture_storage());
     let universe = UniverseId::construct(job_universe_key(), bounds, storage).unwrap();

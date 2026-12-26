@@ -27,8 +27,8 @@ use crate::analyze_cli_support::{Workspace, HANDOFF};
 use crate::recording_fixture::native_fixture_bounds;
 
 pub(super) use crate::recording_fixture::origin::{
-    advance, authored_checkpoint, authored_observation, authored_retry_checkpoint,
-    raw_step, with_fixture_routes, with_fixture_routes_and_subject_for,
+    advance, authored_checkpoint, authored_observation, authored_retry_checkpoint, raw_step,
+    with_fixture_routes, with_fixture_routes_and_subject_for,
     with_fixture_routes_and_unbound_subject_for, with_fixture_routes_for, FinalCheckpoint,
     FixtureModel, EXECUTION_INSTANCE, PAY,
 };
@@ -314,8 +314,11 @@ pub(super) fn authored_mixed_checkpoint(
     assert_eq!(definitions.len(), expected_count);
     let root = crate::route::TestRoot::with_cancel(cancel);
     let mut ctx = root.exec();
-    let mut initial = system.try_initial(&mut ctx).expect("actual initial states")
-        .into_iter().enumerate();
+    let mut initial = system
+        .try_initial(&mut ctx)
+        .expect("actual initial states")
+        .into_iter()
+        .enumerate();
     let (selector, mut state) = initial.next().expect("the actual initial selector");
     assert!(initial.next().is_none(), "one supplied initial snapshot");
     drop(initial);
@@ -791,8 +794,13 @@ finish Done as (done: Boolean) { done };
 pub(super) fn complete_recording(system: &ProtocolSystem<'_, Sc>) -> Value {
     let bounds = native_fixture_bounds(system);
     let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
-    let (selector, initial) = system.try_initial(&mut ctx).expect("initial states")
-        .into_iter().enumerate().next().expect("initial selector");
+    let (selector, initial) = system
+        .try_initial(&mut ctx)
+        .expect("initial states")
+        .into_iter()
+        .enumerate()
+        .next()
+        .expect("initial selector");
     let (work, after_work) = advance(system, &initial, |step| {
         step.kind() == StepKind::Event
             && matches!(

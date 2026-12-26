@@ -5,13 +5,15 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunRequest,
-    ClauseRunSource, ClauseRunStage, DependencyInput, OverObject,
-    ParseRequest, SpineLimits, StateClauseExecutionPoints,
+    self, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunRequest, ClauseRunSource,
+    ClauseRunStage, DependencyInput, OverObject, ParseRequest, SpineLimits,
+    StateClauseExecutionPoints,
+};
+use fsl_replay_base::test_support::FixtureContext;
+use fsl_replay_clause::spine::clause::{
+    run_package_temporal, ClauseRunReport, PackageTemporalRequest,
 };
 use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
-use fsl_replay_clause::spine::clause::{run_package_temporal, ClauseRunReport, PackageTemporalRequest};
-use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{meaning, ModelPackageInput};
 use fsl_semantics::model::observation::{
@@ -160,8 +162,9 @@ fn inputs(
     storage: &filament_exact::StorageBudget,
 ) -> Inputs {
     let package = model();
-    let packages = fsl_model_intake::package_input_from_documents([package.as_slice()], bounds, storage)
-        .expect("the Counter package is valid");
+    let packages =
+        fsl_model_intake::package_input_from_documents([package.as_slice()], bounds, storage)
+            .expect("the Counter package is valid");
     let documents: Vec<(DocumentRef, Vec<u8>)> = values
         .iter()
         .map(|(label, value)| snapshot(label, value))
@@ -221,7 +224,10 @@ fn run_source(source: &str, values: &[(&str, &str)]) -> ClauseRunReport {
 /// under `Kernel`.
 fn run_kernel_package(values: &[(&str, &str)]) -> ClauseRunReport {
     let fixture = FixtureContext::new();
-    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
+    let mut context = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let inputs = inputs(values, context.bounds(), context.builder());
     let identity = identity();
     let limits = SpineLimits::default();
@@ -236,9 +242,15 @@ fn run_kernel_package(values: &[(&str, &str)]) -> ClauseRunReport {
     )
     .expect("the unit parses")
     .into_value();
-    let models = spine::select(&parsed, &inputs.packages, limits.model, context.bounds(), context.builder())
-        .expect("the model selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &inputs.packages,
+        limits.model,
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the model selects")
+    .into_value();
     let checked = spine::check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,

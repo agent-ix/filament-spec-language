@@ -45,11 +45,11 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
-    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef,
-    CheckedHybridClaim, CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp,
-    ContinuousVariable, HybridActivation, HybridCapture, HybridClock, HybridFairness,
-    HybridFormula, HybridInterval, HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex,
-    ResetConstraint, TransitionIndex, VariableClass, VariableIndex,
+    hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim,
+    CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
+    HybridActivation, HybridCapture, HybridClock, HybridFairness, HybridFormula, HybridInterval,
+    HybridModelIndex, HybridTerm, InitialEntry, LogicOp, ModeIndex, ResetConstraint,
+    TransitionIndex, VariableClass, VariableIndex,
 };
 
 /// The hybrid models and claims of an admitted package.
@@ -168,7 +168,9 @@ fn type_refusal(error: crate::reader_protocol_projection::TypeError) -> HybridRe
         }
         crate::reader_protocol_projection::TypeError::Unsupported => HybridReadError::Fault(SHAPE),
         crate::reader_protocol_projection::TypeError::Fault(fault) => HybridReadError::Fault(fault),
-        crate::reader_protocol_projection::TypeError::Stopped(stop) => HybridReadError::Stopped(stop),
+        crate::reader_protocol_projection::TypeError::Stopped(stop) => {
+            HybridReadError::Stopped(stop)
+        }
     }
 }
 
@@ -477,7 +479,10 @@ enum Route<'p, 'i> {
     Native(&'p NativeTypePreparation<'i>),
     /// The caller's bounds and storage owner; an item-scoped read may also
     /// enforce its domain node limit.
-    Plain(&'p filament_exact::Bounds, &'p filament_exact::StorageBudget),
+    Plain(
+        &'p filament_exact::Bounds,
+        &'p filament_exact::StorageBudget,
+    ),
 }
 
 impl<'p, 'i> Reader<'p, 'i> {
@@ -752,7 +757,10 @@ impl Reader<'_, '_> {
             let used = self.used.get().saturating_add(1);
             self.used.set(used);
             if used > limit {
-                return Err(HybridReadError::Limit { limit, actual: used });
+                return Err(HybridReadError::Limit {
+                    limit,
+                    actual: used,
+                });
             }
         }
         Ok(())

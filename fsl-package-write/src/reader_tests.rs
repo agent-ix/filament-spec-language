@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 mod bare;
-mod occurrence_source;
 mod bare_units;
+mod occurrence_source;
 mod source_enum_catalog;
-mod verification_plan_structural;
 mod timed_model_writer;
+mod verification_plan_structural;
 
 mod projection_order_tests;
-
 
 #[path = "reader_tests/location_tests.rs"]
 mod location_tests;

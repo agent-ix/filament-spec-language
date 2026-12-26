@@ -32,14 +32,22 @@ pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::SourceC
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
+    PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+        &bounds,
+        &storage,
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
 
 /// `declarations` through S1 to S4 and the v2 emitter, with nothing omitted.
@@ -637,8 +645,16 @@ fn emission_retains_unit_and_dimension_identity_roles() {
                 let Some(NominalPayload::Unit(payload)) = source.nominal_payload() else {
                     panic!("unit edge payload")
                 };
-                assert_eq!(scale, &checked_rational(payload.factor(), &bounds, &storage).expect("an admissible rational"));
-                assert_eq!(offset, &checked_rational(payload.offset(), &bounds, &storage).expect("an admissible rational"));
+                assert_eq!(
+                    scale,
+                    &checked_rational(payload.factor(), &bounds, &storage)
+                        .expect("an admissible rational")
+                );
+                assert_eq!(
+                    offset,
+                    &checked_rational(payload.offset(), &bounds, &storage)
+                        .expect("an admissible rational")
+                );
             }
         }
     }
@@ -760,7 +776,14 @@ fn equality_fact_witness_join_refuses_missing_foreign_and_mismatched_rows() {
     let rows = emission.equality_producer_identity_rows();
     assert!(!rows.is_empty());
 
-    let missing = equality_fact_witness_rows(&graph, &std::collections::HashMap::new(), &[], rows, &bounds, &storage);
+    let missing = equality_fact_witness_rows(
+        &graph,
+        &std::collections::HashMap::new(),
+        &[],
+        rows,
+        &bounds,
+        &storage,
+    );
     assert!(matches!(
         missing,
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
@@ -779,8 +802,14 @@ fn equality_fact_witness_join_refuses_missing_foreign_and_mismatched_rows() {
         "dimension Time; unit s : Time = rational(1, 1);\n\
          function quantity using v(a: Quantity<s>, b: Quantity<s>): Boolean pure { a = b }",
     );
-    let mismatched =
-        equality_fact_witness_rows(&other, &std::collections::HashMap::new(), &[], rows, &bounds, &storage);
+    let mismatched = equality_fact_witness_rows(
+        &other,
+        &std::collections::HashMap::new(),
+        &[],
+        rows,
+        &bounds,
+        &storage,
+    );
     assert!(matches!(
         mismatched,
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
@@ -1509,33 +1538,48 @@ fn length_units() -> (
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
     let owner = json!({"kind": "source", "authority": "a", "identity": "u", "package_name": "pkg"});
-    let length = DimensionPreimage::from_json(json!({
-        "version": "filament.dimension-node/v1",
-        "owner": owner,
-        "qualified_declaration": ["Example", "Length"],
-        "terms": [],
-    }), &bounds, &storage)
+    let length = DimensionPreimage::from_json(
+        json!({
+            "version": "filament.dimension-node/v1",
+            "owner": owner,
+            "qualified_declaration": ["Example", "Length"],
+            "terms": [],
+        }),
+        &bounds,
+        &storage,
+    )
     .expect("a base dimension");
-    let length_key = length.key(&bounds, &storage).expect("a dimension declaration key");
+    let length_key = length
+        .key(&bounds, &storage)
+        .expect("a dimension declaration key");
     let node_ref = |key: &NodeKey| {
-        fsl_foundation::node_wire::node_key_to_json(key, &bounds, &storage).expect("a structural fixture key")
+        fsl_foundation::node_wire::node_key_to_json(key, &bounds, &storage)
+            .expect("a structural fixture key")
     };
     let unit = |name: &str, target: Option<NodeKey>, scale: &str| {
-        UnitPreimage::from_json(json!({
-            "version": "filament.unit-node/v1",
-            "owner": owner,
-            "qualified_declaration": ["Example", name],
-            "dimension_node_id": node_ref(&length_key),
-            "target_unit_node_id": target.as_ref().map(node_ref),
-            "scale": {"numerator": scale, "denominator": "1"},
-            "offset": {"numerator": "0", "denominator": "1"},
-        }), &bounds, &storage)
+        UnitPreimage::from_json(
+            json!({
+                "version": "filament.unit-node/v1",
+                "owner": owner,
+                "qualified_declaration": ["Example", name],
+                "dimension_node_id": node_ref(&length_key),
+                "target_unit_node_id": target.as_ref().map(node_ref),
+                "scale": {"numerator": scale, "denominator": "1"},
+                "offset": {"numerator": "0", "denominator": "1"},
+            }),
+            &bounds,
+            &storage,
+        )
         .expect("a unit")
     };
     let metre = unit("metre", None, "1");
-    let metre_key = metre.key(&bounds, &storage).expect("a unit declaration key");
+    let metre_key = metre
+        .key(&bounds, &storage)
+        .expect("a unit declaration key");
     let kilometre = unit("kilometre", Some(metre_key.clone()), "1000");
-    let kilometre_key = kilometre.key(&bounds, &storage).expect("a unit declaration key");
+    let kilometre_key = kilometre
+        .key(&bounds, &storage)
+        .expect("a unit declaration key");
     let selection: NodeOwner = serde_json::from_value(owner).expect("an owner");
     let graph = admit_unit_graph(
         [(length, length_key)],
@@ -1544,10 +1588,13 @@ fn length_units() -> (
             (kilometre, kilometre_key.clone()),
         ],
         &OwnerSelection::new([selection]),
-     &bounds, &storage)
+        &bounds,
+        &storage,
+    )
     .expect("the unit graph admits");
     (
-        filament_semantic_value::quantity::UnitTable::declared(&graph, &bounds, &storage).expect("the generous fixture allowance admits"),
+        filament_semantic_value::quantity::UnitTable::declared(&graph, &bounds, &storage)
+            .expect("the generous fixture allowance admits"),
         ValueType::Quantity(filament_exact::UnitId::Declared(metre_key)),
         ValueType::Quantity(filament_exact::UnitId::Declared(kilometre_key)),
     )
@@ -1588,10 +1635,7 @@ fn a_converted_quantity_equality_converts_the_quantity_operand() {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         declarations.types = TypeEnvironment::default().with_units(units);
-        declarations.aliases = vec![
-            ("Length".to_owned(), metre),
-            ("Km".to_owned(), kilometre),
-        ];
+        declarations.aliases = vec![("Length".to_owned(), metre), ("Km".to_owned(), kilometre)];
         declarations.functions = vec![declared];
         let graph = declarations
             .check(
@@ -1670,14 +1714,21 @@ fn a_guard_over_an_integer_conversion_bounds_only_what_it_states() {
         .expect("S1 admits the unit");
         let raw = parsed.source().reference().clone();
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let refused =
-            PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
-                .expect("the unit assembles")
-                .check(
-                    CheckMode::Linked,
-                    CheckingLimits::default(),
-                    &fsl_semantics::check::test_support::ZeroRewardEvaluator,
-                );
+        let refused = PackageDeclarations::assemble(
+            raw,
+            "pkg".to_owned(),
+            unit,
+            Vec::new(),
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .expect("the unit assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        );
         assert!(refused.is_err(), "{body}: the body is not in [0, 3]");
     }
 }

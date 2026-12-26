@@ -91,7 +91,11 @@ fn ascending(wire: &Value, nodes: &[&Value]) -> Vec<NodeKey> {
     let graph = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage).unwrap();
     let keys: Vec<NodeKey> = nodes
         .iter()
-        .map(|node| graph.key_of_value(&node["node_id"], &bounds, &storage).unwrap())
+        .map(|node| {
+            graph
+                .key_of_value(&node["node_id"], &bounds, &storage)
+                .unwrap()
+        })
         .collect();
     assert!(
         keys.windows(2).all(|pair| pair[0] < pair[1]),
@@ -413,10 +417,15 @@ fn replicated_roles_emit_their_population_maximum_binder_and_lifetime() {
         reads(&lowered.wire, until, &binder["node_id"]),
         "the `until` term reads the role's binder"
     );
-    let graph = crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage).unwrap();
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&lowered.wire, &bounds, &storage).unwrap();
     let keys: BTreeSet<NodeKey> = roles
         .iter()
-        .map(|role| graph.key_of_value(&role["node_id"], &bounds, &storage).unwrap())
+        .map(|role| {
+            graph
+                .key_of_value(&role["node_id"], &bounds, &storage)
+                .unwrap()
+        })
         .collect();
     assert_eq!(keys.len(), 4, "four roles, four keys");
 }
@@ -1011,7 +1020,10 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
                 },
             ),
         ),
-        ("emit_package", emit_package(&combined_package, whole_unit).map(std::sync::Arc::new)),
+        (
+            "emit_package",
+            emit_package(&combined_package, whole_unit).map(std::sync::Arc::new),
+        ),
     ] {
         assert!(
             matches!(result, Err(EmitRefusal::ProtocolResultsRequired)),
@@ -1309,7 +1321,6 @@ fn protocol_results_preserve_independent_emission_when_a_join_is_refused() {
         "the dependent refusal locus is the predicate's Broken reference"
     );
 }
-
 
 /// The `control` node of `wire` whose declaration is `path`.
 fn control_at<'w>(wire: &'w Value, path: &[&str]) -> &'w Value {
@@ -1770,10 +1781,7 @@ fn an_unstable_fifo_key_refuses_at_the_key() {
                 panic!("the retained FIFO key type is composite: {key_type:?}");
             };
             assert_eq!(declaration.package(), "pkg");
-            assert_eq!(
-                declaration.view().path().count(),
-                1
-            );
+            assert_eq!(declaration.view().path().count(), 1);
             assert!(matches!(
                 declaration.view().path().next(),
                 Some(filament_exact::PathSegmentView::Text("WithFloat"))

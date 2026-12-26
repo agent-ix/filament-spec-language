@@ -118,10 +118,7 @@ fn literal_loop_invariants_preserve_source_results_after_source_deletion() {
             }
             let package = package_after_source_deletion(&ws, &path);
             assert_eq!(package.exit, source.exit, "{}", package.document());
-            assert_eq!(
-                package.stdout, source.stdout,
-                "whole serialized result"
-            );
+            assert_eq!(package.stdout, source.stdout, "whole serialized result");
         }
     }
     assert!(
@@ -236,9 +233,12 @@ fn literal_loop_invariant_source_evaluator_needs_one_value_occurrence() {
         let evaluated = checked
             .evaluate_protocol_slot(proof.invariant(), vec![], &objects, &mut exec)
             .expect("literal evaluates");
-        assert!(matches!(evaluated.outcome,
+        assert!(
+            matches!(evaluated.outcome,
             filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(filament_exact::Value::Boolean(value)))
                 if value == (invariant == "true")),
-            "{invariant}: {:?}", evaluated.outcome);
+            "{invariant}: {:?}",
+            evaluated.outcome
+        );
     }
 }

@@ -1018,7 +1018,10 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
 fn native_run_integer_bits_limit_reaches_evaluation() {
     let recorded = std::fs::read_to_string(RUN_FIXTURE).unwrap();
     let fixture = recorded.replace("type Digit = Int[0, 9];", "type Digit = Int[0, 7];");
-    assert_ne!(fixture, recorded, "the fixture's Digit bounds must be updated");
+    assert_ne!(
+        fixture, recorded,
+        "the fixture's Digit bounds must be updated"
+    );
     let sum = fixture.replace(
         "function seven using v(): Digit pure { 7 }",
         "function seven using v(): Digit pure { 4 + 4 - 1 }",

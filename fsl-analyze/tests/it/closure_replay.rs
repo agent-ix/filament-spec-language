@@ -5,14 +5,13 @@
 //! through `ModelTraceSubject` or, on the reference-literal source route,
 //! through the entry's own argument.
 
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
-use crate::route::TestRoot;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::diagnostic::Code;
-use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::{
     replay_checked_source_model_trace, replay_model_trace_with_temporal_selections,
     settle_model_check_over_stutter_closure, ClosureRule, ClosureStutter, CounterexampleKind,
@@ -21,6 +20,7 @@ use fsl_replay::{
     ModelTraceValue, ReplayLimits, ReplayRefusal, RunStats, StepSite, TemporalCounterexample,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::counter::{document, document_with_ranged_parameter, subject, value, CONTRACT};
@@ -42,13 +42,9 @@ fn copy_occurrence(
         storage,
     )
     .expect("fixture claim role copies within bounds");
-    let origin = filament_exact::Origin::construct(
-        role,
-        occurrence.origin().ordinal(),
-        bounds,
-        storage,
-    )
-    .expect("fixture claim origin copies within bounds");
+    let origin =
+        filament_exact::Origin::construct(role, occurrence.origin().ordinal(), bounds, storage)
+            .expect("fixture claim origin copies within bounds");
     filament_semantic_value::provenance::OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(occurrence.node().view(), bounds, storage)
             .expect("fixture claim identity copies within bounds"),
@@ -364,7 +360,10 @@ fn the_native_admit_entry_refuses_a_closure_lasso_at_its_alphabet() {
     let system = system(&fixture);
     let root = TestRoot::new();
     let letters = system
-        .clause_letters(&fixture.package.checked().temporal_clauses()[0], &root.exec())
+        .clause_letters(
+            &fixture.package.checked().temporal_clauses()[0],
+            &root.exec(),
+        )
         .expect("the clause's letters");
     let Err(ReplayRefusal::ModelTrace(refusal)) = fsl_replay::evaluate_model_trace(
         &system,
@@ -636,7 +635,7 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("fixture claim identity copies within bounds");
+    .expect("fixture claim identity copies within bounds");
     let root = TestRoot::new();
     let settled = settle_model_check_over_stutter_closure(
         ModelCheckOutcome::Violated {

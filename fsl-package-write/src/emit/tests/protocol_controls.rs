@@ -122,9 +122,12 @@ fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
             )),
         ],
     );
-    let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) else {
         panic!("the connection fixture normalizes");
     };
     SelectedModel {
@@ -172,7 +175,9 @@ fn a_channel_emits_only_its_declared_connection_reference() {
         unit,
         vec![channel_connection_model()],
         Vec::new(),
-     &bounds, &storage)
+        &bounds,
+        &storage,
+    )
     .expect("I1 admits the model")
     .check(
         CheckMode::Linked,
@@ -740,7 +745,8 @@ fn a_missing_or_second_queue_is_refused_by_i2() {
                 .filter(|node| node["semantic_form"] == "channel")
                 .collect::<Vec<_>>();
             channels.sort_by_key(|node| {
-                fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage).unwrap()
+                fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage)
+                    .unwrap()
             });
             channels[0]
         } else {
@@ -1399,8 +1405,12 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
             )),
         ],
     );
-    let NormalizeOutcome::Completed(view) = normalize(&model, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
-    else {
+    let NormalizeOutcome::Completed(view) = normalize(
+        &model,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) else {
         panic!("the related-by model normalizes");
     };
     let source = "language \"ix:native\" edition \"1-draft\";\n\
@@ -1435,7 +1445,9 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
             type_invariants: Vec::new(),
         }],
         Vec::new(),
-     &bounds, &storage)
+        &bounds,
+        &storage,
+    )
     .expect("I1 admits the model")
     .check(
         CheckMode::Linked,
@@ -2040,7 +2052,11 @@ fn two_contracts_are_listed_in_digest_order_whatever_the_source_order() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|member| graph.key_of_value(&member["target"], &bounds, &storage).unwrap())
+            .map(|member| {
+                graph
+                    .key_of_value(&member["target"], &bounds, &storage)
+                    .unwrap()
+            })
             .collect::<Vec<NodeKey>>()
     };
     let forward = contracts("Alpha, Beta");

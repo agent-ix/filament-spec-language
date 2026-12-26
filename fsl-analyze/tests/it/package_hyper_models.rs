@@ -135,8 +135,10 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     .collect();
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, &packages, limits).expect("package");
-    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
-    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
+    let witness_bounds =
+        filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
@@ -251,8 +253,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .expect("bounded type environment copy");
     let mut copied_simulation = source_simulation.clone();
     copied_simulation.input.types = &copied_types;
-    let copied_system = ModelSystem::new(copied_simulation, &mut exec)
-        .expect("source system over copied types");
+    let copied_system =
+        ModelSystem::new(copied_simulation, &mut exec).expect("source system over copied types");
     for parameter in package_source_clause.parameters() {
         let object = parameter.object();
         let stored = input
@@ -333,13 +335,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         });
     }
     let letters =
-        CheckedHyperLetters::for_evaluator(
-            &bare,
-            clause,
-            package_systems.iter().collect(),
-            &exec,
-        )
-        .expect("package letters");
+        CheckedHyperLetters::for_evaluator(&bare, clause, package_systems.iter().collect(), &exec)
+            .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
         source_evaluator_clause,
@@ -351,11 +348,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     for system in &package_systems {
         let initial = system
             .try_initial(&mut exec)
-                        .expect("the fixture native initial domain constructs")
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("initial Vault");
-        let initial_key = system.canonical_state_key(&initial, &exec).expect("initial key");
+        let initial_key = system
+            .canonical_state_key(&initial, &exec)
+            .expect("initial key");
         let mut seen = StateKeySet::default();
         seen.insert(initial_key);
         let mut states = vec![initial];
@@ -423,9 +422,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 .map(|subject| {
                     fsl_replay::checked_subject(
                         &subject.simulation,
-                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
                     )
-                        .expect("native package subject")
+                    .expect("native package subject")
                 })
                 .collect(),
             claim: occurrence.clone(),
@@ -465,7 +468,11 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 .iter()
                 .map(|subject| ModelSubject {
                     simulation: subject.simulation.clone(),
-                    proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    proof_bounds: subject
+                        .proof_bounds
+                        .iter()
+                        .map(FixtureCheckedCopy::fixture_copy)
+                        .collect(),
                 })
                 .collect(),
             letters: &letters,

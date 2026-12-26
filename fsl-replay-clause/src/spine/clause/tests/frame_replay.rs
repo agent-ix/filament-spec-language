@@ -8,26 +8,34 @@
 
 use super::frame::{identifier, object, snapshot};
 use super::*;
-pub(super) use crate::wire_fixture::{IDENTITY, witness_source, request_from_package};
-use crate::wire_fixture::AUTHORITY;
-use fsl_replay_spine::spine::OperationName;
-use fsl_replay_base::result::ReplaySource;
-use fsl_replay_base::witness::{ClaimedChange, FamilyPayload, FrameCounterexample, WitnessEnvelope, WitnessPacket};
-use fsl_replay_base::target::{FrameOperation, ReplayTarget};
-use fsl_replay_base::result::{DisagreementCause, ReplayResult, ReplayResultVerdict, WitnessSettlement};
-use fsl_replay_base::identity::ProfileSelection;
-use fsl_replay_base::request::ReplayRequestRefusal;
-use fsl_replay_certificate_check::execute::refusal::{ReplayRefusal, causes::FrameIdentityMismatch};
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use crate::spine::clause::FrameReplayResult;
+use crate::wire_fixture::AUTHORITY;
+pub(super) use crate::wire_fixture::{request_from_package, witness_source, IDENTITY};
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::model::observation::{AdmissionFailure, FrameChange, SelectedObject};
+use fsl_replay_base::identity::ProfileSelection;
+use fsl_replay_base::request::ReplayRequestRefusal;
+use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::result::{
+    DisagreementCause, ReplayResult, ReplayResultVerdict, WitnessSettlement,
+};
+use fsl_replay_base::target::{FrameOperation, ReplayTarget};
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::witness::{
+    ClaimedChange, FamilyPayload, FrameCounterexample, WitnessEnvelope, WitnessPacket,
+};
+use fsl_replay_certificate_check::execute::refusal::{
+    causes::FrameIdentityMismatch, ReplayRefusal,
+};
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
+use fsl_replay_spine::spine::OperationName;
+use fsl_semantics::model::observation::{AdmissionFailure, FrameChange, SelectedObject};
 
-fn admit_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> fsl_semantics::model::intake::ModelPackageInput {
+fn admit_packages<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> fsl_semantics::model::intake::ModelPackageInput {
     let fixture = FixtureContext::new();
     fsl_model_intake::package_input(documents, fixture.bounds(), fixture.storage())
         .expect("fixture model packages admit")
@@ -50,7 +58,6 @@ fn replay_frame(
         fixture.bounds().cancel(),
     )
 }
-
 
 /// A compiled ConfigVersion unit and what a request needs to recompile it.
 pub(super) struct Unit {
@@ -178,7 +185,7 @@ fn emitted_node(unit: &Unit, form: &str) -> filament_exact::NodeKey {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("every operand slot names a row entry");
+    .expect("every operand slot names a row entry");
     let nodes: Vec<&serde_json::Value> = package["semantic_graph"]["nodes"]
         .as_array()
         .expect("the package lists its nodes")
@@ -193,9 +200,9 @@ fn emitted_node(unit: &Unit, form: &str) -> filament_exact::NodeKey {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the emitted graph")
-        .key_of_value(&node["node_id"], fixture.bounds(), fixture.storage())
-        .expect("a node id")
+    .expect("the emitted graph")
+    .key_of_value(&node["node_id"], fixture.bounds(), fixture.storage())
+    .expect("a node id")
 }
 
 /// The `frame_operation` replay target for `Config::ConfigVersion::attemptUpdate`.
@@ -301,7 +308,6 @@ pub(super) fn withhold(wire: &mut ReplayRequestWire, reference: &DocumentRef) {
     });
 }
 
-
 /// FR-098's request for `source_bytes`, with the domain
 /// package and `documents` in the byte provision.
 pub(super) fn request(
@@ -312,18 +318,21 @@ pub(super) fn request(
 ) -> ReplayRequestWire {
     let fixture = FixtureContext::new();
     let exec = fixture.exec();
-    let package = fsl_replay_engine::compile_entry::compile_package(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: fsl_foundation::SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: source_bytes,
-        },
-        &admit_packages([domain_document]),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        fsl_replay_base::bounds::ReplayLimits::default(),
-    ), &exec)
+    let package = fsl_replay_engine::compile_entry::compile_package(
+        fsl_replay_spine::spine::compile::CompileRequest::new(
+            fsl_replay_spine::spine::compile::CompileUnit {
+                source: fsl_foundation::SourceIdentity::new(AUTHORITY, IDENTITY),
+                package_name: "fixture".to_owned(),
+                path: IDENTITY,
+                bytes: source_bytes,
+            },
+            &admit_packages([domain_document]),
+            &fsl_replay_spine::spine::DependencyInput::default(),
+            fsl_replay_base::limits::spine_limits::StageLimits::default(),
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        ),
+        &exec,
+    )
     .expect("actual frame source package");
     request_from_package(
         package.package().bytes(),
@@ -333,7 +342,6 @@ pub(super) fn request(
         target,
     )
 }
-
 
 /// The envelope carrying `payload`, from `source_bytes`,
 /// its `clause_node` and `occurrence_key` the payload's frame node and
@@ -365,8 +373,13 @@ fn envelope_with(
     );
     adjust(&mut packet);
     let fixture = FixtureContext::new();
-    WitnessEnvelope::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default(), fixture.bounds(), fixture.storage())
-        .expect("a complete packet reconstructs")
+    WitnessEnvelope::reconstruct(
+        packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("a complete packet reconstructs")
 }
 
 /// A complete packet carrying `payload`, from
@@ -399,8 +412,12 @@ pub(super) fn packet<P: FamilyPayload>(
         backend: Some("kani-backend-1".to_owned()),
         trace_position: Some(None),
         source: Some(match source {
-            ReplaySource::Witness(witness) => fsl_replay_base::witness::EnvelopeSource::Witness(witness),
-            ReplaySource::Input(assignments) => fsl_replay_base::witness::EnvelopeSource::Input(assignments),
+            ReplaySource::Witness(witness) => {
+                fsl_replay_base::witness::EnvelopeSource::Witness(witness)
+            }
+            ReplaySource::Input(assignments) => {
+                fsl_replay_base::witness::EnvelopeSource::Input(assignments)
+            }
             ReplaySource::ClaimFree => {
                 panic!("counterexample envelopes cannot carry claim-free sources")
             }
@@ -502,7 +519,11 @@ fn case_in(
 }
 
 fn replay(case: Case) -> Result<FrameReplayResult, ReplayRefusal> {
-    replay_frame(case.wire, &case.envelope, fsl_replay_base::bounds::ReplayLimits::default())
+    replay_frame(
+        case.wire,
+        &case.envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
 }
 
 fn witness_arm(result: &FrameReplayResult) -> &fsl_replay_base::result::WitnessArmResult {
@@ -812,7 +833,12 @@ fn an_envelope_clause_node_other_than_the_frame_refuses_before_recompiling() {
     let stale = envelope_with(&unit.bytes, witness_source(), payload, |packet| {
         packet.clause_node = Some(other_frame.clone());
     });
-    let refusal = replay_frame(wire, &stale, fsl_replay_base::bounds::ReplayLimits::default()).unwrap_err();
+    let refusal = replay_frame(
+        wire,
+        &stale,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap_err();
     assert!(
         matches!(
             &refusal,
@@ -840,16 +866,18 @@ fn an_envelope_occurrence_other_than_the_frame_occurrence_refuses_before_recompi
     let origin = payload.occurrence.origin();
     let other = OccurrenceKey::new(
         payload.occurrence.node().clone(),
-        fsl_replay_base::test_support::fixture_origin(
-            origin.role().as_str(),
-            origin.ordinal() + 1,
-        ),
+        fsl_replay_base::test_support::fixture_origin(origin.role().as_str(), origin.ordinal() + 1),
     );
     let occurrence = payload.occurrence.clone();
     let stale = envelope_with(&unit.bytes, witness_source(), payload, |packet| {
         packet.occurrence_key = Some(other.clone());
     });
-    let refusal = replay_frame(wire, &stale, fsl_replay_base::bounds::ReplayLimits::default()).unwrap_err();
+    let refusal = replay_frame(
+        wire,
+        &stale,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap_err();
     assert!(
         matches!(
             &refusal,
@@ -972,11 +1000,8 @@ fn an_inherited_operation_is_selected_by_its_declaring_object() {
 /// over `Config`, replayed over `unit`; the refusal it settles.
 fn refuse_target(unit: Unit, object: &str, operation_name: &str) -> ReplayRefusal {
     let target = ReplayTarget::FrameOperation(FrameOperation {
-        object: fsl_foundation::QualifiedName::new(vec![
-            identifier("Config"),
-            identifier(object),
-        ])
-        .unwrap(),
+        object: fsl_foundation::QualifiedName::new(vec![identifier("Config"), identifier(object)])
+            .unwrap(),
         operation: identifier(operation_name),
     });
     replay(case_in(
@@ -1089,12 +1114,18 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
             );
             if replace_node {
                 let fixture = FixtureContext::new();
-                let mut packet = case.envelope.to_packet(fixture.bounds(), fixture.storage()).expect("external target packet");
-                packet.clause_node = Some(
-                    fsl_replay_base::test_support::fixture_node(9),
-                );
-                case.envelope =
-                    WitnessEnvelope::reconstruct(packet, fsl_replay_base::bounds::ReplayLimits::default(), fixture.bounds(), fixture.storage()).unwrap();
+                let mut packet = case
+                    .envelope
+                    .to_packet(fixture.bounds(), fixture.storage())
+                    .expect("external target packet");
+                packet.clause_node = Some(fsl_replay_base::test_support::fixture_node(9));
+                case.envelope = WitnessEnvelope::reconstruct(
+                    packet,
+                    fsl_replay_base::bounds::ReplayLimits::default(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap();
             }
             let refusal = replay(case).unwrap_err();
             match (&request_target, source, &refusal) {
@@ -1116,7 +1147,10 @@ fn a_frame_replay_refuses_other_targets_before_the_recompile() {
                 ) => {
                     assert_eq!(**target, request_target);
                     assert_eq!(*entry, fsl_replay_base::target::ReplayEntry::ReplayFrame);
-                    assert_eq!(*member, fsl_replay_base::target::TargetMember::FrameOperation);
+                    assert_eq!(
+                        *member,
+                        fsl_replay_base::target::TargetMember::FrameOperation
+                    );
                     assert_eq!(target.member().unwrap().pointer(), "/replay/function");
                     assert_eq!(refusal.cause(), Some("unknown-member"));
                 }
@@ -1198,8 +1232,12 @@ fn an_input_arm_envelope_settles_the_input_arm() {
     let case = case(forbidden_parent_change(), child_change("parent"));
     let payload = case.envelope.family_payload().clone();
     let envelope = envelope(&case.unit.bytes, ReplaySource::Input(Vec::new()), payload);
-    let result = replay_frame(case.wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the replay settles");
+    let result = replay_frame(
+        case.wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the replay settles");
     let ReplayResult::Input(arm) = result.result() else {
         panic!("expected the input arm, got {:?}", result.result());
     };

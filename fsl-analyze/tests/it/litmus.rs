@@ -814,12 +814,13 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         Err(shared_world::UnitFailure::Stopped(stop)) => std::panic::panic_any(stop),
         Err(failure) => panic!("the library assembles: {failure:?}"),
     };
-    let graph = declarations.check(
-        CheckMode::Linked,
-        CheckingLimits::default(),
-        &fsl_eval::value::S6aRewardEvaluator,
-    )
-    .expect("the library checks");
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_eval::value::S6aRewardEvaluator,
+        )
+        .expect("the library checks");
     let library = CheckedPackage::link(graph);
     let emission = emit(
         &library,

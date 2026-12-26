@@ -94,7 +94,7 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
                 .key_in_row(at, &id, fixture_bounds(), fixture_storage())
                 .expect("the admitted task row identity fits fixture bounds")
                 == target)
-            .then_some(at)
+                .then_some(at)
         })
         .expect("the exact authenticated task node, resolving its own operand row");
     assert_eq!(
@@ -105,7 +105,8 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, V2ReadLimits::fixture())
         .expect("exact integer beyond native u64 remains a strictly admitted task fact");
     let original_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
+    let (_, original_storage) =
+        V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(workspace.path(&format!("{HANDOFF}/identities.json"))).unwrap(),
         &admitted,

@@ -58,7 +58,9 @@ fn f1_lying_letters_certificate_is_rejected() {
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
-    let own = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the package's letters");
+    let own = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("the package's letters");
     let own_item = ModelCheckItem::Clause {
         clause: honest.clause(),
         letters: &own,
@@ -126,18 +128,13 @@ fn f4_invariant_named_by_a_weaker_invariant_is_rejected() {
     let mut states = forged.states.clone();
     states.sort();
     assert_eq!(states, expected, "keyed by AtMostTwo's root");
-    super::assert_temporal_check(
-        &check(&world.request(forged_item), &forged),
-        &bad,
-    );
+    super::assert_temporal_check(&check(&world.request(forged_item), &forged), &bad);
 
     super::assert_temporal_check(
         &check(
-            &world.request(
-                ModelCheckItem::Invariant {
-                    clause: InvariantClause::of(two),
-                },
-            ),
+            &world.request(ModelCheckItem::Invariant {
+                clause: InvariantClause::of(two),
+            }),
             &forged,
         ),
         &bad,

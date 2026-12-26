@@ -773,7 +773,7 @@ fn the_declarations_of_each_unit_of_a_package_are_emitted_on_its_own_types() {
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     )
-        .expect("each source reference resolves through its holder's operand row");
+    .expect("each source reference resolves through its holder's operand row");
     let delays = probabilistic(&wire, "delay_distribution");
     assert_eq!(delays.len(), 2);
     assert_eq!(probabilistic(&wire, "random_parameter").len(), 2);

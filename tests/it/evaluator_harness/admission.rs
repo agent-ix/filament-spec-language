@@ -16,8 +16,7 @@ use filament_eval_corpus::{
 use filament_exact::{Cancel, LimitKind, NodeKey, Value, ValueLimits};
 use fsl_foundation::Setting;
 use fsl_replay::spine::{
-    self, CheckedUnit, DependencyInput, FrontEndFailure, ParseRequest, SpineLimits,
-    SuppliedLibrary,
+    self, CheckedUnit, DependencyInput, FrontEndFailure, ParseRequest, SpineLimits, SuppliedLibrary,
 };
 use fsl_replay::WitnessValue;
 use fsl_replay::{

@@ -22,8 +22,8 @@ use ix_trace_rs::trace;
 
 use crate::derived_request_support::{derived_items_borrowed, model_obligation};
 use crate::refinement_fixture::{cas_refines_counter, mutated, World};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_replay_base::test_support::prelude::FixtureContext;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
 
@@ -243,8 +243,7 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
     let subject = subject(&world);
     let root = crate::route::TestRoot::new();
     let exec = root.exec();
-    let context = SubjectContext::new(&subject, &exec)
-        .expect("the package emits");
+    let context = SubjectContext::new(&subject, &exec).expect("the package emits");
     let refinement = world.refinement();
     let (zero, one) = (world.abstract_initial(), world.abstract_initial_one());
     assert_ne!(zero, one);

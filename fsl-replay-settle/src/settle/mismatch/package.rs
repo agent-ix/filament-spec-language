@@ -5,8 +5,8 @@ use filament_contract_model::{
     CheckedComponentClause, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
     CheckedFairnessKind, NativeJoinLocus, NativeJoinLocusSource,
 };
-use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
 use filament_exact::{Bounds, StorageBudget};
+use filament_exact::{Identifier, NodeKey, Stop, StorageLease};
 use fsl_package::{AnalysisView, BarePackage, CompositionMemberValue, CompositionView};
 use fsl_package_base::wire_id::{StructuralKeyMaterializationError, StructuralKeys};
 use fsl_semantics::check::{
@@ -15,8 +15,8 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::{
-    InterfaceMismatch, MismatchClauseFairness, MismatchFacts,
-    MismatchNeed, MismatchRefusal, MismatchSupply,
+    InterfaceMismatch, MismatchClauseFairness, MismatchFacts, MismatchNeed, MismatchRefusal,
+    MismatchSupply,
 };
 
 /// A package-native mismatch read preserves its original admission refusal.
@@ -72,7 +72,9 @@ impl PackageMismatchRefusal {
             | Self::Context(Context::Native(failure))
             | Self::Form(Form::Native(failure)) => failure.stop(),
             Self::Context(Context::Selection(failure))
-            | Self::Fairness(fsl_package::BareFairnessRefusal::Clause(Clause::Selection(failure)))
+            | Self::Fairness(fsl_package::BareFairnessRefusal::Clause(Clause::Selection(
+                failure,
+            )))
             | Self::Form(Form::Form(Clause::Selection(failure))) => failure.stop(),
             Self::Form(Form::Use(failure)) => failure.stop(),
             Self::Form(Form::Form(Clause::Stopped(stop)))
@@ -133,8 +135,7 @@ struct Work<'a> {
 impl Work<'_> {
     /// One step of the read: the caller's cancellation and deadline.
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
-        self.bounds.poll()
-            .map_err(PackageMismatchRefusal::Stopped)
+        self.bounds.poll().map_err(PackageMismatchRefusal::Stopped)
     }
     /// Admit `bytes` more working storage before a buffer grows.
     #[implements("FR-1051-AC-43")]
@@ -245,11 +246,8 @@ fn clause<'a, 'p>(
     }
     let component = work.text(target.component.as_ref())?;
     let name_text = work.text(name.name.as_ref())?;
-    let fairness = owner.temporal_clause_constraints_bounded(
-        &name.declaration,
-        work.bounds,
-        work.storage,
-    )?;
+    let fairness =
+        owner.temporal_clause_constraints_bounded(&name.declaration, work.bounds, work.storage)?;
     work.room(rows)?;
     let position = rows.len();
     rows.push(Clause {
@@ -274,9 +272,7 @@ struct BoundedWork<'a> {
 
 impl BoundedWork<'_> {
     fn visit(&mut self) -> Result<(), PackageMismatchRefusal> {
-        self.bounds
-            .poll()
-            .map_err(PackageMismatchRefusal::Stopped)
+        self.bounds.poll().map_err(PackageMismatchRefusal::Stopped)
     }
 
     fn retain(&mut self, bytes: usize) -> Result<(), PackageMismatchRefusal> {
@@ -289,7 +285,11 @@ impl BoundedWork<'_> {
             .map_err(PackageMismatchRefusal::Stopped)
     }
 
-    fn reserve<T>(&mut self, rows: &mut Vec<T>, extra: usize) -> Result<(), PackageMismatchRefusal> {
+    fn reserve<T>(
+        &mut self,
+        rows: &mut Vec<T>,
+        extra: usize,
+    ) -> Result<(), PackageMismatchRefusal> {
         self.retain(extra.saturating_mul(std::mem::size_of::<T>()))?;
         rows.try_reserve_exact(extra)?;
         Ok(())
@@ -368,7 +368,8 @@ fn clause_bounded<'a, 'p>(
     }
     let component = work.text(target.component.as_ref())?;
     let name_text = work.text(name.name.as_ref())?;
-    let fairness = owner.temporal_clause_constraints_bounded(&name.declaration, work.bounds, work.storage)?;
+    let fairness =
+        owner.temporal_clause_constraints_bounded(&name.declaration, work.bounds, work.storage)?;
     work.room(rows)?;
     let position = rows.len();
     rows.push(Clause {
@@ -396,7 +397,6 @@ struct Supply {
     granularity: filament_semantic_value::fairness::FairnessGranularity,
 }
 
-
 /// Read the original admitted declaration through bounded package readers.
 /// The branch is declaration-only: callers needing a selected component form
 /// must use a bounded form reader before settling that separate operation.
@@ -419,7 +419,9 @@ fn read_bounded(
     let mut work = BoundedWork {
         bounds,
         storage,
-        lease: storage.reserve(0).map_err(PackageMismatchRefusal::Stopped)?,
+        lease: storage
+            .reserve(0)
+            .map_err(PackageMismatchRefusal::Stopped)?,
         keys: StructuralKeys::default(),
     };
     work.visit()?;
@@ -490,13 +492,8 @@ fn read_bounded(
                 | (true, CompositionMemberValue::LivenessDependency(target)) => target,
                 _ => continue,
             };
-            let guarantee = clause_bounded(
-                root,
-                &view,
-                &target.guarantee,
-                &mut clauses,
-                &mut work,
-            )?;
+            let guarantee =
+                clause_bounded(root, &view, &target.guarantee, &mut clauses, &mut work)?;
             let on = clause_bounded(root, &view, &target.on, &mut clauses, &mut work)?;
             work.room(&mut needs)?;
             needs.push(Need { guarantee, on });
@@ -523,19 +520,16 @@ fn read_bounded(
             }
         }
     }
-    let components = fsl_semantics::check::strongly_connected_components_bounded(
-        &successors,
-        bounds,
-        storage,
-    )
-    .map_err(|failure| match failure {
-        fsl_semantics::check::BoundedCompositionGraphRefusal::Stopped(stop) => {
-            PackageMismatchRefusal::Stopped(stop)
-        }
-        fsl_semantics::check::BoundedCompositionGraphRefusal::Graph(error) => {
-            PackageMismatchRefusal::Graph(error)
-        }
-    })?;
+    let components =
+        fsl_semantics::check::strongly_connected_components_bounded(&successors, bounds, storage)
+            .map_err(|failure| match failure {
+            fsl_semantics::check::BoundedCompositionGraphRefusal::Stopped(stop) => {
+                PackageMismatchRefusal::Stopped(stop)
+            }
+            fsl_semantics::check::BoundedCompositionGraphRefusal::Graph(error) => {
+                PackageMismatchRefusal::Graph(error)
+            }
+        })?;
     for component in components {
         work.visit()?;
         if component.len() > 1 {
@@ -654,7 +648,8 @@ pub(in crate::settle) fn component<'a, 'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<ComponentFacts<'a>, InterfaceMismatch>, PackageMismatchRefusal> {
-    let read = read(root, claim, bounds, storage, Some(slot)).map_err(PackageMismatchRefusal::propagate_stop)?;
+    let read = read(root, claim, bounds, storage, Some(slot))
+        .map_err(PackageMismatchRefusal::propagate_stop)?;
     match read.mismatch {
         Some(mismatch) => Ok(Err(mismatch)),
         None => read
@@ -678,7 +673,8 @@ fn read<'a, 'p>(
     storage: &StorageBudget,
     selected_slot: Option<usize>,
 ) -> Result<Read<'a>, PackageMismatchRefusal> {
-    let lease = storage.reserve(0)
+    let lease = storage
+        .reserve(0)
         .map_err(PackageMismatchRefusal::Stopped)?;
     let mut work = Work {
         bounds,
@@ -906,13 +902,16 @@ fn read<'a, 'p>(
             if target.owner().admission_binding() != selected.owner.package().admission_binding() {
                 return Err(PackageMismatchRefusal::Selection);
             }
-            let model =
-                root.model_context_bounded(std::slice::from_ref(&target), work.bounds, work.storage)?;
-            let mut forms = selected
-                .owner
-                .temporal_clause_forms_bounded(
-                    &[selected.name], work.bounds, work.storage,
-                )?;
+            let model = root.model_context_bounded(
+                std::slice::from_ref(&target),
+                work.bounds,
+                work.storage,
+            )?;
+            let mut forms = selected.owner.temporal_clause_forms_bounded(
+                &[selected.name],
+                work.bounds,
+                work.storage,
+            )?;
             if forms.len() != 1 {
                 return Err(PackageMismatchRefusal::Selection);
             }

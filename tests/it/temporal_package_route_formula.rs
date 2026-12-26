@@ -175,16 +175,21 @@ fn the_call_measures_the_package_listing() {
         &[("Due", "authority")],
     );
     let read = built.read(&built.emission);
-    let package = EvidencePackage::from_read(
-        &read,
-        evidence_context.bounds(),
-        evidence_context.builder(),
-    )
-    .expect("the read-back package");
+    let package =
+        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder())
+            .expect("the read-back package");
     let [clause] = clause_ids(&package).try_into().expect("one clause");
-    let subject = package.subject(&clause, None, &evidence_context).expect("reads");
-    let view = package.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
-            .expect("the bounded view read finishes").expect("reads");
+    let subject = package
+        .subject(&clause, None, &evidence_context)
+        .expect("reads");
+    let view = package
+        .temporal_subject(
+            &clause,
+            evidence_context.bounds(),
+            evidence_context.builder(),
+        )
+        .expect("the bounded view read finishes")
+        .expect("reads");
     assert_eq!(
         subject.facts.formula(),
         &ClauseFormula::of_graph(view.formula_graph(), &evidence_context)
@@ -267,11 +272,7 @@ fn an_ambiguous_name_is_refused_by_the_read_route_only() {
     let same = same_named_clauses();
     let read = same.read(&same.emission);
     assert!(matches!(
-        EvidencePackage::from_read(
-            &read,
-            evidence_context.bounds(),
-            evidence_context.builder(),
-        ),
+        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder(),),
         Err(PackageMismatch::AmbiguousName)
     ));
     assert!(EvidencePackage::from_emission(
@@ -289,11 +290,7 @@ fn an_ambiguous_name_is_refused_by_the_read_route_only() {
     });
     let read = renamed.read(&renamed.emission);
     assert!(matches!(
-        EvidencePackage::from_read(
-            &read,
-            evidence_context.bounds(),
-            evidence_context.builder(),
-        ),
+        EvidencePackage::from_read(&read, evidence_context.bounds(), evidence_context.builder(),),
         Err(PackageMismatch::AmbiguousName)
     ));
 }
@@ -309,7 +306,9 @@ fn profile_selections_that_are_not_the_packages_are_refused() {
     let read = built.read(&built.emission);
     let mut selections = built.emission.temporal_rows().profile_selections().to_vec();
     selections.pop();
-    let wrong = built.emit_again().with_temporal_profile_selections(selections);
+    let wrong = built
+        .emit_again()
+        .with_temporal_profile_selections(selections);
     assert!(matches!(
         EvidencePackage::from_emission(
             &wrong,
@@ -502,8 +501,8 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             fixture.bounds(),
             fixture.storage(),
         )
-            .unwrap()
-            .into_value();
+        .unwrap()
+        .into_value();
         let checked = replay::check(
             fsl_replay::spine::CheckSubject {
                 parsed: &parsed,
@@ -542,13 +541,9 @@ fn supported_aggregate_samples_keep_exact_authored_use_labels() {
             fsl_package::SourceWitnessSupplier::new(&emission),
         )
         .unwrap();
-        let package = EvidencePackage::from_emission(
-            &emission,
-            &read,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .unwrap();
+        let package =
+            EvidencePackage::from_emission(&emission, &read, fixture.bounds(), fixture.storage())
+                .unwrap();
         let row = read
             .admitted()
             .temporal_clause_names()

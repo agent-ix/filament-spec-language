@@ -531,7 +531,7 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
                 fsl_replay_base::test_support::fixture_bounds(),
                 fsl_replay_base::test_support::fixture_storage(),
             )
-                .expect("the actual fixture request admits the original step locus"),
+            .expect("the actual fixture request admits the original step locus"),
         }),
         &mut output_admission,
     );

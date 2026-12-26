@@ -12,7 +12,10 @@ struct Reader<'a> {
     native: Option<&'a dyn NativeTypeProvision>,
     /// The read's bounds and storage owner, where neither provision lends
     /// its own.
-    exact: Option<(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget)>,
+    exact: Option<(
+        &'a filament_exact::Bounds,
+        &'a filament_exact::StorageBudget,
+    )>,
 }
 impl Reader<'_> {
     /// `construct`'s value under the bounds and storage owner of this read's
@@ -105,7 +108,9 @@ impl Reader<'_> {
                 Some(caller) => caller
                     .parse_integer(text)
                     .map_err(|_| TypeError::Preparation)?,
-                None => self.exact(|bounds, storage| crate::exact::integer(text, bounds, storage))?,
+                None => {
+                    self.exact(|bounds, storage| crate::exact::integer(text, bounds, storage))?
+                }
             }
         };
         parsed.ok_or_else(|| fault("reader-decimal-range-coefficient-is-an-integer"))
@@ -220,7 +225,9 @@ pub(super) fn decimal_range_type(
     reader.work(1)?;
     reader
         .exact(|bounds, storage| {
-            DecimalType::from_bounds(lower, upper, scale_min, scale_max, rounding, bounds, storage)
+            DecimalType::from_bounds(
+                lower, upper, scale_min, scale_max, rounding, bounds, storage,
+            )
         })?
         .map(ValueType::Decimal)
         .map_err(|_| fault("reader-decimal-range-bounds-are-valid"))

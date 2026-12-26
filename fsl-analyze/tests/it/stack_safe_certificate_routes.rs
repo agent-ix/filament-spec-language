@@ -2,6 +2,7 @@
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
 use crate::counter::CounterStarts as _;
+use crate::route::TestRoot;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::Activation;
@@ -18,7 +19,6 @@ use fsl_analyze::analyze::{
     NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -286,17 +286,19 @@ impl Counter {
     }
 
     fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the source model admits")
+        ModelSystem::new(
+            self.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the source model admits")
     }
 
     fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
         assert_identity_state_bound(&self.clause);
         // The owner bound for emitting and reading back the 100,000-deep
         // source: the readback alone was measured past 375 MiB.
-        let identity_storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Workspace,
-            1 << 30,
-        );
+        let identity_storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 30);
         let identity = ClauseIdentity::resolve_for_run(
             fsl_package::provide_package,
             &self.subject().simulation,
@@ -403,7 +405,9 @@ fn stack_safe_closure_certificate_deep() {
         );
         let system = world.system();
         let site = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(site, &TestRoot::new().exec()).expect("source atom letters");
+        let letters = system
+            .clause_letters(site, &TestRoot::new().exec())
+            .expect("source atom letters");
         let limits = world.identity_limits(&system);
         eprintln!(
             "closure deep: proof production started at {:?}",
@@ -449,7 +453,9 @@ fn stack_safe_component_certificate_deep() {
         let world = Counter::new(true);
         let system = world.system();
         let site = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(site, &TestRoot::new().exec()).expect("source atom letters");
+        let letters = system
+            .clause_letters(site, &TestRoot::new().exec())
+            .expect("source atom letters");
         let limits = world.identity_limits(&system);
         let ProofCertificate::Component(certificate) = world.proof(&letters, limits) else {
             panic!("the liveness clause produces a component certificate")

@@ -208,7 +208,6 @@ impl Choice for PlainChoice {
     }
 }
 
-
 trait MaskAdmission {
     type Error;
     fn new_root(&mut self) -> Result<(), Self::Error>;

@@ -176,7 +176,9 @@ impl SourceCheckedGraph {
             .at(&location)
             .iter()
             .filter_map(|(key, origin)| {
-                (key == node && OccurrenceRole::of(origin.role()) == Some(OccurrenceRole::Expression)).then_some(origin)
+                (key == node
+                    && OccurrenceRole::of(origin.role()) == Some(OccurrenceRole::Expression))
+                .then_some(origin)
             })
             .collect();
         if origins.is_empty() {

@@ -197,7 +197,9 @@ impl<'a> MapFunding<'a> {
         right: &filament_exact::EffectiveId,
     ) -> Result<bool, BuildError> {
         match self {
-            Self::Diagnostic(caller) => caller.effective_equal(left, right).map_err(BuildError::from),
+            Self::Diagnostic(caller) => caller
+                .effective_equal(left, right)
+                .map_err(BuildError::from),
             Self::Native(_) => {
                 for value in [left, right] {
                     self.work(1)?;

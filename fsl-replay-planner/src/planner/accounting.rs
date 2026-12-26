@@ -39,7 +39,9 @@ impl AccountingContext {
     ) -> RequestRefusal {
         match error {
             BoundedWireGraphError::Stop(stop) => RequestRefusal::stopped(stop, None),
-            BoundedWireGraphError::Graph(error) => Self::graph_error(error, pointer, identity_limit),
+            BoundedWireGraphError::Graph(error) => {
+                Self::graph_error(error, pointer, identity_limit)
+            }
         }
     }
 
@@ -57,9 +59,7 @@ impl AccountingContext {
 
     /// Borrow the original read limits and storage owner for a new planner
     /// admission, observing the operation's cancellation handle.
-    pub(super) fn read_context(
-        &self,
-    ) -> (Bounds, fsl_foundation::exec::StorageOwner) {
+    pub(super) fn read_context(&self) -> (Bounds, fsl_foundation::exec::StorageOwner) {
         (
             self.bounds.clone(),
             fsl_foundation::exec::StorageOwner::new(self.storage.clone(), "storage.builder_bytes"),
@@ -68,7 +68,9 @@ impl AccountingContext {
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn poll(&self) -> Result<(), RequestRefusal> {
-        self.bounds.poll().map_err(|stop| RequestRefusal::stopped(stop, None))
+        self.bounds
+            .poll()
+            .map_err(|stop| RequestRefusal::stopped(stop, None))
     }
 
     /// One unit of planner work of `_work` steps that processes `storage`
@@ -98,7 +100,10 @@ impl AccountingContext {
                     requested: Needed::Unrepresentable,
                 }))
             })?;
-            let mut held = self.held.lock().map_err(|_| RequestRefusal::BudgetPoisoned)?;
+            let mut held = self
+                .held
+                .lock()
+                .map_err(|_| RequestRefusal::BudgetPoisoned)?;
             match held.as_mut() {
                 Some(lease) => {
                     let total = lease.bytes().checked_add(bytes).ok_or_else(|| {
@@ -136,8 +141,9 @@ impl AccountingContext {
         impl std::io::Write for BudgetedWriter<'_> {
             #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                if let Err(error) = self.context
-                    .charge(bytes.len() as u128, bytes.len() as u128, self.form)
+                if let Err(error) =
+                    self.context
+                        .charge(bytes.len() as u128, bytes.len() as u128, self.form)
                 {
                     self.failure = Some(error);
                     return Err(std::io::Error::other("original planner allowance stopped"));
@@ -172,7 +178,8 @@ impl AccountingContext {
         identity_limit: u64,
     ) -> RequestRefusal {
         use fsl_package_base::wire_id::{
-            StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError, WireIdError,
+            StructuralKeyMaterializationError, WireGraphError, WireGraphPreparationError,
+            WireIdError,
         };
         match error {
             WireGraphError::Cancelled(cause) => RequestRefusal::Cancelled(cause),
@@ -184,10 +191,10 @@ impl AccountingContext {
                 locus,
             }) => RequestRefusal::stopped(stop, Some(locus)),
             WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
-            | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(WireIdError::Stopped(stop)))
-            | WireGraphError::Id(WireIdError::Stopped(stop)) => {
-                RequestRefusal::stopped(stop, None)
-            }
+            | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
+                WireIdError::Stopped(stop),
+            ))
+            | WireGraphError::Id(WireIdError::Stopped(stop)) => RequestRefusal::stopped(stop, None),
             _ => super::Fault::invalid(pointer.to_owned()).into(),
         }
     }

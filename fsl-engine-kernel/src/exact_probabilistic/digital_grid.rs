@@ -138,7 +138,12 @@ mod tests {
         )
     }
 
-    fn fraction(numerator: u64, denominator: u64, bounds: &Bounds, storage: &StorageBudget) -> Rational {
+    fn fraction(
+        numerator: u64,
+        denominator: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Rational {
         Rational::from_parts(
             &Integer::from(numerator),
             &Integer::from(denominator),
@@ -158,7 +163,8 @@ mod tests {
         assert_eq!(unit(&BigInt::from(0), &bounds, &storage).unwrap(), None);
         let unit = unit(&scale, &bounds, &storage).unwrap().unwrap();
         assert_eq!(unit, fraction(1, 12, &bounds, &storage));
-        let cap = rational_cap(&fraction(2, 1, &bounds, &storage), &unit, &bounds, &storage).unwrap();
+        let cap =
+            rational_cap(&fraction(2, 1, &bounds, &storage), &unit, &bounds, &storage).unwrap();
         assert_eq!(cap, fraction(25, 12, &bounds, &storage));
         assert_eq!(
             cap_rational(&fraction(3, 1, &bounds, &storage), &cap, &bounds, &storage).unwrap(),

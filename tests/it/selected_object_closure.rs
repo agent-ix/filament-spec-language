@@ -78,11 +78,7 @@ fn fixture_with_source(document: &Value, source_text: &str) -> Fixture {
 fn project(fixture: &Fixture) -> SelectedTypeDeclarations {
     let identities = fixture
         .rows
-        .selected(
-            &fixture.package,
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .selected(&fixture.package, fixture_bounds(), fixture_storage())
         .expect("native row join");
     fixture
         .package

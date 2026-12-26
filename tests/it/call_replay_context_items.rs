@@ -105,13 +105,13 @@ fn a_members_item_bounds_build_a_request_that_replays() -> Result<(), ReplayRefu
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     )
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the unit checks");
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
 
     let member = &result.requirements().members()[0];

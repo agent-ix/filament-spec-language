@@ -24,8 +24,8 @@ use fsl_semantics::model::domain_package::{
 };
 use ix_trace_rs::implements;
 
-use crate::interpreter::{evaluate_boolean, ReferenceFiniteState, ReferenceTransitionGraph};
 use crate::exact::exact;
+use crate::interpreter::{evaluate_boolean, ReferenceFiniteState, ReferenceTransitionGraph};
 use crate::ReferenceRefusal;
 
 /// The pairwise relation reads every ordered pair of valuations.

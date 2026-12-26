@@ -56,8 +56,12 @@ fn leaves() -> Vec<WitnessValue> {
                 denominator: 3_i64.into(),
             },
             unit: UnitId::Compound(
-                filament_exact::StorageBox::admitted(Vec::new(), fixture_bounds(), fixture_storage())
-                    .expect("an empty compound unit admits"),
+                filament_exact::StorageBox::admitted(
+                    Vec::new(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("an empty compound unit admits"),
             ),
         },
         WitnessValue::Quantity {
@@ -194,8 +198,12 @@ fn witness_owned_operations_keep_generated_shapes_and_redacted_debug() {
             assert_eq!(copied, recursive);
             assert_eq!(copied, value);
             assert_eq!(
-                copied.to_value_text(fixture_bounds(), fixture_storage()).map_err(|error| error.to_string()),
-                value.to_value_text(fixture_bounds(), fixture_storage()).map_err(|error| error.to_string())
+                copied
+                    .to_value_text(fixture_bounds(), fixture_storage())
+                    .map_err(|error| error.to_string()),
+                value
+                    .to_value_text(fixture_bounds(), fixture_storage())
+                    .map_err(|error| error.to_string())
             );
             let (wrapped, kind, added) = wrap(value, seed + depth);
             let nodes = copied.node_count() + added;

@@ -569,7 +569,10 @@ impl From<ExpansionFailure> for Halt {
     /// is the same cancelled stop as one observed between search steps. No
     /// run is at hand here, so the stop carries no counts.
     fn from(stop: ExpansionFailure) -> Self {
-        if stop.stop_record().is_some_and(fsl_foundation::stop_record::is_interruption) {
+        if stop
+            .stop_record()
+            .is_some_and(fsl_foundation::stop_record::is_interruption)
+        {
             return Self::Outcome(Box::new(Searched::Stopped {
                 cause: ZoneStop::Cancelled,
                 stats: ZoneStats::default(),

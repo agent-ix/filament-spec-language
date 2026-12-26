@@ -5264,7 +5264,11 @@ fn read_filament_clause(
                         program.source.file
                     ),
                 })?;
-            (admitted.identity.clone(), record.name.clone(), admitted.input)
+            (
+                admitted.identity.clone(),
+                record.name.clone(),
+                admitted.input,
+            )
         }
     };
     let owner = format!("ix://{identity}/{record_id}");

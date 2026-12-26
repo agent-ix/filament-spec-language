@@ -289,8 +289,7 @@ const LEVELS: usize = 100_000;
 
 /// Limits raised to fit a [`LEVELS`]-deep type.
 fn raised() -> CheckingLimits {
-    CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX)
+    CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX)
 }
 
 /// TC-726 (FR-258-AC-2): on a 512 KiB stack, structural equality over a

@@ -12,8 +12,8 @@
 
 use super::*;
 use crate::spine::clause::FiniteWindowSupport;
-use fsl_replay_spine::spine::{TemporalIndeterminateReason, TemporalTraceRefusal};
 use fsl_foundation::progress::ProgressCompleteness;
+use fsl_replay_spine::spine::{TemporalIndeterminateReason, TemporalTraceRefusal};
 
 const STAMPS: [u64; 3] = [0, 2, 5];
 const ATOM: &str = "holds(c.value = 2)";
@@ -210,11 +210,13 @@ fn a_trace_of_the_wrong_shape_for_the_profile_is_refused_at_admit() {
                 observations: labels
                     .iter()
                     .zip(STAMPS)
-                    .map(|(document, stamp)| fsl_replay_spine::spine::TimestampedObservation {
-                        document: document.clone(),
-                        stamp,
-                        order_key: None,
-                    })
+                    .map(
+                        |(document, stamp)| fsl_replay_spine::spine::TimestampedObservation {
+                            document: document.clone(),
+                            stamp,
+                            order_key: None,
+                        },
+                    )
                     .collect(),
                 progress: fsl_foundation::progress::ProgressAssertion {
                     watermark: 5,
@@ -323,7 +325,10 @@ fn a_value_limited_sibling_stops_incomplete_and_the_settled_one_is_unchanged() {
     assert!(matches!(outcome(&alone), TemporalVerdict::Holds));
     assert_eq!(format!("{alone:?}"), format!("{alongside:?}"));
     let TemporalVerdict::Incomplete(stop) = outcome(&starved) else {
-        panic!("the value limit stops before a truth value: {:?}", starved.disposition);
+        panic!(
+            "the value limit stops before a truth value: {:?}",
+            starved.disposition
+        );
     };
     assert_integer_bits_stop(stop);
     assert_eq!(starved.disposition.truth(), None);
@@ -343,7 +348,12 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
     let retained = first
         .ledger
         .expect("an accepted request returns its ledger");
-    let binding = retained.entries().map(|(binding, _)| binding).next().expect("one binding").clone();
+    let binding = retained
+        .entries()
+        .map(|(binding, _)| binding)
+        .next()
+        .expect("one binding")
+        .clone();
     assert_eq!(
         retained.entry(&binding).map(|entry| entry.watermark()),
         Some(100)
@@ -394,8 +404,7 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
 
     // And under a foreign package (another source identity).
     let mut foreign_package = window_over(&[0, 1, 2], 60, Some(60));
-    let ClauseRunSource::Program { identity, .. } = &mut foreign_package.source
-    else {
+    let ClauseRunSource::Program { identity, .. } = &mut foreign_package.source else {
         panic!("a program source");
     };
     *identity = fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-foreign-package");

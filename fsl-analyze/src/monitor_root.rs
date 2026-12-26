@@ -411,10 +411,7 @@ mod front_end_stop_adapter_tests {
     #[test]
     fn front_end_fault_remains_a_fault() {
         let failure: FrontEndFailure = StageFailure::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
-                "monitor-test",
-                "front-end-fault",
-            ),
+            filament_semantic_value::catalog::InternalFault::new("monitor-test", "front-end-fault"),
         );
         let refusal = refusal(failure);
 

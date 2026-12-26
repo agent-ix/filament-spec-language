@@ -21,8 +21,8 @@ use fsl_foundation::progress::{
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, DependencyInput, PackageAuthentication, ParseRequest,
-    ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints, TimestampedObservation,
+    self, DependencyInput, PackageAuthentication, ParseRequest, ProgressLowerBoundary, SpineLimits,
+    StateClauseExecutionPoints, TimestampedObservation,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_clause::spine::clause::PackageTemporalRequest;
@@ -105,7 +105,8 @@ impl<'a> MonitorSession<'a> {
         checkpoint: &dyn Fn(),
     ) -> Result<fsl_analyze::monitor_session::MonitorStep, StageFailure<MonitorRefusal>> {
         crate::with_eval_context(fsl_foundation::default_value_limits(), cancel, |context| {
-            self.0.step_with_checkpoint(observation, cancel, context, checkpoint)
+            self.0
+                .step_with_checkpoint(observation, cancel, context, checkpoint)
         })
     }
 
@@ -165,10 +166,14 @@ impl<'a> MonitorSession<'a> {
         cancel: &Cancel,
         checkpoint: &dyn Fn(),
     ) -> Result<
-        (fsl_analyze::monitor::MonitorOutcome, Option<filament_exact::CancelCause>),
+        (
+            fsl_analyze::monitor::MonitorOutcome,
+            Option<filament_exact::CancelCause>,
+        ),
         StageFailure<MonitorRefusal>,
     > {
-        self.0.finish_or_cancelled_with_checkpoint(cancel, checkpoint)
+        self.0
+            .finish_or_cancelled_with_checkpoint(cancel, checkpoint)
     }
 
     pub(crate) fn cancelled(
@@ -180,8 +185,8 @@ impl<'a> MonitorSession<'a> {
 }
 
 use crate::run_package_temporal;
-use filament_semantic_value::checking::CheckMode;
 use crate::run_package_temporal_with_cancel;
+use filament_semantic_value::checking::CheckMode;
 
 mod limit_views;
 mod timed;
@@ -1203,10 +1208,8 @@ fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
                 report.disposition
             );
             let fixture = FixtureContext::new();
-            let wire = fsl_foundation::identity_text::WireLimits::new(
-                fixture.bounds(),
-                fixture.storage(),
-            );
+            let wire =
+                fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
             let mut output = fsl_foundation::budget::OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {
                     projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -2423,8 +2426,12 @@ impl<'a> ClauseState<'a> {
         })
     }
 
-    fn report(&self) -> std::sync::Arc<ClauseRunReport> { self.0.report() }
-    fn retained(&self) -> u64 { self.0.retained() }
+    fn report(&self) -> std::sync::Arc<ClauseRunReport> {
+        self.0.report()
+    }
+    fn retained(&self) -> u64 {
+        self.0.retained()
+    }
 }
 
 fn clause_node<'a>(
@@ -2507,10 +2514,7 @@ fn progress_state(
     state.assert_progress(progress, cancel)
 }
 
-fn state_bytes(
-    state: &ClauseState<'_>,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, spine::ClauseRefusal> {
+fn state_bytes(state: &ClauseState<'_>, cancel: &Cancel) -> Result<Vec<u8>, spine::ClauseRefusal> {
     state.to_bytes()
 }
 
@@ -2574,23 +2578,15 @@ fn members(report: &ClauseRunReport) -> String {
 /// in-memory `FiniteWindowReportView` variants differ.
 fn published_members(report: &ClauseRunReport) -> serde_json::Value {
     let fixture = FixtureContext::new();
-    let wire = fsl_foundation::identity_text::WireLimits::new(
-        fixture.bounds(),
-        fixture.storage(),
-    );
+    let wire = fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
     let mut output = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let bytes = spine::write_clause_run_result_for_with_admission(
-        report,
-        None,
-        None,
-        &mut output,
-        &wire,
-    )
-    .expect("the report has an admitted wire representation");
+    let bytes =
+        spine::write_clause_run_result_for_with_admission(report, None, None, &mut output, &wire)
+            .expect("the report has an admitted wire representation");
     let mut document: serde_json::Value =
         serde_json::from_slice(bytes.as_ref()).expect("the clause result is canonical JSON");
     document
@@ -3057,10 +3053,7 @@ fn a_long_stream_keeps_only_the_values_its_clauses_read() {
 
 /// Leave two aggregate samples held until the progress-only call reads and
 /// summarizes them. Both profiles use the real carried-state entry point.
-fn aggregate_cache_state<'a>(
-    world: &'a World,
-    name: &str,
-) -> ClauseState<'a> {
+fn aggregate_cache_state<'a>(world: &'a World, name: &str) -> ClauseState<'a> {
     let stamped = name == "Counted";
     let mut open = clause_open(
         world,
@@ -3106,7 +3099,11 @@ fn pre_cancelled_aggregate_progress_preserves_the_checkpoint() {
         let request = clause_open(
             &world,
             kind,
-            Some(if name == "Counted" { stamped_binding() } else { events_binding() }),
+            Some(if name == "Counted" {
+                stamped_binding()
+            } else {
+                events_binding()
+            }),
             ProgressLowerBoundary::AuthoritativeOrigin,
         );
         let mut probe = read_clause_state(
@@ -3317,19 +3314,26 @@ fn a_value_limited_state_propagates_its_stop() {
             },
         );
         let node = clause_node(&world, name);
-        let mut state = ClauseStateApi::open(world.unit.package(), node, &open, &mut context)
-            .expect("opens");
+        let mut state =
+            ClauseStateApi::open(world.unit.package(), node, &open, &mut context).expect("opens");
         let observed = text(0);
         let before = members(&state.report());
         let refusal = state
             .advance(admitted(&world, name, &observed, 0), &mut context)
             .expect_err("the integer-bit stop propagates from the call");
-        assert!(matches!(
-            &refusal,
-            fsl_replay_clause::spine::clause::ClauseRefusal::Stopped(record)
-                if record.setting == Some("value.integer_bits")
-        ), "{name}: {refusal:?}");
-        assert_eq!(members(&state.report()), before, "{name}: stop leaves state unchanged");
+        assert!(
+            matches!(
+                &refusal,
+                fsl_replay_clause::spine::clause::ClauseRefusal::Stopped(record)
+                    if record.setting == Some("value.integer_bits")
+            ),
+            "{name}: {refusal:?}"
+        );
+        assert_eq!(
+            members(&state.report()),
+            before,
+            "{name}: stop leaves state unchanged"
+        );
     }
 }
 

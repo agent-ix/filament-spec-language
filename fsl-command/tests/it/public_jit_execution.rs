@@ -399,7 +399,10 @@ fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
     check_add(&command::run(&mut request).unwrap());
     request.limits.request_bytes = 1;
     assert_eq!(
-        command::run(&mut request).unwrap_err().category().exit_code(),
+        command::run(&mut request)
+            .unwrap_err()
+            .category()
+            .exit_code(),
         22
     );
     assert!(arithmetic().is_empty());
@@ -431,7 +434,11 @@ fn jit_snapshot_selection() {
         {"parameter":"a","value":config_version("root")},
         {"parameter":"b","value":config_version("child")}]});
     let missing = snapshot_call(directory.path(), call.clone());
-    let failure = linked(RunRequest::new(&missing, crate::negotiation::fr290()), Choice::Jit).unwrap_err();
+    let failure = linked(
+        RunRequest::new(&missing, crate::negotiation::fr290()),
+        Choice::Jit,
+    )
+    .unwrap_err();
     assert_eq!(failure.category().exit_code(), 20);
     let error = failure.value().unwrap();
     assert_eq!(error["cause"], "missing-member", "{error}");
@@ -443,7 +450,11 @@ fn jit_snapshot_selection() {
     let mut dangling = call.clone();
     dangling["arguments"][1]["value"] = config_version("ghost");
     let path = snapshot_call(directory.path(), dangling);
-    let failure = linked(RunRequest::new(&path, crate::negotiation::fr290()), Choice::Jit).unwrap_err();
+    let failure = linked(
+        RunRequest::new(&path, crate::negotiation::fr290()),
+        Choice::Jit,
+    )
+    .unwrap_err();
     assert_eq!(failure.category().exit_code(), 20);
     let error = failure.value().unwrap();
     assert_eq!(error["code"], "dangling_reference", "{error}");
@@ -595,7 +606,8 @@ fn public_jit_evaluation_bytes_match_completed_rounded_and_bounded_calls() {
             "models":[],"program":{"source":source("unit.native")},"call":call}}),
         );
         let run = |choice, backend: &str| {
-            let result = linked(RunRequest::new(&path, crate::negotiation::fr290()), choice).unwrap();
+            let result =
+                linked(RunRequest::new(&path, crate::negotiation::fr290()), choice).unwrap();
             let outer = result.value.as_value();
             assert_eq!(outer["backend"], backend, "{outer}");
             assert_eq!(outer["outcome"]["kind"], kind, "{outer}");
@@ -793,7 +805,8 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
 }
 
 fn assert_jit_request_error(path: &Path) -> Value {
-    let baseline = command::run(&mut RunRequest::new(path, crate::negotiation::fr290())).unwrap_err();
+    let baseline =
+        command::run(&mut RunRequest::new(path, crate::negotiation::fr290())).unwrap_err();
     assert_eq!(baseline.category().exit_code(), 20, "{baseline:?}");
     let expected = baseline.value().unwrap();
     let supplies = SuppliedBackends {

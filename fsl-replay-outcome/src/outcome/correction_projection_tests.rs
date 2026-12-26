@@ -76,13 +76,14 @@ fn original(clause: &str) -> ClauseRunReport {
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     );
-    settle_correction(&mut report, RunRelation::Original, None, false, &wire)
-        .unwrap_or_else(|error| match error {
+    settle_correction(&mut report, RunRelation::Original, None, false, &wire).unwrap_or_else(
+        |error| match error {
             fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
                 std::panic::panic_any(stop)
             }
             other => std::panic::panic_any(other),
-        });
+        },
+    );
     report
 }
 

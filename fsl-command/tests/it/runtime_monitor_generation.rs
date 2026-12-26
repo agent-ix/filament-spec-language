@@ -25,9 +25,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
     generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateArtifact,
     GenerateClaimContext, GenerateExecution, GenerateExecutor, GeneratePackageItemError,
-    GeneratePackageRequirementRows,
-    GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem,
-    GenerateResult, GenerateRunFailure, GenerateSelection, GenerateSettlement,
+    GeneratePackageRequirementRows, GeneratePreparation, GeneratePrepared, GenerateRegistryEntry,
+    GenerateRequestItem, GenerateResult, GenerateRunFailure, GenerateSelection, GenerateSettlement,
     GenerateSourceMapEntry, GenerateTarget, RunLimits,
 };
 use fsl_replay::outcome::OutcomeLocus;
@@ -115,7 +114,8 @@ fn unsupported(
             Some("unsupported-requested-capability"),
             "unsupported_projection",
             claim.map(|occurrence| OutcomeLocus::Occurrence {
-                occurrence: occurrence.render(context.bounds(), context.storage())
+                occurrence: occurrence
+                    .render(context.bounds(), context.storage())
                     .expect("fixture occurrence renders"),
             }),
             format!(
@@ -150,7 +150,9 @@ impl GenerateExecutor for Driver {
                     let claim = match rows.claim_context(&item.claim) {
                         Ok(claim) => Some(claim),
                         Err(GeneratePackageItemError::ClaimNameUnresolved { .. }) => None,
-                        Err(error) => panic!("fixture claim resolution did not complete: {error:?}"),
+                        Err(error) => {
+                            panic!("fixture claim resolution did not complete: {error:?}")
+                        }
                     };
                     GenerateSelection::Settled(unsupported(
                         index,
@@ -192,8 +194,12 @@ impl GenerateExecutor for Driver {
             DriverArm::MisownedSourceMap => {
                 let bytes = b"monitor".to_vec();
                 let mut entry = GenerateSourceMapEntry::whole_artifact(
-                    claim.occurrence(), bytes.len(), context.bounds(), context.storage(),
-                ).expect("the fixture source map renders");
+                    claim.occurrence(),
+                    bytes.len(),
+                    context.bounds(),
+                    context.storage(),
+                )
+                .expect("the fixture source map renders");
                 entry.node = format!("{}-other", entry.node);
                 GenerateExecution {
                     settlement: GenerateSettlement::generated(backend),

@@ -960,12 +960,7 @@ fn structural_key_materialization_converts_shared_descendants_once() {
         ordinal: 0,
     };
     assert!(matches!(
-        StructuralKeys::default().try_key(
-            &malformed,
-            b(),
-            s(),
-            locus
-        ),
+        StructuralKeys::default().try_key(&malformed, b(), s(), locus),
         Err(StructuralKeyMaterializationError::Wire(
             WireIdError::NoGraph { index: 2 }
         ))

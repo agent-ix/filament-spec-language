@@ -67,7 +67,10 @@ fn admit_under(
     value: ValueLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     let root = TestRoot::with_limits(value, cancel);
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits.state_edge_visits,
+    );
     admit_cyclic_eventual_subject_with_identity(
         system,
         world.claim("Growth"),
@@ -195,7 +198,10 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let bound = u64::try_from(raw.len()).unwrap();
     let native = fsl_replay::ExactProbLimits::default();
     let root = TestRoot::with_cancel(&cancel);
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        native.max_state_edge_visits,
+    );
     identity_error(
         acyclic_model_graph_with_identity(
             &system,
@@ -207,15 +213,18 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         .unwrap_err(),
         bound,
     );
-    let binding_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
-    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth"))
-        .unwrap();
+    let binding_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        native.max_state_edge_visits,
+    );
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth")).unwrap();
     let full = fsl_replay::model_product_key_with_budget(
         Some(&binding.reference),
         &raw,
         IdentityLimits::default(),
         &binding_exec.ctx(),
-    ).unwrap();
+    )
+    .unwrap();
     let bound = u64::try_from(full.as_bytes().len()).unwrap();
     identity_error(
         admit(
@@ -238,8 +247,16 @@ fn assert_requested_and_deadline_stops(
     let requested = Cancel::new();
     requested.cancel(CancelCause::Requested);
     for (fixture, cause, stop) in [
-        (FixtureContext::new().with_cancel(requested), CancelCause::Requested, StopCause::Cancelled),
-        (FixtureContext::new().with_deadline(), CancelCause::Deadline, StopCause::Deadline),
+        (
+            FixtureContext::new().with_cancel(requested),
+            CancelCause::Requested,
+            StopCause::Cancelled,
+        ),
+        (
+            FixtureContext::new().with_deadline(),
+            CancelCause::Deadline,
+            StopCause::Deadline,
+        ),
     ] {
         let result = run(fixture.bounds().cancel());
         assert!(
@@ -267,15 +284,11 @@ fn real_owner_route_preserves_storage_bounds_and_caller_cancellation() {
     assert_requested_and_deadline_stops(|cancel| {
         let root = TestRoot::with_cancel(cancel);
         let limits = fsl_replay::ExactProbLimits::default();
-        let item =
-            fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.max_state_edge_visits);
-        acyclic_model_graph(
-            &system,
-            &limits,
-            cancel,
-            &item,
-        )
-        .map(|_| ())
+        let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            limits.max_state_edge_visits,
+        );
+        acyclic_model_graph(&system, &limits, cancel, &item).map(|_| ())
     });
     let mut storage = limits();
     storage.storage_bytes = 0;
@@ -295,18 +308,17 @@ fn real_owner_route_preserves_storage_bounds_and_caller_cancellation() {
     ));
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
-    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
-    let initial = system.try_initial(&mut item.ctx_mut())
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
+    let initial = system
+        .try_initial(&mut item.ctx_mut())
         .expect("the fixture native initial domain constructs");
     let raw = system
-        .state_key_bytes_with_budget(
-            &initial[0],
-            IdentityLimits::default(),
-            &item.ctx(),
-        )
+        .state_key_bytes_with_budget(&initial[0], IdentityLimits::default(), &item.ctx())
         .unwrap();
-    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth"))
-        .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth")).unwrap();
     let full = fsl_replay::model_product_key_with_budget(
         Some(&binding.reference),
         &raw,

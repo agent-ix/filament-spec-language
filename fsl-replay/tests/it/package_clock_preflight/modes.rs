@@ -7,8 +7,6 @@ use super::{
 };
 use filament_exact::{CancelCause, Origin, Role, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
-use fsl_replay_spine::route::route_ctx;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm, ReferenceExecution};
 use fsl_foundation::Code;
@@ -16,6 +14,8 @@ use fsl_package::{emit, EmitRequest};
 use fsl_package_base::{EmitLimits, V2ReadLimits};
 use fsl_package_read::bare::{BarePackage, BareSupply};
 use fsl_package_read::internal::read::{reset_wire_graph_build_count, wire_graph_build_count};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
+use fsl_replay_spine::route::route_ctx;
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -41,7 +41,12 @@ fn package_clock_gate_observes_the_original_cancellation() {
         let previous = ctx.builder().live();
         ctx.bounds().cancel().cancel(CancelCause::Deadline);
         let original = gate_stop(subject, claim, Code::Cancelled, ctx);
-        assert_eq!(original, Stop::Cancelled { cause: CancelCause::Deadline });
+        assert_eq!(
+            original,
+            Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }
+        );
         assert_eq!(ctx.builder().live(), previous);
     });
 }
@@ -101,7 +106,8 @@ fn with_clockless_subject(
     let fixture = FixtureContext::new();
     let ctx = route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let identities = fsl_package_read::identity_rows(&emission, &admitted, bounds, storage).unwrap();
+    let identities =
+        fsl_package_read::identity_rows(&emission, &admitted, bounds, storage).unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

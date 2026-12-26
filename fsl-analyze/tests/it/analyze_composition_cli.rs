@@ -19,8 +19,8 @@
 //! settles at it. Text mode is the external driver's rendering and is not
 //! exercised here (FR-1044 "Current system behavior").
 
-use fsl_semantics::check::capability_wire;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_semantics::check::capability_wire;
 use std::path::PathBuf;
 
 use ix_trace_rs::trace;
@@ -1452,9 +1452,12 @@ fn the_provider_witness_is_admitted_in_reason_major_order() {
                 panic!("a composition target");
             };
             let wire = &target.premises()[premise - 3]["key"]["claim"]["node"];
-            let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
-                    .expect("a node key");
+            let interface = fsl_foundation::node_wire::node_key_from_json(
+                wire,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1518,9 +1521,12 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
                 panic!("a composition target");
             };
             let wire = &target.premises()[slot]["key"]["claim"]["node"];
-            let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
-                    .expect("a node key");
+            let interface = fsl_foundation::node_wire::node_key_from_json(
+                wire,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1597,9 +1603,12 @@ fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
                 panic!("a composition target");
             };
             let wire = &target.premises()[0]["key"]["claim"]["node"];
-            let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
-                    .expect("a node key");
+            let interface = fsl_foundation::node_wire::node_key_from_json(
+                wire,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1702,7 +1711,9 @@ fn the_package_default_items_settle_every_composition_as_the_source_does() {
     for document in [&source_document, &package_document] {
         let items = document["items"].as_array().expect("composition items");
         assert_eq!(items.len(), 17);
-        assert!(items.iter().any(|item| item["request"]["kind"] == "composition"));
+        assert!(items
+            .iter()
+            .any(|item| item["request"]["kind"] == "composition"));
         for (index, name, owner) in [(14, "Done", "test/part-b"), (16, "Pings", "test/part-a")] {
             let item = &items[index];
             assert_eq!(item["request_index"], index, "{item}");
@@ -1710,7 +1721,10 @@ fn the_package_default_items_settle_every_composition_as_the_source_does() {
             assert_eq!(item["package"], owner, "{item}");
             assert_eq!(label(item), "refuted", "{item}");
             assert!(item["counterexample"].is_object(), "{item}");
-            assert_eq!(item["replay"], json!({"reproduced":true,"target":{"state_clause":name}}));
+            assert_eq!(
+                item["replay"],
+                json!({"reproduced":true,"target":{"state_clause":name}})
+            );
         }
     }
     assert_eq!(package_document["items"], source_document["items"]);

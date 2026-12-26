@@ -41,7 +41,7 @@ use crate::context::EvalContext;
 use crate::temporal::finite_window::{
     evaluate_finite_window_at, Basis, ClockCover, IndeterminateReason, LowerBoundary,
     ProgressedRefusal, SampleProgress, TimestampedObservation, TimestampedTrace, Valuation,
-    Watermark, WindowVisitAdmission, WindowClock, WindowProgress, WindowVisit, WindowVerdict,
+    Watermark, WindowClock, WindowProgress, WindowVerdict, WindowVisit, WindowVisitAdmission,
 };
 use crate::temporal::ledger::{
     ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,

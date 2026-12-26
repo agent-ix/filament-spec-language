@@ -54,13 +54,12 @@ pub(in crate::check) fn admit(
     // FR-096: a family limit's locus resolves through the unit's spans.
     let regions = declarations.regions();
     let mut refusals = Vec::new();
-    let (checked_task_sets, task_sets_admitted) =
-        task_sets(
-            &declarations,
-            &run.limits,
-            &mut refusals,
-            crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
-        );
+    let (checked_task_sets, task_sets_admitted) = task_sets(
+        &declarations,
+        &run.limits,
+        &mut refusals,
+        crate::check::exact_ops::Exact::new(exec.bounds(), exec.storage()),
+    );
     name_refusals(&declarations, &mut refusals);
     if !refusals.is_empty() {
         return Err(refusals);
@@ -107,9 +106,12 @@ fn synthesis_domains(
             continue;
         };
         let location = lowering::synthesis_location(index, &synthesis.name.name);
-        if let Some(component) =
-            synthesis::first_unbounded_component(&declarations.types, domain_type.value_type(), exact)
-                .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?
+        if let Some(component) = synthesis::first_unbounded_component(
+            &declarations.types,
+            domain_type.value_type(),
+            exact,
+        )
+        .map_err(|stop| vec![crate::check::stage_exec::stop_refusal(&location, &stop)])?
         {
             return Err(vec![SemanticCheckRefusal {
                 location,
@@ -249,7 +251,11 @@ fn admit_time_source<'a>(
         .model_spellings
         .model(&declarations.models, unit, alias);
     if timed.is_none() && source.owner.is_none() {
-        for model in declarations.models.iter().filter(|model| model.visible_in(unit)) {
+        for model in declarations
+            .models
+            .iter()
+            .filter(|model| model.visible_in(unit))
+        {
             if model
                 .source_object_time_node(alias, exact)
                 .map_err(stopped)?
@@ -297,7 +303,10 @@ fn admit_time_source<'a>(
             .qualified_time_node(member, binding.object.as_ref(), exact)
             .map_err(stopped)?
             .map_err(refuse)?
-    } else if let Some(node) = model.source_object_time_node(alias, exact).map_err(stopped)? {
+    } else if let Some(node) = model
+        .source_object_time_node(alias, exact)
+        .map_err(stopped)?
+    {
         node
     } else {
         match model
@@ -428,39 +437,45 @@ fn tick_period<'a>(
             cause: Box::new(CheckCause::Temporal(Edge::new(cause))),
         });
     };
-    let magnitude = match probabilistic::exact_value(&period.magnitude, limits.rational_bits(), exact)
-    {
-        Ok(value) => value,
-        Err(probabilistic::ExactFault::Stopped(stop)) => {
-            return Err(crate::check::stage_exec::stop_refusal(&owner.location(), &stop));
-        }
-        Err(probabilistic::ExactFault::ZeroDenominator) => {
-            return Err(SemanticCheckRefusal {
-                location: owner.location(),
-                cause: Box::new(CheckCause::Temporal(Edge::new(
-                    TemporalCause::ZeroDenominator {
-                        span: period.magnitude.span,
-                    },
-                ))),
-            });
-        }
-        Err(probabilistic::ExactFault::AboveCeiling { bits }) => {
-            return Err(SemanticCheckRefusal {
-                location: owner.location(),
-                cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                    stage: CheckingStage::Typing,
-                    kind: CheckingLimitKind::RationalBits,
-                    limit: limits.rational_bits(),
-                    actual: u128::from(bits),
-                    region: owner.region(period.magnitude.span),
-                }))),
-            });
-        }
-    };
+    let magnitude =
+        match probabilistic::exact_value(&period.magnitude, limits.rational_bits(), exact) {
+            Ok(value) => value,
+            Err(probabilistic::ExactFault::Stopped(stop)) => {
+                return Err(crate::check::stage_exec::stop_refusal(
+                    &owner.location(),
+                    &stop,
+                ));
+            }
+            Err(probabilistic::ExactFault::ZeroDenominator) => {
+                return Err(SemanticCheckRefusal {
+                    location: owner.location(),
+                    cause: Box::new(CheckCause::Temporal(Edge::new(
+                        TemporalCause::ZeroDenominator {
+                            span: period.magnitude.span,
+                        },
+                    ))),
+                });
+            }
+            Err(probabilistic::ExactFault::AboveCeiling { bits }) => {
+                return Err(SemanticCheckRefusal {
+                    location: owner.location(),
+                    cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
+                        stage: CheckingStage::Typing,
+                        kind: CheckingLimitKind::RationalBits,
+                        limit: limits.rational_bits(),
+                        actual: u128::from(bits),
+                        region: owner.region(period.magnitude.span),
+                    }))),
+                });
+            }
+        };
     let converted = match units.convert(&magnitude, &period.unit.name, target, exact) {
         Ok(value) => value,
         Err(TimeUnitCause::Stopped(stop)) => {
-            return Err(crate::check::stage_exec::stop_refusal(&owner.location(), &stop));
+            return Err(crate::check::stage_exec::stop_refusal(
+                &owner.location(),
+                &stop,
+            ));
         }
         Err(cause) => {
             // A period of another time

@@ -2,9 +2,7 @@
 //! FR-251/FR-252 tick-monitor plan production.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{
-    Bounds, Cancel, OrderingOperator, Stop, StorageBudget, StorageClass,
-};
+use filament_exact::{Bounds, Cancel, OrderingOperator, Stop, StorageBudget, StorageClass};
 use filament_exact::{Integer as ExactInteger, NodeKey, Rational};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -453,14 +451,8 @@ pub fn produce(
         .map_err(MonitorPlanError::Stopped)?;
     let root = SubformulaId::new(source_clause.formula().root().index());
     let activation = source_clause.activation();
-    let program = MonitorProgram::from_clause(
-        root,
-        source_clause,
-        activation,
-        atoms,
-        guard,
-    )
-    .with_helpers(helpers);
+    let program = MonitorProgram::from_clause(root, source_clause, activation, atoms, guard)
+        .with_helpers(helpers);
     let exact_positions = matches!(ticks, Ticks::Positions);
     let plan = TimedMonitorPlan::new(
         subject,
@@ -700,7 +692,9 @@ mod tests {
     #[test]
     #[trace("FR-277-AC-4", "FR-276-AC-5")]
     fn buffer_capacity_preserves_physical_and_cancellation_stops() {
-        use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
+        use filament_exact::{
+            Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass,
+        };
 
         let storage = StorageBudget::new(StorageClass::Workspace, 0);
         let exact = ExactContext::new(fixture_bounds(), &storage);
@@ -717,10 +711,8 @@ mod tests {
 
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Deadline);
-        let bounds = fsl_replay_spine::route::route_bounds(
-            fsl_foundation::default_value_limits(),
-            &cancel,
-        );
+        let bounds =
+            fsl_replay_spine::route::route_bounds(fsl_foundation::default_value_limits(), &cancel);
         let exact = ExactContext::new(&bounds, fixture_storage());
         assert!(matches!(
             buffer_capacity(&ratio(2, 1), &ratio(10, 1), &exact),
@@ -910,8 +902,14 @@ mod tests {
         let right_children = right_root.children();
         assert_eq!(left_children.len(), 2);
         assert_eq!(right_children.len(), 2);
-        assert_eq!(left_children[0].value_type(), right_children[0].value_type());
-        assert_eq!(left_children[1].value_type(), right_children[1].value_type());
+        assert_eq!(
+            left_children[0].value_type(),
+            right_children[0].value_type()
+        );
+        assert_eq!(
+            left_children[1].value_type(),
+            right_children[1].value_type()
+        );
         match (left_children[0].kind(), right_children[0].kind()) {
             (
                 NodeKind::Attribute {
@@ -947,7 +945,10 @@ mod tests {
     fn a_dispatched_call_reaches_every_candidate_body_and_precondition() {
         let base = dispatch_closure(1, 0);
         let repeated = dispatch_closure(1, 0);
-        assert_eq!(base.keys().collect::<Vec<_>>(), repeated.keys().collect::<Vec<_>>());
+        assert_eq!(
+            base.keys().collect::<Vec<_>>(),
+            repeated.keys().collect::<Vec<_>>()
+        );
         assert!(
             base.len() == 2,
             "the body and precondition: {:?}",

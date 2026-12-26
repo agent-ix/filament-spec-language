@@ -2,8 +2,8 @@
 //! Component refutation reuses a genuinely issued earlier obligation.
 
 use filament_checked::model::capability::Capability;
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
@@ -56,8 +56,9 @@ pub fn settle_package_component_refutation(
 ) -> Result<(crate::TerminalRecord, RequestIndex), ComponentRefutationRefusal> {
     let selected = super::mismatch::package::component(package, claim, slot, bounds, storage)
         .map_err(|refusal| match refusal {
-            super::mismatch::PackageMismatchRefusal::Stopped(stop) =>
-                ComponentRefutationRefusal::Stopped(stop),
+            super::mismatch::PackageMismatchRefusal::Stopped(stop) => {
+                ComponentRefutationRefusal::Stopped(stop)
+            }
             refusal => ComponentRefutationRefusal::Package(refusal),
         })?
         .map_err(ComponentRefutationRefusal::DeclaredMismatch)?;
@@ -267,11 +268,7 @@ fn native_refutation(
 }
 
 #[implements("FR-1051-AC-43")]
-fn same_bytes(
-    left: &[u8],
-    right: &[u8],
-    bounds: &Bounds,
-) -> Result<bool, Stop> {
+fn same_bytes(left: &[u8], right: &[u8], bounds: &Bounds) -> Result<bool, Stop> {
     bounds.poll()?;
     if left.len() != right.len() {
         return Ok(false);

@@ -23,7 +23,7 @@ use fsl_semantics::model::observation::{
     AnchorKind, DocumentRef, ObservationLimits, SelectedAnchor,
 };
 use fsl_semantics::model::population::{
-    decide_frame, FrameVisit, FrameDecision, FrameObject, FrameStop,
+    decide_frame, FrameDecision, FrameObject, FrameStop, FrameVisit,
 };
 use fsl_semantics::model::state::{ModelState, StateModel, StateObject};
 use serde_json::json;

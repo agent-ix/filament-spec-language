@@ -114,7 +114,10 @@ pub fn settle_source_declared_mismatch(
 /// Recompute and issue an admitted package mismatch under the caller's
 /// bounded execution and storage owners.
 #[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
-#[allow(clippy::too_many_arguments, reason = "settlement binds request, owner, claim, candidate, and output")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settlement binds request, owner, claim, candidate, and output"
+)]
 pub fn settle_package_interface_mismatch_bounded(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
@@ -189,7 +192,10 @@ fn seal_mismatch(
     let bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContextInput>()
         .saturating_add(claim.origin().role().as_str().len())
         .saturating_add(package_bytes);
-    let storage = match bounds.poll().and_then(|()| storage.reserve(filament_exact::length_amount(bytes))) {
+    let storage = match bounds
+        .poll()
+        .and_then(|()| storage.reserve(filament_exact::length_amount(bytes)))
+    {
         Ok(storage) => storage,
         Err(failure) => return Err(MismatchSettlementRefusal::Retention { original, failure }),
     };

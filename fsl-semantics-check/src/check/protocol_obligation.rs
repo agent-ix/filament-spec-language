@@ -51,20 +51,20 @@ use super::check::{
 };
 use super::exact_ops::Exact;
 use super::facts::Definedness;
-use super::stage_exec::StageExec;
 use super::lowering::{protocol_location, ProtocolSite};
-use crate::check::observations_of;
 use super::protocol_clause::ProtocolDraft;
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use super::stage_exec::StageExec;
 use super::state_clause::{population_of, ClauseDeclarations};
 use super::type_form::resolve_form;
+use crate::check::observations_of;
 use crate::family::CheckContext;
 use filament_checked::construct;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::protocol::{
-    CheckedActivation, CheckedCapture, CheckedCommit, CheckedCompensation,
-    CheckedObligations, ProtocolNodeId,
+    CheckedActivation, CheckedCapture, CheckedCommit, CheckedCompensation, CheckedObligations,
+    ProtocolNodeId,
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedBody;
@@ -240,7 +240,11 @@ impl Site {
         Ok(())
     }
 
-    fn bind_pair(&mut self, pair: &Option<(String, ValueType)>, exact: Exact<'_>) -> Result<(), Stop> {
+    fn bind_pair(
+        &mut self,
+        pair: &Option<(String, ValueType)>,
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         if let Some((name, value_type)) = pair {
             let copy = value_type.checked_copy(exact.bounds(), exact.storage())?;
             self.bound.push((name.clone(), copy));
@@ -248,7 +252,11 @@ impl Site {
         Ok(())
     }
 
-    fn bind_input(&mut self, input: &Option<(String, ValueType)>, exact: Exact<'_>) -> Result<(), Stop> {
+    fn bind_input(
+        &mut self,
+        input: &Option<(String, ValueType)>,
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         if input.is_some() {
             self.input = Some(self.bound.len());
         }
@@ -366,7 +374,9 @@ impl<'c> Checker<'c, '_> {
 
     /// The package scope as the protocol's source unit reads its type names.
     fn types(&self) -> crate::check::check::SourceScope<'_> {
-        self.input.scope.for_declaration(&self.protocol.name.name, self.exact())
+        self.input
+            .scope
+            .for_declaration(&self.protocol.name.name, self.exact())
     }
 
     fn resolve(&self, form: &TypeForm) -> Option<ValueType> {
@@ -748,11 +758,10 @@ impl<'c> Checker<'c, '_> {
         };
         let guard = match when {
             None => Some((None, Vec::new())),
-            Some(when) => {
-                self.site_or_stop(types, ObligationStage::ProtocolActivation, None, 0)
-                    .and_then(|site| self.expression(&site, when, Goal::Boolean, cx))
-                    .map(|(guard, slot_names)| (Some(guard), slot_names))
-            }
+            Some(when) => self
+                .site_or_stop(types, ObligationStage::ProtocolActivation, None, 0)
+                .and_then(|site| self.expression(&site, when, Goal::Boolean, cx))
+                .map(|(guard, slot_names)| (Some(guard), slot_names)),
         };
         match (&types.activation, guard) {
             (Some((_, record_type)), Some((guard, guard_slot_names))) => {
@@ -1081,18 +1090,9 @@ impl<'c> Checker<'c, '_> {
                 within?,
                 form.attempts.count,
                 attempt_type?,
-                construct::checked_retry(
-                    earlier?,
-                    later?,
-                    relation,
-                    relation_slot_names,
-                ),
+                construct::checked_retry(earlier?, later?, relation, relation_slot_names),
                 commit?,
-                construct::checked_recovery(
-                    recovery?,
-                    predicate,
-                    predicate_slot_names,
-                ),
+                construct::checked_recovery(recovery?, predicate, predicate_slot_names),
             );
             captures.extend(registration);
             captures.extend(activation);
@@ -1148,16 +1148,18 @@ impl<'c> Checker<'c, '_> {
             OperationLookup::Declared {
                 declaring,
                 operation,
-            } => match super::declaration_copy::operation(operation, exact.bounds(), exact.storage())
-            {
-                Ok(operation) => Some(filament_checked::construct::clause_operation(
-                    declaring, operation,
-                )),
-                Err(stop) => {
-                    self.stopped(&stop);
-                    None
+            } => {
+                match super::declaration_copy::operation(operation, exact.bounds(), exact.storage())
+                {
+                    Ok(operation) => Some(filament_checked::construct::clause_operation(
+                        declaring, operation,
+                    )),
+                    Err(stop) => {
+                        self.stopped(&stop);
+                        None
+                    }
                 }
-            },
+            }
             OperationLookup::Missing => {
                 self.refuse(ObligationCause::MissingOperation {
                     compensation: name.to_owned(),
@@ -1230,16 +1232,16 @@ impl<'c> Checker<'c, '_> {
                     None
                 }
                 Ok(false) => {
-                self.refuse(ObligationCause::AttemptType {
-                    compensation: name,
-                    name: match &record.head {
-                        TypeFormHead::Name(written) => Some(written.name.clone()),
-                        TypeFormHead::Builtin(_)
-                        | TypeFormHead::Collection(_)
-                        | TypeFormHead::UnitExpression(_)
-                        | TypeFormHead::Population => None,
-                    },
-                    span: record.span,
+                    self.refuse(ObligationCause::AttemptType {
+                        compensation: name,
+                        name: match &record.head {
+                            TypeFormHead::Name(written) => Some(written.name.clone()),
+                            TypeFormHead::Builtin(_)
+                            | TypeFormHead::Collection(_)
+                            | TypeFormHead::UnitExpression(_)
+                            | TypeFormHead::Population => None,
+                        },
+                        span: record.span,
                     });
                     None
                 }
@@ -1286,13 +1288,18 @@ impl<'c> Checker<'c, '_> {
             self.input.unit,
         ));
         if let (Some(query), Some(profile), Some(root_span)) = (
-            self.input.scope.authoring.as_ref().filter(|query|
-                self.input.unit.is_none_or(|owner| owner == query.source().reference())
-            ),
+            self.input.scope.authoring.as_ref().filter(|query| {
+                self.input
+                    .unit
+                    .is_none_or(|owner| owner == query.source().reference())
+            }),
             self.profile,
             form.spans.at(&[]),
         ) {
-            if matches!(site.stage, ObligationStage::ProtocolActivation | ObligationStage::ProtocolCapture) {
+            if matches!(
+                site.stage,
+                ObligationStage::ProtocolActivation | ObligationStage::ProtocolCapture
+            ) {
                 let owner = protocol_location(&self.protocol.name.name, ProtocolSite::Declaration);
                 let activation = site.stage == ObligationStage::ProtocolActivation;
                 query.protocol_scope(
@@ -1303,13 +1310,22 @@ impl<'c> Checker<'c, '_> {
                         .filter(|slot| !activation || Some(*slot) != site.input)
                         .map(|slot| {
                             let source_slot = if activation { 1 - slot } else { slot };
-                            (slot, crate::check::authoring::binding_site(&owner, source_slot))
+                            (
+                                slot,
+                                crate::check::authoring::binding_site(&owner, source_slot),
+                            )
                         }),
                 );
             } else {
-                let template = site.template.and_then(|index| self.protocol.compensations.get(index));
+                let template = site
+                    .template
+                    .and_then(|index| self.protocol.compensations.get(index));
                 let selected = template
-                    .and_then(|template| self.temporal.iter().find(|(alias, _)| *alias == template.using.alias))
+                    .and_then(|template| {
+                        self.temporal
+                            .iter()
+                            .find(|(alias, _)| *alias == template.using.alias)
+                    })
                     .map_or(profile, |(_, profile)| profile.identity());
                 query.direct_context(root_span, selected, selected);
                 let readable = (0..site.bound.len())
@@ -1322,11 +1338,18 @@ impl<'c> Checker<'c, '_> {
                         &template.retry.earlier.name,
                         &template.retry.later.name,
                         &template.recover.binder.name,
-                    ].into_iter().chain(template.registration_captures.iter()
-                        .chain(&template.activation_captures)
-                        .map(|capture| &capture.parameter.name))
-                    {
-                        if !query.admit_source_work() { break; }
+                    ]
+                    .into_iter()
+                    .chain(
+                        template
+                            .registration_captures
+                            .iter()
+                            .chain(&template.activation_captures)
+                            .map(|capture| &capture.parameter.name),
+                    ) {
+                        if !query.admit_source_work() {
+                            break;
+                        }
                         query.direct_context(declared.span, selected, selected);
                     }
                 }

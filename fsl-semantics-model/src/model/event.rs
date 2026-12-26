@@ -6,8 +6,8 @@
 )]
 
 use crate::model::domain_package::{DomainPackageRecord, EventTypeRecord};
-use crate::model::intake::{read_record_value_type, NodeCtx, OperationNames};
 use crate::model::intake::ReadFailure;
+use crate::model::intake::{read_record_value_type, NodeCtx, OperationNames};
 use filament_checked::key::DeclarationKey;
 
 use super::meaning_dispatch::MeaningBindingContext;

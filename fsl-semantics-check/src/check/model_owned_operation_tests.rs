@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Tests whose checked-value construction belongs to the check crate.
 
+use crate::check::test_exact::{bounds, effective_id, option_of, storage, type_environment};
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::operation::{OperationDeclaration, OperationLookup, OperationTable};
-use crate::check::test_exact::{
-    bounds, effective_id, option_of, storage, type_environment,
-};
 use filament_semantic_value::declaration::ObjectTypeDeclaration;
 
 fn ship() -> OperationDeclaration {
@@ -74,12 +72,12 @@ fn omitted_optional_parameter_is_the_same_value_as_explicit_absent() {
         &[true],
     );
     let types = type_environment([], []);
-    let mut omitted_references =
-        References::over_for_test(&[], &types, &[], bounds(), storage()).expect("empty declared catalog");
+    let mut omitted_references = References::over_for_test(&[], &types, &[], bounds(), storage())
+        .expect("empty declared catalog");
     let omitted = admit_parameters_for_test(&mut omitted_references, &operation, &[])
         .expect("an optional argument may be omitted");
-    let mut explicit_references =
-        References::over_for_test(&[], &types, &[], bounds(), storage()).expect("empty declared catalog");
+    let mut explicit_references = References::over_for_test(&[], &types, &[], bounds(), storage())
+        .expect("empty declared catalog");
     let explicit = admit_parameters_for_test(
         &mut explicit_references,
         &operation,

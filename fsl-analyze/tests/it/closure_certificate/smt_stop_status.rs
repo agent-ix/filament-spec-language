@@ -39,8 +39,8 @@ impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
         filament_exact::Stop,
     > {
         use fsl_analyze::analyze::document::Negotiate as _;
-        let answer = crate::analyze_cli_support::Fr290
-            .negotiate(item, candidates, bounds, storage, cancel);
+        let answer =
+            crate::analyze_cli_support::Fr290.negotiate(item, candidates, bounds, storage, cancel);
         if self.0 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }

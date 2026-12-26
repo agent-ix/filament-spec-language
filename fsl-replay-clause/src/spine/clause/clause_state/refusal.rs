@@ -69,9 +69,10 @@ pub(super) fn stream(stop: StreamStop) -> ClauseRefusal {
             ..
         } => ClauseRefusal::Stopped(record),
         StreamStop::FamilyRetention {
-            stop: filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::Allocation { requested_bytes },
-            ),
+            stop:
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes,
+                }),
             ..
         } => ClauseRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
             requested: requested_bytes,

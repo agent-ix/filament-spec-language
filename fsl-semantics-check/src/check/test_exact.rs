@@ -39,7 +39,8 @@ pub(crate) fn storage() -> &'static StorageBudget {
 
 /// The identifier `name`, admitted under the roomy context.
 pub(crate) fn identifier(name: &str) -> Identifier {
-    Identifier::construct(name.to_owned(), bounds(), storage()).expect("an admissible fixture identifier")
+    Identifier::construct(name.to_owned(), bounds(), storage())
+        .expect("an admissible fixture identifier")
 }
 
 /// The node key `(package, path, ordinal)`, admitted under the roomy context.
@@ -173,9 +174,7 @@ pub(crate) fn cancelled_exec() -> StageExec {
 }
 
 /// An exact copy of `term`.
-pub(crate) fn copy_hybrid_term(
-    term: &crate::check::HybridTerm,
-) -> crate::check::HybridTerm {
+pub(crate) fn copy_hybrid_term(term: &crate::check::HybridTerm) -> crate::check::HybridTerm {
     term.checked_copy(bounds(), storage())
         .expect("within the fixture limits")
 }

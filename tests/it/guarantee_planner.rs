@@ -781,7 +781,11 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     // members the slot's role gives it.
     let fixture = FixtureContext::new();
     let written = RequestWriter::new()
-        .declaration_items(package.checker_record(), fixture.bounds(), fixture.storage())
+        .declaration_items(
+            package.checker_record(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("guarantee declaration writing succeeds");
     let g = guarantee(&package, "G");
     let expected = g

@@ -24,20 +24,12 @@ pub(super) fn admitted(world: &crate::timed_world::World) -> Handoff {
         let target = wire.pointer(at).unwrap_or(&serde_json::Value::Null);
         panic!("strict admission: {failure:?}; refused body: {target}");
     });
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality");
     Handoff {
         admitted,
         identities,

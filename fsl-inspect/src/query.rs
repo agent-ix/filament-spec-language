@@ -31,9 +31,8 @@ use crate::result_views::{
     counterexample_view, model_check_graph_view, outcome_view, state_graph_view, trace_view,
 };
 use crate::{
-    check_cancel, node_view, package_view, render_view, EntryBudget, InspectCause, InspectLimits,
-    InspectFailure, NodeSelector, RenderCause, RenderForm, RenderSources, Rendered,
-    View,
+    check_cancel, node_view, package_view, render_view, EntryBudget, InspectCause, InspectFailure,
+    InspectLimits, NodeSelector, RenderCause, RenderForm, RenderSources, Rendered, View,
 };
 
 /// The wire identity of the format a `view-request/1` document asks for.
@@ -226,7 +225,9 @@ impl ViewResult {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<u8>, ViewResultEncodingError> {
-        let document = self.document(bounds, storage).map_err(ViewResultEncodingError::Stop)?;
+        let document = self
+            .document(bounds, storage)
+            .map_err(ViewResultEncodingError::Stop)?;
         serde_json::to_vec(&document).map_err(ViewResultEncodingError::Json)
     }
 }
@@ -243,9 +244,11 @@ fn bounded_node_text(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<String, Stop> {
-    Ok(fsl_foundation::node_wire::node_key_to_text(node, bounds, storage)?
-        .as_str()
-        .to_owned())
+    Ok(
+        fsl_foundation::node_wire::node_key_to_text(node, bounds, storage)?
+            .as_str()
+            .to_owned(),
+    )
 }
 
 fn bounded_occurrence_text(
@@ -385,9 +388,9 @@ where
 {
     check_cancel::<QueryCause>(cancel).map_err(QueryFailure::Stage)?;
     if let Some(cause) = unsupported_form(subject.view_name(), options.form) {
-        return Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Render(
-            cause,
-        ))));
+        return Err(QueryFailure::Stage(StageFailure::Refused(
+            QueryCause::Render(cause),
+        )));
     }
     let mut budget = EntryBudget::bounded(limits, options.bound.get());
     let mut regions = BTreeMap::new();
@@ -414,8 +417,16 @@ where
             emission,
             root,
         } => {
-            let view = node_view(package, emission, &root, &mut budget, cancel, bounds, storage)
-                .map_err(inspect_failure)?;
+            let view = node_view(
+                package,
+                emission,
+                &root,
+                &mut budget,
+                cancel,
+                bounds,
+                storage,
+            )
+            .map_err(inspect_failure)?;
             regions.insert(
                 view.node.key(),
                 view.occurrences

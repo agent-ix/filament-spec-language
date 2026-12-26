@@ -4,9 +4,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{
-    ModelKeyEncoder, ModelSimState, ModelSystem, TimedSystem,
-};
+use fsl_eval::simulation::model::{ModelKeyEncoder, ModelSimState, ModelSystem, TimedSystem};
 use ix_trace_rs::trace;
 
 use crate::route::TestRoot;
@@ -39,7 +37,8 @@ fn source_paths(label: &str, world: &World) -> usize {
 
 fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
     let system = world.system();
-    let timed = TimedSystem::new(&system, model, &crate::route::TestRoot::new().exec()).expect("the fixture timed model");
+    let timed = TimedSystem::new(&system, model, &crate::route::TestRoot::new().exec())
+        .expect("the fixture timed model");
     let root = TestRoot::new();
     let mut exec = root.exec();
     let mut prepared = system
@@ -48,16 +47,12 @@ fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
     let mut seen = BTreeSet::new();
     let mut pending = VecDeque::new();
     let mut compared = 0;
-    for initial in timed.initial(&exec).expect("the original native initial domain") {
+    for initial in timed
+        .initial(&exec)
+        .expect("the original native initial domain")
+    {
         let state = initial.discrete();
-        let key = compare(
-            &system,
-            &mut prepared,
-            state,
-            &exec,
-            label,
-            compared,
-        );
+        let key = compare(&system, &mut prepared, state, &exec, label, compared);
         compared += 1;
         if seen.insert(key) {
             pending.push_back(state.clone());
@@ -70,14 +65,7 @@ fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
             .expect("native guarded source relation")
         {
             let state = edge.post();
-            let key = compare(
-                &system,
-                &mut prepared,
-                state,
-                &exec,
-                label,
-                compared,
-            );
+            let key = compare(&system, &mut prepared, state, &exec, label, compared);
             compared += 1;
             if seen.insert(key) {
                 assert!(seen.len() <= 256, "{label}: finite fixture source domain");
@@ -95,9 +83,7 @@ fn source_paths_for_model(label: &str, world: &World, model: &str) -> usize {
 #[trace("FR-120-AC-42")]
 #[test]
 fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() {
-    use fsl_analyze::zone_check::{
-        check_task_product, TaskProductSearchOutcome,
-    };
+    use fsl_analyze::zone_check::{check_task_product, TaskProductSearchOutcome};
     use fsl_eval::simulation::model::TaskProductSystem;
 
     let document = crate::task_automaton_lowering::task_document(&["t1", "t2", "t3"]);
@@ -116,14 +102,12 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     let mut exec = root.exec();
     let timed = TimedSystem::new(&system, "M", &exec).expect("the timed subject admits");
     let product = TaskProductSystem::new(timed, "BFp", &exec).expect("the product admits");
-    let TaskProductSearchOutcome::Refuted(refutation) =
-        check_task_product(
-            &product,
-            fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
-            &mut exec,
-        )
-        .unwrap()
-    else {
+    let TaskProductSearchOutcome::Refuted(refutation) = check_task_product(
+        &product,
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
+        &mut exec,
+    )
+    .unwrap() else {
         panic!("the original B product has its native missed-deadline lasso")
     };
     assert_eq!(refutation.trace.steps.len(), 150);
@@ -164,16 +148,14 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     );
     let once_system = once.system();
     let once_timed = TimedSystem::new(&once_system, "M", &exec).expect("the timed subject admits");
-    let once_product = TaskProductSystem::new(once_timed, "OnceFp", &exec)
-        .expect("the one-shot product admits");
-    let TaskProductSearchOutcome::Refuted(once_refutation) =
-        check_task_product(
-            &once_product,
-            fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
-            &mut exec,
-        )
-        .unwrap()
-    else {
+    let once_product =
+        TaskProductSystem::new(once_timed, "OnceFp", &exec).expect("the one-shot product admits");
+    let TaskProductSearchOutcome::Refuted(once_refutation) = check_task_product(
+        &once_product,
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
+        &mut exec,
+    )
+    .unwrap() else {
         panic!("the one-shot control has its native missed-deadline path")
     };
     let once_states = once_product

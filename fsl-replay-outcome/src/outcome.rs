@@ -2149,9 +2149,7 @@ impl RecordingHeaderStorage {
             }
             TerminalValue::Incomplete(
                 cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
-            ) => {
-                (Some(cause.as_str()), None, None)
-            }
+            ) => (Some(cause.as_str()), None, None),
             TerminalValue::Inconclusive(
                 cause @ (InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate

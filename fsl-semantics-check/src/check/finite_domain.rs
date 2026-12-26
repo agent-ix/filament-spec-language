@@ -118,7 +118,8 @@ pub(crate) fn first_unbounded_component(
                 if !visiting.insert(key.clone()) {
                     return Ok(Some(member("recursive composite")));
                 }
-                let Some(declaration) = types.composite(key, exact.bounds(), exact.storage())? else {
+                let Some(declaration) = types.composite(key, exact.bounds(), exact.storage())?
+                else {
                     return Ok(Some(member("unknown composite")));
                 };
                 pending.push(Work::Leave(key.clone()));

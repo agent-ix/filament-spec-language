@@ -19,8 +19,8 @@ use crate::model::population::PopulationBinding;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_exact::{
-    length_amount, Bounds, EffectiveId, FieldValue, Needed, NodeKey, ObjectReference,
-    PhysicalStop, PopulationId, StorageBudget, StorageLease, Stop, UniverseId, Value,
+    length_amount, Bounds, EffectiveId, FieldValue, Needed, NodeKey, ObjectReference, PhysicalStop,
+    PopulationId, Stop, StorageBudget, StorageLease, UniverseId, Value,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
@@ -681,7 +681,10 @@ impl ClockSizeShape {
     /// # Errors
     /// The selector has no element in the held positional collection.
     #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
-    pub fn position(&self, index: &filament_exact::Integer) -> Result<&Self, filament_exact::Undefined> {
+    pub fn position(
+        &self,
+        index: &filament_exact::Integer,
+    ) -> Result<&Self, filament_exact::Undefined> {
         let Self::Positions(positions) = self else {
             return Err(filament_exact::Undefined::NoElement);
         };

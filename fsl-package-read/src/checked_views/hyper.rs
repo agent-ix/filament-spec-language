@@ -592,8 +592,7 @@ impl BarePackage<'_> {
         let mut formula = Vec::with_capacity(uses.len());
         let mut atoms = Vec::new();
         let (bounds, owner) = (budget.bounds, budget.owner);
-        let graph =
-            crate::read::wire_graph(package, bounds, owner).map_err(hyper_key(claim))?;
+        let graph = crate::read::wire_graph(package, bounds, owner).map_err(hyper_key(claim))?;
         let mut reachable = BTreeSet::new();
         let mut work = vec![reference(over).ok_or_else(|| malformed(claim))?];
         for (index, entry) in uses.iter().enumerate() {
@@ -807,9 +806,7 @@ impl BarePackage<'_> {
                 Ok(())
             })?;
             conjunct_inputs.push(input);
-            let condition = graph
-                .key(root, bounds, owner)
-                .map_err(hyper_key(claim))?;
+            let condition = graph.key(root, bounds, owner).map_err(hyper_key(claim))?;
             if matches!(mode, Mode::Projection) {
                 projected.push(ProjectionConjunct { condition, binders });
             } else {
@@ -896,7 +893,9 @@ impl BarePackage<'_> {
                     operation: crate::exact::identifier(operation, bounds, storage)?
                         .ok_or_else(|| malformed(claim))?,
                 },
-                anchor: graph.key(anchor, bounds, storage).map_err(hyper_key(claim))?,
+                anchor: graph
+                    .key(anchor, bounds, storage)
+                    .map_err(hyper_key(claim))?,
             });
         }
         Ok(align_skip)

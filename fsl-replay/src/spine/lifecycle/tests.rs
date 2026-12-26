@@ -4629,7 +4629,10 @@ fn a_rebound_model_node_leaves_the_front_end_as_an_internal_failure_with_no_pack
     assert_eq!(
         fault.named(),
         [
-            ("node", fsl_foundation::identity_text::node_for_message(&node)),
+            (
+                "node",
+                fsl_foundation::identity_text::node_for_message(&node)
+            ),
             ("recorded", format!("{d1:?}")),
             ("offered", format!("{d2:?}")),
         ]

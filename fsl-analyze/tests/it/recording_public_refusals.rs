@@ -150,9 +150,7 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                     form: "public-recording-refusal-original-oracle",
                 },
             )
-            .unwrap_or_else(|error| {
-                std::panic::panic_any((route.to_owned(), case, error))
-            });
+            .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), case, error)));
             let native = assessment
                 .native_facts()
                 .expect("original assessment owner");

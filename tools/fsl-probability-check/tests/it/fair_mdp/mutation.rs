@@ -2,7 +2,7 @@
 //! FR-1051 mutation registration for the cyclic-MDP fair route.
 
 use super::*;
-use crate::bounded::{try_request_with, run, DOMAIN};
+use crate::bounded::{run, try_request_with, DOMAIN};
 use fsl_certificate_mutation::{
     check_document, AllowedMutation, Fixture, MutationCheckVerdict, MutationId, MutationKind,
 };

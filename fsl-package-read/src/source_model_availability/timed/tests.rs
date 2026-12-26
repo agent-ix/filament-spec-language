@@ -44,8 +44,9 @@ fn fixture(duplicate_model: bool, check: impl FnOnce(&BarePackage<'_>)) {
     )
     .unwrap();
     if duplicate_model {
-        let roots = TimedModelNodes::from_admitted(&original, &authority_bounds, &authority_storage)
-            .unwrap();
+        let roots =
+            TimedModelNodes::from_admitted(&original, &authority_bounds, &authority_storage)
+                .unwrap();
         let owner = &original_identities.source_objects()[0].structural_node;
         let source = roots.iter().find(|root| &root.model == owner).unwrap();
         let imported = roots.iter().find(|root| &root.model != owner).unwrap();
@@ -122,9 +123,8 @@ fn prepare_owner<'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> (UnavailableSourceModels<'p>, WireGraph) {
-    let (_, mut owner) = UnavailableSourceModels::read_bounded(
-        bare, true, true, bounds, storage, None,
-    ).unwrap();
+    let (_, mut owner) =
+        UnavailableSourceModels::read_bounded(bare, true, true, bounds, storage, None).unwrap();
     let mut preparation = InputPreparation::new(bounds, storage, phase_locus());
     owner.prepare_timed_models(&mut preparation).unwrap();
     let graph = bare.package().resolved_graph();
@@ -216,7 +216,10 @@ fn unavailable_root_cancellation_stops_the_join_and_consumption() {
                 cause: CancelCause::Deadline
             }
         );
-        assert!(consumed.is_empty(), "a stopped consumption is not published");
+        assert!(
+            consumed.is_empty(),
+            "a stopped consumption is not published"
+        );
     });
 }
 

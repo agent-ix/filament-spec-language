@@ -321,7 +321,7 @@ mod tests {
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn same_bound_ieee_ordering_keeps_shared_equality_body_visits() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "function f using v(): Boolean pure {\n\
              let one: Float64[nearest-even] = float64(bits: 0x3ff0000000000000) in one <= one }",
@@ -378,7 +378,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn compact_composite_bodies_keep_each_shared_application_reach() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "record Pair { left: Integer; right: Integer; }\n\
              function pair using v(x: Integer): Pair pure { Pair { right: x - 1, left: x - 1 } }\n",
@@ -436,7 +436,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn compact_tuple_body_walks_two_distinct_record_parents() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "record Cell { n: Integer; tag: Integer; }\n\
              tuple Pair(Cell, Cell);\n\
@@ -510,7 +510,7 @@ mod tests {
     )]
     #[test]
     fn option_value_body_roots_and_payloads_preserve_body_location_rows() {
-    let (bounds, storage) = crate::emit::tests::execution();
+        let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "function literal using v(): Option<Integer> pure { Some(3) }\n\
              function plus using v(x: Integer): Option<Integer> pure { Some(x + 1) }\n",
@@ -728,6 +728,3 @@ mod tests {
         }
     }
 }
-
-
-

@@ -27,9 +27,7 @@ pub fn reached(
     if let Some(reached) = reached {
         // Accounting names a limit by its short name, not its setting; a stop
         // at no run limit has no accounting row.
-        let limit = reached
-            .setting
-            .and_then(ModelCheckLimit::from_setting_name);
+        let limit = reached.setting.and_then(ModelCheckLimit::from_setting_name);
         if let (Some(limit), Some(bound)) = (limit, reached.bound) {
             accounting.set_limit(limit.as_str(), bound)?;
             accounting.mark_reached(limit.as_str())?;

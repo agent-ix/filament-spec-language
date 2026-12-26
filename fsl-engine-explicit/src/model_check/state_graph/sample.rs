@@ -15,7 +15,7 @@
 
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{ObjectReference, Stop, StorageBudget};
@@ -151,58 +151,85 @@ struct Walk {
     provenance: Option<SampleProvenance>,
 }
 
+/// One outgoing edge of a visited state and whether the walk has taken it.
+struct ObservedEdge<T> {
+    transition: T,
+    destination: StateKey,
+    taken: bool,
+}
+
 /// Incrementally proves that a sampled walk's observed subgraph is closed.
 /// Edge identity is the source key, transition identity and destination key.
+///
+/// An edge is taken by the step that visits its destination, so the subgraph
+/// is closed when no visited state lacks its successors and no edge is
+/// untaken. Both are counted, so a step costs the degree of its source and
+/// not the size of the subgraph.
 struct ObservedClosure<T> {
-    visited: BTreeSet<StateKey>,
-    outgoing: BTreeMap<StateKey, Vec<(T, StateKey)>>,
-    taken: BTreeMap<StateKey, Vec<(T, StateKey)>>,
-    previous: Option<StateKey>,
+    /// The index in `outgoing` of each visited state.
+    visited: BTreeMap<StateKey, usize>,
+    /// Each visited state's outgoing edges; `None` without a complete
+    /// expansion.
+    outgoing: Vec<Option<Vec<ObservedEdge<T>>>>,
+    unexpanded: usize,
+    untaken: usize,
+    previous: Option<usize>,
 }
 
 impl<T> Default for ObservedClosure<T> {
     fn default() -> Self {
         Self {
-            visited: BTreeSet::new(),
-            outgoing: BTreeMap::new(),
-            taken: BTreeMap::new(),
+            visited: BTreeMap::new(),
+            outgoing: Vec::new(),
+            unexpanded: 0,
+            untaken: 0,
             previous: None,
         }
     }
 }
 
 impl<T: Clone + Eq> ObservedClosure<T> {
+    #[implements("FR-166-AC-8")]
     fn observe<S, F>(&mut self, observation: &SampleObservation<'_, S, T, F>) -> bool {
-        if let (Some(source), Some(incoming)) = (&self.previous, observation.incoming) {
-            let edge = (incoming.transition.clone(), incoming.key.clone());
-            let edges = self.taken.entry(source.clone()).or_default();
-            if !edges.contains(&edge) {
-                edges.push(edge);
+        if let (Some(source), Some(incoming)) = (self.previous, observation.incoming) {
+            for edge in self.outgoing[source].iter_mut().flatten() {
+                if !edge.taken
+                    && edge.destination == incoming.key
+                    && edge.transition == incoming.transition
+                {
+                    edge.taken = true;
+                    self.untaken -= 1;
+                }
             }
         }
-        let repeated = !self.visited.insert(observation.key.clone());
+        let (at, repeated) = match self.visited.get(observation.key) {
+            Some(at) => (*at, true),
+            None => {
+                let at = self.outgoing.len();
+                self.visited.insert(observation.key.clone(), at);
+                self.outgoing.push(None);
+                self.unexpanded += 1;
+                (at, false)
+            }
+        };
+        self.previous = Some(at);
         let SampleExpansion::Complete { successors, .. } = &observation.expansion else {
-            self.previous = Some(observation.key.clone());
             return false;
         };
-        let edges = successors
-            .iter()
-            .map(|successor| (successor.transition.clone(), successor.key.clone()))
-            .collect();
-        self.outgoing
-            .entry(observation.key.clone())
-            .or_insert(edges);
-        self.previous = Some(observation.key.clone());
-        repeated
-            && self.outgoing.len() == self.visited.len()
-            && self.outgoing.iter().all(|(source, edges)| {
-                edges.iter().all(|(transition, destination)| {
-                    self.visited.contains(destination)
-                        && self.taken.get(source).is_some_and(|taken| {
-                            taken.contains(&(transition.clone(), destination.clone()))
-                        })
+        if self.outgoing[at].is_none() {
+            let edges: Vec<_> = successors
+                .iter()
+                .map(|successor| ObservedEdge {
+                    transition: successor.transition.clone(),
+                    destination: successor.key.clone(),
+                    taken: false,
                 })
-            })
+                .collect();
+            self.unexpanded -= 1;
+            self.untaken += edges.len();
+            self.outgoing[at] = Some(edges);
+        }
+        repeated && self.unexpanded == 0 && self.untaken == 0
     }
 }
 
@@ -842,6 +869,82 @@ mod tests {
         let total: usize = steps.iter().sum();
         assert!(total <= 64 * 256, "total sampled steps: {total}");
         assert_eq!(total, 1892, "total sampled steps: {steps:?}");
+    }
+
+    /// FR-166-AC-8: at every step the closure stop agrees with its definition
+    /// read afresh from the whole trace: a repeated state, and every outgoing
+    /// edge of every visited state taken. The graphs hold self loops,
+    /// parallel edges and a state with no way out.
+    #[trace("FR-166-AC-8")]
+    #[test]
+    fn observed_closure_agrees_with_its_definition_at_every_step() {
+        type Edge = (usize, usize, usize);
+        let graphs = [
+            vec![vec![(0, 0)]],
+            vec![vec![(0, 1), (0, 1), (1, 0)], vec![(0, 0), (1, 1)]],
+            vec![vec![(0, 1), (1, 2)], vec![(0, 0)], vec![(0, 2)]],
+            vec![
+                vec![(0, 1), (1, 3)],
+                vec![(0, 2), (1, 0)],
+                vec![(0, 0), (1, 2)],
+                vec![(0, 1), (1, 1), (2, 3)],
+            ],
+        ];
+        let sampler =
+            DefinitionRef::new("filament", "filament.simulation.sampler/v1").expect("sampler");
+        let types = TypeEnvironment::default();
+        for (number, graph) in graphs.into_iter().map(Graph).enumerate() {
+            for trace in 0..16 {
+                let mut closure = ObservedClosure::<usize>::default();
+                let mut visited = std::collections::BTreeSet::<usize>::new();
+                let mut taken = std::collections::BTreeSet::<Edge>::new();
+                let mut previous = None;
+                let mut closed = 0;
+                with_ctx(|ctx| {
+                    sample_request_observed(
+                        &graph,
+                        SampleRequest {
+                            domains: &[],
+                            types: &types,
+                            position_limit: BOUND_POSITIONS,
+                            sampler: &sampler,
+                            seed: DEFAULT_WITNESS_SEED,
+                            trace,
+                            max_steps: 64,
+                            identity:
+                                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        },
+                        |observation, _ctx| {
+                            let state = *observation.state;
+                            if let (Some(source), Some(step)) = (previous, observation.incoming) {
+                                taken.insert((source, step.transition, state));
+                            }
+                            previous = Some(state);
+                            let repeated = !visited.insert(state);
+                            let expected = repeated
+                                && visited.iter().all(|source| {
+                                    graph.0[*source]
+                                        .iter()
+                                        .all(|(edge, to)| taken.contains(&(*source, *edge, *to)))
+                                });
+                            assert_eq!(
+                                closure.observe(observation),
+                                expected,
+                                "graph {number}, trace {trace}, step {}",
+                                observation.step
+                            );
+                            closed += usize::from(expected);
+                            ObserverDecision::Continue
+                        },
+                        ctx,
+                    )
+                })
+                .expect("sample request is bounded");
+                if number != 2 {
+                    assert!(closed > 0, "graph {number}, trace {trace} never closes");
+                }
+            }
+        }
     }
 
     /// A cached truth belongs only to its state and target instance.

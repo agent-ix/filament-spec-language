@@ -93,7 +93,11 @@ impl<'a> RecordedWarningView<TransitionIdentity<'a>> {
         match (self.load_pair(), other.load_pair()) {
             (Some((left_load, left_store)), Some((right_load, right_store))) => Ok(
                 super::warning_retention::transitions_equal(left_load, right_load, bounds)?
-                    && super::warning_retention::transitions_equal(left_store, right_store, bounds)?,
+                    && super::warning_retention::transitions_equal(
+                        left_store,
+                        right_store,
+                        bounds,
+                    )?,
             ),
             (Some(_), None) | (None, Some(_)) => Ok(false),
             (None, None) => Ok(match (self, other) {

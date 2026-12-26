@@ -11,8 +11,8 @@ use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SettingLimits;
 use fsl_replay_engine::spine::check;
-use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use fsl_replay_spine::spine::lifecycle as front_end;
+use fsl_replay_spine::spine::{parse, select, ParseRequest};
 use fsl_semantics::check::{CheckCause, TemporalCause};
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -144,9 +144,12 @@ fn front_end_stop_conversion_preserves_kernel_stop_and_cancellation() {
     else {
         panic!("a raw kernel Stop stays a FrontEndStop::Kernel");
     };
-    assert_eq!(actual, Stop::Physical(filament_exact::PhysicalStop::Allocation {
-        requested_bytes: 41,
-    }));
+    assert_eq!(
+        actual,
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: 41,
+        })
+    );
 
     let Err(front_end::FrontEndStop::Cancelled(actual)) =
         front_end::refusal_or_fault(StageFailure::Cancelled(CancelCause::Deadline))

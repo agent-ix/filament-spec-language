@@ -2,9 +2,10 @@
 //! FR-531: derive reader identity rows from the producer emission.
 
 use filament_contract_model::{
-    ExactTypeProjectionBoundedError, NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationRow,
-    SelectedExactFieldRow, SelectedExactIdentities, SelectedExactIdentity, SelectedSourceObjectRow,
-    SelectedSourceOperationRow, SelectedSourceRecordRow, SelectedSourceUnionRow,
+    ExactTypeProjectionBoundedError, NativeJoinLocus, NativeJoinLocusSource,
+    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedExactIdentities,
+    SelectedExactIdentity, SelectedSourceObjectRow, SelectedSourceOperationRow,
+    SelectedSourceRecordRow, SelectedSourceUnionRow,
 };
 use filament_exact::{Bounds, EffectiveId, MemberId, MemberOwner, PathSegmentView, StorageBudget};
 use fsl_package_base::{Emission, SelectedSourceRecordRow as PackageSourceRecordRow};
@@ -33,16 +34,24 @@ pub fn identity_rows(
     storage: &StorageBudget,
 ) -> Result<ReadIdentityRows, IdentityFileRefusal> {
     // Keep the producer rows reserved across the IR join.
-    let mut ledger = NativeLedger::new(bounds, storage)
-        .map_err(crate::row_ledger::stopped("identity_rows"))?;
+    let mut ledger =
+        NativeLedger::new(bounds, storage).map_err(crate::row_ledger::stopped("identity_rows"))?;
     let (declarations, fields) = identity_input_rows(emission, &mut ledger)?;
-    let joined =
-        SelectedExactIdentities::from_stage_rows_bounded(package, declarations, fields, bounds, storage)
-            .map_err(|error| match error {
-                ExactTypeProjectionBoundedError::Refused(error) => IdentityFileRefusal::Native(Box::new(error)),
-                ExactTypeProjectionBoundedError::Stopped(stop) =>
-                    crate::row_ledger::stopped("identity_rows")(stop).into(),
-            })?;
+    let joined = SelectedExactIdentities::from_stage_rows_bounded(
+        package,
+        declarations,
+        fields,
+        bounds,
+        storage,
+    )
+    .map_err(|error| match error {
+        ExactTypeProjectionBoundedError::Refused(error) => {
+            IdentityFileRefusal::Native(Box::new(error))
+        }
+        ExactTypeProjectionBoundedError::Stopped(stop) => {
+            crate::row_ledger::stopped("identity_rows")(stop).into()
+        }
+    })?;
     identity_output_rows(emission, package, &joined, &mut ledger)
 }
 

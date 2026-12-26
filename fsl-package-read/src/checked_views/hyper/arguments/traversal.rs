@@ -2,9 +2,7 @@
 //! Charge the Contract IR worklist and the conjunct DFS stack to one allowance.
 
 use super::{normal, BareClauseRefusal, CheckedNodeId};
-use filament_contract_model::{
-    CheckedReferenceTraversalError, CheckedTerm,
-};
+use filament_contract_model::{CheckedReferenceTraversalError, CheckedTerm};
 use ix_trace_rs::implements;
 
 /// The SDK yields original term order. Reverse only this parent's children

@@ -1714,8 +1714,9 @@ mod rejection_retention_tests {
     fn certificate_rejection_retention_keeps_the_owner_and_original_on_denial() {
         let point = "/proof/first".to_owned();
         // The retained locus owns the shared header and the pointer's buffer.
-        let bytes = u64::try_from(SharedCertificateLocus::fixture_retained_bytes() + point.capacity())
-            .unwrap();
+        let bytes =
+            u64::try_from(SharedCertificateLocus::fixture_retained_bytes() + point.capacity())
+                .unwrap();
         let mut ctx = eval(bytes);
         let original = point.as_ptr();
         let cause = certificate_rejection_cause(

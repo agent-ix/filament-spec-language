@@ -61,7 +61,10 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
             seen.complete.push(complete(request));
             crate::provider_test_support::answers(
                 request,
-                request.items().iter().map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
+                request
+                    .items()
+                    .iter()
+                    .map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
             )
         })
     }

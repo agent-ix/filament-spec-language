@@ -4,7 +4,7 @@
 use filament_canonical::{Encode, Error, Node, NodeRef, Sink, Writer};
 use ix_trace_rs::implements;
 
-use super::provision::{ProvisionKind, Provision};
+use super::provision::{Provision, ProvisionKind};
 use super::{
     ArtifactMember, AttachmentBindingCause as Binding, AttachmentBudget,
     AttachmentShapeCause as Shape, ClaimAttachment, ClaimIdentity, DecisionIdentity,

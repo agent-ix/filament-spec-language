@@ -273,7 +273,10 @@ fn ordinary<T>(result: SourceReadResult<T>) -> Result<T, SourceModelFault> {
 #[derive(Clone, Copy)]
 enum Route<'a, 'input> {
     Native(&'a NativeTypePreparation<'input>),
-    Plain(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget),
+    Plain(
+        &'a filament_exact::Bounds,
+        &'a filament_exact::StorageBudget,
+    ),
 }
 
 impl<'a, 'input> Route<'a, 'input> {
@@ -293,8 +296,9 @@ impl<'a, 'input> Route<'a, 'input> {
         ) -> Result<T, filament_exact::Stop>,
     ) -> SourceReadResult<T> {
         match self {
-            Self::Native(native) => exact_with(native, construct)
-                .map_err(|_| SourceReadFailure::Preparation),
+            Self::Native(native) => {
+                exact_with(native, construct).map_err(|_| SourceReadFailure::Preparation)
+            }
             Self::Plain(bounds, storage) => {
                 construct(bounds, storage).map_err(SourceReadFailure::Stopped)
             }
@@ -305,7 +309,9 @@ impl<'a, 'input> Route<'a, 'input> {
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn input_work(native: Option<&NativeTypePreparation<'_>>, units: usize) -> SourceReadResult<()> {
     if let Some(native) = native {
-        native.work(units).map_err(|_| SourceReadFailure::Preparation)?;
+        native
+            .work(units)
+            .map_err(|_| SourceReadFailure::Preparation)?;
     }
     Ok(())
 }
@@ -326,7 +332,9 @@ fn input_room<T>(
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
 fn input_text(native: Option<&NativeTypePreparation<'_>>, value: &str) -> SourceReadResult<String> {
     match native {
-        Some(native) => native.text(value).map_err(|_| SourceReadFailure::Preparation),
+        Some(native) => native
+            .text(value)
+            .map_err(|_| SourceReadFailure::Preparation),
         None => Ok(value.to_owned()),
     }
 }
@@ -550,7 +558,9 @@ impl BarePackage<'_> {
         self.source_units_in(Some(native))
             .and_then(|units| source_object_ids_in(&units, Route::Native(native)))
             .map_err(|failure| match failure {
-                SourceReadFailure::Stopped(stop) => crate::BareSelectionFailure::stopped(FORM)(stop),
+                SourceReadFailure::Stopped(stop) => {
+                    crate::BareSelectionFailure::stopped(FORM)(stop)
+                }
                 SourceReadFailure::Source(_) | SourceReadFailure::Preparation => {
                     crate::bare_term::fault(FORM)
                 }
@@ -586,7 +596,9 @@ impl BarePackage<'_> {
             .map(|node| (&node.node_id, node))
             .collect();
         let graph = wire_graph(package, bounds, storage).map_err(|error| match error {
-            fsl_package_base::wire_id::WireIdError::Stopped(stop) => SourceModelFault::Stopped(stop),
+            fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+                SourceModelFault::Stopped(stop)
+            }
             _ => SourceModelFault::FieldTypeFault {
                 node: first.clone(),
                 fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
@@ -1341,9 +1353,11 @@ fn row_parameter_in(
                 match rendered_scalar(rendering, &parameter.collections, route)? {
                     // The admitted box reserves its allocation under the
                     // route's storage owner.
-                    Some(value) => Some(ValueTypeRef::Resolved(route.exact(|bounds, storage| {
-                        filament_exact::StorageBox::admitted(value, bounds, storage)
-                    })?)),
+                    Some(value) => {
+                        Some(ValueTypeRef::Resolved(route.exact(|bounds, storage| {
+                            filament_exact::StorageBox::admitted(value, bounds, storage)
+                        })?))
+                    }
                     None => None,
                 }
             }

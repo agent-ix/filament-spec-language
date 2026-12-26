@@ -102,10 +102,16 @@ pub(super) fn composition_cycle_rows(
         provision.room(row, 1, Some(edge_index))?;
         row.push(edge.to);
     }
-    let components = strongly_connected_components_bounded(&successors, bounds, storage)
-        .map_err(|failure| match failure {
-            BoundedCompositionGraphRefusal::Stopped(stop) => CycleProvision::stopped(stop, None),
-            BoundedCompositionGraphRefusal::Graph(failure) => CompositionCycleRefusal::Graph(failure),
+    let components =
+        strongly_connected_components_bounded(&successors, bounds, storage).map_err(|failure| {
+            match failure {
+                BoundedCompositionGraphRefusal::Stopped(stop) => {
+                    CycleProvision::stopped(stop, None)
+                }
+                BoundedCompositionGraphRefusal::Graph(failure) => {
+                    CompositionCycleRefusal::Graph(failure)
+                }
+            }
         })?;
     let mut cycles: Vec<CompositionCycleRows> = Vec::new();
     for component in &components {
@@ -213,7 +219,10 @@ impl CycleProvision<'_> {
             let bytes = (target - list.capacity() as u128)
                 .saturating_mul(std::mem::size_of::<T>() as u128)
                 .min(u128::from(u64::MAX)) as u64;
-            let lease = self.storage.reserve(bytes).map_err(|stop| Self::stopped(stop, edge))?;
+            let lease = self
+                .storage
+                .reserve(bytes)
+                .map_err(|stop| Self::stopped(stop, edge))?;
             match &mut self.held {
                 Some(held) => held
                     .merge(lease)
@@ -249,7 +258,10 @@ mod cycle_rows_tests {
 
     fn execution(bytes: u64) -> (Bounds, StorageBudget) {
         (
-            Bounds::new(fsl_package_base::V2ReadLimits::bounded(0).value_limits(), Cancel::new()),
+            Bounds::new(
+                fsl_package_base::V2ReadLimits::bounded(0).value_limits(),
+                Cancel::new(),
+            ),
             StorageBudget::new(StorageClass::Workspace, bytes),
         )
     }
@@ -362,10 +374,12 @@ mod cycle_rows_tests {
         for (count, from, to) in [(0, 0, 0), (2, usize::MAX, 1), (2, 0, usize::MAX)] {
             let edges = [edge(from, to, &source)];
             let (bounds, storage) = execution(10_000);
-            assert!(matches!(composition_cycle_rows(count, &edges, &bounds, &storage),
+            assert!(
+                matches!(composition_cycle_rows(count, &edges, &bounds, &storage),
                 Err(CompositionCycleRefusal::InvalidEdge {
                     edge: 0, from: actual_from, to: actual_to, guarantee_count,
-                }) if actual_from == from && actual_to == to && guarantee_count == count));
+                }) if actual_from == from && actual_to == to && guarantee_count == count)
+            );
             assert_eq!(storage.live(), 0);
         }
     }
@@ -387,7 +401,9 @@ mod cycle_rows_tests {
         assert!(matches!(
             composition_cycle_rows(3, &edges, &bounds, &storage),
             Err(CompositionCycleRefusal::Stopped {
-                stop: Stop::Cancelled { cause: CancelCause::Deadline },
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                },
                 locus: NativeJoinLocus {
                     source: NativeJoinLocusSource::Package,
                     form: "composition_cycle_rows",

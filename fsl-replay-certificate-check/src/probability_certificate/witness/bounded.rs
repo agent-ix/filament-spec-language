@@ -103,7 +103,10 @@ pub(super) fn replay(
                         ExactProbabilityGraphError::ExpansionRefused.into()
                     }
                     fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
-                        ProbabilityWitnessError::from(expansion(crate::state_key_failure(failure), meter))
+                        ProbabilityWitnessError::from(expansion(
+                            crate::state_key_failure(failure),
+                            meter,
+                        ))
                     }
                 })?;
             let monitor_key = monitor.key(control).map_err(monitor_error)?;

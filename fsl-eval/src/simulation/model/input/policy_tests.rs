@@ -13,11 +13,7 @@ type Kernel = (Bounds, StorageBudget);
 
 fn with_owner<R>(
     cancel: &filament_exact::Cancel,
-    check: impl FnOnce(
-        &PackageModelInput<'_>,
-        &OccurrenceKey,
-        &Kernel,
-    ) -> R,
+    check: impl FnOnce(&PackageModelInput<'_>, &OccurrenceKey, &Kernel) -> R,
 ) -> R {
     // The queries run under `cancel`, as the caller's route does.
     let kernel = (
@@ -130,77 +126,71 @@ fn stop(error: ProbabilityReadFailure) -> InputPreparationStop {
 #[test]
 fn selected_policy_query_keeps_original_cancellation_before_classification() {
     let cancel = filament_exact::Cancel::new();
-    with_owner(
-        &cancel,
-        |owner, claim, kernel| {
-            let prefix = kernel.1.live();
-            cancel.cancel(CancelCause::Deadline);
-            for _ in 0..2 {
-                assert_eq!(
-                    stop(
-                        owner
-                            .probability_claim_policy(claim, &kernel.0, &kernel.1)
-                            .unwrap_err(),
-                    ),
-                    Stop::Cancelled {
-                        cause: CancelCause::Deadline
-                    },
-                    "the original deadline precedes policy"
-                );
-                assert_eq!(kernel.1.live(), prefix);
-            }
-        },
-    );
+    with_owner(&cancel, |owner, claim, kernel| {
+        let prefix = kernel.1.live();
+        cancel.cancel(CancelCause::Deadline);
+        for _ in 0..2 {
+            assert_eq!(
+                stop(
+                    owner
+                        .probability_claim_policy(claim, &kernel.0, &kernel.1)
+                        .unwrap_err(),
+                ),
+                Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                },
+                "the original deadline precedes policy"
+            );
+            assert_eq!(kernel.1.live(), prefix);
+        }
+    });
 }
 
 #[trace("FR-254-AC-17")]
 #[test]
 fn selected_policy_query_authenticates_the_original_occurrence() {
-    with_owner(
-        &filament_exact::Cancel::new(),
-        |owner, claim, kernel| {
-            let ordinal = claim.origin().ordinal();
-            for origin in [
-                crate::test_ids::origin("claim", ordinal.checked_add(1).unwrap()),
-                crate::test_ids::origin("declaration", ordinal),
-            ] {
-                let wrong = OccurrenceKey::new(claim.node().clone(), origin);
-                for error in [
-                    owner
-                        .probability_claim_policy(&wrong, &kernel.0, &kernel.1)
-                        .unwrap_err(),
-                    owner
-                        .probability_claim_form(&wrong, &kernel.0, &kernel.1)
-                        .unwrap_err(),
-                ] {
-                    let ProbabilityReadFailure::Form(BareClauseRefusal::Selection(
-                        BareSelectionFailure::Slot(
-                            fsl_package_read::SlotSelectionFailure::MalformedNode(node),
-                        ),
-                    )) = error
-                    else {
-                        panic!("the malformed occurrence must fail selection: {error:?}");
-                    };
-                    assert_eq!(&node, wrong.node());
-                }
-            }
-            let row = fsl_package::AnalysisView::claim_name(owner.package, "Zebra").unwrap();
-            let neighbor = OccurrenceKey::new(
+    with_owner(&filament_exact::Cancel::new(), |owner, claim, kernel| {
+        let ordinal = claim.origin().ordinal();
+        for origin in [
+            crate::test_ids::origin("claim", ordinal.checked_add(1).unwrap()),
+            crate::test_ids::origin("declaration", ordinal),
+        ] {
+            let wrong = OccurrenceKey::new(claim.node().clone(), origin);
+            for error in [
                 owner
-                    .prepare_node_key(owner.package(), &row.declaration, &kernel.0, &kernel.1)
-                    .unwrap(),
-                crate::test_ids::origin("claim", row.occurrence.ordinal),
-            );
-            assert_ne!(neighbor.node(), claim.node());
-            for occurrence in [claim, &neighbor] {
-                let ProbabilityReadFailure::Policy(policy) = owner
-                    .probability_claim_policy(occurrence, &kernel.0, &kernel.1)
-                    .unwrap_err()
+                    .probability_claim_policy(&wrong, &kernel.0, &kernel.1)
+                    .unwrap_err(),
+                owner
+                    .probability_claim_form(&wrong, &kernel.0, &kernel.1)
+                    .unwrap_err(),
+            ] {
+                let ProbabilityReadFailure::Form(BareClauseRefusal::Selection(
+                    BareSelectionFailure::Slot(
+                        fsl_package_read::SlotSelectionFailure::MalformedNode(node),
+                    ),
+                )) = error
                 else {
-                    panic!("the genuine occurrence must reach policy");
+                    panic!("the malformed occurrence must fail selection: {error:?}");
                 };
-                assert_clock_policy(owner, occurrence, &policy, kernel);
+                assert_eq!(&node, wrong.node());
             }
-        },
-    );
+        }
+        let row = fsl_package::AnalysisView::claim_name(owner.package, "Zebra").unwrap();
+        let neighbor = OccurrenceKey::new(
+            owner
+                .prepare_node_key(owner.package(), &row.declaration, &kernel.0, &kernel.1)
+                .unwrap(),
+            crate::test_ids::origin("claim", row.occurrence.ordinal),
+        );
+        assert_ne!(neighbor.node(), claim.node());
+        for occurrence in [claim, &neighbor] {
+            let ProbabilityReadFailure::Policy(policy) = owner
+                .probability_claim_policy(occurrence, &kernel.0, &kernel.1)
+                .unwrap_err()
+            else {
+                panic!("the genuine occurrence must reach policy");
+            };
+            assert_clock_policy(owner, occurrence, &policy, kernel);
+        }
+    });
 }

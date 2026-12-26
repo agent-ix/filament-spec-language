@@ -217,13 +217,7 @@ fn compare_clause(body: &str) {
             let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
             let object_type = clause.context().checked_copy(ctx.bounds(), ctx.builder())?;
             let object = ObjectId::construct("p1".to_owned(), ctx.bounds(), ctx.builder())?;
-            ObjectReference::construct(
-                universe,
-                object_type,
-                object,
-                ctx.bounds(),
-                ctx.builder(),
-            )
+            ObjectReference::construct(universe, object_type, object, ctx.bounds(), ctx.builder())
         };
         let clause_identity = fsl_foundation::node_wire::node_key_from_view(
             clause.identity().view(),

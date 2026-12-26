@@ -4,9 +4,9 @@
 pub mod conformance;
 pub(crate) mod finite_replay;
 mod item;
+pub mod monitor_session;
 mod project;
 mod realize;
-pub mod monitor_session;
 pub mod recording;
 pub mod recording_workflow_bindings;
 pub(crate) use fsl_engine_protocol::protocol_analysis::{
@@ -20,10 +20,9 @@ pub use item::ProtocolAnalysisArtifact;
 pub use item::{projection_item, realizability_item};
 pub(crate) use item::{projection_item_owned, realizability_item_owned};
 
-pub use fsl_engine_protocol::protocol_analysis::finite_replay::{
-    SuppliedTrace, TraceDefect,
-};
-type ProtocolRecord = fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
+pub use fsl_engine_protocol::protocol_analysis::finite_replay::{SuppliedTrace, TraceDefect};
+type ProtocolRecord =
+    fsl_replay::ModelCheckRecord<fsl_eval::simulation::protocol::ProtocolTransition>;
 /// Formula result with the original protocol settlement.
 pub type ClaimReport = finite_replay::ClaimReport<ProtocolRecord>;
 /// Finite trace result with the original protocol settlement.

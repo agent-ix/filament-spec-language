@@ -10,11 +10,12 @@ const FR_255: &str =
 fn the_value_rows_match_every_typed_limit_and_publish_measurement_defaults() {
     use fsl_replay_base::limits::ValueLimitsExt;
 
-    let expected: std::collections::BTreeMap<_, _> = fsl_replay_base::limits::default_value_limits()
-        .bounds()
-        .into_iter()
-        .map(|(setting, _)| (setting.name(), "TBD(measurement)"))
-        .collect();
+    let expected: std::collections::BTreeMap<_, _> =
+        fsl_replay_base::limits::default_value_limits()
+            .bounds()
+            .into_iter()
+            .map(|(setting, _)| (setting.name(), "TBD(measurement)"))
+            .collect();
     assert_eq!(expected.len(), fsl_foundation::VALUE_SETTINGS.len());
     let actual: std::collections::BTreeMap<_, _> = FR_255
         .lines()

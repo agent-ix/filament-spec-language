@@ -45,9 +45,7 @@ pub(super) fn graph_indexes(
                     .unwrap_or_else(&failure)
             })?;
         preparation
-            .reserve_bytes(
-                std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
-            )
+            .reserve_bytes(std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128)
             .map_err(BareTimedModelFailure::Stopped)?;
         graph_ids_by_key.insert(key, node.node_id.clone());
         let CheckedTerm::Application {
@@ -75,9 +73,7 @@ pub(super) fn graph_indexes(
         if operation.identity() != Some("filament.op.option.slots") {
             continue;
         }
-        preparation
-            .poll()
-            .map_err(BareTimedModelFailure::Stopped)?;
+        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
         let [CheckedTerm::Reference { target: template }, ..] = arguments.as_slice() else {
             return Err(failure());
         };
@@ -111,9 +107,7 @@ pub(super) fn has_shared_expressions(
     }
     let mut seen = false;
     for occurrence in occurrences {
-        preparation
-            .poll()
-            .map_err(BareTimedModelFailure::Stopped)?;
+        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
         if occurrence.role == CheckedOccurrenceRole::Expression {
             if seen {
                 return Ok(true);
@@ -143,9 +137,7 @@ pub(super) fn shared_time_source_region<'a>(
     };
     let mut declaration = None;
     for row in source_map {
-        preparation
-            .poll()
-            .map_err(BareTimedModelFailure::Stopped)?;
+        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
         if row.role == CheckedOccurrenceRole::Declaration
             && row.ordinal == 0
             && same_source_node(&row.node_id, &root.node_id, preparation)?
@@ -164,21 +156,15 @@ pub(super) fn shared_time_source_region<'a>(
     let declaration = declaration.ok_or_else(bad)?;
     let mut selected = None;
     for row in source_map {
-        preparation
-            .poll()
-            .map_err(BareTimedModelFailure::Stopped)?;
+        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
         if row.role != CheckedOccurrenceRole::Expression
             || !same_source_node(&row.node_id, &source.node_id, preparation)?
         {
             continue;
         }
         for region in &row.regions {
-            preparation
-                .poll()
-                .map_err(BareTimedModelFailure::Stopped)?;
-            preparation
-                .poll()
-                .map_err(BareTimedModelFailure::Stopped)?;
+            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
+            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
             if region.start == declaration.start
                 && region.end == declaration.end
                 && same_source_text(
@@ -199,9 +185,7 @@ pub(super) fn shared_time_source_region<'a>(
     }
     let (region, ordinal) = selected.ok_or_else(bad)?;
     for occurrence in &source.occurrences {
-        preparation
-            .poll()
-            .map_err(BareTimedModelFailure::Stopped)?;
+        preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
         if occurrence.role == CheckedOccurrenceRole::Expression && occurrence.ordinal == ordinal {
             return Ok((region, ordinal));
         }
@@ -257,9 +241,7 @@ impl<'a> ConsumedSourceOccurrences<'a> {
         for &(earlier, _) in &self.0 {
             for _ in 0..2 {
                 if same_source_node(earlier, node, preparation)? {
-                    preparation
-                        .poll()
-                        .map_err(BareTimedModelFailure::Stopped)?;
+                    preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
                 }
             }
         }
@@ -277,9 +259,7 @@ impl<'a> ConsumedSourceOccurrences<'a> {
         preparation: &mut InputPreparation<'_>,
     ) -> Result<bool, BareTimedModelFailure> {
         for &(earlier, occurrence) in &self.0 {
-            preparation
-                .poll()
-                .map_err(BareTimedModelFailure::Stopped)?;
+            preparation.poll().map_err(BareTimedModelFailure::Stopped)?;
             if occurrence == ordinal && same_source_node(earlier, node, preparation)? {
                 return Ok(true);
             }
@@ -311,13 +291,7 @@ impl BarePackage<'_> {
             .ok_or_else(bad)?;
         let (unit, nominal_nodes) = self
             .units
-            .direct_time_nodes(
-                self.package(),
-                &unit_node,
-                &time_dimension,
-                bounds,
-                storage,
-            )
+            .direct_time_nodes(self.package(), &unit_node, &time_dimension, bounds, storage)
             .map_err(BareTimedModelFailure::Stopped)?
             .ok_or_else(bad)?;
         let region = if let Some(region) = shared_region {

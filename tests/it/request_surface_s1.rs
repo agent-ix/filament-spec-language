@@ -727,10 +727,7 @@ fn the_parse_outcome_reports_the_parsed_unit() {
         .iter()
         .map(|row| row["setting"].as_str().unwrap())
         .collect();
-    assert_eq!(
-        settings,
-        ["s1.input_bytes", "s1.tokens", "s1.nodes"]
-    );
+    assert_eq!(settings, ["s1.input_bytes", "s1.tokens", "s1.nodes"]);
     assert_eq!(report["usage"][0]["used"], FIXTURE.len().to_string());
 
     let malformed = format!(

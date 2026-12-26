@@ -322,7 +322,10 @@ fn an_out_of_protocol_send_declines_conformance() {
         }),
         "{item}"
     );
-    assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "incomplete-input",
+        "{item}"
+    );
     assert_no_authority(&item, &crate::recording_fixture::recording_identity());
     assert!(item["replay"].is_null(), "{item}");
 }
@@ -583,7 +586,10 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
         )],
     );
     assert_eq!(label(&item), "declined", "{item}");
-    assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "incomplete-input",
+        "{item}"
+    );
     let unexpected = obligations(&item).iter().any(|row| {
         row["obligation"]["kind"] == "enabledness"
             && row["obligation"]["node"] == "Flow::Main::Got"
@@ -591,8 +597,14 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
             && row["cause"] == "unexpected"
             && row["witness"] == json!([0])
     });
-    assert!(unexpected, "the unasked receive keeps its violated row: {item}");
-    assert_no_authority(&item, &json!({"authority": "test", "identity": "recording"}));
+    assert!(
+        unexpected,
+        "the unasked receive keeps its violated row: {item}"
+    );
+    assert_no_authority(
+        &item,
+        &json!({"authority": "test", "identity": "recording"}),
+    );
 }
 
 /// A declined recording item keeps its recording identity and claims no
@@ -600,7 +612,10 @@ fn a_receive_with_no_send_is_declined_with_its_rows_kept() {
 fn assert_no_authority(item: &Value, identity: &Value) {
     assert_eq!(&item["recording"], identity, "{item}");
     for member in ["counterexample", "global", "instance_recovery"] {
-        assert!(item.get(member).is_none(), "declined item omits {member}: {item}");
+        assert!(
+            item.get(member).is_none(),
+            "declined item omits {member}: {item}"
+        );
     }
 }
 
@@ -643,7 +658,11 @@ fn a_receive_after_its_correlated_send_is_enabled() {
     let got = obligations(&item).iter().find(|row| {
         row["obligation"]["kind"] == "enabledness" && row["obligation"]["node"] == "Flow::Main::Got"
     });
-    assert_eq!(got.map(|row| &row["verdict"]), Some(&json!("satisfied")), "{item}");
+    assert_eq!(
+        got.map(|row| &row["verdict"]),
+        Some(&json!("satisfied")),
+        "{item}"
+    );
 }
 
 /// FSpec-FR-059-AC-17 (analogous to FR-895-AC-5): the lock
@@ -731,7 +750,10 @@ protocol Handover using pp over (lock: L::Lock) on origin {
     let item = run.item(0);
     assert_eq!(run.exit, 20, "declined, never an internal failure: {item}");
     assert_eq!(label(&item), "declined", "{item}");
-    assert_eq!(item["record"]["cause"]["kind"], "incomplete-input", "{item}");
+    assert_eq!(
+        item["record"]["cause"]["kind"], "incomplete-input",
+        "{item}"
+    );
     let unexpected = obligations(&item).iter().any(|row| {
         row["obligation"]["kind"] == "enabledness"
             && row["obligation"]["node"] == "Handover::Main::Heard"
@@ -739,7 +761,10 @@ protocol Handover using pp over (lock: L::Lock) on origin {
             && row["cause"] == "unexpected"
             && row["witness"] == json!([0])
     });
-    assert!(unexpected, "the unasked receive keeps its violated row: {item}");
+    assert!(
+        unexpected,
+        "the unasked receive keeps its violated row: {item}"
+    );
     assert_no_authority(
         &item,
         &json!({"authority": "example", "identity": "example:lock/handover-unasked"}),

@@ -46,25 +46,50 @@ impl<'a> Numbers<'a> {
     /// A checked copy of a native interval.
     pub(crate) fn copy_interval(self, value: &HybridInterval) -> Result<HybridInterval, Stop> {
         Ok(HybridInterval {
-            lower: value.lower.as_ref().map(|end| self.copy_rational(end)).transpose()?,
-            upper: value.upper.as_ref().map(|end| self.copy_rational(end)).transpose()?,
+            lower: value
+                .lower
+                .as_ref()
+                .map(|end| self.copy_rational(end))
+                .transpose()?,
+            upper: value
+                .upper
+                .as_ref()
+                .map(|end| self.copy_rational(end))
+                .transpose()?,
         })
     }
 
     /// A checked copy of a native box.
     pub(crate) fn copy_box(self, value: &HybridBox) -> Result<HybridBox, Stop> {
-        value.iter().map(|interval| self.copy_interval(interval)).collect()
+        value
+            .iter()
+            .map(|interval| self.copy_interval(interval))
+            .collect()
     }
 
     /// A reduced rational from exact parts.
-    pub(crate) fn ratio(self, numerator: &Integer, denominator: &Integer) -> Result<Rational, Stop> {
+    pub(crate) fn ratio(
+        self,
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<Rational, Stop> {
         Rational::from_parts(numerator, denominator, self.bounds, self.storage)
     }
 
     /// Rational division through checked integer products and reduction.
-    pub(crate) fn divide_rational(self, dividend: &Rational, divisor: &Rational) -> Result<Rational, Stop> {
-        let numerator = self.integer(IntegerArithmetic::Multiply(dividend.numerator(), divisor.denominator()))?;
-        let denominator = self.integer(IntegerArithmetic::Multiply(dividend.denominator(), divisor.numerator()))?;
+    pub(crate) fn divide_rational(
+        self,
+        dividend: &Rational,
+        divisor: &Rational,
+    ) -> Result<Rational, Stop> {
+        let numerator = self.integer(IntegerArithmetic::Multiply(
+            dividend.numerator(),
+            divisor.denominator(),
+        ))?;
+        let denominator = self.integer(IntegerArithmetic::Multiply(
+            dividend.denominator(),
+            divisor.numerator(),
+        ))?;
         self.ratio(&numerator, &denominator)
     }
 
@@ -74,7 +99,10 @@ impl<'a> Numbers<'a> {
     }
 
     /// Rational addition, subtraction, multiplication, or negation.
-    pub(crate) fn rational_arithmetic(self, operation: RationalArithmetic<'_>) -> Result<Rational, Stop> {
+    pub(crate) fn rational_arithmetic(
+        self,
+        operation: RationalArithmetic<'_>,
+    ) -> Result<Rational, Stop> {
         completed(evaluate_rational_arithmetic(
             operation,
             None,
@@ -127,10 +155,7 @@ impl<'a> Numbers<'a> {
     }
 
     /// Integer addition, subtraction, multiplication, or negation.
-    pub(crate) fn integer(
-        self,
-        operation: IntegerArithmetic<'_>,
-    ) -> Result<Integer, Stop> {
+    pub(crate) fn integer(self, operation: IntegerArithmetic<'_>) -> Result<Integer, Stop> {
         completed(evaluate_integer_arithmetic(
             operation,
             None,

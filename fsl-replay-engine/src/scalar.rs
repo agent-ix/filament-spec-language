@@ -10,11 +10,11 @@
 //! `Refuted`: that stays with a `Boolean` predicate that is false at its
 //! bindings ([`crate::execute::replay`]).
 
-use ix_trace_rs::implements;
+use filament_exact::{Outcome, Refusal, SemanticStop, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
-use filament_exact::{Outcome, Refusal, SemanticStop, Stop, Value};
 pub use fsl_replay_base::proof_result::scalar_agreement::*;
+use ix_trace_rs::implements;
 
 #[implements("FR-357-AC-10")]
 pub(crate) fn scalar_agreement(
@@ -24,7 +24,6 @@ pub(crate) fn scalar_agreement(
 ) -> Result<Result<ScalarAgreement, ScalarOutcome>, Stop> {
     ScalarAgreement::compare(claim, outcome, w)
 }
-
 
 /// An operand outside the range it was drawn from, refused before any
 /// evaluation (`invalid_runtime_input`).
@@ -50,7 +49,6 @@ pub enum GeneratedFault {
     /// The native run failed.
     ExecutionFault,
 }
-
 
 /// An exact scalar evaluation: its outcome, or the stop that ended it (a
 /// value limit, a cancellation or a physical stop), carried to the caller.
@@ -102,7 +100,6 @@ pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFa
         Outcome::Stopped(stop) => Evaluated::Stopped(stop),
     })
 }
-
 
 #[cfg(test)]
 mod terminal_record_tests;

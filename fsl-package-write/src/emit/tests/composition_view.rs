@@ -215,14 +215,10 @@ fn composition_views_keep_member_regions_and_owner_bound_targets() {
                     .expect("candidate order does not select a different context"),
                     common
                 );
-                let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+                let empty =
+                    filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
                 let Err(crate::CompositionModelContextRefusal::Native(refusal)) =
-                    crate::composition_context::common_rows(
-                        &rows,
-                        &bounds,
-                        &empty,
-                        context_locus,
-                    )
+                    crate::composition_context::common_rows(&rows, &bounds, &empty, context_locus)
                 else {
                     panic!("context comparison without storage stays native");
                 };
@@ -452,10 +448,8 @@ fn composition_view_projection_keeps_members_and_refuses_without_storage() {
             .next()
             .expect("first member")
             .err(),
-        view.component_subject("Producer", &bounds, &empty)
-            .err(),
-        read.composition(&claim.declaration, &bounds, &empty)
-            .err(),
+        view.component_subject("Producer", &bounds, &empty).err(),
+        read.composition(&claim.declaration, &bounds, &empty).err(),
     ];
     for refusal in refused {
         let Some(CompositionViewRefusal::Native(refusal)) = refusal else {
@@ -510,24 +504,24 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
     else {
         panic!("the target requires a claim occurrence instead of first-row selection");
     };
-        assert_eq!(component, "Producer");
-        let owner = read
-            .admitted()
-            .direct_dependencies()
-            .find(|owner| owner.name() == "test/producer")
-            .expect("authentic owner");
-        let key = owner
-            .structural_key(&target)
-            .expect("authentic owner-held target");
-        let mut names: Vec<_> = owner
-            .temporal_clause_names()
-            .expect("own naming rows")
-            .iter()
-            .filter(|row| owner.structural_key(&row.declaration) == Some(key))
-            .map(|row| (row.occurrence, row.name.as_ref()))
-            .collect();
-        names.sort();
-        assert_eq!(names, [(0, "First"), (1, "Second")]);
+    assert_eq!(component, "Producer");
+    let owner = read
+        .admitted()
+        .direct_dependencies()
+        .find(|owner| owner.name() == "test/producer")
+        .expect("authentic owner");
+    let key = owner
+        .structural_key(&target)
+        .expect("authentic owner-held target");
+    let mut names: Vec<_> = owner
+        .temporal_clause_names()
+        .expect("own naming rows")
+        .iter()
+        .filter(|row| owner.structural_key(&row.declaration) == Some(key))
+        .map(|row| (row.occurrence, row.name.as_ref()))
+        .collect();
+    names.sort();
+    assert_eq!(names, [(0, "First"), (1, "Second")]);
 }
 
 /// Model-operation fairness survives real source emission/read-back with
@@ -555,10 +549,9 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         crate::SourceWitnessSupplier::new(&emission),
     )
     .expect("the actual fair clause is strictly admitted");
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emission, read.admitted(), &bounds, &storage,
-    )
-        .expect("authentic identity rows");
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emission, read.admitted(), &bounds, &storage)
+            .expect("authentic identity rows");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -624,8 +617,8 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let calm = read.claim_name("Calm").expect("a second genuine clause");
     let batch_owner =
         filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
-    let mut batch_budget = fsl_package_base::NativeLedger::new(&bounds, &batch_owner)
-        .expect("an empty reservation");
+    let mut batch_budget =
+        fsl_package_base::NativeLedger::new(&bounds, &batch_owner).expect("an empty reservation");
     let bodies = crate::checked_views::ClauseBodies::new(read.admitted(), &mut batch_budget)
         .expect("one owner index");
     assert_eq!(
@@ -715,8 +708,8 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     );
     assert_eq!(forms[1].name, "Calm");
     assert!(forms[1].fairness.is_empty());
-    let Err(crate::BareClauseFormRefusal::Native(refusal)) = bare
-        .temporal_clause_forms_bounded(&[fair_row, calm_row], &bounds, &empty)
+    let Err(crate::BareClauseFormRefusal::Native(refusal)) =
+        bare.temporal_clause_forms_bounded(&[fair_row, calm_row], &bounds, &empty)
     else {
         panic!("full batch projection keeps native denial typed");
     };
@@ -767,11 +760,9 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
         )
     );
     let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
-    let Err(BareFairnessRefusal::Native(refusal)) = bare.temporal_clause_fairness_bounded(
-        &named.declaration,
-        &bounds,
-        &empty,
-    ) else {
+    let Err(BareFairnessRefusal::Native(refusal)) =
+        bare.temporal_clause_fairness_bounded(&named.declaration, &bounds, &empty)
+    else {
         panic!("the fairness read refuses without storage");
     };
     assert_eq!(refusal.code(), NativeRowErrorCode::Stopped);

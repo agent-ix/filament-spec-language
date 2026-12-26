@@ -23,8 +23,8 @@ use super::{
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::SettlementBasis;
-use crate::result::{CauseCodecError, SeparatingWitnessRecord};
 use crate::result::wire::witness_record::ProtocolWitnessWire;
+use crate::result::{CauseCodecError, SeparatingWitnessRecord};
 
 /// The kind of `key`'s analysis.
 fn kind_of(key: &ProtocolAnalysisKey) -> ProtocolAnalysisKind {
@@ -223,7 +223,9 @@ impl ProtocolAnalysisRecord {
         // The stored-document reader has no caller route: its identity reads
         // run under the fixed serde wire limits.
         let (bounds, storage) = crate::shared_wire::serde_context();
-        record.validate(&fsl_foundation::identity_text::WireLimits::new(bounds, storage))?;
+        record.validate(&fsl_foundation::identity_text::WireLimits::new(
+            bounds, storage,
+        ))?;
         Ok(record)
     }
 

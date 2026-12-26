@@ -165,8 +165,8 @@ mod tests {
         assert!(matches!(
             cancelled,
             Err(PlanAuthorityRefusal::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                }))
+                cause: CancelCause::Requested
+            }))
         ));
     }
 }

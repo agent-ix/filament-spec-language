@@ -56,7 +56,9 @@ pub(crate) fn built<T>(result: Result<T, filament_exact::Stop>) -> T {
 }
 
 /// The completed value of a kernel construction under [`context`].
-pub(crate) fn completed(outcome: filament_exact::Outcome<filament_exact::Value>) -> filament_exact::Value {
+pub(crate) fn completed(
+    outcome: filament_exact::Outcome<filament_exact::Value>,
+) -> filament_exact::Value {
     match outcome {
         filament_exact::Outcome::Completed(value) => value,
         other => panic!("the fixture construction completes: {other:?}"),

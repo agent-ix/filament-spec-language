@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer selection metadata retained by the writer.
 
-
 use super::{CheckedSemanticNodeV2, Emission};
 
 /// Derive producer membership again after every final carry/rekey. These

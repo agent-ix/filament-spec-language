@@ -2,10 +2,8 @@
 //! Selection work under the caller's preparation budget: the route's stop
 //! before each step and a lease of the bytes a selection keeps.
 
-use filament_contract_model::{
-    CheckedNodeId, CheckedNodePathSegment,
-};
-use filament_exact::{Bounds, NodeKey, PathSegmentView, StorageBudget, StorageLease, Stop};
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
+use filament_exact::{Bounds, NodeKey, PathSegmentView, Stop, StorageBudget, StorageLease};
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 use fsl_replay::MonitorSubject;
 
@@ -46,7 +44,9 @@ impl<'route> SelectionBudget<'route> {
             Err(BoundedStructuralIdError::Stopped(stop)) => {
                 Err(PlanAuthorityRefusal::Stopped(stop))
             }
-            Err(BoundedStructuralIdError::Allocation(error)) => Err(PlanAuthorityRefusal::Allocation(error)),
+            Err(BoundedStructuralIdError::Allocation(error)) => {
+                Err(PlanAuthorityRefusal::Allocation(error))
+            }
         }
     }
 
@@ -62,7 +62,8 @@ impl<'route> SelectionBudget<'route> {
         bytes: usize,
     ) -> Result<(), PlanAuthorityRefusal> {
         self.poll()?;
-        let more = u64::try_from(bytes).map_err(|_| PlanAuthorityRefusal::Stopped(unrepresentable()))?;
+        let more =
+            u64::try_from(bytes).map_err(|_| PlanAuthorityRefusal::Stopped(unrepresentable()))?;
         match self.held.as_mut() {
             Some(lease) => {
                 let total = lease
@@ -72,7 +73,11 @@ impl<'route> SelectionBudget<'route> {
                 lease.resize(total).map_err(PlanAuthorityRefusal::Stopped)
             }
             None => {
-                self.held = Some(self.storage.reserve(more).map_err(PlanAuthorityRefusal::Stopped)?);
+                self.held = Some(
+                    self.storage
+                        .reserve(more)
+                        .map_err(PlanAuthorityRefusal::Stopped)?,
+                );
                 Ok(())
             }
         }
@@ -102,8 +107,7 @@ impl<'route> SelectionBudget<'route> {
             let Some((left, right)) = pending.pop() else {
                 return Ok(true);
             };
-            if !self.text(left.package(), right.package())? || left.ordinal() != right.ordinal()
-            {
+            if !self.text(left.package(), right.package())? || left.ordinal() != right.ordinal() {
                 return Ok(false);
             }
             let (mut left, mut right) = (left.path(), right.path());

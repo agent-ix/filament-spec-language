@@ -10,7 +10,10 @@ use fsl_eval::simulation::model::ReferenceExecution;
 
 /// Fresh bounded execution with the test's live workspace ceiling.
 pub(crate) fn execution(storage_bytes: u64) -> ReferenceExecution {
-    let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), Cancel::new());
+    let bounds = Bounds::new(
+        fsl_replay_base::test_support::scalar_limits(),
+        Cancel::new(),
+    );
     let storage = StorageBudget::new(StorageClass::Workspace, storage_bytes);
     ReferenceExecution::new(&bounds, &storage)
 }

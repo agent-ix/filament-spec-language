@@ -7,6 +7,5 @@
 //! a refinement's product has a simulation certificate (FR-149) instead,
 //! which [`SafetyOutcome::Holds`] carries.
 
-
 use fsl_replay_base::refinement::outcome::vocabulary;
 pub use vocabulary::{LivenessHalf, RefinementOutcome, SafetyOutcome, SafetyUndecided};

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original native records and strictly admitted supplied transfer pairs.
 
-use fsl_replay_settle::TerminalRecord;
 use fsl_foundation::exec::Exec;
+use fsl_replay_settle::settle::premise::PremiseDecision;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::implements;
 use serde_json::Value;
-use fsl_replay_settle::settle::premise::PremiseDecision;
 
 use super::super::{
     read_premise_item, read_result_entry, Fault, ItemKey, ProviderParty, RequestRefusal,
@@ -88,7 +88,9 @@ pub fn read_supplied_transfer_premise(
     value: &Value,
     exec: &Exec<'_>,
 ) -> Result<SuppliedTransferPremise, RequestRefusal> {
-    exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
+    exec.bounds()
+        .poll()
+        .map_err(|stop| RequestRefusal::stopped(stop, None))?;
     let members = super::super::json::object(value, "")?;
     super::super::json::check_members(members, "", &["request", "result"], &["counterexamples"])?;
     if let Some(counterexamples) = members.get("counterexamples") {
@@ -99,12 +101,10 @@ pub fn read_supplied_transfer_premise(
     let result = super::super::json::require(members, "result", "")?;
     let entry = read_result_entry(result, 0, ProviderParty::FirstParty, exec)
         .map_err(|stop| RequestRefusal::stopped(stop, None))?
-        .map_err(|refusal| {
-        RequestRefusal::Entry {
+        .map_err(|refusal| RequestRefusal::Entry {
             pointer: "/result".to_owned(),
             refusal: Box::new(refusal),
-        }
-    })?;
+        })?;
     if entry.request_index != item.request_index {
         return Err(Fault::invalid("/result/request_index".to_owned()).into());
     }

@@ -42,7 +42,8 @@ impl ReaderBuilder<'_, '_> {
             let CheckedTerm::Binding { name, value, .. } = member else {
                 return Err(fault("reader-record-value-has-checked-field-binding").into());
             };
-            let empty = if let Some(field) = record.and_then(|record| record.members.get(position)) {
+            let empty = if let Some(field) = record.and_then(|record| record.members.get(position))
+            {
                 if !self.same_text(&field.admitted_name, name)? {
                     return Err(fault("reader-record-value-has-declared-field-names").into());
                 }

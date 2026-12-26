@@ -127,9 +127,6 @@ impl TraceInput {
         }
     }
 
-
-
-
     /// Every observation, in position order.
     pub fn documents(&self) -> Box<dyn Iterator<Item = &DocumentRef> + '_> {
         match self {
@@ -162,7 +159,6 @@ impl TraceInput {
             } => Box::new(std::iter::once(initial).chain(universes)),
         }
     }
-
 }
 
 /// Internal operations on [`TraceInput`] used by higher replay layers.
@@ -177,10 +173,7 @@ pub trait TraceInputExt: Sized {
     /// The progress assertion, and the identities of the positions listed
     /// from index `from` on (FR-820: a carried state lists only the ones its
     /// ledger has not admitted).
-    fn progress_from(
-        &self,
-        from: usize,
-    ) -> Option<(ProgressAssertion, Vec<ObservedPosition>)>;
+    fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)>;
     /// The identity and stamp of the position listed at `index` of a
     /// progress-carrying trace.
     fn position_at(&self, index: usize) -> Option<ObservedPosition>;
@@ -200,10 +193,7 @@ impl TraceInputExt for TraceInput {
     fn progress(&self) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
         self.progress_from(0)
     }
-    fn progress_from(
-        &self,
-        from: usize,
-    ) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
+    fn progress_from(&self, from: usize) -> Option<(ProgressAssertion, Vec<ObservedPosition>)> {
         match self {
             Self::Progressed {
                 trace, progress, ..
@@ -538,6 +528,9 @@ pub fn eval_cover(cover: Option<TimestampedCover>) -> crate::spine_eval_api::Spi
 
 /// The interval stamp of the observation at input `position`, if any.
 #[doc(hidden)]
-pub fn interval_at(late: &LateInputs, position: usize) -> Option<crate::spine_eval_api::SpineEvalStampInterval> {
+pub fn interval_at(
+    late: &LateInputs,
+    position: usize,
+) -> Option<crate::spine_eval_api::SpineEvalStampInterval> {
     late.intervals.get(position).copied().flatten()
 }

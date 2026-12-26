@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection borrows the request's existing output owner after replay stopped.
 
-use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeItemError};
 use fsl_replay_base::proof_result::RetainedOutput;
 use ix_trace_rs::implements;
@@ -33,7 +33,9 @@ pub(in super::super) fn readmission_diagnostic(
             0
         };
     ctx.bounds().poll().map_err(CauseCodecError::Stopped)?;
-    let storage = ctx.builder().reserve(filament_exact::length_amount(bytes))
+    let storage = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(bytes))
         .map_err(CauseCodecError::Stopped)?;
     let mut details = serde_json::Map::from_iter([(
         "stage".to_owned(),
@@ -79,8 +81,9 @@ fn physical_stop(stop: &StopRecord, setting: &str) -> serde_json::Value {
     }
     if let Some(needed) = stop.needed {
         let requested = match needed.amount {
-            filament_exact::Needed::Exact(amount)
-            | filament_exact::Needed::AtLeast(amount) => serde_json::Value::from(amount),
+            filament_exact::Needed::Exact(amount) | filament_exact::Needed::AtLeast(amount) => {
+                serde_json::Value::from(amount)
+            }
             filament_exact::Needed::Unrepresentable => serde_json::Value::from("unrepresentable"),
         };
         fields.insert("requested".to_owned(), requested);

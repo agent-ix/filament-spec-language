@@ -52,12 +52,7 @@ pub(super) mod private {
         {
             let owner = owner.ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?;
             <Self as super::SourceWriter>::protocols(
-                owner,
-                package,
-                selections,
-                limits,
-                cancel,
-                output,
+                owner, package, selections, limits, cancel, output,
             )
         }
     }

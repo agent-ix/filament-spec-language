@@ -14,8 +14,8 @@ use super::identity_form;
 use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{
     CollectionKind, CollectionType, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue,
-    IeeeWidth, Integer, JsonObject, MapType, NodeKey, Outcome, Stop, ObjectId, ObjectReference,
-    OptionValue, Presence, Quantity, Rational, TextPayload, UnitId, UniverseId, Value, ValueType,
+    IeeeWidth, Integer, JsonObject, MapType, NodeKey, ObjectId, ObjectReference, OptionValue,
+    Outcome, Presence, Quantity, Rational, Stop, TextPayload, UnitId, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -32,10 +32,10 @@ use serde_json::{json, Map, Value as Json};
 #[cfg(test)]
 mod accounting_tests;
 #[cfg(test)]
-mod fixture;
-#[cfg(test)]
 mod admitted_enum_forms_tests;
 mod canonical;
+#[cfg(test)]
+mod fixture;
 #[cfg(test)]
 mod read_depth_tests;
 #[cfg(test)]
@@ -836,7 +836,10 @@ impl<'a> Forms<'a> {
     /// Kernel membership of `value` in `value_type`; an environment failure
     /// is a non-member, a stop is the route's stop.
     fn admits(&self, value_type: &ValueType, value: &Value, path: &Path) -> Result<bool, ReadStop> {
-        match self.types.admits(value_type, value, self.bounds(), self.storage()) {
+        match self
+            .types
+            .admits(value_type, value, self.bounds(), self.storage())
+        {
             Ok(admitted) => Ok(admitted),
             Err(filament_semantic_value::declaration::EnvironmentError::Failure(_)) => Ok(false),
             Err(filament_semantic_value::declaration::EnvironmentError::Stopped(stop)) => {
@@ -1129,7 +1132,8 @@ impl<'a> Forms<'a> {
                 let text = string_member(object, "text", path)?;
                 let payload = TextPayload::construct(text, None, self.bounds(), self.storage())
                     .map_err(|stop| self.read_stop(stop, path))?;
-                match filament_exact::admit_text(&payload, declared, self.bounds(), self.storage()) {
+                match filament_exact::admit_text(&payload, declared, self.bounds(), self.storage())
+                {
                     Outcome::Completed(text) => Ok(Value::Text(text)),
                     Outcome::Stopped(stop) => Err(self.read_stop(stop, path)),
                 }
@@ -1327,9 +1331,15 @@ impl<'a> Forms<'a> {
                 ),
                 other => self.read_stop(other, path),
             })?;
-        ObjectReference::construct(universe?, object_type?, object, self.bounds(), self.storage())
-            .map(Value::Reference)
-            .map_err(|stop| self.read_stop(stop, path))
+        ObjectReference::construct(
+            universe?,
+            object_type?,
+            object,
+            self.bounds(),
+            self.storage(),
+        )
+        .map(Value::Reference)
+        .map_err(|stop| self.read_stop(stop, path))
     }
 
     /// FR-650 "Population argument": `{"population": P}` names a population
@@ -1435,9 +1445,8 @@ impl<'a> Forms<'a> {
                         SourceEnumCatalogError::MissingNativePermission,
                     ));
                 }
-                let mut ledger =
-                    fsl_package_base::NativeLedger::new(self.bounds(), self.storage())
-                        .map_err(|stop| self.refusal_of(stop))?;
+                let mut ledger = fsl_package_base::NativeLedger::new(self.bounds(), self.storage())
+                    .map_err(|stop| self.refusal_of(stop))?;
                 let budget = &mut ledger;
                 let scope = match query {
                     EnumQuery::Shape(shape) => catalog.classify_shape(shape, budget),
@@ -1450,9 +1459,10 @@ impl<'a> Forms<'a> {
                     EnumScope::Missing => Err(source_enum_refusal(
                         SourceEnumCatalogError::MissingIdentityWitness,
                     )),
-                    EnumScope::UnsupportedSourceScope { index, .. } => Err(
-                        self.source_enum_failure(catalog.unsupported_scope_refusal(index, budget)),
-                    ),
+                    EnumScope::UnsupportedSourceScope { index, .. } => {
+                        Err(self
+                            .source_enum_failure(catalog.unsupported_scope_refusal(index, budget)))
+                    }
                 }
             }
         }
@@ -1567,9 +1577,9 @@ impl<'a> Forms<'a> {
                             }
                             let mut fold_entries = Vec::with_capacity(entries.len());
                             for (key, value) in &entries {
-                                self.bounds().poll().map_err(|stop| {
-                                    WriteStop::Refusal(self.refusal_of(stop))
-                                })?;
+                                self.bounds()
+                                    .poll()
+                                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                                 fold_entries.push((*key, *value));
                             }
                             tasks.push(Task::MapKeys(fold_entries));
@@ -1603,8 +1613,7 @@ impl<'a> Forms<'a> {
                                         json!(declaration_name(declaration)),
                                         field_names,
                                     ));
-                                    for (field, slot) in
-                                        fields.iter().zip(composite.slots()).rev()
+                                    for (field, slot) in fields.iter().zip(composite.slots()).rev()
                                     {
                                         self.bounds().poll().map_err(|stop| {
                                             WriteStop::Refusal(self.refusal_of(stop))
@@ -1653,9 +1662,9 @@ impl<'a> Forms<'a> {
                                 payload.len(),
                             ));
                             for component in payload.iter().rev() {
-                                self.bounds().poll().map_err(|stop| {
-                                    WriteStop::Refusal(self.refusal_of(stop))
-                                })?;
+                                self.bounds()
+                                    .poll()
+                                    .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                                 tasks.push(Task::Value(component));
                             }
                             continue;
@@ -1684,9 +1693,9 @@ impl<'a> Forms<'a> {
                     if matches!(kind, CollectionKind::Set | CollectionKind::Bag) {
                         let mut keyed = Vec::new();
                         for item in items {
-                            self.bounds().poll().map_err(|stop| {
-                                WriteStop::Refusal(self.refusal_of(stop))
-                            })?;
+                            self.bounds()
+                                .poll()
+                                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                             keyed.push((order_key(&item), item));
                         }
                         pollable_stable_sort_by(&mut keyed, self.bounds(), |left, right| {
@@ -1695,9 +1704,9 @@ impl<'a> Forms<'a> {
                         .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                         items = Vec::with_capacity(keyed.len());
                         for (_, item) in keyed {
-                            self.bounds().poll().map_err(|stop| {
-                                WriteStop::Refusal(self.refusal_of(stop))
-                            })?;
+                            self.bounds()
+                                .poll()
+                                .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                             items.push(item);
                         }
                     }
@@ -1709,9 +1718,9 @@ impl<'a> Forms<'a> {
                     let forms = take(&mut results, entries.len());
                     let mut keyed = Vec::with_capacity(forms.len());
                     for (form, (_, value)) in forms.into_iter().zip(entries) {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
+                        self.bounds()
+                            .poll()
+                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                         keyed.push((order_key(&form), form, value));
                     }
                     pollable_stable_sort_by(&mut keyed, self.bounds(), |left, right| {
@@ -1721,17 +1730,17 @@ impl<'a> Forms<'a> {
                     let mut keys = Vec::with_capacity(keyed.len());
                     let mut values = Vec::with_capacity(keyed.len());
                     for (_, form, value) in keyed {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
+                        self.bounds()
+                            .poll()
+                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                         keys.push(form);
                         values.push(value);
                     }
                     tasks.push(Task::MapEntries(keys));
                     for value in values.into_iter().rev() {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
+                        self.bounds()
+                            .poll()
+                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                         tasks.push(Task::Value(value));
                     }
                 }
@@ -1739,9 +1748,9 @@ impl<'a> Forms<'a> {
                     let values = take(&mut results, keys.len());
                     let mut entries = Vec::with_capacity(keys.len());
                     for (key, value) in keys.into_iter().zip(values) {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
+                        self.bounds()
+                            .poll()
+                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                         entries.push(pair([("key", key), ("value", value)]));
                     }
                     results.push(single("map", Json::Array(entries)));
@@ -1750,9 +1759,9 @@ impl<'a> Forms<'a> {
                     let forms = take(&mut results, field_names.len());
                     let mut members = Map::new();
                     for (field, form) in field_names.into_iter().zip(forms) {
-                        self.bounds().poll().map_err(|stop| {
-                            WriteStop::Refusal(self.refusal_of(stop))
-                        })?;
+                        self.bounds()
+                            .poll()
+                            .map_err(|stop| WriteStop::Refusal(self.refusal_of(stop)))?;
                         members.insert(field, form);
                     }
                     results.push(single(
@@ -2247,32 +2256,30 @@ pub fn unit_bound_defect(
     let mut wire = supplied.map(|(_, wire, _)| wire);
     // Whether the supplied `item` reads as `element`. A read that refuses is
     // no match; a read that stops carries its stop.
-    let reads = |item: &Json,
-                 value_type: &ValueType,
-                 element: &Value|
-     -> Result<bool, UnitBoundStop> {
-        let Some((forms, _, _)) = supplied else {
-            return Ok(false);
-        };
-        let read = match forms.read(item, value_type) {
-            Ok(read) => read,
-            Err(ReadStop::Refusal(refusal))
-                if matches!(
-                    *refusal,
-                    super::RunRefusal::Stopped(_)
-                        | super::RunRefusal::KernelStop(_)
-                        | super::RunRefusal::Cancelled(_)
-                ) =>
-            {
-                return Err(UnitBoundStop::Refused(refusal))
+    let reads =
+        |item: &Json, value_type: &ValueType, element: &Value| -> Result<bool, UnitBoundStop> {
+            let Some((forms, _, _)) = supplied else {
+                return Ok(false);
+            };
+            let read = match forms.read(item, value_type) {
+                Ok(read) => read,
+                Err(ReadStop::Refusal(refusal))
+                    if matches!(
+                        *refusal,
+                        super::RunRefusal::Stopped(_)
+                            | super::RunRefusal::KernelStop(_)
+                            | super::RunRefusal::Cancelled(_)
+                    ) =>
+                {
+                    return Err(UnitBoundStop::Refused(refusal))
+                }
+                Err(_) => return Ok(false),
+            };
+            match filament_exact::member_equal(&read, element, value_bounds, storage) {
+                Outcome::Completed(equal) => Ok(equal),
+                Outcome::Stopped(stop) => Err(UnitBoundStop::Stopped(stop)),
             }
-            Err(_) => return Ok(false),
         };
-        match filament_exact::member_equal(&read, element, value_bounds, storage) {
-            Outcome::Completed(equal) => Ok(equal),
-            Outcome::Stopped(stop) => Err(UnitBoundStop::Stopped(stop)),
-        }
-    };
     // The position, among the `items` the caller supplied, of the first that
     // `matches` reads as the element the value holds at `index`; `index`
     // when no supplied form is at hand.
@@ -2358,12 +2365,15 @@ pub fn unit_bound_defect(
                 let Some((key, element)) = map.entries().get(*index) else {
                     return Ok(None);
                 };
-                let at = position(wire.and_then(|wire| wire.get("map")), *index, &|entry| {
-                    match entry.get("key") {
-                        Some(item) => reads(item, map.map_type().key(), key),
-                        None => Ok(false),
-                    }
-                })?;
+                let at =
+                    position(
+                        wire.and_then(|wire| wire.get("map")),
+                        *index,
+                        &|entry| match entry.get("key") {
+                            Some(item) => reads(item, map.map_type().key(), key),
+                            None => Ok(false),
+                        },
+                    )?;
                 (
                     vec!["map".to_owned(), at.to_string(), "value".to_owned()],
                     Some(element),
@@ -2679,12 +2689,11 @@ mod tests {
         static TYPES: std::sync::OnceLock<TypeEnvironment> = std::sync::OnceLock::new();
         let bounds: &'static filament_exact::Bounds =
             Box::leak(Box::new(crate::route::test_bounds()));
-        let storage: &'static filament_exact::StorageBudget = Box::leak(Box::new(
-            filament_exact::StorageBudget::new(
+        let storage: &'static filament_exact::StorageBudget =
+            Box::leak(Box::new(filament_exact::StorageBudget::new(
                 filament_exact::StorageClass::Builder,
                 crate::route::DEFAULT_BUILDER_BYTES,
-            ),
-        ));
+            )));
         let types = TYPES.get_or_init(|| {
             TypeEnvironment::bounded(
                 Vec::new(),
@@ -2718,7 +2727,11 @@ mod tests {
             .expect("option descriptor is admitted");
         assert!(!forms.has_form(&over_population).unwrap());
         let sequence = ValueType::collection(
-            CollectionType::new(CollectionKind::Sequence, ValueType::Population(Some(1)), None),
+            CollectionType::new(
+                CollectionKind::Sequence,
+                ValueType::Population(Some(1)),
+                None,
+            ),
             &bounds,
             &storage,
         )
@@ -2798,11 +2811,11 @@ mod tests {
             Decimal::from_coefficient(Integer::from(100_i64), 2, &bounds, &storage)
                 .expect("one fits"),
         );
-        let set = match filament_exact::form_collection(&collection, vec![ten, one], &bounds, &storage)
-        {
-            filament_exact::Outcome::Completed(set) => set,
-            filament_exact::Outcome::Stopped(stop) => panic!("set admission stopped: {stop:?}"),
-        };
+        let set =
+            match filament_exact::form_collection(&collection, vec![ten, one], &bounds, &storage) {
+                filament_exact::Outcome::Completed(set) => set,
+                filament_exact::Outcome::Stopped(stop) => panic!("set admission stopped: {stop:?}"),
+            };
         assert_eq!(
             forms.write(&set).expect("a set of decimals writes"),
             json!({"set": [
@@ -2834,7 +2847,9 @@ mod tests {
                     form = OwnedJson::new(single("present", form.into_json()));
                 }
                 assert!(forms.has_form(&value_type).unwrap());
-                let value = forms.read(form.as_json(), &value_type).expect("deep form reads");
+                let value = forms
+                    .read(form.as_json(), &value_type)
+                    .expect("deep form reads");
                 let mut written = forms.write(&value).expect("the deep value is writable");
                 normalize_decimals(&mut written);
                 let written = OwnedJson::new(written);

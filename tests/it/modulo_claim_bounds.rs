@@ -10,8 +10,8 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
-    ObjectEnvironment, ReplayLimits, ReplayRefusal, ReplayResult, ReplayResultVerdict, TerminalRecord,
-    TerminalValue, Value, WitnessValue,
+    ObjectEnvironment, ReplayLimits, ReplayRefusal, ReplayResult, ReplayResultVerdict,
+    TerminalRecord, TerminalValue, Value, WitnessValue,
 };
 use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;

@@ -49,8 +49,8 @@ pub fn compose(
     )?
     .into_value();
     let (models, checked, emitted) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let models = select(&parsed, packages, limits.model, ctx.bounds(), ctx.builder())?
-            .into_value();
+        let models =
+            select(&parsed, packages, limits.model, ctx.bounds(), ctx.builder())?.into_value();
         let checked = fixture_check(
             (&parsed).into(),
             UnitCheckOptions::new(

@@ -166,9 +166,7 @@ pub fn run_package_frame(
         {
             let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
             for view in &model.refinement_model().views {
-                preparation
-                    .poll()
-                    .map_err(preparation_failure)?;
+                preparation.poll().map_err(preparation_failure)?;
             }
         }
         let declaration = model
@@ -198,8 +196,10 @@ fn find_context<'a>(
     identity: &str,
     object: &filament_exact::Identifier,
     preparation: &mut InputPreparation<'_>,
-) -> Result<Option<&'a filament_exact::EffectiveId>, fsl_package::input_preparation::InputPreparationStop>
-{
+) -> Result<
+    Option<&'a filament_exact::EffectiveId>,
+    fsl_package::input_preparation::InputPreparationStop,
+> {
     for view in &model.refinement_model().views {
         let selected = &view.view.domain_package().model_selection.identity;
         preparation.poll()?;
@@ -237,9 +237,7 @@ fn run_contracts(
             for clause in model.imported_clauses() {
                 preparation.poll().map_err(preparation_failure)?;
                 if clause.kind == kind && clause.position == source.position {
-                    preparation
-                        .poll()
-                        .map_err(preparation_failure)?;
+                    preparation.poll().map_err(preparation_failure)?;
                     if clause.operation == declaration.key {
                         selected = Some(clause);
                         break;

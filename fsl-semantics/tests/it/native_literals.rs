@@ -15,7 +15,8 @@ use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     ApplicationTerm, BindingValue, BodyTerm, CheckCause, I128Limit, IntegerOutsideI128,
-    IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag, OperationMode, SemanticCheckRefusal, SemanticNode,
+    IntegerSite, LawRole, LeafTerm, LiteralValue, MemberTerm, NodeTag, OperationMode,
+    SemanticCheckRefusal, SemanticNode,
 };
 use fsl_semantics::model::intake::SelectedModels;
 use ix_trace_rs::trace;
@@ -1066,7 +1067,10 @@ fn duration_resolves_to_the_units_seconds_quantity_and_refuses_unfit_seconds() {
             .functions()
             .callable(name)
             .expect("a callable");
-        callable.parameters()[0].1.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")
+        callable.parameters()[0]
+            .1
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("copied")
     };
     assert_eq!(
         declared("d"),
@@ -1225,7 +1229,8 @@ fn a_selected_packages_seconds_does_not_change_source_duration() {
             .expect("a callable")
             .parameters()[0]
             .1
-            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()).expect("copied")
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("copied")
     };
     assert_eq!(parameter("d"), parameter("q"), "the unit's own Quantity<s>");
 }

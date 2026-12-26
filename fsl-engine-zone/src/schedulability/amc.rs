@@ -89,12 +89,7 @@ pub(super) fn analyse(
     let mut low = Vec::new();
     let mut low_responses: Vec<(&Identifier, Rational)> = Vec::new();
     for task in admission::by_priority(subject) {
-        match jobs(
-            task,
-            &low_level(&num, subject, task)?,
-            &task.deadline,
-            pace,
-        )? {
+        match jobs(task, &low_level(&num, subject, task)?, &task.deadline, pace)? {
             Jobs::Met(jobs) => {
                 if let Some(fixpoint) = jobs.first().and_then(|job| job.last()) {
                     low_responses.push((&task.name, num.copy(fixpoint)?));

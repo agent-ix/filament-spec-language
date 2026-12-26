@@ -208,8 +208,8 @@ pub(crate) fn claim_with_result(
 ) -> Result<Outcome, ZoneFixtureFailure> {
     let system = world.system();
     let setup = TestRoot::new();
-    let timed = TimedSystem::new(&system, "M", &setup.exec())
-        .map_err(ZoneFixtureFailure::Subject)?;
+    let timed =
+        TimedSystem::new(&system, "M", &setup.exec()).map_err(ZoneFixtureFailure::Subject)?;
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system
         .clause_letters(node, &setup.exec())
@@ -252,13 +252,9 @@ fn panic_zone_refusal(refusal: ZoneFixtureFailure) -> Outcome {
             std::panic::panic_any(filament_exact::Stop::Cancelled { cause })
         }
         ZoneFixtureFailure::Subject(refusal) => panic!("timed fixture subject failed: {refusal:?}"),
-        ZoneFixtureFailure::Letters(LettersRefusal::Stopped(stop)) => {
-            std::panic::panic_any(stop)
-        }
+        ZoneFixtureFailure::Letters(LettersRefusal::Stopped(stop)) => std::panic::panic_any(stop),
         ZoneFixtureFailure::Letters(refusal) => panic!("zone fixture letters failed: {refusal:?}"),
-        ZoneFixtureFailure::Check(ZoneCheckRefusal::Stopped(stop)) => {
-            std::panic::panic_any(stop)
-        }
+        ZoneFixtureFailure::Check(ZoneCheckRefusal::Stopped(stop)) => std::panic::panic_any(stop),
         ZoneFixtureFailure::Check(ZoneCheckRefusal::NativeConstruction(stop)) => {
             std::panic::panic_any(stop)
         }

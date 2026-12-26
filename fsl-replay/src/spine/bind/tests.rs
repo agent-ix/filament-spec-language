@@ -2,28 +2,35 @@
 //! TC-1053: FR-367's binding of a call's named values to a scalar
 //! application occurrence.
 
+use crate::spine::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
 use filament_contract_model::{
     read_checked_package, CheckedOccurrence, CheckedPackageDispatchResult, CheckedPackageReadLimits,
 };
+use filament_contract_model::{
+    CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
+    CheckedScalarOperandRange,
+};
 use filament_exact::{Cancel, Integer, Outcome, Value};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
-use ix_trace_rs::trace;
-use filament_contract_model::{CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::{location::ExpressionOwner as BodyOrigin, provenance::OccurrenceKey};
 use fsl_foundation::Code;
 use fsl_package_base::wire_id::WireGraph;
-use crate::spine::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
-use fsl_replay_spine::{execute::scalar_site::walk::applies, scalar::operator::ScalarOperator, spine::call::select};
+use fsl_replay_spine::{
+    execute::scalar_site::walk::applies, scalar::operator::ScalarOperator, spine::call::select,
+};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
 
 use super::*;
 use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
-use crate::test_support::{fixture_bounds, fixture_key, fixture_object_reference, fixture_origin, fixture_storage};
 use crate::spine::{
-    bind_scalar_operands, check, package as emit, parse, run, select as select_models, CallArgument,
-    CallOutcome, DependencyInput, ParseRequest, SpineLimits,
+    bind_scalar_operands, check, package as emit, parse, run, select as select_models,
+    CallArgument, CallOutcome, DependencyInput, ParseRequest, SpineLimits,
+};
+use crate::test_support::{
+    fixture_bounds, fixture_key, fixture_object_reference, fixture_origin, fixture_storage,
 };
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -56,7 +63,8 @@ fn compile_with(
     dependencies: DependencyInput,
 ) -> Unit {
     let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), &cancel);
+    let bounds =
+        fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), &cancel);
     let storage = fsl_replay_base::test_support::fixture_storage();
     let identity = identity();
     let limits = SpineLimits::default();
@@ -675,7 +683,11 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     assert_eq!(bound(&unit, &under_other, &other).values(), [7, 2]);
 
     // A node outside the called function's body.
-    let equality = occurrences_in(&unit, "eq", |node| node.body().application_term().is_some_and(|term| term.operation.identity() == "filament.op.integer.eq"));
+    let equality = occurrences_in(&unit, "eq", |node| {
+        node.body()
+            .application_term()
+            .is_some_and(|term| term.operation.identity() == "filament.op.integer.eq")
+    });
     assert_eq!(equality.len(), 1);
     let outside = ScalarOccurrence {
         function: "sub".to_owned(),
@@ -780,7 +792,8 @@ fn tc_1053_step_5_unbounded_and_nested_operands() {
     let selected = select(unit.checked.package(), "n", &exec).unwrap();
     let arguments = [Value::Integer(Integer::from(4_i64))];
     let request = call("n", vec![arg("a", 4)]);
-    let resolver = Resolver::new(&package, &request, selected.parameters, &arguments, &exec).unwrap();
+    let resolver =
+        Resolver::new(&package, &request, selected.parameters, &arguments, &exec).unwrap();
     let nested = applications
         .iter()
         .find(|occurrence| {
@@ -940,8 +953,10 @@ fn tc_1053_step_3_foreign_model_selection_equals_runs() {
         source,
         fsl_model_intake::package_input(
             [first.as_slice(), second.as_slice()],
-            fixture_bounds(), fixture_storage(),
-        ).unwrap(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap(),
     );
     let occurrence = the_application(&unit, "mk", ScalarOperator::Add);
     let (other, key, identity) = unit
@@ -1049,9 +1064,8 @@ fn node_unit(
     );
     let unit = compile_source(
         source,
-        fsl_model_intake::package_input(
-            [document.as_slice()], fixture_bounds(), fixture_storage(),
-        ).unwrap(),
+        fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+            .unwrap(),
     );
     let graph = unit.checked.package().checker_record();
     let ValueType::Collection(declared) = &graph

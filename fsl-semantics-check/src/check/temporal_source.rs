@@ -4,12 +4,12 @@
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::implements;
 
-use filament_exact::{Bounds, Stop, StorageBudget};
-use crate::model::reward::RewardEvaluator;
 use super::{
     PackageDeclarations, ProtocolRefusals, SemanticCheckRefusal, SourceCheckedGraph,
     SourceUseBudget, SourceUseLocus, SourceUseRefusal, StateClauseRefusals,
 };
+use crate::model::reward::RewardEvaluator;
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// Process-local witness of the checked graph whose source captures were retained.
 #[derive(Clone, Debug)]
@@ -129,18 +129,16 @@ impl<'a> SourcePreparation<'a> {
         B::Error: std::fmt::Debug,
     {
         let graph = match self.execution {
-            Some((bounds, storage)) => self
-                .declarations
-                .check_with_source_use_budget_in_context(
-                    self.mode,
-                    self.limits,
-                    self.evaluator,
-                    self.cancel,
-                    budget,
-                    self.continue_protocols,
-                    bounds,
-                    storage,
-                ),
+            Some((bounds, storage)) => self.declarations.check_with_source_use_budget_in_context(
+                self.mode,
+                self.limits,
+                self.evaluator,
+                self.cancel,
+                budget,
+                self.continue_protocols,
+                bounds,
+                storage,
+            ),
             None => self.declarations.check_with_source_use_budget(
                 self.mode,
                 self.limits,

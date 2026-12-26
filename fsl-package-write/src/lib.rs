@@ -111,9 +111,9 @@ pub(crate) use fsl_package_read::source_enum_catalog::EnumScope;
 #[cfg(feature = "std")]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowError;
 #[cfg(feature = "std")]
-pub use fsl_package_base::{CheckedPackage, EmitLimits, EmittedPackage, ResolvedDependency};
-#[cfg(feature = "std")]
 pub use fsl_package_base::selected_source_collection_row_to_ir;
+#[cfg(feature = "std")]
+pub use fsl_package_base::{CheckedPackage, EmitLimits, EmittedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
 pub(crate) use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
 #[cfg(feature = "std")]

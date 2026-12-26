@@ -9,16 +9,16 @@
 //! `Proved{Inductive{depth: 1}}` with basis `decisive-witness`; a record no
 //! candidate settles is `unsupported` (V-8).
 
-use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
-use fsl_replay_base::proof_result::verdict_label::Truth;
 use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
+use fsl_replay_base::proof_result::verdict_label::Truth;
 use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
-    SharedCertificateLocus, SharedOutput, TerminalValue, UnavailabilityCause,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis, SharedCertificateLocus,
+    SharedOutput, TerminalValue, UnavailabilityCause,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_foundation::{BackendId, RequestIndex};
 
 /// The induction depth of a per-step simulation record (ADR-020 RE-2).
 pub const STEP_INDUCTION_DEPTH: u64 = 1;
@@ -140,7 +140,11 @@ impl StepSimulationSettlement {
     /// The FR-331 terminal record of this settlement for the per-step
     /// simulation record at `request_index`, which `backend` settled. A
     /// per-step record never settles `refuted`, so it carries no replay.
-    pub(crate) fn into_terminal(self, request_index: RequestIndex, backend: BackendId) -> TerminalRecord {
+    pub(crate) fn into_terminal(
+        self,
+        request_index: RequestIndex,
+        backend: BackendId,
+    ) -> TerminalRecord {
         settled_record(
             request_index,
             backend,

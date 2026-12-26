@@ -39,23 +39,23 @@ fn en_7_registers_and_a_schedulability_claim_routes_to_it() {
         ("CtlEdf", SchedulingPolicy::Edf, 2),
     ]
     .into_iter()
-        .map(|(_, _, fill)| {
-            RequirementRecord::model_claim(
-                schedulability_requirements(),
-                crate::fixture_ids::node_key([99]),
-                fixture.bounds(),
-                fixture.storage(),
+    .map(|(_, _, fill)| {
+        RequirementRecord::model_claim(
+            schedulability_requirements(),
+            crate::fixture_ids::node_key([99]),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .map(|record| {
+            (
+                OccurrenceKey::new(
+                    crate::fixture_ids::node_key([fill]),
+                    fixture_origin("claim", 0),
+                ),
+                record,
             )
-            .map(|record| {
-                (
-                    OccurrenceKey::new(
-                        crate::fixture_ids::node_key([fill]),
-                        fixture_origin("claim", 0),
-                    ),
-                    record,
-                )
-            })
         })
+    })
     .collect::<Result<Vec<_>, _>>()
     .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let records = RequirementMap::from_records(records, fixture.bounds(), fixture.storage())
@@ -673,7 +673,9 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
 
     let emission = fsl_package::original_source_operation(&world.package)
         .and_then(|mut operation| {
-            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+            operation.emit(&fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture(),
+            ))
         })
         .expect("the checked claims emit");
     let admitted = match filament_contract_model::read_checked_package_bounded(
@@ -715,12 +717,9 @@ fn three_task_claim_records_and_package_rows_preserve_occurrence_order() {
         })
         .collect::<Result<Vec<_>, _>>()
         .unwrap_or_else(|stop| std::panic::panic_any(stop));
-    let package_records = RequirementMap::from_records(
-        package_records,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let package_records =
+        RequirementMap::from_records(package_records, fixture.bounds(), fixture.storage())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let package_items = items_from_requirements(&package_records, &registry, None);
     assert_eq!(
         package_items, source_items,

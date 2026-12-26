@@ -10,15 +10,17 @@
 
 use super::frame::identifier;
 use super::*;
-use fsl_replay_spine::spine::OperationName;
-use fsl_replay_engine::spine::call_site;
-use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
+use fsl_foundation::QualifiedName;
 use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_replay_base::target::FrameOperation;
-use fsl_foundation::QualifiedName;
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_engine::spine::call_site;
+use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSite};
+use fsl_replay_spine::spine::OperationName;
 
-fn admit_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> fsl_semantics::model::intake::ModelPackageInput {
+fn admit_packages<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> fsl_semantics::model::intake::ModelPackageInput {
     let fixture = FixtureContext::new();
     fsl_model_intake::package_input(documents, fixture.bounds(), fixture.storage())
         .expect("fixture model packages admit")
@@ -345,7 +347,11 @@ fn locate(
             "call-site-owners.native",
             unit.as_bytes(),
         ),
-        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         selection,
         &fixture.exec(),
     )
@@ -599,8 +605,9 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
     for (owner, name) in [("Flow", "go"), ("OrderLifecycle", "place")] {
         let site = locate(&unit, &document, &selection(owner, name))
             .unwrap_or_else(|refusal| panic!("{owner}::{name}: {refusal:?}"));
-        let (context, frame) = resolve_target(graph, &site.site.frame_operation, &package_name, &ctx)
-            .unwrap_or_else(|refusal| panic!("{owner}::{name}: {refusal:?}"));
+        let (context, frame) =
+            resolve_target(graph, &site.site.frame_operation, &package_name, &ctx)
+                .unwrap_or_else(|refusal| panic!("{owner}::{name}: {refusal:?}"));
         assert_eq!(frame.frame().clone(), site.site.frame);
         assert_eq!(*frame.operation().declaring(), context);
         assert_eq!(
@@ -654,7 +661,11 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
                 "call-site-owners.native",
                 unit.as_bytes(),
             ),
-            fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
+            fsl_replay_spine::spine::call_site::CallSiteInputs {
+                packages: &packages,
+                dependencies: &dependencies,
+                clocks: &clocks,
+            },
             &wanted,
             &fixture.exec(),
         )

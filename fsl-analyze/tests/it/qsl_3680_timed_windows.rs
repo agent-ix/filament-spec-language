@@ -28,23 +28,15 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
     fixture_rational(numerator, denominator)
 }
 
-fn item_value<T>(
-    result: Result<T, fsl_analyze::exact_probabilistic::Fail>,
-) -> T {
+fn item_value<T>(result: Result<T, fsl_analyze::exact_probabilistic::Fail>) -> T {
     match result {
         Ok(value) => value,
-        Err(fsl_analyze::exact_probabilistic::Fail::Stopped(stop)) => {
-            std::panic::panic_any(stop)
-        }
-        Err(fsl_analyze::exact_probabilistic::Fail::Kernel(stop)) => {
-            std::panic::panic_any(stop)
-        }
+        Err(fsl_analyze::exact_probabilistic::Fail::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(fsl_analyze::exact_probabilistic::Fail::Kernel(stop)) => std::panic::panic_any(stop),
     }
 }
 
-fn finite_horizon_value<T>(
-    result: Result<T, fsl_analyze::exact_probabilistic::FhError>,
-) -> T {
+fn finite_horizon_value<T>(result: Result<T, fsl_analyze::exact_probabilistic::FhError>) -> T {
     match result {
         Ok(value) => value,
         Err(fsl_analyze::exact_probabilistic::FhError::Stopped(stop)) => {
@@ -54,9 +46,7 @@ fn finite_horizon_value<T>(
     }
 }
 
-fn unbounded_value<T>(
-    result: Result<T, fsl_analyze::exact_probabilistic::UnboundedError>,
-) -> T {
+fn unbounded_value<T>(result: Result<T, fsl_analyze::exact_probabilistic::UnboundedError>) -> T {
     match result {
         Ok(value) => value,
         Err(fsl_analyze::exact_probabilistic::UnboundedError::Stopped(stop)) => {

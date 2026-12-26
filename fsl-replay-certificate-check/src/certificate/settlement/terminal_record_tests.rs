@@ -39,8 +39,9 @@ fn certificate_rejections_keep_every_rule_and_complete_typed_locus() {
                     index: u64::MAX,
                 },
             ] {
-                let at = SharedCertificateLocus::try_new(at, exec.bounds(), exec.storage().budget())
-                    .expect("the bounded fixture admits each certificate locus");
+                let at =
+                    SharedCertificateLocus::try_new(at, exec.bounds(), exec.storage().budget())
+                        .expect("the bounded fixture admits each certificate locus");
                 let original = at.clone();
                 let cause = InconclusiveCause::CertificateRejected { rule, at };
                 let input = source(vec![TerminalRecord::from_value(

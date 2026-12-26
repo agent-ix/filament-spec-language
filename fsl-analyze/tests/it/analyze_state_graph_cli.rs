@@ -225,7 +225,10 @@ fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     assert_eq!(stopped["record"]["cause"]["kind"], "limit-reached");
     assert_eq!(stopped["record"]["cause"]["limit"], "max_states");
     assert_eq!(stopped["record"]["cause"]["value"], 2);
-    assert_eq!(stopped["record"]["cause"]["setting"], "model_check.max_states");
+    assert_eq!(
+        stopped["record"]["cause"]["setting"],
+        "model_check.max_states"
+    );
     assert_eq!(stopped["accounting"]["request_index"], 1);
     assert_eq!(stopped["accounting"]["settled_by"], "result");
     assert_eq!(stopped["accounting"]["limits"]["max_states"], 2);

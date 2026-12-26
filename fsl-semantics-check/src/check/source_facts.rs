@@ -530,8 +530,10 @@ pub(crate) fn copy_body(body: &CheckedBody, exact: Exact<'_>) -> Result<CheckedB
         ));
     }
     // `None` is for no nodes only, and `body` has at least its root.
-    Ok(construct::checked_body(body.identity().clone(), nodes)
-        .expect("a body holds its root node"))
+    Ok(
+        construct::checked_body(body.identity().clone(), nodes)
+            .expect("a body holds its root node"),
+    )
 }
 
 /// A copy of a checked node's operation.

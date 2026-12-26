@@ -119,12 +119,16 @@ pub(super) fn deadlock_item<'a>(
     exec: &EvalContext<'_>,
 ) -> Result<Option<AnalyzeItem<'a>>, Stop> {
     let package = analysis.package;
-    let Some(mut item) = deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)? else {
+    let Some(mut item) =
+        deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)?
+    else {
         return Ok(None);
     };
     item.replay = joined_replay(item.replay, package.checked().terminal_keys());
     let family = claim_family(package, ItemKind::DeadlockFreedom, claim);
-    Ok(Some(run_model_item(index, family, item).claimed(claim.clone())))
+    Ok(Some(
+        run_model_item(index, family, item).claimed(claim.clone()),
+    ))
 }
 
 /// The source route's EN-1 run of the derived deadlock-freedom item anchored
@@ -404,7 +408,10 @@ impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),

@@ -671,7 +671,7 @@ mod tests {
         };
         let silent = zone_bounds(&form, EngineBounds::default());
         assert_eq!(zone_limits(&silent), published);
-        assert_eq!(certificate_limits(&silent).max_check_work, 100_000);
+        assert_eq!(certificate_limits(&silent).max_check_work, 10_000_000);
 
         let mut caller = EngineBounds::default();
         assert!(caller.set(Setting::ZoneCheckMaxSymbolicStates, 2));

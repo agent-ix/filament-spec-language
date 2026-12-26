@@ -145,20 +145,12 @@ pub(crate) fn with_routes<'c>(
     };
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .expect("identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        witness_bounds,
-        &witness_storage,
-    )
-    .expect("equality witness");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("equality witness");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -198,7 +190,12 @@ pub(crate) fn copied_subject<'a>(
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: route.model.simulation.clone(),
-            proof_bounds: route.model.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+            proof_bounds: route
+                .model
+                .proof_bounds
+                .iter()
+                .map(FixtureCheckedCopy::fixture_copy)
+                .collect(),
         },
         protocol: route.protocol.clone(),
         over: route.over.clone(),
@@ -223,11 +220,8 @@ fn with_graphs(
         let source_root = crate::route::TestRoot::new();
         let mut source_exec = source_root.exec();
         let source_system = ProtocolSystem::new(
-            ModelSystem::new(
-                source.model.simulation.clone(),
-                &mut source_exec,
-            )
-            .expect("source model"),
+            ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
+                .expect("source model"),
             source,
             Sc,
             &mut source_exec,
@@ -237,11 +231,8 @@ fn with_graphs(
         let package_root = crate::route::TestRoot::new();
         let mut package_exec = package_root.exec();
         let package_system = ProtocolSystem::new_package(
-            ModelSystem::new(
-                package.model.simulation.clone(),
-                &mut package_exec,
-            )
-            .expect("package model"),
+            ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
+                .expect("package model"),
             package,
             Sc,
             &mut package_exec,
@@ -753,8 +744,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
     use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{
-        settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-        ReplayRefusal, ResultLabel,
+        settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ReplayRefusal,
+        ResultLabel,
     };
 
     let body = crate::protocol_compensation::pay("true")
@@ -891,9 +882,13 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 fsl_replay::model_terminal(normal, RequestIndex::new(1), backend)
                     .expect("normal sibling"),
             ];
-            let document =
-                fsl_analyze::analyze::analyze_document(&mut records, &[], &exec, &mut output_admission)
-                    .expect("both items remain in the document");
+            let document = fsl_analyze::analyze::analyze_document(
+                &mut records,
+                &[],
+                &exec,
+                &mut output_admission,
+            )
+            .expect("both items remain in the document");
             let wire: serde_json::Value = serde_json::from_slice(
                 &fsl_command::outcome_format::outcome_document_bytes(&document)
                     .expect("edge writer emits document JSON"),
@@ -1065,11 +1060,8 @@ fn unenumerable_activation_records_preserve_the_source_refusal() {
             let source_root = crate::route::TestRoot::new();
             let mut source_exec = source_root.exec();
             let source = ProtocolSystem::new(
-                ModelSystem::new(
-                    source.model.simulation.clone(),
-                    &mut source_exec,
-                )
-                .expect("source model"),
+                ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
+                    .expect("source model"),
                 source,
                 Sc,
                 &mut source_exec,
@@ -1077,11 +1069,8 @@ fn unenumerable_activation_records_preserve_the_source_refusal() {
             let package_root = crate::route::TestRoot::new();
             let mut package_exec = package_root.exec();
             let package = ProtocolSystem::new_package(
-                ModelSystem::new(
-                    package.model.simulation.clone(),
-                    &mut package_exec,
-                )
-                .expect("package model"),
+                ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
+                    .expect("package model"),
                 package,
                 Sc,
                 &mut package_exec,
@@ -1395,11 +1384,8 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
         let source_root = crate::route::TestRoot::new();
         let mut source_exec = source_root.exec();
         let from_source = ProtocolSystem::new(
-            ModelSystem::new(
-                source.model.simulation.clone(),
-                &mut source_exec,
-            )
-            .expect("source model"),
+            ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
+                .expect("source model"),
             source,
             Sc,
             &mut source_exec,
@@ -1410,11 +1396,8 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
         let package_root = crate::route::TestRoot::new();
         let mut package_exec = package_root.exec();
         let from_package = ProtocolSystem::new_package(
-            ModelSystem::new(
-                package.model.simulation.clone(),
-                &mut package_exec,
-            )
-            .expect("package model"),
+            ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
+                .expect("package model"),
             package,
             Sc,
             &mut package_exec,
@@ -1452,11 +1435,8 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
         let source_root = crate::route::TestRoot::new();
         let mut source_exec = source_root.exec();
         let source_system = ProtocolSystem::new(
-            ModelSystem::new(
-                source.model.simulation.clone(),
-                &mut source_exec,
-            )
-            .expect("source model"),
+            ModelSystem::new(source.model.simulation.clone(), &mut source_exec)
+                .expect("source model"),
             source,
             Sc,
             &mut source_exec,
@@ -1472,11 +1452,8 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
         let package_root = crate::route::TestRoot::new();
         let mut package_exec = package_root.exec();
         let package_system = ProtocolSystem::new_package(
-            ModelSystem::new(
-                package.model.simulation.clone(),
-                &mut package_exec,
-            )
-            .expect("package model"),
+            ModelSystem::new(package.model.simulation.clone(), &mut package_exec)
+                .expect("package model"),
             package,
             Sc,
             &mut package_exec,

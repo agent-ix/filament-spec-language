@@ -17,11 +17,10 @@ mod base;
 pub use base::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission,
     EmissionIdentity, EmissionIdentityKind, EmitRefusal, OmissionCause, OmittedNode, OrderFault,
-    OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
-    SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, SourceMapDefect, SourceObjectMemberFacts, SourceObjectOperationFacts,
-    TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, UnsupportedWire,
-    V2ReadRefusal,
+    OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow, SelectedModelEnumShapeRow,
+    SelectedSourceCollectionRow, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
+    SourceMapDefect, SourceObjectMemberFacts, SourceObjectOperationFacts, TemporalBindingRows,
+    TemporalClauseRef, TemporalClockSelection, TemporalRows, UnsupportedWire, V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -69,8 +68,8 @@ pub use package_provision::PackageProvision;
 mod native_row;
 #[cfg(feature = "std")]
 pub use native_row::{
-    NativeLedger, NativeRowError, NativeRowErrorCode,
-    NativeRowFunding, selected_source_collection_row_to_ir,
+    selected_source_collection_row_to_ir, NativeLedger, NativeRowError, NativeRowErrorCode,
+    NativeRowFunding,
 };
 
 #[cfg(feature = "std")]

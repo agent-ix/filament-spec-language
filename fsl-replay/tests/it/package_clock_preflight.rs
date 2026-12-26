@@ -5,8 +5,6 @@ mod modes;
 
 use super::refinement_fixture::World;
 use filament_exact::{Origin, Role};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
-use fsl_replay_spine::route::{route_ctx, test_bounds};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
@@ -18,7 +16,9 @@ use fsl_replay::{
     CheckItem, CheckedSubject, ModelTraceRefusal, ReplayRefusal, SettlementClockSelection,
     SubjectBinding, SubjectPackage,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks;
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use ix_trace_rs::trace;
 use serde_json::json;
 use std::sync::Arc;
@@ -121,8 +121,9 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
         let ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
         // These unchanged model/object/field identities come from the
         // shared owner; no source-body equality is asserted for the wire variant.
-        let identities = fsl_package_read::identity_rows(&emission, &admitted, ctx.bounds(), ctx.builder())
-            .expect("the unchanged model identities");
+        let identities =
+            fsl_package_read::identity_rows(&emission, &admitted, ctx.bounds(), ctx.builder())
+                .expect("the unchanged model identities");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -192,7 +193,9 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                         ctx.bounds(),
                         ctx.builder(),
                     ),
-                    Ok(Err(fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge))
+                    Ok(Err(
+                        fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge
+                    ))
                 ));
             }
             let mut selected = source_rows[index].clone();

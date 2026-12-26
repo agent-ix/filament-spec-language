@@ -5,8 +5,8 @@ use crate::replay_composite::{fixture, int};
 use crate::replay_jobs::replay;
 use crate::settle::replay_result_function_json;
 use crate::ReplayLimits;
-use filament_semantic_value::catalog::Category;
 use filament_exact::Needed;
+use filament_semantic_value::catalog::Category;
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
 use ix_trace_rs::trace;
 /// TC-921: after the one input node is admitted, the value limit the
@@ -19,8 +19,7 @@ fn tc_921_a_value_limit_stops_execution_without_a_value() {
     let mut wire = fixture.input("p", int(3));
     wire.value_limits.integer_bits = 10_000;
     // The argument and literal 3 fit two bits; the sum 6 needs three.
-    wire.stage_limits
-        .insert("value.integer_bits".to_owned(), 2);
+    wire.stage_limits.insert("value.integer_bits".to_owned(), 2);
     let request = fsl_replay_certificate_check::request::decoder::decode(
         wire.fixture_copy(),
         ReplayLimits::default(),

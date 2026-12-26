@@ -150,20 +150,18 @@ fn write_ledger_within(
     let entries = ledger
         .entries()
         .map(|(binding, entry): (&LedgerBinding, &LedgerEntry)| {
-            let clause = match fsl_foundation::node_wire::node_key_to_text(
-                &binding.clause,
-                bounds,
-                storage,
-            ) {
-                Ok(text) => text.as_str().to_owned(),
-                Err(filament_exact::Stop::Semantic(_)) => {
-                    return Err(invalid("entries.binding.clause", "has no text spelling"))
-                }
-                Err(stop) => {
-                    *stopped = Some(stop);
-                    return Err(invalid("entries.binding.clause", "stopped"));
-                }
-            };
+            let clause =
+                match fsl_foundation::node_wire::node_key_to_text(&binding.clause, bounds, storage)
+                {
+                    Ok(text) => text.as_str().to_owned(),
+                    Err(filament_exact::Stop::Semantic(_)) => {
+                        return Err(invalid("entries.binding.clause", "has no text spelling"))
+                    }
+                    Err(stop) => {
+                        *stopped = Some(stop);
+                        return Err(invalid("entries.binding.clause", "stopped"));
+                    }
+                };
             Ok(Entry {
                 binding: Binding {
                     package: binding.package.clone(),
@@ -322,7 +320,10 @@ fn read_ledger_within(
             scope: entry.scope.into(),
             execution: entry.execution.into(),
         };
-        entries.push((binding, LedgerEntry::new(assertion, covered.into_iter().collect())));
+        entries.push((
+            binding,
+            LedgerEntry::new(assertion, covered.into_iter().collect()),
+        ));
     }
     Ok(ProgressLedger::from_entries(entries))
 }
@@ -362,9 +363,13 @@ mod tests {
             filament_exact::StorageClass::Builder,
             crate::route::DEFAULT_BUILDER_BYTES,
         );
-        write_ledger(&ProgressLedger::from_entries([(binding, entry)]), &bounds, &storage)
-            .expect("within bounds")
-            .expect("writes")
+        write_ledger(
+            &ProgressLedger::from_entries([(binding, entry)]),
+            &bounds,
+            &storage,
+        )
+        .expect("within bounds")
+        .expect("writes")
     }
 
     /// FR-502 "membership use the identity only": a ledger file holding one

@@ -34,7 +34,9 @@ fn state_rule_report(value_limits: ValueLimits) -> crate::spine::clause::ClauseR
         .as_array_mut()
         .expect("fixture model constructs")
         .retain(|construct| construct["kind"]["name"] != "value_type");
-    let types = document["types"].as_array_mut().expect("fixture model types");
+    let types = document["types"]
+        .as_array_mut()
+        .expect("fixture model types");
     types.retain(|ty| ty["identity"] != version_number_type());
     let config = types
         .iter_mut()

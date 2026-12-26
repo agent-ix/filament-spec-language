@@ -609,9 +609,10 @@ mod tests {
         let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
         let n = Numbers::under(&bounds, &storage);
         let threshold = Integer::from(9_i64);
-        let Err(stop) = n.ratio(&threshold, &Integer::from(10_i64)).and_then(|_| {
-            n.ratio(&Integer::from(100_000_i64), &Integer::from(1_i64))
-        }) else {
+        let Err(stop) = n
+            .ratio(&threshold, &Integer::from(10_i64))
+            .and_then(|_| n.ratio(&Integer::from(100_000_i64), &Integer::from(1_i64)))
+        else {
             panic!("a value over the limit is refused");
         };
         match TailStop::from(stop) {
@@ -644,7 +645,10 @@ mod tests {
         let slack = n.add(&precision, &printed_unit).expect("slack");
 
         assert!(n
-            .le(&lower, &n.add(&published_lower, &printed_unit).expect("sum"))
+            .le(
+                &lower,
+                &n.add(&published_lower, &printed_unit).expect("sum")
+            )
             .expect("order"));
         assert!(
             n.lt(&n.sub(&published_lower, &lower).expect("gap"), &slack)
@@ -687,8 +691,8 @@ mod tests {
     fn sprt_thresholds_bound_ln_100_outward_within_two_to_the_minus_64() {
         let run = Run::new();
         let n = run.numbers();
-        let thresholds = sprt_thresholds(&ratio(1, 100, &n), &ratio(1, 100, &n), &n)
-            .expect("thresholds");
+        let thresholds =
+            sprt_thresholds(&ratio(1, 100, &n), &ratio(1, 100, &n), &n).expect("thresholds");
         // ln 100 = 4.605170185988091368035982909368728415202202977257…
         let ln_lower = decimal("4605170185988091368035982909368728415202", 39, &n);
         let ln_upper = n.add(&ln_lower, &decimal("1", 39, &n)).expect("sum");
@@ -697,7 +701,10 @@ mod tests {
             .expect("2^-64");
         assert!(n.ge(&thresholds.reject, &ln_upper).expect("order"));
         assert!(n
-            .lt(&n.sub(&thresholds.reject, &ln_lower).expect("gap"), &precision)
+            .lt(
+                &n.sub(&thresholds.reject, &ln_lower).expect("gap"),
+                &precision
+            )
             .expect("order"));
         let negative_lower = n.neg(&ln_lower).expect("neg");
         assert!(n.le(&thresholds.accept, &negative_lower).expect("order"));

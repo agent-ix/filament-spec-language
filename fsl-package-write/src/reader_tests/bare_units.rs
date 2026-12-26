@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_contract_model::{
-    CheckedNodeOwner, CheckedPackageV2, CheckedRational,
-};
+use filament_contract_model::{CheckedNodeOwner, CheckedPackageV2, CheckedRational};
 use filament_exact::{Integer, NodeKey, Rational};
+use fsl_package_read::bare_units::UnitDefinitionRefusal;
+use fsl_package_read::bare_units::{admit, owner, rational, read_unit_table, world_units};
+use fsl_package_read::internal::read::wire_graph;
 use fsl_semantics::value::{
     DimensionPreimage, NodeOwner, OwnerSelection, OwnerSubject, UnitPreimage,
 };
-use fsl_package_read::bare_units::{admit, owner, rational, read_unit_table, world_units};
-use fsl_package_read::bare_units::UnitDefinitionRefusal;
-use fsl_package_read::internal::read::wire_graph;
 
 #[cfg(test)]
 mod tests {
@@ -33,8 +31,14 @@ mod tests {
     /// R's `Money` and `U`, owned by `owner`, with their keys.
     fn money(owner: &NodeOwner) -> (DimensionPreimage, NodeKey, UnitPreimage, NodeKey) {
         let (bounds, storage) = crate::emit::tests::execution();
-        let dimension = DimensionPreimage::new(owner.clone(), vec!["Money".to_owned()], Vec::new(), &bounds, &storage)
-            .expect("a dimension");
+        let dimension = DimensionPreimage::new(
+            owner.clone(),
+            vec!["Money".to_owned()],
+            Vec::new(),
+            &bounds,
+            &storage,
+        )
+        .expect("a dimension");
         let dimension_key = dimension.key(&bounds, &storage).expect("a key");
         let unit = UnitPreimage::new(
             owner.clone(),
@@ -59,22 +63,30 @@ mod tests {
         let owned = source_owner("u");
         let parts = || {
             let (dimension, dimension_key, unit, unit_key) = money(&owned);
-            (
-                vec![(dimension, dimension_key)],
-                vec![(unit, unit_key)],
-            )
+            (vec![(dimension, dimension_key)], vec![(unit, unit_key)])
         };
         let (dimensions, units) = parts();
-        assert!(admit(dimensions, units, &OwnerSelection::new([owned.clone()]), &bounds, &storage).is_ok());
+        assert!(admit(
+            dimensions,
+            units,
+            &OwnerSelection::new([owned.clone()]),
+            &bounds,
+            &storage
+        )
+        .is_ok());
         let (dimensions, units) = parts();
         assert_eq!(
             admit(
                 dimensions,
                 units,
-                &OwnerSelection::new([source_owner("other")])
-            , &bounds, &storage)
+                &OwnerSelection::new([source_owner("other")]),
+                &bounds,
+                &storage
+            )
             .unwrap_err(),
-            fsl_package_read::bare_units::UnitTableReadFailure::Refused(UnitDefinitionRefusal::Graph)
+            fsl_package_read::bare_units::UnitTableReadFailure::Refused(
+                UnitDefinitionRefusal::Graph
+            )
         );
     }
 
@@ -112,16 +124,27 @@ mod tests {
             numerator: numerator.into(),
             denominator: denominator.into(),
         };
-        assert!(rational(&spelled("1", "2"), &bounds, &storage).expect("the generous fixture allowance admits").is_some());
-        assert!(rational(&spelled("2", "4"), &bounds, &storage).expect("the generous fixture allowance admits").is_none());
-        assert!(rational(&spelled("0", "1"), &bounds, &storage).expect("the generous fixture allowance admits").is_some());
-        assert!(rational(&spelled("0", "3"), &bounds, &storage).expect("the generous fixture allowance admits").is_none());
+        assert!(rational(&spelled("1", "2"), &bounds, &storage)
+            .expect("the generous fixture allowance admits")
+            .is_some());
+        assert!(rational(&spelled("2", "4"), &bounds, &storage)
+            .expect("the generous fixture allowance admits")
+            .is_none());
+        assert!(rational(&spelled("0", "1"), &bounds, &storage)
+            .expect("the generous fixture allowance admits")
+            .is_some());
+        assert!(rational(&spelled("0", "3"), &bounds, &storage)
+            .expect("the generous fixture allowance admits")
+            .is_none());
     }
 
     fn admitted_units(
         name: &str,
         declarations: &str,
-    ) -> (std::sync::Arc<fsl_package_base::Emission>, std::sync::Arc<CheckedPackageV2>) {
+    ) -> (
+        std::sync::Arc<fsl_package_base::Emission>,
+        std::sync::Arc<CheckedPackageV2>,
+    ) {
         let (bounds, storage) = crate::emit::tests::execution();
         use filament_contract_model::CheckedPackageEvidence;
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -144,7 +167,9 @@ mod tests {
             fsl_forms::build_unit(&parsed).expect("the unit forms"),
             Vec::new(),
             Vec::new(),
-         &bounds, &storage)
+            &bounds,
+            &storage,
+        )
         .expect("the unit assembles");
         let checked = crate::CheckedPackage::link(
             declarations
@@ -191,19 +216,10 @@ mod tests {
         );
         let (bounds, storage) = crate::emit::tests::execution();
         let identities =
-            crate::emit::identity_rows::identity_rows(
-                &emission,
-                &package,
-                &bounds,
-                &storage,
-            ).unwrap();
+            crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage)
+                .unwrap();
         let equality =
-            crate::emit::equality_reader::equality_witness(
-                &emission,
-                &package,
-                &bounds,
-                &storage,
-            )
+            crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
                 .unwrap();
         let bare = fsl_package_read::bare::BarePackage::new(&package)
             .with_supply(
@@ -215,14 +231,8 @@ mod tests {
                 &storage,
             )
             .expect("the actual admitted units join");
-        assert_eq!(
-            bare.time_unit_scale("s"),
-            Some(&fraction(1, 1))
-        );
-        assert_eq!(
-            bare.time_unit_scale("ms"),
-            Some(&fraction(1, 1000))
-        );
+        assert_eq!(bare.time_unit_scale("s"), Some(&fraction(1, 1)));
+        assert_eq!(bare.time_unit_scale("ms"), Some(&fraction(1, 1000)));
         assert!(bare.declares_unit("U"));
         assert_eq!(bare.time_unit_scale("U"), None);
         assert_eq!(bare.time_unit_scale("missing"), None);
@@ -427,14 +437,13 @@ mod tests {
                 .count(),
             1
         );
-        let root_equality =
-            crate::emit::equality_reader::equality_witness(
-                &root_emission,
-                &admitted,
-                &bounds,
-                &storage,
-            )
-                .expect("the original root's unit witnesses");
+        let root_equality = crate::emit::equality_reader::equality_witness(
+            &root_emission,
+            &admitted,
+            &bounds,
+            &storage,
+        )
+        .expect("the original root's unit witnesses");
         let identities = crate::emit::identity_rows::identity_rows(
             &dependency_emission,
             &dependency,
@@ -449,21 +458,30 @@ mod tests {
             &storage,
         )
         .expect("dependency unit witnesses");
-        let identity_bytes = identities.to_bytes(&dependency, &bounds, &storage).expect("identity bytes");
-        let equality_bytes = equality.to_bytes(&dependency, &bounds, &storage).expect("equality bytes");
-        let artifacts = [fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
-            dependency.name().to_owned(),
-            dependency,
-            dependency_emission.package().bytes().into(),
-            (identity_bytes.into(), identities),
-            (equality_bytes.into(), equality),
-        )];
+        let identity_bytes = identities
+            .to_bytes(&dependency, &bounds, &storage)
+            .expect("identity bytes");
+        let equality_bytes = equality
+            .to_bytes(&dependency, &bounds, &storage)
+            .expect("equality bytes");
+        let artifacts = [
+            fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
+                dependency.name().to_owned(),
+                dependency,
+                dependency_emission.package().bytes().into(),
+                (identity_bytes.into(), identities),
+                (equality_bytes.into(), equality),
+            ),
+        ];
         let mut bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_dependency_artifacts(&artifacts, &bounds, &storage)
             .expect("the actual dependency artifacts join");
-        bare.replace_units_for_test(read_unit_table(&admitted, root_equality.source_units(), &bounds, &storage)
-            .expect("the admitted local unit definitions"));
-        let table = world_units(&bare, &bounds, &storage).expect("the Package operand reconstructs the runtime graph");
+        bare.replace_units_for_test(
+            read_unit_table(&admitted, root_equality.source_units(), &bounds, &storage)
+                .expect("the admitted local unit definitions"),
+        );
+        let table = world_units(&bare, &bounds, &storage)
+            .expect("the Package operand reconstructs the runtime graph");
         let declared_unit = |package: &CheckedPackageV2| {
             let node = package
                 .resolved_graph()
@@ -483,10 +501,7 @@ mod tests {
                     .expect("the unit key"),
             )
         };
-        let source = Quantity::new(
-            fraction(1, 1),
-            declared_unit(&admitted),
-        );
+        let source = Quantity::new(fraction(1, 1), declared_unit(&admitted));
         let target = declared_unit(&artifacts[0].package);
         let Outcome::Completed(converted) = convert_quantity(
             table.resolve(&source).expect("the local source unit"),
@@ -504,10 +519,7 @@ mod tests {
             .identified_quantity(filament_canonical::Limits::new(1 << 20), &bounds, &storage)
             .expect("the admitted conversion")
             .expect("the exact target quantity");
-        assert_eq!(
-            quantity.magnitude(),
-            &fraction(1, 4)
-        );
+        assert_eq!(quantity.magnitude(), &fraction(1, 4));
         assert_eq!(quantity.unit(), &target);
     }
 }

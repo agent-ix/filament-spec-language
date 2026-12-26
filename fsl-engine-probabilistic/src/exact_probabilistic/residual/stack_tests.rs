@@ -2,6 +2,8 @@
 //! The walks over [`Source`], [`Nnf`] and [`Residual`] against the recursive
 //! bodies they replaced, and on inputs 100,000 levels deep on a 512 KiB stack.
 
+#[cfg(feature = "test-support")]
+use super::read_key;
 #[cfg(test)]
 use filament_walk::drop_children;
 use ix_trace_rs::trace;
@@ -9,8 +11,6 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 #[cfg(test)]
 use std::cell::RefCell;
-#[cfg(feature = "test-support")]
-use super::read_key;
 
 #[cfg(test)]
 use super::{
@@ -18,9 +18,7 @@ use super::{
     read_member, read_obligation, retag, shape, start, tail_truth, time_lock_value, EncodedBytes,
     KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual,
 };
-use super::{
-    encode, encode_bytes, jcs, monitor_key, pending_chain, Formula, Source, Window,
-};
+use super::{encode, encode_bytes, jcs, monitor_key, pending_chain, Formula, Source, Window};
 
 const DEPTH: usize = 100_000;
 const SMALL_STACK: usize = 512 * 1024;

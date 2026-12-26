@@ -9,11 +9,11 @@ use filament_exact::{
     evaluate_decimal, order_numbers, Decimal, DecimalOperation, DecimalResult, DecimalType,
     IllTyped, IllTypedCause, OrderedOperands, OrderingOperator, RoundingMode,
 };
-use fsl_replay_base::test_support::prelude::*;
 use filament_exact::{
     Bounds, Cancel, Integer, LimitKind, Needed, Outcome, Refusal, SemanticStop, Stop,
     StorageBudget, StorageClass, Undefined, ValueLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use num_bigint::BigInt;
 use num_traits::Pow;
@@ -140,11 +140,7 @@ fn in_domain(decimal_type: &DecimalType, value: &Decimal) -> bool {
     in_domain_with(fixture_limits(), decimal_type, value)
 }
 
-fn in_domain_with(
-    limits: ValueLimits,
-    decimal_type: &DecimalType,
-    value: &Decimal,
-) -> bool {
+fn in_domain_with(limits: ValueLimits, decimal_type: &DecimalType, value: &Decimal) -> bool {
     matches!(
         evaluate_with(limits, DecimalOperation::Round(value), decimal_type),
         Outcome::Completed(_)
@@ -245,7 +241,9 @@ fn d03_every_mode_rounds_both_signed_halves_with_a_typed_loss() {
             let loss = result.loss().expect("rounded result carries loss");
             assert_eq!(int(loss.exact_numerator()), exact_numerator);
             assert_eq!(
-                int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
+                int(&loss
+                    .exact_denominator(fixture_bounds(), fixture_storage())
+                    .unwrap()),
                 2
             );
             assert_eq!(int(loss.rounded_coefficient()), expected);
@@ -277,7 +275,9 @@ fn d05_recurring_quotient_refuses_exact_and_records_nearest_even_loss() {
     assert_eq!(
         (
             int(loss.exact_numerator()),
-            int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
+            int(&loss
+                .exact_denominator(fixture_bounds(), fixture_storage())
+                .unwrap()),
             int(loss.rounded_coefficient()),
             loss.rounded_scale(),
             loss.mode()
@@ -470,7 +470,9 @@ fn d12_a_rounded_coefficient_outside_the_domain_is_never_re_rounded() {
     assert_eq!(
         (
             int(loss.exact_numerator()),
-            int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
+            int(&loss
+                .exact_denominator(fixture_bounds(), fixture_storage())
+                .unwrap()),
         ),
         (1, 3)
     );
@@ -646,7 +648,9 @@ fn d18_division_expands_the_divisor_side() {
     assert_eq!(
         (
             int(loss.exact_numerator()),
-            int(&loss.exact_denominator(fixture_bounds(), fixture_storage()).unwrap()),
+            int(&loss
+                .exact_denominator(fixture_bounds(), fixture_storage())
+                .unwrap()),
             int(loss.rounded_coefficient()),
             loss.rounded_scale(),
             loss.mode()
@@ -1030,13 +1034,9 @@ fn loss_records_strip_large_powers_of_five_exactly() {
         )
         .expect("bounded decimal type fixture")
         .unwrap();
-        let source = Decimal::from_coefficient(
-            big(coefficient),
-            scale,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("bounded decimal fixture");
+        let source =
+            Decimal::from_coefficient(big(coefficient), scale, fixture_bounds(), fixture_storage())
+                .expect("bounded decimal fixture");
         let result = completed(run(DecimalOperation::Round(&source), &decimal_type));
         let loss = result
             .loss()
@@ -1251,10 +1251,9 @@ fn generated_operations_match_the_exact_rational_oracle_and_every_denial() {
                                     assert_eq!(loss.rounded_scale(), scale, "{case}");
                                     (
                                         int(loss.exact_numerator()),
-                                        int(&loss.exact_denominator(
-                                            fixture_bounds(),
-                                            fixture_storage(),
-                                        ).unwrap()),
+                                        int(&loss
+                                            .exact_denominator(fixture_bounds(), fixture_storage())
+                                            .unwrap()),
                                         int(loss.rounded_coefficient()),
                                     )
                                 });

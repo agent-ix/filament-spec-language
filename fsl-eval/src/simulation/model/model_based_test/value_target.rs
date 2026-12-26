@@ -46,9 +46,7 @@ impl<'a> ValueTarget<'a> {
         let parameters = function
             .parameters()
             .iter()
-            .map(|(name, value_type)| {
-                Ok((name.clone(), value_type.checked_copy(bounds, storage)?))
-            })
+            .map(|(name, value_type)| Ok((name.clone(), value_type.checked_copy(bounds, storage)?)))
             .collect::<Result<Vec<_>, Stop>>()?;
         Ok(Some(Self {
             owner: Owner::Source(package),
@@ -191,11 +189,7 @@ impl<'a> ValueTarget<'a> {
         match &self.owner {
             Owner::Source(package) => package.call(function, arguments, &objects, ctx),
             Owner::Package { world, projection } => crate::value::call_prepared_package_function(
-                world,
-                projection,
-                arguments,
-                &objects,
-                ctx,
+                world, projection, arguments, &objects, ctx,
             ),
         }
         .map_err(Into::into)

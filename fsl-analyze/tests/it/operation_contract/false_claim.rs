@@ -61,14 +61,24 @@ fn r62_a_counterexample_forged_for_a_preserved_invariant_is_not_reproduced() {
     let mut forged = honest;
     forged.violated = clause(&world, "Small");
     let fixture = FixtureContext::new();
-    let selected = select_contract(&world.package, &clause(&world, "Small"), fixture.bounds(), fixture.storage())
-        .expect("the selection fits").expect("selects");
+    let selected = select_contract(
+        &world.package,
+        &clause(&world, "Small"),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the selection fits")
+    .expect("selects");
     let target = ContractTarget::new(selected, &world.package, &system, None, &exec)
         .expect("no fault")
         .expect("decided");
     assert!(
         matches!(
-            replay_contract_counterexample(&replay_request(&checked, target.claim()), &forged, &mut exec),
+            replay_contract_counterexample(
+                &replay_request(&checked, target.claim()),
+                &forged,
+                &mut exec
+            ),
             Ok(None)
         ),
         "the same execution recorded for Small reaches the invariant check and finds no violation"
@@ -124,7 +134,11 @@ fn r62_replay_reads_its_checked_operation_instead_of_a_foreign_producer_system()
     let checked = fsl_replay::checked_subject(&subject, Vec::new()).expect("checked owner");
     assert!(
         matches!(
-            replay_contract_counterexample(&replay_request(&checked, &claim), &counterexample, &mut crate::route::TestRoot::new().exec()),
+            replay_contract_counterexample(
+                &replay_request(&checked, &claim),
+                &counterexample,
+                &mut crate::route::TestRoot::new().exec()
+            ),
             Ok(None)
         ),
         "the checked operation cannot reproduce the foreign transition to 3"

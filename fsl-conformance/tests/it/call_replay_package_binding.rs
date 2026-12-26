@@ -3,10 +3,10 @@
 
 use fsl_foundation::exec::Exec;
 use fsl_replay::{
-    run_with_replay_context, BackendId, Call, CallArgument, CallerLimits,
-    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
-    InvocationDocumentRef, NodeKey, ObjectEnvironment, PluginReplayRefusal, ProofBound,
-    SourceIdentity, TerminalValue, Value, WitnessValue,
+    run_with_replay_context, BackendId, Call, CallArgument, CallerLimits, CanonicalAssignment,
+    DependencyInput, DomainKey, DomainKind, FiniteBound, Integer, InvocationDocumentRef, NodeKey,
+    ObjectEnvironment, PluginReplayRefusal, ProofBound, SourceIdentity, TerminalValue, Value,
+    WitnessValue,
 };
 use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -56,7 +56,10 @@ fn run(source: &str, exec: &Exec<'_>) -> fsl_replay::RunWithReplayContext {
         },
         packages: &ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
-        limits: CallerLimits { value: value_limits, ..CallerLimits::default() },
+        limits: CallerLimits {
+            value: value_limits,
+            ..CallerLimits::default()
+        },
         source_invocation,
         invocation,
         observation,
@@ -94,7 +97,8 @@ fn bound_and_parameter(exec: &Exec<'_>) -> (Vec<ProofBound>, NodeKey) {
             path: vec![],
         },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64), bounds, storage).unwrap(),
+        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64), bounds, storage)
+            .unwrap(),
     )
     .unwrap()];
     (bounds, parameter)
@@ -116,10 +120,12 @@ fn run_tokens_bind_call_members_independently_of_package_identity() {
     assert_eq!(first_member.occurrence(), second_member.occurrence());
 
     let (bounds, parameter) = bound_and_parameter(&exec);
-    let assignments = || vec![CanonicalAssignment {
-        parameter: parameter.clone(),
-        value: WitnessValue::Integer(3),
-    }];
+    let assignments = || {
+        vec![CanonicalAssignment {
+            parameter: parameter.clone(),
+            value: WitnessValue::Integer(3),
+        }]
+    };
     let first_wire = first
         .context()
         .request(

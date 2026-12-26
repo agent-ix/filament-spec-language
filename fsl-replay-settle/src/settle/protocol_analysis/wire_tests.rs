@@ -457,9 +457,9 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
                     fsl_replay_base::test_support::fixture_bounds(),
                     fsl_replay_base::test_support::fixture_storage(),
                 )
-                    .unwrap()
-                    .to_bytes()
-                    .unwrap();
+                .unwrap()
+                .to_bytes()
+                .unwrap();
                 let value = match (sharing, native.value) {
                     (0, value) => shared(value),
                     (1, value) => shared(shared(value)),
@@ -477,9 +477,9 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
                     fsl_replay_base::test_support::fixture_bounds(),
                     fsl_replay_base::test_support::fixture_storage(),
                 )
-                    .expect("sharing retains the same protocol settlement")
-                    .to_bytes()
-                    .unwrap();
+                .expect("sharing retains the same protocol settlement")
+                .to_bytes()
+                .unwrap();
                 assert_eq!(actual, expected, "sharing form {sharing}");
                 assert_eq!(read(&actual).unwrap().to_bytes().unwrap(), expected);
             }
@@ -492,8 +492,8 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-352-AC-14")]
 fn capped_protocol_settlement_preserves_effective_certification_and_source() {
-    use std::sync::Arc;
     use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
+    use std::sync::Arc;
 
     fn retained<T: std::fmt::Debug>(value: T) -> SharedOutput<T> {
         RetainedOutput::admit(
@@ -517,9 +517,9 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-            .unwrap()
-            .to_bytes()
-            .unwrap();
+        .unwrap()
+        .to_bytes()
+        .unwrap();
         let source = retained(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -548,9 +548,9 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 fsl_replay_base::test_support::fixture_bounds(),
                 fsl_replay_base::test_support::fixture_storage(),
             )
-                .expect("the existing protocol codec accepts an effective proof view")
-                .to_bytes()
-                .unwrap();
+            .expect("the existing protocol codec accepts an effective proof view")
+            .to_bytes()
+            .unwrap();
             assert_eq!(actual, expected_bytes, "sharing form {sharing}");
             assert_eq!(read(&actual).unwrap().to_bytes().unwrap(), expected_bytes);
             assert_eq!(source.proof_view().unwrap().1, Certification::Certified);

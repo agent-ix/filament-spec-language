@@ -4,13 +4,13 @@
 //! (`fsl_forms::build_unit`), the assembler, then
 //! `PackageDeclarations::check`.
 
+use crate::certificate::exact_ops::Route;
 use filament_exact::Rational;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
 use fsl_replay_base::test_support::prelude::*;
-use crate::certificate::exact_ops::Route;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridClaim, HybridTerm, ModeIndex, PackageDeclarations};
 use ix_trace_rs::trace;
@@ -31,14 +31,11 @@ fn limited(steps: u64) -> HybridReplayBounds {
 }
 
 fn read_graph(bytes: &[u8]) -> fsl_package_base::wire_id::WireGraph {
-    let value: serde_json::Value = serde_json::from_slice(bytes).expect("the emitted graph document");
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).expect("the emitted graph document");
     fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        fsl_package_base::wire_id::WireGraph::of_package_value(
-            &value,
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the emitted graph")
+        fsl_package_base::wire_id::WireGraph::of_package_value(&value, ctx.bounds(), ctx.builder())
+            .expect("the emitted graph")
     })
 }
 
@@ -223,8 +220,7 @@ fn points(values: &[Rational]) -> Vec<ExactInterval> {
                 let value = value
                     .checked_copy(meter.bounds(), meter.storage())
                     .expect("fixture value fits");
-                ExactInterval::point(value, meter.bounds(), meter.storage())
-                    .expect("point fits")
+                ExactInterval::point(value, meter.bounds(), meter.storage()).expect("point fits")
             })
             .collect()
     })
@@ -310,7 +306,10 @@ fn copy_trace(value: &HybridTrace, meter: &HybridCheck<'_>) -> HybridTrace {
             .iter()
             .map(|jump| TraceJump {
                 transition: jump.transition,
-                before: jump.before.as_ref().map(|before| copy_before(before, meter)),
+                before: jump
+                    .before
+                    .as_ref()
+                    .map(|before| copy_before(before, meter)),
                 state: copy_state(&jump.state, meter),
             })
             .collect(),
@@ -596,16 +595,23 @@ fn the_decisive_instant_decides_formula_or_undefined_evaluation() {
         static_replay(&guarded, claim(&guarded, "SlowEnough"), &near),
         Ok(StaticReplay::Consistent)
     );
-    let HybridTerm::Compare(_, call_term, _) = &guarded.hybrid_models()[0].modes[0].transitions[0].guard
+    let HybridTerm::Compare(_, call_term, _) =
+        &guarded.hybrid_models()[0].modes[0].transitions[0].guard
     else {
         panic!("the guard is a comparison");
     };
     let mut expander = Expander::new(&guarded);
     let call = expander
-        .term(call_term, &HybridCheck::replay(&HybridReplayBounds::unlimited()))
+        .term(
+            call_term,
+            &HybridCheck::replay(&HybridReplayBounds::unlimited()),
+        )
         .expect("expands");
     let second_call = expander
-        .term(call_term, &HybridCheck::replay(&HybridReplayBounds::unlimited()))
+        .term(
+            call_term,
+            &HybridCheck::replay(&HybridReplayBounds::unlimited()),
+        )
         .expect("expands again");
     let meter_bounds = crate::hybrid_replay::HybridReplayBounds::unlimited();
     let meter = HybridCheck::replay(&meter_bounds);
@@ -689,7 +695,10 @@ fn an_end_cuts_the_last_dwell_and_replays_the_bad_prefix() {
         )
     })
     .expect("the route does not stop");
-    assert_eq!(refusal.map_err(|error| error.pointer.to_string()), Err("/end".to_owned()));
+    assert_eq!(
+        refusal.map_err(|error| error.pointer.to_string()),
+        Err("/end".to_owned())
+    );
 }
 
 /// FR-450-AC-5: a definite recursive measure still yields a bounded
@@ -707,7 +716,8 @@ fn static_replay_bounds_a_deep_definite_recursive_call() {
         braking(FLOW, "deep(v) = 0")
     );
     let graph = check(&source);
-    let HybridTerm::Compare(_, call_term, _) = &graph.hybrid_models()[0].modes[0].transitions[0].guard
+    let HybridTerm::Compare(_, call_term, _) =
+        &graph.hybrid_models()[0].modes[0].transitions[0].guard
     else {
         panic!("the guard is a comparison");
     };
@@ -988,9 +998,12 @@ fn a_coefficient_at_the_cap_fits_and_one_bit_over_stops() {
     assert!(over_the_cap(meter.rational_u64(1 << 63)));
 
     let wire = |bits_value: u64| {
-        super::check::wire_ratio(&fixture_integer_value(i128::from(bits_value)), &Integer::one())
-            .expect("the route does not stop")
-            .expect("a nonzero denominator")
+        super::check::wire_ratio(
+            &fixture_integer_value(i128::from(bits_value)),
+            &Integer::one(),
+        )
+        .expect("the route does not stop")
+        .expect("a nonzero denominator")
     };
     assert_eq!(meter.admit_coefficient(&wire(1 << 62)), Ok(()));
     assert!(matches!(
@@ -1576,8 +1589,7 @@ mod settlement {
         let basis = |seconds: i64| ProofBasis::BoundedSolver {
             method: SolverMethod::Unclassified,
             horizon: fsl_eval::simulation::test_route::with_ctx(|ctx| {
-                SolverHorizon::new(n(seconds), ctx.bounds(), ctx.builder())
-                    .expect("non-negative")
+                SolverHorizon::new(n(seconds), ctx.bounds(), ctx.builder()).expect("non-negative")
             }),
             jumps: 1,
             exhaustive: BTreeSet::from([BoundDimension::Time]),
@@ -1711,9 +1723,8 @@ mod settlement {
                 },
                 _ => panic!("the fixture basis is a non-hybrid plugin basis"),
             };
-            let record =
-                TerminalRecord::from_plugin_proof(RequestIndex::new(2), plugin(), basis)
-                    .expect("admitted");
+            let record = TerminalRecord::from_plugin_proof(RequestIndex::new(2), plugin(), basis)
+                .expect("admitted");
             assert!(matches!(
                 record.value(),
                 TerminalValue::Proved {
@@ -1829,9 +1840,7 @@ mod settlement {
                 coverage: SolverCoverage::Bounded { horizon, .. },
                 ..
             }) => fsl_eval::simulation::test_route::with_ctx(|ctx| {
-                horizon
-                    .checked_copy(ctx.bounds(), ctx.builder())
-                    .map(Some)
+                horizon.checked_copy(ctx.bounds(), ctx.builder()).map(Some)
             }),
             _ => Ok(None),
         }
@@ -2008,10 +2017,7 @@ mod settlement {
                 .to_wire(
                     &unit.hybrid_models()[0],
                     &|_| locus.clone(),
-                    &fsl_foundation::identity_text::WireLimits::new(
-                        ctx.bounds(),
-                        ctx.builder(),
-                    ),
+                    &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
                 )
                 .expect("the counterexample fits")
         });
@@ -2111,10 +2117,7 @@ mod settlement {
                 .to_wire(
                     &unit.hybrid_models()[0],
                     &|_| locus.clone(),
-                    &fsl_foundation::identity_text::WireLimits::new(
-                        ctx.bounds(),
-                        ctx.builder(),
-                    ),
+                    &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
                 )
                 .expect("counterexample fits")
         });
@@ -2168,10 +2171,7 @@ mod settlement {
                 .to_wire(
                     &unit.hybrid_models()[0],
                     &|_| locus.clone(),
-                    &fsl_foundation::identity_text::WireLimits::new(
-                        ctx.bounds(),
-                        ctx.builder(),
-                    ),
+                    &fsl_foundation::identity_text::WireLimits::new(ctx.bounds(), ctx.builder()),
                 )
                 .expect("the irrational counterexample fits")
         });
@@ -2193,14 +2193,8 @@ mod settlement {
                     .expect("the upper endpoint fits"),
             );
             let root_copy = root.copy(meter).expect("the root fits");
-            assert_eq!(
-                lower.compare(&root_copy, meter),
-                Ok(Less)
-            );
-            assert_eq!(
-                root_copy.compare(&upper, meter),
-                Ok(Less)
-            );
+            assert_eq!(lower.compare(&root_copy, meter), Ok(Less));
+            assert_eq!(root_copy.compare(&upper, meter), Ok(Less));
         });
         let read = read_plugin_hybrid_counterexample_over(
             &json!({"counterexample": irrational_wire}),

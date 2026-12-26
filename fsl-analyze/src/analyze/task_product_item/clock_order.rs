@@ -67,12 +67,9 @@ fn finite_product_keeps_declared_clock_order() {
     )
     .expect("the fixture claim occurrence fits execution bounds")
     .expect("the fixture has a checked claim occurrence");
-    let product = TaskProductSystem::new(
-        TimedSystem::new(&system, "M", &exec).unwrap(),
-        "SFp",
-        &exec,
-    )
-    .unwrap();
+    let product =
+        TaskProductSystem::new(TimedSystem::new(&system, "M", &exec).unwrap(), "SFp", &exec)
+            .unwrap();
     let mut accounting = ItemAccounting::new(RequestIndex::new(0), AccountingSettlement::Result);
     let mut bounds = super::super::EngineBounds::default();
     assert!(bounds.set(Setting::ZoneCheckMaxCheckWork, 100_000_000));

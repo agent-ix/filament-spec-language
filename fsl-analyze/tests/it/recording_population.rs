@@ -147,7 +147,12 @@ fn assessed_root(name: &str, protocol: &str) -> Value {
         .type_identity(&crate::litmus::key("Core"))
         .expect("the original checked model declares Core");
     let object = system
-        .written_reference(declared, &crate::litmus::core(), fixture.bounds(), fixture.storage())
+        .written_reference(
+            declared,
+            &crate::litmus::core(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("the original model is within fixture bounds")
         .expect("the original model admits core");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
@@ -323,8 +328,8 @@ fn native_lifecycle(_name: &str, protocol: &str, recording: &Value) -> (Value, V
     );
     let model = ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
         .expect("the original model owner admits");
-    let system =
-        ProtocolSystem::new(model, &subject, Sc, &mut ctx).expect("the original protocol owner admits");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut ctx)
+        .expect("the original protocol owner admits");
     let mut state = system
         .try_initial(&mut ctx)
         .expect("the original initial states settle")

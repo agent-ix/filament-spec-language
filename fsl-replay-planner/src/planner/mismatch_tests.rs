@@ -87,23 +87,19 @@ mod mismatch_budget_tests {
             witness(&pings, 4, MismatchReason::Absent)
         );
         assert_eq!(
-            decide(
-                MismatchFacts {
-                    declared: &[],
-                    ..facts
-                },
-            )
+            decide(MismatchFacts {
+                declared: &[],
+                ..facts
+            },)
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Absent)
         );
         let both = [&fenced, &pings];
         assert_eq!(
-            decide(
-                MismatchFacts {
-                    declared: &both,
-                    ..facts
-                },
-            )
+            decide(MismatchFacts {
+                declared: &both,
+                ..facts
+            },)
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Weaker)
         );
@@ -119,12 +115,10 @@ mod mismatch_budget_tests {
             },
         ];
         assert_eq!(
-            decide(
-                MismatchFacts {
-                    needs: &repeated,
-                    ..facts
-                },
-            )
+            decide(MismatchFacts {
+                needs: &repeated,
+                ..facts
+            },)
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Weaker)
         );
@@ -274,7 +268,10 @@ mod mismatch_budget_tests {
             // means no output lease.
             let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
             let storage = StorageBudget::new(StorageClass::Workspace, 0);
-            assert_eq!(interface_mismatch_bounded(facts, context.bounds(), &storage).unwrap(), None);
+            assert_eq!(
+                interface_mismatch_bounded(facts, context.bounds(), &storage).unwrap(),
+                None
+            );
             assert_eq!(storage.live(), 0);
         }
     }
@@ -318,7 +315,11 @@ mod mismatch_budget_tests {
             interface_mismatch_bounded(facts, context.bounds(), context.storage()).unwrap(),
             expected
         );
-        assert_eq!(context.storage().live(), 0, "the witness lease ends with the call");
+        assert_eq!(
+            context.storage().live(),
+            0,
+            "the witness lease ends with the call"
+        );
         // The witness owns its component name; a storage owner with no room
         // refuses it before copying.
         let no_room = StorageBudget::new(StorageClass::Workspace, 0);
@@ -406,17 +407,14 @@ mod mismatch_budget_tests {
             clauses: &clauses,
             supplies: &supplies,
         };
-        assert_eq!(
-            decide(facts).unwrap(),
-            None
-        );
+        assert_eq!(decide(facts).unwrap(), None);
     }
 }
+use super::test_values::identifier;
 use super::{
     interface_mismatch, interface_mismatch_bounded, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
-use super::test_values::identifier;
 use filament_exact::{NodeKey, StorageBudget, StorageClass};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{ClauseConstraint, ClauseRef, SlotRole};

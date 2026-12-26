@@ -53,7 +53,8 @@ impl OutputAdmission {
                 limit: self.limits.projected_nodes,
                 consumed: self.projected_nodes,
                 requested: nodes,
-            })?;
+            },
+        )?;
         if next > self.limits.projected_nodes {
             return Err(OutputAdmissionFailure::ProjectedNodes {
                 limit: self.limits.projected_nodes,
@@ -87,9 +88,7 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn output_admission_charges_projected_nodes_before_visiting() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 3,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 3 });
         owner
             .admit_projected_nodes(2)
             .expect("two projected nodes fit");

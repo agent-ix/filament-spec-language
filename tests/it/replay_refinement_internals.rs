@@ -5,9 +5,8 @@ use crate::support::refinement_cas::{self, Variant};
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary};
 use fsl_replay::{
-    EvaluatedValue, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage,
-    ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
-    StateEnvironment,
+    EvaluatedValue, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire, StateEnvironment,
 };
 use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
@@ -107,7 +106,10 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         dependencies
     };
     let source = fsl_foundation::SourceIdentity::new("test", "root");
-    let selection = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
+    let selection = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+        "entry",
+    )])
+    .unwrap();
     let cancel = Cancel::new();
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let packages = fsl_model_intake::package_input(

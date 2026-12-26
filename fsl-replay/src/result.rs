@@ -3,8 +3,8 @@
 pub(crate) mod wire;
 pub use fsl_replay_base::result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
-    CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, FailureEvidence, HybridReplayRecord,
-    HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
+    CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, FailureEvidence,
+    HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
     IncompleteProjectionNativeFailure, InputArmResult, InputSettlement, ObservedTemporalParity,
     ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, ReplayResultVerdict,
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, TemporalDecisive,

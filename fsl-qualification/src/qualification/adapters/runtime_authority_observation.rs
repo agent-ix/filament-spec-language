@@ -269,10 +269,8 @@ mod tests {
         let limits = fsl_replay::CallerLimits::default();
         let cancel = fsl_replay::Cancel::new();
         let bounds = fsl_replay_spine::route::route_bounds(limits.value, &cancel);
-        let exec = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let native = Err(OwnerRefusal::Authority(
             PlanAuthorityQualificationError::PlanAuthority(PlanAuthorityRefusal::Claim),
         ));

@@ -18,10 +18,7 @@ pub struct IdentityAdmission<'a> {
 }
 impl<'a> IdentityAdmission<'a> {
     #[doc(hidden)]
-    pub fn new(
-        bounds: &'a Bounds,
-        storage: &'a StorageBudget,
-    ) -> Result<Self, Stop> {
+    pub fn new(bounds: &'a Bounds, storage: &'a StorageBudget) -> Result<Self, Stop> {
         Ok(Self {
             bounds,
             storage,
@@ -29,7 +26,10 @@ impl<'a> IdentityAdmission<'a> {
             denied: None,
         })
     }
-    fn remember(&mut self, result: Result<(), Stop>) -> Result<(), filament_canonical::ReservationDenied> {
+    fn remember(
+        &mut self,
+        result: Result<(), Stop>,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
         result.map_err(|stop| {
             self.denied.get_or_insert(stop);
             filament_canonical::ReservationDenied
@@ -46,11 +46,13 @@ impl<'a> IdentityAdmission<'a> {
 impl filament_canonical::Reservation for IdentityAdmission<'_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         let result = self.bounds.poll().and_then(|()| {
-            let requested = self.held.bytes().checked_add(filament_exact::length_amount(bytes)).ok_or(
-                Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            let requested = self
+                .held
+                .bytes()
+                .checked_add(filament_exact::length_amount(bytes))
+                .ok_or(Stop::Physical(filament_exact::PhysicalStop::Capacity {
                     requested: filament_exact::Needed::Unrepresentable,
-                }),
-            )?;
+                }))?;
             self.held.resize(requested)
         });
         self.remember(result)
@@ -133,7 +135,10 @@ pub(crate) fn identity_document(
             return Err(CauseCodecError::Value("canonical_identity"));
         }
     }
-    Ok(IdentityDocument { document, _held: admission.held })
+    Ok(IdentityDocument {
+        document,
+        _held: admission.held,
+    })
 }
 
 /// The existing owner-chain JSON grammar, decoded as borrowed components.
@@ -272,13 +277,13 @@ mod tests {
         let before = owner.projected_nodes();
         assert!(effective_nodes_equal(document.root(), document.root(), &mut owner).unwrap());
         assert!(owner.projected_nodes() > before);
-        let other =
-            identity_document(
-                r#"[{"package":"p","node":"Other"}]"#,
-                false,
-                bounds,
-                storage,
-            ).unwrap();
+        let other = identity_document(
+            r#"[{"package":"p","node":"Other"}]"#,
+            false,
+            bounds,
+            storage,
+        )
+        .unwrap();
         assert!(!effective_matches_node(other.root(), &native, &mut owner, bounds).unwrap());
         let malformed = identity_document(
             r#"[{"package":"p","node":"Root","extra":0}]"#,
@@ -291,9 +296,7 @@ mod tests {
             effective_matches_node(malformed.root(), &native, &mut owner, bounds),
             Err(CauseCodecError::Shape("type"))
         ));
-        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut denied = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         assert!(matches!(
             effective_matches_node(document.root(), &native, &mut denied, bounds),
             Err(CauseCodecError::OutputAdmission(

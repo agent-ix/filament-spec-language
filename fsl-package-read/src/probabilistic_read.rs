@@ -190,11 +190,12 @@ fn read(
         .zip(package.node_kinds())
     {
         let body = &node.body;
-        let text_at = |position: usize, what: &'static str| -> Result<String, ProbabilisticReadFault> {
-            Ok(text(bound(body, position), bounds, storage)?
-                .ok_or(fault(what))?
-                .to_owned())
-        };
+        let text_at =
+            |position: usize, what: &'static str| -> Result<String, ProbabilisticReadFault> {
+                Ok(text(bound(body, position), bounds, storage)?
+                    .ok_or(fault(what))?
+                    .to_owned())
+            };
         match kind {
             CheckedNodeKind::Probabilistic(ProbabilisticForm::RandomParameter) => {
                 let rows = members(bound(body, 3).ok_or(fault("random-parameter-support"))?)
@@ -209,8 +210,7 @@ fn read(
                     support.push(PackageSupport { value, weight });
                 }
                 read.random_parameters.push(PackageRandomParameter {
-                    declaring: key(bound(body, 0))?
-                        .ok_or(fault("random-parameter-declaring"))?,
+                    declaring: key(bound(body, 0))?.ok_or(fault("random-parameter-declaring"))?,
                     operation: text_at(1, "random-parameter-operation")?,
                     parameter: text_at(2, "random-parameter-parameter")?,
                     support,
@@ -237,29 +237,24 @@ fn read(
                 }
                 read.workloads.push(PackageWorkload {
                     name: text_at(1, "workload-name")?,
-                    model: key(bound(body, 0))?
-                        .ok_or(fault("workload-model"))?,
+                    model: key(bound(body, 0))?.ok_or(fault("workload-model"))?,
                     weights,
                 });
             }
             CheckedNodeKind::Probabilistic(ProbabilisticForm::DelayDistribution) => {
                 read.delays.push(PackageDelay {
-                    declaring: key(bound(body, 0))?
-                        .ok_or(fault("delay-declaring"))?,
+                    declaring: key(bound(body, 0))?.ok_or(fault("delay-declaring"))?,
                     operation: text_at(1, "delay-operation")?,
                     family: delay_family(body, bounds, storage)?.ok_or(fault("delay-family"))?,
                 });
             }
             CheckedNodeKind::Probabilistic(ProbabilisticForm::Reward) => {
                 read.rewards.push(PackageReward {
-                    declaring: key(bound(body, 0))?
-                        .ok_or(fault("reward-declaring"))?,
+                    declaring: key(bound(body, 0))?.ok_or(fault("reward-declaring"))?,
                     operation: text_at(1, "reward-operation")?,
                     name: text_at(2, "reward-name")?,
-                    value_type: key(bound(body, 3))?
-                        .ok_or(fault("reward-value-type"))?,
-                    function: key(bound(body, 4))?
-                        .ok_or(fault("reward-expression"))?,
+                    value_type: key(bound(body, 3))?.ok_or(fault("reward-value-type"))?,
+                    function: key(bound(body, 4))?.ok_or(fault("reward-expression"))?,
                 });
             }
             _ => {}
@@ -282,7 +277,9 @@ fn delay_family(
     Ok(match text(bound(body, 2), bounds, storage)? {
         Some("uniform") => Some(PackageDelayFamily::Uniform),
         Some("uniform_interval") => match (at(parameters, 0)?, at(parameters, 1)?) {
-            (Some(lower), Some(upper)) => Some(PackageDelayFamily::UniformInterval { lower, upper }),
+            (Some(lower), Some(upper)) => {
+                Some(PackageDelayFamily::UniformInterval { lower, upper })
+            }
             _ => None,
         },
         Some("exponential") => {

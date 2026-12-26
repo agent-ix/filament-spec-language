@@ -361,10 +361,8 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
             stop_address
         );
         let cancel = filament_exact::Cancel::new();
-        let route_root = analysis::AnalyzeLimits::published(
-            analysis::DeadlineSupply::Unbounded,
-        )
-        .route_root(&cancel);
+        let route_root = analysis::AnalyzeLimits::published(analysis::DeadlineSupply::Unbounded)
+            .route_root(&cancel);
         let exec = route_root.exec();
         let (records, counterexamples, recording_settlements) =
             analysis::split_records_over_retaining(records, Some(&world.package), &exec);
@@ -472,7 +470,10 @@ fn readmission_projection_writes_a_storage_stop_as_a_physical_stop() {
     let diagnostic = readmission_diagnostic(&stop, &exec).unwrap();
     let wire = serde_json::to_value(diagnostic).unwrap();
     assert_eq!(wire["code"], "resource_exhausted");
-    assert!(wire.get("cause").is_none_or(serde_json::Value::is_null), "{wire}");
+    assert!(
+        wire.get("cause").is_none_or(serde_json::Value::is_null),
+        "{wire}"
+    );
     assert_eq!(
         wire["details"],
         serde_json::json!({

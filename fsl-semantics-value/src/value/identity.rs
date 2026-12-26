@@ -2,8 +2,8 @@
 //! Identity vocabulary shared by value and checked model data.
 
 use filament_canonical::FixedShape;
-use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use filament_exact::NodeKey;
+use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use serde::Serialize;
 
 use crate::value::semantic_node::{NodeOwner, OwnerSubject};
@@ -257,7 +257,6 @@ impl NodeRef {
             Self::Pending(_) => None,
         }
     }
-
 }
 
 /// The checked semantic graph's closed `node_tag` vocabulary.
@@ -345,4 +344,3 @@ impl NodeTag {
         }
     }
 }
-

@@ -1201,8 +1201,9 @@ impl EmitRefusal {
             | Self::SourceUseOwnerPoisoned => Code::RuntimeInvariant,
             Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
             Self::ProbabilisticModelNotEmitted { .. } => Code::UnsupportedConstruct,
-            Self::RequirementNotEmitted { .. }
-            | Self::SourcePopulationBoundNotEmitted { .. } => Code::UnsupportedConstruct,
+            Self::RequirementNotEmitted { .. } | Self::SourcePopulationBoundNotEmitted { .. } => {
+                Code::UnsupportedConstruct
+            }
             Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
             Self::MonitorBaseRefused(read) => read.code(),
             Self::ClockSelection(_) => Code::InvalidRequest,
@@ -1270,8 +1271,9 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => None,
-            Self::RequirementNotEmitted { .. }
-            | Self::SourcePopulationBoundNotEmitted { .. } => Some("not-yet-implemented"),
+            Self::RequirementNotEmitted { .. } | Self::SourcePopulationBoundNotEmitted { .. } => {
+                Some("not-yet-implemented")
+            }
             Self::MissingTemporalClockSelection { .. } => Some("missing-selection"),
             Self::SurplusTemporalClockSelection { .. }
             | Self::DuplicateTemporalClockSelection { .. }

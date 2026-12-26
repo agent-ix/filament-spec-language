@@ -454,7 +454,12 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
     // (activation, body, an atom reads a capture, one position is undefined)
     let cases = [
         ("on origin", ACK, false, false),
-        ("on origin", "always (holds(r.req) implies eventually holds(r.ack))", false, false),
+        (
+            "on origin",
+            "always (holds(r.req) implies eventually holds(r.ack))",
+            false,
+            false,
+        ),
         ("on origin", "always holds(r.req)", false, false),
         ("on origin", "eventually holds(r.ack)", false, false),
         (
@@ -463,21 +468,51 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
             false,
             false,
         ),
-        ("on origin", "always (holds(r.ack) implies once[0 ms, 150 ms] holds(r.req))", false, false),
+        (
+            "on origin",
+            "always (holds(r.ack) implies once[0 ms, 150 ms] holds(r.req))",
+            false,
+            false,
+        ),
         (
             "on origin",
             "always (holds(r.req) implies (holds(r.ack) or eventually holds(r.ack)))",
             false,
             false,
         ),
-        ("on origin", "holds(r.req) until[0 ms, 300 ms] holds(r.ack)", false, false),
-        ("on origin", "always (holds(r.ack) implies (holds(r.req) since[0 ms, 300 ms] holds(r.ack)))", false, false),
-        ("on origin", "holds(r.ack) release[0 ms, 300 ms] holds(r.req)", false, false),
+        (
+            "on origin",
+            "holds(r.req) until[0 ms, 300 ms] holds(r.ack)",
+            false,
+            false,
+        ),
+        (
+            "on origin",
+            "always (holds(r.ack) implies (holds(r.req) since[0 ms, 300 ms] holds(r.ack)))",
+            false,
+            false,
+        ),
+        (
+            "on origin",
+            "holds(r.ack) release[0 ms, 300 ms] holds(r.req)",
+            false,
+            false,
+        ),
         ("on origin", "always eventually holds(r.ack)", false, false),
         ("on origin", "eventually always holds(r.req)", false, false),
         ("on each (q: Reading)", ACK, false, false),
-        ("on each (q: Reading)", "eventually[0 ms, 200 ms] holds(r.ack)", false, false),
-        ("on each (q: Reading)", "holds(r.req) until[0 ms, 300 ms] holds(r.ack)", false, false),
+        (
+            "on each (q: Reading)",
+            "eventually[0 ms, 200 ms] holds(r.ack)",
+            false,
+            false,
+        ),
+        (
+            "on each (q: Reading)",
+            "holds(r.req) until[0 ms, 300 ms] holds(r.ack)",
+            false,
+            false,
+        ),
         (
             "on each (q: Reading)",
             "capture c: Boolean = q.req; eventually[0 ms, 200 ms] holds(r.ack = c)",
@@ -491,7 +526,12 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
             false,
         ),
         ("on origin", ACK, false, true),
-        ("on each (q: Reading)", "eventually[0 ms, 200 ms] holds(r.ack)", false, true),
+        (
+            "on each (q: Reading)",
+            "eventually[0 ms, 200 ms] holds(r.ack)",
+            false,
+            true,
+        ),
     ];
     for (activation, body, captures, undefined) in cases {
         let text = unit_on("plant", activation, body);

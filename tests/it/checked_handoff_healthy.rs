@@ -124,12 +124,7 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let function = QualifiedName::unqualified("twoAndThree", ctx.bounds(), ctx.builder())
             .expect("the function name fits fixture bounds");
-        package.call(
-            &function,
-            Vec::new(),
-            &ObjectEnvironment::default(),
-            ctx,
-        )
+        package.call(&function, Vec::new(), &ObjectEnvironment::default(), ctx)
     })
     .expect("the receipts are formed");
     let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(receipts)) = called.outcome
@@ -266,18 +261,11 @@ fn unit_queries_over_duplicate_items_evaluate_on_the_checked_route() {
             .enumerate()
     {
         let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            let function = QualifiedName::unqualified(
-                format!("query{index}"),
-                ctx.bounds(),
-                ctx.builder(),
-            )
-            .expect("the query name fits fixture bounds");
-            unit.package().call(
-                &function,
-                Vec::new(),
-                &ObjectEnvironment::default(),
-                ctx,
-            )
+            let function =
+                QualifiedName::unqualified(format!("query{index}"), ctx.bounds(), ctx.builder())
+                    .expect("the query name fits fixture bounds");
+            unit.package()
+                .call(&function, Vec::new(), &ObjectEnvironment::default(), ctx)
         })
         .unwrap_or_else(|error| panic!("{label}: the call runs: {error:?}"));
         let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(held))) =

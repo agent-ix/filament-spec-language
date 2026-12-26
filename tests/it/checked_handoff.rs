@@ -1222,7 +1222,11 @@ fn the_extreme_rationals_are_package_values() {
         let storage = fixture.storage();
         let mut rational_literals = BTreeMap::new();
         for node in &package.resolved_graph().nodes {
-            let Some(literal) = node.body.literal_read(bounds, storage).expect("literal read") else {
+            let Some(literal) = node
+                .body
+                .literal_read(bounds, storage)
+                .expect("literal read")
+            else {
                 continue;
             };
             if literal.kind != LiteralKind::Rational {
@@ -1288,8 +1292,12 @@ fn the_extreme_rationals_are_package_values() {
                         .to_owned()
                 })
                 .collect();
-            let numerator = numerator.to_decimal_text(bounds, storage).expect("numerator text");
-            let denominator = denominator.to_decimal_text(bounds, storage).expect("denominator text");
+            let numerator = numerator
+                .to_decimal_text(bounds, storage)
+                .expect("numerator text");
+            let denominator = denominator
+                .to_decimal_text(bounds, storage)
+                .expect("denominator text");
             rational_literals.insert(
                 format!("{}/{}", numerator.as_str(), denominator.as_str()),
                 literal_bounds,
@@ -1580,7 +1588,9 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
     // guarded the day it is added. The parses are those of bytes that are not
     // an admitted package: the corpus mutates its own bytes, selection and the
     // inventory join wire node ids and read their own sidecar files.
-    let mut files = vec![std::path::PathBuf::from("fsl-command/src/checked_handoff.rs")];
+    let mut files = vec![std::path::PathBuf::from(
+        "fsl-command/src/checked_handoff.rs",
+    )];
     let mut directories = vec![std::path::PathBuf::from("fsl-command/src/checked_handoff")];
     while let Some(directory) = directories.pop() {
         for entry in std::fs::read_dir(directory).unwrap() {

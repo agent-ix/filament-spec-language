@@ -9,10 +9,7 @@ pub use fsl_replay_base::result::terminal_data::{IdleTailReason, IdleTailUndecid
 pub use fsl_replay_base::statistical::claim::{
     ClaimForm, Coverage, MeasureHorizon, MeasureValue, StatisticalMethod, VerdictBound,
 };
-pub use fsl_replay_base::statistical::settle::vocabulary::{
-    NotStatisticalRequest, SubjectLimits,
-};
-pub use fsl_replay_settle::statistical::settle::StatisticalRecord;
+pub use fsl_replay_base::statistical::settle::vocabulary::{NotStatisticalRequest, SubjectLimits};
 pub use fsl_replay_base::statistical::verdict::{
     ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
     StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,
@@ -28,3 +25,4 @@ pub use fsl_replay_engine::statistical::{
     SampledWitnessReplay, StatisticalBoundReadError, StatisticalVerdictRead,
     StatisticalVerdictReadError, WitnessReadStop, WitnessReader, WitnessReading, WitnessReplay,
 };
+pub use fsl_replay_settle::statistical::settle::StatisticalRecord;

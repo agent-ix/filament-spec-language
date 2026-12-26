@@ -26,7 +26,10 @@ fn intervals(
     Ok(copied)
 }
 
-fn interval(time: &ExactInterval, meter: &HybridCheck<'_>) -> Result<Interval, HybridReplayRefusal> {
+fn interval(
+    time: &ExactInterval,
+    meter: &HybridCheck<'_>,
+) -> Result<Interval, HybridReplayRefusal> {
     Ok(Interval {
         lower: Some(meter.copy(&time.lower)?),
         upper: Some(meter.copy(&time.upper)?),
@@ -94,7 +97,13 @@ pub(super) fn replay(
     // contains 0.
     let start = &trace.start;
     let start_variables = intervals(&start.enclosure, meter)?;
-    let mut meets_initial = possibly(CompareOp::Eq, &interval(&start.time, meter)?, &zero, &delta, meter)?;
+    let mut meets_initial = possibly(
+        CompareOp::Eq,
+        &interval(&start.time, meter)?,
+        &zero,
+        &delta,
+        meter,
+    )?;
     if meets_initial {
         meets_initial = false;
         for entry in model

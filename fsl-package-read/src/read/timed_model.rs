@@ -1767,7 +1767,7 @@ mod intake_proofs {
                     &bounds,
                     &storage,
                 )
-                    .expect("the built-in integer key"),
+                .expect("the built-in integer key"),
             )
         };
         let step = |kind: &str, name: &str, value| {

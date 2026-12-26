@@ -39,8 +39,16 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
     }
     assert_eq!(left.closure().state, right.closure().state);
     assert_eq!(left.closure().producer, right.closure().producer);
-    assert_eq!(left.closure().premises.len(), right.closure().premises.len());
-    for (left, right) in left.closure().premises.iter().zip(&right.closure().premises) {
+    assert_eq!(
+        left.closure().premises.len(),
+        right.closure().premises.len()
+    );
+    for (left, right) in left
+        .closure()
+        .premises
+        .iter()
+        .zip(&right.closure().premises)
+    {
         assert_eq!(left.kind, right.kind);
         assert_eq!(left.instance, right.instance);
         assert_eq!(left.node, right.node);
@@ -1089,9 +1097,14 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
     };
     let package = crate::litmus::package_called("analysis-unit", &told_protocol());
     let bytes = told_recording([0, 1, 2, 3, 4, 5], json!([1, 2, 4, 5])).to_string();
-    let incremental =
-        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
-            .expect("prefixes");
+    let incremental = assess_recording_incrementally(
+        &package,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("prefixes");
     assert_eq!(
         prefix_labels(&incremental),
         [
@@ -1104,8 +1117,14 @@ fn incremental_assessment_of_a_conforming_recording_ends_at_the_batch_verdict() 
         ]
     );
     assert_violations_persist(&incremental);
-    let batch =
-        assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec()).expect("batch");
+    let batch = assess_recording(
+        &package,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("batch");
     assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
 }
 
@@ -1122,9 +1141,14 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
     };
     let package = crate::litmus::package_called("analysis-unit", &told_protocol());
     let bytes = told_recording([0, 1, 2, 3, 4, 5], json!([2, 1, 4, 5])).to_string();
-    let incremental =
-        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
-            .expect("prefixes");
+    let incremental = assess_recording_incrementally(
+        &package,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("prefixes");
     assert_eq!(
         prefix_labels(&incremental),
         [
@@ -1147,8 +1171,14 @@ fn incremental_assessment_reports_a_violation_from_the_prefix_that_shows_it() {
         .expect("Note enabledness");
     assert_eq!(note.verdict, RecordingVerdict::Violated);
     assert_eq!(note.cause, Some(RecordingCause::Unexpected));
-    let batch =
-        assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec()).expect("batch");
+    let batch = assess_recording(
+        &package,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("batch");
     assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
 }
 
@@ -2770,11 +2800,24 @@ fn a_predicate_join_over_too_many_labels_is_refused_naming_the_bound() {
     })
     .to_string();
     let at_bound = package_of(&many_label_protocol(10));
-    assert!(assess_recording(&at_bound, empty.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec()).is_ok());
+    assert!(assess_recording(
+        &at_bound,
+        empty.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec()
+    )
+    .is_ok());
     for labels in [11, 64] {
         let package = package_of(&many_label_protocol(labels));
-        let refusal = assess_recording(&package, empty.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
-            .expect_err("a predicate join over too many labels is refused");
+        let refusal = assess_recording(
+            &package,
+            empty.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect_err("a predicate join over too many labels is refused");
         assert!(refusal.is_limit(), "{labels}: {refusal}");
         assert_eq!(refusal.cause(), "predicate-join-label-bound");
         assert_eq!(refusal.code().code(), "stage_limit_exceeded");
@@ -2954,11 +2997,22 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
 
     let package = package_of(source);
     let bytes = recording.to_string();
-    let incremental =
-        assess_recording_incrementally(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
-            .expect("source incremental assessment");
-    let batch = assess_recording(&package, bytes.as_bytes(), Some(&workflow_key()), None, &mut crate::route::TestRoot::new().exec())
-        .expect("source batch assessment");
+    let incremental = assess_recording_incrementally(
+        &package,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source incremental assessment");
+    let batch = assess_recording(
+        &package,
+        bytes.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source batch assessment");
     assert_assessment_parity(incremental.last().expect("one final prefix"), &batch);
     let item_prefixes = item["prefixes"]
         .as_array()

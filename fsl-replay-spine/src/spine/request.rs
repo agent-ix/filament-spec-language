@@ -9,10 +9,10 @@ const MAX_COUNT: u64 = 9_007_199_254_740_991;
 use crate::shared_wire::{LocatedReason, StateLocus, TransitionIdentity, WireDefectKind};
 use filament_canonical::{Node, NodeRef};
 use filament_exact::{Cancel, CollectionKind, Identifier, Integer, Rational, Stop, ValueLimits};
-use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::StopRecord;
 use fsl_eval::temporal::{LateCutoff, StampInterval};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     collection_kind_of_tag, AnchorKind, ClauseSelection, ClauseSelectionInput, ContextSide,
@@ -24,9 +24,8 @@ use serde_json::value::RawValue;
 
 use super::{
     sample_position, ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject,
-    ProgressLowerBoundary, RunRelation,
-    SpineLimits, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject, ProgressLowerBoundary,
+    RunRelation, SpineLimits, TimedObservation, TimestampedCover, TimestampedMissingValuation,
     TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceInput,
 };
 use fsl_eval::temporal::evidence::TraceBinding;
@@ -1333,9 +1332,7 @@ fn read_stop(exec: &Exec, member: &str, stop: Stop) -> ClauseReadError {
         Stop::Semantic(_) => invalid(member, "is not a value of its kind").into(),
         stop => match exec.stop_record(stop) {
             Ok(record) => ClauseReadError::Stopped(record),
-            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                ClauseReadError::KernelStop(stop)
-            }
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => ClauseReadError::KernelStop(stop),
         },
     }
 }
@@ -1666,15 +1663,11 @@ fn selection(
                 return Err(refused("operation", "expected M::T::op"));
             };
             let name = |segment: &str| {
-                Identifier::construct(
-                    segment.to_owned(),
-                    exec.bounds(),
-                    exec.storage().budget(),
-                )
-                .map_err(|stop| match stop {
-                    Stop::Semantic(error) => invalid("operation", format!("{error:?}")).into(),
-                    other => read_stop(exec, "operation", other),
-                })
+                Identifier::construct(segment.to_owned(), exec.bounds(), exec.storage().budget())
+                    .map_err(|stop| match stop {
+                        Stop::Semantic(error) => invalid("operation", format!("{error:?}")).into(),
+                        other => read_stop(exec, "operation", other),
+                    })
             };
             Ok(ClauseRunSelection::Frame {
                 operation: OperationName {
@@ -1822,7 +1815,11 @@ fn temporal_selection(
                     .map(|(index, (part, stamp))| {
                         Ok(TimedObservation {
                             document: position(part)?,
-                            stamp: exact_rational(stamp, &format!("{member}[{index}].stamp"), exec)?,
+                            stamp: exact_rational(
+                                stamp,
+                                &format!("{member}[{index}].stamp"),
+                                exec,
+                            )?,
                         })
                     })
                     .collect::<Result<Vec<_>, ClauseReadError>>()

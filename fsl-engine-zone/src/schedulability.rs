@@ -19,8 +19,8 @@ pub mod manifest;
 #[cfg(test)]
 mod test_support;
 
-use filament_checked::model::task::SchedulingPolicy;
 use crate::numbers::Numbers;
+use filament_checked::model::task::SchedulingPolicy;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;

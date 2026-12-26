@@ -127,7 +127,11 @@ impl Cursor<'_> {
         if kind != LiteralKind::Text {
             return Err(Failure::Malformed);
         }
-        literal.value.as_str().map(str::to_owned).ok_or(Failure::Malformed)
+        literal
+            .value
+            .as_str()
+            .map(str::to_owned)
+            .ok_or(Failure::Malformed)
     }
 
     fn integer(&mut self) -> Result<usize, Failure> {
@@ -191,7 +195,12 @@ impl Cursor<'_> {
 
     fn original_key(&mut self) -> Result<OriginalDeclarationKey, Failure> {
         let (package, node) = (self.text()?, self.text()?);
-        Ok(crate::exact::original_key(&package, &node, self.bounds, self.storage)?)
+        Ok(crate::exact::original_key(
+            &package,
+            &node,
+            self.bounds,
+            self.storage,
+        )?)
     }
 
     fn declaration(&mut self) -> Result<filament_checked::key::DeclarationKey, Failure> {

@@ -2,8 +2,8 @@
 //! The existing callable projection borrowing its invocation's native input.
 
 use super::*;
-use ix_trace_rs::implements;
 use crate::{BareSelectionFailure, CallableReadFailure, SlotSelectionFailure};
+use ix_trace_rs::implements;
 
 impl BareWalker<'_> {
     #[implements("FR-752-AC-26", "FR-753-AC-11")]
@@ -201,19 +201,19 @@ impl BareWalker<'_> {
         world: &crate::BareWorld,
     ) -> Result<bool, BuildError> {
         let native = self.index.native.expect("native callable reader");
-        Ok(
-            crate::bare_slot::contains_nested_population_using(
+        Ok(crate::bare_slot::contains_nested_population_using(
+            value,
+            world.types(),
+            Some(native),
+            native.bounds(),
+            native.storage_budget(),
+        )
+        .map_err(BuildError::from)?
+            || !world.types().runtime_type_is_representable(
                 value,
-                world.types(),
-                Some(native),
                 native.bounds(),
                 native.storage_budget(),
-            )
-                .map_err(BuildError::from)?
-                || !world
-                    .types()
-                    .runtime_type_is_representable(value, native.bounds(), native.storage_budget())?,
-        )
+            )?)
     }
 
     fn callable_failure(

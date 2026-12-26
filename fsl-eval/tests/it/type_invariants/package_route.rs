@@ -8,9 +8,7 @@ use super::*;
 use filament_exact::{CancelCause, Stop};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::value::ValueInvariantEvaluationFailure;
-use fsl_package::{
-    BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, V2ReadLimits,
-};
+use fsl_package::{BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, V2ReadLimits};
 use fsl_semantics::model::observation::{
     admit_value_invariant_selection, ValueInvariantObservations,
 };
@@ -440,9 +438,7 @@ fn restore_state_object_types(
         model.state_object_declaration_count() > 0,
         "the real restoration seam is reached"
     );
-    world.read_state_object_types_bounded(
-        &mut model, &BTreeMap::new(), bounds, storage,
-    )?;
+    world.read_state_object_types_bounded(&mut model, &BTreeMap::new(), bounds, storage)?;
     let order = model.type_identity(&key("Order")).expect("Order identity");
     let attributes = world
         .types()
@@ -537,8 +533,7 @@ fn ordinary_package_reconstruction_keeps_the_callers_cancel_and_storage() {
 
     let documents = with_snapshot(&package_fixture(|_| {}), &[]);
     with_bare(&documents, |bare| {
-        let build = |bounds: &filament_exact::Bounds,
-                     storage: &filament_exact::StorageBudget| {
+        let build = |bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget| {
             PackageModelInput::of_bounded(
                 bare,
                 &documents.packages,
@@ -560,7 +555,10 @@ fn ordinary_package_reconstruction_keeps_the_callers_cancel_and_storage() {
         .expect("ordinary reconstruction admits");
         let live = route::bounds();
         let storage = route::builder(route::STORAGE_BYTES);
-        assert_eq!(build(&live, &storage).unwrap(), ordinary.state_clauses().len());
+        assert_eq!(
+            build(&live, &storage).unwrap(),
+            ordinary.state_clauses().len()
+        );
         assert_eq!(
             build(&live, &storage).unwrap(),
             ordinary.state_clauses().len(),
@@ -582,6 +580,9 @@ fn ordinary_package_reconstruction_keeps_the_callers_cancel_and_storage() {
             }
         );
         let empty_storage = route::builder(0);
-        assert!(matches!(preparation_stop(build(&live, &empty_storage)), Stop::Physical(_)));
+        assert!(matches!(
+            preparation_stop(build(&live, &empty_storage)),
+            Stop::Physical(_)
+        ));
     });
 }

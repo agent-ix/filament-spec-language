@@ -458,7 +458,8 @@ fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
             };
             let (lower, upper) = (lower.value(), upper.value());
             assert!(
-                !fixture_less(&value, lower) && !fixture_less(upper, &value)
+                !fixture_less(&value, lower)
+                    && !fixture_less(upper, &value)
                     && !fixture_less(&ratio(1, 8), &fixture_sub(upper, lower)),
                 "{order:?} {name}: {lower:?} {value:?} {upper:?}"
             );
@@ -784,10 +785,18 @@ fn qsl4498_reward_entries_cover_both_orders_modes_and_single_root_controls() {
                     .collect::<Vec<_>>();
                 let ceiling = if order == [2] { "Capped" } else { "Ceiling" };
                 let floor = values.iter().fold(&values[0], |best, value| {
-                    if fixture_less(value, best) { value } else { best }
+                    if fixture_less(value, best) {
+                        value
+                    } else {
+                        best
+                    }
                 });
                 let maximum = values.iter().fold(&values[0], |best, value| {
-                    if fixture_less(best, value) { value } else { best }
+                    if fixture_less(best, value) {
+                        value
+                    } else {
+                        best
+                    }
                 });
                 for (name, aggregate) in [("Floor", floor), (ceiling, maximum)] {
                     let record = run(&world, name, |limits| limits.max_rational_bits = bits);

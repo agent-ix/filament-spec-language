@@ -23,27 +23,14 @@ fn authentic_source_union_rows_round_trip_and_join_original_identities() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(SHAPE);
     let package = admit_bytes(&emission, &wire);
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emission,
-        &package,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage).unwrap();
     assert_eq!(rows.source_unions(), emission.selected_source_union_rows());
     let bytes = rows.to_bytes(&package, &bounds, &storage).unwrap();
-    let read = crate::ReadIdentityRows::read(
-        &bytes,
-        &package,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let read = crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage).unwrap();
     assert_eq!(read, rows);
     assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
-    let selected = read
-        .selected(&package, &bounds, &storage)
-        .unwrap();
+    let selected = read.selected(&package, &bounds, &storage).unwrap();
     assert_eq!(
         selected.source_union_rows().collect::<Vec<_>>(),
         rows.source_unions().iter().collect::<Vec<_>>()
@@ -60,13 +47,8 @@ fn source_union_carrier_rejects_missing_stale_foreign_and_conflicting_rows() {
     let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(SHAPE);
     let package = admit_bytes(&emission, &wire);
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emission,
-        &package,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage).unwrap();
     let file: Value =
         serde_json::from_slice(&rows.to_bytes(&package, &bounds, &storage).unwrap()).unwrap();
     let read = |value: &Value| {
@@ -364,20 +346,10 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
     };
 
     let identities = SelectedExactIdentities::empty()
-        .with_source_union_rows_bounded(
-            &admitted,
-            [row.clone()],
-            &bounds,
-            &storage,
-        )
+        .with_source_union_rows_bounded(&admitted, [row.clone()], &bounds, &storage)
         .expect("IR joins the emitted union row");
     let projected = admitted
-        .project_exact_type_bounded(
-            &row.structural_node,
-            &identities,
-            &bounds,
-            &storage,
-        )
+        .project_exact_type_bounded(&row.structural_node, &identities, &bounds, &storage)
         .expect("a union with its rows projects");
     assert_eq!(
         projected.value_type(),
@@ -407,12 +379,7 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
     truncated.members[2].payload_nodes.pop();
     for bad in [reordered, truncated] {
         let error = SelectedExactIdentities::empty()
-            .with_source_union_rows_bounded(
-                &admitted,
-                [bad],
-                &bounds,
-                &storage,
-            )
+            .with_source_union_rows_bounded(&admitted, [bad], &bounds, &storage)
             .expect_err("a row that disagrees with the admitted union is refused");
         let filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) = error
         else {

@@ -2,9 +2,7 @@
 //! Borrowed task-availability lookup retains the original native first stop.
 
 use super::{PendingPackageForm, UnavailableSourceModels};
-use filament_contract_model::{
-    CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass};
 use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::source_model_read::SourceModelFault;
@@ -65,12 +63,12 @@ fn fixture(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &bounds, &storage,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let (_, unavailable) =
-        UnavailableSourceModels::read_bounded(&bare, true, true, &bounds, &storage, None)
-            .unwrap();
+        UnavailableSourceModels::read_bounded(&bare, true, true, &bounds, &storage, None).unwrap();
     let mut found = Vec::new();
     for claim in bare.package().schedulability_claims() {
         if let Some(fault) = unavailable
@@ -134,9 +132,9 @@ fn stop(error: PendingPackageForm) -> Stop {
     };
     match *failure {
         InputPreparationFailure::Stop(original)
-        | InputPreparationFailure::Graph(fsl_package_base::wire_id::NativeWireGraphError::Funding(
-            original,
-        )) => original,
+        | InputPreparationFailure::Graph(
+            fsl_package_base::wire_id::NativeWireGraphError::Funding(original),
+        ) => original,
         other => panic!("original native availability stop: {other:?}"),
     }
 }
@@ -238,4 +236,3 @@ fn task_availability_observes_the_caller_cancellation_through_the_owner() {
         );
     });
 }
-

@@ -98,23 +98,37 @@ pub(crate) struct Settings {
     pub refine_depth: u32,
 }
 
-fn integer(text: &str, resources: &super::model_kernel::Resources<'_>) -> Result<filament_exact::Integer, super::model_kernel::Stop> {
+fn integer(
+    text: &str,
+    resources: &super::model_kernel::Resources<'_>,
+) -> Result<filament_exact::Integer, super::model_kernel::Stop> {
     use filament_exact::{Integer, IntegerArithmetic};
     let numbers = resources.numbers();
-    let (negative, digits) = text.strip_prefix('-').map_or((false, text), |digits| (true, digits));
+    let (negative, digits) = text
+        .strip_prefix('-')
+        .map_or((false, text), |digits| (true, digits));
     let mut value = Integer::zero();
     for digit in digits.bytes() {
-        let scaled = numbers.integer(IntegerArithmetic::Multiply(&value, &Integer::from(10_i64)))?;
-        value = numbers.integer(IntegerArithmetic::Add(&scaled, &Integer::from(u64::from(digit - b'0'))))?;
+        let scaled =
+            numbers.integer(IntegerArithmetic::Multiply(&value, &Integer::from(10_i64)))?;
+        value = numbers.integer(IntegerArithmetic::Add(
+            &scaled,
+            &Integer::from(u64::from(digit - b'0')),
+        ))?;
     }
     if negative {
-        numbers.integer(IntegerArithmetic::Negate(&value)).map_err(Into::into)
+        numbers
+            .integer(IntegerArithmetic::Negate(&value))
+            .map_err(Into::into)
     } else {
         Ok(value)
     }
 }
 
-fn rational_of(text: &str, resources: &super::model_kernel::Resources<'_>) -> Result<filament_exact::Rational, super::model_kernel::Stop> {
+fn rational_of(
+    text: &str,
+    resources: &super::model_kernel::Resources<'_>,
+) -> Result<filament_exact::Rational, super::model_kernel::Stop> {
     use filament_exact::Integer;
     let numbers = resources.numbers();
     let (numerator, denominator) = if let Some((n, d)) = text.split_once('/') {
@@ -131,7 +145,10 @@ fn rational_of(text: &str, resources: &super::model_kernel::Resources<'_>) -> Re
 
 impl Settings {
     /// The settings of `options`, which `check` admitted.
-    pub(crate) fn read(options: &BTreeMap<String, String>, resources: &super::model_kernel::Resources<'_>) -> Result<Self, super::model_kernel::Stop> {
+    pub(crate) fn read(
+        options: &BTreeMap<String, String>,
+        resources: &super::model_kernel::Resources<'_>,
+    ) -> Result<Self, super::model_kernel::Stop> {
         let value = |name: &str| {
             options.get(name).map_or_else(
                 || {

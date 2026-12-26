@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Consuming terminal projection of the closed-form checker's own claim.
 
-use filament_semantic_value::provenance::OccurrenceKey;
 use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::closed_form_outcome::ClosedFormOutcome;
 use fsl_replay_base::proof_result::TerminalValue;
@@ -48,7 +48,8 @@ pub fn closed_form_terminal(
     if settlement.claim() != expected {
         return Err(ClosedFormTerminalRefusal::ForeignClaim(settlement));
     }
-    let (value, outcome, _) = settlement.into_retained_parts(bounds, storage)
+    let (value, outcome, _) = settlement
+        .into_retained_parts(bounds, storage)
         .map_err(|(original, failure)| ClosedFormTerminalRefusal::Retention(original, failure))?;
     let record = if matches!(value.native_value(), TerminalValue::Refuted) {
         refuted_record(index, backend, None)

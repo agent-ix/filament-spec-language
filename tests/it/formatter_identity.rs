@@ -86,8 +86,8 @@ mod producer_decimal_fixture;
 /// fixtures with the neutral model controls.
 mod producer_validation {
     use super::{producer_decimal_fixture as decimal, semantic_models};
-    use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
     use fsl_semantics::model::intake::ReadFailure;
+    use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -108,7 +108,8 @@ mod producer_validation {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-        .expect_err("producer-invalid bytes create no neutral package document") {
+        .expect_err("producer-invalid bytes create no neutral package document")
+        {
             ReadFailure::Refused(refusal) => refusal,
             ReadFailure::Stopped(stop) => panic!("bounded producer fixture stopped: {stop:?}"),
         }
@@ -977,10 +978,7 @@ fn subtype_fixture_diagnostics(graph: &fsl_semantics::check::SourceCheckedGraph,
     assert_eq!(*index, 0);
     assert_eq!(location.depth(), 0);
     let region = graph
-        .occurrence_region(
-            member_key,
-            &origin,
-        )
+        .occurrence_region(member_key, &origin)
         .expect("the population type has its real clause body region");
     assert_eq!(region.source(), graph.source());
     let start = source.find("{ true }").expect("original subtype body") + 2;
@@ -1682,8 +1680,8 @@ fn lifecycle_generated_bodies_keep_format_identity() {
     limits.source.source_bytes = source.len();
     limits.source.tokens = usize::MAX / 2;
     limits.source.nodes = usize::MAX / 2;
-    limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX);
+    limits.checking =
+        filament_semantic_value::checking::CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX);
     compile(&source, limits);
 }
 
@@ -1761,8 +1759,8 @@ fn lifecycle_large_declaration_unit_keeps_format_identity() {
     limits.source.source_bytes = source.len();
     limits.source.tokens = usize::MAX / 2;
     limits.source.nodes = usize::MAX / 2;
-    limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX);
+    limits.checking =
+        filament_semantic_value::checking::CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX);
     limits.package = limits.package.with_output_bytes(u64::MAX);
     crate::support::front_end::emitted_with_authority(
         SourceIdentity::new("agent-ix", "test:lifecycle"),
@@ -1797,8 +1795,8 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
     limits.source.source_bytes = limits.source.source_bytes.max(bytes);
     limits.source.tokens = limits.source.tokens.max(bytes);
     limits.source.nodes = limits.source.nodes.max(bytes.saturating_mul(16));
-    limits.checking = filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX);
+    limits.checking =
+        filament_semantic_value::checking::CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX);
     limits.package = limits.package.with_output_bytes(u64::MAX);
     if label == "sum" {
         let parsed = fsl_cst::parse(

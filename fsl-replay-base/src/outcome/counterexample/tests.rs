@@ -6,9 +6,9 @@ use fsl_eval::simulation::StateKey;
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::test_support::{fixture_bounds, fixture_storage};
 use crate::model_check::counterexample::RefinementFailure;
 use crate::model_check::counterexample::{Lasso, UndefinedSite};
+use crate::test_support::{fixture_bounds, fixture_storage};
 use filament_exact::NodeKey;
 
 fn rational(numerator: u64, denominator: u64) -> Rational {
@@ -188,7 +188,8 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
         filament_exact::CancelCause::Deadline,
     ] {
         let cancel = filament_exact::Cancel::new();
-        let bounds = filament_exact::Bounds::new(crate::test_support::scalar_limits(), cancel.clone());
+        let bounds =
+            filament_exact::Bounds::new(crate::test_support::scalar_limits(), cancel.clone());
         let ctx = route_ctx(&bounds);
         let polls = std::cell::Cell::new(0);
         let mut work = |_: usize| Ok::<(), crate::NativeProtocolPrefixRefusal>(());
@@ -719,11 +720,13 @@ fn a_scheduled_receiver_is_written_as_the_hex_reference() {
             crate::test_support::fixture_effective(2),
             "n",
         ),
-        arguments: vec![Value::Reference(crate::test_support::fixture_object_reference(
-            crate::test_support::fixture_universe(1),
-            crate::test_support::fixture_effective(2),
-            "o",
-        ))],
+        arguments: vec![Value::Reference(
+            crate::test_support::fixture_object_reference(
+                crate::test_support::fixture_universe(1),
+                crate::test_support::fixture_effective(2),
+                "o",
+            ),
+        )],
     };
     let wire = serde_json::to_value(
         scheduled_transition(&scheduled, &fsl_eval::simulation::model::value_json)
@@ -1636,10 +1639,7 @@ fn fairness_member(
     use filament_semantic_value::fairness::{FairnessGranularity, FairnessOperation};
     FairnessConstraint::new(
         kind,
-        FairnessOperation::new(
-            crate::test_support::fixture_effective(1),
-            name.to_owned(),
-        ),
+        FairnessOperation::new(crate::test_support::fixture_effective(1), name.to_owned()),
         FairnessGranularity::Each,
     )
 }

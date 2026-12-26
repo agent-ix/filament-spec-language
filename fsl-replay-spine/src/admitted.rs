@@ -26,7 +26,8 @@ use filament_semantic_value::unit::{NominalUnitForm, NominalUnitNode};
 use fsl_foundation::diagnostic::FaultEnvelope;
 use fsl_foundation::Code;
 use fsl_package_base::wire_id::{
-    BoundedWireGraphError, StructuralKeyMaterializationError, WireGraph, WireGraphError, WireIdError,
+    BoundedWireGraphError, StructuralKeyMaterializationError, WireGraph, WireGraphError,
+    WireIdError,
 };
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::{Owner, SourceCheckedGraph};

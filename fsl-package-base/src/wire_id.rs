@@ -30,7 +30,9 @@ use filament_contract_model::{
     resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
     CheckedOperandEntry, CheckedTraversalBudget, HeldIdRefusal, HeldIn, NativeJoinLocus,
 };
-use filament_exact::{Bounds, Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop, StorageBudget};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment, Stop, StorageBudget,
+};
 
 /// Bytes charged for one retained entry or container header of a structural
 /// identity whose true size the conversion does not measure.
@@ -242,11 +244,15 @@ impl Materialization for BoundedMaterialization<'_> {
     type Error = BoundedStructuralIdError;
 
     fn work(&mut self, _amount: u128) -> Result<(), Self::Error> {
-        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)
+        self.bounds
+            .poll()
+            .map_err(BoundedStructuralIdError::Stopped)
     }
 
     fn storage(&mut self, amount: u128) -> Result<(), Self::Error> {
-        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        self.bounds
+            .poll()
+            .map_err(BoundedStructuralIdError::Stopped)?;
         let amount = u64::try_from(amount).map_err(|_| {
             BoundedStructuralIdError::Stopped(Stop::Physical(
                 filament_exact::PhysicalStop::Capacity {
@@ -279,7 +285,9 @@ impl Materialization for BoundedMaterialization<'_> {
     }
 
     fn room<T>(&mut self, list: &mut Vec<T>, additional: usize) -> Result<(), Self::Error> {
-        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        self.bounds
+            .poll()
+            .map_err(BoundedStructuralIdError::Stopped)?;
         let needed = list.len().checked_add(additional).ok_or_else(|| {
             BoundedStructuralIdError::Stopped(Stop::Physical(
                 filament_exact::PhysicalStop::Capacity {
@@ -299,7 +307,9 @@ impl Materialization for BoundedMaterialization<'_> {
     }
 
     fn text(&mut self, text: &str) -> Result<Arc<str>, Self::Error> {
-        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        self.bounds
+            .poll()
+            .map_err(BoundedStructuralIdError::Stopped)?;
         Ok(Arc::from(text))
     }
 
@@ -307,9 +317,14 @@ impl Materialization for BoundedMaterialization<'_> {
         &mut self,
         cache: &mut HashMap<NodeKey, Arc<CheckedNodeId>>,
     ) -> Result<(), Self::Error> {
-        self.bounds.poll().map_err(BoundedStructuralIdError::Stopped)?;
+        self.bounds
+            .poll()
+            .map_err(BoundedStructuralIdError::Stopped)?;
         if cache.len() == cache.capacity() {
-            let target = cache.len().saturating_add(1).max(cache.capacity().saturating_mul(2));
+            let target = cache
+                .len()
+                .saturating_add(1)
+                .max(cache.capacity().saturating_mul(2));
             self.storage(
                 (target.saturating_sub(cache.capacity()) as u128)
                     .saturating_mul(core::mem::size_of::<(NodeKey, Arc<CheckedNodeId>)>() as u128),
@@ -590,7 +605,8 @@ impl ReservedKey<'_, '_> {
         }
     }
     fn storage(&mut self, amount: u128) -> Result<(), StructuralKeyMaterializationError> {
-        self.ledger.reserve_bytes(amount)
+        self.ledger
+            .reserve_bytes(amount)
             .map_err(|stop| self.stopped(stop))
     }
 }
@@ -948,7 +964,10 @@ pub enum BoundedWireGraphError {
 fn bounded_graph_error(error: WireGraphError) -> BoundedWireGraphError {
     match error {
         WireGraphError::Preparation(WireGraphPreparationError::Stopped(stop))
-        | WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped { stop, .. })
+        | WireGraphError::Materialization(StructuralKeyMaterializationError::Stopped {
+            stop,
+            ..
+        })
         | WireGraphError::Materialization(StructuralKeyMaterializationError::Wire(
             WireIdError::Stopped(stop),
         ))
@@ -987,13 +1006,15 @@ fn grow_projection_stack<T>(
             ))
         })?;
     lease.resize(bytes).map_err(BoundedWireGraphError::Stop)?;
-    stack.try_reserve_exact(capacity - stack.capacity()).map_err(|_| {
-        BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation {
-                requested_bytes: capacity.saturating_mul(std::mem::size_of::<T>()),
-            },
-        ))
-    })?;
+    stack
+        .try_reserve_exact(capacity - stack.capacity())
+        .map_err(|_| {
+            BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: capacity.saturating_mul(std::mem::size_of::<T>()),
+                },
+            ))
+        })?;
     Ok(())
 }
 
@@ -1108,8 +1129,8 @@ pub fn resolve_operand_slots_bounded(
     storage: &filament_exact::StorageBudget,
 ) -> Result<(), BoundedWireGraphError> {
     bounds.poll().map_err(BoundedWireGraphError::Stop)?;
-    let graph = WireGraph::of_package_value(wire, bounds, storage)
-        .map_err(BoundedWireGraphError::Graph)?;
+    let graph =
+        WireGraph::of_package_value(wire, bounds, storage).map_err(BoundedWireGraphError::Graph)?;
     let semantic_graph = wire
         .get_mut("semantic_graph")
         .and_then(serde_json::Value::as_object_mut)
@@ -1136,9 +1157,10 @@ fn resolve_bounded_value(
     let mut pending = vec![value];
     while let Some(current) = pending.pop() {
         bounds.poll().map_err(BoundedWireGraphError::Stop)?;
-        if current.as_object().is_some_and(|object| {
-            foreign_id_container(object) || certificate_identity(object)
-        }) {
+        if current
+            .as_object()
+            .is_some_and(|object| foreign_id_container(object) || certificate_identity(object))
+        {
             continue;
         }
         let is_id = current.as_object().is_some_and(|object| {
@@ -1740,7 +1762,13 @@ pub fn component_key_structural_with_identity_bounds(
 ) -> Result<serde_json::Value, BoundedWireGraphError> {
     let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
     component_key_structural_accounted(
-        graph, package, key, assumptions, &traversal, identity, bounds.cancel(),
+        graph,
+        package,
+        key,
+        assumptions,
+        &traversal,
+        identity,
+        bounds.cancel(),
     )
     .map_err(bounded_graph_error)
 }
@@ -1757,8 +1785,15 @@ pub fn component_key_held_with_identity_bounds(
     storage: &StorageBudget,
 ) -> Result<serde_json::Value, BoundedWireGraphError> {
     let traversal = filament_contract_model::CheckedNativeTraversalBudget::new(bounds, storage);
-    component_key_held(graph, key, assumptions, &traversal, identity, bounds.cancel())
-        .map_err(bounded_graph_error)
+    component_key_held(
+        graph,
+        key,
+        assumptions,
+        &traversal,
+        identity,
+        bounds.cancel(),
+    )
+    .map_err(bounded_graph_error)
 }
 
 /// The pointer into `key` of its first index segment outside `graph`, which
@@ -1803,8 +1838,14 @@ pub fn component_key_held_bounded(
         .get("component_package")
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| BoundedWireGraphError::Graph(WireGraphError::ComponentPackage))?;
-    if key.pointer("/claim/node/package").and_then(serde_json::Value::as_str) != Some(package) {
-        return Err(BoundedWireGraphError::Graph(WireGraphError::ComponentPackage));
+    if key
+        .pointer("/claim/node/package")
+        .and_then(serde_json::Value::as_str)
+        != Some(package)
+    {
+        return Err(BoundedWireGraphError::Graph(
+            WireGraphError::ComponentPackage,
+        ));
     }
     check_component_assumptions(key, assumptions)
         .map_err(|error| BoundedWireGraphError::Graph(error.into()))?;
@@ -2694,18 +2735,19 @@ impl WireGraph {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BoundedWireGraphError> {
         bounds.poll().map_err(BoundedWireGraphError::Stop)?;
-        let estimate = (bytes.len() as u64)
-            .checked_mul(4)
-            .ok_or_else(|| BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
+        let estimate = (bytes.len() as u64).checked_mul(4).ok_or_else(|| {
+            BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::Capacity {
                     requested: filament_exact::Needed::Exact(u64::MAX),
                 },
-            )))?;
+            ))
+        })?;
         let _lease = storage
             .reserve(estimate)
             .map_err(BoundedWireGraphError::Stop)?;
-        let envelope: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(WireGraphError::Document).map_err(BoundedWireGraphError::Graph)?;
+        let envelope: serde_json::Value = serde_json::from_slice(bytes)
+            .map_err(WireGraphError::Document)
+            .map_err(BoundedWireGraphError::Graph)?;
         Self::of_package_value(&envelope, bounds, storage).map_err(bounded_graph_error)
     }
 
@@ -2826,22 +2868,22 @@ impl WireGraph {
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<serde_json::Value, BoundedWireGraphError> {
-        let mut stack_lease = storage
-            .reserve(0)
-            .map_err(BoundedWireGraphError::Stop)?;
+        let mut stack_lease = storage.reserve(0).map_err(BoundedWireGraphError::Stop)?;
         let mut measure = Vec::new();
         grow_projection_stack(&mut measure, &mut stack_lease, 1, bounds)?;
         measure.push(value);
         let mut bytes = 0u64;
         while let Some(current) = measure.pop() {
             bounds.poll().map_err(BoundedWireGraphError::Stop)?;
-            bytes = bytes.checked_add(std::mem::size_of::<serde_json::Value>() as u64).ok_or_else(|| {
-                BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::Capacity {
-                        requested: filament_exact::Needed::Exact(u64::MAX),
-                    },
-                ))
-            })?;
+            bytes = bytes
+                .checked_add(std::mem::size_of::<serde_json::Value>() as u64)
+                .ok_or_else(|| {
+                    BoundedWireGraphError::Stop(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity {
+                            requested: filament_exact::Needed::Exact(u64::MAX),
+                        },
+                    ))
+                })?;
             match current {
                 serde_json::Value::Array(values) => {
                     grow_projection_stack(&mut measure, &mut stack_lease, values.len(), bounds)?;
@@ -2888,19 +2930,20 @@ impl WireGraph {
         }
         drop(measure);
         drop(stack_lease);
-        let output_lease = storage.reserve(bytes).map_err(BoundedWireGraphError::Stop)?;
+        let output_lease = storage
+            .reserve(bytes)
+            .map_err(BoundedWireGraphError::Stop)?;
         let mut output = value.clone();
         let mut pending = Vec::new();
-        let mut pending_lease = storage
-            .reserve(0)
-            .map_err(BoundedWireGraphError::Stop)?;
+        let mut pending_lease = storage.reserve(0).map_err(BoundedWireGraphError::Stop)?;
         grow_projection_stack(&mut pending, &mut pending_lease, 1, bounds)?;
         pending.push(&mut output);
         while let Some(current) = pending.pop() {
             bounds.poll().map_err(BoundedWireGraphError::Stop)?;
-            if current.as_object().is_some_and(|object| {
-                foreign_id_container(object) || certificate_identity(object)
-            }) {
+            if current
+                .as_object()
+                .is_some_and(|object| foreign_id_container(object) || certificate_identity(object))
+            {
                 continue;
             }
             let is_id = current.as_object().is_some_and(|object| {
@@ -2911,10 +2954,9 @@ impl WireGraph {
             });
             if is_id {
                 *current = if to_document {
-                    let key = fsl_foundation::node_wire::node_key_from_json(
-                        current, bounds, storage,
-                    )
-                    .map_err(BoundedWireGraphError::Stop)?;
+                    let key =
+                        fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
+                            .map_err(BoundedWireGraphError::Stop)?;
                     self.wire_value_bounded(&key, storage)?
                 } else {
                     let key = self
@@ -3370,9 +3412,13 @@ mod accounted_graph_tests {
     fn accounted_graph_expansion_stops_at_identity_bound_before_exponential_copy() {
         let identity = IdentityLimits::default().with_input_bytes(256);
         let (bounds, storage) = test_limits::limits();
-        let graph =
-            WireGraph::read_package_bytes_with_identity_bounds(&bytes(28), identity, &bounds, &storage)
-                .expect("shared graph is linear");
+        let graph = WireGraph::read_package_bytes_with_identity_bounds(
+            &bytes(28),
+            identity,
+            &bounds,
+            &storage,
+        )
+        .expect("shared graph is linear");
         let held = serde_json::json!({"package":"p", "path":["held", {"node":28}], "ordinal":0});
         let error = graph
             .structural_value_with_identity_bounds(&held, identity, &bounds, &storage)
@@ -3430,9 +3476,13 @@ mod accounted_graph_tests {
     fn accounted_graph_roundtrip_retains_original_cancel_cause() {
         let identity = IdentityLimits::default();
         let (bounds, storage) = test_limits::limits();
-        let graph =
-            WireGraph::read_package_bytes_with_identity_bounds(&bytes(2), identity, &bounds, &storage)
-                .unwrap();
+        let graph = WireGraph::read_package_bytes_with_identity_bounds(
+            &bytes(2),
+            identity,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let held = serde_json::json!({"package":"p", "path":["held", {"node":2}], "ordinal":0});
         let structural = graph
             .structural_value_with_identity_bounds(&held, identity, &bounds, &storage)
@@ -3485,8 +3535,17 @@ mod component_slot_tests {
         let mut foreign = key.clone();
         foreign["component_package"] = serde_json::json!("foreign");
         assert!(matches!(
-            component_key_held_with_identity_bounds(&graph, &foreign, &[3, 7], identity, &bounds, &storage),
-            Err(BoundedWireGraphError::Graph(WireGraphError::ComponentPackage))
+            component_key_held_with_identity_bounds(
+                &graph,
+                &foreign,
+                &[3, 7],
+                identity,
+                &bounds,
+                &storage
+            ),
+            Err(BoundedWireGraphError::Graph(
+                WireGraphError::ComponentPackage
+            ))
         ));
         assert!(matches!(
             component_key_structural_with_identity_bounds(
@@ -3498,7 +3557,9 @@ mod component_slot_tests {
                 &bounds,
                 &storage
             ),
-            Err(BoundedWireGraphError::Graph(WireGraphError::ComponentPackage))
+            Err(BoundedWireGraphError::Graph(
+                WireGraphError::ComponentPackage
+            ))
         ));
         let mut missing = key;
         missing
@@ -3506,8 +3567,17 @@ mod component_slot_tests {
             .expect("key")
             .remove("component_package");
         assert!(matches!(
-            component_key_held_with_identity_bounds(&graph, &missing, &[3, 7], identity, &bounds, &storage),
-            Err(BoundedWireGraphError::Graph(WireGraphError::ComponentPackage))
+            component_key_held_with_identity_bounds(
+                &graph,
+                &missing,
+                &[3, 7],
+                identity,
+                &bounds,
+                &storage
+            ),
+            Err(BoundedWireGraphError::Graph(
+                WireGraphError::ComponentPackage
+            ))
         ));
         // The structural form receives its owner separately; the top-level
         // component_package field is only corroborating metadata there.
@@ -3531,8 +3601,15 @@ mod component_slot_tests {
         let (bounds, storage) = test_limits::limits();
         let identity = IdentityLimits::default();
         let (own, structural) = assumed_key();
-        let held = component_key_held_with_identity_bounds(&own, &structural, &[3, 7], identity, &bounds, &storage)
-            .expect("held");
+        let held = component_key_held_with_identity_bounds(
+            &own,
+            &structural,
+            &[3, 7],
+            identity,
+            &bounds,
+            &storage,
+        )
+        .expect("held");
         assert_eq!(held["assumptions"], serde_json::json!([3, 7]));
         assert_eq!(
             component_key_structural_with_identity_bounds(
@@ -3557,10 +3634,24 @@ mod component_slot_tests {
         let (bounds, storage) = test_limits::limits();
         let identity = IdentityLimits::default();
         let (own, structural) = assumed_key();
-        assert!(
-            component_key_held_with_identity_bounds(&own, &structural, &[3, 8], identity, &bounds, &storage).is_err()
-        );
-        assert!(component_key_held_with_identity_bounds(&own, &structural, &[], identity, &bounds, &storage).is_err());
+        assert!(component_key_held_with_identity_bounds(
+            &own,
+            &structural,
+            &[3, 8],
+            identity,
+            &bounds,
+            &storage
+        )
+        .is_err());
+        assert!(component_key_held_with_identity_bounds(
+            &own,
+            &structural,
+            &[],
+            identity,
+            &bounds,
+            &storage
+        )
+        .is_err());
         for malformed in [
             serde_json::json!([7, 3]),
             serde_json::json!([3, 3]),
@@ -3572,7 +3663,15 @@ mod component_slot_tests {
         ] {
             let mut key = structural.clone();
             key["assumptions"] = malformed;
-            assert!(component_key_held_with_identity_bounds(&own, &key, &[3, 7], identity, &bounds, &storage).is_err());
+            assert!(component_key_held_with_identity_bounds(
+                &own,
+                &key,
+                &[3, 7],
+                identity,
+                &bounds,
+                &storage
+            )
+            .is_err());
             assert!(component_key_structural_with_identity_bounds(
                 &own,
                 Some("a"),
@@ -3594,7 +3693,14 @@ mod component_slot_tests {
         let identity = IdentityLimits::default();
         let (own, structural) = assumed_key();
         assert!(matches!(
-            component_key_held_with_identity_bounds(&own, &structural, &[3, 8], identity, &bounds, &storage),
+            component_key_held_with_identity_bounds(
+                &own,
+                &structural,
+                &[3, 8],
+                identity,
+                &bounds,
+                &storage
+            ),
             Err(BoundedWireGraphError::Graph(WireGraphError::Assumptions(
                 AssumptionsRefusal::Differ
             )))

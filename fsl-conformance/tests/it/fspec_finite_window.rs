@@ -6,8 +6,8 @@
 //! fixture. A case the compiler does not answer as the fixture says fails
 //! unless the checked-in registry keys it to a ticket.
 
-use std::collections::BTreeSet;
 use fsl_eval::temporal::evidence::TraceBinding;
+use std::collections::BTreeSet;
 
 use filament_exact::{Bounds, Cancel, ValueLimits};
 use fsl_eval::context::EvalContext;
@@ -16,13 +16,14 @@ use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompl
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, ClauseDisposition, DependencyInput,
-    ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
-    TemporalTraceRefusal, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey,
+    self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
+    StateClauseExecutionPoints, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalVerdict,
+    TimestampedCover, TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
+};
+use fsl_replay_clause::spine::clause::{
+    authenticate_emission, run_package_temporal, PackageTemporalRequest,
 };
 use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::{authenticate_emission, run_package_temporal, PackageTemporalRequest};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, ObservationLimits};
@@ -315,8 +316,8 @@ fn compile(scenario: &Scenario, context: &EvalContext<'_>) -> Result<Compiled, S
         context.bounds(),
         context.builder(),
     )
-        .map_err(|error| format!("{id}: select: {error:?}"))?
-        .into_value();
+    .map_err(|error| format!("{id}: select: {error:?}"))?
+    .into_value();
     let unit = spine::check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
@@ -358,7 +359,8 @@ fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRu
     let started = std::time::Instant::now();
     let id = &scenario.id;
     let bounds = Bounds::new(VALUE_LIMITS, Cancel::new());
-    let mut context = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut context =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let compiled = compile(scenario, &context)?;
     let authentication = authenticate_emission(
         compiled.unit.package(),
@@ -502,7 +504,10 @@ fn run_window(case: &Window) -> Result<fsl_replay_clause::spine::clause::ClauseR
 }
 
 #[implements("FR-350-AC-20")]
-fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunReport) -> Result<(), String> {
+fn compare(
+    case: &Window,
+    report: &fsl_replay_clause::spine::clause::ClauseRunReport,
+) -> Result<(), String> {
     let expected = &case.expected;
     let (outcome, at, deadline, reason, position) = match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Holds) => ("true", None, None, None, None),

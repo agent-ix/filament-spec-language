@@ -55,8 +55,8 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
 #[test]
 fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
     let fixture = FixtureContext::new();
-    let pair = PlannerResultPair::read(pair_document(), &fixture.exec())
-        .expect("the pair is valid");
+    let pair =
+        PlannerResultPair::read(pair_document(), &fixture.exec()).expect("the pair is valid");
     let (bytes, reordered_bytes, first, second) =
         runtime_example::produce_with_reordered_members().expect("both orders settle");
     assert_ne!(
@@ -160,8 +160,8 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
 #[test]
 fn changed_premises_pool_discharge_and_effective_limit_invalidate_prior_evidence() {
     let fixture = FixtureContext::new();
-    let pair = PlannerResultPair::read(pair_document(), &fixture.exec())
-        .expect("the pair is valid");
+    let pair =
+        PlannerResultPair::read(pair_document(), &fixture.exec()).expect("the pair is valid");
     let result = pair.result().clone();
 
     let mut changed_premise = pair.request().clone();
@@ -534,8 +534,8 @@ fn stale_classification_never_rewrites_the_retained_result() {
     let fixture = FixtureContext::new();
     let (document, reference) = runtime_example::produce_with_reference()
         .expect("the real producer and independent FR-492 route settle");
-    let pair = PlannerResultPair::read(document.clone(), &fixture.exec())
-        .expect("the pair is valid");
+    let pair =
+        PlannerResultPair::read(document.clone(), &fixture.exec()).expect("the pair is valid");
     let result = pair.result().clone();
     assert_eq!(pair.result(), &reference);
     assert_eq!(pair.result()["value"], "proved");
@@ -612,8 +612,8 @@ fn a_selected_guarantee_discharge_row_must_be_present_and_name_the_guarantee() {
 fn bounded_extent_and_bounds_survive_the_pair_round_trip() {
     let fixture = FixtureContext::new();
     let document = runtime_example::produce_bounded_pool_entry().expect("the pool entry settles");
-    let pair = PlannerResultPair::read(document.clone(), &fixture.exec())
-        .expect("the pair is admitted");
+    let pair =
+        PlannerResultPair::read(document.clone(), &fixture.exec()).expect("the pair is admitted");
     assert_eq!(pair.to_wire(), document);
     let bounds = json!([{"max_depth": 3}]);
     assert_eq!(

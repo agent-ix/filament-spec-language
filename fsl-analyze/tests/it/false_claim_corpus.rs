@@ -13,7 +13,10 @@ use fsl_replay_base::test_support::{
 };
 use ix_trace_rs::trace;
 
-fn coin_receiver(package: &str, object_type: &filament_exact::EffectiveId) -> filament_exact::Value {
+fn coin_receiver(
+    package: &str,
+    object_type: &filament_exact::EffectiveId,
+) -> filament_exact::Value {
     let node = fixture_key(
         package,
         vec![filament_exact::PathSegment::Text("Coin".to_owned())],
@@ -278,11 +281,8 @@ fn qsl_3445_hand_derivation_gives_zero_mass_for_the_elapsed_quantile_bound() {
             probability: rational(1, 2),
         },
     ];
-    let mass = fsl_definitional_reference::measure_mass_at_most(
-        &outcomes,
-        &fixture_rational(1, 1),
-    )
-    .expect("the two path weights sum exactly to one");
+    let mass = fsl_definitional_reference::measure_mass_at_most(&outcomes, &fixture_rational(1, 1))
+        .expect("the two path weights sum exactly to one");
     assert_eq!(mass, fixture_rational(0, 1));
 }
 
@@ -426,10 +426,7 @@ fn reference_interprets_checked_random_support_probability_and_reward() {
     .expect("the reference evaluates the checked integer reward");
     let half = fixture_rational(1, 2);
     assert_eq!(probability, half);
-    assert_eq!(
-        expected_reward,
-        fixture_rational(3, 1)
-    );
+    assert_eq!(expected_reward, fixture_rational(3, 1));
 }
 
 /// QSL-3414's value-bounds route has initial value 0 and reaches a tight
@@ -475,10 +472,7 @@ fn qsl_3414_reference_builds_the_one_step_mdp_from_checked_support() {
     let value = mdp
         .some_scheduler_reachability_within(0, &[false, true], 1)
         .expect("one-step finite path enumeration is exact");
-    assert_eq!(
-        value,
-        fixture_rational(1, 2)
-    );
+    assert_eq!(value, fixture_rational(1, 2));
     // Hand derivation: only b=1 activates the target, with weight 1 of total
     // weight 2; b=0 keeps the initial value 0.
 }
@@ -528,9 +522,16 @@ fn bounded_probability_neighbour_of_qsl_3414_is_not_proved_above_the_reference_v
         graph,
         "toss",
         "b",
-        &[receiver.checked_copy(fixture_bounds(), fixture_storage())
-            .expect("the fixture receiver is admitted"), Value::Integer(Integer::zero())],
-        states.iter().map(|state| state.try_copy().expect("the finite state is admitted")).collect(),
+        &[
+            receiver
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the fixture receiver is admitted"),
+            Value::Integer(Integer::zero()),
+        ],
+        states
+            .iter()
+            .map(|state| state.try_copy().expect("the finite state is admitted"))
+            .collect(),
     )
     .expect("the checked support fixes each post-state");
     let reference_verdict = |name: &str| {
@@ -1174,9 +1175,16 @@ fn reference_refuses_a_bounded_claim_past_its_horizon_bound() {
         graph,
         "toss",
         "b",
-        &[receiver.checked_copy(fixture_bounds(), fixture_storage())
-            .expect("the fixture receiver is admitted"), Value::Integer(Integer::zero())],
-        states.iter().map(|state| state.try_copy().expect("the finite state is admitted")).collect(),
+        &[
+            receiver
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the fixture receiver is admitted"),
+            Value::Integer(Integer::zero()),
+        ],
+        states
+            .iter()
+            .map(|state| state.try_copy().expect("the finite state is admitted"))
+            .collect(),
     )
     .expect("the checked support fixes each post-state");
     let refusal = fsl_definitional_reference::decide_bounded_probability_claim(

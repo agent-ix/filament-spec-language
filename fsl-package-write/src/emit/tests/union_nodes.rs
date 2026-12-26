@@ -65,9 +65,7 @@ fn the_union_keeps_its_id_and_its_members_their_identities_through_emission_and_
         .find(|declaration| declaration.name() == "Shape")
         .expect("Shape is declared");
     assert_eq!(
-        types
-            .union_key(declaration.key())
-            .map(|key| key_text(&key)),
+        types.union_key(declaration.key()).map(|key| key_text(&key)),
         Some(key_text(&union_id))
     );
     let CompositeShape::Union(members) = declaration.shape() else {

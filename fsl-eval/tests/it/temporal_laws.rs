@@ -278,7 +278,7 @@ mod operator_laws {
         evaluate, evaluate_at, evaluate_finite_window_at, AtomReading, CaptureReading, ClockCover,
         LetterStop, LowerBoundary, TemporalLetters, TemporalOutcome, TemporalPosition,
         TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, Watermark,
-        WindowVisitAdmission, WindowClock, WindowProgress, WindowVisit, WindowVerdict,
+        WindowClock, WindowProgress, WindowVerdict, WindowVisit, WindowVisitAdmission,
     };
     use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
     use fsl_proptest_policy as prop;

@@ -275,16 +275,12 @@ fn qualify(family: Family, count: usize, require_default_denial: bool) {
         ..CheckedPackageReadLimits::bounded()
     };
     rss(family, count, "before-read");
-    let admitted = match read_checked_package_bounded(
-        wire.bytes(),
-        read_limits,
-        &evidence,
-        &bounds,
-        &storage,
-    ) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => package,
-        other => panic!("{family:?}: strict read did not admit: {other:?}"),
-    };
+    let admitted =
+        match read_checked_package_bounded(wire.bytes(), read_limits, &evidence, &bounds, &storage)
+        {
+            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("{family:?}: strict read did not admit: {other:?}"),
+        };
     let read_storage = storage.live();
     assert!(read_storage <= limits.storage);
     let rows = &admitted.checked_term_data().unwrap().body_locations;
@@ -466,13 +462,10 @@ fn emit_heap(family: Family, count: usize) -> EmitHeap {
             let mut emission = None;
             let info = allocation_counter::measure(|| {
                 emission = Some(
-                    crate::emit(
-                        &package,
-                        &crate::EmitRequest::new(large_ceiling()),
-                    )
-                    .unwrap_or_else(|failure| {
-                        panic!("{family:?}: emission failed with code {:?}", failure.code())
-                    }),
+                    crate::emit(&package, &crate::EmitRequest::new(large_ceiling()))
+                        .unwrap_or_else(|failure| {
+                            panic!("{family:?}: emission failed with code {:?}", failure.code())
+                        }),
                 );
             });
             let wire = emission.expect("emitted").package().bytes().len();
@@ -520,13 +513,10 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
                 fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
                 limits.storage,
             );
-            let emission = crate::emit(
-                &package,
-                &crate::EmitRequest::new(emit_limits),
-            )
-            .unwrap_or_else(|failure| {
-                panic!("{family:?}: emission failed with code {:?}", failure.code())
-            });
+            let emission = crate::emit(&package, &crate::EmitRequest::new(emit_limits))
+                .unwrap_or_else(|failure| {
+                    panic!("{family:?}: emission failed with code {:?}", failure.code())
+                });
             let wire = emission.package().clone();
             let evidence = emission.evidence().clone();
             let read_limits = CheckedPackageReadLimits {

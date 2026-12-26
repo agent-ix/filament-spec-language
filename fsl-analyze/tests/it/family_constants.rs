@@ -157,8 +157,8 @@ fn a_task_automaton_ceiling_reads_a_quantifier_family() {
     let system = world.system();
     let root = TestRoot::new();
     let ctx = root.exec();
-    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN, &ctx)
-        .expect("a timed subject");
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN, &ctx).expect("a timed subject");
     let product = TaskProductSystem::new(timed, "OneFp", &ctx).expect("a checked task product");
     let automaton = TaskAutomaton::new(&product, &ctx).expect("a task automaton");
     assert_eq!(*automaton.clocks()[0].ceiling, whole(5));

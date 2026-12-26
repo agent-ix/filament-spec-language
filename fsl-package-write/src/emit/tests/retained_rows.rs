@@ -644,9 +644,7 @@ fn the_writers_renames_reach_the_rows_it_carries() {
         .insert_domain_package_document(package_identity(document), document)
         .expect("a fresh evidence key");
     let clause_key = package.checked().temporal_clauses()[0].identity();
-    let formula = package.checked().temporal_clauses()[0]
-        .clause()
-        .formula();
+    let formula = package.checked().temporal_clauses()[0].clause().formula();
     let rate =
         filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
             .unwrap();

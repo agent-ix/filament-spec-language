@@ -35,7 +35,9 @@ const SAME_IDENTITY: Clause = Clause {
 const ADVANCES: Clause = Clause {
     name: "VersionAdvances",
 };
-const VALUE_LIMIT: Clause = Clause { name: "ValueLimitProbe" };
+const VALUE_LIMIT: Clause = Clause {
+    name: "ValueLimitProbe",
+};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Input {

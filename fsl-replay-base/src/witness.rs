@@ -840,7 +840,10 @@ mod witness_tests {
             witness.decode(&bindings, fixture_bounds(), fixture_storage()),
             Ok(vec![WitnessValue::Integer(1), WitnessValue::Integer(2)])
         );
-        assert_eq!(witness.decode(&bindings, fixture_bounds(), fixture_storage()), witness.decode(&bindings, fixture_bounds(), fixture_storage()));
+        assert_eq!(
+            witness.decode(&bindings, fixture_bounds(), fixture_storage()),
+            witness.decode(&bindings, fixture_bounds(), fixture_storage())
+        );
 
         // Step 3: a second envelope from identical bytes via a distinct
         // path (simulated here as a second independent `parse` call, this
@@ -913,7 +916,11 @@ mod witness_tests {
         );
         let witness = Witness::parse(assertion("h", "c", &values)).unwrap();
         assert_eq!(
-            witness.decode(&[boolean(flag.clone()), integer(low), integer(high)], fixture_bounds(), fixture_storage()),
+            witness.decode(
+                &[boolean(flag.clone()), integer(low), integer(high)],
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Ok(vec![
                 WitnessValue::Boolean(true),
                 WitnessValue::Integer(i128::MIN),
@@ -962,10 +969,14 @@ mod witness_tests {
                 &[integer(x.clone())]
             ),
             Err(DecodeRefusal::Unbound(
-                fsl_foundation::node_wire::node_key_to_text(&b, fixture_bounds(), fixture_storage())
-                    .unwrap()
-                    .as_str()
-                    .to_owned()
+                fsl_foundation::node_wire::node_key_to_text(
+                    &b,
+                    fixture_bounds(),
+                    fixture_storage()
+                )
+                .unwrap()
+                .as_str()
+                .to_owned()
             ))
         );
         assert_eq!(
@@ -1430,8 +1441,8 @@ pub(crate) fn origin(role: &str, ordinal: u64) -> Origin {
 #[cfg(test)]
 mod envelope_tests {
     use super::*;
-    use crate::test_support::{fixture_bounds, fixture_storage};
     use crate::bounds::DEFAULT_INPUT_BYTES;
+    use crate::test_support::{fixture_bounds, fixture_storage};
     use fsl_foundation::bound::DomainKind;
     use fsl_foundation::bound::ProofBound;
     use fsl_foundation::QualifiedName;
@@ -1531,13 +1542,25 @@ mod envelope_tests {
     #[trace("TC-182", "FR-070-AC-3", "FR-270-AC-5")]
     #[test]
     fn tc_182_round_trip_preserves_every_o25_member_and_the_transcript() {
-        let envelope_a =
-            WitnessEnvelope::reconstruct(full_packet(0), crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).unwrap();
-        let envelope_b =
-            WitnessEnvelope::reconstruct(full_packet(1), crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).unwrap();
+        let envelope_a = WitnessEnvelope::reconstruct(
+            full_packet(0),
+            crate::ReplayLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
+        let envelope_b = WitnessEnvelope::reconstruct(
+            full_packet(1),
+            crate::ReplayLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
 
         let round_tripped_a = WitnessEnvelope::reconstruct(
-            envelope_a.to_packet(fixture_bounds(), fixture_storage()).unwrap(),
+            envelope_a
+                .to_packet(fixture_bounds(), fixture_storage())
+                .unwrap(),
             crate::ReplayLimits::default(),
             fixture_bounds(),
             fixture_storage(),
@@ -1545,7 +1568,9 @@ mod envelope_tests {
         .unwrap();
         assert_eq!(envelope_a, round_tripped_a);
         let round_tripped_b = WitnessEnvelope::reconstruct(
-            envelope_b.to_packet(fixture_bounds(), fixture_storage()).unwrap(),
+            envelope_b
+                .to_packet(fixture_bounds(), fixture_storage())
+                .unwrap(),
             crate::ReplayLimits::default(),
             fixture_bounds(),
             fixture_storage(),
@@ -1573,10 +1598,17 @@ mod envelope_tests {
             parameter: crate::test_support::fixture_node(9),
             value: WitnessValue::Integer(42),
         }]));
-        let input_envelope =
-            WitnessEnvelope::reconstruct(input_packet, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).unwrap();
+        let input_envelope = WitnessEnvelope::reconstruct(
+            input_packet,
+            crate::ReplayLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let input_round_tripped = WitnessEnvelope::reconstruct(
-            input_envelope.to_packet(fixture_bounds(), fixture_storage()).unwrap(),
+            input_envelope
+                .to_packet(fixture_bounds(), fixture_storage())
+                .unwrap(),
             crate::ReplayLimits::default(),
             fixture_bounds(),
             fixture_storage(),
@@ -1622,8 +1654,13 @@ mod envelope_tests {
                 .unwrap(),
             ),
         ]);
-        let envelope =
-            WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).unwrap();
+        let envelope = WitnessEnvelope::reconstruct(
+            packet,
+            crate::ReplayLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         assert_eq!(envelope.run_limits(), scalar_limits(64));
         assert_eq!(
             envelope
@@ -1641,7 +1678,9 @@ mod envelope_tests {
             DomainKey::Node { node, .. } if *node == parameter
         )));
         let round_tripped = WitnessEnvelope::reconstruct(
-            envelope.to_packet(fixture_bounds(), fixture_storage()).unwrap(),
+            envelope
+                .to_packet(fixture_bounds(), fixture_storage())
+                .unwrap(),
             crate::ReplayLimits::default(),
             fixture_bounds(),
             fixture_storage(),
@@ -1652,7 +1691,12 @@ mod envelope_tests {
         let mut missing = full_packet(0);
         missing.run_limits = None;
         assert!(matches!(
-            WitnessEnvelope::reconstruct(missing, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                missing,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::MissingMember("run_limits"))
         ));
     }
@@ -1665,21 +1709,36 @@ mod envelope_tests {
         let mut missing_backend = full_packet(0);
         missing_backend.backend = None;
         assert!(matches!(
-            WitnessEnvelope::reconstruct(missing_backend, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                missing_backend,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::MissingMember("backend"))
         ));
 
         let mut missing_trace_position = full_packet(0);
         missing_trace_position.trace_position = None;
         assert!(matches!(
-            WitnessEnvelope::reconstruct(missing_trace_position, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                missing_trace_position,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::MissingMember("trace_position"))
         ));
 
         let mut missing_obligation = full_packet(0);
         missing_obligation.obligation_identity = None;
         assert!(matches!(
-            WitnessEnvelope::reconstruct(missing_obligation, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                missing_obligation,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::MissingMember("obligation_identity"))
         ));
     }
@@ -1696,7 +1755,10 @@ mod envelope_tests {
     }
 
     fn clause_name() -> QualifiedName {
-        QualifiedName::new(vec![crate::test_support::fixture_identifier("VersionUnchanged")]).unwrap()
+        QualifiedName::new(vec![crate::test_support::fixture_identifier(
+            "VersionUnchanged",
+        )])
+        .unwrap()
     }
 
     /// FR-070-AC-18 (TC-183 step 6): a function, a frame and a state-clause
@@ -1707,7 +1769,8 @@ mod envelope_tests {
     #[trace("TC-183", "FR-070-AC-18")]
     #[test]
     fn tc_183_replay_target_round_trips_and_refuses_none_and_two() {
-        let function = QualifiedName::new(vec![crate::test_support::fixture_identifier("f")]).unwrap();
+        let function =
+            QualifiedName::new(vec![crate::test_support::fixture_identifier("f")]).unwrap();
         let targets = [
             ReplayTarget::function(function.clone(), None),
             ReplayTarget::FrameOperation(frame_operation()),
@@ -1719,11 +1782,18 @@ mod envelope_tests {
                 .clone()
                 .try_into()
                 .expect("the fixture target is external");
-            let envelope =
-                WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).unwrap();
+            let envelope = WitnessEnvelope::reconstruct(
+                packet,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap();
             assert_eq!(envelope.replay_target(), &target);
             let again = WitnessEnvelope::reconstruct(
-                envelope.to_packet(fixture_bounds(), fixture_storage()).unwrap(),
+                envelope
+                    .to_packet(fixture_bounds(), fixture_storage())
+                    .unwrap(),
                 crate::ReplayLimits::default(),
                 fixture_bounds(),
                 fixture_storage(),
@@ -1734,7 +1804,12 @@ mod envelope_tests {
             let mut removed = full_packet(0);
             removed.replay_target = ReplayTargetMembers::default();
             assert_eq!(
-                WitnessEnvelope::reconstruct(removed, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+                WitnessEnvelope::reconstruct(
+                    removed,
+                    crate::ReplayLimits::default(),
+                    fixture_bounds(),
+                    fixture_storage()
+                ),
                 Err(WitnessRefusal::MissingMember("replay_target"))
             );
         }
@@ -1747,7 +1822,12 @@ mod envelope_tests {
             state_clause: None,
         };
         assert_eq!(
-            WitnessEnvelope::reconstruct(with_frame, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                with_frame,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::ConflictingTarget {
                 members: vec![TargetMember::Function, TargetMember::FrameOperation]
             })
@@ -1760,7 +1840,12 @@ mod envelope_tests {
             state_clause: Some(clause_name()),
         };
         assert_eq!(
-            WitnessEnvelope::reconstruct(with_clause, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                with_clause,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::ConflictingTarget {
                 members: vec![TargetMember::Function, TargetMember::StateClause]
             })
@@ -1782,11 +1867,18 @@ mod envelope_tests {
 
         let mut packet = full_packet(0).into_generic();
         packet.family_payload = Some(StateForallPayload { bound_index: 3 });
-        let envelope =
-            WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).unwrap();
+        let envelope = WitnessEnvelope::reconstruct(
+            packet,
+            crate::ReplayLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         assert_eq!(envelope.family_payload().bound_index, 3);
         let round_tripped = WitnessEnvelope::reconstruct(
-            envelope.to_packet(fixture_bounds(), fixture_storage()).unwrap(),
+            envelope
+                .to_packet(fixture_bounds(), fixture_storage())
+                .unwrap(),
             crate::ReplayLimits::default(),
             fixture_bounds(),
             fixture_storage(),
@@ -1806,7 +1898,12 @@ mod envelope_tests {
         let mut packet = full_packet(0);
         packet.backend = Some(String::new());
         assert_eq!(
-            WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                packet,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::EmptyBackendIdentity)
         );
     }
@@ -1826,7 +1923,12 @@ mod envelope_tests {
             panic!("full_packet carries a backend");
         }
         assert!(matches!(
-            WitnessEnvelope::reconstruct(packet, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                packet,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::BoundExceeded(_))
         ));
     }
@@ -1852,13 +1954,24 @@ mod envelope_tests {
         };
         let mut short = full_packet(0);
         short.declared_domains = Some(vec![domain(vec![0])]);
-        assert!(WitnessEnvelope::reconstruct(short, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()).is_ok());
+        assert!(WitnessEnvelope::reconstruct(
+            short,
+            crate::ReplayLimits::default(),
+            fixture_bounds(),
+            fixture_storage()
+        )
+        .is_ok());
 
         let entries = DEFAULT_INPUT_BYTES / std::mem::size_of::<u32>() + 1;
         let mut long = full_packet(0);
         long.declared_domains = Some(vec![domain(vec![0; entries])]);
         assert!(matches!(
-            WitnessEnvelope::reconstruct(long, crate::ReplayLimits::default(), fixture_bounds(), fixture_storage()),
+            WitnessEnvelope::reconstruct(
+                long,
+                crate::ReplayLimits::default(),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(WitnessRefusal::BoundExceeded(_))
         ));
     }

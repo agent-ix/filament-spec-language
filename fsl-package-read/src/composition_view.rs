@@ -5,8 +5,7 @@ use filament_contract_model::{
     CheckedComponentClause, CheckedCompositionComponent, CheckedCompositionPremise,
     CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessSupply, CheckedNodeId,
     CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
-    CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinLocus,
-    TemporalClauseName,
+    CheckedPackageV2, CheckedTerm, ClaimNameRow, HeldIn, NativeJoinLocus, TemporalClauseName,
 };
 use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
@@ -295,13 +294,13 @@ impl<'p> CompositionView<'p> {
                         .map_err(|_| CompositionViewRefusal::MemberOrdinal)?,
                 };
                 let source = occurrence_source::composition_occurrence_source(
-                        self.package,
-                        self.node,
-                        &occurrence,
-                        self.source.occurrence.node(),
-                        &mut work.ledger,
-                    )
-                    .map_err(CompositionViewRefusal::from)?;
+                    self.package,
+                    self.node,
+                    &occurrence,
+                    self.source.occurrence.node(),
+                    &mut work.ledger,
+                )
+                .map_err(CompositionViewRefusal::from)?;
                 Ok(CompositionMember {
                     value,
                     occurrence,
@@ -317,10 +316,7 @@ impl<'p> CompositionView<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<OwnedNodeRef<'p>, CompositionViewRefusal> {
-        self.component_subject_with_work(
-            component,
-            &mut ProjectionWork::new(bounds, storage)?,
-        )
+        self.component_subject_with_work(component, &mut ProjectionWork::new(bounds, storage)?)
     }
 
     fn component_subject_with_work(
@@ -465,7 +461,9 @@ impl<'p> CompositionView<'p> {
                 if owners.len() == owners.capacity() {
                     let additional = owners.len().max(1);
                     native_row::items(
-                        &mut work.ledger, work.locus, owners.len().saturating_add(additional),
+                        &mut work.ledger,
+                        work.locus,
+                        owners.len().saturating_add(additional),
                     )?;
                     owners
                         .try_reserve_exact(additional)
@@ -653,9 +651,11 @@ fn composition_view_with_work<'p>(
             .ok_or(CompositionViewRefusal::NotComposition)?;
         let locus = work.locus;
         let key = match crate::wire_id::StructuralKeys::default().try_key(
-            structural, work.bounds, work.storage, locus,
-        )
-        {
+            structural,
+            work.bounds,
+            work.storage,
+            locus,
+        ) {
             Ok(key) => key,
             Err(crate::wire_id::StructuralKeyMaterializationError::Wire(refusal)) => {
                 return Err(refusal.into())

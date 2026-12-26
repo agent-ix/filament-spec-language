@@ -2,29 +2,29 @@
 //! Settlement maps from checker and engine outcomes to FR-331 terminal records.
 
 use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{ValueCheckUnsupported};
+use fsl_replay_base::proof_result::ValueCheckUnsupported;
 use ix_trace_rs::implements;
 
-pub mod cross_check;
 pub mod closed_form;
 pub mod composition;
+pub mod cross_check;
+pub mod entry;
 pub mod hybrid;
 pub mod mismatch;
-pub mod premise;
-pub mod protocol_analysis;
-pub mod entry;
 pub mod plugin;
 pub mod plugin_replay;
+pub mod premise;
+pub mod protocol_analysis;
 pub mod settlement;
 
-pub use cross_check::TerminalRecordCrossCheck;
-pub use plugin::plugin_counterexample_record;
-pub use settlement::{ProofBasisSettlement, TerminalRecordSettlement};
 pub use crate::result::wire::replay::replay_result_function_json;
 pub use crate::statistical::settle::vocabulary::UnsettledRefusal;
 pub use crate::statistical::settle::{
     settle_statistical, settle_statistical_refusal, statistical_terminal_record,
 };
+pub use cross_check::TerminalRecordCrossCheck;
+pub use plugin::plugin_counterexample_record;
+pub use settlement::{ProofBasisSettlement, TerminalRecordSettlement};
 
 mod contract_check;
 pub use contract_check::{settle_contract_report, ContractRecordRefusal};

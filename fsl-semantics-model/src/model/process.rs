@@ -52,7 +52,9 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Re
             .keys()
             .find(|member| !PROCESS_MEMBERS.contains(&member.as_str()))
     }) {
-        return Err(ctx.malformed_in(unexpected, "unknown member on TypeDefinition").into());
+        return Err(ctx
+            .malformed_in(unexpected, "unknown member on TypeDefinition")
+            .into());
     }
     let identity_fields = ctx.identity_keys(context.package, "identityFields")?;
     let identity_fields_declared = context.type_value.get("identityFields").is_some();
@@ -74,14 +76,17 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Re
                         "{}.supertypes[{position}]: {} names no type of this domain package",
                         context.at, general.node
                     ),
-                }.into())
+                }
+                .into())
             }
         }
     }
 
     let steps = ctx.array_field("steps")?;
     if steps.is_empty() {
-        return Err(ctx.malformed_in("steps", "a process has one or more steps").into());
+        return Err(ctx
+            .malformed_in("steps", "a process has one or more steps")
+            .into());
     }
     let mut names = HashSet::new();
     let mut step_records = Vec::with_capacity(steps.len());
@@ -91,10 +96,12 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Re
         let identity = step_ctx.str_field("identity")?;
         let name = step_ctx.str_field("name")?;
         if member_identity_name(context.node, identity) != Some(name) {
-            return Err(step_ctx.malformed_member(
-                MemberPath::from_document_location(&step_at).name("identity"),
-                "identity/name: step identity is not the declared process member",
-            ).into());
+            return Err(step_ctx
+                .malformed_member(
+                    MemberPath::from_document_location(&step_at).name("identity"),
+                    "identity/name: step identity is not the declared process member",
+                )
+                .into());
         }
         let step_key = DeclarationKey {
             package: context.package.to_owned(),
@@ -112,7 +119,8 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Re
                     member: Some(MemberPath::from_document_location(&step_at)),
                 },
                 detail: format!("{step_at}: duplicate process step"),
-            }.into());
+            }
+            .into());
         }
         let step_kind = match step_ctx.str_field("stepKind")? {
             "command" => ProcessStepKind::Command,
@@ -121,7 +129,9 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Re
             "compensation" => ProcessStepKind::Compensation,
             "wait" => ProcessStepKind::Wait,
             other => {
-                return Err(step_ctx.malformed_in("stepKind", format!("unknown value {other:?}")).into())
+                return Err(step_ctx
+                    .malformed_in("stepKind", format!("unknown value {other:?}"))
+                    .into())
             }
         };
         let consumes = read_step_events(
@@ -183,7 +193,12 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Re
         supertypes,
         steps: step_records,
     });
-    Ok(read_clauses(context.package, context.node, &ctx, context.records)?)
+    Ok(read_clauses(
+        context.package,
+        context.node,
+        &ctx,
+        context.records,
+    )?)
 }
 
 fn read_step_events(

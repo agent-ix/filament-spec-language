@@ -26,7 +26,6 @@ use std::sync::Arc;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Value, ValueLimits};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -35,6 +34,7 @@ use fsl_analyze::model_check::{
     FingerprintOptions, HyperCheckRequest, ModelCheckRefusal, ProductStateId, RetainedGraph,
     SingleExistentialRequest, SingleExistentialRun,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{analyze, EdgeLabel, Graph, Identity, Outcome as FairnessOutcome, Vertex};
 use fsl_eval::hyper::{
     BodySense, CheckedHyperLetters, CheckedStepMatch, HyperFinding, HyperInputs, HyperLetters,
@@ -358,7 +358,8 @@ pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclaratio
         documents.iter().copied(),
         fixture.bounds(),
         fixture.storage(),
-    ).unwrap();
+    )
+    .unwrap();
     let mut declarations = shared_world::declarations(
         text,
         &UnitSource {
@@ -857,7 +858,8 @@ impl World {
                         documents.iter().copied(),
                         fixture.bounds(),
                         fixture.storage(),
-                    ).unwrap()
+                    )
+                    .unwrap()
                 },
                 snapshots,
             },
@@ -1205,9 +1207,7 @@ impl HyperLetters for Seams<'_> {
             ctx,
         )
         .map_err(|refusal| match refusal {
-            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
-                AtomStop::Stopped(stop)
-            }
+            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => AtomStop::Stopped(stop),
             _ => AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")),
         })?
         .atom(atom, instance, states, ctx)
@@ -1356,7 +1356,11 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.max_witness_set = max_witness_set;
-        replay_hyper_trace_tuple(&request, counterexample, &mut TestRoot::with_cancel(&cancel).exec())
+        replay_hyper_trace_tuple(
+            &request,
+            counterexample,
+            &mut TestRoot::with_cancel(&cancel).exec(),
+        )
     }
 
     /// Replay `counterexample` with replay's `identity.input_bytes` at `input_bytes`.
@@ -1368,7 +1372,11 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.identity.input_bytes = input_bytes;
-        replay_hyper_trace_tuple(&request, counterexample, &mut TestRoot::with_cancel(&cancel).exec())
+        replay_hyper_trace_tuple(
+            &request,
+            counterexample,
+            &mut TestRoot::with_cancel(&cancel).exec(),
+        )
     }
 
     /// Original native inputs of this world's authored checked claim.
@@ -1418,24 +1426,28 @@ impl World {
     pub(crate) fn explore(&self) -> Explored {
         let root = TestRoot::new();
         let mut exec = root.exec();
-        let system = ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
+        let system =
+            ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
         let seams = self.seams();
 
         let instance = instance();
-        let mut product = HyperProduct::new(HyperInputs {
-            systems: vec![&system; self.clause().quantifiers().len()],
-            instance: &instance,
-            body: self.clause().formula(),
-            profile: self.clause().profile(),
-            sense: BodySense::Negated,
-            letters: &seams,
-            matcher: (!self.clause().mu_universal().is_empty())
-                .then_some(&seams as &dyn StepMatch),
-            max_automaton_states: u64::MAX,
-            copy_swap: None,
-            key_generators: Vec::new(),
-            constraint: None,
-        }, &exec)
+        let mut product = HyperProduct::new(
+            HyperInputs {
+                systems: vec![&system; self.clause().quantifiers().len()],
+                instance: &instance,
+                body: self.clause().formula(),
+                profile: self.clause().profile(),
+                sense: BodySense::Negated,
+                letters: &seams,
+                matcher: (!self.clause().mu_universal().is_empty())
+                    .then_some(&seams as &dyn StepMatch),
+                max_automaton_states: u64::MAX,
+                copy_swap: None,
+                key_generators: Vec::new(),
+                constraint: None,
+            },
+            &exec,
+        )
         .expect("the negated body translates");
         product.start(&mut exec).expect("the initial states read");
         let exploration = retain(
@@ -1501,24 +1513,28 @@ impl World {
     pub(crate) fn explore_witness(&self) -> WitnessExplored {
         let root = TestRoot::new();
         let mut exec = root.exec();
-        let system = ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
+        let system =
+            ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
         let seams = self.seams();
 
         let instance = instance();
-        let mut product = WitnessProduct::new(WitnessInputs {
-            systems: vec![&system; self.clause().quantifiers().len()],
-            universal: fsl_semantics::source::hyper_universals(self.clause()),
-            instance: &instance,
-            body: self.clause().formula(),
-            profile: self.clause().profile(),
-            letters: &seams,
-            universal_match: (!self.clause().mu_universal().is_empty())
-                .then_some(&seams as &dyn StepMatch),
-            existential_match: (!self.clause().mu_existential().is_empty())
-                .then_some(&seams as &dyn StepMatch),
-            max_automaton_states: u64::MAX,
-            max_witness_set: u64::MAX,
-        }, &exec)
+        let mut product = WitnessProduct::new(
+            WitnessInputs {
+                systems: vec![&system; self.clause().quantifiers().len()],
+                universal: fsl_semantics::source::hyper_universals(self.clause()),
+                instance: &instance,
+                body: self.clause().formula(),
+                profile: self.clause().profile(),
+                letters: &seams,
+                universal_match: (!self.clause().mu_universal().is_empty())
+                    .then_some(&seams as &dyn StepMatch),
+                existential_match: (!self.clause().mu_existential().is_empty())
+                    .then_some(&seams as &dyn StepMatch),
+                max_automaton_states: u64::MAX,
+                max_witness_set: u64::MAX,
+            },
+            &exec,
+        )
         .expect("the body translates to a safety automaton");
         product.start(&mut exec).expect("the initial states read");
         let exploration = retain(

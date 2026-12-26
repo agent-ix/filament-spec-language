@@ -46,10 +46,10 @@ use fsl_replay_base::result::{
 use fsl_replay_base::target::{ReplayEntry, TargetMember};
 use fsl_replay_base::witness::EnvelopeSource;
 use fsl_replay_base::witness::WitnessEnvelope;
+use fsl_replay_certificate_check::execute::recompile::recompile_under_published_limits;
 use fsl_replay_certificate_check::execute::recompile::{request_limits, Recompiled};
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_certificate_check::execute::recompile::recompile_under_published_limits;
 use fsl_replay_engine::execute::{
     check_envelope_target, clone_witness_with_funding, separate,
     separating_records_equal_with_funding, settle_separation, wrong_target,
@@ -186,14 +186,7 @@ pub(crate) fn replay_state_clause(
         selection,
         mut check,
         mut output_admission,
-    } = prepare_state_clause(
-        request,
-        packages,
-        envelope,
-        replay_limits,
-        bounds,
-        ctx,
-    )?;
+    } = prepare_state_clause(request, packages, envelope, replay_limits, bounds, ctx)?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
 

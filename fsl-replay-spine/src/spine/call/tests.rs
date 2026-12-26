@@ -2960,10 +2960,12 @@ fn a_record_argument_beyond_a_unit_bound_refuses_at_its_field() {
         let mut request = call("span", Vec::new());
         request.wire_arguments = vec![crate::spine::call::WireArgument {
             parameter: "r".to_owned(),
-            value: fsl_foundation::unique_json::Deep::new(serde_json::json!({"record": {"type": "ix://acme/orders/Span", "fields": {
-                "d": {"kind": "quantity", "unit": "ms",
-                    "magnitude": {"kind": "rational", "numerator": magnitude, "denominator": "1"}}
-            }}})),
+            value: fsl_foundation::unique_json::Deep::new(
+                serde_json::json!({"record": {"type": "ix://acme/orders/Span", "fields": {
+                    "d": {"kind": "quantity", "unit": "ms",
+                        "magnitude": {"kind": "rational", "numerator": magnitude, "denominator": "1"}}
+                }}}),
+            ),
             selected_object: None,
         }];
         run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(

@@ -39,10 +39,10 @@ use fsl_replay_base::witness::WitnessEnvelope;
 use fsl_replay_base::witness::{
     ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation,
 };
+use fsl_replay_certificate_check::execute::recompile::recompile_under_published_limits;
 use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_certificate_check::execute::recompile::recompile_under_published_limits;
 use fsl_replay_engine::execute::{check_envelope_target, wrong_target};
 use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
 
@@ -245,21 +245,13 @@ pub(crate) fn replay_frame(
         mut report,
         documents,
         ..
-    } = check_frame(
-        &run,
-        context,
-        operation_frame,
-        &payload.invocation,
-        ctx,
-    );
+    } = check_frame(&run, context, operation_frame, &payload.invocation, ctx);
     // A stop the check carried is the replay's refusal, never a verdict.
     if let Some(stop) = report.disposition.take_stop(&ctx) {
         return Err(match stop {
             Ok(record) => ReplayRefusal::Stopped(record),
             Err(refusal) => match *refusal {
-                fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
-                    ReplayRefusal::Fault(fault)
-                }
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => ReplayRefusal::Fault(fault),
                 refusal => ReplayRefusal::PackageEvidence(Box::new(refusal)),
             },
         });

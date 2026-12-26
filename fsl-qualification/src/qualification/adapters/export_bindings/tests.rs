@@ -2,13 +2,13 @@
 //! Complete independently authored binding and refusal comparison controls.
 
 use super::*;
-use std::collections::BTreeMap;
-use fsl_foundation::identity_text::WireLimits;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_semantics::check::{AbstractionKey, ValueView};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 use crate::qualification::{
     self, CapabilityOutcome, ConsumerType, Expected, Input, InputFile, Operation, Subject, Vector,
@@ -31,12 +31,8 @@ fn checked(source: &str, model: Option<&[u8]>) -> spine::CheckedUnit {
     let cancel = Cancel::new();
     let bounds = fsl_replay_spine::route::route_bounds(limits.value, &cancel);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let packages = fsl_model_intake::package_input(
-        model.into_iter(),
-        &bounds,
-        exec.builder(),
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input(model.into_iter(), &bounds, exec.builder()).unwrap();
     let parsed = spine::parse(
         &spine::ParseRequest {
             source: &identity,
@@ -55,8 +51,8 @@ fn checked(source: &str, model: Option<&[u8]>) -> spine::CheckedUnit {
         &bounds,
         exec.builder(),
     )
-        .unwrap()
-        .into_value();
+    .unwrap()
+    .into_value();
     spine::check(
         &parsed,
         spine::UnitCheckOptions::new(
@@ -107,14 +103,16 @@ fn test_wire() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
         fsl_replay_base::limits::default_value_limits(),
         Cancel::new(),
     );
-    let storage = filament_exact::StorageBudget::new(
-        filament_exact::StorageClass::Builder,
-        u64::MAX,
-    );
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, u64::MAX);
     (bounds, storage)
 }
 
-fn identifier(text: &str, bounds: &filament_exact::Bounds, storage: &filament_exact::StorageBudget) -> filament_exact::Identifier {
+fn identifier(
+    text: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::Identifier {
     filament_exact::Identifier::construct(text.to_owned(), bounds, storage)
         .expect("bounded test identifier")
 }
@@ -382,15 +380,14 @@ fn updated_fixture(full: bool) -> Fixture {
                     .operation_frame(&selection, &bounds, &storage)
                     .expect("operation frame resolution stays bounded")
                     .expect("the selected operation has a frame");
-                let frame_key = AbstractionKey::Frame(
-                    filament_checked::model::operation::OperationKey {
+                let frame_key =
+                    AbstractionKey::Frame(filament_checked::model::operation::OperationKey {
                         declaring: filament_checked::key::DeclarationKey {
                             package: frame_model::PACKAGE.to_owned(),
                             node: frame_model::id("ConfigVersion").to_owned(),
                         },
                         operation: name("attemptUpdate"),
-                    },
-                );
+                    });
                 let views = package
                     .abstraction()
                     .expect("the abstraction is checked")

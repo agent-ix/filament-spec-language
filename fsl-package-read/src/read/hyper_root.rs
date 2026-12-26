@@ -148,7 +148,12 @@ fn root(
     Ok(HyperRoot {
         occurrence: OccurrenceKey::new(
             node.clone(),
-            crate::exact::origin(CheckedOccurrenceRole::Claim.as_wire(), ordinal, bounds, storage)?,
+            crate::exact::origin(
+                CheckedOccurrenceRole::Claim.as_wire(),
+                ordinal,
+                bounds,
+                storage,
+            )?,
         ),
         body,
     })
@@ -180,7 +185,9 @@ pub fn hyper_roots(
     storage: &StorageBudget,
 ) -> Result<Result<Vec<HyperRoot>, InternalFault>, Stop> {
     let mut roots = Vec::new();
-    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || {
+        NODE_ID_FAULT
+    })? {
         Ok(graph) => graph,
         Err(fault) => return Ok(Err(fault)),
     };
@@ -242,5 +249,11 @@ pub fn resolve_hyper_root(
         return Ok(Err(unresolved()));
     };
     let body = body_key(&graph, node, bounds, storage)?;
-    Ok(Ok(root(triple.node(), occurrence.ordinal, body, bounds, storage)?))
+    Ok(Ok(root(
+        triple.node(),
+        occurrence.ordinal,
+        body,
+        bounds,
+        storage,
+    )?))
 }

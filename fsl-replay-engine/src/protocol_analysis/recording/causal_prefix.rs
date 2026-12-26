@@ -857,10 +857,8 @@ mod funded_causal_prefix_tests {
     #[trace("FR-895-AC-58")]
     fn funded_causal_scratch_retains_array_ties_duplicate_edges_and_cyclic_remainder() {
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let mut funds = crate::protocol_analysis::recording::RouteFunds::new(&ctx);
         let order = causal_prefix_order_core(
             6,
@@ -875,7 +873,6 @@ mod funded_causal_prefix_tests {
         .unwrap();
         assert_eq!(order, vec![2, 3, 0, 1, 4, 5]);
     }
-
 }
 
 #[cfg(test)]
@@ -1000,10 +997,8 @@ mod retained_prefix_encoding_tests {
             original_count: 7,
         };
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let mut funds = crate::protocol_analysis::recording::RouteFunds::new(&ctx);
         let local = causal_local_position(Some(5), &admitted, &mut funds)
             .unwrap()

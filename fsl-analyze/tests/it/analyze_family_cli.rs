@@ -1633,7 +1633,9 @@ fn native_spill_parity(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .all(|item| item["accounting"].get("spill_memory_ceiling_bytes").is_none()),
+                .all(|item| item["accounting"]
+                    .get("spill_memory_ceiling_bytes")
+                    .is_none()),
             "the in-memory run records no spill ceiling: {memory}"
         );
         // The first item is the claim's state search: the disk run ran it under

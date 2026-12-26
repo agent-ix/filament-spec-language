@@ -268,7 +268,7 @@ fn root() -> serde_json::Value {
         exec.bounds(),
         exec.builder(),
     )
-        .expect("universe identity encodes");
+    .expect("universe identity encodes");
     let effective = serde_json::Value::Array(
         effective
             .owner_chain()

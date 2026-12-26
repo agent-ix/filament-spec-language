@@ -16,9 +16,13 @@ fn node(index: u8) -> NodeKey {
 fn dependency_reference_term_preserves_declared_identity() {
     let (bounds, storage) = crate::emit::tests::execution();
     let key = node(7);
-    let term = leaf_checked_term(&LeafTerm::DependencyReference {
-        node: NodeRef::Admitted(key.clone()),
-    }, &bounds, &storage)
+    let term = leaf_checked_term(
+        &LeafTerm::DependencyReference {
+            node: NodeRef::Admitted(key.clone()),
+        },
+        &bounds,
+        &storage,
+    )
     .expect("an admitted dependency node has a checked wire term");
 
     let CheckedTerm::DependencyReference { package, node } = term else {
@@ -34,11 +38,14 @@ fn dependency_reference_term_preserves_declared_identity() {
 #[test]
 fn dependency_reference_term_refuses_a_key_with_a_node_segment() {
     let (bounds, storage) = crate::emit::tests::execution();
-    let key =
-        crate::emit::tests::node_key("test", vec![PathSegment::Node(node(7))], 0);
-    let refused = leaf_checked_term(&LeafTerm::DependencyReference {
-        node: NodeRef::Admitted(key),
-    }, &bounds, &storage);
+    let key = crate::emit::tests::node_key("test", vec![PathSegment::Node(node(7))], 0);
+    let refused = leaf_checked_term(
+        &LeafTerm::DependencyReference {
+            node: NodeRef::Admitted(key),
+        },
+        &bounds,
+        &storage,
+    );
     assert!(
         matches!(refused, Err(EmitRefusal::RefinementIdentityEncoding)),
         "{refused:?}"
@@ -57,7 +64,11 @@ fn only_a_number_literal_value_is_refused_by_the_checked_json() {
         value,
     };
     for text in ["{}", "not json", "{\"a\":1e400}", "\u{fffe}\u{0}"] {
-        let term = leaf_checked_term(&literal(LiteralValue::JsonObject(text.to_owned())), &bounds, &storage);
+        let term = leaf_checked_term(
+            &literal(LiteralValue::JsonObject(text.to_owned())),
+            &bounds,
+            &storage,
+        );
         assert!(term.is_ok(), "{text:?}: {term:?}");
     }
     assert!(leaf_checked_term(&literal(LiteralValue::Count(1 << 53)), &bounds, &storage).is_ok());
@@ -69,6 +80,3 @@ fn only_a_number_literal_value_is_refused_by_the_checked_json() {
         );
     }
 }
-
-
-

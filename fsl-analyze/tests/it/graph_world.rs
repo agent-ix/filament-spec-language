@@ -326,8 +326,8 @@ impl World {
                 false,
             )
             .unwrap_or_else(|refusal| panic!("{body}: the unit checks: {refusal:?}"));
-        let package = fsl_package::link_prepared(graph, owner)
-            .expect("the original source-use owner links");
+        let package =
+            fsl_package::link_prepared(graph, owner).expect("the original source-use owner links");
         let mut world = Self {
             package: std::sync::Arc::new(package),
             documents: ModelDocuments {

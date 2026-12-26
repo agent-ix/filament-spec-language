@@ -182,8 +182,8 @@ fn strict_reader_refuses_a_plan_bound_to_another_package() {
         fsl_replay_base::test_support::fixture_bounds(),
         fsl_replay_base::test_support::fixture_storage(),
     )
-        .expect("the plans emit")
-        .remove(0);
+    .expect("the plans emit")
+    .remove(0);
     document.package = "other/package".into();
     let bytes = serde_json::to_vec(&document).expect("the emitted plan serializes");
 

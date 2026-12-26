@@ -145,7 +145,7 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
                 fixture.bounds(),
                 fixture.storage(),
             )
-                .expect("the requirement occurrence copies within fixture bounds"),
+            .expect("the requirement occurrence copies within fixture bounds"),
             origin,
         )
     };

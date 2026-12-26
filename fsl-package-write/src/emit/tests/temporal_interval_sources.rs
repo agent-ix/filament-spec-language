@@ -460,19 +460,10 @@ fn prepared_source_boundary_refuses_graph_only_and_poisoned_owners() {
     )
     .unwrap();
     let identities =
-        crate::emit::identity_rows::identity_rows(
-            &plain,
-            &admitted,
-            &bounds,
-            &storage,
-        ).unwrap();
+        crate::emit::identity_rows::identity_rows(&plain, &admitted, &bounds, &storage).unwrap();
     let equality =
-        crate::emit::equality_reader::equality_witness(
-            &plain,
-            &admitted,
-            &bounds,
-            &storage,
-        ).unwrap();
+        crate::emit::equality_reader::equality_witness(&plain, &admitted, &bounds, &storage)
+            .unwrap();
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {

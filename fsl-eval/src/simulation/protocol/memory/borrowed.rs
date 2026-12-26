@@ -494,10 +494,7 @@ pub(in super::super) mod tests {
         }
         assert_eq!(owner.0.consumed().work, 0);
         assert_eq!(owner.0.consumed().storage, 0);
-        assert_eq!(
-            owner.0.first_unpaid().unwrap().kind,
-            ChargeKind::Work
-        );
+        assert_eq!(owner.0.first_unpaid().unwrap().kind, ChargeKind::Work);
         assert_eq!(output.capacity(), 0);
     }
 }

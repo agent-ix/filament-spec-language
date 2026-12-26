@@ -49,7 +49,7 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         crate::check::test_exact::bounds(),
         crate::check::test_exact::storage(),
     )
-        .expect("the original owner is indexed by its declared population");
+    .expect("the original owner is indexed by its declared population");
     let owner = references
         .admitted
         .get(&(population.as_str(), "c1"))

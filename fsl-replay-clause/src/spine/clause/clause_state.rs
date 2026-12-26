@@ -35,8 +35,8 @@ use std::sync::Arc;
 
 use filament_checked::model::temporal::AggregateWindow;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_checked::model::temporal::{FormulaNode, UnaryTemporal};
 use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{FormulaNode, UnaryTemporal};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
@@ -69,11 +69,11 @@ use super::trace_subject::{
 use super::{
     ClauseDisposition, ClauseRunReport, ClauseRunUsage, ConsequentSourceEvents, TemporalVerdict,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
+use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::progress::{
     ProgressAssertion, ProgressClosure, ProgressCompleteness, ProgressLowerBoundary,
 };
-use fsl_eval::temporal::evidence::TraceBinding;
-use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::trace_input::{
     indexed_sample, sample_index, LateInputs, OverObject, TimedObservation, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey, TimestampedWindow,
@@ -361,7 +361,12 @@ pub struct ClauseState<'a> {
     objects: snapshot::SnapshotRead,
     /// The decisive atom of a snapshot state's activation violated for
     /// good, once its descent found it.
-    snapshot_cache: RefCell<Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>>,
+    snapshot_cache: RefCell<
+        Option<(
+            u64,
+            Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+        )>,
+    >,
     /// FR-820: what the report's runs admitted of the trace and the ledger.
     admission: RefCell<CarriedAdmission>,
     /// FR-820: what FR-504's open-scope runs admitted of the trace.
@@ -411,7 +416,10 @@ pub struct ClauseMark {
     window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     open_window: fsl_replay_spine::spine_eval_api::SpineEvalCarriedWindow,
     objects: snapshot::SnapshotRead,
-    snapshot_cache: Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>,
+    snapshot_cache: Option<(
+        u64,
+        Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>,
+    )>,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
     timed: fsl_eval::temporal::TimedCarryMark,
@@ -499,8 +507,12 @@ fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, C
     }
     if let ClauseDisposition::TemporalRefusal(
         fsl_replay_spine::spine::TemporalTraceRefusal::PopulationRefused { position, refusal },
-    ) = &report.disposition {
-        return Err(ClauseRefusal::PopulationRefused { position: *position, refusal: refusal.clone() });
+    ) = &report.disposition
+    {
+        return Err(ClauseRefusal::PopulationRefused {
+            position: *position,
+            refusal: refusal.clone(),
+        });
     }
     match report.disposition.take_native_construction() {
         Some(failure) => Err(ClauseRefusal::NativeConstruction(failure)),
@@ -1582,13 +1594,15 @@ impl<'a> ClauseState<'a> {
                     let listed = prefix.len();
                     let last_is_current = match listed.checked_sub(1) {
                         None => true,
-                        Some(at) => match (prefix.get(at), positions.get(at), self.timed_stamps.get(at)) {
-                            (Some(kept), Some(position), Some(stamp)) => {
-                                kept.document == position.reference
-                                    && kept.stamp == timed_value(*stamp, ctx)?
+                        Some(at) => {
+                            match (prefix.get(at), positions.get(at), self.timed_stamps.get(at)) {
+                                (Some(kept), Some(position), Some(stamp)) => {
+                                    kept.document == position.reference
+                                        && kept.stamp == timed_value(*stamp, ctx)?
+                                }
+                                _ => false,
                             }
-                            _ => false,
-                        },
+                        }
                     };
                     let keep = if listed <= positions.len() && last_is_current {
                         listed
@@ -1596,11 +1610,7 @@ impl<'a> ClauseState<'a> {
                         0
                     };
                     prefix.truncate(keep);
-                    for (position, stamp) in positions
-                        .iter()
-                        .zip(&self.timed_stamps)
-                        .skip(keep)
-                    {
+                    for (position, stamp) in positions.iter().zip(&self.timed_stamps).skip(keep) {
                         prefix.push(TimedObservation {
                             document: position.reference.clone(),
                             stamp: timed_value(*stamp, ctx)?,
@@ -1733,11 +1743,7 @@ impl<'a> ClauseState<'a> {
         } else {
             &self.admission
         };
-        let timed = if open {
-            &self.open_timed
-        } else {
-            &self.timed
-        };
+        let timed = if open { &self.open_timed } else { &self.timed };
         if self.reading == Reading::Snapshot {
             return self.with_snapshot_tape(|snapshot| {
                 run_package_temporal_over(
@@ -3221,10 +3227,8 @@ mod tests {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let bounds = fsl_replay_spine::route::test_bounds();
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            1 << 24,
-        );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
         declarations.types = TypeEnvironment::bounded(
             [CompositeDeclaration::new(
                 fsl_replay_base::test_support::fixture_node(8),
@@ -3292,13 +3296,9 @@ mod tests {
         .expect("a variant has a name");
         let enum_member = EnumMember::construct(variant, 1, ctx.bounds(), ctx.builder())
             .expect("the enum member is admitted");
-        let decimal = Decimal::from_coefficient(
-            Integer::from(-1250_i64),
-            2,
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the decimal is admitted");
+        let decimal =
+            Decimal::from_coefficient(Integer::from(-1250_i64), 2, ctx.bounds(), ctx.builder())
+                .expect("the decimal is admitted");
         let values = [
             Value::Enum(enum_member),
             Value::Decimal(decimal),

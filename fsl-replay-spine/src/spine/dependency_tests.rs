@@ -388,7 +388,8 @@ fn an_unreferenced_import_selects_its_library_and_an_unimported_one_changes_noth
     );
 
     let other = library("test/other", "other", H);
-    let with_other = compile_as("u", alone.source.text(), &input(vec![geometry, other])).expect("compiles");
+    let with_other =
+        compile_as("u", alone.source.text(), &input(vec![geometry, other])).expect("compiles");
     assert_eq!(alone.emitted.bytes(), with_other.emitted.bytes());
 }
 
@@ -739,7 +740,8 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
     let body = format!(
         "model M = \"acme/orders\";\n\
          record R {{ datum: Int[0, 9]; }}\n\
@@ -852,10 +854,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
     let bounds = crate::route::test_bounds();
     let exec = crate::route::route_exec(&bounds);
     let p = QualifiedName::unqualified("p", &bounds, exec.storage().budget()).unwrap();
-    let mut ctx = crate::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     for (y, expected) in [(3_i64, true), (1, false), (7, false)] {
         let evaluation = compiled
             .package
@@ -1002,8 +1001,8 @@ fn a_duplicate_import_qualifier_is_ambiguous_and_an_unaliased_import_binds_no_na
 #[trace("TC-3199", "TC-3203", "FR-865-AC-18", "FR-865-AC-24", "FR-286-AC-40")]
 #[test]
 fn wrapped_call_site_refusals_keep_their_cause_selection_and_hint() {
-    use crate::spine::call_site::CallSiteRefusal;
     use crate::outcome::OutcomeDiagnostic;
+    use crate::spine::call_site::CallSiteRefusal;
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::extension::ExtensionRefusal;
 

@@ -451,7 +451,8 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         clause_node,
         package_bytes,
     } = d10_units(reverse);
-    let target = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("I")]).unwrap();
+    let target =
+        QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("I")]).unwrap();
     let snapshot_ref = DocumentRef {
         authority: "test".to_owned(),
         identity: "d10:observation".to_owned(),

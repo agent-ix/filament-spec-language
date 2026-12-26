@@ -75,10 +75,12 @@ fn rooted(selected: usize) -> Rooted {
     let key = clauses[selected].identity();
     let formula = clauses[selected].clause().formula();
     let (bounds, storage) = execution();
-    let rate = filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
-        .expect("a rational");
-    let zero = filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
-        .expect("a rational");
+    let rate =
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+            .expect("a rational");
+    let zero =
+        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
+            .expect("a rational");
     let wire_plan = MonitorPlanWire {
         clause: key,
         formula,

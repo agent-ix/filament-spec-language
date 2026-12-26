@@ -416,9 +416,7 @@ impl PackageSourceMap {
         for (candidate, occurrences) in &self.entries {
             bounds.poll()?;
             if node_key_view_eq(candidate.view(), node, bounds, storage)? {
-                return Ok(occurrences
-                    .get(origin)
-                    .map(|(_, regions)| &**regions));
+                return Ok(occurrences.get(origin).map(|(_, regions)| &**regions));
             }
         }
         Ok(None)

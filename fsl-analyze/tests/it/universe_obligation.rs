@@ -45,7 +45,8 @@ fn over<'a>(fixture: &'a Fixture, keys: &[&str]) -> ModelSubject<'a> {
 }
 
 fn identity(subject: &ModelSubject<'_>) -> SubjectIdentity {
-    SubjectIdentity::of(subject, fixture_bounds(), fixture_storage()).expect("bounded subject identity")
+    SubjectIdentity::of(subject, fixture_bounds(), fixture_storage())
+        .expect("bounded subject identity")
 }
 
 /// `ReachesTwo` under `fair weak each` over universe `{a, b}` and over `{a,
@@ -70,12 +71,18 @@ fn two_universes_are_two_obligations_and_each_result_joins_its_own_index() {
     let three_context = crate::derived_request_support::subject_context(&three);
     let again_context = crate::derived_request_support::subject_context(&again);
     let mut request = ModelRequest::new();
-    let at_two = two_context.author_clause(&mut request, clause).expect("the clause has a record");
-    let at_three = three_context.author_clause(&mut request, clause).expect("the clause has a record");
+    let at_two = two_context
+        .author_clause(&mut request, clause)
+        .expect("the clause has a record");
+    let at_three = three_context
+        .author_clause(&mut request, clause)
+        .expect("the clause has a record");
     assert_eq!([at_two.get(), at_three.get()], [0, 1]);
     // Writing the same obligation again is the same item.
     assert_eq!(
-        again_context.author_clause(&mut request, clause).expect("the clause has a record"),
+        again_context
+            .author_clause(&mut request, clause)
+            .expect("the clause has a record"),
         at_two
     );
     assert_eq!(request.items().len(), 2);
@@ -190,7 +197,8 @@ fn a_proof_bound_or_an_initial_state_changes_the_identity_and_a_foreign_clause_i
     let subject = over(&fixture, &["a"]);
     let context = crate::derived_request_support::subject_context(&subject);
     let mut request = ModelRequest::new();
-    let refusal = context.author_clause(&mut request, foreign)
+    let refusal = context
+        .author_clause(&mut request, foreign)
         .expect_err("the clause is not a claim site of the subject's package");
     assert_eq!(
         refusal,
@@ -237,16 +245,25 @@ fn the_identity_keeps_universe_order_and_no_other_listing_order() {
     let bounds: Vec<ProofBound> = (1..=8).map(|node| bound(node, u64::from(node))).collect();
     let mut forward = over(&fixture, &["a", "b", "c"]);
     forward.simulation.initial = vec![first.clone(), second.clone()];
-    forward.proof_bounds = bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect();
+    forward.proof_bounds = bounds
+        .iter()
+        .map(FixtureCheckedCopy::fixture_copy)
+        .collect();
     let mut reverse = over(&fixture, &["a", "b", "c"]);
     reverse.simulation.initial = vec![second, first];
-    reverse.proof_bounds = bounds.iter().rev().map(FixtureCheckedCopy::fixture_copy).collect();
+    reverse.proof_bounds = bounds
+        .iter()
+        .rev()
+        .map(FixtureCheckedCopy::fixture_copy)
+        .collect();
 
     // The item the request path writes holds the facade's identity.
     let expected_identity = identity(&forward);
     let context = crate::derived_request_support::subject_context(&forward);
     let mut request = ModelRequest::new();
-    let index = context.author_clause(&mut request, clause).expect("the clause has a record");
+    let index = context
+        .author_clause(&mut request, clause)
+        .expect("the clause has a record");
     let item = request
         .obligation(index)
         .expect("the item is in the request");
@@ -256,9 +273,18 @@ fn the_identity_keeps_universe_order_and_no_other_listing_order() {
     // bounds, is equal with an equal hash: no listing order or per-set hash
     // seed shows through.
     for rotation in 0..bounds.len() {
-        let mut rotated: Vec<_> = bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect();
+        let mut rotated: Vec<_> = bounds
+            .iter()
+            .map(FixtureCheckedCopy::fixture_copy)
+            .collect();
         rotated.rotate_left(rotation);
-        for list in [rotated.iter().map(FixtureCheckedCopy::fixture_copy).collect(), rotated.into_iter().rev().collect()] {
+        for list in [
+            rotated
+                .iter()
+                .map(FixtureCheckedCopy::fixture_copy)
+                .collect(),
+            rotated.into_iter().rev().collect(),
+        ] {
             reverse.proof_bounds = list;
             let rebuilt = identity(&reverse);
             assert_eq!(rebuilt, expected_identity);
@@ -269,11 +295,18 @@ fn the_identity_keeps_universe_order_and_no_other_listing_order() {
     // The universe's order is part of the identity.
     let mut reordered = over(&fixture, &["c", "b", "a"]);
     reordered.simulation.initial = forward.simulation.initial.clone();
-    reordered.proof_bounds = bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect();
+    reordered.proof_bounds = bounds
+        .iter()
+        .map(FixtureCheckedCopy::fixture_copy)
+        .collect();
     assert_ne!(identity(&reordered), expected_identity);
 
     // The order-independence is not an identity that ignores its members.
     let mut other = over(&fixture, &["a", "b", "c"]);
-    other.proof_bounds = bounds.iter().skip(1).map(FixtureCheckedCopy::fixture_copy).collect();
+    other.proof_bounds = bounds
+        .iter()
+        .skip(1)
+        .map(FixtureCheckedCopy::fixture_copy)
+        .collect();
     assert_ne!(identity(&other), expected_identity);
 }

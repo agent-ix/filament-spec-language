@@ -280,7 +280,7 @@ fn task_proof_work_settings_preserve_default_equal_and_raised_values() {
             .1
     };
     let default = CallerLimits::from_operands([]).expect("defaults");
-    assert_eq!(bound(&default, Setting::ZoneCheckMaxCheckWork), 100_000);
+    assert_eq!(bound(&default, Setting::ZoneCheckMaxCheckWork), 10_000_000);
     let others = |limits: &CallerLimits| {
         limits
             .bounds()
@@ -288,7 +288,7 @@ fn task_proof_work_settings_preserve_default_equal_and_raised_values() {
             .filter(|(name, _)| *name != Setting::ZoneCheckMaxCheckWork)
             .collect::<Vec<_>>()
     };
-    for work in [100_000, 200_000, 100_000_000] {
+    for work in [10_000_000, 20_000_000, 100_000_000] {
         let operand = format!("zone_check.max_check_work={work}");
         let limits = CallerLimits::from_operands([operand.as_str()]).expect("positive work");
         assert_eq!(bound(&limits, Setting::ZoneCheckMaxCheckWork), work);

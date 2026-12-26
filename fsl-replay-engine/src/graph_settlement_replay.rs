@@ -145,9 +145,19 @@ impl GraphReplayData<'_> {
             source_transport.unwrap_or_default();
         // Only these model settings belong to graph replay's wire domain. The
         // other stage entries retain their original reader/certificate owners.
-        let mut wire_storage = ctx.builder().reserve(0).map_err(ReplayRefusal::ValueMaterialization)?;
-        let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner, ctx, &mut wire_storage)?;
-        let stage_limits = bind_subject_limits(stage_limits, selected.limits, owner, ctx, &mut wire_storage)?;
+        let mut wire_storage = ctx
+            .builder()
+            .reserve(0)
+            .map_err(ReplayRefusal::ValueMaterialization)?;
+        let stage_limits = bind_model_limits(
+            self.stage_limits,
+            model_limits,
+            owner,
+            ctx,
+            &mut wire_storage,
+        )?;
+        let stage_limits =
+            bind_subject_limits(stage_limits, selected.limits, owner, ctx, &mut wire_storage)?;
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
@@ -168,7 +178,13 @@ impl GraphReplayData<'_> {
             value_limits: envelope.run_limits(),
             source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             stage_limits,
-            documents: crate::settlement_replay::documents(selected, &[], owner, ctx, &mut wire_storage)?,
+            documents: crate::settlement_replay::documents(
+                selected,
+                &[],
+                owner,
+                ctx,
+                &mut wire_storage,
+            )?,
             certificate: None,
             replay_target: Default::default(),
             invocation: None,
@@ -417,9 +433,7 @@ mod tests {
                 .map(|(name, value)| (name.name().to_owned(), value))
                 .collect::<BTreeMap<_, _>>();
             *stage.get_mut(setting.name()).unwrap() += 1;
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                projected_nodes: 0,
-            });
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
             let ctx = fixture_context();
             let mut storage = ctx.builder().reserve(0).unwrap();
             assert!(matches!(
@@ -434,14 +448,18 @@ mod tests {
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn graph_subject_limit_binding_preserves_the_original_output_owner_exhaustion() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 3,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 3 });
         let ctx = fixture_context();
         let mut storage = ctx.builder().reserve(0).unwrap();
         owner.admit_projected_nodes(3).unwrap();
         assert!(matches!(
-            bind_subject_limits(BTreeMap::new(), subject_limits(), &mut owner, &ctx, &mut storage),
+            bind_subject_limits(
+                BTreeMap::new(),
+                subject_limits(),
+                &mut owner,
+                &ctx,
+                &mut storage
+            ),
             Err(ReplayRefusal::OutputAdmission(
                 OutputAdmissionFailure::ProjectedNodes {
                     limit: 3,
@@ -486,9 +504,7 @@ mod tests {
     fn graph_limit_binding_refuses_a_competing_transport_ceiling() {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 17;
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let ctx = fixture_context();
         let mut storage = ctx.builder().reserve(0).unwrap();
         assert!(matches!(
@@ -508,14 +524,20 @@ mod tests {
     #[test]
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn graph_limit_binding_keeps_the_original_cumulative_owner_denial() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 2,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 2 });
         let ctx = fixture_context();
         let mut storage = ctx.builder().reserve(0).unwrap();
-        owner.admit_projected_nodes(2).expect("prior nodes use the same owner");
+        owner
+            .admit_projected_nodes(2)
+            .expect("prior nodes use the same owner");
         assert!(matches!(
-            bind_model_limits(BTreeMap::new(), ModelCheckLimits::default(), &mut owner, &ctx, &mut storage),
+            bind_model_limits(
+                BTreeMap::new(),
+                ModelCheckLimits::default(),
+                &mut owner,
+                &ctx,
+                &mut storage
+            ),
             Err(ReplayRefusal::OutputAdmission(
                 OutputAdmissionFailure::ProjectedNodes {
                     limit: 2,

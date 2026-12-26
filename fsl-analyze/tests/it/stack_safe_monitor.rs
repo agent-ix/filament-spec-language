@@ -114,15 +114,23 @@ fn rebuilt(
     let formula = construct::checked_formula(nodes, id(root));
     let source = program.formula();
     let source = construct::checked_formula(
-        source.nodes().iter().map(|node| match node {
-            FormulaNode::Holds => FormulaNode::Holds,
-            FormulaNode::Unary { operator, interval, operand } => FormulaNode::Unary {
-                operator: *operator,
-                interval: copy_interval(interval),
-                operand: *operand,
-            },
-            other => panic!("unexpected deadline formula node {other:?}"),
-        }).collect(),
+        source
+            .nodes()
+            .iter()
+            .map(|node| match node {
+                FormulaNode::Holds => FormulaNode::Holds,
+                FormulaNode::Unary {
+                    operator,
+                    interval,
+                    operand,
+                } => FormulaNode::Unary {
+                    operator: *operator,
+                    interval: copy_interval(interval),
+                    operand: *operand,
+                },
+                other => panic!("unexpected deadline formula node {other:?}"),
+            })
+            .collect(),
         source.root(),
     );
     let program = MonitorProgram::new(
@@ -130,15 +138,26 @@ fn rebuilt(
         source,
         formula,
         program.activation(),
-        program.atoms().iter().map(|atom| MonitorAtom::new(
-            atom.id(),
-            atom.body().checked_copy(fixture.bounds(), fixture.storage()).expect("the deadline atom copies"),
-            atom.slots(),
-        )).collect(),
-        program.guard().map(|(body, slots)| (
-            body.checked_copy(fixture.bounds(), fixture.storage()).expect("the deadline guard copies"),
-            slots,
-        )),
+        program
+            .atoms()
+            .iter()
+            .map(|atom| {
+                MonitorAtom::new(
+                    atom.id(),
+                    atom.body()
+                        .checked_copy(fixture.bounds(), fixture.storage())
+                        .expect("the deadline atom copies"),
+                    atom.slots(),
+                )
+            })
+            .collect(),
+        program.guard().map(|(body, slots)| {
+            (
+                body.checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the deadline guard copies"),
+                slots,
+            )
+        }),
     );
     TimedMonitorPlan::new(
         plan.subject().clone(),

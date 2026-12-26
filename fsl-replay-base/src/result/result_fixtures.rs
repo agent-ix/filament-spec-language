@@ -27,8 +27,8 @@ pub fn value_limits() -> ValueLimits {
 }
 
 pub fn record(value_path: Vec<&str>) -> SeparatingWitnessRecord {
-    use fsl_replay_base::test_support::fixture_origin;
     use filament_semantic_value::value_path::ObservationIdentity;
+    use fsl_replay_base::test_support::fixture_origin;
     SeparatingWitnessRecord {
         quantifier: Some(OccurrenceKey::new(
             fsl_replay_base::test_support::fixture_node(7),

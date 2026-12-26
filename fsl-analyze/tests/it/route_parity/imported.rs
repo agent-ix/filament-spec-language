@@ -126,16 +126,11 @@ fn check_system(
 ) {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let initial = system
-        .try_initial(&mut exec)
-        .expect("initial domain");
+    let initial = system.try_initial(&mut exec).expect("initial domain");
     assert_eq!(initial.len(), 1);
     let start = &initial[0];
-    let (expansion, failures) = observe(|| {
-        system
-            .successors(start, &mut exec)
-            .expect("engine expands")
-    });
+    let (expansion, failures) =
+        observe(|| system.successors(start, &mut exec).expect("engine expands"));
     check_member(route, &failures, expected);
     if matches!(expected, Expected::Advances) {
         assert_eq!(expansion.successors.len(), 1, "{route}");
@@ -154,8 +149,12 @@ fn check_system(
         .fields
         .insert(
             counter::key("Counter/value"),
-            StorageBox::admitted(Value::Integer(fixture_integer_value(1)), fixture_bounds(), fixture_storage())
-                .expect("the fixture post value fits"),
+            StorageBox::admitted(
+                Value::Integer(fixture_integer_value(1)),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture post value fits"),
         );
     let application = AbstractApplication {
         pre: start.state(),
