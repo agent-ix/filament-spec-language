@@ -8090,7 +8090,7 @@ fn catalogued_step(
         }
         let branch_is_accumulator = |operand: &NodeDraft| is_accumulator(operand);
         let branch_is_other = |operand: &NodeDraft| {
-            operand.value_type == other_node.value_type && operand.kind == other_node.kind
+            operand.value_type == other_node.value_type && operand.location == other_node.location
         };
         if !((branch_is_accumulator(then) && branch_is_other(otherwise))
             || (branch_is_other(then) && branch_is_accumulator(otherwise)))
