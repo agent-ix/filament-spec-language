@@ -414,9 +414,9 @@ fn scoped_span(
 /// Check a predicate's `view` as a state clause in a population position
 /// (FR-391): it may name the populations of the unit's models.
 #[implements("FR-391-AC-12")]
-fn check_state_predicate<'a>(
+fn check_state_predicate<'a: 'd, 'd>(
     view: &ClauseView<'_>,
-    declarations: &ClauseDeclarations<'a>,
+    declarations: &ClauseDeclarations<'d>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
     let named =
