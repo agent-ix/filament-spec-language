@@ -317,7 +317,6 @@ fn analyze_admits_one_thousand_enums_at_its_request_byte_bound() {
 
 /// Analyze admits the 1,000-link inheritance model at exact request bytes and
 /// settles the bounded claim; one extra request byte stays document-level.
-/// FR-620-AC-15 redefinition half open: QSL-3644.
 #[trace("TC-3242", "FR-620-AC-15")]
 #[test]
 fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound() {
@@ -330,6 +329,7 @@ fn analyze_admits_the_thousand_link_inheritance_model_at_the_request_byte_bound(
 /// Analyze refuses the 1,000-link redefinition model at its named read-storage
 /// ceiling. This is the same 1 GiB limit on base and head; the fixture requires
 /// more storage, so the route reports the typed limit instead of admitting it.
+/// FR-620-AC-15 redefinition half open: QSL-3644.
 #[trace("TC-3242", "FR-620-AC-15")]
 #[test]
 fn analyze_refuses_the_thousand_link_redefinition_model_at_named_read_storage_limit() {
