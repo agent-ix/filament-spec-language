@@ -359,6 +359,123 @@ struct ScalarQueryProvider {
 #[derive(Debug)]
 struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarQueryEncodingRefusal>>>);
 
+#[derive(Debug)]
+struct ScalarUnsatProvider;
+
+struct ScalarUnsat<'s, 'r>(provider::ScalarSmtInvocation<'s, 'r>);
+
+impl provider::ScalarSmtInvocationEvidence for ScalarUnsat<'_, '_> {
+    fn invocation(&self) -> &provider::ScalarSmtInvocation<'_, '_> { &self.0 }
+    fn status(&self) -> fsl_replay::SolverStatus { fsl_replay::SolverStatus::Unsat }
+    fn stdout(&self) -> Option<&[u8]> { Some(b"unsat\n") }
+    fn model(&self) -> Option<&[u8]> { None }
+    fn proof(&self) -> Option<&[u8]> { None }
+}
+
+impl provider::ScalarSmtExecutionEvidence for ScalarUnsat<'_, '_> {
+    fn primary(&self) -> &dyn provider::ScalarSmtInvocationEvidence { self }
+    fn z3(&self) -> Option<&dyn provider::ScalarSmtInvocationEvidence> { None }
+}
+
+impl ExternalProvider for ScalarUnsatProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        let item = request.items().first().expect("one routed scalar item");
+        let selection = request.scalar_query_selection(item.index()).expect("a selected target");
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let query = provider::encode_scalar_smt_query(
+            &selection, &fsl_replay::SmtEncodingLimits::default(), output_admission, &exec,
+        ).expect("the source-checked scalar query encodes");
+        let invocation = provider::scalar_smt_invocation(
+            &selection, &query, std::num::NonZeroU64::MIN, provider::ScalarSmtInvocationRole::Primary,
+        ).expect("the query is bound to the invocation");
+        let answer = provider::settle_scalar_smt_provider_answer(
+            &selection, &query, &ScalarUnsat(invocation), &mut exec,
+        ).expect("the response can be settled");
+        Ok(vec![answer])
+    }
+}
+
+#[test]
+#[trace("FR-1065-AC-3", "FR-1065-AC-10", "FSpec-FR-483-AC-2", "FSpec-FR-483-AC-4")]
+fn scalar_unsat_distinguishes_unreached_from_reached_division() {
+    const DEAD: &str = "function q using v(b: Int[0,3]): Integer pure {
+        let a: Integer = 10 in if b > 5 then a div b else 0 }";
+    const REACHED: &str = "function q using v(b: Int[1,2]): Integer pure {
+        let a: Integer = 10 in a div b }";
+    const UNBOUNDED_DEAD: &str = "function q using v(b: Integer): Integer pure {
+        let a: Integer = 10 in if b > 0 and b < 0 then a div b else 0 }";
+    const LARGE_REACHED: &str = "function q using v(b: Integer): Integer pure {
+        let a: Integer = 10 in if b > 1267650600228229401496703205377 then a div b else 0 }";
+    enum Expected {
+        Proved,
+        Vacuous,
+        Inconclusive,
+        MaxCases,
+    }
+    let engine = engines_for(
+        Box::new(ScalarUnsatProvider),
+        false,
+        ProviderOrigin::Linked,
+        fsl_route::ProviderParty::ThirdParty,
+    );
+    let mut mismatches = Vec::new();
+    for (declaration, expected) in [
+        (REACHED, Expected::Proved),
+        (DEAD, Expected::Vacuous),
+        (DIV14_HOLDING, Expected::Proved),
+        (LARGE_REACHED, Expected::Proved),
+        (UNBOUNDED_DEAD, Expected::Inconclusive),
+        (REACHED, Expected::MaxCases),
+    ] {
+        let fixture = Fixture::new(declaration);
+        let mut item = fixture.item(
+            &engine,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        );
+        if matches!(expected, Expected::MaxCases) {
+            item.item.options.max_cases = Some(std::num::NonZeroU64::MIN);
+        }
+        let (_, served) = both_entries_under(
+            &fixture,
+            &engine,
+            false,
+            CertificationPolicy::AdmitAny,
+            vec![item],
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        );
+        let actual = served.records[0].value();
+        let correct = match expected {
+            Expected::Proved => matches!(actual, TerminalValue::Proved { .. }),
+            Expected::Vacuous => matches!(
+                actual,
+                TerminalValue::Inconclusive(InconclusiveCause::KaniVacuousProof)
+            ),
+            Expected::Inconclusive => matches!(
+                actual,
+                TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+            ),
+            Expected::MaxCases => matches!(
+                actual,
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if **stop == fsl_replay_base::result::terminal_data::ModelCheckLimit::ValueCheckMaxCases
+                        .stop_record(1, None)
+            ),
+        };
+        if !correct {
+            mismatches.push((declaration, format!("{actual:?}")));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
 impl ExternalProvider for ScalarQueryRefusalProvider {
     fn settle(
         &self,

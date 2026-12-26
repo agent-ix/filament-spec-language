@@ -587,6 +587,8 @@ pub struct ProviderRequest<'r> {
     package: PackageBytes<'r>,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
+    /// Caller's explicit case ceiling for each value item, by local index.
+    value_max_cases: BTreeMap<RequestIndex, std::num::NonZeroU64>,
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
     limits: ProviderLimits,
@@ -711,6 +713,15 @@ impl<'s, 'r> ScalarQuerySelection<'s, 'r> {
     /// The exact provider-local request index of the selected item.
     pub fn request_index(&self) -> RequestIndex {
         self.item().index()
+    }
+
+    fn case_budget(&self) -> std::num::NonZeroU64 {
+        self.request
+            .value_max_cases
+            .get(&self.request_index())
+            .copied()
+            .or_else(|| self.request.descriptor().max_cases())
+            .unwrap_or(manifest::DEFAULT_MAX_CASES)
     }
 }
 
@@ -858,6 +869,12 @@ pub enum ScalarQueryInconclusiveCause {
     Model(ScalarSmtModelFailure),
     /// The exact assignment did not reproduce the selected native violation.
     ReplayParity,
+    /// An exhaustive native demand check found no assignment reaching the site.
+    Vacuous,
+    /// A restricted native search established no demand for the site.
+    DemandUnestablished,
+    /// The native demand check exhausted its value-validity case budget.
+    DemandCaseLimit(u64),
     /// Native value evaluation returned an internal fault.
     ReplayFault,
     /// Cancellation stopped preparation or replay.
@@ -927,6 +944,7 @@ pub enum ScalarSmtModelFailure {
 /// Authenticate one completed primary invocation and its optional Z3 run
 /// before interpreting any captured model, proof, or raw solver output.
 #[implements("FR-1065-AC-5", "FR-1065-AC-6", "FR-1065-AC-8", "FR-1065-AC-9")]
+#[implements("FR-1065-AC-10")]
 pub fn settle_scalar_smt_query(
     selection: &ScalarQuerySelection<'_, '_>,
     query: &fsl_replay::ScalarSmtQuery,
@@ -963,7 +981,7 @@ pub fn settle_scalar_smt_query(
     }
 
     match primary.status() {
-        fsl_replay::SolverStatus::Unsat => Ok(ScalarQuerySettlement::Proved { z3: z3_status }),
+        fsl_replay::SolverStatus::Unsat => settle_scalar_smt_unsat(selection, query, z3_status, exec),
         fsl_replay::SolverStatus::Sat => {
             // Model decoding and native replay are performed only after the
             // authenticated attempt association above. The result remains
@@ -1051,6 +1069,42 @@ pub fn settle_scalar_smt_query(
             z3: z3_status,
         }),
     }
+}
+
+#[implements("FR-1065-AC-10", "FSpec-FR-483-AC-2", "FSpec-FR-483-AC-4")]
+fn settle_scalar_smt_unsat(
+    selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
+    z3: Option<fsl_replay::SolverStatus>,
+    exec: &mut EvalContext<'_>,
+) -> Result<ScalarQuerySettlement, Stop> {
+    use crate::value_check::{ValueOutcome, ValueRefusal};
+
+    let demand = crate::value_check::check_proved_value_target(
+        selection.target(),
+        selection.case_budget(),
+        &query.demand_boundaries(selection.target()),
+        exec,
+    );
+    if let Some(source) = exec.bounds().cancel().cause() {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::Cancelled(source),
+            z3,
+        });
+    }
+    let cause = match demand {
+        Ok(ValueOutcome::Proved { .. }) => return Ok(ScalarQuerySettlement::Proved { z3 }),
+        Ok(ValueOutcome::Vacuous) => ScalarQueryInconclusiveCause::Vacuous,
+        Ok(ValueOutcome::Undecided) | Err(ValueRefusal::RequiresBound) => {
+            ScalarQueryInconclusiveCause::DemandUnestablished
+        }
+        Ok(ValueOutcome::MaxCases(limit)) => ScalarQueryInconclusiveCause::DemandCaseLimit(limit),
+        Ok(ValueOutcome::Stopped(stop)) => ScalarQueryInconclusiveCause::Stopped(stop),
+        Err(ValueRefusal::KernelStop(stop)) => return Err(stop),
+        Err(ValueRefusal::Fault(_)) => ScalarQueryInconclusiveCause::ReplayFault,
+        Ok(_) | Err(ValueRefusal::Unsupported(..)) => ScalarQueryInconclusiveCause::ReplayParity,
+    };
+    Ok(ScalarQuerySettlement::Inconclusive { cause, z3 })
 }
 
 /// Settle authenticated scalar evidence directly into the existing provider
@@ -2686,6 +2740,7 @@ pub(crate) struct ProviderWork<'a> {
     routed: Option<RequirementItem>,
     emit: EmitLimits,
     read: fsl_package_base::V2ReadLimits,
+    value_max_cases: Option<std::num::NonZeroU64>,
     selection: ProviderSelection<'a>,
 }
 
@@ -2749,7 +2804,7 @@ pub fn provider_item<'a>(
     backend: &BackendId,
     input: ProviderItemInput<'a>,
 ) -> AnalyzeItem<'a> {
-    provider_item_over(index, backend, input, None)
+    provider_item_over(index, backend, input, None, None)
 }
 
 /// [`provider_item`] over the run's one strict read of its package, when the
@@ -2759,6 +2814,7 @@ pub(crate) fn provider_item_over<'a>(
     backend: &BackendId,
     input: ProviderItemInput<'a>,
     shared: Option<Shared<'a>>,
+    value_max_cases: Option<std::num::NonZeroU64>,
 ) -> AnalyzeItem<'a> {
     let family = claim_family(input.package, ItemKind::Formula, input.claim);
     AnalyzeItem::new_with_provider(
@@ -2773,6 +2829,7 @@ pub(crate) fn provider_item_over<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
+            value_max_cases,
             selection: ProviderSelection::Value(input.selection.map(Box::new), input.value),
         },
     )
@@ -2801,6 +2858,7 @@ pub(crate) fn package_provider_item<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
+            value_max_cases: input.max_cases,
             selection: ProviderSelection::Value(Ok(Box::new(input.target)), input.value),
         },
     )
@@ -2828,6 +2886,7 @@ pub(crate) fn package_composition_provider_item<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
+            value_max_cases: None,
             selection: ProviderSelection::Composition(
                 input.target,
                 Some(PackageCompositionScope {
@@ -2863,6 +2922,7 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) target: ValueTarget<'a>,
     /// The value limits a reported counterexample is replayed under.
     pub(crate) value: filament_exact::ValueLimits,
+    pub(crate) max_cases: Option<std::num::NonZeroU64>,
 }
 
 /// An `operation-contract` item at `claim` for an external provider. The
@@ -2900,6 +2960,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             routed,
             emit,
             read,
+            value_max_cases: None,
             selection: ProviderSelection::Contract(
                 selection.map(Box::new),
                 universe_selectors,
@@ -2938,6 +2999,7 @@ pub(crate) fn composition_provider_item_over<'a>(
             routed,
             emit,
             read,
+            value_max_cases: None,
             selection: ProviderSelection::Composition(target, None),
         },
     )
@@ -3249,6 +3311,7 @@ pub(crate) fn settle_items(
         };
         let mut routed = Vec::new();
         let mut targets = Vec::new();
+        let mut value_max_cases = BTreeMap::new();
         let mut indices = Vec::new();
         for (index, work) in &members {
             match (&work.routed, work.selection.target()) {
@@ -3267,6 +3330,9 @@ pub(crate) fn settle_items(
                     if matches!(&target, ProviderTarget::Value(value) if value.induction().is_some())
                     {
                         local.restrict_to_induction(|id| engines.get(id).map(Engine::descriptor));
+                    }
+                    if let Some(limit) = work.value_max_cases {
+                        value_max_cases.insert(local.index(), limit);
                     }
                     routed.push(local);
                     targets.push(target);
@@ -3483,6 +3549,7 @@ pub(crate) fn settle_items(
             package: bytes,
             items: routed,
             targets,
+            value_max_cases,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits,
@@ -3721,8 +3788,13 @@ pub(crate) fn finish(
                 }
             }
             ProviderPluginInput::ScalarSmtInconclusive(cause) => {
+                let compare_solvers = !matches!(
+                    &cause,
+                    ScalarQueryInconclusiveCause::Vacuous
+                        | ScalarQueryInconclusiveCause::DemandUnestablished
+                );
                 let record = scalar_smt_inconclusive_record(index, engine.id().clone(), cause);
-                let record = if let Some(run) = cross_check {
+                let record = if let Some(run) = cross_check.filter(|_| compare_solvers) {
                     apply_cross_check(record, run)
                 } else {
                     record
@@ -3806,6 +3878,7 @@ fn scalar_smt_inconclusive_record(
     cause: ScalarQueryInconclusiveCause,
 ) -> TerminalRecord {
     use fsl_replay::{IncompleteCause, InconclusiveCause, SolverStatus, TerminalRecord};
+    use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     match cause {
         ScalarQueryInconclusiveCause::Cancelled(source)
         | ScalarQueryInconclusiveCause::Stopped(
@@ -3850,9 +3923,20 @@ fn scalar_smt_inconclusive_record(
             | ScalarSmtModelFailure::Stopped(_),
         ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
         ScalarQueryInconclusiveCause::ReplayParity => replay_parity_record(index, backend),
+        ScalarQueryInconclusiveCause::Vacuous => {
+            TerminalRecord::inconclusive(index, backend, InconclusiveCause::KaniVacuousProof)
+        }
+        ScalarQueryInconclusiveCause::DemandCaseLimit(value) => TerminalRecord::incomplete(
+            index,
+            backend,
+            IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::ValueCheckMaxCases.stop_record(value, None)),
+            },
+        ),
         ScalarQueryInconclusiveCause::ReplayFault => TerminalRecord::failed(index, backend),
         ScalarQueryInconclusiveCause::Association
         | ScalarQueryInconclusiveCause::CrossCheckDisagreement
+        | ScalarQueryInconclusiveCause::DemandUnestablished
         | ScalarQueryInconclusiveCause::Solver(
             SolverStatus::Unknown
             | SolverStatus::MalformedResponse

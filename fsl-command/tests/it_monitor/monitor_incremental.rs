@@ -997,6 +997,69 @@ fn a_progressed_trace_is_monitored() {
     );
 }
 
+/// An incomplete progress assertion leaves later sample ticks readable.
+#[test]
+#[trace("FR-643-AC-20", "FR-504-AC-7")]
+fn fixed_sample_reads_observations_after_incomplete_progress() {
+    let world = world();
+    let cancel = Cancel::new();
+    let open = || MonitorOpen {
+        clauses: clauses(&["Sampled"]),
+        kind: MonitorTraceKind::Progressed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(samples_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let batch = |assertion| {
+        batch_over(&world, "Sampled", &TraceInput::Progressed {
+            trace: [0, 9].map(|level| spine::sample_position(&text(level))).to_vec(),
+            progress: assertion,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: samples_binding(),
+        })
+    };
+    let limits = limits(DEFAULT_RETAINED_POSITIONS);
+    for completeness in [ProgressCompleteness::Incomplete, ProgressCompleteness::Complete { through: 0 }] {
+        let mut session = MonitorSession::open(world.unit.package(), open(), &limits, &cancel)
+            .expect("opens");
+        session.step(sample(&text(0)), &cancel).expect("first sample");
+        let retained = ProgressAssertion { completeness, ..progress(0) };
+        session.assert_progress(retained, &cancel).expect("progress");
+        let before = session.checkpoint().expect("checkpoints progress");
+        let latest = session.step(sample(&text(9)), &cancel).expect("later sample");
+        let status = &latest.statuses[0].1;
+        assert!(status.is_settled(), "{:?}", status.record().report().disposition);
+        let reading = status.settlement().and_then(|settlement| settlement.reading.as_ref())
+            .expect("the sample establishes a reading");
+        assert_eq!(reading.horizon, MonitorStamp::Tick(1));
+        let after = session.checkpoint().expect("checkpoints the verdict");
+        let decode = |state: &MonitorState| -> serde_json::Value {
+            serde_json::from_slice(state.as_bytes()).expect("valid checkpoint JSON")
+        };
+        for member in ["assertion", "ledger"] {
+            assert_eq!(decode(&before)[member], decode(&after)[member]);
+        }
+        let resumed = MonitorSession::resume(world.unit.package(), &after, open(), &limits, &cancel)
+            .expect("resumes");
+        let finished = session.finish(&cancel).expect("finishes");
+        let again = resumed.finish(&cancel).expect("finishes after resume");
+        assert_eq!(finished.settlements, again.settlements);
+        assert_eq!(published_members(finished.records[0].report()), published_members(again.records[0].report()));
+        assert!(matches!(batch(retained).disposition, spine::ClauseDisposition::Admit(_)));
+        let expected = batch(ProgressAssertion {
+            watermark: 1,
+            completeness: ProgressCompleteness::Incomplete,
+            ..retained
+        });
+        assert!(matches!(expected.disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)));
+        assert!(matches!(finished.records[0].report().disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Holds)));
+    }
+}
+
 #[test]
 #[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3")]
 fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {

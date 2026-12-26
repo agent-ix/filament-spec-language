@@ -277,18 +277,75 @@ fn broken() -> SampleStop {
     SampleStop::Expansion(ExpansionFailure::fault(BROKEN))
 }
 
+/// A weighted item draw refused by its weights or canonical record range.
+pub(crate) enum ItemDrawRefusal {
+    Weights(WeightsRefusal),
+    SelectedIndex,
+    ChoiceIndex,
+}
+
+impl ItemDrawRefusal {
+    fn sample_stop(self) -> SampleStop {
+        match self {
+            Self::Weights(WeightsRefusal::TotalAboveDrawRange(total)) => {
+                SampleStop::TotalAboveDrawRange(total)
+            }
+            Self::Weights(WeightsRefusal::Stopped(stop)) => SampleStop::from(stop),
+            Self::Weights(WeightsRefusal::Empty | WeightsRefusal::NotPositive { .. })
+            | Self::SelectedIndex
+            | Self::ChoiceIndex => broken(),
+        }
+    }
+}
+
+/// Derive one item and its record from the current choice point. A
+/// singleton consumes neither a choice index nor a digest. For any other
+/// choice the cursor advances only after the draw and its record fit.
+#[implements("FR-188-AC-3", "FR-188-AC-4", "FR-193-AC-7")]
+pub(crate) fn draw_item(
+    at: &mut ChoicePoint,
+    weights: &[Rational],
+    ctx: &EvalContext<'_>,
+) -> (Result<(usize, Option<Draw>), ItemDrawRefusal>, u64) {
+    if weights.len() == 1 {
+        return (Ok((0, None)), 0);
+    }
+    let (index, digests) = weighted_choice_counted(*at, weights, ctx.bounds(), ctx.builder());
+    let drawn = index.map_err(ItemDrawRefusal::Weights).and_then(|index| {
+        let selected = u32::try_from(index).map_err(|_| ItemDrawRefusal::SelectedIndex)?;
+        let choice = at.choice;
+        at.choice = choice.checked_add(1).ok_or(ItemDrawRefusal::ChoiceIndex)?;
+        let record = Draw {
+            choice: Some(choice),
+            value: DrawValue::Item { selected },
+        };
+        Ok((index, Some(record)))
+    });
+    (drawn, digests)
+}
+
 /// The draws of one step: its seed, trace and step, the next choice index,
 /// the draws recorded and the digests computed.
 struct StepDraws {
-    seed: u64,
-    trace: u64,
-    step: u64,
-    choice: u32,
+    at: ChoicePoint,
     draws: Vec<Draw>,
     digests: u64,
 }
 
 impl StepDraws {
+    fn new(at: StepAt) -> Self {
+        Self {
+            at: ChoicePoint {
+                seed: at.seed,
+                trace: at.trace,
+                step: at.step,
+                choice: 0,
+            },
+            draws: Vec::new(),
+            digests: 0,
+        }
+    }
+
     /// The index `weights` selects: 0 with no digest for one item; otherwise
     /// a draw at the next choice index, recorded.
     #[allow(
@@ -296,31 +353,10 @@ impl StepDraws {
         reason = "FR-188 pins SampleStop::NotMarkov(NotMarkov), whose scheduled identity carries a receiver reference"
     )]
     fn choose(&mut self, weights: &[Rational], ctx: &EvalContext<'_>) -> Result<usize, SampleStop> {
-        if weights.len() == 1 {
-            return Ok(0);
-        }
-        let at = ChoicePoint {
-            seed: self.seed,
-            trace: self.trace,
-            step: self.step,
-            choice: self.choice,
-        };
-        let (selected, digests) = weighted_choice_counted(at, weights, ctx.bounds(), ctx.builder());
+        let (selected, digests) = draw_item(&mut self.at, weights, ctx);
         self.digests = self.digests.saturating_add(digests);
-        let index = selected.map_err(|refusal| match refusal {
-            WeightsRefusal::TotalAboveDrawRange(total) => SampleStop::TotalAboveDrawRange(total),
-            WeightsRefusal::Stopped(stop) => SampleStop::from(stop),
-            // Checked weights are positive and every choice is over an
-            // enabled, non-empty set.
-            WeightsRefusal::Empty | WeightsRefusal::NotPositive { .. } => broken(),
-        })?;
-        self.draws.push(Draw {
-            choice: Some(self.choice),
-            value: DrawValue::Item {
-                selected: u32::try_from(index).map_err(|_| broken())?,
-            },
-        });
-        self.choice = self.choice.checked_add(1).ok_or_else(broken)?;
+        let (index, record) = selected.map_err(ItemDrawRefusal::sample_stop)?;
+        self.draws.extend(record);
         Ok(index)
     }
 }
@@ -587,14 +623,7 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
                 },
             ));
         }
-        let mut draws = StepDraws {
-            seed: at.seed,
-            trace: at.trace,
-            step: at.step,
-            choice: 0,
-            draws: Vec::new(),
-            digests: 0,
-        };
+        let mut draws = StepDraws::new(at);
         let taken = take_step(
             self.system,
             self.workload,
@@ -651,14 +680,7 @@ pub(crate) fn take_enabled_step(
     at: StepAt,
     ctx: &EvalContext<'_>,
 ) -> Result<DrawnStep, SampleStop> {
-    let mut draws = StepDraws {
-        seed: at.seed,
-        trace: at.trace,
-        step: at.step,
-        choice: 0,
-        draws: Vec::new(),
-        digests: 0,
-    };
+    let mut draws = StepDraws::new(at);
     let taken = take_step(system, workload, actions, state, &mut draws, ctx)?;
     Ok(DrawnStep {
         transition: taken.transition,

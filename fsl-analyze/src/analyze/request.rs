@@ -2029,6 +2029,7 @@ fn work<'a>(
                         value: limits.value,
                     },
                     shared,
+                    item.options.max_cases,
                 )
             } else {
                 let selection = selection.map(|target| crate::value_check::ValueRequest {

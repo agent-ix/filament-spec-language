@@ -175,8 +175,21 @@ Replay of saved evidence SHALL make no live solver call and SHALL require no
 solver executable or provider registration.
 
 A successful `unsat` invocation is solver-asserted proof evidence, never a
-core certificate by itself. The first-party result is `proved, uncertified`;
-third-party proof trust remains `trusted`. This initial slice offers no scalar
+core certificate by itself. The arm SHALL check whether the selected site is
+demanded under the existing execution bounds and the item's case limit,
+using the descriptor default when none is supplied. One reached assignment
+suffices. Exhausting a finite admitted domain without reaching the site
+settles `inconclusive` with FSpec FR-483's vacuity cause `kani_vacuous_proof`.
+For a mathematical Integer parameter the native search probes -1, 0 and 1
+and up to eight direct integer comparison literals from the checked path
+prefixes with their immediate neighbors. A reached assignment in this
+finite subset establishes demand over the admitted domain. Exhausting the
+subset leaves demand unestablished and
+settles `inconclusive`, `solver-inconclusive`. A search stopped by a limit or
+cancellation preserves its owning outcome. The canonical zero-divisor query
+and its `unsat` status are unchanged. For a reached site, the first-party
+result is `proved, uncertified`; third-party proof trust remains `trusted`.
+This initial slice offers no scalar
 certificate basis and SHALL NOT settle certified. A later scalar certification
 extension requires the owning core-checker contract to accept an exact scalar
 basis, reconstruct these bytes and check every required Alethe rule. The
@@ -245,6 +258,7 @@ execution. No non-response proves a claim.
 | FR-1065-AC-7 | Saved genuine counterexample evidence replays identically with solver launch forbidden and both solver binaries/provider registration absent. A deliberately wrong assignment produces replay mismatch in that same offline control. | Test |
 | FR-1065-AC-8 | Unsat in the initial scalar slice is uncertified, never certified; third-party trust remains trusted. RequireCertified makes either inconclusive. A temporal/refinement certificate shape cannot certify the scalar claim; malformed/rejected evidence retains the existing rejection cause and unchecked proof evidence cannot upgrade trust despite Z3 agreement. | Test |
 | FR-1065-AC-9 | Unknown, provider absent, solver absent, deadline/cancellation, encoding/model/replay exhaustion and CG process stops retain their owning typed non-success and no proved/refuted result. An already-partially-consumed OutputAdmission reaches settle_items and ExternalProvider::settle as the same mutable owner: a request fitting fresh limits but exceeding its actual remainder returns the original OutputAdmissionFailure variant and exact limit/consumed/requested fields through AnalyzeRefusal, including through the CG adapter, without an Unknown answer or partial assignment. Exact pre-allocation model funding succeeds; one-below funding for parsing work, allocation/reservation, integer initialization, assignment/model retention or canonical result bytes fails before the corresponding operation. Oversized/deep/digit-heavy models refuse before unbounded parsing/allocation; an allocate-then-charge implementation fails these controls. One-below phase limits do not narrow Integer, reset counters or extend the caller deadline. Z3 absence warns and leaves the primary settlement under FSpec FR-349. | Test |
+| FR-1065-AC-10 | Authenticated `unsat` for a division reached by no assignment in a finite domain settles `inconclusive`, `kani_vacuous_proof`. Authenticated `unsat` for a reachable division with nonzero divisor keeps its proof settlement and certification. Over mathematical Integer, a contradictory path with no demand witness settles `inconclusive`, `solver-inconclusive`. Guards `b != 0` and `b > C` for an authored `C` above 2^100 retain a proof when the native search reaches their division. A reached fixture with the item limit `max_cases` 1 stops `incomplete` with `limit-reached` naming `value_check.max_cases` and value 1. | Test |
 
 ## Dependencies
 

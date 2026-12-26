@@ -26,7 +26,7 @@ use std::num::NonZeroU64;
 
 use filament_exact::{
     evaluate_integer_arithmetic, Bounds, Integer, IntegerArithmetic, Outcome, StorageBudget,
-    UnionMember, UnionValue, Value,
+    StorageLease, UnionMember, UnionValue, Value,
 };
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
@@ -459,7 +459,7 @@ pub fn check_value<T: ValueTargetService>(
     budget: NonZeroU64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
-    check_target(&request.target, request.reported.as_deref(), budget, ctx)
+    check_target(&request.target, request.reported.as_deref(), budget, None, ctx)
 }
 
 /// Run the real native finite-value checker over an already admitted borrowed target.
@@ -474,7 +474,54 @@ pub fn check_value_target<T: ValueTargetService>(
     budget: NonZeroU64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
-    check_target(target, None, budget, ctx)
+    check_target(target, None, budget, None, ctx)
+}
+
+/// Look for demand of an independently proved scalar obligation under the
+/// native case budget. Exhausting its finite domains can establish vacuity.
+/// Mathematical Integer probes include -1, 0, 1 and authored boundary
+/// literals and their immediate neighbors. Reaching the site on a probe
+/// establishes demand while exhausting these probes leaves demand undecided.
+///
+/// # Errors
+/// The native domain, evaluation or budget refusal.
+#[implements("FSpec-FR-483-AC-2", "FR-1065-AC-10")]
+pub fn check_proved_value_target<T: ValueTargetService>(
+    target: &T,
+    budget: NonZeroU64,
+    demand_boundaries: &[Option<&Integer>],
+    ctx: &mut EvalContext<'_>,
+) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
+    check_target(target, None, budget, Some(demand_boundaries), ctx)
+}
+
+/// Candidate mathematical integers for a native demand search. Fund the
+/// buffer before filling it and use the caller's exact arithmetic bounds.
+fn demand_probe(
+    boundaries: &[Option<&Integer>],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(ParameterDomain, StorageLease), Halt> {
+    let count = boundaries.iter().flatten().count();
+    let capacity = count.saturating_mul(3).saturating_add(3);
+    let bytes = filament_exact::length_amount(capacity.saturating_mul(std::mem::size_of::<Value>()));
+    let lease = storage.reserve(bytes)?;
+    let mut values = Vec::with_capacity(capacity);
+    values.extend([-1_i64, 0, 1].map(|value| Value::Integer(Integer::from(value))));
+    for &boundary in boundaries.iter().flatten() {
+        for offset in [-1_i64, 0, 1] {
+            let value = completed(evaluate_integer_arithmetic(
+                IntegerArithmetic::Add(boundary, &Integer::from(offset)),
+                None,
+                bounds,
+                storage,
+            ))?;
+            if !values.iter().any(|held| matches!(held, Value::Integer(held) if held == &value)) {
+                values.push(Value::Integer(value));
+            }
+        }
+    }
+    Ok((ParameterDomain::Values(values), lease))
 }
 
 #[implements("FSpec-FR-483-AC-3")]
@@ -482,6 +529,7 @@ fn check_target<T: ValueTargetService>(
     target: &T,
     reported: Option<&[Value]>,
     budget: NonZeroU64,
+    demand_boundaries: Option<&[Option<&Integer>]>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ValueOutcome<T::Evidence>, ValueRefusal> {
     let form = target.form();
@@ -499,7 +547,7 @@ fn check_target<T: ValueTargetService>(
         unsupported_domain |= matches!(domain, ParameterDomain::Unsupported(_));
         domains.push(domain);
     }
-    if requires_bound {
+    if requires_bound && demand_boundaries.is_none() {
         return Err(ValueRefusal::RequiresBound);
     }
     if unsupported_domain {
@@ -507,6 +555,20 @@ fn check_target<T: ValueTargetService>(
             form,
             ValueCheckUnsupported::ParameterDomain,
         ));
+    }
+    let probe = match demand_boundaries.filter(|_| requires_bound) {
+        Some(boundaries) => match demand_probe(boundaries, bounds, &storage) {
+            Ok(probe) => Some(probe),
+            Err(halt) => return halted(halt, ctx),
+        },
+        None => None,
+    };
+    if let Some((probe, _)) = &probe {
+        for domain in &mut domains {
+            if matches!(domain, ParameterDomain::Unbounded) {
+                *domain = probe;
+            }
+        }
     }
     let mut digits = match Digit::firsts(domains.iter().copied(), bounds, &storage) {
         Ok(Some(digits)) => digits,
@@ -536,6 +598,7 @@ fn check_target<T: ValueTargetService>(
             .map_err(ValueRefusal::Fault)?;
         cases += body_cases;
         match judge(verdict) {
+            Step::Continue if demand_boundaries.is_some() => return Ok(ValueOutcome::Proved { cases }),
             Step::Continue => checked_cases += 1,
             Step::NotReached => {}
             Step::Violated(violation) => {
@@ -577,6 +640,9 @@ fn check_target<T: ValueTargetService>(
             }
         }
         if !advanced {
+            if probe.is_some() {
+                return Ok(ValueOutcome::Undecided);
+            }
             return Ok(match form {
                 ClaimForm::Clause => ValueOutcome::Proved { cases },
                 ClaimForm::ScalarOperation if checked_cases == 0 => ValueOutcome::Vacuous,

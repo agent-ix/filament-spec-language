@@ -6,12 +6,10 @@
 //! RL-1 moves (ADR-038): [`TimedSystem::scheduled_windows`] gives the racing
 //! identities, [`TimedBehaviour::advance`] takes each step,
 //! [`step_rewards`] gives its rewards and [`quiescent_end`], the sampler's
-//! own rule, the end of a run whose last race takes no step. Each draw is re-derived from the recorded seed, trace index,
-//! step, choice index and `q` by the one-draw derivation
-//! ([`draw_timed_delay`], [`weighted_choice_counted`]) in this module's own
-//! code, never by the sampler's race, so a fault in the sampler's choice
-//! allocation or tie order is caught here rather than reproduced (FSL
-//! FR-1051).
+//! own rule, the end of a run whose last race takes no step. This module
+//! reconstructs the race's eligible choices in order and re-derives each
+//! draw from the seed, trace, step, choice index and `q` using
+//! [`draw_timed_delay`] and [`draw_item`] (FSL FR-1051).
 
 use std::cmp::Ordering;
 
@@ -24,15 +22,15 @@ use super::{
     check_rewards, draw_difference, drawn_step, Departs, SampledDisagreement, SampledReplayRefusal,
 };
 use crate::context::EvalContext;
-use crate::simulation::choice::{weighted_choice_counted, ChoicePoint, WeightsRefusal};
+use crate::simulation::choice::{ChoicePoint, WeightsRefusal};
 use crate::simulation::model::{
     quiescent_end, step_rewards, tick_actions, tie_groups, workload_weight, GuardedStep,
     ModelKeyError, MoveRefusal, ScheduledWindow, TimedBehaviour, TimedRaceStop, TimedSample,
     TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, WindowStart,
 };
 use crate::simulation::sampled::{
-    draw_timed_delay, held, key_stop, Draw, DrawValue, SampleEnd, SampleStop, SampledStep, StepAt,
-    TimedDelayRefusal,
+    draw_item, draw_timed_delay, held, key_stop, Draw, DrawValue, ItemDrawRefusal,
+    SampleEnd, SampleStop, SampledStep, StepAt, TimedDelayRefusal,
 };
 use crate::temporal::Numbers;
 
@@ -171,7 +169,7 @@ fn race_at(
     system: &TimedSystem<'_, '_>,
     state: &TimedState,
     workload: &Workload,
-    at: ChoicePoint,
+    mut at: ChoicePoint,
     q: u32,
     recorded: Option<&SampledStep>,
     ctx: &mut EvalContext<'_>,
@@ -198,7 +196,6 @@ fn race_at(
             }
         }
     }
-    let mut choice = at.choice;
     let mut racers = Vec::new();
     let mut delays = Vec::new();
     let mut delay_mass = numbers.one()?;
@@ -211,8 +208,7 @@ fn race_at(
         {
             return Err(not_admitted(step));
         }
-        let point = ChoicePoint { choice, ..at };
-        let drawn = match draw_timed_delay(law, &window.intervals, point, q, reading) {
+        let drawn = match draw_timed_delay(law, &window.intervals, at, q, reading) {
             Ok(drawn) => drawn,
             Err(TimedDelayRefusal::NoMass) => continue,
             Err(TimedDelayRefusal::Stopped(stop)) => return Err(stop.into()),
@@ -223,9 +219,9 @@ fn race_at(
                 | TimedDelayRefusal::GridExponent { .. },
             ) => return Err(not_admitted(step)),
         };
-        let drew = drawn.consumed_choice.then_some(choice);
+        let drew = drawn.consumed_choice.then_some(at.choice);
         if drawn.consumed_choice {
-            choice = choice.checked_add(1).ok_or_else(|| not_admitted(step))?;
+            at.choice = at.choice.checked_add(1).ok_or_else(|| not_admitted(step))?;
         }
         delays.push(Draw {
             choice: drew,
@@ -293,26 +289,12 @@ fn race_at(
             weights.push(numbers.copy(&group.share)?);
         }
         let mut pick = |weights: &[Rational]| -> Result<usize, Departs> {
-            if weights.len() == 1 {
-                return Ok(0);
-            }
-            let (selected, _) = weighted_choice_counted(
-                ChoicePoint { choice, ..at },
-                weights,
-                ctx.bounds(),
-                ctx.builder(),
-            );
-            let selected = selected.map_err(|refusal| match refusal {
-                WeightsRefusal::Stopped(stop) => Departs::from(stop),
+            let (drawn, _) = draw_item(&mut at, weights, ctx);
+            let (selected, record) = drawn.map_err(|refusal| match refusal {
+                ItemDrawRefusal::Weights(WeightsRefusal::Stopped(stop)) => Departs::from(stop),
                 _ => not_admitted(step),
             })?;
-            ties.push(Draw {
-                choice: Some(choice),
-                value: DrawValue::Item {
-                    selected: u32::try_from(selected).map_err(|_| not_admitted(step))?,
-                },
-            });
-            choice = choice.checked_add(1).ok_or_else(|| not_admitted(step))?;
+            ties.extend(record);
             Ok(selected)
         };
         let selected = pick(&weights)?;

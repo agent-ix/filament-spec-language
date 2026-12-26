@@ -212,7 +212,13 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   clause over the trace of the first `k` observations, of the session's kind,
   with the latest progress assertion (its `scope` and its `execution`, which
   is `open` when no assertion has been made), the latest `through` for a
-  `Timed` session, and the ledger the session was opened with. After the
+  `Timed` session, and the ledger the session was opened with. A live
+  fixed-sample `Progressed` prefix with no assertion, or with real
+  observations beyond the retained assertion, reads through the last real
+  sample with `Incomplete` input and the retained scope and execution
+  closure. This reading adds no silent samples and makes no new progress
+  assertion or ledger entry. An explicit batch request remains subject to
+  FR-504's consistency checks. After the
   `k`-th counted call ("Counted calls") of `step`, `assert_progress` or `assert_through`:
   - a clause still `Pending` SHALL report exactly `B(k)`;
   - a clause that settled at call `s <= k`, other than on a limit, SHALL
@@ -298,8 +304,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
       fixed-sample over a `Finite` trace: `S = n - 1`, the index of the
       last position seen (FR-820 `decided`, FR-504);
     - fixed-sample over a `Progressed` trace: FR-504's seen horizon `S`,
-      `min(W, through)` under `Complete { through }` and `n - 1` under
-      `Incomplete`;
+    `min(W, through)` under `Complete { through }` covering the observed
+    prefix and `n - 1` under an incomplete prefix reading;
     - finite-window (`Timestamped`): the asserted inclusive watermark `W`
       (FR-501);
     - infinite-trace: `n - 1`;
@@ -494,6 +500,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-17 | A checkpoint of a clause that calls two helper functions resumes over the same source; after a helper's body changes, the two bodies are swapped, or the clause formula changes, each under unchanged names, resume refuses `monitor-state-mismatch`. A `filament.monitor-state/1` and a `filament.monitor-state/2` document refuse the same way. | Test |
 | FR-643-AC-18 | In a `Timed` session, `always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))` `on origin` over `req` at 0 and 300 and neither at 100, 250, 600 and 700 settles `violation` at stamp 250 with `position` 0 and `horizon` 250, and the step at stamp 600 names the clause as changed with one status, `position` 3 and `horizon` 600; `always holds(s.open_calls <= 5)` reports each violating position; `on each` with the same implication reports each activation that misses its deadline; two requests at 0 and 100 with the next record at 500 give two statuses in one step, positions 0 and 1 in that order. A breach at a position after one whose value is still unknown is reported at the call that finds it, and the earlier one when it is decided. `always[0 ms, 300 ms] holds(r.req = false)` reports the breaches at 100 and 200 and none after 300. An `on each` clause reading an undefined value at one position with several activations open reports one breach there and goes on to report the next violation. After each later breach the settled report, its settlement and the outcome of `finish` are those of the first. | Test |
 | FR-643-AC-19 | A session resumed from a checkpoint taken after a later breach, with an activation open, writes the same checkpoint bytes and reports the same later breaches as the uninterrupted one; a step refused, and a step cancelled, after a breach leaves the checkpoint unchanged and the next breach is still reported once. With `retained_identities` 4, a clause settled `violation` at the third observation and read on reports a status with `trigger` `limit` naming `monitor.retained_identities` at the fifth, no breach after it, and `violation` at `finish`. | Test |
+| FR-643-AC-20 | For a fixed-sample `Progressed` origin clause `eventually[0,3] holds(level = 9)`, observe level 0, assert open incomplete progress at 0, then observe level 9 at position 1. It settles success at that observation with horizon 1 and keeps the asserted watermark 0. Checkpoint/resume and `finish` preserve the settlement. An explicit batch request with watermark 0 still refuses the two-position trace under FR-504-AC-7. | Test |
 
 ## Dependencies
 
