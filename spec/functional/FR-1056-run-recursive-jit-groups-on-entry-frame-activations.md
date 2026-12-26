@@ -37,14 +37,12 @@ FR-295 evaluation or typed failure.
 - Returning from a recursive activation SHALL release that activation's
   live resources before resuming its saved continuation. A caller-bound stop
   or cancellation SHALL release all call-owned activations.
-- Other calls SHALL use native calls. During prepare the backend SHALL
-  compute a worst-case native call depth from the acyclic graph obtained
-  by collapsing recursive groups, including bounded wrapper and shim
-  frames. Repeated traversal within a recursive group SHALL NOT increase
-  this bound.
-- Native frames SHALL be sized and admitted before entry so the computed
-  bound fits the run's stack allocation. A longer acyclic call chain SHALL
-  receive sufficient stack storage rather than a fixed depth refusal.
+- During prepare the backend SHALL compute each function's call height in
+  the acyclic graph obtained by collapsing recursive groups. A call to a
+  function of height 64 or more SHALL use the same heap activation
+  mechanism as an intra-group call. Other calls between groups SHALL use
+  native calls. Repeated traversal within a group SHALL NOT grow the
+  native call stack.
 - Frame storage SHALL obey the value and live-frame bounds of NFR-130. The
   backend SHALL account for frame and bound-value live occurrences as NFR-130
   defines, including frames reached through registered host calls. It SHALL
@@ -58,7 +56,7 @@ FR-295 evaluation or typed failure.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1056-AC-1 | Self-recursive count and two mutually recursive functions at depths 10, 10000 and 1000000 return the interpreter's value on a 512 KiB caller stack with sufficient value and live-frame bounds. A non-tail recursive sum at the same depths returns the same result through saved continuations. | Test |
-| FR-1056-AC-2 | Generated IR for every intra-group edge has return_call and CallConv::Tail; no recursive edge is a native call and no trampoline dispatch loop exists. The computed native-depth bound is unchanged between depth-10 and depth-1000000 calls, and grows with a longer acyclic call chain. | Inspection |
+| FR-1056-AC-2 | Generated IR for every intra-group edge and every call to a callee of height 64 or more uses `return_call` and `CallConv::Tail`. A 15,000-function acyclic chain on a 512 KiB caller stack returns the interpreter's value or a typed limit without aborting. | Test and Inspection |
 | FR-1056-AC-3 | A recursive call with sufficient value and live-frame bounds completes; a live-frame or storage bound that is too small returns the common stop record before installing the denied frame. Pre-cancelled and mid-growth-cancelled calls retain cancellation. After completion or any stop all activations are released and a later call on the same prepared value succeeds without prior-frame state. | Test |
 
 ## Dependencies
