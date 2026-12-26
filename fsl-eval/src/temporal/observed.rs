@@ -766,6 +766,27 @@ pub fn evaluate_positions(
     )
 }
 
+/// Read one activation or origin-always operand with its own captures over
+/// the admitted finite positions. An open bounded reading cannot use false
+/// extension.
+pub fn evaluate_monitor_activation(
+    package: &CheckedPackage,
+    clause: &CheckedTemporalClauseNode,
+    positions: ObservedPositions<'_>,
+    trace: TemporalTrace,
+    (at, open): (TemporalPosition, bool),
+    ctx: &mut EvalContext<'_>,
+) -> ObservedRun {
+    evaluate_observed_goal(
+        package,
+        clause,
+        positions,
+        trace,
+        (super::engine::Goal::Activation { at, open }, false, None),
+        ctx,
+    )
+}
+
 /// [`evaluate_sampled_finite_window`] over any represented positions,
 /// a letter tape of record samples included (FR-820).
 pub fn evaluate_positions_finite_window(

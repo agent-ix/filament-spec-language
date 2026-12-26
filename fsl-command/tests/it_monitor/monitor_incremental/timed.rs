@@ -699,7 +699,7 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
 
 #[test]
 #[trace("FR-643-AC-11", "FR-643-AC-10")]
-fn timed_identity_limit_bounds_stamp_storage_and_preserves_a_settled_peer() {
+fn timed_identity_window_bounds_stamp_storage_and_preserves_a_settled_peer() {
     let world = world_source(SOURCE);
     let mut bound = limits(0);
     bound.retained_identities = 2;
@@ -737,37 +737,28 @@ fn timed_identity_limit_bounds_stamp_storage_and_preserves_a_settled_peer() {
     assert!(second.statuses[1].1.is_settled());
     let frozen = members(second.statuses[1].1.record().report());
     let third = feed(&mut session, false, false, stamp(2, 1)).unwrap();
-    assert!(third.statuses[0].1.is_settled());
-    assert_eq!(
-        third.statuses[0].1.record().verdict,
-        MonitorVerdict::Incomplete
-    );
-    let fsl_replay::spine::ClauseDisposition::Temporal(
-        fsl_replay::spine::TemporalVerdict::ProgressLimitReached(limit),
-    ) = &third.statuses[0].1.record().report().disposition
-    else {
-        panic!("identity limit must be explicit")
-    };
-    assert_eq!(limit.setting, "monitor.retained_identities");
-    assert_eq!(limit.value, 2);
+    assert!(!third.statuses[0].1.is_settled());
+    assert_eq!(third.statuses[0].1.record().verdict, MonitorVerdict::Pending);
     assert_eq!(members(third.statuses[1].1.record().report()), frozen);
     let saved: serde_json::Value =
         serde_json::from_slice(session.checkpoint().unwrap().as_bytes()).unwrap();
-    assert!(
-        saved["clauses"][0]["state"].is_null(),
-        "limited stamp storage is dropped"
-    );
+    let active: serde_json::Value =
+        serde_json::from_str(saved["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(active["identity_window"]["base"], 1);
+    assert_eq!(active["timed"]["stamps"].as_array().unwrap().len(), 2);
     let decided: serde_json::Value =
         serde_json::from_str(saved["clauses"][1]["decided_state"].as_str().unwrap()).unwrap();
     assert_eq!(decided["timed"]["stamps"].as_array().unwrap().len(), 2);
     let fourth = feed(&mut session, false, false, stamp(3, 1)).unwrap();
+    assert!(!fourth.statuses[0].1.is_settled());
     assert_eq!(members(fourth.statuses[1].1.record().report()), frozen);
     let later: serde_json::Value =
         serde_json::from_slice(session.checkpoint().unwrap().as_bytes()).unwrap();
-    assert_eq!(
-        saved["clauses"], later["clauses"],
-        "settled clauses hold no growing timed history"
-    );
+    assert_eq!(saved["clauses"][1], later["clauses"][1]);
+    let active: serde_json::Value =
+        serde_json::from_str(later["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(active["identity_window"]["base"], 2);
+    assert_eq!(active["timed"]["stamps"].as_array().unwrap().len(), 2);
 }
 
 const BOUNDED: &str = r#"language "ix:native" edition "1-draft";

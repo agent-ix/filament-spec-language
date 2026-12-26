@@ -729,6 +729,11 @@ fn clause_failure(
 
 /// Compare only the native writer's public disposition and basis, including its witness payload.
 fn same_disposition(before: &ClauseRunReport, after: &ClauseRunReport) -> Result<bool, Failure> {
+    // A settled report is shared between calls; its evidence was compared
+    // when it changed and does not need to be serialized on each observation.
+    if std::ptr::eq(before, after) {
+        return Ok(true);
+    }
     fsl_replay::same_clause_run_disposition(before, after, None)
         .map_err(|_| state_fault("clause-disposition-has-its-wire-form"))
 }

@@ -365,6 +365,10 @@ pub(super) fn bad_prefix_bound(
 pub(super) enum Goal {
     Clause,
     At(TemporalPosition),
+    Activation {
+        at: TemporalPosition,
+        open: bool,
+    },
 }
 
 /// Whether the loop of the lasso `trace` has no counted step, its closing step
@@ -463,13 +467,16 @@ fn run_goal<L: TemporalLetters>(
     let no_progress = clause.profile.is_bounded()
         && matches!(trace, TemporalTrace::Lasso { .. })
         && loop_without_progress(trace, &*source);
-    let shape = Shape::new(clause.profile, trace, no_progress)?;
-    if let Goal::At(position) = goal {
+    let mut shape = Shape::new(clause.profile, trace, no_progress)?;
+    if let Goal::At(position) | Goal::Activation { at: position, .. } = goal {
         trace.admit(position)?;
+    }
+    if matches!(goal, Goal::Activation { open: true, .. }) && shape.mode == Mode::Closed {
+        shape.mode = Mode::Prefix;
     }
     // A supplied trace carries no enabledness, so a fairness set over it has
     // no premise to check against: nothing is evaluated (FR-328, FR-329).
-    if matches!(goal, Goal::Clause) && !clause.profile.is_bounded() {
+    if matches!(goal, Goal::Clause | Goal::Activation { .. }) && !clause.profile.is_bounded() {
         if let Some(constraint) = clause.fairness.first() {
             return Ok(TemporalOutcome::MissingFairnessPremise {
                 constraint: constraint.clone(),
@@ -891,13 +898,13 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         Ok(())
     }
 
-    /// Read the clause's letter at positions `0..read` (ADR-018 UE-1), one
+    /// Read the clause's letter at the selected positions (ADR-018 UE-1), one
     /// position at a time through [`read_position`], stopping at the first
     /// position whose reading stopped.
     fn read_letters<L: TemporalLetters>(
         &mut self,
         source: &mut L,
-        read: u64,
+        positions: std::ops::Range<u64>,
         guarded: bool,
         captured: CaptureSite,
         deferred: &[usize],
@@ -911,7 +918,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
             captured,
             deferred,
         };
-        for position in 0..read {
+        for position in positions {
             let at = TemporalPosition::new(position);
             let letter = reader.read(source, at, at, &mut *self.ctx)?;
             if let Some(when) = letter.when {
@@ -1020,6 +1027,45 @@ impl<'a, 'c> Evaluator<'a, 'c> {
     ) -> Result<TemporalOutcome, Stop> {
         let activation = clause.activation;
         let clause_goal = matches!(goal, Goal::Clause);
+        let mut target = self.plan.root;
+        if let Goal::Activation { at, .. } = goal {
+            let entry = if matches!(activation, Activation::Origin) {
+                let Node::Scan(scan) = slot(&self.plan.nodes, target)? else {
+                    return Err(fault("monitor-origin-breach-requires-always").into());
+                };
+                let window = self.window(scan, 0)?;
+                let offset = i128::from(at.index()).saturating_sub(window.start);
+                if u128::try_from(offset).map_or(true, |offset| offset >= window.len) {
+                    return Ok(TemporalOutcome::Holds);
+                }
+                target = scan.witness;
+                TemporalPosition::new(0)
+            } else {
+                at
+            };
+            let reader = PositionReader {
+                formula: self.formula,
+                atoms: &[],
+                guarded: matches!(activation, Activation::Each { guarded: true }),
+                captured: clause.captures,
+                deferred: &[],
+            };
+            let letter = reader.read(source, entry, entry, self.ctx)?;
+            match letter.stop {
+                Some(PositionStop::Undefined(undefined)) => {
+                    return Ok(TemporalOutcome::Undefined(undefined));
+                }
+                Some(PositionStop::Refused(at)) => return Err(Stop::ConditionRefused(at)),
+                Some(PositionStop::PopulationRefused(at, refusal)) => {
+                    return Err(Stop::PopulationRefused(at, refusal));
+                }
+                None if letter.when == Some(false) => {
+                    self.inactive = true;
+                    return Ok(TemporalOutcome::Holds);
+                }
+                None => {}
+            }
+        }
         // An `on origin` bounded clause reads positions 0 to its horizon;
         // every other clause reads every represented position (UE-1).
         let read = match (clause_goal, activation, clause.horizon) {
@@ -1050,11 +1096,20 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         } else {
             Vec::new()
         };
+        let from = match goal {
+            Goal::Activation { at, .. }
+                if self.plan.nodes.iter().all(|node| !matches!(node,
+                    Node::Scan(scan) if scan.base.direction() == Direction::Past)) =>
+            {
+                at.index()
+            }
+            _ => 0,
+        };
         let LettersRead {
             undefined,
             refused,
             mut insufficient,
-        } = self.read_letters(source, read, guarded, captured, &deferred, &mut whens)?;
+        } = self.read_letters(source, from..read, guarded, captured, &deferred, &mut whens)?;
         // No later position is read: a refused condition stops the reading
         // as an undefined atom does.
         let stopped_at = undefined
@@ -1066,10 +1121,12 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         // A prefix decides a violation only for a safety formula whose bad
         // prefix falsifies it, and a holds for a good prefix in any fragment;
         // every other prefix is pending (FR-328).
-        let refutes_prefix = self.mode != Mode::Prefix || self.plan.is_safety()?;
+        let refutes_prefix = self.mode != Mode::Prefix
+            || (matches!(goal, Goal::Activation { .. }) && clause.profile.is_bounded())
+            || self.plan.is_safety()?;
 
         let (first, limit) = match goal {
-            Goal::At(position) => {
+            Goal::At(position) | Goal::Activation { at: position, .. } => {
                 let at = i128::from(position.index());
                 let denied = refused
                     .as_ref()
@@ -1154,7 +1211,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 }
                 own.undefined
             };
-            let value = self.solve(self.plan.root, position)?;
+            let value = self.solve(target, position)?;
             // An activation's own undefined atom makes the positions from
             // it on unknown for that activation; the clause's result is
             // the first undefined position over every activation, unless
@@ -1211,7 +1268,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
             // prefix are unknown, so only a single activation settles.
             Mode::Prefix
                 if every_activation_true
-                    && (matches!(goal, Goal::At(_))
+                    && (matches!(goal, Goal::At(_) | Goal::Activation { .. })
                         || matches!(activation, Activation::Origin)) =>
             {
                 Ok(TemporalOutcome::Holds)

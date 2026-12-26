@@ -1970,6 +1970,7 @@ fn run_compiling(
                     }),
                     valuation,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             ))
@@ -2002,6 +2003,7 @@ fn run_compiling(
                     }),
                     valuation,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             ))
@@ -3023,6 +3025,7 @@ fn evaluate_compiled_selection(
                     }),
                     valuation: false,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             )
@@ -3055,6 +3058,7 @@ fn evaluate_compiled_selection(
                     }),
                     valuation: false,
                     tape: None,
+                    values: None,
                 },
                 &mut ctx,
             )

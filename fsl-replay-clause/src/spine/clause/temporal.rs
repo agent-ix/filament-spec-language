@@ -285,6 +285,112 @@ pub(super) struct TemporalRun<'a> {
     /// FR-820: the letter tape a carried clause state reads in place of the
     /// record samples the trace names; `None` for a batch run.
     pub(super) tape: Option<TapeInput<'a>>,
+    /// Carried readers over observations still admitted by value.
+    pub(super) values: Option<ValueReaders<'a>>,
+}
+
+/// The monitor carries these readers even when no shared letter tape can
+/// represent an activation's captured values.
+#[derive(Clone, Copy)]
+pub(super) struct ValueReaders<'a> {
+    pub(super) window: &'a std::cell::RefCell<fsl_eval::temporal::CarriedWindow>,
+    pub(super) admission: &'a std::cell::RefCell<CarriedAdmission>,
+    pub(super) timed: &'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>,
+    pub(super) identities: Option<u64>,
+    pub(super) finite: Option<&'a std::cell::RefCell<ValueActivations>>,
+    pub(super) base: u64,
+    pub(super) closing: bool,
+    pub(super) settled: bool,
+}
+
+/// The activation positions still read by the finite by-value monitor.
+#[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ValueActivations {
+    next: u64,
+    open: Vec<u64>,
+    undefined: std::collections::BTreeSet<u64>,
+    active: bool,
+    pub(super) primary_false: Option<u64>,
+    #[serde(skip)]
+    found: Vec<fsl_eval::temporal::ObservedWindowBreach>,
+}
+
+impl ValueActivations {
+    pub(super) fn fits(&self, positions: u64) -> bool {
+        self.next <= positions
+            && self.open.windows(2).all(|pair| pair[0] < pair[1])
+            && self.open.last().is_none_or(|at| *at < self.next)
+            && self.undefined.last().is_none_or(|at| *at < positions)
+            && self.primary_false.is_none_or(|at| at < self.next)
+    }
+
+    pub(super) fn needed_from(&self) -> u64 {
+        self.open.first().copied().unwrap_or(self.next)
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.active
+    }
+
+    pub(super) fn forget_undefined_before(&mut self, at: u64) {
+        self.undefined = self.undefined.split_off(&at);
+    }
+
+    pub(super) fn take_breaches(&mut self) -> Vec<fsl_eval::temporal::ObservedWindowBreach> {
+        std::mem::take(&mut self.found)
+    }
+
+    fn evaluate(
+        &mut self,
+        run: &CompiledRun<'_>,
+        node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+        positions: ObservedPositions<'_>,
+        (shape, base, closing): (TemporalTrace, u64, bool),
+        ctx: &mut EvalContext<'_>,
+    ) -> Option<fsl_eval::temporal::ObservedRun> {
+        use fsl_eval::temporal::ObservedWindowBreach;
+        let TemporalTrace::Finite { len } = shape else {
+            return None;
+        };
+        let end = base.saturating_add(len);
+        if self.next == end && !closing {
+            return None;
+        }
+        let mut open = Vec::new();
+        for index in self.open.iter().copied().chain(self.next..end) {
+            let at = fsl_eval::temporal::TemporalPosition::new(index - base);
+            let outcome = fsl_eval::temporal::evaluate_monitor_activation(
+                run.package, node, positions, shape, (at, !closing), ctx,
+            );
+            self.active |= !outcome.inactive;
+            match &outcome.result {
+                Ok(TemporalOutcome::Pending) => open.push(index),
+                Ok(TemporalOutcome::Holds | TemporalOutcome::MissingFairnessPremise { .. }) => {}
+                Ok(TemporalOutcome::Violated { .. }) => {
+                    self.found.push(ObservedWindowBreach::Violated(index));
+                }
+                Ok(TemporalOutcome::Undefined(_)) => {
+                    if let Some(mut undefined) = outcome.undefined {
+                        undefined.position = fsl_eval::temporal::TemporalPosition::new(
+                            base.saturating_add(undefined.position.index()),
+                        );
+                        if self.undefined.insert(undefined.position.index()) {
+                            self.found.push(ObservedWindowBreach::Undefined(undefined));
+                        }
+                    }
+                }
+                _ => return Some(outcome),
+            }
+        }
+        self.next = end;
+        self.open = open;
+        self.found.sort_by_key(|breach| match breach {
+            ObservedWindowBreach::Violated(at) => (false, *at),
+            ObservedWindowBreach::Undefined(read) => (true, read.position.index()),
+        });
+        None
+    }
 }
 
 /// FR-820: what a carried clause state hands the run in place of its samples.
@@ -1159,6 +1265,15 @@ pub(crate) fn run_package_temporal_over(
     tape: Option<TapeInput<'_>>,
     ctx: &mut EvalContext<'_>,
 ) -> ClauseRunReport {
+    run_package_temporal_with_readers(request, tape, None, ctx)
+}
+
+pub(super) fn run_package_temporal_with_readers(
+    request: &PackageTemporalRequest<'_>,
+    tape: Option<TapeInput<'_>>,
+    values: Option<ValueReaders<'_>>,
+    ctx: &mut EvalContext<'_>,
+) -> ClauseRunReport {
     let provisions = Provisions {
         snapshots: request.snapshots,
         invocations: &DocumentProvision::default(),
@@ -1189,6 +1304,7 @@ pub(crate) fn run_package_temporal_over(
             authentication: request.authentication,
             valuation: false,
             tape,
+            values,
         },
         ctx,
     )
@@ -2029,7 +2145,10 @@ fn admit_and_evaluate(
         authentication,
         valuation,
         tape,
+        values,
     } = *request;
+    let carried_admission = tape.and_then(|tape| tape.admission)
+        .or_else(|| values.map(|readers| readers.admission));
     // A trace is evidence for that trace only: it settles no item and
     // derives no witness (FR-332).
     let report = |disposition: ClauseDisposition,
@@ -2233,7 +2352,7 @@ fn admit_and_evaluate(
             };
             // FR-820: a carried state's trace admits only the positions added
             // since its last run.
-            let admission = tape.and_then(|tape| tape.admission);
+            let admission = carried_admission;
             let base = tape.map_or(0, |tape| usize::try_from(tape.listing_base).unwrap_or(usize::MAX));
             let origin = tape.map_or(0, |tape| tape.origin_stamp);
             let mut carried = admission.map(std::cell::RefCell::borrow_mut);
@@ -2515,6 +2634,19 @@ fn admit_and_evaluate(
     };
     let snapshot = tape.and_then(|tape| tape.snapshot);
 
+    if let Some(readers) = values {
+        if let Some(finite) = readers.finite {
+            if let Some(stopped) = finite.borrow_mut().evaluate(
+                run, node, observing, (shape, readers.base, readers.closing), ctx,
+            ) {
+                return late(observed_disposition(stopped.stopped, stopped.result, graph, run.sources, ctx).0);
+            }
+            if readers.settled || readers.closing {
+                return late(ClauseDisposition::Temporal(TemporalVerdict::Pending));
+            }
+        }
+    }
+
     if let TraceInput::Timed {
         prefix,
         repeat,
@@ -2527,6 +2659,7 @@ fn admit_and_evaluate(
         // stamps after them are copied.
         let mut carried = tape
             .and_then(|tape| tape.timed)
+            .or_else(|| values.map(|readers| readers.timed))
             .filter(|_| repeat.is_empty() && period.is_none())
             .map(std::cell::RefCell::borrow_mut);
         let base = tape.map_or(0, |tape| tape.listing_base);
@@ -2715,14 +2848,15 @@ fn admit_and_evaluate(
             clock: clause.clock().to_owned(),
             profile: clause.profile().identity().to_owned(),
         };
-        accepted_ledger = match tape.and_then(|tape| tape.admission) {
+        accepted_ledger = match carried_admission {
             Some(admission) => match admit_carried_progress(
                 ledger,
                 &binding,
                 trace,
                 &mut admission.borrow_mut(),
                 run.progress_capacity,
-                tape.and_then(|tape| tape.monitor_progress),
+                tape.and_then(|tape| tape.monitor_progress)
+                    .or_else(|| values.and_then(|readers| readers.identities)),
                 tape.map_or(0, |tape| usize::try_from(tape.listing_base).unwrap_or(usize::MAX)),
             ) {
                 Ok((updated, count)) => {
@@ -2751,9 +2885,7 @@ fn admit_and_evaluate(
     }
 
     if let Some(owned) = progressed {
-        let held = tape
-            .and_then(|tape| tape.admission)
-            .map(std::cell::RefCell::borrow);
+        let held = carried_admission.map(std::cell::RefCell::borrow);
         let Some(window_trace) = owned
             .as_ref()
             .or_else(|| held.as_ref().and_then(|held| held.trace.as_ref()))
@@ -2772,7 +2904,7 @@ fn admit_and_evaluate(
             window_trace,
             (&[], silent_from, max_window_values),
             observing,
-            tape.and_then(|tape| tape.window),
+            tape.and_then(|tape| tape.window).or_else(|| values.map(|readers| readers.window)),
             ctx,
         );
         drop(held);
@@ -2876,8 +3008,8 @@ fn admit_and_evaluate(
             (&view, screened.as_ref()),
             observing,
             (
-                tape.and_then(|tape| tape.window),
-                tape.and_then(|tape| tape.admission),
+                tape.and_then(|tape| tape.window).or_else(|| values.map(|readers| readers.window)),
+                carried_admission,
                 max_window_values,
             ),
             tape.map_or((0, 0), |tape| (usize::try_from(tape.listing_base).unwrap_or(usize::MAX), tape.origin_stamp)),
@@ -3377,35 +3509,13 @@ fn run_window(
         classes: &classes,
         silent_from,
     };
-    let observed = match observing {
-        ObservedPositions::Objects { environments, over } => {
-            fsl_eval::temporal::evaluate_observed_finite_window(
-                run.package,
-                node,
-                environments,
-                trace,
-                over,
-                valuations,
-                ctx,
-            )
-        }
-        positions @ (ObservedPositions::Samples(_)
-        | ObservedPositions::Tape { .. }
-        | ObservedPositions::ObjectTape { .. }) => match carried {
-            Some(carried) => {
-                carried
-                    .borrow_mut()
-                    .evaluate(run.package, node, positions, trace, valuations, ctx)
-            }
-            None => fsl_eval::temporal::evaluate_positions_finite_window(
-                run.package,
-                node,
-                positions,
-                trace,
-                valuations,
-                ctx,
-            ),
-        },
+    let observed = match carried {
+        Some(carried) => carried
+            .borrow_mut()
+            .evaluate(run.package, node, observing, trace, valuations, ctx),
+        None => fsl_eval::temporal::evaluate_positions_finite_window(
+            run.package, node, observing, trace, valuations, ctx,
+        ),
     };
     let undefined = observed.undefined;
     match (observed.stopped, observed.result) {

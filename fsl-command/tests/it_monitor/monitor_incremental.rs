@@ -188,6 +188,195 @@ mod long_session;
 mod timed;
 
 #[test]
+#[trace("FR-643-AC-21", "FR-820-AC-10", "FSpec-FR-114-AC-8", "FSpec-FR-364-AC-30")]
+fn finite_captured_activations_resume_and_publish_only_their_own_breaches() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal CapturedEach using e over (r: Reading) clock \"events\"\n\
+         on each (q: Reading) when (q.level > 0) {{\n\
+             capture level: Int[0,9] = q.level;\n\
+             eventually[0,2] holds(r.level > level)\n\
+         }}"
+    ));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 2,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let request = || MonitorOpen {
+        clauses: clauses(&["CapturedEach"]),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    let mut breaches = Vec::new();
+    let mut first = None;
+    for (at, level) in [0, 0, 0, 5, 3, 4, 0, 0, 3, 0, 0, 7].into_iter().enumerate() {
+        let step = session.step(sample(&text(level)), &cancel)
+            .unwrap_or_else(|failure| panic!("observation {at}: {failure:?}"));
+        for (name, status) in &step.statuses {
+            if !step.changed.contains(name) || !status.is_settled() {
+                continue;
+            }
+            let report = status.record().report();
+            assert_eq!(report.disposition.exit_code(), 10, "{report:?}");
+            let reading = status.settlement().unwrap().reading.as_ref().unwrap();
+            let bytes = fsl_replay::spine::write_clause_run_result(report).unwrap();
+            let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let disposition = &wire["disposition"];
+            let evidence = &disposition["temporal"]["counterexample"];
+            let position = reading.position.unwrap();
+            if first.is_none() {
+                first = Some(disposition.clone());
+            }
+            breaches.push((at, position, evidence["omitted_prefix"].as_str().unwrap().to_owned()));
+        }
+        if at == 6 {
+            let saved = session.checkpoint().unwrap();
+            session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+            assert!(session.checkpoint().unwrap().as_bytes() == saved.as_bytes());
+        }
+    }
+    assert_eq!(breaches, [(5, 3, "4".into()), (7, 5, "1".into()), (10, 8, "1".into())]);
+    let (outcome, stopped, finish) = crate::with_eval_context(
+        fsl_foundation::default_value_limits(), &cancel,
+        |context| session.0.finish_with_breaches(&cancel, context, &|| {}),
+    ).unwrap();
+    assert!(stopped.is_none());
+    assert_eq!(finish.statuses.len(), 1);
+    let (_, status) = &finish.statuses[0];
+    assert_eq!(status.settlement().unwrap().trigger, fsl_analyze::monitor::SettleTrigger::Finish);
+    assert!(matches!(
+        status.record().report().disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 11 })
+    ));
+    let bytes = fsl_replay::spine::write_clause_run_result(outcome.records[0].report()).unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(Some(wire["disposition"].clone()), first);
+}
+
+#[test]
+#[trace("FR-643-AC-21", "FR-820-AC-10")]
+fn captured_origin_reuses_its_original_binding_for_later_operands() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal CapturedOrigin using i over (r: Reading) clock \"steps\" on origin {{\n\
+             capture start: Int[0,9] = r.level;\n\
+             always holds(r.level >= start)\n\
+         }}"
+    ));
+    let cancel = Cancel::new();
+    let mut session = world
+        .open(&["CapturedOrigin"], MonitorTraceKind::Finite, None, DEFAULT_RETAINED_POSITIONS)
+        .unwrap();
+    let mut found = Vec::new();
+    for level in [3, 3, 3, 2, 4, 1, 5] {
+        let step = session.step(sample(&text(level)), &cancel).unwrap();
+        for (name, status) in step.statuses {
+            if step.changed.contains(&name) && status.record().category.exit_code() == 10 {
+                found.push(status.settlement().unwrap().reading.as_ref().unwrap().position.unwrap());
+            }
+        }
+    }
+    assert_eq!(found, [3, 5]);
+}
+
+#[test]
+#[trace("FR-643-AC-11", "FR-820-AC-10")]
+fn bounded_future_captures_release_completed_activations_before_the_value_limit() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal CapturedFuture using e over (r: Reading) clock \"events\"\n\
+         on each (q: Reading) when (q.level = 3) {{\n\
+             capture start: Int[0,9] = q.level;\n\
+             eventually[0,2] holds(r.level > start)\n\
+         }}"
+    ));
+    let cancel = Cancel::new();
+    let limits = MonitorLimits {
+        retained_identities: 4,
+        ..limits(2)
+    };
+    let request = || MonitorOpen {
+        clauses: clauses(&["CapturedFuture"]),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
+    for _ in 0..80 {
+        for level in [3, 4, 0] {
+            let step = session.step(sample(&text(level)), &cancel).unwrap();
+            assert!(step.statuses.iter().all(|(_, status)| !status.is_settled()));
+        }
+    }
+    let saved = session.checkpoint().unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let carried: serde_json::Value =
+        serde_json::from_str(wire["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(carried["positions"].as_array().unwrap().len(), 4);
+    assert!(carried["texts"].as_array().unwrap().is_empty());
+    session = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel).unwrap();
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+
+    for (at, level) in [(240, 3), (241, 0), (242, 0), (243, 3), (244, 0), (245, 0)] {
+        let step = session.step(sample(&text(level)), &cancel)
+            .unwrap_or_else(|failure| panic!("observation {at}: {failure:?}"));
+        if [242, 245].contains(&at) {
+            let (_, status) = &step.statuses[0];
+            assert_eq!(status.settlement().unwrap().reading.as_ref().unwrap().position, Some(at - 2));
+            assert_eq!(status.record().category.exit_code(), 10);
+        }
+    }
+    let result = session.finish(&cancel).unwrap();
+    assert!(matches!(result.records[0].report().disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Violated { at: 240 })));
+}
+
+#[test]
+#[trace("FR-643-AC-5", "FR-820-AC-10")]
+fn a_future_captured_activation_can_need_an_older_observation_for_its_past_window() {
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal CapturedPast using e over (r: Reading) clock \"events\"\n\
+         on each (q: Reading) when (q.level = 9) {{\n\
+             capture start: Int[0,9] = q.level;\n\
+             once[0,8] holds(r.level < start)\n\
+         }}"
+    ));
+    let cancel = Cancel::new();
+    let mut bounded = world
+        .open(&["CapturedPast"], MonitorTraceKind::Finite, None, 2)
+        .unwrap();
+    for level in [8, 9, 0] {
+        let _ = bounded.step(sample(&text(level)), &cancel).unwrap();
+    }
+    let result = bounded.finish(&cancel).unwrap();
+    assert_eq!(result.records[0].category.exit_code(), 22);
+    assert!(format!("{:?}", result.records[0].report().disposition).contains("monitor.retained_positions"));
+
+    let mut roomy = world
+        .open(&["CapturedPast"], MonitorTraceKind::Finite, None, 8)
+        .unwrap();
+    for level in [8, 9, 0] {
+        let _ = roomy.step(sample(&text(level)), &cancel).unwrap();
+    }
+    let result = roomy.finish(&cancel).unwrap();
+    assert_eq!(result.records[0].category.exit_code(), 0);
+}
+
+#[test]
 #[trace("FR-643-AC-11", "FSpec-FR-364-AC-30")]
 fn finite_event_and_fixed_samples_keep_breaches_after_quiet_eviction_and_resume() {
     let source = format!(
