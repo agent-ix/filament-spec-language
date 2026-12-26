@@ -215,6 +215,21 @@ impl ClauseProgress {
         });
     }
 
+    /// Retain an indexed record observation for a later real progress
+    /// assertion without keeping its sample text.
+    #[implements("FR-643-AC-25")]
+    pub fn observe_record_position(&mut self, position: &AdmittedPosition<'_>) -> Result<(), ClauseRefusal> {
+        let fingerprint = sample_fingerprint_with(&position.reference.identity, &position.absent)
+            .map_err(ClauseRefusal::Fault)?;
+        self.positions.push(Seen {
+            reference: sample_index(position.stamp, Some(&fingerprint)),
+            stamp: position.stamp,
+            order_key: None,
+            absent: position.absent.clone(),
+        });
+        Ok(())
+    }
+
     /// Validate a real assertion using FR-502's existing admission, retaining
     /// canonical metadata only for positions still beyond its watermark.
     ///

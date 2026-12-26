@@ -695,6 +695,21 @@ impl<'a> ClauseState<'a> {
         if !declared {
             return Err(refusal::fault("clause-is-declared-in-the-package"));
         }
+        if fsl_eval::temporal::observed_root_atom(clause.clause()).is_some() {
+            let binding_refusal = || ClauseRefusal::ClockBinding {
+                clause: clause.clause().name().to_owned(),
+            };
+            let authentication = request.authentication.as_deref().ok_or_else(binding_refusal)?;
+            let authority = clause_trace_binding(
+                package, clause.clause().name(), authentication.temporal(), ctx,
+            ).map_err(|stop| refusal::stopped(ctx, stop))?.ok_or_else(binding_refusal)?;
+            if !matches!(authority.parameters, fsl_package::ClockConfiguration::EventPosition { .. })
+                || request.binding.as_ref().is_some_and(|given| given != &authority)
+                || (request.kind == ClauseTraceKind::Progressed && request.binding.is_none())
+            {
+                return Err(binding_refusal());
+            }
+        }
         let sampled =
             request.over.is_none() && matches!(clause.clause().over().1, ValueType::Composite(_));
         let aggregates = clause
@@ -2856,7 +2871,8 @@ impl<'a> ClauseState<'a> {
 
     /// Whether the state is read for later breaches.
     pub fn follows_breaches(&self) -> bool {
-        self.timed.borrow().reads_breaches()
+        self.progressed_observed_root()
+            || self.timed.borrow().reads_breaches()
             || self.monitor_window.borrow().is_some()
             || self.value_activations.is_some()
             || self
@@ -3731,7 +3747,15 @@ impl<'a> ClauseState<'a> {
     }
 
     fn evict_progress_positions(&mut self, scan: usize) -> bool {
-        let established = self.identity_base.saturating_add(u64::try_from(self.evaluated.map_or(0, |(seen, _)| seen)).unwrap_or(u64::MAX));
+        let established = if self.progressed_observed_root() {
+            // The root summarizes actual observations as soon as they are
+            // accepted. The window cursor below tracks asserted progress.
+            u64::try_from(self.window.get_mut().position_base()).unwrap_or(u64::MAX)
+        } else {
+            self.identity_base.saturating_add(
+                u64::try_from(self.evaluated.map_or(0, |(seen, _)| seen)).unwrap_or(u64::MAX),
+            )
+        };
         let base = self.evidence_base().min(u64::try_from(scan).unwrap_or(u64::MAX))
             .min(established).min(self.position_count().saturating_sub(1));
         let drop = usize::try_from(base.saturating_sub(self.identity_base)).unwrap_or(self.seen.len());
@@ -4598,27 +4622,34 @@ impl<'a> ClauseState<'a> {
                 None | Some(Json::Null) => None,
                 Some(value) => Some(assertion_of(value).ok_or_else(mismatch)?),
             };
-            let mut report = if state.reading == Reading::Subject {
-                state.subject_stream_report(ctx)
-            } else if state.reading == Reading::Refused {
-                state.refused_report(ctx)?
-            } else {
-                let trace =
-                    state.trace_of(seen, assertion.unwrap_or_else(Self::open_assertion), ctx)?;
-                state.run(&trace, seen, false, ctx)
-            };
-            if let Some(at) = state.value_activations.as_ref().and_then(|scan| scan.borrow().primary_false) {
-                report = state.first_timed_violation(at, &report);
+            // The root's carry may include accepted observations above the
+            // retained assertion. Rebuild its current prefix below.
+            if !(state.progressed_observed_root() && state.live_sample_prefix(state.progress).is_some()) {
+                let mut report = if state.reading == Reading::Subject {
+                    state.subject_stream_report(ctx)
+                } else if state.reading == Reading::Refused {
+                    state.refused_report(ctx)?
+                } else {
+                    let trace = state.trace_of(
+                        seen,
+                        assertion.unwrap_or_else(Self::open_assertion),
+                        ctx,
+                    )?;
+                    state.run(&trace, seen, false, ctx)
+                };
+                if let Some(at) = state.value_activations.as_ref().and_then(|scan| scan.borrow().primary_false) {
+                    report = state.first_timed_violation(at, &report);
+                }
+                // A read-back the call's bounds stopped is its refusal.
+                if let Some(refusal) = report_stop(&report) {
+                    return Err(refusal);
+                }
+                state.report = Arc::new(report);
+                if state.progressed_observed_root() {
+                    state.window.get_mut().take_observed_breaches();
+                }
+                cancelled(ctx)?;
             }
-            // A read-back the call's bounds stopped is its refusal.
-            if let Some(refusal) = report_stop(&report) {
-                return Err(refusal);
-            }
-            state.report = Arc::new(report);
-            if state.progressed_observed_root() {
-                state.window.get_mut().take_observed_breaches();
-            }
-            cancelled(ctx)?;
             state.evaluated = Some((seen, assertion));
         }
         if (state.open.kind == ClauseTraceKind::Timestamped

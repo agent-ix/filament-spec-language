@@ -1480,7 +1480,11 @@ fn progress(watermark: u64) -> ProgressAssertion {
 
 fn observed_root_world() -> World {
     world_source(&format!(
-        "{UNIT}\n temporal RecordLimit using e over (r: Reading) clock \"events\" on origin {{
+        "language \"ix:native\" edition \"1-draft\";
+         profile v = \"filament.value.complete/v1\";
+         profile e = \"{EVENTS}\";
+         record Reading {{ level: Int[0, 9]; }}
+         temporal RecordLimit using e over (r: Reading) clock \"events\" on origin {{
             always holds(r.level <= 2)
         }}\n temporal WindowLimit using e over (r: Reading) clock \"events\" on origin {{
             always[0,3] holds(r.level <= 2)
@@ -1489,20 +1493,139 @@ fn observed_root_world() -> World {
 }
 
 #[test]
+#[trace("FR-326-AC-8")]
+fn observed_event_position_monitor_requires_its_actual_clock_selection() {
+    let world = observed_root_world();
+    assert_eq!(world.selections.len(), 2);
+    let cancel = Cancel::new();
+    let request = MonitorOpen {
+        clauses: clauses(&["RecordLimit"]),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections[1..],
+    };
+    assert!(matches!(
+        MonitorSession::open(world.unit.package(), request, &limits(1), &cancel),
+        Err(StageFailure::Refused(_))
+    ));
+}
+
+#[test]
+#[trace("FR-504-AC-10", "FR-643-AC-25")]
+fn observed_event_position_compact_carry_preserves_origin_support() {
+    use fsl_replay::spine::FiniteWindowReportView::Owned;
+
+    let world = observed_root_world();
+    let cancel = Cancel::new();
+    let limits = MonitorLimits { retained_identities: 1, ..limits(1) };
+    let request = || MonitorOpen {
+        clauses: clauses(&["RecordLimit"]),
+        kind: MonitorTraceKind::Progressed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(events_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = MonitorSession::open(world.unit.package(), request(), &limits, &cancel)
+        .unwrap();
+    for level in [0, 1, 2, 1, 0] {
+        assert!(session.step(sample(&text(level)), &cancel).unwrap().statuses.iter()
+            .all(|(_, status)| status.settlement().is_none()));
+    }
+    let saved = session.checkpoint().unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let carried: serde_json::Value = serde_json::from_str(
+        wire["clauses"][0]["state"].as_str().unwrap(),
+    ).unwrap();
+    assert_eq!(carried["identity_window"]["base"], 4);
+    assert_eq!(carried["positions"].as_array().unwrap().len(), 1);
+    assert!(wire["ledger"].is_null(), "observing a record does not assert progress");
+    let resumed = MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
+        .unwrap();
+    assert_eq!(saved.as_bytes(), resumed.checkpoint().unwrap().as_bytes());
+    let assertion = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(4) };
+    let trace = TraceInput::Progressed {
+        trace: [0, 1, 2, 1, 0].iter().map(|level| spine::sample_position(&text(*level))).collect(),
+        progress: assertion,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: events_binding(),
+    };
+    let authentication = observed_root_authentication(&world);
+    let batch = observed_root_report(&world, Some(&authentication), &trace);
+    let Some(Owned(expected)) = &batch.finite_window else {
+        panic!("complete batch carries its decision support");
+    };
+    for mut monitor in [session, resumed] {
+        monitor.assert_progress(assertion, &cancel).unwrap();
+        let (outcome, stopped, finish) = monitor.finish_with_breaches(&cancel).unwrap();
+        assert!(stopped.is_none() && finish.statuses.is_empty());
+        let result = outcome.records[0].report();
+        assert_eq!(result.category(), filament_semantic_value::catalog::Category::Success);
+        let Some(Owned(actual)) = &result.finite_window else {
+            panic!("complete carried root carries its decision support");
+        };
+        assert_eq!(actual.identity, expected.identity);
+        assert_eq!(actual.support, expected.support);
+    }
+}
+
+fn observed_root_authentication(world: &World) -> PackageAuthentication {
+    spine::authenticate_emission(
+        world.unit.package(), &world.selections, &world.packages,
+        &SpineLimits::default(), &Cancel::new(),
+    ).expect("the observed root emits and the strict package reader admits it")
+}
+
+fn observed_root_report(
+    world: &World,
+    authentication: Option<&PackageAuthentication>,
+    trace: &TraceInput,
+) -> ClauseRunReport {
+    run_package_temporal(&PackageTemporalRequest {
+        bounds: Default::default(),
+        package: world.unit.package(),
+        packages: &world.packages,
+        model_limits: ModelNormalizationLimits::default(),
+        snapshots: &DocumentProvision::new(),
+        observation_limits: ObservationLimits::default(),
+        name: "RecordLimit",
+        trace,
+        over: None,
+        ledger: None,
+        sources: &world.sources,
+        authentication: authentication.map(PackageAuthentication::temporal),
+    })
+}
+
+#[test]
 #[trace("FR-326-AC-8", "FR-327-AC-16")]
 fn observed_event_position_root_and_explicit_window_close_differently() {
     use fsl_replay::spine::{ClauseDisposition, TemporalVerdict};
 
     let world = observed_root_world();
-    let root = world.batch_report("RecordLimit", &[0, 1, 2]);
+    let authentication = observed_root_authentication(&world);
+    let finite = |levels: &[i64]| TraceInput::Finite(
+        levels.iter().map(|level| spine::sample_position(&text(*level))).collect(),
+    );
+    let root = observed_root_report(&world, Some(&authentication), &finite(&[0, 1, 2]));
     assert!(matches!(root.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
     let window = world.batch_report("WindowLimit", &[0, 1, 2]);
     assert!(matches!(window.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })));
-    let violated = world.batch_report("RecordLimit", &[0, 3, 4]);
+    let violated = observed_root_report(&world, Some(&authentication), &finite(&[0, 3, 4]));
     assert!(matches!(violated.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })));
     assert_eq!(violated.decisive.as_ref().and_then(|decisive| decisive.position), Some(1));
+    let missing = observed_root_report(&world, None, &finite(&[0, 1, 2]));
+    assert_eq!(missing.category(), filament_semantic_value::catalog::Category::Refusal);
 }
 
 #[test]
@@ -1511,31 +1634,29 @@ fn observed_event_position_progress_closes_only_the_actual_observations() {
     use fsl_replay::spine::{ClauseDisposition, TemporalVerdict};
 
     let world = observed_root_world();
-    let report = |levels: &[i64], assertion| {
-        let trace = TraceInput::Progressed {
+    let authentication = observed_root_authentication(&world);
+    let progressed = |levels: &[i64], assertion, lower_boundary, binding| {
+        TraceInput::Progressed {
             trace: levels.iter().map(|level| spine::sample_position(&text(*level))).collect(),
             progress: assertion,
-            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-            binding: events_binding(),
-        };
-        run_package_temporal(&PackageTemporalRequest {
-            bounds: Default::default(),
-            package: world.unit.package(),
-            packages: &world.packages,
-            model_limits: ModelNormalizationLimits::default(),
-            snapshots: &DocumentProvision::new(),
-            observation_limits: ObservationLimits::default(),
-            name: "RecordLimit",
-            trace: &trace,
-            over: None,
-            ledger: None,
-            sources: &world.sources,
-            authentication: None,
-        })
+            lower_boundary,
+            binding,
+        }
+    };
+    let report = |levels: &[i64], assertion| {
+        let trace = progressed(levels, assertion,
+            ProgressLowerBoundary::AuthoritativeOrigin, events_binding());
+        observed_root_report(&world, Some(&authentication), &trace)
     };
     let opened = report(&[0, 1], progress(9));
     assert!(matches!(opened.disposition, ClauseDisposition::Temporal(TemporalVerdict::PendingNextEvent { .. })));
     let closed = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(9) };
+    let empty_open = report(&[], progress(0));
+    assert!(matches!(empty_open.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::PendingNextEvent { .. })));
+    assert!(empty_open.finite_window.is_some());
+    let empty_closed = report(&[], closed);
+    assert_eq!(empty_closed.category(), filament_semantic_value::catalog::Category::Refusal);
     let completed = report(&[0, 1], closed);
     assert!(matches!(completed.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
     let window = completed.finite_window.unwrap();
@@ -1551,6 +1672,15 @@ fn observed_event_position_progress_closes_only_the_actual_observations() {
     assert!(matches!(violated.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })));
     assert_eq!(violated.decisive.as_ref().and_then(|decisive| decisive.position), Some(1));
+    let cutoff = progressed(&[0, 1], closed, ProgressLowerBoundary::HistoryCutoff, events_binding());
+    let cutoff = observed_root_report(&world, Some(&authentication), &cutoff);
+    assert!(matches!(cutoff.disposition, ClauseDisposition::Temporal(
+        TemporalVerdict::Indeterminate { reason: fsl_replay::spine::TemporalIndeterminateReason::MissingHistory, .. }
+    )));
+    let wrong_kind = TraceBinding { parameters: samples_binding().parameters, ..events_binding() };
+    let wrong_kind = progressed(&[0, 1], closed, ProgressLowerBoundary::AuthoritativeOrigin, wrong_kind);
+    let wrong_kind = observed_root_report(&world, Some(&authentication), &wrong_kind);
+    assert_eq!(wrong_kind.category(), filament_semantic_value::catalog::Category::Refusal);
 }
 
 #[test]
@@ -1558,7 +1688,7 @@ fn observed_event_position_progress_closes_only_the_actual_observations() {
 fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
     let world = observed_root_world();
     let cancel = Cancel::new();
-    let limits = MonitorLimits { retained_identities: 1, ..limits(DEFAULT_RETAINED_POSITIONS) };
+    let limits = MonitorLimits { retained_identities: 1, ..limits(1) };
     for kind in [MonitorTraceKind::Finite, MonitorTraceKind::Progressed] {
         let progressed = kind == MonitorTraceKind::Progressed;
         let request = || MonitorOpen {
@@ -1584,18 +1714,31 @@ fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
             MonitorSession::open(world.unit.package(), request(), &limits, &cancel).unwrap();
         assert!(positions(session.step(sample(&text(1)), &cancel).unwrap()).is_empty());
         assert_eq!(positions(session.step(sample(&text(3)), &cancel).unwrap()), [1]);
+        assert_eq!(positions(session.step(sample(&text(4)), &cancel).unwrap()), [2]);
+        assert!(positions(session.step(sample(&text(0)), &cancel).unwrap()).is_empty());
         let saved = session.checkpoint().unwrap();
+        let wire: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+        let live: serde_json::Value = serde_json::from_str(
+            wire["clauses"][0]["state"].as_str().unwrap(),
+        ).unwrap();
+        assert_eq!(live["identity_window"]["base"], 3);
+        assert_eq!(live["positions"].as_array().unwrap().len(), 1);
         let mut resumed =
             MonitorSession::resume(world.unit.package(), &saved, request(), &limits, &cancel)
-                .unwrap();
+                .unwrap_or_else(|failure| panic!("{kind:?} resume after breach: {failure:?}"));
         for monitor in [&mut session, &mut resumed] {
-            assert_eq!(positions(monitor.step(sample(&text(4)), &cancel).unwrap()), [2]);
+            assert_eq!(positions(monitor.step(sample(&text(4)), &cancel).unwrap()), [4]);
             let before = monitor.checkpoint().unwrap();
             assert!(monitor.step(sample(&text(10)), &cancel).is_err());
             assert_eq!(monitor.checkpoint().unwrap().as_bytes(), before.as_bytes());
-            assert_eq!(positions(monitor.step(sample(&text(5)), &cancel).unwrap()), [3]);
+            assert_eq!(positions(monitor.step(sample(&text(5)), &cancel).unwrap()), [5]);
             if progressed {
-                let closed = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(3) };
+                assert!(positions(monitor.assert_progress(progress(5), &cancel).unwrap()).is_empty());
+                let before = monitor.checkpoint().unwrap();
+                assert!(matches!(monitor.assert_progress(progress(4), &cancel),
+                    Err(StageFailure::Refused(MonitorRefusal::Contradiction(_)))));
+                assert_eq!(monitor.checkpoint().unwrap().as_bytes(), before.as_bytes());
+                let closed = ProgressAssertion { scope: ProgressClosure::Closed, ..progress(5) };
                 assert!(positions(monitor.assert_progress(closed, &cancel).unwrap()).is_empty());
             }
         }
@@ -1608,6 +1751,8 @@ fn observed_event_position_monitor_resumes_at_the_next_real_observation() {
             assert!(stopped.is_none());
             assert!(positions(finish).is_empty());
             assert_eq!(outcome.records[0].category.exit_code(), 10);
+            assert_eq!(outcome.settlements[0].reading.as_ref().and_then(|reading| reading.position), Some(1));
+            assert_eq!(outcome.records[0].report().decisive.as_ref().and_then(|decisive| decisive.position), Some(1));
         }
     }
     let mut all_true = world

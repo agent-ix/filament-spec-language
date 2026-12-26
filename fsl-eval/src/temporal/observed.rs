@@ -3499,6 +3499,16 @@ fn evaluate_package_finite_window_with_context(
         },
         valuations,
     };
+    if let Some(atom) = super::observed_root_atom(clause) {
+        let result = super::finite_window::ObservedRootProgress::open(clause, ctx)
+            .and_then(|mut root| root.evaluate(clause, atom, trace, &mut letters, false, ctx))
+            .map(|(evaluation, _)| super::WindowEvaluationView::Owned(Box::new(evaluation)));
+        return ObservedWindowRun {
+            stopped: if result.is_ok() { None } else { letters.inner.stopped },
+            undefined: letters.inner.undefined,
+            result,
+        };
+    }
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let facts = match positions {
         PackagePositions::Objects { .. } => ClauseFacts::of_checked(clause, bounds, storage),

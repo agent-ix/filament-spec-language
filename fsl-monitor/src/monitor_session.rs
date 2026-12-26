@@ -722,6 +722,11 @@ fn clause_failure(
         ClauseRefusal::Contradiction(refusal) => {
             StageFailure::Refused(MonitorRefusal::Contradiction(refusal))
         }
+        ClauseRefusal::ClockBinding { clause } => StageFailure::Refused(MonitorRefusal::ClauseRefused {
+            clause,
+            failure: Box::new(refused(Code::InvalidRuntimeInput, "invalid-value",
+                BTreeMap::from([("member", "binding".to_owned())]))),
+        }),
         ClauseRefusal::StateMismatch => state_mismatch(),
         ClauseRefusal::Fault(fault) => StageFailure::Fault(fault),
     }
@@ -1027,6 +1032,9 @@ impl<'a> MonitorSession<'a> {
                         .map_err(|refusal| clause_failure(refusal, context))?;
                 state.track_breaches();
                 state.limit_identities(self.limits.retained_identities);
+                let observed_root = self.request.kind == MonitorTraceKind::Progressed
+                    && fsl_eval::temporal::observed_root_atom(node.clause()).is_some();
+                let progress = observed_root.then(|| state.progress_tracker());
                 Ok(Slot {
                     record: record_of(
                         self.package,
@@ -1037,7 +1045,7 @@ impl<'a> MonitorSession<'a> {
                     settlement: None,
                     state: Some(state),
                     decided_state: None,
-                    progress: None,
+                    progress,
                     limited: None,
                     later: Vec::new(),
                     counts: MonitorClauseCounts {
@@ -1554,7 +1562,10 @@ impl<'a> MonitorSession<'a> {
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
             let name = self.request.clauses[index].name.as_str();
-            let profile = self.node(name)?.clause().profile();
+            let clause = self.node(name)?.clause();
+            let profile = clause.profile();
+            let observed_root = self.request.kind == MonitorTraceKind::Progressed
+                && fsl_eval::temporal::observed_root_atom(clause).is_some();
             let slot = &mut self.slots[index];
             priors.push(Prior {
                 record: slot.record.clone(),
@@ -1581,7 +1592,12 @@ impl<'a> MonitorSession<'a> {
                             u128::from(progress.retained()) + 1,
                         )));
                     }
-                    progress.observe(position);
+                    if observed_root {
+                        progress.observe_record_position(position)
+                            .map_err(|refusal| clause_failure(refusal, context))?;
+                    } else {
+                        progress.observe(position);
+                    }
                 }
                 if let Some(assertion) = assertion.filter(|_| retain_ledger) {
                     let source = self
@@ -1637,7 +1653,11 @@ impl<'a> MonitorSession<'a> {
                 slot.usage = slot.usage.idle();
                 continue;
             };
-            state.carry_ledger(reading_ledger);
+            state.carry_ledger(if observed_root && retain_ledger {
+                ledger.clone()
+            } else {
+                reading_ledger
+            });
             let advanced = call(index, state, cancel, context)
                 .map_err(|refusal| clause_failure(refusal, context))?;
             let snapshot_failed = position.is_some()
@@ -1787,7 +1807,7 @@ impl<'a> MonitorSession<'a> {
                 }
             };
             if let Some((trigger, reading)) = settled {
-                if self.request.kind.carries_progress() {
+                if self.request.kind.carries_progress() && slot.progress.is_none() {
                     let progress = state.progress_tracker();
                     let capacity = fsl_eval::temporal::DEFAULT_COVERED_POSITIONS;
                     if progress.retained() > capacity {
@@ -2606,8 +2626,10 @@ impl<'a> MonitorSession<'a> {
                 return Err(state_mismatch());
             }
             let progress_state = saved.get("progress_state").ok_or_else(state_mismatch)?;
-            let needs_progress =
-                session.request.kind.carries_progress() && saved["trigger"].as_str().is_some();
+            let observed_root = session.request.kind == MonitorTraceKind::Progressed
+                && fsl_eval::temporal::observed_root_atom(node.clause()).is_some();
+            let needs_progress = session.request.kind.carries_progress()
+                && (observed_root || saved["trigger"].as_str().is_some());
             if needs_progress != progress_state.is_string()
                 || (!needs_progress && !progress_state.is_null())
             {
@@ -2763,6 +2785,11 @@ impl<'a> MonitorSession<'a> {
                 return Err(state_mismatch());
             }
             if let Some(progress) = &slot.progress {
+                let active_progress = if observed_root && deciding_progress.is_none() {
+                    slot.state.as_ref().map(ClauseState::progress_tracker)
+                } else {
+                    None
+                };
                 let source = session.request.sources.first().ok_or_else(state_mismatch)?;
                 let binding = LedgerBinding {
                     package: source.identity().identity.clone(),
@@ -2773,7 +2800,7 @@ impl<'a> MonitorSession<'a> {
                 };
                 progress
                     .validate_checkpoint(
-                        deciding_progress.as_ref(),
+                        deciding_progress.as_ref().or(active_progress.as_ref()),
                         session.ledger.as_ref(),
                         session.request.ledger.as_ref(),
                         &binding,

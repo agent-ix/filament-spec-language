@@ -14,7 +14,7 @@ use crate::temporal::{TemporalLetters, TemporalOutcome, TemporalPosition, Tempor
 use super::identity::{Block, IdentityStream};
 use super::lift::Cell;
 use super::{
-    Assessment, Basis, IndeterminateReason, Premises, SupportPair, TimestampedTrace,
+    Assessment, Basis, IndeterminateReason, LowerBoundary, Premises, SupportPair, TimestampedTrace,
     WindowEvaluation, WindowVerdict,
 };
 
@@ -73,6 +73,11 @@ impl ObservedRootProgress {
     ) -> Result<(WindowEvaluation, Vec<u64>), TemporalRefusal> {
         let end = u64::try_from(trace.observed())
             .map_err(|_| TemporalRefusal::Fault(fault("observed-root-position-count")))?;
+        if end < self.stream.len() {
+            return Err(TemporalRefusal::Fault(fault(
+                "observed-root-carry-fits-prefix",
+            )));
+        }
         let origin = TemporalPosition::new(0);
         let mut visits = 0_u64;
         let mut breached = Vec::new();
@@ -127,13 +132,16 @@ impl ObservedRootProgress {
             ProgressCompleteness::Complete { through } if through >= end.saturating_sub(1));
         let outcome = match terminal {
             Some(outcome) => outcome,
+            None if end == 0 && !closed => TemporalOutcome::Pending,
             None => self.stream.reading_outcome(ctx).map_err(stop_refusal)??,
         };
         let pair = |at| SupportPair {
             position: TemporalPosition::new(at),
             atom,
         };
-        let completed = matches!(outcome, TemporalOutcome::Holds) && closed && complete;
+        let has_origin = progress.lower_boundary == LowerBoundary::AuthoritativeOrigin;
+        let completed =
+            matches!(outcome, TemporalOutcome::Holds) && closed && complete && has_origin;
         let support_bytes = end.saturating_mul(std::mem::size_of::<SupportPair>() as u64);
         let _support_lease = if completed {
             Some(
@@ -179,7 +187,11 @@ impl ObservedRootProgress {
             TemporalOutcome::Holds | TemporalOutcome::Pending if closed => (
                 WindowVerdict::Indeterminate {
                     at: origin,
-                    reason: IndeterminateReason::IncompleteInput,
+                    reason: if complete && !has_origin {
+                        IndeterminateReason::MissingHistory
+                    } else {
+                        IndeterminateReason::IncompleteInput
+                    },
                 },
                 Basis::Unavailable,
                 Vec::new(),

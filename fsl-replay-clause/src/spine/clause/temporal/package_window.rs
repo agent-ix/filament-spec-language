@@ -321,6 +321,12 @@ pub(super) fn progressed(
         ctx.builder(),
     )
     .map_err(|stop| Box::new(super::carried_stop(ctx, stop)))?;
+    if trace.is_empty()
+        && progress.scope == fsl_foundation::progress::ProgressClosure::Open
+        && fsl_eval::temporal::observed_root_atom(clause).is_some()
+    {
+        return Ok(Some(TimestampedTrace::empty_observed_prefix(&facts, assertion)));
+    }
     match TimestampedTrace::admit_progressed(
         &facts,
         trace.iter().map(super::observation_identity).collect(),
@@ -558,6 +564,17 @@ pub(super) fn run(
     report.finite_window = window.report.take();
     report.counterexample = counterexample.map(Into::into);
     report.decisive = decisive;
+    if let Some(atom) = fsl_eval::temporal::observed_root_atom(context.clause) {
+        if let ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }) = report.disposition {
+            if let Some(super::FiniteWindowReportView::Owned(window)) = &report.finite_window {
+                if let Some(at) = window.support.first().map(|entry| entry.position) {
+                    super::super::trace_subject::observed_root_decisive_at(
+                        context.key, atom, &mut report, at, ctx,
+                    );
+                }
+            }
+        }
+    }
     report.refused_at = window.refused_at;
     report.ledger = if accepted {
         accepted_ledger.or_else(|| ledger.cloned())
