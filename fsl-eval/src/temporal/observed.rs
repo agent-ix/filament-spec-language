@@ -3872,14 +3872,23 @@ fn package_positions_run(
         fixed: BTreeMap::new(),
         active: None,
     };
-    let (result, decisive, inactive) = super::engine::run_seeking(
-        super::engine::Subject::of_clause(clause),
-        trace,
-        super::engine::Goal::Clause,
-        seek,
-        &mut letters,
-        ctx,
-    );
+    let (result, decisive, inactive) = match (super::observed_root_atom(clause), trace) {
+        (Some(atom), TemporalTrace::Finite { len }) => {
+            let (result, false_at) = super::evaluate_observed_root(clause, len, &mut letters, ctx);
+            let decisive = false_at.map(|index| Ok(Some(super::engine::DecisiveAtom {
+                atom, position: TemporalPosition::new(index),
+            })));
+            (result, decisive, false)
+        }
+        _ => super::engine::run_seeking(
+            super::engine::Subject::of_clause(clause),
+            trace,
+            super::engine::Goal::Clause,
+            seek,
+            &mut letters,
+            ctx,
+        ),
+    };
     // A refusal the result does not stop at was passed over: an activation
     // before it evaluated false, or an atom before it was undefined, and
     // that result is the run's (FR-327 "Refused condition").

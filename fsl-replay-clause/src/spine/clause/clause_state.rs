@@ -725,6 +725,11 @@ impl<'a> ClauseState<'a> {
                 Reading::Snapshot
             }
             (false, ..) => Reading::Values,
+            (true, ClauseTraceKind::Finite, TemporalProfile::EventPositionFalseExtension)
+                if fsl_eval::temporal::observed_root_atom(clause.clause()).is_some() =>
+            {
+                Reading::Streamed
+            }
             (true, ClauseTraceKind::Finite, TemporalProfile::EventPositionFalseExtension) => {
                 Reading::Subject
             }
@@ -1454,7 +1459,7 @@ impl<'a> ClauseState<'a> {
         );
         // The trace lists every position seen; its identities are copied
         // once, for the report's counterexample.
-        Ok(streamed_sample_report(
+        let mut report = streamed_sample_report(
             self.package,
             self.open.sources,
             self.node,
@@ -1469,7 +1474,13 @@ impl<'a> ClauseState<'a> {
                         .collect(),
                 )
             },
-        ))
+        );
+        if let Some(at) = stream.as_deref().and_then(ClauseStream::violated) {
+            if fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some() {
+                super::trace_subject::observed_root_decisive(self.node, &mut report, at, ctx);
+            }
+        }
+        Ok(report)
     }
 
     /// Read the sample at `index` into its letter, and drop the samples no
@@ -1692,11 +1703,6 @@ impl<'a> ClauseState<'a> {
             ClauseRunUsage::default(),
             ctx,
         );
-        if let Some(at) = self.stream.as_ref().and_then(ClauseStream::violated)
-            && fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some()
-        {
-            super::trace_subject::observed_root_decisive(self.node, &mut report, at, ctx);
-        }
         if matches!(
             report.disposition,
             ClauseDisposition::Temporal(
@@ -2766,7 +2772,8 @@ impl<'a> ClauseState<'a> {
             decided.disposition,
             ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
         );
-        if self.monitor_window.borrow().is_some()
+        if self.progressed_observed_root()
+            || self.monitor_window.borrow().is_some()
             || self.value_activations.is_some()
             || self.open.kind == ClauseTraceKind::Finite
                 && self

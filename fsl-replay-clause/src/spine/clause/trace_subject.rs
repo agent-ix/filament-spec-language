@@ -358,11 +358,23 @@ pub(crate) fn observed_root_decisive(
     at: u64,
     ctx: &EvalContext<'_>,
 ) {
+    let Some(atom) = fsl_eval::temporal::observed_root_atom(node.clause())
+    else {
+        return;
+    };
+    observed_root_decisive_at(node.identity(), atom, report, at, ctx);
+}
+
+pub(super) fn observed_root_decisive_at(
+    key: &filament_exact::NodeKey,
+    atom: filament_checked::model::temporal::FormulaNodeId,
+    report: &mut ClauseRunReport,
+    at: u64,
+    ctx: &EvalContext<'_>,
+) {
     use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
 
-    let Some(atom) = fsl_eval::temporal::observed_root_atom(node.clause())
-        .and_then(|atom| u64::try_from(atom.index()).ok())
-    else {
+    let Ok(atom) = u64::try_from(atom.index()) else {
         return;
     };
     let origin = Role::construct("expression".to_owned(), ctx.bounds(), ctx.builder())
@@ -375,7 +387,7 @@ pub(crate) fn observed_root_decisive(
             return;
         }
     };
-    let occurrence = OccurrenceKey::new(node.identity().clone(), origin);
+    let occurrence = OccurrenceKey::new(key.clone(), origin);
     report.decisive = Some(fsl_replay_base::result::TemporalDecisive::undecided(RuntimeValuePath {
         observation: ObservationIdentity {
             authority: "trace-subject".to_owned(),

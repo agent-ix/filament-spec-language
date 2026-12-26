@@ -1883,6 +1883,13 @@ fn finish_sampled(
     finished.counterexample = counterexample.map(Into::into);
     finished.refused_at = refused_at;
     finished.authenticated_temporal_selection = authenticated;
+    if let (Some(_), Some(Ok(Some(decisive)))) =
+        (fsl_eval::temporal::observed_root_atom(clause), observed.decisive)
+    {
+        super::trace_subject::observed_root_decisive_at(
+            context.key, decisive.atom, &mut finished, decisive.position.index(), ctx,
+        );
+    }
     Ok(finished)
 }
 
@@ -2998,7 +3005,7 @@ fn admit_and_evaluate(
         finished.counterexample = counterexample.map(Into::into);
         finished.decisive = decisive;
         if violated && fsl_eval::temporal::observed_root_atom(clause).is_some() {
-            if let Some(fsl_replay_spine::spine::FiniteWindowReportView::Owned(window)) =
+            if let Some(FiniteWindowReportView::Owned(window)) =
                 &finished.finite_window
             {
                 if let Some(at) = window.support.first().map(|entry| entry.position) {
