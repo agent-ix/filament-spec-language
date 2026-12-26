@@ -22,6 +22,7 @@ pub(crate) use preparation::caller::{
 pub(crate) use preparation::compare_node_ids;
 use preparation::body::BodyRows;
 use preparation::id_order::{is_flat, table_value, NodeOrders};
+use preparation::list_room::list_room;
 use preparation::local_scope::LocalScope;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
@@ -837,11 +838,8 @@ impl ReaderProtocolProjection {
             caller: &dyn ReaderProvision,
         ) -> Result<(), BuildError> {
             caller.work(1).map_err(|_| BuildError::Preparation)?;
-            caller
-                .storage(std::mem::size_of::<T>())
-                .map_err(|_| BuildError::Preparation)?;
-            caller
-                .allocation(values.try_reserve(1))
+            list_room(values, |bytes| caller.storage(bytes))
+                .and_then(|grown| caller.allocation(grown))
                 .map_err(|_| BuildError::Preparation)?;
             values.push(value);
             Ok(())
@@ -2519,13 +2517,11 @@ impl<'wire> BareWalker<'wire> {
                 storage,
             )
             .map_err(native_index::diagnostic_failure)?;
-            let size = std::mem::size_of::<WireIndex<'wire>>() as u64;
-            held.resize(held.bytes().saturating_add(size))
-                .map_err(Error::from)?;
-            index
-                .dependencies
-                .try_reserve(1)
-                .map_err(Error::Allocation)?;
+            list_room(&mut index.dependencies, |bytes| {
+                held.resize(held.bytes().saturating_add(bytes as u64))
+            })
+            .map_err(Error::from)?
+            .map_err(Error::Allocation)?;
             index.dependencies.push(dependency);
         }
         index.dependency_lease = Some(held);
@@ -2592,11 +2588,8 @@ impl<'wire> BareWalker<'wire> {
         for key in binders {
             let key = caller.copy_key(key).map_err(|_| BuildError::Preparation)?;
             caller.work(1).map_err(|_| BuildError::Preparation)?;
-            caller
-                .storage(std::mem::size_of::<NodeKey>())
-                .map_err(|_| BuildError::Preparation)?;
-            caller
-                .allocation(owned.try_reserve(1))
+            list_room(&mut owned, |bytes| caller.storage(bytes))
+                .and_then(|grown| caller.allocation(grown))
                 .map_err(|_| BuildError::Preparation)?;
             owned.push(key);
         }
@@ -2749,20 +2742,14 @@ impl<'wire> BareWalker<'wire> {
                 let mut visits = Vec::new();
                 for ((_, application), rows) in applications.into_entries() {
                     caller.work(1).map_err(|_| BuildError::Preparation)?;
-                    caller
-                        .storage(std::mem::size_of::<(CheckedNodeId, usize)>())
-                        .map_err(|_| BuildError::Preparation)?;
-                    caller
-                        .allocation(visits.try_reserve(1))
+                    list_room(&mut visits, |bytes| caller.storage(bytes))
+                        .and_then(|grown| caller.allocation(grown))
                         .map_err(|_| BuildError::Preparation)?;
                     visits.push((application, rows.len()));
                 }
                 caller.work(1).map_err(|_| BuildError::Preparation)?;
-                caller
-                    .storage(std::mem::size_of::<(&str, ReaderVisitCounts)>())
-                    .map_err(|_| BuildError::Preparation)?;
-                caller
-                    .allocation(counts.try_reserve(1))
+                list_room(&mut counts, |bytes| caller.storage(bytes))
+                    .and_then(|grown| caller.allocation(grown))
                     .map_err(|_| BuildError::Preparation)?;
                 counts.push((origin, ReaderVisitCounts::Caller(visits)));
             }
@@ -3177,11 +3164,8 @@ impl<'wire> BareWalker<'wire> {
                 caller
                     .work(visits.len() - low)
                     .map_err(|_| BuildError::Preparation)?;
-                caller
-                    .storage(std::mem::size_of::<(CheckedNodeId, usize)>())
-                    .map_err(|_| BuildError::Preparation)?;
-                caller
-                    .allocation(visits.try_reserve(1))
+                list_room(&mut visits, |bytes| caller.storage(bytes))
+                    .and_then(|grown| caller.allocation(grown))
                     .map_err(|_| BuildError::Preparation)?;
                 visits.insert(low, (id, 1));
             }
@@ -3552,29 +3536,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn room<T>(&self, list: &mut Vec<T>) -> Result<(), BuildError> {
         self.work(1)?;
         if let Some(caller) = self.preparation {
-            caller
-                .storage(std::mem::size_of::<T>())
-                .map_err(BuildError::from)?;
-            caller
-                .allocation(list.try_reserve(1))
+            list_room(list, |bytes| caller.storage(bytes))
+                .and_then(|grown| caller.allocation(grown))
                 .map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
-            let width = std::mem::size_of::<T>();
-            native.storage(1, width).map_err(BuildError::from)?;
-            if list.len() == list.capacity() {
-                let bytes = list
-                    .len()
-                    .checked_add(1)
-                    .and_then(|count| count.checked_mul(width))
-                    .ok_or_else(|| {
-                        native.overflow();
-                        BuildError::Preparation
-                    })?;
-                native.permit(bytes).map_err(BuildError::from)?;
-                native
-                    .allocation(list.try_reserve(1))
-                    .map_err(BuildError::from)?;
-            }
+            list_room(list, |bytes| native.storage(1, bytes))
+                .and_then(|grown| native.allocation(grown))
+                .map_err(BuildError::from)?;
         }
         Ok(())
     }
@@ -4073,28 +4041,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 result_type: None,
             };
             if let Some(caller) = self.preparation {
-                caller
-                    .storage(std::mem::size_of::<ReaderFunction>())
-                    .map_err(BuildError::from)?;
-                caller
-                    .allocation(self.functions.try_reserve(1))
+                list_room(&mut self.functions, |bytes| caller.storage(bytes))
+                    .and_then(|grown| caller.allocation(grown))
                     .map_err(BuildError::from)?;
             } else if let Some(native) = self.index.native {
-                native
-                    .storage(1, std::mem::size_of::<ReaderFunction>())
-                    .map_err(BuildError::from)?;
-                native
-                    .permit(
-                        (self.functions.len() + 1)
-                            .checked_mul(std::mem::size_of::<ReaderFunction>())
-                            .ok_or_else(|| {
-                                native.overflow();
-                                BuildError::Preparation
-                            })?,
-                    )
-                    .map_err(BuildError::from)?;
-                native
-                    .allocation(self.functions.try_reserve(1))
+                list_room(&mut self.functions, |bytes| native.storage(1, bytes))
+                    .and_then(|grown| native.allocation(grown))
                     .map_err(BuildError::from)?;
             }
             self.functions.push(function);
@@ -4183,28 +4135,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         node.owner = self.owner;
         self.work(1)?;
         if let Some(caller) = self.preparation {
-            caller
-                .storage(std::mem::size_of::<ReaderProjectedNode>())
-                .map_err(BuildError::from)?;
-            caller
-                .allocation(self.nodes.try_reserve(1))
+            list_room(&mut self.nodes, |bytes| caller.storage(bytes))
+                .and_then(|grown| caller.allocation(grown))
                 .map_err(BuildError::from)?;
         } else if let Some(native) = self.index.native {
-            native
-                .storage(1, std::mem::size_of::<ReaderProjectedNode>())
-                .map_err(BuildError::from)?;
-            native
-                .permit(
-                    (self.nodes.len() + 1)
-                        .checked_mul(std::mem::size_of::<ReaderProjectedNode>())
-                        .ok_or_else(|| {
-                            native.overflow();
-                            BuildError::Preparation
-                        })?,
-                )
-                .map_err(BuildError::from)?;
-            native
-                .allocation(self.nodes.try_reserve(1))
+            list_room(&mut self.nodes, |bytes| native.storage(1, bytes))
+                .and_then(|grown| native.allocation(grown))
                 .map_err(BuildError::from)?;
         }
         let index = self.nodes.len();
@@ -6456,11 +6392,8 @@ impl<'projection> TypeReader<'projection> {
             }
         }
         if let Some(caller) = self.preparation {
-            caller
-                .storage(std::mem::size_of::<T>())
-                .map_err(|_| TypeError::Preparation)?;
-            caller
-                .allocation(values.try_reserve(1))
+            list_room(values, |bytes| caller.storage(bytes))
+                .and_then(|grown| caller.allocation(grown))
                 .map_err(|_| TypeError::Preparation)?;
         }
         Ok(())

@@ -14,6 +14,7 @@ pub(super) mod body;
 pub mod caller;
 pub(super) mod equality;
 pub(super) mod id_order;
+pub(super) mod list_room;
 pub(super) mod local_scope;
 pub(super) mod map_funding;
 pub(crate) mod native_expression;
@@ -119,14 +120,14 @@ impl LocationAdmission<'_> {
     #[implements("FR-226-AC-13")]
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), LocationError> {
         self.work(1)?;
-        self.storage(std::mem::size_of::<T>())?;
         if self.caller.is_some() || self.provision.is_some() || self.native.is_some() {
+            let grown = list_room::list_room(values, |bytes| self.storage(bytes))?;
             if let Some(native) = self.native {
                 native
-                    .allocation(values.try_reserve(1))
+                    .allocation(grown)
                     .map_err(|original| self.retain_native_failure(original))?;
             } else {
-                values.try_reserve(1)?;
+                grown?;
             }
         }
         values.push(value);

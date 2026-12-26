@@ -14,6 +14,7 @@ use fsl_foundation::budget::DiagnosticBudget;
 use crate::bare_slot::BareProtocolPreparationError;
 
 use super::id_order::{Budgeted, NodeOrders};
+use super::list_room::list_room;
 
 mod input;
 pub(crate) use input::with_input;
@@ -703,8 +704,10 @@ pub(super) fn references_with<'a>(
     let bounds = preparation.bounds();
     let storage = preparation.storage_owner();
     crate::wire_id::visit_node_references_with(term, bounds, storage, &mut |id| {
-        preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-        references.try_reserve(1).map_err(|_| {
+        list_room(&mut references, |bytes| {
+            preparation.reserve_bytes(bytes as u128)
+        })?
+        .map_err(|_| {
             Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Exact(
                     std::mem::size_of::<&CheckedNodeId>() as u64,
@@ -777,10 +780,7 @@ pub(super) fn binders_with<'a>(
                         std::cmp::Ordering::Less => at = middle + 1,
                     }
                 }
-                preparation.reserve_bytes(std::mem::size_of::<
-                    &filament_contract_model::CheckedSemanticNodeV2,
-                >() as u128)?;
-                found.try_reserve(1)?;
+                list_room(&mut found, |bytes| preparation.reserve_bytes(bytes as u128))??;
                 found.insert(at, node);
                 Ok::<_, WireGraphPreparationError>(())
             },

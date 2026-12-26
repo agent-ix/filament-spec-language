@@ -150,7 +150,7 @@ impl<V> NodeMap<V> {
                     Ok(position) => entries[position].1 = value,
                     Err(position) => {
                         caller.work(entries.len() - position)?;
-                        caller.table_room(entries)?;
+                        caller.room(entries)?;
                         entries.insert(position, ((owner, id), value));
                     }
                 }

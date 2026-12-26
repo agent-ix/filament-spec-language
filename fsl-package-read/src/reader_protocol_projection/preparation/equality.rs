@@ -16,6 +16,7 @@ use super::super::{
     BuildError, EqualityWitnessRefusal, WireIndex,
 };
 use super::id_order::{table_value, Budgeted, NodeOrders};
+use super::list_room::list_room;
 
 enum Seen {
     Existing(BTreeSet<CheckedNodeId>),
@@ -37,8 +38,7 @@ fn push<'id>(
     value: &'id CheckedNodeId,
 ) -> Result<(), WireGraphPreparationError> {
     budget.step()?;
-    budget.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-    values.try_reserve(1)?;
+    list_room(values, |bytes| budget.reserve_bytes(bytes as u128))??;
     values.push(value);
     Ok(())
 }
@@ -192,8 +192,7 @@ fn references_into<'term>(
 ) -> Result<(), WireGraphPreparationError> {
     visit_node_references_with(term, bounds, storage, &mut |id| {
         caller.step()?;
-        caller.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-        pending.try_reserve(1).map_err(|_| {
+        list_room(pending, |bytes| caller.reserve_bytes(bytes as u128))?.map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Exact(
                     std::mem::size_of::<&CheckedNodeId>() as u64,

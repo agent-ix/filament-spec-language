@@ -9,6 +9,7 @@ use ix_trace_rs::implements;
 use super::super::native_index::NativeLookup;
 use super::super::BuildError;
 use super::caller::{AdmissionStopped, ReaderProvision};
+use super::list_room::list_room;
 
 pub(in crate::reader_protocol_projection) trait TypeInspectionFunding:
     Copy
@@ -63,8 +64,8 @@ impl TypeInspectionFunding for &dyn ReaderProvision {
         ReaderProvision::work(self, units)
     }
     fn inspection_room<T>(self, values: &mut Vec<T>) -> Result<(), Self::Error> {
-        self.storage(std::mem::size_of::<T>())?;
-        self.allocation(values.try_reserve(1))
+        let grown = list_room(values, |bytes| self.storage(bytes))?;
+        self.allocation(grown)
     }
     fn inspection_copy_key(
         self,
@@ -411,47 +412,14 @@ impl<'a> MapFunding<'a> {
         }
     }
 
-    /// Reserve one more entry of `values`. The block grows in proportion to
-    /// its length, so filling a list copies each entry a bounded number of
-    /// times.
+    /// Make room for one more entry of `values`, reserved before it is
+    /// allocated.
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn room<T>(
         self,
         values: &mut Vec<T>,
     ) -> Result<(), BuildError> {
-        self.storage(std::mem::size_of::<T>())?;
-        self.grow(values)
-    }
-
-    #[implements("FR-752-AC-26")]
-    pub(in crate::reader_protocol_projection) fn table_room<T>(
-        self,
-        values: &mut Vec<T>,
-    ) -> Result<(), BuildError> {
-        match self {
-            Self::Diagnostic(_) => {
-                self.storage(256)?;
-                self.grow(values)
-            }
-            Self::Native(_) => self.room(values),
-        }
-    }
-
-    #[implements("FR-226-AC-13", "FR-752-AC-26")]
-    fn grow<T>(self, values: &mut Vec<T>) -> Result<(), BuildError> {
-        if let Self::Native(native) = self {
-            if values.len() == values.capacity() {
-                let requested = values
-                    .len()
-                    .checked_add(1)
-                    .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
-                    .ok_or_else(|| {
-                        native.overflow();
-                        BuildError::Preparation
-                    })?;
-                native.permit(requested).map_err(BuildError::from)?;
-            }
-        }
-        self.allocation(values.try_reserve(1))
+        let grown = list_room(values, |bytes| self.storage(bytes))?;
+        self.allocation(grown)
     }
 }
