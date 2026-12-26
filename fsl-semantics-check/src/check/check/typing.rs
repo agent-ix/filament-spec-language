@@ -4834,10 +4834,16 @@ impl<'a> Typer<'a> {
                 location,
             )));
         };
-        if first.value_type != typed.value_type {
-            return Err(mismatch(&typed.location));
+        let (left, right) = match frame.value_hint.as_deref() {
+            Some(value_type) => (
+                self.coerce(first, value_type)?,
+                self.coerce(typed, value_type)?,
+            ),
+            None => (first, typed),
+        };
+        if left.value_type != right.value_type {
+            return Err(mismatch(&right.location));
         }
-        let (left, right) = (first, typed);
         let exact = crate::check::exact_ops::Exact::new(self.bounds(), self.storage());
         let copy = |draft: &NodeDraft| {
             draft
