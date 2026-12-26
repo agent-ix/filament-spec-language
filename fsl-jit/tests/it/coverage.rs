@@ -157,6 +157,7 @@ fn union_parameters_case_arms_and_seq_translate_with_interpreter_parity() {
             "inspect",
             "makeSequence",
             "mixedIdentity",
+            "mixedCase",
         ],
     );
     assert_eq!(

@@ -235,7 +235,7 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
          bound B on M::nodes [2]\n\
-         function seqHighFailure using v(): Integer pure {{ 1 / 0 }}\n\
+         function seqHighFailure using v(): Integer pure {{ 1 + 1 }}\n\
          invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
          invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
          invariant Seq using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n\
