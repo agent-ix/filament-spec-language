@@ -144,10 +144,14 @@ replaces the other.
 For the observed-position root defined by FR-326, the watermark SHALL remain
 a premise and SHALL supply no position. The actual false atom decides the
 root at activation 0 with its absolute position in the decision support.
-An all-true open scope is pending with deadline `NextEvent`; an all-true
-incomplete closed scope is indeterminate with reason `IncompleteInput`.
-A complete closed scope over a nonempty all-true trace completes true
-with basis `closed-scope` and support from the admitted observations.
+An all-true open scope is pending with deadline `NextEvent`, including an
+empty open prefix. A closed scope with no admitted position is refused as
+an empty trace. An all-true incomplete closed scope is indeterminate with
+reason `IncompleteInput`. A complete closed scope over a nonempty all-true
+trace completes true with basis `closed-scope` when authenticated coverage
+reaches from the authoritative origin, including through admitted carried
+state. With a history cutoff and no such coverage, the result is
+indeterminate with reason `MissingHistory`.
 Its closure supplies no additional atom readings. The result identity and
 progress ledger use the same checked clause, clock, observation identities,
 and admitted progress as the other event-position readings.

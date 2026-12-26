@@ -438,14 +438,18 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   not let a later record revise; a `Timed` trace is complete up to its
   latest `through` (FR-642). A caller that wants a closed progressed trace
   asserts progress with scope `closed` before finishing.
-- **Observed-position root.** The event-position root defined by FR-326
-  SHALL report every false atom at its actual observation position. A
-  refused input or progress assertion SHALL leave the observation position
-  and carried state unchanged. A finite all-true prefix remains pending
+- **Observed-position root.** The session SHALL report every false atom
+  of the event-position root defined by FR-326 at its actual observation
+  position. When the session refuses an input or progress assertion, it
+  SHALL preserve the observation position and carried state. A finite all-true prefix remains pending
   until finish and finishes successfully when nonempty. Finishing emits no
   additional breach. Progressed sessions use FR-504's admitted scope.
   Checkpoint and resume preserve the first settled report, the admitted
   absolute position, and later breach delivery.
+  The session SHALL summarize observed predicates as it admits observations.
+  A progressed session SHALL retain the fingerprints needed by its next real
+  progress assertion under the existing progress coverage and storage limits.
+  Releasing an observation from the evaluator's tape leaves those limits in force.
 - **Retained state.** Each clause's evaluation is FR-820's carried
   `ClauseState`, advanced once per call. The session SHALL hold an
   admitted value only while a clause can still read it (FR-820 "Summarized

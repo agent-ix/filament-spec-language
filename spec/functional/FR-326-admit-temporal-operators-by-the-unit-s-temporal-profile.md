@@ -108,6 +108,8 @@ for negotiation whether the claim is bounded.
   activation is `on origin`, and the clause has no captures. S3 checks the
   shape and selected role. Emission and strict intake verify the configured
   event-position clock and its sequence authority (FSpec FR-090 and FR-370).
+  The runtime SHALL verify this binding for the selected occurrence before it
+  admits positions for the observed-position root.
   The root carries no interval or horizon.
 - When an operator carries no interval under a bounded profile, the check
   SHALL refuse `unsupported_construct`/`expression-form` at the operator's
