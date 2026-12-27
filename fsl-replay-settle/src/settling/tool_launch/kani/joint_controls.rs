@@ -36,6 +36,7 @@ enum Case {
     CallerDomain,
     CalleePreconditions,
     WrongTarget,
+    Split,
 }
 
 fn with_members(
@@ -200,7 +201,7 @@ fn with_members(
                 if index == 0 && matches!(case, Case::CallerDomain) {
                     "flag"
                 } else {
-                    "true"
+                    "u8::from(flag) <= 1"
                 },
             ),
             (
@@ -210,7 +211,7 @@ fn with_members(
                 if index == 0 && matches!(case, Case::CalleePreconditions) {
                     "flag"
                 } else {
-                    "true"
+                    "u8::from(!flag) <= 1"
                 },
             ),
             (
@@ -398,8 +399,13 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
     let owners = LaunchOwners::real();
     let ceiling = NonZeroU64::new(5_000_000_000).unwrap();
     let timeout = Duration::from_secs(60);
-    for case in [Case::Healthy, Case::CallerDomain, Case::CalleePreconditions] {
-        with_members(case, |invocation, entries, source, budget| {
+    for case in [
+        Case::Healthy,
+        Case::CallerDomain,
+        Case::CalleePreconditions,
+        Case::Split,
+    ] {
+        with_members(case, |invocation, mut entries, source, budget| {
             let intended_failure = match case {
                 Case::CallerDomain | Case::CalleePreconditions => {
                     let caller = invocation.scope().member_source(0).unwrap();
@@ -421,7 +427,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                         .unwrap();
                     Some(*line + u32::try_from(offset).unwrap())
                 }
-                Case::Healthy | Case::WrongTarget => None,
+                Case::Healthy | Case::WrongTarget | Case::Split => None,
             };
             let project = tempfile::tempdir().unwrap();
             let directory = project.path();
@@ -442,8 +448,11 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                 .current_dir(directory)
                 .env("CARGO_TARGET_DIR", directory.join("target"))
                 .arg("kani");
-            for selector in SELECTORS {
-                command.args(["--harness", selector, "--exact"]);
+            if matches!(case, Case::Split) {
+                entries.truncate(1);
+            }
+            for member in &entries {
+                command.args(["--harness", member.kani_selector().unwrap(), "--exact"]);
             }
             command
                 .args([
@@ -465,8 +474,15 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                     report_path: &report,
                     members: entries,
                 },
-            )
-            .unwrap();
+            );
+            if matches!(case, Case::Split) {
+                assert!(
+                    matches!(launched, Err(error) if error.kind() == io::ErrorKind::InvalidInput)
+                );
+                assert!(!report.exists());
+                return;
+            }
+            let launched = launched.unwrap();
             assert!(launched.launch.started, "{:?}", launched.launch.outcome);
             let (_, report) = launched
                 .report
