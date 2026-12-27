@@ -1826,6 +1826,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fsl-gpu"
+version = "0.1.0"
+dependencies = [
+ "filament-exact",
+ "ix-trace-rs",
+ "libloading",
+ "thiserror",
+]
+
+[[package]]
 name = "fsl-hybrid-reference"
 version = "0.1.0"
 dependencies = [
