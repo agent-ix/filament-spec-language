@@ -201,6 +201,14 @@ It SHALL refuse absent or replaced rows needed by a role's projection.
 The ordinary persisted path remains gated until it can retain and recover
 those original rows with the authored obligation.
 
+The current cvc5 1.4.2 Rational conditional-rank fixture agrees with the
+complete native oracle on both query statuses. Its Step proof is rejected at
+command 46, `la_generic`, with coefficients `(-1 1 1 1 -1 1/1)`. The
+command uses integer-valued conditional rank expressions. The current
+integer-strengthening check admits integer-sorted constants as atoms and
+does not establish integer sorting for these conditional atoms. This
+rejected proof does not qualify the authored exact induction route.
+
 Decimal qualification with the canonical representatives establishes
 parity for those inputs. Authored coefficients with extra zero padding can
 have different native scale-expansion charges despite equal coordinates.

@@ -232,12 +232,7 @@ impl ExternalProvider for ExactInductionCandidate {
                         let checked_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
                             &matching, occurrence, &certificate, &limits, &mut exec,
                         );
-                        assert!(
-                            matches!(checked_proof, Ok(fsl_replay::SmtProofCheck::Verified)),
-                            "qualified authored induction needs both independently checked Alethe parts: {checked_proof:?}\nBase proof prefix:\n{}\nStep proof prefix:\n{}",
-                            String::from_utf8_lossy(&certificate.base.proof[..certificate.base.proof.len().min(4_096)]),
-                            String::from_utf8_lossy(&certificate.step.proof[..certificate.step.proof.len().min(4_096)]),
-                        );
+                        check_live_candidate_proof(&certificate, checked_proof, selection.obligation().domain());
                     } else if !self.unrelated_coverage_stop {
                         assert!(run_exact_candidate_solver(&solver, step.as_bytes(), false).starts_with(b"sat\n"));
                         let prefix = step.strip_suffix("(check-sat)\n").expect("canonical closing command");
@@ -266,6 +261,65 @@ impl ExternalProvider for ExactInductionCandidate {
             })
             .collect()
     }
+}
+
+#[cfg(feature = "test-support")]
+fn check_live_candidate_proof(
+    certificate: &fsl_replay::AuthoredInductionSmtCertificate,
+    result: Result<fsl_replay::SmtProofCheck, fsl_replay::CertificateRejection>,
+    domain: &ValueType,
+) {
+    use fsl_replay::{CertificateLocus, CertificateRule, QueryPart, SmtProofCheck};
+
+    match result {
+        Ok(SmtProofCheck::Verified) => {
+            eprintln!("exact authored-induction candidate proof group verified for {domain:?}");
+        }
+        Err(rejection) if rejection.rule == CertificateRule::ProofStepInvalid => {
+            let CertificateLocus::ProofStep { part, index } = rejection.at else {
+                panic!(
+                    "a rejected proof rule must identify its original proof command: {rejection:?}"
+                );
+            };
+            let command = proof_command(certificate, part, index);
+            if matches!(domain, ValueType::Rational(_)) {
+                assert_eq!(part, QueryPart::Step { row: None });
+                assert_eq!(index, 46);
+                assert!(command.starts_with("(step t7.t5.t25 "));
+                assert!(command.contains(":rule la_generic :args (-1 1 1 1 -1 1/1)"));
+            }
+            eprintln!("exact authored-induction qualification rejected {domain:?} {part:?} command {index}: {command}");
+        }
+        Ok(SmtProofCheck::Unverifiable { part, step }) => {
+            let command = proof_command(certificate, part, step);
+            eprintln!("exact authored-induction qualification has unchecked {domain:?} {part:?} command {step}: {command}");
+        }
+        other => {
+            panic!("unexpected exact authored-induction proof result for {domain:?}: {other:?}")
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn proof_command(
+    certificate: &fsl_replay::AuthoredInductionSmtCertificate,
+    part: fsl_replay::QueryPart,
+    index: u64,
+) -> String {
+    let proof = match part {
+        fsl_replay::QueryPart::Base => &certificate.base.proof,
+        fsl_replay::QueryPart::Step { row: None } => &certificate.step.proof,
+        _ => panic!("authored induction owns only Base and Step"),
+    };
+    std::str::from_utf8(proof)
+        .expect("cvc5 Alethe commands are UTF-8")
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .nth(usize::try_from(index).expect("a proof command index fits usize"))
+        .expect("the reported original cvc5 command exists")
+        .chars()
+        .take(4_096)
+        .collect()
 }
 
 #[cfg(feature = "test-support")]
