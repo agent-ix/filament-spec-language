@@ -242,7 +242,7 @@ fn check_foreign_obligation(
         request.package().bytes(),
         &filament_contract_model::CheckedPackageEvidence::new(),
         &Default::default(),
-        Default::default(),
+        fsl_package::V2ReadLimits::fixture(),
         exec.bounds(),
         exec.builder(),
     )
