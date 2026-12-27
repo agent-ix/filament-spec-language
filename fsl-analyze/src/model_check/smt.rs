@@ -136,7 +136,7 @@ impl<'a> BoundSmtProofRequest<'a> {
     /// The request is unlinked, or a required query refused or stopped. A
     /// partial group supplies no authorization.
     #[implements("FR-950-AC-6")]
-    pub fn prepare_legacy_temporal_queries(
+    pub(crate) fn prepare_legacy_temporal_queries(
         &mut self,
         exec: &mut EvalContext<'_>,
     ) -> Result<PreparedLegacyTemporalQueries, fsl_replay::SmtEncodingRefusal> {
@@ -255,8 +255,7 @@ pub enum TemporalSmtEvidenceError {
 
 impl TemporalSmtOutcomeEvidence {
     pub(crate) fn needs_legacy_temporal_preparation(&self) -> bool {
-        !self.legacy_temporal_prepared
-            && matches!(self.value, TemporalSmtEvidenceValue::Proof { .. })
+        !self.legacy_temporal_prepared && self.conclusive_proof_basis().is_some()
     }
 
     pub(crate) fn belongs_to_provider_selection(&self, binding: &Arc<()>) -> bool {

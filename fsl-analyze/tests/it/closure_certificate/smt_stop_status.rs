@@ -30,6 +30,8 @@ enum LinkedTemporal {
     UnsealedComparison,
     Model(&'static [u8]),
     PreparedModel(&'static [u8]),
+    CheckerBudgetStop,
+    WrongPreparationContext,
     ProbeMismatch,
     ToolLost,
 }
@@ -73,10 +75,42 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
 
         let root = TestRoot::with_cancel(cancel);
         let mut exec = root.exec();
-        let mut bound = selected
+        let bound = selected
             .bind(&exec)
             .unwrap()
             .expect("the selected model subject binds");
+        if matches!(self, Self::WrongPreparationContext) {
+            use fsl_analyze::provider::TemporalSmtFailure;
+            use fsl_eval::automaton::PolicyStateError;
+            use fsl_replay::{SmtEncodingRefusal, SmtQueryKind};
+
+            request
+                .exec()
+                .bounds()
+                .cancel()
+                .cancel(filament_exact::CancelCause::Deadline);
+            let foreign = TestRoot::new();
+            let mut foreign_exec = foreign.exec();
+            let raw = bound.certificate_request();
+            fsl_replay::encode_smt_query(
+                &raw.subject,
+                raw.item,
+                SmtQueryKind::Unrolling { depth: 3 },
+                &raw.smt_encoding,
+                &mut foreign_exec,
+            )
+            .expect("an independent context can still encode the raw query");
+            let Err(
+                cause @ (TemporalSmtFailure::Subject(PolicyStateError::Stopped(_))
+                | TemporalSmtFailure::Encoding(SmtEncodingRefusal::Stopped(_))),
+            ) = request.prepare_legacy_temporal_queries(item.index())
+            else {
+                panic!("the caller's cancelled bounds must deny preparation");
+            };
+            return Ok(vec![request
+                .temporal_smt_failure(item.index(), cause)
+                .unwrap()]);
+        }
         use fsl_analyze::provider::SmtToolUnavailable;
         let tool_failure = match self {
             Self::ProbeMismatch => Some(SmtToolUnavailable::VersionMismatch {
@@ -91,26 +125,61 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
                 .smt_tool_unavailable(item.index(), failure, None)
                 .unwrap()]);
         }
+        if matches!(self, Self::CheckerBudgetStop) {
+            let outcome = fsl_replay::SmtProofOutcome {
+                basis: selected.proof_basis(),
+                certificate: Some(fsl_replay::SmtProofCertificate::BoundedComplete {
+                    format: fsl_replay::ProofFormat::Alethe,
+                    unrolling: fsl_replay::RefutedQuery {
+                        query: Vec::new(),
+                        proof: Vec::new(),
+                    },
+                }),
+            };
+            let limits = fsl_replay::CertificateCheckLimits {
+                max_certificate_bytes: 0,
+                ..*selected.certificate_limits()
+            };
+            let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+                &bound,
+                Ok(&outcome),
+                Vec::new(),
+                &limits,
+                owner,
+                &mut exec,
+            )
+            .expect("the checker byte stop is retained in the outcome");
+            return Ok(vec![request
+                .temporal_smt_answer(item.index(), evidence)
+                .unwrap()]);
+        }
         let status = match self {
             Self::ComparisonStop { .. } => SolverStatus::StoppedAtWallClockLimit,
             Self::Model(model) | Self::PreparedModel(model) => {
-                if matches!(self, Self::PreparedModel(_)) {
-                    let prepared = bound.prepare_legacy_temporal_queries(&mut exec).unwrap();
+                let prepared_bound;
+                let model_bound = if matches!(self, Self::PreparedModel(_)) {
+                    let (authorized, prepared) = request
+                        .prepare_legacy_temporal_queries(item.index())
+                        .unwrap();
                     let [(fsl_replay::SmtQueryKind::Unrolling { depth: 3 }, bytes)] =
                         prepared.queries()
                     else {
                         panic!("one canonical query at the negotiated depth");
                     };
                     assert!(bytes.ends_with(b"(check-sat)\n"));
-                }
-                if let Some(candidate) = bound
+                    prepared_bound = authorized;
+                    &prepared_bound
+                } else {
+                    &bound
+                };
+                if let Some(candidate) = model_bound
                     .initial_model_counterexample(model, &mut exec)
                     .unwrap()
                 {
                     return Ok(vec![request
                         .temporal_smt_counterexample(
                             item.index(),
-                            &bound,
+                            model_bound,
                             fsl_replay::SmtQueryKind::Unrolling { depth: 3 },
                             candidate,
                             fsl_replay::CrossCheckRun::Absent { tool: "z3".into() },
@@ -423,6 +492,33 @@ fn linked_temporal_model_refutation_requires_native_replay() {
         short_prefix.records[0].value()
     );
     assert!(short_prefix.counterexamples.is_empty());
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-68")]
+fn linked_temporal_unprepared_checker_stop_is_retained() {
+    let result = linked_temporal_result(
+        "always[0,3] holds(c.value <= 3)",
+        LinkedTemporal::CheckerBudgetStop,
+    );
+    assert!(
+        matches!(result.records[0].value(), TerminalValue::Incomplete(_)),
+        "the FR-314 byte stop remains an incomplete result: {:?}",
+        result.records[0].value()
+    );
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-68")]
+fn linked_temporal_preparation_uses_caller_cancellation() {
+    let result = linked_temporal_result(
+        "always[0,3] holds(c.value <= 3)",
+        LinkedTemporal::WrongPreparationContext,
+    );
+    assert!(matches!(
+        result.records[0].value(),
+        TerminalValue::Incomplete(_)
+    ));
 }
 
 #[test]

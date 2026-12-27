@@ -13,7 +13,8 @@ use super::{
 use crate::analyze::document::{DocumentSelection, SubjectSelection};
 use crate::analyze::{AnalyzeLimits, AnalyzeRefusal, ClaimItem, ClauseSubject, Engines, ItemForm};
 use crate::model_check::smt::{
-    BoundSmtProofRequest, TemporalSmtEvidenceError, TemporalSmtOutcomeEvidence,
+    BoundSmtProofRequest, PreparedLegacyTemporalQueries, TemporalSmtEvidenceError,
+    TemporalSmtOutcomeEvidence,
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Bounds, StorageBudget};
@@ -110,6 +111,22 @@ impl TemporalSmtSelection<'_> {
 
     pub(super) fn projection(&self) -> &TemporalProviderItem<'_> {
         &self.selected
+    }
+
+    fn prepare_legacy_temporal_queries(
+        &self,
+        bounds: &Bounds,
+        storage: StorageBudget,
+    ) -> Result<(BoundSmtProofRequest<'_>, PreparedLegacyTemporalQueries), TemporalSmtFailure> {
+        let mut exec = EvalContext::route_root_with_owner(bounds, storage);
+        let mut bound = self
+            .bind(&exec)
+            .map_err(TemporalSmtFailure::Subject)?
+            .ok_or(TemporalSmtFailure::NoSubject)?;
+        let prepared = bound
+            .prepare_legacy_temporal_queries(&mut exec)
+            .map_err(TemporalSmtFailure::Encoding)?;
+        Ok((bound, prepared))
     }
 
     fn accepts(&self, evidence: &TemporalSmtOutcomeEvidence) -> bool {
@@ -242,6 +259,24 @@ impl Contribution {
 }
 
 impl ProviderRequest<'_> {
+    /// Prepare the canonical legacy queries and bound evidence owner for this
+    /// request item under the caller's bounds, cancellation and storage.
+    ///
+    /// # Errors
+    /// The index has no checked temporal selection, or binding or encoding
+    /// refused or stopped under the original execution owner.
+    #[implements("FR-950-AC-6")]
+    pub fn prepare_legacy_temporal_queries(
+        &self,
+        index: RequestIndex,
+    ) -> Result<(BoundSmtProofRequest<'_>, PreparedLegacyTemporalQueries), TemporalSmtFailure> {
+        let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
+            return Err(TemporalSmtFailure::NoSubject);
+        };
+        let caller = self.exec();
+        selected.prepare_legacy_temporal_queries(caller.bounds(), caller.builder().clone())
+    }
+
     /// Join the existing FSL-checked SMT outcome to its provider-local item.
     #[implements("FR-950-AC-6")]
     pub fn temporal_smt_answer(
@@ -707,18 +742,9 @@ pub(super) fn finish(
     // Older linked providers encode outside the bound request. Recheck only
     // their positive contributions with the caller's bounds and storage.
     if evidence.needs_legacy_preparation() {
-        let mut preparation =
-            EvalContext::route_root_with_owner(exec.bounds(), exec.builder().clone());
-        let prepared = target
-            .bind(&preparation)
-            .map_err(TemporalSmtFailure::Subject)
-            .and_then(|bound| bound.ok_or(TemporalSmtFailure::NoSubject))
-            .and_then(|mut bound| {
-                bound
-                    .prepare_legacy_temporal_queries(&mut preparation)
-                    .map_err(TemporalSmtFailure::Encoding)
-            });
-        if let Err(cause) = prepared {
+        if let Err(cause) =
+            target.prepare_legacy_temporal_queries(exec.bounds(), exec.builder().clone())
+        {
             evidence = Contribution::Failure {
                 binding: Arc::clone(&target.selected.binding),
                 cause,

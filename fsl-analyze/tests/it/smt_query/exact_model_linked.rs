@@ -24,9 +24,9 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, CrossCheckRun, ModelCheckItem, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceSubject, ModelTraceValue, SmtProofOutcome, SmtQueryKind, TemporalCounterexample,
-    TerminalValue,
+    CounterexampleKind, CrossCheckRun, InconclusiveCause, ModelCheckItem, ModelCheckOutcome,
+    ModelTraceObservation, ModelTraceSubject, ModelTraceValue, ProofFormat, RefutedQuery,
+    SmtProofCertificate, SmtProofOutcome, SmtQueryKind, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
@@ -56,7 +56,9 @@ struct ExactProvider {
 }
 
 #[derive(Debug)]
-struct UnpreparedLegacyProvider;
+struct UnpreparedLegacyProvider {
+    supplied_certificate: bool,
+}
 
 impl ExternalProvider for UnpreparedLegacyProvider {
     fn settle(
@@ -75,10 +77,20 @@ impl ExternalProvider for UnpreparedLegacyProvider {
         let caller = request.exec();
         let mut exec =
             EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
-        let first_bound = first.bind(&exec).unwrap().unwrap();
+        let foreign = crate::route::TestRoot::new();
+        let mut foreign_exec = foreign.exec();
+        let first_bound = first.bind(&foreign_exec).unwrap().unwrap();
         let bare_proof = SmtProofOutcome {
             basis: first.proof_basis(),
-            certificate: None,
+            certificate: self
+                .supplied_certificate
+                .then(|| SmtProofCertificate::BoundedComplete {
+                    format: ProofFormat::Alethe,
+                    unrolling: RefutedQuery {
+                        query: b"(check-sat)\n".to_vec(),
+                        proof: Vec::new(),
+                    },
+                }),
         };
         let evidence = temporal_smt_outcome_evidence(
             &first_bound,
@@ -86,14 +98,14 @@ impl ExternalProvider for UnpreparedLegacyProvider {
             Vec::new(),
             first.certificate_limits(),
             owner,
-            &mut exec,
+            &mut foreign_exec,
         )
         .expect("the control assembles a certificate-free result before admission");
         let proof = request
             .temporal_smt_answer(proof.index(), evidence)
             .unwrap();
 
-        let second_bound = second.bind(&exec).unwrap().unwrap();
+        let second_bound = second.bind(&foreign_exec).unwrap().unwrap();
         let candidate = second
             .exact_model_qualification(&mut exec)
             .unwrap()
@@ -360,9 +372,16 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         }),
     )
     .expect("the linked fixture registration admits");
-    let unprepared =
-        Engine::trusted_linked_smt(descriptor, tool, Box::new(UnpreparedLegacyProvider))
-            .expect("the legacy control uses the same linked registration");
+    let unprepared = |supplied_certificate| {
+        Engine::trusted_linked_smt(
+            descriptor.clone(),
+            tool.clone(),
+            Box::new(UnpreparedLegacyProvider {
+                supplied_certificate,
+            }),
+        )
+        .expect("the legacy control uses the same linked registration")
+    };
     assert_eq!(lookalike.manifest_wire(), trusted.manifest_wire());
     let run = |engine| {
         let mut engines = Engines::fsl().expect("native FSL engines register");
@@ -431,7 +450,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     );
     assert!(denied.counterexamples.is_empty());
 
-    let denied = run(unprepared);
+    let denied = run(unprepared(false));
     assert_eq!(denied.records.len(), 2);
     assert!(
         denied
@@ -442,6 +461,17 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         denied.records
     );
     assert!(denied.counterexamples.is_empty());
+
+    let rejected = run(unprepared(true));
+    assert!(matches!(
+        rejected.records[0].value().native_value(),
+        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+    ));
+    assert!(matches!(
+        rejected.records[1].value().native_value(),
+        TerminalValue::Unsupported(_)
+    ));
+    assert!(rejected.counterexamples.is_empty());
 
     let result = run(trusted);
     assert_eq!(result.records.len(), 2);
