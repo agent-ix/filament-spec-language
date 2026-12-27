@@ -30,7 +30,7 @@ function Submit using v(flag: Boolean): Boolean pure { Eligible(flag) or not Eli
 "#;
 const SELECTORS: [&str; 2] = ["submit", "eligible"];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Case {
     Healthy,
     CallerDomain,
@@ -399,6 +399,8 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
     let owners = LaunchOwners::real();
     let ceiling = NonZeroU64::new(5_000_000_000).unwrap();
     let timeout = Duration::from_secs(60);
+    let solver = "cadical";
+    let unwind = "4";
     for case in [
         Case::Healthy,
         Case::CallerDomain,
@@ -440,6 +442,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             fs::write(directory.join("src/lib.rs"), source).unwrap();
             let report = directory.join("report.json");
             let mut tool = RegisteredProofTool::kani(&launcher, budget).unwrap();
+            let mut versions = None;
             for _ in 0..2 {
                 let observed = tool.observe_kani(timeout, ceiling, &owners).unwrap();
                 assert!(
@@ -463,9 +466,10 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                     "version observation cleanup: {:?}",
                     observed.memory.enforcement_error
                 );
+                versions = super::super::versions::parse_kani_versions(&streams.merged_text());
                 assert!(
-                    super::super::versions::parse_kani_versions(&streams.merged_text()).is_some(),
-                    "unrecognized version output: {:?}",
+                    versions.is_some(),
+                    "unrecognized versions: {:?}",
                     streams.merged_text()
                 );
             }
@@ -492,9 +496,14 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                     "stubbing",
                     "-Z",
                     "unstable-options",
+                    "--solver",
+                    solver,
+                    "--unwind",
+                    unwind,
                     "--export-json",
                 ])
                 .arg(&report);
+            let started_at = Instant::now();
             let launched = run_kani_members(
                 command,
                 timeout,
@@ -507,6 +516,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                     members: entries,
                 },
             );
+            let elapsed = started_at.elapsed();
             if matches!(case, Case::Split) {
                 assert!(
                     matches!(launched, Err(error) if error.kind() == io::ErrorKind::InvalidInput)
@@ -550,11 +560,31 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                 assert_eq!(caller.status, KaniHarnessStatus::Success);
             }
             assert_eq!(report[1].report.status, KaniHarnessStatus::Success);
+            let settled = settle_linked_proof(invocation, launched.proofs).is_ok();
             assert_eq!(
-                settle_linked_proof(invocation, launched.proofs).is_ok(),
+                settled,
                 matches!(case, Case::Healthy),
                 "{:?}",
                 launched.launch.outcome
+            );
+            eprintln!(
+                "{}",
+                json!({
+                    "case": format!("{case:?}"),
+                    "selectors": SELECTORS,
+                    "admitted_inputs": [false, true],
+                    "tool_versions": versions,
+                    "solver": solver,
+                    "unwind": unwind,
+                    "requested_bytes": confirmed.requested_bytes().get(),
+                    "effective_bytes": confirmed.effective_bytes().get(),
+                    "wall_limit_seconds": timeout.as_secs(),
+                    "monitored_invocation_seconds": elapsed.as_secs_f64(),
+                    "peak_group_bytes": launched.launch.memory.peak_resident_bytes,
+                    "peak_memory_source": launched.launch.memory.source,
+                    "reached_failing_line": intended_failure,
+                    "settled_proof": settled,
+                })
             );
         });
     }
