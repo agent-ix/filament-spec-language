@@ -505,7 +505,7 @@ fn linked_temporal_unprepared_checker_stop_is_retained() {
         matches!(
             result.records[0].value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.cause == fsl_foundation::stop_record::StopCause::InputLimit
+                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                     && stop.setting == Some("certificate_check.max_certificate_bytes")
                     && stop.bound == Some(0)
         ),
