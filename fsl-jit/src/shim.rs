@@ -125,6 +125,24 @@ pub(crate) struct TupleProjectData {
     pub(crate) position: usize,
 }
 
+pub(crate) struct BuildRecordData {
+    pub(crate) declaration: filament_exact::NodeKey,
+    pub(crate) slots: Vec<filament_checked::node::RecordSlot<filament_checked::node::NodeId>>,
+}
+
+pub(crate) struct BuildTupleData {
+    pub(crate) declaration: filament_exact::NodeKey,
+}
+
+pub(crate) struct BuildUnionData {
+    pub(crate) declaration: filament_exact::NodeKey,
+    pub(crate) member: usize,
+}
+
+pub(crate) struct BuildCollectionData<'p> {
+    pub(crate) collection_type: &'p filament_exact::CollectionType,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

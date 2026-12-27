@@ -117,6 +117,10 @@ pub(crate) fn emit<'g>(
             field_shim: shim.field(),
             contains_shim: shim.contains(),
             tuple_project_shim: shim.tuple_project(),
+            build_record_shim: shim.build_record(),
+            build_tuple_shim: shim.build_tuple(),
+            build_union_shim: shim.build_union(),
+            build_collection_shim: shim.build_collection(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -260,6 +264,10 @@ struct Emit<'b, 'm, 'g> {
     field_shim: FuncId,
     contains_shim: FuncId,
     tuple_project_shim: FuncId,
+    build_record_shim: FuncId,
+    build_tuple_shim: FuncId,
+    build_union_shim: FuncId,
+    build_collection_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -1251,6 +1259,78 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                     declaration: declaration.clone(),
                     position: *position,
                 },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::BuildRecord { declaration, slots }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.build_record_shim,
+                crate::shim::BuildRecordData {
+                    declaration: declaration.clone(),
+                    slots: slots.clone(),
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::BuildTuple { declaration }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.build_tuple_shim,
+                crate::shim::BuildTupleData {
+                    declaration: declaration.clone(),
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::BuildUnion {
+                    declaration,
+                    member,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.build_union_shim,
+                crate::shim::BuildUnionData {
+                    declaration: declaration.clone(),
+                    member: *member,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::BuildCollection { collection_type }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.build_collection_shim,
+                crate::shim::BuildCollectionData { collection_type },
                 operands,
                 location,
                 sites,

@@ -31,10 +31,11 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
-    divide, BuildValueData, ContainsData, DecimalOperationData, DivideOperationData,
-    EqualityOperationData, FieldData, FrameArgumentData, NamedAllInstancesData, Op,
-    OrderOperationData, PopulationObjectsData, RationalOperationData, SequencePushData, ShimOp,
-    TupleProjectData, UnionMemberData, UnionPayloadData,
+    divide, BuildCollectionData, BuildRecordData, BuildTupleData, BuildUnionData, BuildValueData,
+    ContainsData, DecimalOperationData, DivideOperationData, EqualityOperationData, FieldData,
+    FrameArgumentData, NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData,
+    RationalOperationData, SequencePushData, ShimOp, TupleProjectData, UnionMemberData,
+    UnionPayloadData,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1288,6 +1289,91 @@ impl KernelState<'_, '_> {
         .into_owned(self.exec)?;
         self.builders[index].push(value);
         Ok(handle)
+    }
+
+    pub(crate) fn run_build_record(
+        &mut self,
+        data: &BuildRecordData,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.builders.len())
+            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+        let arguments = std::mem::take(&mut self.builders[index]);
+        let built = construct_record(
+            self.types,
+            &data.declaration,
+            &data.slots,
+            arguments,
+            self.exec,
+        )?;
+        store(&mut self.values, self.exec, &built)
+    }
+
+    pub(crate) fn run_build_tuple(
+        &mut self,
+        data: &BuildTupleData,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.builders.len())
+            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+        let arguments = std::mem::take(&mut self.builders[index]);
+        let built = construct_tuple(self.types, &data.declaration, arguments, self.exec)?;
+        store(&mut self.values, self.exec, &built)
+    }
+
+    pub(crate) fn run_build_union(
+        &mut self,
+        data: &BuildUnionData,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.builders.len())
+            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+        let arguments = std::mem::take(&mut self.builders[index]);
+        let shape = self
+            .types
+            .composite(&data.declaration, self.exec.bounds(), self.exec.builder())?
+            .map(|value| value.shape());
+        let binding = match shape {
+            Some(CompositeShape::Union(members)) => members
+                .get(data.member)
+                .filter(|member| member.positions().len() == arguments.len())
+                .and_then(|member| member.member())
+                .cloned(),
+            _ => None,
+        }
+        .ok_or(Halt::Fault("jit-union-member-resolves"))?;
+        let built = completed(UnionValue::construct_admitted(
+            binding,
+            arguments,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &built)
+    }
+
+    pub(crate) fn run_build_collection(
+        &mut self,
+        data: &BuildCollectionData<'_>,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.builders.len())
+            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+        let arguments = std::mem::take(&mut self.builders[index]);
+        let formed = completed(form(
+            data.collection_type,
+            arguments,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &formed)
     }
 
     pub(crate) fn run_union_is_member(

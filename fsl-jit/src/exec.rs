@@ -614,6 +614,36 @@ typed_shim!(
     }
 );
 typed_shim!(
+    build_record_shim,
+    crate::shim::BuildRecordData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::BuildRecordData>,
+     a,
+     _| state.run_build_record(&record.data, a)
+);
+typed_shim!(
+    build_tuple_shim,
+    crate::shim::BuildTupleData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::BuildTupleData>, a, _| {
+        state.run_build_tuple(&record.data, a)
+    }
+);
+typed_shim!(
+    build_union_shim,
+    crate::shim::BuildUnionData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::BuildUnionData>, a, _| {
+        state.run_build_union(&record.data, a)
+    }
+);
+typed_shim!(
+    build_collection_shim,
+    crate::shim::BuildCollectionData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::BuildCollectionData<'static>>,
+     a,
+     _| state.run_build_collection(&record.data, a)
+);
+typed_shim!(
     union_is_member_shim,
     crate::shim::UnionMemberData<'static>,
     |state: &mut KernelState<'_, '_>,
@@ -689,6 +719,10 @@ pub(crate) struct Shim {
     field: FuncId,
     contains: FuncId,
     tuple_project: FuncId,
+    build_record: FuncId,
+    build_tuple: FuncId,
+    build_union: FuncId,
+    build_collection: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -803,6 +837,18 @@ impl Shim {
     }
     pub(crate) fn tuple_project(&self) -> FuncId {
         self.tuple_project
+    }
+    pub(crate) fn build_record(&self) -> FuncId {
+        self.build_record
+    }
+    pub(crate) fn build_tuple(&self) -> FuncId {
+        self.build_tuple
+    }
+    pub(crate) fn build_union(&self) -> FuncId {
+        self.build_union
+    }
+    pub(crate) fn build_collection(&self) -> FuncId {
+        self.build_collection
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -922,6 +968,13 @@ impl Machine {
         builder.symbol("fsl_jit_field", field_shim as *const u8);
         builder.symbol("fsl_jit_contains", contains_shim as *const u8);
         builder.symbol("fsl_jit_tuple_project", tuple_project_shim as *const u8);
+        builder.symbol("fsl_jit_build_record", build_record_shim as *const u8);
+        builder.symbol("fsl_jit_build_tuple", build_tuple_shim as *const u8);
+        builder.symbol("fsl_jit_build_union", build_union_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_build_collection",
+            build_collection_shim as *const u8,
+        );
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -1106,6 +1159,22 @@ impl Machine {
         let tuple_project = module
             .declare_function("fsl_jit_tuple_project", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let build_record = module
+            .declare_function("fsl_jit_build_record", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_tuple = module
+            .declare_function("fsl_jit_build_tuple", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_union = module
+            .declare_function("fsl_jit_build_union", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_collection = module
+            .declare_function(
+                "fsl_jit_build_collection",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -1191,6 +1260,10 @@ impl Machine {
                 field,
                 contains,
                 tuple_project,
+                build_record,
+                build_tuple,
+                build_union,
+                build_collection,
                 frame_start,
                 frame_argument,
                 frame_enter,
