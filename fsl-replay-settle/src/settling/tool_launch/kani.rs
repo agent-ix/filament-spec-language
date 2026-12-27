@@ -10,6 +10,7 @@ use std::{
 
 use filament_process_runner::{
     launch::{BoundedLaunch, LaunchOutcome, ProofLaunchOptions},
+    memory::ProofMemoryCeiling,
     owners::LaunchOwners,
     proof::ProofBudget,
 };
@@ -53,7 +54,7 @@ pub struct KaniLaunchSelection<'a, 'site> {
 pub struct KaniLaunchResult {
     /// Actual monitored launcher result including stops and diagnostics.
     pub launch: BoundedLaunch,
-    /// Child memory applied to this launch.
+    /// Confirmed effective child memory, or the request if startup could not confirm it.
     pub memory_bytes: NonZeroU64,
     /// The bytes and sole parse of this launch's actual report.
     pub report: Result<Option<KaniCapturedReport>, KaniReportRefusal>,
@@ -131,7 +132,7 @@ pub fn run_kani_members(
     let child = budget
         .child(Some(memory_ceiling))
         .map_err(|_| io::Error::from(io::ErrorKind::Interrupted))?;
-    let memory_bytes = child.memory_bytes();
+    let requested_memory = child.memory_bytes();
     let launch = child.launch(
         command,
         phase_limit,
@@ -139,6 +140,10 @@ pub fn run_kani_members(
         ProofLaunchOptions::default(),
         owners,
     )?;
+    let memory_bytes = launch
+        .memory
+        .proof_ceiling
+        .map_or(requested_memory, ProofMemoryCeiling::effective_bytes);
     let report = if launch.started
         && launch.memory_stop.is_none()
         && matches!(launch.outcome, LaunchOutcome::Completed { .. })

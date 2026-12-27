@@ -397,7 +397,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
         PathBuf::from,
     );
     let owners = LaunchOwners::real();
-    let ceiling = NonZeroU64::new(4_999_999_488).unwrap();
+    let ceiling = NonZeroU64::new(5_000_000_000).unwrap();
     let timeout = Duration::from_secs(60);
     for case in [
         Case::Healthy,
@@ -516,6 +516,14 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             }
             let launched = launched.unwrap();
             assert!(launched.launch.started, "{:?}", launched.launch.outcome);
+            let confirmed = launched
+                .launch
+                .memory
+                .proof_ceiling
+                .expect("the launched proof must confirm its memory ceiling");
+            assert_eq!(confirmed.requested_bytes(), ceiling);
+            assert!(confirmed.effective_bytes() < ceiling);
+            assert_eq!(launched.memory_bytes, confirmed.effective_bytes());
             let (_, report) = launched
                 .report
                 .unwrap()
