@@ -66,9 +66,9 @@ impl ExecutorInvariant {
     #[must_use]
     pub const fn invariant(self) -> &'static str {
         match self {
-            Self::ValueHandleOverflow => "jit-value-handle-overflow",
-            Self::LiveOccurrencesUnderflow => "jit-live-occurrences-do-not-underflow",
-            Self::CallFrameIndex => "jit-call-frame-index",
+            Self::ValueHandleOverflow => "executor-value-handle-overflow",
+            Self::LiveOccurrencesUnderflow => "executor-live-occurrences-do-not-underflow",
+            Self::CallFrameIndex => "executor-call-frame-index",
         }
     }
 }
@@ -211,7 +211,7 @@ impl Operand {
     fn integer(&self) -> Result<&Integer, Halt> {
         match self.get() {
             Value::Integer(integer) => Ok(integer),
-            _ => Err(Halt::Fault("jit-integer-handle-is-valid")),
+            _ => Err(Halt::Fault("executor-integer-handle-is-valid")),
         }
     }
 
@@ -231,7 +231,7 @@ fn held(values: &[StorageBox<Value>], handle: i64) -> Result<StorageBox<Value>, 
         .ok()
         .and_then(|index| values.get(index))
         .cloned()
-        .ok_or(Halt::Fault("jit-value-handle-is-valid"))
+        .ok_or(Halt::Fault("executor-value-handle-is-valid"))
 }
 
 /// A bounded integer operand: a register word, or an exact table value.
@@ -270,14 +270,14 @@ fn scalar_operand(
 fn rational(value: &Value) -> Result<&Rational, Halt> {
     match value {
         Value::Rational(value) => Ok(value),
-        _ => Err(Halt::Fault("jit-rational-handle-is-valid")),
+        _ => Err(Halt::Fault("executor-rational-handle-is-valid")),
     }
 }
 
 fn decimal(value: &Value) -> Result<&Decimal, Halt> {
     match value {
         Value::Decimal(value) => Ok(value),
-        _ => Err(Halt::Fault("jit-decimal-handle-is-valid")),
+        _ => Err(Halt::Fault("executor-decimal-handle-is-valid")),
     }
 }
 
@@ -323,7 +323,7 @@ fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usiz
     usize::try_from(handle)
         .ok()
         .filter(|index| iterations.get(*index).is_some_and(Option::is_some))
-        .ok_or(Halt::Fault("jit-iteration-handle-is-valid"))
+        .ok_or(Halt::Fault("executor-iteration-handle-is-valid"))
 }
 
 /// The stop a bounded interval membership test reports instead of an answer,
@@ -353,7 +353,7 @@ fn iteration_halt(halt: fsl_eval::value::collections::ValueCollectionHalt) -> Ha
             Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
         ),
         fsl_eval::value::collections::ValueCollectionHalt::OnlyNotOne { .. } => {
-            Halt::Fault("jit-only-cardinality-family-result-unimplemented")
+            Halt::Fault("executor-only-cardinality-family-result-unimplemented")
         }
     }
 }
@@ -366,29 +366,31 @@ fn edge_targets(
 ) -> Result<Vec<ObjectReference>, Halt> {
     let declared = types
         .attributes(current.object_type().clone())
-        .ok_or(Halt::Fault("jit-reaches-object-attributes-are-declared"))?;
+        .ok_or(Halt::Fault(
+            "executor-reaches-object-attributes-are-declared",
+        ))?;
     let attribute = declared
         .iter()
         .find(|attribute| attribute.stands_for(edge))
         .ok_or(Halt::Fault(
-            "jit-reaches-edge-is-declared-on-current-object",
+            "executor-reaches-edge-is-declared-on-current-object",
         ))?;
     let field = attribute.field();
     let slot = environment
         .attribute(types, current, edge)
-        .ok_or(Halt::Fault("jit-reaches-edge-slot-is-present"))?;
+        .ok_or(Halt::Fault("executor-reaches-edge-slot-is-present"))?;
     match field.value_type() {
         ValueType::Reference(_) => match (slot, field.presence()) {
             (FieldValue::Present(Value::Reference(reference)), _) => Ok(vec![reference.clone()]),
             (FieldValue::Absent | FieldValue::Null, Presence::Optional) => Ok(Vec::new()),
             _ => Err(Halt::Fault(
-                "jit-reaches-reference-slot-has-reference-value",
+                "executor-reaches-reference-slot-has-reference-value",
             )),
         },
         ValueType::Collection(collection) if collection.kind() == CollectionKind::Sequence => {
             let FieldValue::Present(Value::Collection(values)) = slot else {
                 return Err(Halt::Fault(
-                    "jit-reaches-sequence-slot-has-collection-value",
+                    "executor-reaches-sequence-slot-has-collection-value",
                 ));
             };
             values
@@ -396,12 +398,14 @@ fn edge_targets(
                 .iter()
                 .map(|value| match value {
                     Value::Reference(reference) => Ok(reference.clone()),
-                    _ => Err(Halt::Fault("jit-reaches-sequence-element-is-reference")),
+                    _ => Err(Halt::Fault(
+                        "executor-reaches-sequence-element-is-reference",
+                    )),
                 })
                 .collect()
         }
         _ => Err(Halt::Fault(
-            "jit-reaches-edge-is-reference-or-reference-sequence",
+            "executor-reaches-edge-is-reference-or-reference-sequence",
         )),
     }
 }
@@ -541,6 +545,10 @@ fn continuation_allocation(requested_bytes: usize) -> Stop {
     Stop::Physical(PhysicalStop::Allocation { requested_bytes })
 }
 
+#[allow(
+    missing_docs,
+    reason = "each public operation method is the typed executor entry for one lowered operation"
+)]
 impl<'a, 'e> Executor<'a, 'e> {
     /// The state before any operation, running under `exec`.
     #[implements("NFR-130-AC-5")]
@@ -663,11 +671,11 @@ impl<'a, 'e> Executor<'a, 'e> {
 
     #[implements("FR-560-AC-2", "NFR-130-AC-5")]
     pub fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
-        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let index = usize::try_from(frame).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
         let occurrences = self
             .call_argument_occurrences
             .get(index)
-            .ok_or(Halt::Fault("jit-call-frame-index"))?;
+            .ok_or(Halt::Fault("executor-call-frame-index"))?;
         let frame_occurrences = occurrences.iter().try_fold(1_u64, |sum, occurrences| {
             occurrences.and_then(|occurrences| sum.checked_add(occurrences))
         });
@@ -677,7 +685,8 @@ impl<'a, 'e> Executor<'a, 'e> {
             self.live_occurrence_limit,
         )
         .map_err(Halt::Stop)?;
-        let occurrences = frame_occurrences.ok_or(Halt::Fault("jit-admitted-frame-count-fits"))?;
+        let occurrences =
+            frame_occurrences.ok_or(Halt::Fault("executor-admitted-frame-count-fits"))?;
         self.peak_live_occurrences = self.peak_live_occurrences.max(self.live_occurrences);
         let callee = self.call_callees.get(index).cloned();
         self.exec.push_frame(FrameRecord { callee, site: None });
@@ -718,12 +727,12 @@ impl<'a, 'e> Executor<'a, 'e> {
         let (index, occurrences) = self
             .call_frames
             .pop()
-            .ok_or(Halt::Fault("jit-call-frame-stack-present"))?;
+            .ok_or(Halt::Fault("executor-call-frame-stack-present"))?;
         self.exec.pop_frame();
         self.live_occurrences = self
             .live_occurrences
             .checked_sub(occurrences)
-            .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
+            .ok_or(Halt::Fault("executor-live-occurrences-do-not-underflow"))?;
         self.clear_call(index)
             .map_err(|invariant| Halt::Fault(invariant.invariant()))?;
         Ok(index)
@@ -763,6 +772,10 @@ pub fn frame_occurrences(
     Ok(total)
 }
 
+#[allow(
+    missing_docs,
+    reason = "each public operation method is the typed executor entry for one lowered operation"
+)]
 impl Executor<'_, '_> {
     /// Admit a root frame after its exact-value arguments were copied.
     pub fn admit_initial_frame(&mut self, next: Option<u64>, live_limit: u64) -> Result<(), Stop> {
@@ -795,7 +808,7 @@ impl Executor<'_, '_> {
         let admitted = operation
             .plan
             .admit(operands)
-            .map_err(|_| Halt::Fault("jit-native-operands-fit-checked-intervals"))?;
+            .map_err(|_| Halt::Fault("executor-native-operands-fit-checked-intervals"))?;
         completed(evaluate_native_integer_arithmetic(
             admitted,
             self.exec.bounds(),
@@ -1042,7 +1055,7 @@ impl Executor<'_, '_> {
             right.integer()?,
             self.exec,
         )
-        .ok_or(Halt::Fault("jit-division-selection-missing"))?;
+        .ok_or(Halt::Fault("executor-division-selection-missing"))?;
         store(
             &mut self.values,
             self.exec,
@@ -1065,7 +1078,7 @@ impl Executor<'_, '_> {
             right.integer()?,
             self.exec,
         )
-        .ok_or(Halt::Fault("jit-division-selection-missing"))?;
+        .ok_or(Halt::Fault("executor-division-selection-missing"))?;
         store(
             &mut self.values,
             self.exec,
@@ -1152,10 +1165,10 @@ impl Executor<'_, '_> {
             OrderedKind::Texts => {
                 let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
                 let Value::Text(left) = &*left else {
-                    return Err(Halt::Fault("jit-left-text-handle-is-valid"));
+                    return Err(Halt::Fault("executor-left-text-handle-is-valid"));
                 };
                 let Value::Text(right) = &*right else {
-                    return Err(Halt::Fault("jit-right-text-handle-is-valid"));
+                    return Err(Halt::Fault("executor-right-text-handle-is-valid"));
                 };
                 filament_exact::compare_text(
                     text_operator,
@@ -1164,9 +1177,9 @@ impl Executor<'_, '_> {
                     self.exec.bounds(),
                     storage,
                 )
-                .map_err(|_| Halt::Fault("jit-text-order-types-are-compatible"))?
+                .map_err(|_| Halt::Fault("executor-text-order-types-are-compatible"))?
             }
-            _ => return Err(Halt::Fault("jit-order-kind-is-supported")),
+            _ => return Err(Halt::Fault("executor-order-kind-is-supported")),
         };
         Ok(i64::from(completed(outcome)?))
     }
@@ -1184,14 +1197,14 @@ impl Executor<'_, '_> {
             (a, 0),
             (data.left_boolean, data.left_integer),
         )
-        .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
+        .map_err(|_| Halt::Fault("executor-left-equality-handle-is-valid"))?;
         let right = scalar_operand(
             operands,
             &self.values,
             (b, 1),
             (data.right_boolean, data.right_integer),
         )
-        .map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?;
+        .map_err(|_| Halt::Fault("executor-right-equality-handle-is-valid"))?;
         let holds = completed(data.checked.evaluate(
             self.types,
             left.get(),
@@ -1238,8 +1251,8 @@ impl Executor<'_, '_> {
         match &*held(&self.values, handle)? {
             Value::Integer(integer) => analysis()
                 .to_i64(integer)
-                .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
-            _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
+                .ok_or(Halt::Fault("executor-bounded-integer-fits-register")),
+            _ => Err(Halt::Fault("executor-unboxed-value-is-integer")),
         }
     }
 
@@ -1254,7 +1267,7 @@ impl Executor<'_, '_> {
             Value::Collection(collection) => {
                 fsl_eval::value::collections::size(collection, self.exec)?
             }
-            _ => return Err(Halt::Fault("jit-size-operand-is-covered")),
+            _ => return Err(Halt::Fault("executor-size-operand-is-covered")),
         };
         store(&mut self.values, self.exec, &size)
     }
@@ -1265,13 +1278,15 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let environment = self
             .environment
-            .ok_or(Halt::Fault("jit-population-environment-is-present"))?;
+            .ok_or(Halt::Fault("executor-population-environment-is-present"))?;
         let members = environment
             .population_members(&PopulationKey::from_declaration(&data.population))
-            .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
+            .ok_or(Halt::Fault("executor-population-members-are-observed"))?;
         let elements = members.iter().cloned().map(Value::Reference).collect();
         let ValueType::Collection(result_type) = data.value_type else {
-            return Err(Halt::Fault("jit-population-objects-result-is-collection"));
+            return Err(Halt::Fault(
+                "executor-population-objects-result-is-collection",
+            ));
         };
         let formed = completed(form(
             result_type,
@@ -1288,7 +1303,7 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let environment = self
             .environment
-            .ok_or(Halt::Fault("jit-population-environment-is-present"))?;
+            .ok_or(Halt::Fault("executor-population-environment-is-present"))?;
         let mut covered = false;
         for member in data.members {
             if self
@@ -1301,7 +1316,7 @@ impl Executor<'_, '_> {
         }
         if !covered {
             return Err(Halt::Fault(
-                "jit-all-instances-target-has-declared-coverage",
+                "executor-all-instances-target-has-declared-coverage",
             ));
         }
         let key = PopulationKey::from_declaration(&data.population);
@@ -1314,7 +1329,7 @@ impl Executor<'_, '_> {
         }
         let listed = environment
             .population_members(&key)
-            .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
+            .ok_or(Halt::Fault("executor-population-members-are-observed"))?;
         let mut selected = Vec::new();
         for reference in listed {
             self.exec.bounds().poll()?;
@@ -1363,7 +1378,7 @@ impl Executor<'_, '_> {
             .integer()?
             .checked_copy(self.exec.bounds(), self.exec.builder())?;
         let index = i64::try_from(self.sequences.len())
-            .map_err(|_| Halt::Fault("jit-sequence-handle-overflow"))?;
+            .map_err(|_| Halt::Fault("executor-sequence-handle-overflow"))?;
         self.sequences.push(SequenceState {
             next: low,
             high,
@@ -1376,7 +1391,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.sequences.len())
-            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         Ok(i64::from(
             self.sequences[index].next <= self.sequences[index].high,
         ))
@@ -1386,7 +1401,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.sequences.len())
-            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let state = &mut self.sequences[index];
         let needed = u64::try_from(state.results.len())
             .unwrap_or(u64::MAX)
@@ -1416,7 +1431,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.sequences.len())
-            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let value = scalar_operand(
             operands,
             &self.values,
@@ -1436,7 +1451,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.sequences.len())
-            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-sequence-handle-is-valid"))?;
         let state = self.sequences.swap_remove(index);
         let formed = completed(form(
             target,
@@ -1449,7 +1464,7 @@ impl Executor<'_, '_> {
 
     pub fn run_build_start(&mut self) -> Result<i64, Halt> {
         let index = i64::try_from(self.builders.len())
-            .map_err(|_| Halt::Fault("jit-builder-handle-overflow"))?;
+            .map_err(|_| Halt::Fault("executor-builder-handle-overflow"))?;
         self.builders.push(Vec::new());
         Ok(index)
     }
@@ -1464,7 +1479,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
-            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-builder-handle-is-valid"))?;
         let value = scalar_operand(
             operands,
             &self.values,
@@ -1480,7 +1495,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
-            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-builder-handle-is-valid"))?;
         let arguments = std::mem::take(&mut self.builders[index]);
         let built = construct_record(
             self.types,
@@ -1496,7 +1511,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
-            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-builder-handle-is-valid"))?;
         let arguments = std::mem::take(&mut self.builders[index]);
         let built = construct_tuple(self.types, &data.declaration, arguments, self.exec)?;
         store(&mut self.values, self.exec, &built)
@@ -1506,7 +1521,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
-            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-builder-handle-is-valid"))?;
         let arguments = std::mem::take(&mut self.builders[index]);
         let shape = self
             .types
@@ -1520,7 +1535,7 @@ impl Executor<'_, '_> {
                 .cloned(),
             _ => None,
         }
-        .ok_or(Halt::Fault("jit-union-member-resolves"))?;
+        .ok_or(Halt::Fault("executor-union-member-resolves"))?;
         let built = completed(UnionValue::construct_admitted(
             binding,
             arguments,
@@ -1538,7 +1553,7 @@ impl Executor<'_, '_> {
         let index = usize::try_from(handle)
             .ok()
             .filter(|index| *index < self.builders.len())
-            .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
+            .ok_or(Halt::Fault("executor-builder-handle-is-valid"))?;
         let arguments = std::mem::take(&mut self.builders[index]);
         let formed = completed(form(
             data.collection_type,
@@ -1555,12 +1570,12 @@ impl Executor<'_, '_> {
         handle: i64,
     ) -> Result<i64, Halt> {
         let Value::Union(union) = &*held(&self.values, handle)? else {
-            return Err(Halt::Fault("jit-case-scrutinee-is-union"));
+            return Err(Halt::Fault("executor-case-scrutinee-is-union"));
         };
         let (actual, _) = self
             .types
             .union_member(data.declaration, union.variant(), self.exec.bounds())?
-            .ok_or(Halt::Fault("jit-case-member-resolves"))?;
+            .ok_or(Halt::Fault("executor-case-member-resolves"))?;
         Ok(i64::from(actual == data.member))
     }
 
@@ -1570,30 +1585,30 @@ impl Executor<'_, '_> {
         handle: i64,
     ) -> Result<i64, Halt> {
         let Value::Union(union) = &*held(&self.values, handle)? else {
-            return Err(Halt::Fault("jit-case-scrutinee-is-union"));
+            return Err(Halt::Fault("executor-case-scrutinee-is-union"));
         };
         let (actual, _) = self
             .types
             .union_member(data.declaration, union.variant(), self.exec.bounds())?
-            .ok_or(Halt::Fault("jit-case-member-resolves"))?;
+            .ok_or(Halt::Fault("executor-case-member-resolves"))?;
         if actual != data.member {
-            return Err(Halt::Fault("jit-case-arm-matches-scrutinee"));
+            return Err(Halt::Fault("executor-case-arm-matches-scrutinee"));
         }
         let payload = union
             .payload()
             .get(data.position)
-            .ok_or(Halt::Fault("jit-case-payload-position-present"))?;
+            .ok_or(Halt::Fault("executor-case-payload-position-present"))?;
         if data.boolean {
             match payload {
                 Value::Boolean(value) => Ok(i64::from(*value)),
-                _ => Err(Halt::Fault("jit-case-boolean-payload-kind")),
+                _ => Err(Halt::Fault("executor-case-boolean-payload-kind")),
             }
         } else if data.integer {
             match payload {
                 Value::Integer(value) => analysis()
                     .to_i64(value)
-                    .ok_or(Halt::Fault("jit-case-bounded-integer-payload-fits")),
-                _ => Err(Halt::Fault("jit-case-integer-payload-kind")),
+                    .ok_or(Halt::Fault("executor-case-bounded-integer-payload-fits")),
+                _ => Err(Halt::Fault("executor-case-integer-payload-kind")),
             }
         } else {
             store(&mut self.values, self.exec, payload)
@@ -1643,24 +1658,24 @@ impl Executor<'_, '_> {
         )?;
         let collection = held(&self.values, collection_word)?;
         let Value::Collection(collection) = &*collection else {
-            return Err(Halt::Fault("jit-contains-collection-is-covered"));
+            return Err(Halt::Fault("executor-contains-collection-is-covered"));
         };
         match fsl_eval::value::collections::contains(item.get(), collection, self.exec)? {
             Value::Boolean(found) => Ok(i64::from(found)),
-            _ => Err(Halt::Fault("jit-contains-result-is-boolean")),
+            _ => Err(Halt::Fault("executor-contains-result-is-boolean")),
         }
     }
 
     pub fn run_tuple_project(&mut self, data: &TupleProjectData, handle: i64) -> Result<i64, Halt> {
         let tuple = held(&self.values, handle)?;
         let Value::Composite(tuple) = &*tuple else {
-            return Err(Halt::Fault("jit-tuple-project-composite-is-covered"));
+            return Err(Halt::Fault("executor-tuple-project-composite-is-covered"));
         };
         if tuple.declaration() != &data.declaration {
-            return Err(Halt::Fault("jit-tuple-project-declaration-is-covered"));
+            return Err(Halt::Fault("executor-tuple-project-declaration-is-covered"));
         }
         let Some(FieldValue::Present(value)) = tuple.slots().get(data.position) else {
-            return Err(Halt::Fault("jit-tuple-project-position-is-covered"));
+            return Err(Halt::Fault("executor-tuple-project-position-is-covered"));
         };
         match value {
             Value::Boolean(value) => Ok(i64::from(*value)),
@@ -1677,7 +1692,7 @@ impl Executor<'_, '_> {
         let position = integer_operand(operands, &self.values, position_word, 1)?;
         let collection = held(&self.values, collection_word)?;
         let Value::Collection(collection) = &*collection else {
-            return Err(Halt::Fault("jit-index-collection-is-covered"));
+            return Err(Halt::Fault("executor-index-collection-is-covered"));
         };
         let Some(position) = position
             .integer()?
@@ -1702,10 +1717,10 @@ impl Executor<'_, '_> {
     pub fn run_drop_first(&mut self, handle: i64) -> Result<i64, Halt> {
         let collection = held(&self.values, handle)?;
         let Value::Collection(collection) = &*collection else {
-            return Err(Halt::Fault("jit-drop-first-collection-is-covered"));
+            return Err(Halt::Fault("executor-drop-first-collection-is-covered"));
         };
         let result = filament_eval::collection::drop_first(collection, self.exec.exec_mut())
-            .map_err(|_| Halt::Fault("jit-drop-first-valid-collection"))?;
+            .map_err(|_| Halt::Fault("executor-drop-first-valid-collection"))?;
         let result = completed(result)?;
         store(&mut self.values, self.exec, &result)
     }
@@ -1725,7 +1740,7 @@ impl Executor<'_, '_> {
         )?;
         let collection = held(&self.values, collection_word)?;
         let Value::Collection(collection) = &*collection else {
-            return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
+            return Err(Halt::Fault("executor-remove-one-collection-is-covered"));
         };
         let result = filament_eval::collection::remove_one(
             collection,
@@ -1733,7 +1748,7 @@ impl Executor<'_, '_> {
             self.types,
             self.exec.exec_mut(),
         )
-        .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
+        .map_err(|_| Halt::Fault("executor-remove-one-valid-collection"))?;
         match result {
             filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
                 let result = completed(outcome)?;
@@ -1748,12 +1763,12 @@ impl Executor<'_, '_> {
     pub fn run_flatten(&mut self, data: &FlattenData<'_>, handle: i64) -> Result<i64, Halt> {
         let outer = held(&self.values, handle)?;
         let Value::Collection(outer) = &*outer else {
-            return Err(Halt::Fault("jit-flatten-collection-is-covered"));
+            return Err(Halt::Fault("executor-flatten-collection-is-covered"));
         };
         let result = fsl_eval::value::collections::flatten(data.result_type, outer, self.exec)
             .map_err(|halt| match halt {
                 fsl_eval::value::collections::ValueCollectionHalt::Stop(stop) => Halt::Stop(stop),
-                _ => Halt::Fault("jit-flatten-valid-collection"),
+                _ => Halt::Fault("executor-flatten-valid-collection"),
             })?;
         store(&mut self.values, self.exec, &result)
     }
@@ -1765,7 +1780,7 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let source = held(&self.values, handle)?;
         let Value::Collection(source) = &*source else {
-            return Err(Halt::Fault("jit-convert-collection-source-is-covered"));
+            return Err(Halt::Fault("executor-convert-collection-source-is-covered"));
         };
         let (result, _) =
             fsl_eval::value::collections::convert(data.target, source, false, self.exec)?;
@@ -1806,7 +1821,7 @@ impl Executor<'_, '_> {
                     location,
                 )?
             }
-            _ => return Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
+            _ => return Err(Halt::Fault("executor-convert-decimal-source-is-covered")),
         };
         store(&mut self.values, self.exec, &result)
     }
@@ -1863,7 +1878,9 @@ impl Executor<'_, '_> {
             ScalarConversionStop::Nonintegral(cause) => Halt::FamilyRefused(Box::new(cause)),
         })?;
         if data.integer_result && !matches!(converted.as_value(), Value::Integer(_)) {
-            return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
+            return Err(Halt::Fault(
+                "executor-convert-scalar-integer-result-is-integer",
+            ));
         }
         store(&mut self.values, self.exec, converted.as_value())
     }
@@ -1876,15 +1893,15 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let source_value = held(&self.values, source_word)?;
         let Value::Reference(source) = &*source_value else {
-            return Err(Halt::Fault("jit-reaches-source-is-reference"));
+            return Err(Halt::Fault("executor-reaches-source-is-reference"));
         };
         let target_value = held(&self.values, target_word)?;
         let Value::Reference(target) = &*target_value else {
-            return Err(Halt::Fault("jit-reaches-target-is-reference"));
+            return Err(Halt::Fault("executor-reaches-target-is-reference"));
         };
-        let environment = self
-            .environment
-            .ok_or(Halt::Fault("jit-reaches-object-environment-is-present"))?;
+        let environment = self.environment.ok_or(Halt::Fault(
+            "executor-reaches-object-environment-is-present",
+        ))?;
         reaches(
             environment,
             self.types,
@@ -1936,7 +1953,7 @@ impl Executor<'_, '_> {
     ) -> Result<i64, Halt> {
         let source = held(&self.values, source_word)?;
         let Value::Collection(source) = &*source else {
-            return Err(Halt::Fault("jit-iteration-source-is-collection"));
+            return Err(Halt::Fault("executor-iteration-source-is-collection"));
         };
         let spec = Spec::new(data.shape, data.value_type);
         let identity = if data.has_identity {
@@ -1955,7 +1972,7 @@ impl Executor<'_, '_> {
         let state = Iteration::start(&spec, source.clone(), identity, data.reduce, self.exec)
             .map_err(iteration_halt)?;
         let index = i64::try_from(self.iterations.len())
-            .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
+            .map_err(|_| Halt::Fault("executor-iteration-handle-overflow"))?;
         self.iterations.push(Some(state));
         Ok(index)
     }
@@ -1974,19 +1991,19 @@ impl Executor<'_, '_> {
         let index = iteration_index(iterations, handle)?;
         let state = iterations[index]
             .as_mut()
-            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+            .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
         match state.next(exec).map_err(iteration_halt)? {
             Flow::Exhausted => Ok(-1),
             Flow::Visit { element, .. } => {
                 if data.element_boolean {
                     match element {
                         Value::Boolean(value) => Ok(i64::from(value)),
-                        _ => Err(Halt::Fault("jit-iteration-boolean-element")),
+                        _ => Err(Halt::Fault("executor-iteration-boolean-element")),
                     }
                 } else if data.element_integer {
                     match element {
                         Value::Integer(_) => store(values, exec, &element),
-                        _ => Err(Halt::Fault("jit-iteration-integer-element")),
+                        _ => Err(Halt::Fault("executor-iteration-integer-element")),
                     }
                 } else {
                     store(values, exec, &element)
@@ -2010,18 +2027,18 @@ impl Executor<'_, '_> {
         let accumulator = iterations[index]
             .as_ref()
             .and_then(Iteration::accumulator)
-            .ok_or(Halt::Fault("jit-fold-accumulator-is-present"))?;
+            .ok_or(Halt::Fault("executor-fold-accumulator-is-present"))?;
         if data.boolean {
             match accumulator {
                 Value::Boolean(value) => Ok(i64::from(*value)),
-                _ => Err(Halt::Fault("jit-fold-boolean-accumulator")),
+                _ => Err(Halt::Fault("executor-fold-boolean-accumulator")),
             }
         } else if data.integer {
             match accumulator {
-                Value::Integer(value) => analysis()
-                    .to_i64(value)
-                    .ok_or(Halt::Fault("jit-fold-integer-accumulator-fits-register")),
-                _ => Err(Halt::Fault("jit-fold-integer-accumulator")),
+                Value::Integer(value) => analysis().to_i64(value).ok_or(Halt::Fault(
+                    "executor-fold-integer-accumulator-fits-register",
+                )),
+                _ => Err(Halt::Fault("executor-fold-integer-accumulator")),
             }
         } else {
             store(values, exec, accumulator)
@@ -2055,7 +2072,7 @@ impl Executor<'_, '_> {
         let mut decimal_loss = None;
         let absorbed = iterations[index]
             .as_mut()
-            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?
+            .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?
             .absorb(&spec, result, |total, summand| {
                 if matches!(data.shape, IterationShape::Query(Visit::Sum)) {
                     let Some(sum) = fsl_eval::value::collections::sum_exact(
@@ -2064,7 +2081,7 @@ impl Executor<'_, '_> {
                         summand,
                         exec,
                     ) else {
-                        return Err(Halt::Fault("jit-query-sum-type-is-exact"));
+                        return Err(Halt::Fault("executor-query-sum-type-is-exact"));
                     };
                     match sum {
                         Ok((value, loss)) => {
@@ -2077,7 +2094,7 @@ impl Executor<'_, '_> {
                             let site = data
                                 .summand
                                 .as_ref()
-                                .ok_or(Halt::Fault("jit-sum-summand-is-located"))?;
+                                .ok_or(Halt::Fault("executor-sum-summand-is-located"))?;
                             Err(Halt::LocatedStop(
                                 Stop::Semantic(SemanticStop::Undefined(Undefined::SumOutOfDomain)),
                                 site.clone(),
@@ -2115,18 +2132,18 @@ impl Executor<'_, '_> {
         let index = iteration_index(iterations, handle)?;
         let state = iterations[index]
             .take()
-            .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+            .ok_or(Halt::Fault("executor-iteration-handle-is-live"))?;
         let spec = Spec::new(data.shape, data.value_type);
         let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
         if data.result_boolean {
             match finished.value {
                 Value::Boolean(value) => Ok(i64::from(value)),
-                _ => Err(Halt::Fault("jit-iteration-boolean-result")),
+                _ => Err(Halt::Fault("executor-iteration-boolean-result")),
             }
         } else if data.result_integer {
             match finished.value {
                 Value::Integer(_) => store(values, exec, &finished.value),
-                _ => Err(Halt::Fault("jit-iteration-integer-result")),
+                _ => Err(Halt::Fault("executor-iteration-integer-result")),
             }
         } else {
             store(values, exec, &finished.value)
@@ -2148,7 +2165,8 @@ impl Executor<'_, '_> {
         value_word: i64,
     ) -> Result<i64, Halt> {
         let OperandRecord { data, meta } = record;
-        let index = usize::try_from(frame_word).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let index =
+            usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
         let argument = scalar_operand(
             meta.operands,
             &self.values,
@@ -2158,14 +2176,14 @@ impl Executor<'_, '_> {
         let slot = if data.target_boolean {
             match argument.get() {
                 Value::Boolean(value) => i64::from(*value),
-                _ => return Err(Halt::Fault("jit-call-boolean-argument-kind")),
+                _ => return Err(Halt::Fault("executor-call-boolean-argument-kind")),
             }
         } else if data.target_integer {
             match argument.get() {
                 Value::Integer(value) => analysis()
                     .to_i64(value)
-                    .ok_or(Halt::Fault("jit-call-integer-argument-fits"))?,
-                _ => return Err(Halt::Fault("jit-call-integer-argument-kind")),
+                    .ok_or(Halt::Fault("executor-call-integer-argument-fits"))?,
+                _ => return Err(Halt::Fault("executor-call-integer-argument-kind")),
             }
         } else if matches!(meta.operands[1], Repr::Handle) {
             value_word
@@ -2183,23 +2201,24 @@ impl Executor<'_, '_> {
         };
         self.call_argument_occurrences
             .get_mut(index)
-            .ok_or(Halt::Fault("jit-call-frame-index"))?
+            .ok_or(Halt::Fault("executor-call-frame-index"))?
             .push(occurrences);
         self.call_slots
             .get_mut(index)
-            .ok_or(Halt::Fault("jit-call-frame-index"))?
+            .ok_or(Halt::Fault("executor-call-frame-index"))?
             .push(slot);
         Ok(0)
     }
 
     pub fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
-        let index = usize::try_from(frame_word).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let index =
+            usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
         let slots = self
             .call_slots
             .get_mut(index)
-            .ok_or(Halt::Fault("jit-call-frame-index"))?;
+            .ok_or(Halt::Fault("executor-call-frame-index"))?;
         Ok(i64::try_from(slots.as_mut_ptr() as usize)
-            .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
+            .map_err(|_| Halt::Fault("executor-call-frame-address"))?)
     }
 
     pub fn run_continuation_start(&mut self, count_word: i64) -> Result<i64, Halt> {
@@ -2243,12 +2262,12 @@ impl Executor<'_, '_> {
         value_word: i64,
     ) -> Result<i64, Halt> {
         let index = usize::try_from(continuation_word)
-            .map_err(|_| Halt::Fault("jit-continuation-index"))?;
+            .map_err(|_| Halt::Fault("executor-continuation-index"))?;
         let slot = self
             .continuations
             .get_mut(index)
             .and_then(|record| record.slots.get_mut(slot_index))
-            .ok_or(Halt::Fault("jit-continuation-slot-present"))?;
+            .ok_or(Halt::Fault("executor-continuation-slot-present"))?;
         *slot = value_word;
         Ok(0)
     }
@@ -2259,20 +2278,20 @@ impl Executor<'_, '_> {
         continuation_word: i64,
     ) -> Result<i64, Halt> {
         let index = usize::try_from(continuation_word)
-            .map_err(|_| Halt::Fault("jit-continuation-index"))?;
+            .map_err(|_| Halt::Fault("executor-continuation-index"))?;
         self.continuations
             .get(index)
             .and_then(|record| record.slots.get(slot_index))
             .copied()
-            .ok_or(Halt::Fault("jit-continuation-slot-present"))
+            .ok_or(Halt::Fault("executor-continuation-slot-present"))
     }
 
     #[implements("FR-1056-AC-3")]
     pub fn leave_frame(&mut self, frame: i64) -> Result<i64, Halt> {
-        let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let index = usize::try_from(frame).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
         let opened = self.leave_innermost()?;
         if opened != index {
-            return Err(Halt::Fault("jit-call-frame-stack-matches"));
+            return Err(Halt::Fault("executor-call-frame-stack-matches"));
         }
         Ok(0)
     }
@@ -2280,13 +2299,14 @@ impl Executor<'_, '_> {
     /// Release the latest continuation and the activations it owns.
     #[implements("FR-1056-AC-3")]
     pub fn release_continuation(&mut self, index: i64) -> Result<i64, Halt> {
-        let index = usize::try_from(index).map_err(|_| Halt::Fault("jit-continuation-index"))?;
+        let index =
+            usize::try_from(index).map_err(|_| Halt::Fault("executor-continuation-index"))?;
         if self.continuations.len().checked_sub(1) != Some(index) {
-            return Err(Halt::Fault("jit-continuation-is-innermost"));
+            return Err(Halt::Fault("executor-continuation-is-innermost"));
         }
         let base_call_depth = self.continuations[index].base_call_depth;
         if base_call_depth > self.call_frames.len() {
-            return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
+            return Err(Halt::Fault("executor-continuation-call-depth-is-valid"));
         }
         while self.call_frames.len() > base_call_depth {
             self.leave_innermost()?;
