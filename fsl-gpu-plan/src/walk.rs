@@ -147,8 +147,8 @@ fn prepare(device: &GpuDevice, rows: u32, cancel: &Cancel) -> Result<PreparedU32
     setp.eq.u32 %done, %steps, 0;
     @%done bra WRITE;
 
-    ld.param.u64 %source, [source];
-    add.u64 %in, %source, %bytes;
+    ld.param.u64 %in, [source];
+    add.u64 %in, %in, %bytes;
     ld.global.u32 %word, [%in];
     and.b32 %rank, %word, {rank_mask};
     shr.u32 %choices, %word, {WALK_RANK_BITS};
