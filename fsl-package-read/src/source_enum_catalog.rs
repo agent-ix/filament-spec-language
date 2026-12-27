@@ -9,6 +9,7 @@ use filament_contract_model::{
 };
 use filament_exact::{EnumShape, NodeKey, NodeKeyView, NodePathIter, PathSegmentView, VariantId};
 use filament_semantic_value::enumeration::{EnumDeclaration, EnumMemberIndex};
+use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeLedger, NativeRowFunding};
 use fsl_package_base::{SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumUnsupportedScope};
@@ -101,6 +102,18 @@ fn push<T>(
 }
 
 impl SourceEnumCatalog {
+    /// An empty catalog for an identity-free call. This contains no rows and
+    /// does not stand in for an identity witness.
+    #[implements("FR-945-AC-4")]
+    pub(crate) fn identity_free_empty() -> Self {
+        let data = fsl_package_base::internal::source_enum_catalog_data(
+            Vec::new(),
+            Vec::new(),
+            EnumMemberIndex::default(),
+        );
+        Self(Arc::new(data))
+    }
+
     /// The retained catalog arc for test-support ownership and sharing assertions.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]

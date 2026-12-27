@@ -1107,7 +1107,7 @@ fn an_unrepresented_claim_still_exports_its_model() {
             .expect("each introducing clause has its own binding entry");
         let clause: fsl_package::CheckedTerm =
             serde_json::from_value(clause["body"].clone()).unwrap();
-        let fsl_package::CheckedTerm::Application { arguments, .. } = clause else {
+        let fsl_package::CheckedTerm::Application { arguments, .. } = &clause else {
             panic!("the temporal clause is an application")
         };
         let fsl_package::CheckedTerm::Reference { target: over } = &arguments[0] else {

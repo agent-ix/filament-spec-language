@@ -18,6 +18,23 @@ use fsl_semantics::check::{
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
+/// The package owns the graph, but expanding its complete debug view can
+/// recursively format retained formed units. Keep package diagnostics bounded
+/// by reporting the graph's source and checked function count instead.
+struct PackageGraphDebug<'a>(&'a SourceCheckedGraph);
+
+impl core::fmt::Debug for PackageGraphDebug<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SourceCheckedGraph")
+            .field("source", self.0.source())
+            .field(
+                "function_count",
+                &self.0.checked().functions().functions().len(),
+            )
+            .finish()
+    }
+}
+
 /// S4 in-process checked package (ADR-013 T-1): this package's own checked
 /// declarations (a [`SourceCheckedGraph`], S3's stage output) plus the checked
 /// dependency closure E4 names. Every field is private to this module
@@ -294,7 +311,7 @@ impl DebugWith for CheckedPackage {
             .map(|(name, package)| (name, With(&**package, table)))
             .collect();
         let mut out = f.debug_struct("CheckedPackage");
-        out.field("graph", &With(&**graph, table))
+        out.field("graph", &PackageGraphDebug(graph))
             .field("dependencies", &dependencies)
             .field("selections", selections);
         #[cfg(feature = "std")]

@@ -20,6 +20,20 @@ pub(crate) fn call_prepared_package_function(
     call(world, projection, arguments, objects, ctx, &mut run)
 }
 
+/// Evaluate a previously projected package function under the caller's
+/// existing supplied-value meter and a world admitted for that projection.
+#[implements("FR-945-AC-4")]
+pub fn call_prepared_package_function_with_run(
+    world: &BareWorld,
+    projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    arguments: Vec<Value>,
+    objects: &ObjectEnvironment,
+    ctx: &mut EvalContext<'_>,
+    run: &mut SuppliedRun,
+) -> Result<Evaluation, CallFailure> {
+    call(world, projection, arguments, objects, ctx, run)
+}
+
 #[implements("FR-1039-AC-20")]
 pub(super) fn call(
     world: &BareWorld,

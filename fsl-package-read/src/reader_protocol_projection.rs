@@ -93,6 +93,28 @@ pub struct ReaderProtocolProjection {
 }
 
 impl ReaderProtocolProjection {
+    /// Whether every signature and every projected node in the reachable
+    /// local function closure has an identity-free call type and operation.
+    /// Imported calls and operations carrying declaration identities refuse.
+    #[implements("FR-945-AC-4")]
+    pub(crate) fn identity_free_call_closure(&self) -> bool {
+        use crate::bare_world::identity_free_call_type;
+
+        self.functions.iter().all(|function| {
+            function
+                .parameters
+                .iter()
+                .all(|parameter| identity_free_call_type(&parameter.value_type))
+                && function
+                    .result_type
+                    .as_ref()
+                    .is_some_and(identity_free_call_type)
+        }) && self.nodes.iter().all(|node| {
+            identity_free_call_type(&node.value_type)
+                && identity_free_call_node_kind(&node.kind)
+        })
+    }
+
     /// Pair original consuming applications in wire visit order. Function
     /// bodies keep the locations selected by their own admitted body owner.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-71")]
@@ -943,6 +965,41 @@ impl ReaderProtocolProjection {
             .map(|node| node.location.as_ref())
             .collect()
     }
+}
+
+#[implements("FR-945-AC-4")]
+fn identity_free_call_node_kind(kind: &NodeKind<usize, CheckedLiteral>) -> bool {
+    matches!(
+        kind,
+        NodeKind::Literal(_)
+            | NodeKind::Coerce(..)
+            | NodeKind::Local(..)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(..)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Order(..)
+            | NodeKind::Connective(..)
+            | NodeKind::Not(..)
+            | NodeKind::Index { .. }
+            | NodeKind::Present(..)
+            | NodeKind::Value(..)
+            | NodeKind::OptionSome(..)
+            | NodeKind::Call { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::Flatten(..)
+            | NodeKind::Fold { .. }
+            | NodeKind::Size(..)
+            | NodeKind::Contains(..)
+            | NodeKind::DropFirst(..)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Seq { .. }
+    )
 }
 
 /// One admitted pure function available to a projected protocol expression.
@@ -2300,7 +2357,10 @@ fn function_type_position(
     parameter_position: Option<usize>,
     body_is_node: bool,
 ) -> Option<FunctionTypePosition> {
-    if !matches!(reason, UnsupportedReason::MissingTypeRepresentation) {
+    if !matches!(
+        reason,
+        UnsupportedReason::MissingTypeRepresentation | UnsupportedReason::MissingIdentityWitness
+    ) {
         return None;
     }
     parameter_position
@@ -2373,9 +2433,27 @@ impl<'wire> BareWalker<'wire> {
             let Some((parameters, _)) = function_parts(&node.body) else {
                 return Ok(Ok(None));
             };
-            builder
-                .read_parameters(parameters)
-                .map(|parameters| Ok(Some(parameters)))
+            let mut projected = Vec::new();
+            for (position, parameter) in parameters.iter().enumerate() {
+                match builder.read_parameters(std::slice::from_ref(parameter)) {
+                    Ok(mut read) => projected.append(&mut read),
+                    Err(BuildError::Unsupported { reason, node }) => {
+                        let key = self.index.key(&node)?;
+                        return Ok(Err(Failure::Selection(
+                            crate::BareSelectionFailure::FunctionParameterType {
+                                position,
+                                view: Box::new(UnsupportedView {
+                                    package: self.index.admitted.name().to_owned(),
+                                    locus: ViewLocus::node(key),
+                                    reason,
+                                }),
+                            },
+                        )));
+                    }
+                    Err(failure) => return Err(failure),
+                }
+            }
+            Ok(Ok(Some(projected)))
         })();
         if let Some(original) = self.index.native.and_then(|native| native.take_failure()) {
             return Err(Failure::Preparation(original));
@@ -6589,16 +6667,31 @@ impl<'projection> TypeReader<'projection> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
+#[implements("FR-945-AC-4")]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
     use filament_contract_model::SelectedExactIdentity as Identity;
-    let error = match index.projection(id).ok_or(TypeError::Unsupported)?.as_ref() {
+    let Some(projection) = index.projection(id) else {
+        return identity_free_type_without_witness(index, id)?
+            .ok_or(TypeError::Unsupported);
+    };
+    let error = match projection.as_ref() {
         Ok(projection) => return index.copy_type(projection.value_type()),
         Err(error) => error,
     };
+    if matches!(
+        error.code,
+        Code::UnavailableIdentityWitness
+            | Code::UnresolvedSelectedDeclaration
+            | Code::UnsupportedExactType
+    ) {
+        if let Some(value_type) = identity_free_type_without_witness(index, id)? {
+            return Ok(value_type);
+        }
+    }
     if error.code == Code::UnsupportedExactType {
         if let Some(clock) = clock_reference_carrier_type(index, id)? {
             return Ok(clock);
@@ -6862,6 +6955,39 @@ pub(crate) fn node_value_type(
             Err(TypeError::Unsupported)
         }
     }
+}
+
+/// Decode the narrow scalar and sequence type subset whose meaning is fully
+/// present in the checked type nodes. This does not consult selected identity
+/// rows, and intentionally refuses every other leaf or collection kind.
+#[implements("FR-945-AC-4")]
+fn identity_free_type_without_witness(
+    index: &TypeReader<'_>,
+    id: &CheckedNodeId,
+) -> Result<Option<ValueType>, TypeError> {
+    use filament_contract_model::{BoundedDomainForm, CheckedNodeKind, ScalarTypeForm};
+    use filament_exact::CollectionKind;
+
+    let Some(node) = index.node(id) else {
+        return Ok(None);
+    };
+    let Some((layers, leaf)) = type_layers(index, &node.semantic_type)? else {
+        return Ok(None);
+    };
+    if layers.iter().any(|layer| {
+        !matches!(layer, TypeLayer::Collection(CollectionKind::Sequence, _))
+    }) {
+        return Ok(None);
+    }
+    let value = match index.kind(&leaf.node_id) {
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => ValueType::Boolean,
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer)) => ValueType::Integer,
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(wrap_layers(index, value, layers)?))
 }
 
 /// The identity of the declared unit node `declaration`: its selected identity

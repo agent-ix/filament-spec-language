@@ -118,7 +118,7 @@ fairness in explicit-state LTL checking (References).
 | --- | --- | --- |
 | BE-1 | **EN-1, explicit-state product** (ADR-018 §3) | Decides strong fairness exactly by §3. Proves (V-1) and refutes (V-4) TP-4 claims with strong constraints. Its provider manifest advertises the fairness kinds it decides, `weak` and `strong` (SV-1). |
 | BE-2 | **EN-2, SMT lasso unrolling** (ADR-018 §3) | Encodes a strong constraint as a condition on the loop segment: for each loop position and each strong constraint, enabled at that position implies some loop step takes it. Enabledness is an existential over post-states, so each pair adds one existentially chosen successor. Refutation (V-4) only, otherwise V-5. It arrives with EN-2, after IR admits state nodes and temporal forms, as ADR-018 RU-1 orders it. |
-| BE-6 | **EN-8, Kani bounded model checking** (ADR-018 §3) | Uses ADR-018's one code-bound bounded transition product with a lasso condition on its loop segment. Encodes weak and strong constraints exactly as BE-2 does: a weak constraint by "continuously enabled on the loop implies taken on the loop", a strong one by "enabled at some loop position implies taken on the loop", enabledness an existentially chosen successor per pair. Its formula monitor is ADR-018 EN-8's property automaton from `fsl-eval::automaton`; it does not derive a separate monitor through `tl-mltl`. Refutation (V-4, after CX-3 replay through the layer-5 `TemporalTrace` evaluator confirms the fair counterexample) only, otherwise V-5; never `proved`. Its provider manifest advertises `weak` and `strong` (SV-1), so negotiation may route a strong-fairness item to it without dropping a constraint. |
+| BE-6 | **EN-8, Kani bounded model checking** (ADR-018 §3) | Uses ADR-018's one code-bound product and its monitor. The checked lasso rule below determines when the bounded run has a candidate. ADR-018's shared typed code confirmation must reproduce the decisive violation before V-4. Completion without one gives V-5. The provider advertises only the fairness kinds it admits (SV-1), and preserves every selected constraint. |
 | BE-3 | **EN-3, `k`-induction** (ADR-018 §3) | Settles safety forms. By SF-7 strong constraints leave a safety verdict unchanged, so EN-3 reads the claim without them. |
 | BE-4 | **Lasso monitor** (ADR-014 A-4) | Checks strong fairness on the one lasso it is given, by SF-4, using enabledness at each loop position. A model-subject lasso has enabledness from `ModelSystem`, and a true result on a fair one is `tested`, evidence for that lasso only. A supplied trace carries no enabledness, so a clause with a fairness constraint over it settles `unsupported`, `MissingFairnessPremise` (SV-2). |
 | BE-5 | **TLC** | Checks `SF`. FSL reaches it only through lowering an FSL model to TLA+, which is later research outside this record. The correspondence that lowering would use: `fair strong whole Op` is `SF_vars(\E args : Op(args))`; `fair strong each Op` is `\A args : SF_vars(Op(args))` over the finite receiver and argument domains. |
@@ -126,6 +126,34 @@ fairness in explicit-state LTL checking (References).
 Negotiation never drops or weakens a fairness constraint to fit a back end.
 An item whose fairness set contains a strong constraint is routed only to a
 candidate that advertises `strong`.
+
+**Checked code lasso.** Within the requested `k`, select a loop start before
+the final position and exhibit an actual closing edge. Require equality of
+all continuation-relevant lane state, including environment and monitor
+state, or a proved time-shift quotient. Require a repeatable schedule and the
+negated property's accepting sets on the loop when checking a temporal goal.
+Equal observations alone give no closure. Replay checks the closing edge and
+all observations used by the loop.
+
+For each FR-362 transition identity, enabledness requires a true effective
+precondition and existence of a frame/post successor. Taken means an actual
+matching edge. `whole` unions admitted receivers and argument vectors;
+`each` checks their identities separately. Terminal and closure stutters
+take no operation. Weak fairness requires a taken edge or a disabled
+position on the loop. Strong fairness requires a taken edge or enabledness
+at no loop position. Validate the observations before excluding any loop
+under a fairness premise. When fairness itself is the goal, a closed loop
+violating the selected constraint can refute it after replay. A finite
+prefix gives no fairness verdict. A completed search with no decisive closed
+loop settles `BoundReached`, and any refusal, stop or replay mismatch
+retains its typed outcome. FR-488 still requires its separate scheduler and
+fairness correspondence evidence for transfer.
+
+**Qualification (Planned, IR-1462).** Check a closed violating lasso and
+mutate the closing edge, a continuation-relevant state component, and a
+`whole` or `each` identity. Compare a loop enabled only intermittently and
+never taken under weak and strong constraints. Truncate a lasso to a finite
+prefix and check that, with no other decisive candidate, it reaches the bound.
 
 ### 5. Verdicts
 

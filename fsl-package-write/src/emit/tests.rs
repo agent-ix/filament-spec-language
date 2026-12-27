@@ -5506,7 +5506,7 @@ fn dimension_equivalence_emits_a_package_operand_for_a_selected_model() {
     let selected = BTreeSet::from(["acme/rpc", "acme/flow"]);
     let term = nominal_term(&StructuralIds::default(), &equivalence, &payload, &selected, &bounds, &storage)
         .expect("both operands belong to selected models");
-    let CheckedTerm::NominalBody(body) = term else {
+    let CheckedTerm::NominalBody(body) = &term else {
         panic!("the equivalence has its typed nominal body");
     };
     let (operands, scale) = body

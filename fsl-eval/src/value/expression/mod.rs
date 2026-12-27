@@ -22,6 +22,7 @@ pub use application_observation::{ApplicationObservation, ApplicationObservation
 mod bare;
 mod population;
 pub(crate) use bare::call_prepared_package_function;
+pub use bare::call_prepared_package_function_with_run;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
 pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;
@@ -56,6 +57,7 @@ pub(crate) use diagnostic::PreparedDiagnosticPointOwner;
 pub use diagnostic::PreparedDiagnosticPoints;
 pub(crate) use diagnostic::PreparedDiagnosticSelection;
 mod evaluate;
+pub use evaluate::attribute_slot::{admitted_attribute_slot, AdmittedAttributeSlotError};
 pub use evaluate::{convert_exact_scalar, ScalarConversionStop};
 mod family;
 mod imported;

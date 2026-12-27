@@ -74,6 +74,8 @@ fn negated_integer(value: &Integer, route: &dyn Route) -> Result<Integer, Stop> 
 }
 
 mod fold;
+#[cfg(feature = "test-support")]
+pub(super) mod qualification;
 mod term;
 mod walks;
 

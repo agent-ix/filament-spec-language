@@ -440,7 +440,7 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 
 ## Crates
 
-The compiler is a Cargo workspace of 58 packages in dependency layers. The
+The compiler is a Cargo workspace of 59 packages in dependency layers. The
 [layering policy](spec/architecture/layering.toml) defines each package's layer
 and the dependency edges it may have. The table below is the map of the
 workspace, ordered from the bottom layer up. The
@@ -471,6 +471,7 @@ checker and tool. The replay crates are classed file by file. `fsl-semantics`,
 | `fsl-package-base` | 4, rank 0 | trusted base | Checked-package, emission and refusal records. |
 | `fsl-package-read` | 4, rank 1 | trusted base | Readers over admitted `checked-package/v2` values. |
 | `fsl-package-write` | 4, rank 2 | producer | Checked-package writers and emission. |
+| `fsl-proof-ir` | proof-ir | trusted base | Semantic proof interfaces, checked operation laws, and ordered shape traversal. |
 | `fsl-route` | R | trusted base | Capability-backend registry and router. |
 | `fsl-eval-kernel` | 5 | producer | Source-free property evaluation kernels and canonical encoding data. |
 | `fsl-eval` | 5 | trusted base | Reference evaluator over the checked package, and finite exploration. |

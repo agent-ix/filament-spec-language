@@ -1740,6 +1740,144 @@ impl<'p> BarePackage<'p> {
         self.project_selected_function(FunctionSelector::Name(name), bounds, storage)
     }
 
+    /// Project a file-selected pure function without identity rows, then admit
+    /// only an identity-free signature and local body closure. The empty
+    /// selected-identity value is the reader's explicit scalar-only mode; it
+    /// is not a `ReadIdentityRows` witness.
+    #[implements("FR-945-AC-4")]
+    pub fn project_identity_free_function(
+        &self,
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<ReaderProtocolProjection>, BareSelectionFailure> {
+        use crate::analysis_view::AnalysisView;
+
+        let empty = filament_contract_model::SelectedExactIdentities::default();
+        let walker = BareWalker::new(
+            self.package(),
+            &empty,
+            self.equality_decisions(),
+            self.exact_type_projections(),
+            self.dependency_views(),
+            bounds,
+            storage,
+        )
+        .map_err(crate::BareSelectionFailure::walker(
+            "bare-walker-indexes-the-package",
+        ))?;
+        if let Some(function) = self.value_function(name) {
+            let selected = self
+                .node_key(&function.node, bounds, storage)
+                .map_err(BareSelectionFailure::stopped("bare-identity-free-function-key"))?
+                .ok_or_else(|| {
+                    BareSelectionFailure::Identity(crate::IdentityWitnessRefusal::Unknown)
+                })?;
+            let parameters = walker
+                .function_parameters(&function.node, &function.declaration)
+                .map_err(|failure| match failure {
+                    crate::CallableReadFailure::Selection(failure) => failure,
+                    crate::CallableReadFailure::InvalidBinding
+                    | crate::CallableReadFailure::Preparation(_) => {
+                        fault("identity-free-signature-read-retains-selection").into()
+                    }
+                })?;
+            if let Some(parameters) = parameters {
+                for (position, parameter) in parameters.iter().enumerate() {
+                    if !crate::bare_world::identity_free_call_type(&parameter.value_type) {
+                        return Err(BareSelectionFailure::FunctionParameterType {
+                            position,
+                            view: Box::new(UnsupportedView::missing_type(
+                                self.package().name(),
+                                selected.clone(),
+                            )),
+                        });
+                    }
+                }
+            }
+            let result = walker
+                .function_result_type(FunctionSelector::Name(name))
+                .map_err(|failure| match failure {
+                    WalkFailure::Unsupported(view) => {
+                        BareSelectionFailure::Unsupported(Box::new(view))
+                    }
+                    WalkFailure::FunctionParameterType { position, view } => {
+                        BareSelectionFailure::FunctionParameterType { position, view }
+                    }
+                    WalkFailure::FunctionResultType { function, view } => {
+                        BareSelectionFailure::FunctionResultType { function, view }
+                    }
+                    WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
+                    WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+                    WalkFailure::Stopped(stop) => {
+                        BareSelectionFailure::stopped("bare-identity-free-result-type")(stop)
+                    }
+                })?;
+            if let Some(result) = result {
+                if !crate::bare_world::identity_free_call_type(&result.value_type) {
+                    return Err(BareSelectionFailure::FunctionResultType {
+                        function: function.name,
+                        view: Box::new(UnsupportedView::missing_type(
+                            self.package().name(),
+                            result.function_node,
+                        )),
+                    });
+                }
+            }
+        }
+        // Attempt the complete identity-free projection even when the
+        // package has dependency views. Unused dependencies do not require an
+        // identity witness; a reached identity-bearing signature or call is
+        // classified by the projection itself.
+        let projection = walker
+            .project_function(FunctionSelector::Name(name))
+            .map_err(|failure| match failure {
+                WalkFailure::Unsupported(view) => BareSelectionFailure::Unsupported(Box::new(view)),
+                WalkFailure::FunctionParameterType { position, view } => {
+                    BareSelectionFailure::FunctionParameterType { position, view }
+                }
+                WalkFailure::FunctionResultType { function, view } => {
+                    BareSelectionFailure::FunctionResultType { function, view }
+                }
+                WalkFailure::Equality(refusal) => BareSelectionFailure::Equality(refusal),
+                WalkFailure::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+                WalkFailure::Stopped(stop) => BareSelectionFailure::stopped("bare-walk")(stop),
+            })?;
+        if let Some(projected) = projection.as_ref() {
+            if !projected.identity_free_call_closure() {
+                if let (Some(function), Some(selected)) = (
+                    projected.selected_function(),
+                    projected.selected_function_node(),
+                ) {
+                    for (position, parameter) in function.parameters.iter().enumerate() {
+                        if !crate::bare_world::identity_free_call_type(&parameter.value_type) {
+                            return Err(BareSelectionFailure::FunctionParameterType {
+                                position,
+                                view: Box::new(UnsupportedView::missing_type(
+                                    self.package().name(),
+                                    selected.clone(),
+                                )),
+                            });
+                        }
+                    }
+                    if !crate::bare_world::identity_free_call_type(function.result_type) {
+                        return Err(BareSelectionFailure::FunctionResultType {
+                            function: function.name.to_owned(),
+                            view: Box::new(UnsupportedView::missing_type(
+                                self.package().name(),
+                                selected.clone(),
+                            )),
+                        });
+                    }
+                }
+                return Err(BareSelectionFailure::Identity(
+                    crate::IdentityWitnessRefusal::Missing,
+                ));
+            }
+        }
+        Ok(projection)
+    }
+
     /// [`Self::project_function`] for the function `AnalysisView::value_function`
     /// resolved: selected by its node, never by a name.
     ///

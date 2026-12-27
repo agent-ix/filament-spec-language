@@ -14,6 +14,8 @@ use std::{
 };
 
 mod observer;
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod x6_controls;
 pub(crate) use observer::{observe_tlc, probe_tlc, tlc_distinct_states};
 
 /// One optional observer executable family.

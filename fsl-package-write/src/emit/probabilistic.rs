@@ -1062,9 +1062,11 @@ pub(super) fn write_claim_bodies(
             references(ids, &mut package, &reads.distributions).ok_or_else(missing)?;
         let delays = references(ids, &mut package, &reads.delays).ok_or_else(missing)?;
         let statement = facts.statement().ok_or_else(unkeyed)?;
+        let mut statement =
+            statement_term(ids, &mut package, &text, renamed, statement).ok_or_else(missing)??;
         let CheckedTerm::Aggregate {
             members: stated, ..
-        } = statement_term(ids, &mut package, &text, renamed, statement).ok_or_else(missing)??
+        } = &mut statement
         else {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         };
@@ -1075,7 +1077,7 @@ pub(super) fn write_claim_bodies(
             claim_binding("distributions", claim_aggregate(distributions)),
             claim_binding("delays", claim_aggregate(delays)),
         ];
-        members.extend(stated);
+        members.append(stated);
         let temporal_profile = if matches!(
             claim.form(),
             ProbForm::LongRunFraction { .. }

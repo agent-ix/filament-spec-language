@@ -53,6 +53,10 @@ use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
 use super::alethe::{read_proof, read_query, Interrupt, Proof, ProofOutcome, Query, Reading};
+
+#[cfg(feature = "test-support")]
+#[path = "smt/qualification.rs"]
+pub mod qualification;
 use super::closure::CertificateRejection;
 use super::exact_ops::{self, LentRoute, Settle as _};
 use super::zone_certificate::CertificateCheckLimits;

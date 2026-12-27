@@ -22,9 +22,12 @@ relationships:
 
 When a source unit is parsed, FSL SHALL construct located syntax for every
 admitted declaration and expression with the complete-V1 lossless CST parser,
-`fsl_cst::parse` (S1), under the `fsl_cst::SyntaxLimits` the FR-255 settings
-`s1.input_bytes`, `s1.tokens`, `s1.nodes` and discrete parser-visit
-`s1.work_units` settings set. The
+`fsl_cst::parse` (S1), under `fsl_cst::SyntaxLimits` carrying the byte, token
+and syntax-node bounds from FR-255 and the parser's discrete visit default.
+The `parse` operation's command caller limits can raise the byte, token and
+node bounds; `s1.work_units` is refused by name there and the internal visit
+default remains in force. A direct parser library caller still supplies a
+`SyntaxLimits` value. The
 `parse` lifecycle operation (FR-275, `fsl_replay::spine::parse`) runs S1 and
 then S2 over the result, and its outcome serializes through
 `OutcomeDocument::from_parse` (FR-286).
