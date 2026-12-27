@@ -196,6 +196,12 @@ reconstructed Base and Step bytes SHALL match the candidate's original
 queried bytes, and each Alethe refutation SHALL pass the checked FR-314
 rules before the exact route can settle a certified proof.
 
+Decimal qualification with the canonical representatives establishes
+parity for those inputs. Authored coefficients with extra zero padding can
+have different native scale-expansion charges despite equal coordinates.
+Production admission of such inputs remains gated unless their original
+representations and typed resource stops are covered by qualification.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

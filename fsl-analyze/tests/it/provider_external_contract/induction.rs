@@ -47,6 +47,7 @@ fn induction_fixture_from_source(declaration: &str) -> Fixture {
 #[derive(Debug)]
 struct ExactInductionCandidate {
     holding: bool,
+    unrelated_coverage_stop: bool,
 }
 
 #[cfg(feature = "test-support")]
@@ -98,7 +99,7 @@ impl ExternalProvider for ExactInductionCandidate {
                 match (selection.obligation().domain(), coordinate) {
                     (ValueType::Rational(_), Some(Value::Rational(value))) => {
                         assert_eq!(value.numerator(), &filament_exact::Integer::one());
-                        assert_eq!(value.denominator(), &filament_exact::Integer::from(2_u32));
+                        assert_eq!(value.denominator(), &filament_exact::Integer::from(2_u64));
                     }
                     (ValueType::Decimal(_), Some(Value::Decimal(value))) => {
                         assert_eq!(value.normalized().scale(), 1);
@@ -106,7 +107,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     (domain, value) => panic!("incorrect inverse for {domain:?}: {value:?}"),
                 }
                 assert!(candidate
-                    .decode_exact_coordinate(&filament_exact::Integer::from(999_u32), &exec)
+                    .decode_exact_coordinate(&filament_exact::Integer::from(999_u64), &exec)
                     .expect("coordinate lookup finishes")
                     .is_none());
                 use fsl_replay::value_check::{
@@ -123,7 +124,16 @@ impl ExternalProvider for ExactInductionCandidate {
                     .qualify_native_exact_induction(&mut exec, 4, 9, 100)
                     .expect("native evaluated the complete exact domain and its Cartesian square");
                 assert_eq!((native.members, native.edges), (3, 9));
-                if self.holding {
+                if self.unrelated_coverage_stop {
+                    let coverage: Vec<_> = native.failures.iter().filter(|finding|
+                        finding.check == NativeInductionCheck::BaseCoverage).collect();
+                    assert_eq!(coverage.len(), 1);
+                    assert!(coverage[0].predecessor.is_none() && coverage[0].stop.is_none());
+                    assert!(native.failures.iter().any(|finding| {
+                        finding.check == NativeInductionCheck::StepProperty
+                            && finding.predecessor.is_some() && finding.stop.is_some()
+                    }));
+                } else if self.holding {
                     assert!(native.failures.is_empty(), "{:?}", native.failures);
                 } else {
                     assert_eq!(native.failures.len(), 1);
@@ -181,7 +191,7 @@ impl ExternalProvider for ExactInductionCandidate {
                             matches!(checked_proof, Ok(fsl_replay::SmtProofCheck::Verified)),
                             "qualified authored induction needs both independently checked Alethe parts: {checked_proof:?}",
                         );
-                    } else {
+                    } else if !self.unrelated_coverage_stop {
                         assert!(run_exact_candidate_solver(&solver, step.as_bytes(), false).starts_with(b"sat\n"));
                         let prefix = step.strip_suffix("(check-sat)\n").expect("canonical closing command");
                         let narrowed = format!(
@@ -252,12 +262,13 @@ fn run_exact_candidate_solver(solver: &std::ffi::OsStr, query: &[u8], proof: boo
 #[trace("FR-1064-AC-14", "FSpec-FR-837-AC-5")]
 fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_types() {
     for holding in [false, true] {
-        exact_induction_fixture_controls(holding);
+        exact_induction_fixture_controls(holding, false);
     }
+    exact_induction_fixture_controls(false, true);
 }
 
 #[cfg(feature = "test-support")]
-fn exact_induction_fixture_controls(holding: bool) {
+fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool) {
     let descriptor = fsl_route::BackendDescriptor::new(
         Candidate::new(BackendId::new(EXTERNAL)),
         ProviderOrigin::Linked,
@@ -274,7 +285,10 @@ fn exact_induction_fixture_controls(holding: bool) {
             Engine::external(
                 descriptor,
                 fsl_analyze::analyze::BackendTool::new("exact-induction-test", "1").unwrap(),
-                Box::new(ExactInductionCandidate { holding }),
+                Box::new(ExactInductionCandidate {
+                    holding,
+                    unrelated_coverage_stop,
+                }),
             )
             .unwrap(),
         )
@@ -293,7 +307,16 @@ fn exact_induction_fixture_controls(holding: bool) {
             "decimal(2, 1)",
         ),
     ] {
-        let (base, guard, rank) = if holding {
+        if unrelated_coverage_stop && !domain.starts_with("Decimal") {
+            continue;
+        }
+        let (base, guard, rank) = if unrelated_coverage_stop {
+            (
+                format!("x != {zero}"),
+                "x + x = x".to_owned(),
+                "0".to_owned(),
+            )
+        } else if holding {
             (
                 format!("x = {zero}"),
                 format!("x < {maximum}"),

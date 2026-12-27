@@ -2,7 +2,11 @@
 //! Independent exhaustive native oracle for authored induction qualification.
 
 use super::*;
-use filament_exact::{evaluate_integer_arithmetic, Decimal, Integer, IntegerArithmetic, Rational};
+use filament_checked::node::Connective;
+use filament_exact::{
+    evaluate_integer_arithmetic, evaluate_rational_arithmetic, ArithmeticOperator, Decimal,
+    Integer, IntegerArithmetic, Rational, RationalArithmetic,
+};
 use std::mem::size_of;
 use std::sync::Arc;
 
@@ -64,6 +68,22 @@ impl ValueTarget<'_> {
         let obligation = self
             .induction()
             .ok_or(NativeInductionQualificationRefusal::Role)?;
+        let [_, _, step, _] = self
+            .induction_bodies(ctx.bounds(), ctx.builder())?
+            .ok_or(NativeInductionQualificationRefusal::Role)?;
+        let offset = match step {
+            InductionBody::Source(root) => {
+                native_offset(root.id(), |id| Some(root.at(id).kind()), ctx)
+            }
+            InductionBody::Package {
+                ref projection,
+                root,
+            } => native_offset(
+                root,
+                |id| projection.nodes.get(id).map(|node| &node.kind),
+                ctx,
+            ),
+        }?;
         let mut lease = ctx.builder().reserve(0)?;
         let members = enumerate(obligation.domain(), ctx, max_candidates, &mut lease)?;
         let edges = members
@@ -79,7 +99,7 @@ impl ValueTarget<'_> {
             failures: Vec::new(),
         };
         for next in &members {
-            oracle.inspect(obligation, next, &members)?;
+            oracle.inspect(obligation, next, &members, &offset)?;
         }
         Ok(NativeInductionQualification {
             members: members.len(),
@@ -88,6 +108,67 @@ impl ValueTarget<'_> {
             _lease: oracle.lease,
         })
     }
+}
+
+fn native_offset<'a, C: Copy + 'a>(
+    root: C,
+    read: impl Fn(C) -> Option<&'a NodeKind<C, CheckedLiteral>>,
+    ctx: &EvalContext<'_>,
+) -> Result<Rational> {
+    let mut pending = vec![root];
+    while let Some(id) = pending.pop() {
+        ctx.bounds().poll()?;
+        match read(id).ok_or(NativeInductionQualificationRefusal::Role)? {
+            NodeKind::Connective(Connective::And, _, left, right) => {
+                pending.extend([*right, *left]);
+            }
+            NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
+                let addition = if matches!(read(*left), Some(NodeKind::Local(1))) {
+                    read(*right)
+                } else if matches!(read(*right), Some(NodeKind::Local(1))) {
+                    read(*left)
+                } else {
+                    continue;
+                };
+                let (left, right) = match addition {
+                    Some(NodeKind::Rational {
+                        operator: ArithmeticOperator::Add,
+                        left,
+                        right,
+                        ..
+                    })
+                    | Some(NodeKind::Decimal {
+                        operator: ArithmeticOperator::Add,
+                        left,
+                        right,
+                        ..
+                    }) => (*left, *right),
+                    _ => continue,
+                };
+                let literal = if matches!(read(left), Some(NodeKind::Local(0))) {
+                    read(right)
+                } else if matches!(read(right), Some(NodeKind::Local(0))) {
+                    read(left)
+                } else {
+                    continue;
+                };
+                if let Some(NodeKind::Literal(CheckedLiteral(value))) = literal {
+                    return magnitude(value, ctx);
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(NativeInductionQualificationRefusal::Role)
+}
+
+fn magnitude(value: &Value, ctx: &EvalContext<'_>) -> Result<Rational> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    Ok(match value {
+        Value::Rational(value) => value.checked_copy(bounds, storage)?,
+        Value::Decimal(value) => value.normalized().to_rational(bounds, storage)?,
+        _ => return Err(NativeInductionQualificationRefusal::Domain),
+    })
 }
 
 fn enumerate(
@@ -212,6 +293,7 @@ impl Oracle<'_, '_, '_> {
         obligation: &InductionObligation,
         next: &Value,
         members: &[Value],
+        offset: &Rational,
     ) -> Result<()> {
         use NativeInductionCheck::*;
         let unary = std::slice::from_ref(next);
@@ -229,6 +311,19 @@ impl Oracle<'_, '_, '_> {
         }
         let mut any_predecessor = false;
         let mut first_edge_stop = None;
+        let applicable = if base == Some(false) {
+            let next = magnitude(next, self.ctx)?;
+            Some(crate::exact_numbers::completed(
+                evaluate_rational_arithmetic(
+                    RationalArithmetic::Subtract(&next, offset),
+                    None,
+                    self.ctx.bounds(),
+                    self.ctx.builder(),
+                ),
+            )?)
+        } else {
+            None
+        };
         for predecessor in members {
             let bounds = self.ctx.bounds();
             let storage = self.ctx.builder();
@@ -249,8 +344,14 @@ impl Oracle<'_, '_, '_> {
                     .failures
                     .get(position)
                     .is_some_and(|failure| failure.stop.is_some())
+                    && applicable
+                        .as_ref()
+                        .is_some_and(|_| first_edge_stop.is_none())
                 {
-                    first_edge_stop.get_or_insert(position);
+                    let predecessor_magnitude = magnitude(predecessor, self.ctx)?;
+                    if applicable.as_ref() == Some(&predecessor_magnitude) {
+                        first_edge_stop = Some(position);
+                    }
                 }
                 continue;
             }

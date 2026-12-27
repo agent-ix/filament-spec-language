@@ -8,7 +8,7 @@ use filament_exact::{
     IntegerDomain, Rational, RoundingMode, Value, ValueType,
 };
 
-const TEN: u32 = 10;
+const TEN: u64 = 10;
 
 #[derive(Clone, Copy)]
 pub(super) enum Domain<'a> {

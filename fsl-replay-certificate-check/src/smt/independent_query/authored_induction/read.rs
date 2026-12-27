@@ -139,15 +139,24 @@ impl ExactSelection {
             for role in roles {
                 meter.visit()?;
                 let node = nodes.get(role).ok_or(Refusal)?;
-                let name = node
-                    .declaration
-                    .as_ref()
-                    .and_then(|row| row.qualified_name.last())
-                    .ok_or(Refusal)?;
-                let function = bare
-                    .value_function(name)
-                    .filter(|function| &function.node == role)
-                    .ok_or(Refusal)?;
+                let declaration = node.declaration.as_ref().ok_or(Refusal)?;
+                let mut declarations = node
+                    .occurrences
+                    .iter()
+                    .filter(|row| row.role == CheckedOccurrenceRole::Declaration);
+                let occurrence = declarations.next().ok_or(Refusal)?;
+                if declarations.next().is_some() || declaration.qualified_name.is_empty() {
+                    return Err(Refusal);
+                }
+                let name_bytes = declaration.qualified_name.iter().fold(0u64, |total, part| {
+                    total.saturating_add(length_amount(part.len()).saturating_add(1))
+                });
+                meter.reserve(name_bytes.saturating_add(256))?;
+                let function = ValueFunction {
+                    node: role.clone(),
+                    name: declaration.qualified_name.join("."),
+                    declaration: occurrence.clone(),
+                };
                 let projection = bare
                     .project_value_function(&function, meter.route.bounds(), meter.route.storage())
                     .map_err(|failure| match failure.into_stop() {
@@ -155,6 +164,15 @@ impl ExactSelection {
                         Err(_) => Refusal,
                     })?
                     .ok_or(Refusal)?;
+                let expected = bare
+                    .node_key(role, meter.route.bounds(), meter.route.storage())?
+                    .ok_or(Refusal)?;
+                if !projection
+                    .selected_function()
+                    .is_some_and(|found| found.node == &expected)
+                {
+                    return Err(Refusal);
+                }
                 read.push(projection);
             }
             let roles: [_; 4] = read.try_into().map_err(|_| Refusal)?;

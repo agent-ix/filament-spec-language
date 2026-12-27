@@ -73,7 +73,7 @@ impl Grid {
             encoder.visit()?;
             self.denominator = encoder.arithmetic(IntegerArithmetic::Multiply(
                 &self.denominator,
-                &Integer::from(10_u32),
+                &Integer::from(10_u64),
             ))?;
             self.decimal_scale += 1;
         }
