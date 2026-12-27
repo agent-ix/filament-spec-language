@@ -498,12 +498,14 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
         super::EmittedMemberScope {
             anchor: None,
             artifact: "initial.rs",
+            artifact_source: "fn initial() {}",
             contracts: &[],
             entries: &[],
         },
         super::EmittedMemberScope {
             anchor: Some(member.anchor()),
             artifact: "update.rs",
+            artifact_source: "fn update() {}",
             contracts: &[],
             entries: &[],
         },
@@ -676,12 +678,12 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
 #[trace("FSpec-FR-196-AC-12")]
 fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contract() {
     use crate::AnalysisView;
-    use filament_contract_model::CheckedPackageV2;
+    use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2, CheckedTerm};
 
     let (bounds, storage) = limits();
     let package = package(
         "function Eligible using v(balance: Integer): Boolean pure { balance >= 0 }\n\
-         function Submit using v(amount: Integer): Boolean pure { Eligible(amount) }\n",
+         function Submit using v(amount: Integer): Boolean pure { Eligible(amount) and Eligible(amount) }\n",
     );
     let emission = fsl_package_write::emit(
         &package,
@@ -724,13 +726,29 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     };
     let caller = || prepare("Submit", &caller_body.occurrences[0]);
     let callee = prepare("Eligible", &callee_body.occurrences[0]);
-    let call = super::proof_job::read_node(&checked, caller().job().node(), &bounds)
-        .unwrap()
-        .unwrap();
-    let sites = [super::ContractCallSite {
-        node: &call.node_id,
-        occurrence: &call.occurrences[0],
-    }];
+    let sites: Vec<_> = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.body {
+            CheckedTerm::Application { operation, .. }
+                if operation.identity() == Some("filament.op.function.call") =>
+            {
+                Some(node)
+            }
+            _ => None,
+        })
+        .flat_map(|node| {
+            node.occurrences
+                .iter()
+                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression)
+                .map(|occurrence| super::ContractCallSite {
+                    node: &node.node_id,
+                    occurrence,
+                })
+        })
+        .collect();
+    assert_eq!(sites.len(), 2);
     let artifact = super::ContractArtifact {
         path: "eligible_contract.rs",
         bytes: b"checked contract bytes",
@@ -763,7 +781,7 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     let Some(super::ProofMember::Contract(contract)) = job.member(1) else {
         panic!("the original caller owes its exact callee proof");
     };
-    assert_eq!(contract.call_sites()[0].node, &call.node_id);
+    assert_eq!(contract.call_sites()[0].node, sites[0].node);
     assert_eq!(contract.parameters().len(), 1);
     assert_eq!(contract.contract(), artifact);
 
@@ -780,12 +798,14 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
         super::EmittedMemberScope {
             anchor: None,
             artifact: "submit.rs",
+            artifact_source: "fn submit() {}",
             contracts: &artifacts,
             entries: &[],
         },
         super::EmittedMemberScope {
             anchor: None,
             artifact: "eligible.rs",
+            artifact_source: "fn eligible() {}",
             contracts: &artifacts,
             entries: &[],
         },
@@ -796,6 +816,10 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     assert!(read(&scope).is_err());
     assert!(matches!(
         caller().with_contract_proofs(selected(&wrong_use), &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ContractInvocation)
+    ));
+    assert!(matches!(
+        caller().with_contract_proofs(selected(&sites[..1]), &bounds, &storage),
         Err(super::ProofSelectionRefusal::ContractInvocation)
     ));
 }

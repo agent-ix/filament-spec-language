@@ -2285,8 +2285,10 @@ mod linked_results {
     #[test]
     #[trace("FSpec-FR-331-AC-99")]
     fn linked_kani_requires_the_original_invocation_members_and_covers() {
-        use crate::{settle_linked_proof, LinkedInvocation, LinkedMemberSuccess};
-        use std::num::NonZeroU32;
+        use crate::{
+            settle_linked_proof, LinkedInvocation, LinkedProperty, LinkedPropertyRole,
+            LinkedPropertyStatus,
+        };
 
         let fixture = FixtureContext::new();
         let launch = || {
@@ -2310,22 +2312,36 @@ mod linked_results {
             LinkedInvocation::start(scope, fixture.bounds(), fixture.storage()).unwrap()
         };
         let completed = |run: &mut LinkedInvocation<'_>, artifact, covers| {
-            run.next_member()
-                .unwrap()
-                .complete(
-                    artifact,
-                    &[],
-                    &[],
-                    LinkedMemberSuccess::Kani {
-                        goals: NonZeroU32::new(2).unwrap(),
-                        required_covers_reached: covers,
+            let member = run.next_member().unwrap();
+            assert_eq!(member.artifact(), artifact);
+            assert!(member.matches_artifact(artifact, "fixture"));
+            assert!(!member.matches_artifact(artifact, "a replacement under the same path"));
+            member.complete_kani(
+                &[],
+                &[
+                    LinkedProperty {
+                        report_id: 1,
+                        role: LinkedPropertyRole::Goal,
+                        status: LinkedPropertyStatus::Held,
                     },
-                )
-                .unwrap()
+                    LinkedProperty {
+                        report_id: 2,
+                        role: LinkedPropertyRole::Goal,
+                        status: LinkedPropertyStatus::Held,
+                    },
+                    LinkedProperty {
+                        report_id: 3,
+                        role: LinkedPropertyRole::Cover,
+                        status: covers,
+                    },
+                ],
+            )
         };
         let mut original = launch();
-        let initial = completed(&mut original, "initial.rs", true);
-        let preserve = completed(&mut original, "preserve.rs", true);
+        let initial =
+            completed(&mut original, "initial.rs", LinkedPropertyStatus::Reached).unwrap();
+        let preserve =
+            completed(&mut original, "preserve.rs", LinkedPropertyStatus::Reached).unwrap();
         let terminal = settle_linked_proof(original, vec![initial, preserve]).unwrap();
         assert!(matches!(
             terminal.value().proof_basis(),
@@ -2335,20 +2351,33 @@ mod linked_results {
 
         let mut original = launch();
         let mut other = launch();
-        let initial = completed(&mut original, "initial.rs", true);
-        let _original_preserve = completed(&mut original, "preserve.rs", true);
-        let _foreign_initial = completed(&mut other, "initial.rs", true);
-        let foreign = completed(&mut other, "preserve.rs", true);
+        let initial =
+            completed(&mut original, "initial.rs", LinkedPropertyStatus::Reached).unwrap();
+        let _original_preserve =
+            completed(&mut original, "preserve.rs", LinkedPropertyStatus::Reached).unwrap();
+        let _foreign_initial =
+            completed(&mut other, "initial.rs", LinkedPropertyStatus::Reached).unwrap();
+        let foreign = completed(&mut other, "preserve.rs", LinkedPropertyStatus::Reached).unwrap();
         assert!(settle_linked_proof(original, vec![initial, foreign]).is_err());
 
         let mut missing_member = launch();
-        let initial = completed(&mut missing_member, "initial.rs", true);
+        let initial = completed(
+            &mut missing_member,
+            "initial.rs",
+            LinkedPropertyStatus::Reached,
+        )
+        .unwrap();
         assert!(settle_linked_proof(missing_member, vec![initial]).is_err());
 
         let mut uncovered = launch();
-        let initial = completed(&mut uncovered, "initial.rs", true);
-        let preserve = completed(&mut uncovered, "preserve.rs", false);
-        assert!(settle_linked_proof(uncovered, vec![initial, preserve]).is_err());
+        let _initial =
+            completed(&mut uncovered, "initial.rs", LinkedPropertyStatus::Reached).unwrap();
+        assert!(completed(
+            &mut uncovered,
+            "preserve.rs",
+            LinkedPropertyStatus::Unproved
+        )
+        .is_err());
     }
 
     #[test]

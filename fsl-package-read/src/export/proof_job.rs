@@ -226,10 +226,17 @@ pub struct AdmittedProofScope<'a> {
     backend: BackendId,
     kind: CapabilityKind,
     verus_function: Option<&'a [Box<str>]>,
-    artifacts: Vec<(&'a str, &'a [ContractArtifact<'a>])>,
+    artifacts: Vec<AdmittedArtifact<'a>>,
     contract_proofs: &'a [ContractProof<'a>],
     scope: std::sync::Arc<ProofScope>,
     _artifacts_storage: Option<StorageLease>,
+}
+
+#[derive(Debug)]
+struct AdmittedArtifact<'a> {
+    path: &'a str,
+    source: &'a str,
+    contracts: &'a [ContractArtifact<'a>],
 }
 
 /// The linked proof's exact ordered restrictions and their retained storage.
@@ -260,6 +267,8 @@ pub struct EmittedMemberScope<'a> {
     pub anchor: Option<&'a CheckedNodeId>,
     /// The primary Rust artifact issued for this member.
     pub artifact: &'a str,
+    /// The complete emitted source of that artifact.
+    pub artifact_source: &'a str,
     /// Exact generated contracts shared by this harness and its linked members.
     pub contracts: &'a [ContractArtifact<'a>],
     /// The ranges and predicates actually assumed by this member.
@@ -289,12 +298,17 @@ impl<'a> AdmittedProofScope<'a> {
 
     /// Test whether a reported Verus function is the original checked Rust binding.
     pub fn matches_verus_function(&self, reported: &[String]) -> bool {
-        self.verus_function.is_some_and(|function| {
+        self.verus_function().is_some_and(|function| {
             function
                 .iter()
                 .map(|part| part.as_ref())
                 .eq(reported.iter().map(String::as_str))
         })
+    }
+
+    /// Borrow the original checked function binding of a Verus member.
+    pub const fn verus_function(&self) -> Option<&'a [Box<str>]> {
+        self.verus_function
     }
 
     /// Borrow the ordered restrictions admitted at emission.
@@ -309,14 +323,19 @@ impl<'a> AdmittedProofScope<'a> {
 
     /// Read a member's admitted primary artifact in the original census order.
     pub fn member_artifact(&self, position: usize) -> Option<&'a str> {
-        self.artifacts.get(position).map(|(artifact, _)| *artifact)
+        self.artifacts.get(position).map(|artifact| artifact.path)
+    }
+
+    /// Read the source originally emitted for this member.
+    pub fn member_source(&self, position: usize) -> Option<&'a str> {
+        self.artifacts.get(position).map(|artifact| artifact.source)
     }
 
     /// Borrow the generated contract artifacts this member actually uses.
     pub fn member_contracts(&self, position: usize) -> Option<&'a [ContractArtifact<'a>]> {
         self.artifacts
             .get(position)
-            .map(|(_, contracts)| *contracts)
+            .map(|artifact| artifact.contracts)
     }
 
     /// Borrow the original checked caller and callee associations for this invocation.
@@ -349,7 +368,14 @@ impl<'a> AdmittedProofScope<'a> {
             backend,
             kind,
             verus_function,
-            artifacts: artifacts.into_iter().map(|name| (name, &[][..])).collect(),
+            artifacts: artifacts
+                .into_iter()
+                .map(|path| AdmittedArtifact {
+                    path,
+                    source: "fixture",
+                    contracts: &[],
+                })
+                .collect(),
             contract_proofs: &[],
             scope: std::sync::Arc::new(ProofScope {
                 rows: scope,
@@ -572,23 +598,30 @@ impl<'a> ProofJob<'a> {
         }
         let artifact_bytes = emitted
             .len()
-            .checked_mul(std::mem::size_of::<(&str, &[ContractArtifact<'_>])>())
+            .checked_mul(std::mem::size_of::<AdmittedArtifact<'_>>())
             .ok_or(ProofSelectionRefusal::EmittedScope)?;
         let artifacts_storage = storage
             .reserve(filament_exact::length_amount(artifact_bytes))
             .map_err(ProofSelectionRefusal::Stopped)?;
-        let mut artifacts = Vec::new();
+        let mut artifacts: Vec<AdmittedArtifact<'_>> = Vec::new();
         artifacts
             .try_reserve_exact(emitted.len())
             .map_err(ProofSelectionRefusal::Allocation)?;
         for member in emitted {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
             if member.artifact.is_empty()
-                || artifacts.iter().any(|(path, _)| *path == member.artifact)
+                || member.artifact_source.is_empty()
+                || artifacts
+                    .iter()
+                    .any(|artifact| artifact.path == member.artifact)
             {
                 return Err(ProofSelectionRefusal::EmittedScope);
             }
-            artifacts.push((member.artifact, member.contracts));
+            artifacts.push(AdmittedArtifact {
+                path: member.artifact,
+                source: member.artifact_source,
+                contracts: member.contracts,
+            });
         }
         Ok(AdmittedProofScope {
             obligation: self.obligation().clone(),

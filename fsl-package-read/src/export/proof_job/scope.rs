@@ -480,10 +480,43 @@ impl<'p, 'b> Scope<'p, 'b> {
 
     fn operation_entry(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
         self.fields(call)?;
-        if !self.operation_parameters(call)? {
+        if !self.operation_parameters(call)? && !self.historical_operation_parameters(call)? {
             return Err(Refusal::SourceCensus);
         }
         self.authored_preconditions(call.anchor())
+    }
+
+    fn historical_operation_parameters(
+        &mut self,
+        call: &OperationBinding<'_>,
+    ) -> Result<bool, Refusal> {
+        for requirement in self.package.requirement_items() {
+            self.poll()?;
+            let Some(clause @ CheckedTerm::Application { operation, .. }) =
+                self.package.term(&requirement.claim)
+            else {
+                continue;
+            };
+            let first = match operation.state_clause_kind() {
+                Ok(Some(StateClauseKind::Precondition)) => 0,
+                Ok(Some(StateClauseKind::Postcondition)) => {
+                    usize::from(call.frame().result_view.is_some())
+                }
+                _ => continue,
+            };
+            let (parameters, anchor) = clause_entry(clause)?;
+            let anchor = crate::BarePackage::new(self.package)
+                .operation_anchor_ref(anchor, self.bounds, self.storage)
+                .map_err(Refusal::Stopped)?;
+            if anchor != Some((&call.frame().context, call.frame().operation.as_ref())) {
+                continue;
+            }
+            let parameters = parameters.get(first..).ok_or(Refusal::Binding)?;
+            self.check_parameters(call, parameters)?;
+            self.parameters(parameters, Some(call))?;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     fn operation_parameters(&mut self, call: &OperationBinding<'_>) -> Result<bool, Refusal> {
@@ -932,6 +965,7 @@ mod tests {
         let scope = EmittedMemberScope {
             anchor: Some(&deposit),
             artifact: "deposit.rs",
+            artifact_source: "fn deposit() {}",
             contracts: &[],
             entries: &rows,
         };

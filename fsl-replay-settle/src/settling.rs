@@ -8,14 +8,9 @@ use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, Termin
 use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 
 /// A successful verdict already classified by the linked runtime.
-pub enum LinkedMemberSuccess {
+enum LinkedMemberSuccess {
     /// Kani completed the member with positive goal evidence.
-    Kani {
-        /// Successful checks attributed to the emitted proof goals.
-        goals: std::num::NonZeroU32,
-        /// Whether every cover required by this member was reached.
-        required_covers_reached: bool,
-    },
+    Kani(std::num::NonZeroU32),
     /// Verus verified the member with the selected executable and arguments.
     Verus {
         /// The ordered checked Rust function path verified by the run.
@@ -54,14 +49,17 @@ impl<'a> LinkedInvocation<'a> {
     pub fn next_member(&mut self) -> Option<LinkedMemberLaunch<'a>> {
         let position = self.next;
         let artifact = self.scope.member_artifact(position)?;
+        let source = self.scope.member_source(position)?;
         let contracts = self.scope.member_contracts(position)?;
         self.next += 1;
         Some(LinkedMemberLaunch {
             identity: self.identity.clone(),
             position,
             artifact,
+            source,
             contracts,
             contract_proofs: self.scope.contract_proofs(),
+            verus_function: self.scope.verus_function(),
         })
     }
 
@@ -76,63 +74,188 @@ pub struct LinkedMemberLaunch<'a> {
     identity: std::sync::Arc<()>,
     position: usize,
     artifact: &'a str,
+    source: &'a str,
     contracts: &'a [fsl_package::ContractArtifact<'a>],
     contract_proofs: &'a [fsl_package::ContractProof<'a>],
+    verus_function: Option<&'a [Box<str>]>,
 }
 
-/// Goals attributed to one original site of a caller that uses a checked contract.
-pub struct LinkedCallChecks<'a> {
-    /// Original checked application and occurrence.
-    pub site: fsl_package::ContractCallSite<'a>,
-    /// A successful goal proves the joint reachable caller domain is covered.
-    pub caller_domain_covered: bool,
-    /// The callee preconditions held at the checked call site.
-    pub callee_preconditions_hold: bool,
+/// Role of one emitted verifier property attributed to a reported property.
+#[derive(Clone, Copy)]
+pub enum LinkedPropertyRole<'a> {
+    /// An assertion of the proof member's goal.
+    Goal,
+    /// A required reachability cover.
+    Cover,
+    /// Coverage of the joint caller-reachable domain at this exact abstracted site.
+    CallerDomain(fsl_package::ContractCallSite<'a>),
+    /// The callee's preconditions at this exact abstracted site.
+    CalleePreconditions(fsl_package::ContractCallSite<'a>),
 }
 
-impl LinkedMemberLaunch<'_> {
+/// Actual classified status of a tool property.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum LinkedPropertyStatus {
+    /// The asserted property held.
+    Held,
+    /// The cover was reached.
+    Reached,
+    /// The property did not establish its goal.
+    Unproved,
+}
+
+/// A verifier property joined to its emitted role by the launch adapter.
+pub struct LinkedProperty<'a> {
+    /// The tool's identity for this reported property within the member.
+    pub report_id: u64,
+    /// Role of the property at its actual emitted source site.
+    pub role: LinkedPropertyRole<'a>,
+    /// Actual status from the classified report.
+    pub status: LinkedPropertyStatus,
+}
+
+impl<'a> LinkedMemberLaunch<'a> {
+    /// Read this member's position in the checked invocation.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
+
     /// The primary emitted Rust artifact carried into this launch.
     pub const fn artifact(&self) -> &str {
         self.artifact
     }
 
-    /// Consume the launch selector when the runtime classifies the actual report.
-    pub fn complete(
+    /// Match the artifact being launched to the source admitted for this member.
+    pub fn matches_artifact(&self, path: &str, source: &str) -> bool {
+        self.artifact == path && self.source == source
+    }
+
+    /// Match the verifier's actual target before launching the selected Verus member.
+    pub fn matches_verus_function(&self, reported: &[String]) -> bool {
+        self.verus_function.is_some_and(|function| {
+            function
+                .iter()
+                .map(Box::as_ref)
+                .eq(reported.iter().map(String::as_str))
+        })
+    }
+
+    /// The shared contract artifacts the launch must actually use.
+    pub const fn contracts(&self) -> &'a [fsl_package::ContractArtifact<'a>] {
+        self.contracts
+    }
+
+    /// The exact ordered verified stubs this member was emitted to use.
+    pub fn stub_targets(&self) -> impl Iterator<Item = &[String]> {
+        self.contract_proofs
+            .iter()
+            .filter(|proof| proof.caller_position() == self.position)
+            .map(fsl_package::ContractProof::rust_target)
+    }
+
+    /// The Rust function whose checked contract this member discharges.
+    pub fn contract_target(&self) -> Option<&[String]> {
+        self.contract_proofs
+            .iter()
+            .find(|proof| proof.proof_harness() == self.artifact)
+            .map(fsl_package::ContractProof::rust_target)
+    }
+
+    /// Consume the launch selector with the attributed properties of its Kani report.
+    pub fn complete_kani(
         self,
-        observed_artifact: &str,
         observed_contracts: &[fsl_package::ContractArtifact<'_>],
-        calls: &[LinkedCallChecks<'_>],
-        success: LinkedMemberSuccess,
+        properties: &[LinkedProperty<'_>],
     ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
         let expected_calls = self
             .contract_proofs
             .iter()
             .filter(|proof| proof.caller_position() == self.position)
             .flat_map(fsl_package::ContractProof::call_sites);
-        let complete = exact_call_checks(expected_calls, calls);
-        if self.artifact != observed_artifact || self.contracts != observed_contracts || !complete {
+        if self.contracts != observed_contracts || !exact_call_checks(expected_calls, properties) {
             return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
         }
-        Ok(LinkedMemberReport {
+        let mut goals = 0u32;
+        let mut covers = 0u32;
+        for (index, property) in properties.iter().enumerate() {
+            if property.report_id == 0
+                || properties[..index]
+                    .iter()
+                    .any(|prior| prior.report_id == property.report_id)
+            {
+                return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+            }
+            match (property.role, property.status) {
+                (LinkedPropertyRole::Goal, LinkedPropertyStatus::Held) => {
+                    goals = goals.checked_add(1).ok_or(
+                        fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis,
+                    )?;
+                }
+                (LinkedPropertyRole::Cover, LinkedPropertyStatus::Reached) => covers = 1,
+                (
+                    LinkedPropertyRole::CallerDomain(_)
+                    | LinkedPropertyRole::CalleePreconditions(_),
+                    LinkedPropertyStatus::Held,
+                ) => {}
+                _ => {
+                    return Err(
+                        fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis,
+                    )
+                }
+            }
+        }
+        let Some(goals) = std::num::NonZeroU32::new(goals).filter(|_| covers != 0) else {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        };
+        Ok(self.record(LinkedMemberSuccess::Kani(goals)))
+    }
+
+    /// Consume the launch selector with the actual Verus function and tool record.
+    pub fn complete_verus(
+        self,
+        function: Vec<String>,
+        tool: fsl_replay_base::proof_result::VerusProofTool,
+    ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+        if !self.contracts.is_empty()
+            || !self.matches_verus_function(&function)
+            || tool.name != "verus"
+            || tool.version.is_empty()
+        {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        }
+        Ok(self.record(LinkedMemberSuccess::Verus { function, tool }))
+    }
+
+    fn record(self, success: LinkedMemberSuccess) -> LinkedMemberReport {
+        LinkedMemberReport {
             identity: self.identity,
             position: self.position,
             success,
-        })
+        }
     }
 }
 
 fn exact_call_checks<'a, 'site: 'a>(
     mut expected: impl Iterator<Item = &'a fsl_package::ContractCallSite<'site>>,
-    observed: &[LinkedCallChecks<'_>],
+    observed: &[LinkedProperty<'_>],
 ) -> bool {
-    let mut observed = observed.iter();
+    let mut observed = observed.iter().filter(|property| {
+        matches!(
+            property.role,
+            LinkedPropertyRole::CallerDomain(_) | LinkedPropertyRole::CalleePreconditions(_)
+        )
+    });
     expected.all(|expected| {
-        observed.next().is_some_and(|observed| {
-            expected.node == observed.site.node
-                && expected.occurrence == observed.site.occurrence
-                && observed.caller_domain_covered
-                && observed.callee_preconditions_hold
-        })
+        let matches = |site: fsl_package::ContractCallSite<'_>| {
+            expected.node == site.node && expected.occurrence == site.occurrence
+        };
+        observed.next().is_some_and(|property| matches!(
+            (property.role, property.status),
+            (LinkedPropertyRole::CallerDomain(site), LinkedPropertyStatus::Held) if matches(site)
+        )) && observed.next().is_some_and(|property| matches!(
+            (property.role, property.status),
+            (LinkedPropertyRole::CalleePreconditions(site), LinkedPropertyStatus::Held) if matches(site)
+        ))
     }) && observed.next().is_none()
 }
 
@@ -169,13 +292,7 @@ pub fn settle_linked_proof(
             return Err(WrongLinkedBasis);
         }
         match (scope.backend().as_str(), report.success) {
-            (
-                "kani",
-                LinkedMemberSuccess::Kani {
-                    goals,
-                    required_covers_reached: true,
-                },
-            ) => {
+            ("kani", LinkedMemberSuccess::Kani(goals)) => {
                 checks = checks.checked_add(goals.get()).ok_or(WrongLinkedBasis)?;
             }
             ("verus", LinkedMemberSuccess::Verus { function, tool })
@@ -710,22 +827,32 @@ mod tests {
             node: &node,
             occurrence: &occurrence,
         };
-        let check = |site, domain, preconditions| LinkedCallChecks {
-            site,
-            caller_domain_covered: domain,
-            callee_preconditions_hold: preconditions,
+        let checks = |site, domain, preconditions| {
+            [
+                LinkedProperty {
+                    report_id: 1,
+                    role: LinkedPropertyRole::CallerDomain(site),
+                    status: domain,
+                },
+                LinkedProperty {
+                    report_id: 2,
+                    role: LinkedPropertyRole::CalleePreconditions(site),
+                    status: preconditions,
+                },
+            ]
         };
+        use LinkedPropertyStatus::{Held, Unproved};
         assert!(exact_call_checks(
             std::iter::once(&site),
-            &[check(site, true, true)]
+            &checks(site, Held, Held)
         ));
         assert!(!exact_call_checks(
             std::iter::once(&site),
-            &[check(site, false, true)]
+            &checks(site, Unproved, Held)
         ));
         assert!(!exact_call_checks(
             std::iter::once(&site),
-            &[check(site, true, false)]
+            &checks(site, Held, Unproved)
         ));
         assert!(!exact_call_checks(std::iter::once(&site), &[]));
         let foreign = fsl_package::ContractCallSite {
@@ -734,7 +861,7 @@ mod tests {
         };
         assert!(!exact_call_checks(
             std::iter::once(&site),
-            &[check(foreign, true, true)]
+            &checks(foreign, Held, Held)
         ));
     }
 

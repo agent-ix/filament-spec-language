@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The original caller and exact callee proofs of one Kani invocation.
 
-use filament_contract_model::{CheckedNodeId, CheckedOccurrence, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{
+    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedTerm,
+};
 use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
@@ -194,12 +196,12 @@ fn check<'a>(
             || selected.sites[..position]
                 .iter()
                 .any(|prior| prior.node == site.node && prior.occurrence == site.occurrence)
-            || !reaches(caller.package, caller.node, site.node, bounds, storage)?
             || !owned_occurrence(caller, site, bounds)?
         {
             return Err(Refusal::ContractInvocation);
         }
     }
+    check_call_census(caller, declaration, selected.sites, bounds, storage)?;
     Ok(ContractProof {
         selected,
         parameters,
@@ -245,37 +247,42 @@ fn owned_occurrence(
     Ok(false)
 }
 
-fn reaches(
-    package: &CheckedPackageV2,
-    start: &CheckedNodeId,
-    target: &CheckedNodeId,
+fn check_call_census(
+    caller: &PreparedProof<'_>,
+    callee: &CheckedNodeId,
+    selected: &[ContractCallSite<'_>],
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<bool, Refusal> {
+) -> Result<(), Refusal> {
+    let package = caller.package;
     let mut held = storage.reserve(0).map_err(Refusal::Stopped)?;
     let mut pending = Vec::new();
     let mut seen = Vec::new();
     scope::reserve(&mut pending, 1, &mut held)?;
-    pending.push(package.term(start).ok_or(Refusal::ContractInvocation)?);
-    let expected = package.term(target).ok_or(Refusal::ContractInvocation)?;
-    while let Some(term) = pending.pop() {
+    pending.push((
+        Some(caller.node),
+        package
+            .term(caller.node)
+            .ok_or(Refusal::ContractInvocation)?,
+    ));
+    let mut found = 0;
+    while let Some((id, term)) = pending.pop() {
         bounds.poll().map_err(Refusal::Stopped)?;
-        if std::ptr::eq(term, expected) {
-            return Ok(true);
+        if let Some(id) = id {
+            if seen.contains(&id) {
+                continue;
+            }
+            scope::reserve(&mut seen, 1, &mut held)?;
+            seen.push(id);
         }
         scope::reserve(&mut pending, 1, &mut held)?;
         match term {
             CheckedTerm::Reference { target } => {
                 if let Some(next) = package.term(target) {
-                    let pointer = std::ptr::from_ref(next);
-                    if !seen.contains(&pointer) {
-                        scope::reserve(&mut seen, 1, &mut held)?;
-                        seen.push(pointer);
-                        pending.push(next);
-                    }
+                    pending.push((Some(target), next));
                 }
             }
-            CheckedTerm::Binding { value, .. } => pending.push(value),
+            CheckedTerm::Binding { value, .. } => pending.push((None, value)),
             CheckedTerm::Application {
                 operation,
                 arguments,
@@ -284,19 +291,45 @@ fn reaches(
                 // A candidate must belong to the caller's own expressions.
                 // References to called declarations do not enter their bodies.
                 let arguments = if operation.identity() == Some("filament.op.function.call") {
+                    if matches!(arguments.first(), Some(CheckedTerm::Reference { target }) if target == callee)
+                    {
+                        let id = id.ok_or(Refusal::ContractInvocation)?;
+                        let node = super::read_node(package, id, bounds)?
+                            .ok_or(Refusal::ContractInvocation)?;
+                        for occurrence in node.occurrences.iter().filter(|occurrence| {
+                            occurrence.role == CheckedOccurrenceRole::Expression
+                        }) {
+                            let site = ContractCallSite {
+                                node: id,
+                                occurrence,
+                            };
+                            if owned_occurrence(caller, &site, bounds)? {
+                                if !selected.iter().any(|entry| {
+                                    entry.node == site.node && entry.occurrence == site.occurrence
+                                }) {
+                                    return Err(Refusal::ContractInvocation);
+                                }
+                                found += 1;
+                            }
+                        }
+                    }
                     arguments.get(1..).ok_or(Refusal::ContractInvocation)?
                 } else {
                     arguments.as_slice()
                 };
                 scope::reserve(&mut pending, arguments.len(), &mut held)?;
-                pending.extend(arguments.iter().rev());
+                pending.extend(arguments.iter().rev().map(|term| (None, term)));
             }
             CheckedTerm::Aggregate { members, .. } => {
                 scope::reserve(&mut pending, members.len(), &mut held)?;
-                pending.extend(members.iter().rev());
+                pending.extend(members.iter().rev().map(|term| (None, term)));
             }
             _ => {}
         }
     }
-    Ok(false)
+    if found == selected.len() {
+        Ok(())
+    } else {
+        Err(Refusal::ContractInvocation)
+    }
 }
