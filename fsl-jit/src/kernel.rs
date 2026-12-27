@@ -399,6 +399,22 @@ fn decimal_of(n: &Integer, exec: &EvalContext<'_>) -> Result<Decimal, Halt> {
 /// What the kernel operations of one run read and write: the execution
 /// context, the checked context, and the values and stacks the operations
 /// share.
+#[derive(Clone, Copy)]
+enum DecimalBinaryOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
+#[derive(Clone, Copy)]
+enum RationalBinaryOp {
+    Add,
+    Subtract,
+    Multiply,
+    Divide,
+}
+
 pub(crate) struct KernelState<'a, 'e> {
     exec: &'a mut EvalContext<'e>,
     types: &'a TypeEnvironment,
@@ -724,7 +740,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_integer_binary(Arithmetic::Add, operands, a, b, IntegerArithmetic::Add)
+        self.run_integer_binary(Arithmetic::Add, operands, a, b)
     }
 
     pub(crate) fn run_integer_subtract(
@@ -738,7 +754,6 @@ impl KernelState<'_, '_> {
             operands,
             a,
             b,
-            IntegerArithmetic::Subtract,
         )
     }
 
@@ -753,7 +768,6 @@ impl KernelState<'_, '_> {
             operands,
             a,
             b,
-            IntegerArithmetic::Multiply,
         )
     }
 
@@ -763,7 +777,6 @@ impl KernelState<'_, '_> {
         operands: [Repr; 2],
         a: i64,
         b: i64,
-        make_operation: for<'a> fn(&'a Integer, &'a Integer) -> IntegerArithmetic<'a>,
     ) -> Result<i64, Halt> {
         let left = integer_operand(operands, &self.values, a, 0)?;
         let right = integer_operand(operands, &self.values, b, 1)?;
@@ -775,7 +788,12 @@ impl KernelState<'_, '_> {
                 .push((operator, spelled(left), spelled(right)));
         });
         let result = completed(evaluate_integer_arithmetic(
-            make_operation(left, right),
+            match operator {
+                Arithmetic::Add => IntegerArithmetic::Add(left, right),
+                Arithmetic::Subtract => IntegerArithmetic::Subtract(left, right),
+                Arithmetic::Multiply => IntegerArithmetic::Multiply(left, right),
+                _ => unreachable!("integer binary shim uses only add, subtract, or multiply"),
+            },
             None,
             self.exec.bounds(),
             self.exec.builder(),
@@ -789,7 +807,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_rational_binary(domain, a, b, RationalArithmetic::Add)
+        self.run_rational_binary(domain, a, b, RationalBinaryOp::Add)
     }
 
     pub(crate) fn run_rational_subtract(
@@ -798,7 +816,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_rational_binary(domain, a, b, RationalArithmetic::Subtract)
+        self.run_rational_binary(domain, a, b, RationalBinaryOp::Subtract)
     }
 
     pub(crate) fn run_rational_multiply(
@@ -807,7 +825,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_rational_binary(domain, a, b, RationalArithmetic::Multiply)
+        self.run_rational_binary(domain, a, b, RationalBinaryOp::Multiply)
     }
 
     pub(crate) fn run_rational_divide(
@@ -816,7 +834,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_rational_binary(domain, a, b, RationalArithmetic::Divide)
+        self.run_rational_binary(domain, a, b, RationalBinaryOp::Divide)
     }
 
     fn run_rational_binary(
@@ -824,12 +842,17 @@ impl KernelState<'_, '_> {
         domain: &RationalDomain,
         a: i64,
         b: i64,
-        make_operation: for<'a> fn(&'a Rational, &'a Rational) -> RationalArithmetic<'a>,
+        operation: RationalBinaryOp,
     ) -> Result<i64, Halt> {
         let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
         let (left, right) = (rational(&left)?, rational(&right)?);
         let result = completed(evaluate_rational_arithmetic(
-            make_operation(left, right),
+            match operation {
+                RationalBinaryOp::Add => RationalArithmetic::Add(left, right),
+                RationalBinaryOp::Subtract => RationalArithmetic::Subtract(left, right),
+                RationalBinaryOp::Multiply => RationalArithmetic::Multiply(left, right),
+                RationalBinaryOp::Divide => RationalArithmetic::Divide(left, right),
+            },
             Some(domain),
             self.exec.bounds(),
             self.exec.builder(),
@@ -859,7 +882,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_decimal_binary(target, location, a, b, DecimalOperation::Add)
+        self.run_decimal_binary(target, location, a, b, DecimalBinaryOp::Add)
     }
 
     pub(crate) fn run_decimal_subtract(
@@ -869,7 +892,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_decimal_binary(target, location, a, b, DecimalOperation::Subtract)
+        self.run_decimal_binary(target, location, a, b, DecimalBinaryOp::Subtract)
     }
 
     pub(crate) fn run_decimal_multiply(
@@ -879,7 +902,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_decimal_binary(target, location, a, b, DecimalOperation::Multiply)
+        self.run_decimal_binary(target, location, a, b, DecimalBinaryOp::Multiply)
     }
 
     pub(crate) fn run_decimal_divide(
@@ -889,7 +912,7 @@ impl KernelState<'_, '_> {
         a: i64,
         b: i64,
     ) -> Result<i64, Halt> {
-        self.run_decimal_binary(target, location, a, b, DecimalOperation::Divide)
+        self.run_decimal_binary(target, location, a, b, DecimalBinaryOp::Divide)
     }
 
     fn run_decimal_binary(
@@ -898,13 +921,18 @@ impl KernelState<'_, '_> {
         location: &ExpressionLocation,
         a: i64,
         b: i64,
-        make_operation: for<'a> fn(&'a Decimal, &'a Decimal) -> DecimalOperation<'a>,
+        operation: DecimalBinaryOp,
     ) -> Result<i64, Halt> {
         let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
         let (left, right) = (decimal(&left)?, decimal(&right)?);
         let result = decimal_value(
             evaluate_decimal(
-                make_operation(left, right),
+                match operation {
+                    DecimalBinaryOp::Add => DecimalOperation::Add(left, right),
+                    DecimalBinaryOp::Subtract => DecimalOperation::Subtract(left, right),
+                    DecimalBinaryOp::Multiply => DecimalOperation::Multiply(left, right),
+                    DecimalBinaryOp::Divide => DecimalOperation::Divide(left, right),
+                },
                 target,
                 self.exec.bounds(),
                 self.exec.builder(),
