@@ -29,6 +29,10 @@ use crate::settling::{
     LinkedPropertyStatus,
 };
 
+#[cfg(test)]
+mod joint_controls;
+mod targets;
+
 /// The checked selector, exact harness name and source-attributed sites of one member.
 pub struct KaniLaunchMember<'a> {
     /// The original member's single-use authorization.
@@ -104,12 +108,18 @@ pub fn run_kani_members(
         .iter()
         .map(|entry| entry.selector.clone())
         .collect();
-    if !command_matches(&command, &selected, selection.report_path)
+    let joint = selection
+        .members
+        .iter()
+        .any(|member| !member.member.contract_proofs.is_empty());
+    if (joint && !whole_invocation(&selection.members))
+        || !command_matches(&command, &selected, selection.report_path)
         || !matches_source(&library_path, selection.library.as_bytes(), budget)
         || !selection.members.iter().all(|member| {
             member.member.uses_original_budget(budget.memory())
                 && contains_emission(selection.library, member)
         })
+        || !targets::match_all(selection.library, &selection.members)
     {
         return Err(invalid());
     }
@@ -175,6 +185,17 @@ pub fn run_kani_members(
     })
 }
 
+fn whole_invocation(members: &[KaniLaunchMember<'_>]) -> bool {
+    let Some(first) = members.first() else {
+        return false;
+    };
+    first.member.member_count == members.len()
+        && members.iter().enumerate().all(|(position, member)| {
+            member.member.position == position
+                && std::sync::Arc::ptr_eq(&member.member.identity, &first.member.identity)
+        })
+}
+
 fn command_matches(command: &Command, selectors: &[String], report: &Path) -> bool {
     let arguments: Vec<_> = command.get_args().collect();
     let selected = arguments
@@ -195,12 +216,56 @@ fn contains_emission(library: &str, entry: &KaniLaunchMember<'_>) -> bool {
         let mut matches = library.match_indices(source);
         matches.next().is_some() && matches.next().is_none()
     };
-    unique(entry.member.source)
+    let mut emitted = library.match_indices(entry.member.source);
+    let Some((start, _)) = emitted.next() else {
+        return false;
+    };
+    let offset = library[..start]
+        .bytes()
+        .filter(|byte| *byte == b'\n')
+        .count();
+    emitted.next().is_none()
         && entry
             .member
             .contracts
             .iter()
             .all(|contract| str::from_utf8(contract.bytes).is_ok_and(unique))
+        && entry.sites.iter().all(|&(line, role)| {
+            let Some(line) = usize::try_from(line)
+                .ok()
+                .and_then(|line| line.checked_sub(offset + 1))
+                .and_then(|line| entry.member.source.lines().nth(line))
+                .map(str::trim)
+            else {
+                return false;
+            };
+            use fsl_package::ContractSiteProperty;
+            let (prefix, site, property) = match role {
+                LinkedPropertyRole::Goal => return line.starts_with("assert!("),
+                LinkedPropertyRole::Cover => return line.starts_with("kani::cover!("),
+                LinkedPropertyRole::CallerDomain(site) => {
+                    ("assert!(", site, ContractSiteProperty::CallerDomain)
+                }
+                LinkedPropertyRole::CalleePreconditions(site) => {
+                    ("assert!(", site, ContractSiteProperty::CalleePreconditions)
+                }
+                LinkedPropertyRole::CallReachability(site) => {
+                    ("kani::cover!(", site, ContractSiteProperty::Reachability)
+                }
+            };
+            line.starts_with(prefix)
+                && line
+                    .strip_suffix("\");")
+                    .and_then(|line| line.rsplit_once(", \""))
+                    .is_some_and(|(_, label)| {
+                        let mut expected = entry
+                            .member
+                            .stub_contracts()
+                            .filter_map(|contract| contract.property_label(site, property));
+                        expected.next().is_some_and(|expected| expected == label)
+                            && expected.next().is_none()
+                    })
+        })
 }
 
 #[cfg(test)]
@@ -248,7 +313,7 @@ fn certify_members(
 mod tests {
     use super::*;
     use crate::{settle_linked_proof, LinkedInvocation};
-    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment, ValueLimits};
+    use filament_exact::{Bounds, Cancel, NodeKey, PathSegment};
     use filament_process_runner::proof::ProofCeilings;
     use fsl_foundation::{BackendId, RequestIndex};
     use ix_trace_rs::trace;
@@ -265,7 +330,10 @@ mod tests {
             None,
             &cancel,
         );
-        let bounds = Bounds::new(ValueLimits::default(), cancel);
+        let bounds = Bounds::new(
+            *fsl_replay_base::test_support::fixture_bounds().limits(),
+            cancel,
+        );
         let scope = || {
             let node = NodeKey::construct(
                 "proof".to_owned(),
@@ -328,8 +396,11 @@ mod tests {
         let second = report(&selectors[1], "Satisfied", "17");
         let healthy = report_file(&[first.clone(), second.clone()]);
         let mut original = scope();
-        let evidence =
-            certify_report(authorize(&mut original), &selectors, &healthy, &proof).unwrap();
+        let authorized = authorize(&mut original);
+        assert!(whole_invocation(&authorized));
+        assert!(!whole_invocation(&authorized[..1]));
+        assert!(!whole_invocation(&authorized[1..]));
+        let evidence = certify_report(authorized, &selectors, &healthy, &proof).unwrap();
         assert!(settle_linked_proof(original, evidence).is_ok());
 
         for mutant in [
@@ -362,7 +433,10 @@ fn attributed_properties<'a>(
     sites
         .iter()
         .map(|&(line, role)| {
-            let cover = matches!(role, LinkedPropertyRole::Cover);
+            let cover = matches!(
+                role,
+                LinkedPropertyRole::Cover | LinkedPropertyRole::CallReachability(_)
+            );
             let mut matches = checks.iter().filter(|check| {
                 check.location.file == "src/lib.rs"
                     && check.location.line == Some(line)

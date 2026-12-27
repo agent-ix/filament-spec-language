@@ -17,7 +17,8 @@ mod contract_calls;
 mod scope;
 
 pub use contract_calls::{
-    ContractArtifact, ContractCallSite, ContractProof, ContractProofSelection,
+    function_helper_name, ContractArtifact, ContractCallSite, ContractProof,
+    ContractProofSelection, ContractSiteProperty,
 };
 
 const LOCUS: NativeJoinLocus = NativeJoinLocus {

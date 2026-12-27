@@ -38,6 +38,7 @@ thiserror = "2.0.20"
 sha2 = "0.10.9"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+syn = { version = "2.0.119", features = ["full"] }
 
 [dev-dependencies]
 fsl-cst = { path = "../fsl-cst" }
@@ -50,6 +51,7 @@ fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-replay-engine = { workspace = true, features = ["test-support"] }
 fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
+tempfile = "3.27.0"
 
 [[test]]
 name = "it"

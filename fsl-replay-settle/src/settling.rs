@@ -55,14 +55,24 @@ impl<'a> LinkedInvocation<'a> {
         let artifact = self.scope.member_artifact(position)?;
         let source = self.scope.member_source(position)?;
         let contracts = self.scope.member_contracts(position)?;
+        let contract_proofs = self.scope.contract_proofs();
+        let obligation = contract_proofs
+            .iter()
+            .find(|proof| proof.proof_harness() == artifact)
+            .map_or_else(
+                || self.scope.obligation().clone(),
+                |proof| proof.callee().obligation().clone(),
+            );
         self.next += 1;
         Some(LinkedMemberLaunch {
             identity: self.identity.clone(),
             position,
+            member_count: self.scope.member_count(),
+            obligation,
             artifact,
             source,
             contracts,
-            contract_proofs: self.scope.contract_proofs(),
+            contract_proofs,
             verus_function: self.scope.verus_function(),
             storage: self.storage.clone(),
         })
@@ -85,6 +95,8 @@ impl<'a> LinkedInvocation<'a> {
 pub struct LinkedMemberLaunch<'a> {
     identity: std::sync::Arc<()>,
     position: usize,
+    member_count: usize,
+    obligation: fsl_package::ObligationIdentity,
     artifact: &'a str,
     source: &'a str,
     contracts: &'a [fsl_package::ContractArtifact<'a>],
@@ -104,6 +116,8 @@ pub enum LinkedPropertyRole<'a> {
     CallerDomain(fsl_package::ContractCallSite<'a>),
     /// The callee's preconditions at this exact abstracted site.
     CalleePreconditions(fsl_package::ContractCallSite<'a>),
+    /// The original abstracted call is reachable under admitted inputs.
+    CallReachability(fsl_package::ContractCallSite<'a>),
 }
 
 /// Actual classified status of a tool property.
@@ -142,6 +156,11 @@ impl<'a> LinkedMemberLaunch<'a> {
     /// Read this member's position in the checked invocation.
     pub const fn position(&self) -> usize {
         self.position
+    }
+
+    /// Whether the generator's exact obligation belongs to the selected member.
+    pub fn matches_obligation(&self, emitted: &fsl_package::ObligationIdentity) -> bool {
+        &self.obligation == emitted
     }
 
     /// The primary emitted Rust artifact carried into this launch.
@@ -214,6 +233,7 @@ impl<'a> LinkedMemberLaunch<'a> {
                     )?;
                 }
                 (LinkedPropertyRole::Cover, LinkedPropertyStatus::Reached) => covers = 1,
+                (LinkedPropertyRole::CallReachability(_), LinkedPropertyStatus::Reached) => {}
                 (
                     LinkedPropertyRole::CallerDomain(_)
                     | LinkedPropertyRole::CalleePreconditions(_),
@@ -264,7 +284,9 @@ fn exact_call_checks<'a, 'site: 'a>(
     let mut observed = observed.iter().filter(|property| {
         matches!(
             property.role,
-            LinkedPropertyRole::CallerDomain(_) | LinkedPropertyRole::CalleePreconditions(_)
+            LinkedPropertyRole::CallerDomain(_)
+                | LinkedPropertyRole::CalleePreconditions(_)
+                | LinkedPropertyRole::CallReachability(_)
         )
     });
     expected.all(|expected| {
@@ -277,6 +299,9 @@ fn exact_call_checks<'a, 'site: 'a>(
         )) && observed.next().is_some_and(|property| matches!(
             (property.role, property.status),
             (LinkedPropertyRole::CalleePreconditions(site), LinkedPropertyStatus::Held) if matches(site)
+        )) && observed.next().is_some_and(|property| matches!(
+            (property.role, property.status),
+            (LinkedPropertyRole::CallReachability(site), LinkedPropertyStatus::Reached) if matches(site)
         ))
     }) && observed.next().is_none()
 }
@@ -861,6 +886,11 @@ mod tests {
                     report_id: 2,
                     role: LinkedPropertyRole::CalleePreconditions(site),
                     status: preconditions,
+                },
+                LinkedProperty {
+                    report_id: 3,
+                    role: LinkedPropertyRole::CallReachability(site),
+                    status: LinkedPropertyStatus::Reached,
                 },
             ]
         };

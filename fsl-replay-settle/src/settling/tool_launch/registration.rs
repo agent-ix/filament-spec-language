@@ -5,7 +5,6 @@ use std::{
     num::{NonZeroU64, NonZeroUsize},
     path::{Path, PathBuf},
     process::Command,
-    str,
     time::Duration,
 };
 
@@ -114,9 +113,7 @@ impl<'a> RegisteredProofTool<'a> {
                 && launch.memory_stop.is_none()
                 && launch.memory.enforcement_error.is_none() =>
             {
-                str::from_utf8(&streams.stdout)
-                    .ok()
-                    .and_then(parse_kani_versions)
+                parse_kani_versions(&streams.merged_text())
             }
             _ => None,
         };

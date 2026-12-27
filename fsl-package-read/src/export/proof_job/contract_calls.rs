@@ -9,6 +9,21 @@ use ix_trace_rs::implements;
 
 use super::{scope, PreparedProof, ProofJob, ProofSelectionRefusal as Refusal, Target};
 
+/// Name the Rust helper emitted for a checked function declaration.
+pub fn function_helper_name(name: &str, ordinal: u64) -> String {
+    let suffix = name
+        .chars()
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || character == '_' {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    format!("__fsl_function_{suffix}_{ordinal}")
+}
+
 /// One exact call occurrence that uses the generated contract.
 #[derive(Clone, Copy, Debug)]
 pub struct ContractCallSite<'a> {
@@ -16,6 +31,17 @@ pub struct ContractCallSite<'a> {
     pub node: &'a CheckedNodeId,
     /// Its original occurrence in the selected caller.
     pub occurrence: &'a CheckedOccurrence,
+}
+
+/// A property that the caller emits at an abstracted call site.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContractSiteProperty {
+    /// The joint call inputs are admitted by the callee proof.
+    CallerDomain,
+    /// Every original checked callee precondition holds before substitution.
+    CalleePreconditions,
+    /// An admitted input reaches the checked call.
+    Reachability,
 }
 
 /// The referenced generated contract, including the bytes shared by both harnesses.
@@ -63,6 +89,32 @@ impl<'a> ContractProof<'a> {
     /// The checked sites whose joint domain and preconditions must be established.
     pub const fn call_sites(&self) -> &'a [ContractCallSite<'a>] {
         self.selected.sites
+    }
+
+    /// Name a property in the original ordered call census for both emission and report binding.
+    pub fn property_label(
+        &self,
+        site: ContractCallSite<'_>,
+        property: ContractSiteProperty,
+    ) -> Option<String> {
+        let position = self
+            .call_sites()
+            .iter()
+            .position(|site_| site_.node == site.node && site_.occurrence == site.occurrence)?;
+        let property = match property {
+            ContractSiteProperty::CallerDomain => "callee domain covers caller inputs",
+            ContractSiteProperty::CalleePreconditions => "callee preconditions hold at the call",
+            ContractSiteProperty::Reachability => "admitted execution reaches the call",
+        };
+        let name = self.qualified_name().join("::");
+        let name = name
+            .bytes()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Some(format!(
+            "{property}; caller member {}, callee {name}, call site {position}",
+            self.caller_position()
+        ))
     }
 
     /// Borrow the original callee contract occurrence and its type authority.

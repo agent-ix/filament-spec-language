@@ -168,11 +168,11 @@ pub use fsl_package_read::evaluation_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::export::{
-    export_bindings, export_invariant_operation_bindings, AdmittedProofScope, BoundItem,
-    ContractArtifact, ContractCallSite, ContractProof, ContractProofSelection, EmittedMemberScope,
-    ExportRefusal, InvariantMembers, InvariantOperationBinding, OperationBinding, PreparedProof,
-    ProofJob, ProofMember, ProofScope, ProofSelectionRefusal, ProofSource, SelectedConstraint,
-    Target as ProofTarget, UnboundElement,
+    export_bindings, export_invariant_operation_bindings, function_helper_name, AdmittedProofScope,
+    BoundItem, ContractArtifact, ContractCallSite, ContractProof, ContractProofSelection,
+    ContractSiteProperty, EmittedMemberScope, ExportRefusal, InvariantMembers,
+    InvariantOperationBinding, OperationBinding, PreparedProof, ProofJob, ProofMember, ProofScope,
+    ProofSelectionRefusal, ProofSource, SelectedConstraint, Target as ProofTarget, UnboundElement,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::refusal_text;
