@@ -33,6 +33,8 @@ mod plan_synthesis;
 mod replay;
 mod requirements;
 mod settle;
+#[cfg(test)]
+mod stop_details_tests;
 mod synthesis;
 mod version_op;
 pub use version_op::{version, VersionOutput, VersionRefusal, VersionRequest};
@@ -8868,33 +8870,6 @@ mod tests {
         assert_eq!(cause(work, true).category().exit_code(), 20);
         assert_eq!(cause(work, false).category().exit_code(), 22);
         assert_eq!(cause(storage, true).category().exit_code(), 22);
-    }
-
-    #[trace("FR-286-AC-42")]
-    #[test]
-    fn a_package_read_stop_retains_only_the_common_stop_and_its_pointer() {
-        use fsl_foundation::stop_record::{CallFrame, RoutePosition, StopCause, StopRecord, StopUnit};
-        let mut stop = StopRecord::named_limit(
-            StopCause::StorageLimit,
-            fsl_foundation::Setting::I2ReadStorageBytes.name(),
-            10,
-            11,
-            StopUnit::Bytes,
-        );
-        stop.call_stack.push(CallFrame { callee: "read".to_owned(), location: None });
-        stop.position = Some(RoutePosition { kind: "step", index: 1 });
-        stop.steps = Some(2);
-        let details = package_read_stop_details(&stop, Some("/values/0"));
-        assert_eq!(details.len(), 1);
-        assert_eq!(
-            details["stop"],
-            serde_json::json!({
-                "cause": "storage-limit", "setting": "i2.read_storage_bytes", "bound": "10",
-                "needed": {"kind": "exact", "amount": "11", "unit": "bytes"},
-                "location": "/values/0", "call_stack": [{"callee": "read", "location": null}],
-                "position": {"kind": "step", "index": "1"}, "steps": "2"
-            })
-        );
     }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]

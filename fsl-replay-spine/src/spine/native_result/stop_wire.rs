@@ -22,7 +22,13 @@ pub(super) fn write_clause_stop(
         .try_wire(|at| OccurrenceWire::of(&occurrence_key(at), limits))
         .map_err(|error| match error {
             ValueWireError::Stopped(stop) => {
-                NativeRunResultError::from_kernel(stop, "storage.workspace_bytes")
+                let setting = match &stop {
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { class, .. },
+                    ) => fsl_foundation::stop_record::storage_setting(*class),
+                    _ => "storage.workspace_bytes",
+                };
+                NativeRunResultError::from_kernel(stop, setting)
             }
             other => NativeRunReadError::invalid(STOP_PATH, &other.to_string()).into(),
         })?;

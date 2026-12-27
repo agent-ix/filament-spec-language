@@ -147,13 +147,18 @@ fn bounded_counter_package() -> Vec<u8> {
 #[trace("FR-267-AC-43", "FSpec-FR-352-AC-30")]
 #[test]
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
-    use filament_exact::{CallFrame, Location, RoutePosition, StopCause, StopRecord, StopUnit};
+    use filament_exact::{
+        CallFrame, Location, RoutePosition, StopCause, StopRecord, StopUnit, StorageBudget,
+        StorageClass,
+    };
+    use fsl_foundation::identity_text::WireLimits;
     use fsl_replay_base::test_support::{fixture_node, fixture_origin};
-    use fsl_replay_spine::spine::NativeRunOutcome;
+    use fsl_replay_spine::spine::{
+        native_result::wire::Outcome, NativeRunOutcome, NativeRunResultError,
+    };
 
     let fixture = FixtureContext::new();
-    let limits =
-        fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage());
+    let limits = WireLimits::new(fixture.bounds(), fixture.storage());
     let node = fixture_node(1);
     let location = |role, ordinal| {
         Location::construct(node.clone(), fixture_origin(role, ordinal), fixture.bounds(), fixture.storage())
@@ -195,6 +200,23 @@ fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let record = read(&stopped).expect("the independently supplied stop reads");
     assert!(matches!(record.outcome(), Some(NativeRunOutcome::Stopped(stop))
         if stop == &expected && stop.steps == Some(9)));
+
+    let builder = StorageBudget::new(StorageClass::Builder, 0);
+    let denied_wire = WireLimits::new(fixture.bounds(), &builder);
+    let Err(NativeRunResultError::Stopped(denied)) = Outcome::stopped(&expected, &denied_wire)
+    else {
+        panic!("a zero-byte builder must deny the occurrence projection");
+    };
+    assert_eq!(denied.cause, StopCause::StorageLimit);
+    assert_eq!(denied.setting, Some("storage.builder_bytes"));
+    assert_eq!(denied.bound, Some(0));
+    assert_eq!(denied.needed.unwrap().unit, StopUnit::Bytes);
+    let restored = read(&edited(&stopped, |value| {
+        value["disposition"]["outcome"] =
+            serde_json::to_value(Outcome::stopped(&denied, &limits).unwrap()).unwrap();
+    }))
+    .expect("the builder's stopped outcome reads");
+    assert!(matches!(restored.outcome(), Some(NativeRunOutcome::Stopped(stop)) if stop == &denied));
 
     for (parent, member) in [
         ("", "stop"), ("/stop", "cause"), ("/stop", "setting"), ("/stop", "bound"),
