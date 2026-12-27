@@ -657,12 +657,29 @@ fn analyze_with_limit(
     setting: fsl_foundation::Setting,
     bound: u64,
 ) -> super::Outcome {
+    analyze_with_limits(path, &[(setting, bound)])
+}
+
+fn analyze_with_limits(
+    path: &std::path::Path,
+    settings: &[(fsl_foundation::Setting, u64)],
+) -> super::Outcome {
+    analyze_with_limits_and_cancel(path, settings, &Cancel::new())
+}
+
+fn analyze_with_limits_and_cancel(
+    path: &std::path::Path,
+    settings: &[(fsl_foundation::Setting, u64)],
+    cancel: &Cancel,
+) -> super::Outcome {
     use fsl_command::command::CommandLimits;
 
     let mut limits = CommandLimits::analyze();
-    limits
-        .set(setting, bound)
-        .expect("analyze exposes the setting");
+    for &(setting, bound) in settings {
+        limits
+            .set(setting, bound)
+            .expect("analyze exposes the setting");
+    }
     match fsl_command::command::analyze_with_providers_and_limits(
         path,
         RunLimits::default(),
@@ -670,7 +687,7 @@ fn analyze_with_limit(
         &mut crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
-        &Cancel::new(),
+        cancel,
     ) {
         Ok(result) => super::Outcome::from_value(result.value.as_value(), result.exit_code),
         Err(error) => super::Outcome::refusal(&error),
@@ -709,6 +726,217 @@ fn typed_product_analysis_accepts_packing_capacity_without_recording_it() {
             assert_eq!(configured.expect("analyze", "success", 0), expected);
         }
     }
+}
+
+#[test]
+#[cfg(feature = "test-support")]
+#[trace("TC-1417", "FR-101-AC-22")]
+fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
+    use fsl_eval::simulation::model::{
+        observe_product_charges, observe_product_packing, ProductPackingEvents, ProductRouteCharge,
+    };
+    use fsl_foundation::Setting::{AnalysisPackingWorkspaceBytes, ModelCheckMaxTransitions};
+
+    // The root has two distinct still-queued successors. The first can
+    // restore through the second's native directory before either is retired.
+    let branching = SOURCE.replace(
+        "self.value - pre(self.value) = 1",
+        "self.value > pre(self.value) and self.value <= 2",
+    ) + "terminal Done using values on Queue any;\n";
+    let (_case, temporal) = counter(
+        branching.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let (_refinement_case, refinement) = refinement_packing_fixture("self.value");
+    for (path, claim, max_transitions) in [
+        (temporal.as_path(), "WithinCapacity", 2),
+        (refinement.as_path(), "CounterIdentity", 1),
+    ] {
+        let (ordinary, events) = observe_product_packing(|| analyze(path));
+        let expected = ordinary.expect("analyze", "success", 0);
+        assert_eq!(events, ProductPackingEvents::default(), "{claim}");
+        assert_eq!(item_named(expected, claim)["record"]["result"], "proved");
+        assert_eq!(
+            item_named(expected, claim)["record"]["certification"],
+            "certified"
+        );
+
+        // Absent, zero and insufficient space all use the same native
+        // representation and settle the same evidence document.
+        for capacity in [0, 1] {
+            let (native, events) = observe_product_packing(|| {
+                analyze_with_limit(path, AnalysisPackingWorkspaceBytes, capacity)
+            });
+            assert_eq!(events, ProductPackingEvents::default(), "{claim}");
+            assert_eq!(native.expect("analyze", "success", 0), expected);
+        }
+
+        let (packed, events) = observe_product_packing(|| {
+            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
+        });
+        assert!(events.retained > 0, "{claim}: {events:?}");
+        assert!(events.restored > 0, "{claim}: {events:?}");
+        assert_eq!(packed.expect("analyze", "success", 0), expected);
+
+        let (_, auto_polls, first_restored) = typed_product_polls(path, 4096, 0);
+        let (_, native_polls, _) = typed_product_polls(path, 0, 0);
+        assert_eq!(auto_polls, native_polls, "{claim}: ordinary caller polls");
+        assert!(
+            first_restored > 0,
+            "{claim}: a caller poll followed restoration"
+        );
+        let (cancelled_auto, auto_polls, _) = typed_product_polls(path, 4096, first_restored);
+        let (cancelled_native, native_polls, _) = typed_product_polls(path, 0, first_restored);
+        assert_eq!(auto_polls, native_polls, "{claim}: cancellation polls");
+        assert_eq!(
+            cancelled_auto.expect("analyze", "incomplete", 22),
+            cancelled_native.expect("analyze", "incomplete", 22),
+        );
+
+        let (tight, native_charges) = observe_product_charges(|| {
+            analyze_with_limit(path, ModelCheckMaxTransitions, max_transitions)
+        });
+        let ((packed_tight, events), packed_charges) = observe_product_charges(|| {
+            observe_product_packing(|| {
+                analyze_with_limits(
+                    path,
+                    &[
+                        (ModelCheckMaxTransitions, max_transitions),
+                        (AnalysisPackingWorkspaceBytes, 4096),
+                    ],
+                )
+            })
+        });
+        assert!(events.restored > 0, "{claim}: {events:?}");
+        assert_eq!(
+            packed_charges, native_charges,
+            "{claim}: ordered route charges"
+        );
+        assert_eq!(
+            packed_charges.last(),
+            Some(&ProductRouteCharge::Transition(max_transitions as usize)),
+            "{claim}: the next transition is the denied charge",
+        );
+        assert_eq!(
+            packed_tight.expect("analyze", "incomplete", 22),
+            tight.expect("analyze", "incomplete", 22),
+        );
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn typed_product_polls(
+    path: &std::path::Path,
+    capacity: u64,
+    cancel_at: usize,
+) -> (super::Outcome, usize, usize) {
+    use fsl_eval::simulation::model::{observe_product_packing, product_packing_events};
+    use fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use std::sync::{Arc, OnceLock};
+
+    let polls = Arc::new(AtomicUsize::new(0));
+    let first_restored = Arc::new(AtomicUsize::new(0));
+    let handle = Arc::new(OnceLock::<Cancel>::new());
+    let cancel = {
+        let polls = Arc::clone(&polls);
+        let first_restored = Arc::clone(&first_restored);
+        let handle = Arc::downgrade(&handle);
+        Cancel::observing(move || {
+            let at = polls.fetch_add(1, Relaxed) + 1;
+            if product_packing_events().is_some_and(|events| events.restored > 0) {
+                let _ = first_restored.compare_exchange(0, at, Relaxed, Relaxed);
+            }
+            if at == cancel_at {
+                let handle = handle
+                    .upgrade()
+                    .expect("the run owns the cancellation handle");
+                handle
+                    .get()
+                    .expect("the caller installed its cancellation handle")
+                    .cancel(filament_exact::CancelCause::Requested);
+            }
+        })
+    };
+    handle
+        .set(cancel.clone())
+        .expect("install the cancellation handle");
+    let (outcome, _) = observe_product_packing(|| {
+        analyze_with_limits_and_cancel(path, &[(AnalysisPackingWorkspaceBytes, capacity)], &cancel)
+    });
+    (outcome, polls.load(Relaxed), first_restored.load(Relaxed))
+}
+
+#[test]
+#[cfg(feature = "test-support")]
+#[trace("TC-1417", "FR-101-AC-22")]
+fn typed_product_witnesses_replay_through_the_ordinary_consumers() {
+    use fsl_eval::simulation::model::observe_product_packing;
+    use fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
+
+    let branching = SOURCE
+        .replace("self.value < 2", "self.value < 3")
+        .replace(
+            "self.value - pre(self.value) = 1",
+            "self.value > pre(self.value) and (pre(self.value) > 0 or self.value <= 2)",
+        )
+        .replace("q.value < 2", "q.value < 3")
+        + "terminal Done using values on Queue any;\n";
+    let (_case, temporal) = counter(
+        branching.as_bytes(),
+        &request(json!([{"claim": "NeverFull"}])),
+    );
+
+    // This map agrees with both roots and the first edge. Its second edge
+    // expands a retained concrete row before disagreeing about the next state.
+    let (_refinement_case, refinement_path) =
+        refinement_packing_fixture("if self.value < 2 then self.value else 1");
+
+    // Command settlement calls the unchanged ordinary trace consumer for each
+    // producer mode. Requiring a reproduced refutation observes its success.
+    for (path, claim) in [
+        (temporal.as_path(), "NeverFull"),
+        (refinement_path.as_path(), "CounterIdentity"),
+    ] {
+        let off = analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 0);
+        let expected = off.expect("analyze", "violation", 10);
+        let (auto, events) = observe_product_packing(|| {
+            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
+        });
+        assert!(
+            events.retained > 0 && events.restored > 0,
+            "{claim}: {events:?}"
+        );
+        let actual = auto.expect("analyze", "violation", 10);
+        assert_eq!(actual, expected);
+        for producer in [actual, expected] {
+            let result = item_named(producer, claim);
+            assert!(result["counterexample"].is_object(), "{result}");
+            assert_eq!(result["replay"]["reproduced"], true, "{result}");
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn refinement_packing_fixture(mapping: &str) -> (Case, std::path::PathBuf) {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let fixture = repo.join("tests/corpus/refinement");
+    let refinement = Case::new();
+    let source = std::fs::read_to_string(fixture.join("refinement-identity.native"))
+        .expect("the checked refinement fixture source")
+        .replace("value = self.value;", &format!("value = {mapping};"))
+        + "terminal Done using v on M any;\n";
+    refinement.write("refinement-identity.native", source.as_bytes());
+    for name in ["counter-step-package.json", "counter-step-v0.json"] {
+        let input = std::fs::read(repo.join("fsl-conformance/cases").join(name))
+            .expect("the checked refinement fixture input");
+        refinement.write(name, &input);
+    }
+    let input = std::fs::read_to_string(fixture.join("refinement-identity.analyze.json"))
+        .expect("the checked refinement request")
+        .replace("../../../fsl-conformance/cases/", "");
+    let request = refinement.write("refinement-identity.analyze.json", input.as_bytes());
+    (refinement, request)
 }
 
 /// The diagnostic of the item named `claim` when it settled a stage limit on

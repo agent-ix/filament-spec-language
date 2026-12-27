@@ -117,7 +117,8 @@ use fsl_eval::model_subject::{
 };
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, ExpansionReader, GuardSite,
-    GuardStop, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
+    GuardStop, ModelFinding, ModelSimState, ModelSystem, PackedProductDirectory,
+    ProtocolDefinition, TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -173,7 +174,10 @@ use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
-use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
+use super::graph::{
+    drive_fifo, CandidateAdmission, ModelReconstruction, ReconstructionError,
+    RetainedTransitionSystem,
+};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
@@ -898,6 +902,7 @@ pub fn check_model(
         request,
         false,
         &retained,
+        None,
         #[cfg(feature = "engine-probe")]
         None,
         None,
@@ -914,7 +919,8 @@ pub fn check_model_with_probe_counters(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(ctx);
-    check_model_with_probe(request, false, &retained, Some(probe), None, ctx).map(|run| run.outcome)
+    check_model_with_probe(request, false, &retained, None, Some(probe), None, ctx)
+        .map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -950,6 +956,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
     retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
@@ -957,6 +964,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         request,
         stutter_closure,
         retained,
+        packing_workspace_bytes,
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
@@ -971,6 +979,7 @@ pub fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
     stutter_closure: bool,
     retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
@@ -978,6 +987,7 @@ pub fn check_model_with_stutter_closure_with_accounting(
         request,
         stutter_closure,
         retained,
+        packing_workspace_bytes,
         accounting,
         ctx,
     )
@@ -1002,6 +1012,7 @@ fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
     retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1010,6 +1021,7 @@ fn check_model_with_probe<'a>(
         request,
         stutter_closure,
         retained,
+        packing_workspace_bytes,
         #[cfg(feature = "engine-probe")]
         probe,
         accounting,
@@ -1024,6 +1036,7 @@ fn decide_model<'a>(
     request: ModelCheckRequest<'a>,
     stutter_closure: bool,
     retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1087,6 +1100,7 @@ fn decide_model<'a>(
             limits,
             listed,
             retained,
+            packing_workspace_bytes,
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
@@ -1340,6 +1354,7 @@ fn check_safety<'a>(
     limits: ModelCheckLimits,
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
+    packing_workspace_bytes: Option<u64>,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
@@ -1445,6 +1460,12 @@ fn check_safety<'a>(
             spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
             scratch: None,
             state_keys: None,
+            packing: packing_workspace_bytes
+                .filter(|_| {
+                    request.spill_memory_ceiling_bytes.is_none() && request.fingerprint.is_none()
+                })
+                .and_then(FrontierPacking::new),
+            native_spill_checkpoint: Some(canonical_model_checkpoint),
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
             max_candidates,
@@ -2658,6 +2679,8 @@ impl ProtocolRun<'_> {
             spill_memory_ceiling_bytes: self.spill_memory_ceiling_bytes,
             scratch: None,
             state_keys: None,
+            packing: None,
+            native_spill_checkpoint: None,
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
             max_candidates: self.max_candidates,
@@ -3019,6 +3042,8 @@ fn check_reduced<'a>(
                 spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
                 scratch: None,
                 state_keys: None,
+                packing: None,
+                native_spill_checkpoint: Some(canonical_model_checkpoint),
                 product_identity: product::Identity::default(),
                 fingerprint_key_inputs: 0,
                 max_candidates,
@@ -4136,6 +4161,96 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
     }
 }
 
+type RetainDirectory<S, T> = fn(&S, &mut T, &T, usize) -> Option<PackedProductDirectory>;
+type CloneRestored<S, T> = fn(&S, &mut T, &mut T, &mut PackedProductDirectory) -> T;
+type NativeSpillCheckpoint<R> = fn(&[u8]) -> Result<R, ReconstructionError>;
+
+/// Reuse the admitted state key for FR-126's ordinary model spill
+/// checkpoint. A spill checkpoint has no live donor and cannot use Auto.
+#[implements("FR-101-AC-22")]
+fn canonical_model_checkpoint(key: &[u8]) -> Result<ModelReconstruction, ReconstructionError> {
+    let mut checkpoint = Vec::new();
+    checkpoint
+        .try_reserve_exact(key.len())
+        .map_err(|_| filament_canonical::Error::Allocation {
+            requested: key.len(),
+        })?;
+    checkpoint.extend_from_slice(key);
+    Ok(ModelReconstruction::CanonicalKey(checkpoint))
+}
+
+struct FrontierPacking<S, T> {
+    bytes: usize,
+    retain: RetainDirectory<S, T>,
+    clone_restored: CloneRestored<S, T>,
+    slot: std::cell::RefCell<Option<PackedFrontierPair<T>>>,
+}
+
+struct PackedFrontierPair<T> {
+    borrower: Option<PackedFrontierNode<T>>,
+    donor_at: usize,
+    donor: Box<T>,
+}
+
+struct PackedFrontierNode<T> {
+    at: usize,
+    state: Box<T>,
+    directory: PackedProductDirectory,
+}
+
+impl<'a> FrontierPacking<ModelSystem<'a>, ModelSimState> {
+    fn new(bytes: u64) -> Option<Self> {
+        let bytes = usize::try_from(bytes)
+            .unwrap_or(usize::MAX)
+            .checked_sub(std::mem::size_of::<Option<Self>>())?;
+        Some(Self {
+            bytes,
+            retain: |system, borrower, donor, bytes| {
+                let prepared = system.prepare_product_directory(borrower, donor, bytes)?;
+                Some(prepared.retain(borrower))
+            },
+            clone_restored: |system, borrower, donor, directory| {
+                system.with_restored_product_state(borrower, donor, directory, ModelSimState::clone)
+            },
+            slot: std::cell::RefCell::new(None),
+        })
+    }
+}
+
+impl<S, T: Clone> FrontierPacking<S, T> {
+    fn contains(&self, index: usize) -> bool {
+        self.slot.borrow().as_ref().is_some_and(|pair| {
+            pair.donor_at == index || pair.borrower.as_ref().is_some_and(|node| node.at == index)
+        })
+    }
+
+    fn clone_state(&self, system: &S, index: usize) -> Option<T> {
+        let mut slot = self.slot.borrow_mut();
+        let pair = slot.as_mut()?;
+        if pair.donor_at == index {
+            return Some(pair.donor.as_ref().clone());
+        }
+        let borrower = pair.borrower.as_mut().filter(|node| node.at == index)?;
+        Some((self.clone_restored)(
+            system,
+            &mut borrower.state,
+            &mut pair.donor,
+            &mut borrower.directory,
+        ))
+    }
+
+    fn release(&mut self, index: usize) {
+        let slot = self.slot.get_mut();
+        let Some(pair) = slot else { return };
+        if index == pair.donor_at {
+            debug_assert!(pair.borrower.is_none());
+            *slot = None;
+        } else if pair.borrower.as_ref().is_some_and(|node| node.at == index) {
+            pair.borrower = None;
+        }
+    }
+}
+
 struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     accounting: Option<&'capture mut Result<ItemAccounting, AccountingError>>,
     system: &'r S,
@@ -4164,6 +4279,8 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     /// The item's allowance for the states this run stores.
     retained: &'r Budget,
     nodes: Vec<Node<S::State, S::TransitionId>>,
+    packing: Option<FrontierPacking<S, S::State>>,
+    native_spill_checkpoint: Option<NativeSpillCheckpoint<S::Reconstruction>>,
     /// Compact state snapshots used to restore spill-mode nodes without
     /// replaying and caching their entire ancestor expansions.
     reconstructions: Vec<Option<S::Reconstruction>>,
@@ -4344,6 +4461,9 @@ where
         if let Some(state) = &node.state {
             return Ok(state.as_ref().clone());
         }
+        if let Some(state) = self.packed_frontier_state(index) {
+            return Ok(state);
+        }
 
         // No path allocation during spill recovery. Sparse checkpoints
         // bound repeated link traversal to one checkpoint interval.
@@ -4351,6 +4471,10 @@ where
         let mut root = index;
         while self.reconstructions.get(root).is_none_or(Option::is_none)
             && self.nodes[root].state.is_none()
+            && !self
+                .packing
+                .as_ref()
+                .is_some_and(|packing| packing.contains(root))
         {
             let Some((parent, _)) = &self.nodes[root].parent else {
                 break;
@@ -4366,6 +4490,8 @@ where
                 .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() })?
         } else if let Some(state) = self.nodes[root].state.as_ref() {
             state.as_ref().clone()
+        } else if let Some(state) = self.packed_frontier_state(root) {
+            state
         } else {
             // The ordinal names a root already admitted, so reconstruction
             // needs no distinct-root check or fresh seen index.
@@ -5294,6 +5420,7 @@ where
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
     fn explore(&mut self, ctx: &mut EvalContext<'_>) -> Step<()> {
         self.seed_frontier(ctx)?;
+        self.pack_frontier_pair();
         #[cfg(test)]
         let mut merged_states = 0usize;
         drive_fifo(|| {
@@ -5329,6 +5456,9 @@ where
                 }
                 if self.spill_memory_ceiling_bytes.is_none() || self.nodes[at].parent.is_some() {
                     self.nodes[at].state = None;
+                    if let Some(packing) = &mut self.packing {
+                        packing.release(at);
+                    }
                 }
                 if self.spill_memory_ceiling_bytes.is_some()
                     && !self.nodes[at]
@@ -5519,6 +5649,10 @@ where
                     .ample(at, &state, &before, &mut steps, ctx)?
                     .into_iter();
                 for (order, key, transition, state, permutation) in steps {
+                    #[cfg(feature = "test-support")]
+                    fsl_eval::simulation::model::record_product_charge(
+                        fsl_eval::simulation::model::ProductRouteCharge::Transition(self.edges),
+                    );
                     if self.edges >= self.limits.limits.max_transitions {
                         return Err(Self::stopped(
                             ModelCheckLimit::MaxTransitions,
@@ -5547,9 +5681,59 @@ where
                     }
                 }
             }
+            self.pack_frontier_pair();
             Ok(true)
         })?;
         Ok(())
+    }
+
+    fn packed_frontier_state(&self, index: usize) -> Option<S::State> {
+        self.packing.as_ref()?.clone_state(self.system, index)
+    }
+
+    /// The second FIFO node remains live when the first is borrowed. Only
+    /// ordinary resident checked-model runs install this operation table.
+    #[implements("FR-101-AC-22")]
+    fn pack_frontier_pair(&mut self) {
+        let Some(packing) = &mut self.packing else {
+            return;
+        };
+        if packing.slot.get_mut().is_some() {
+            return;
+        }
+        let Some(at) = Frontier::peek_at(&self.queue, 0).ok().flatten() else {
+            return;
+        };
+        let Some(donor_at) = Frontier::peek_at(&self.queue, 1).ok().flatten() else {
+            return;
+        };
+        let Ok([borrower, donor]) = self.nodes.get_disjoint_mut([at, donor_at]) else {
+            return;
+        };
+        let (Some(state), Some(donor_state)) = (&mut borrower.state, &donor.state) else {
+            return;
+        };
+        let Some(directory) = (packing.retain)(self.system, state, donor_state, packing.bytes)
+        else {
+            return;
+        };
+        // Both boxes are the original allocations and there is no fallible
+        // work after releasing the borrower's native directory.
+        *packing.slot.get_mut() = Some(PackedFrontierPair {
+            borrower: Some(PackedFrontierNode {
+                at,
+                state: borrower
+                    .state
+                    .take()
+                    .expect("the packed frontier state is present"),
+                directory,
+            }),
+            donor_at,
+            donor: donor
+                .state
+                .take()
+                .expect("the donor frontier state is present"),
+        });
     }
 
     #[implements("FR-126-AC-26", "FR-126-AC-34", "FR-101-AC-1")]
@@ -6240,26 +6424,26 @@ where
             && node.parent.is_some()
             && node.depth % EXACT_SPILL_RECONSTRUCTION_DEPTH == 0
         {
-            let state = node
-                .state
-                .as_deref()
-                .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
-            Some(
+            let snapshot = if let Some(checkpoint) = self.native_spill_checkpoint {
+                checkpoint(&key)
+            } else {
+                let state = node
+                    .state
+                    .as_deref()
+                    .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
                 self.system
                     .reconstruction_with_identity(state, self.limits.identity, ctx)
-                    .map_err(|error| -> Halt {
-                        match error {
-                            super::graph::ReconstructionError::Encoding(error) => {
-                                super::graph::StateRebuildError::Encoding(error)
-                                    .model_refusal(self.limits.identity)
-                                    .into()
-                            }
-                            super::graph::ReconstructionError::Stopped(stop) => {
-                                self.expansion_stop(stop, ctx)
-                            }
-                        }
-                    })?,
-            )
+            };
+            Some(snapshot.map_err(|error| -> Halt {
+                match error {
+                    ReconstructionError::Encoding(error) => {
+                        super::graph::StateRebuildError::Encoding(error)
+                            .model_refusal(self.limits.identity)
+                            .into()
+                    }
+                    ReconstructionError::Stopped(stop) => self.expansion_stop(stop, ctx),
+                }
+            })?)
         } else {
             None
         };
@@ -6357,6 +6541,10 @@ where
 
     /// Charge `bytes` against the run's retained-bytes allowance.
     pub(super) fn charge_retained(&self, bytes: u64) -> Step<()> {
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_product_charge(
+            fsl_eval::simulation::model::ProductRouteCharge::RetainedBytes(bytes),
+        );
         match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => Ok(()),
             Err(BudgetStop::Limit(limit)) => Err(Self::stopped(

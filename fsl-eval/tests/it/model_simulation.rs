@@ -986,6 +986,149 @@ fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
     }
 }
 
+#[trace("TC-1417", "FR-101-AC-22")]
+#[test]
+fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::sync::Arc;
+
+    let mut document: Json =
+        serde_json::from_slice(&counters_document(vec![increment()], false)).expect("fixture JSON");
+    let types = document["types"]
+        .as_array_mut()
+        .expect("the declared types");
+    let counter = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .expect("Counter declaration");
+    counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .retain(|field| field["name"] != "next");
+    let mut world = build_world_document(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        "post Inc using v on M::Counter::increment { self.value - pre(self.value) = 1 }",
+        false,
+        false,
+    )
+    .expect("the scalar counter checks");
+    let root = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![root], &["c1"]);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let mut donor = system
+        .try_initial(&mut ctx)
+        .expect("native initial state")
+        .remove(0);
+    let (_, mut state) = system
+        .successors(&donor, &mut ctx)
+        .expect("the root expands")
+        .successors
+        .remove(0);
+
+    // Preserve an existing sharer so the next write must copy the population.
+    let shared = state.clone();
+    let population = Arc::as_ptr(
+        state
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("state population"),
+    );
+    let donor_population = Arc::as_ptr(
+        donor
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("donor population"),
+    );
+    let count = Arc::strong_count(
+        shared
+            .state()
+            .populations
+            .values()
+            .next()
+            .expect("shared population"),
+    );
+    let (_, key) = system
+        .state_key(&state, Default::default(), &ctx)
+        .expect("native key");
+    let provenance = state.provenance().clone();
+    let (_, expected) = system
+        .successors(&state, &mut ctx)
+        .expect("native copy-on-write")
+        .successors
+        .remove(0);
+
+    let conversion = system.product_packing_conversion_bytes(&donor);
+    assert!(system
+        .prepare_product_directory(&state, &donor, conversion - 1)
+        .is_none());
+    assert_eq!(
+        Arc::strong_count(shared.state().populations.values().next().unwrap()),
+        count
+    );
+    let mut packed = system
+        .prepare_product_directory(&state, &donor, conversion)
+        .expect("the ordinary native row can be backed after refusal")
+        .retain(&mut state);
+    assert!(state.state().populations.is_empty());
+
+    let interrupted = catch_unwind(AssertUnwindSafe(|| {
+        system.with_restored_product_state(&mut state, &mut donor, &mut packed, |_| {
+            panic!("exercise restoration cleanup")
+        });
+    }));
+    assert!(interrupted.is_err());
+    assert!(state.state().populations.is_empty());
+    assert_eq!(
+        Arc::as_ptr(donor.state().populations.values().next().unwrap()),
+        donor_population
+    );
+    let actual =
+        system.with_restored_product_state(&mut state, &mut donor, &mut packed, |restored| {
+            let handle = restored
+                .state()
+                .populations
+                .values()
+                .next()
+                .expect("restored population");
+            assert_eq!(Arc::as_ptr(handle), population);
+            assert_eq!(Arc::strong_count(handle), count);
+            assert_eq!(restored.provenance(), &provenance);
+            let (_, restored_key) = system
+                .state_key(restored, Default::default(), &ctx)
+                .expect("the restored key");
+            assert_eq!(restored_key.as_bytes(), key.as_bytes());
+            system
+                .successors(restored, &mut ctx)
+                .expect("restored copy-on-write")
+                .successors
+                .remove(0)
+                .1
+        });
+    assert_eq!(actual.provenance(), expected.provenance());
+    assert_eq!(int_field(shared.state(), "c1", "value"), "1");
+    assert_eq!(int_field(actual.state(), "c1", "value"), "2");
+    assert_eq!(
+        system
+            .state_key(&actual, Default::default(), &ctx)
+            .unwrap()
+            .0,
+        system
+            .state_key(&expected, Default::default(), &ctx)
+            .unwrap()
+            .0,
+    );
+    assert!(state.state().populations.is_empty());
+    assert_eq!(
+        Arc::as_ptr(donor.state().populations.values().next().unwrap()),
+        donor_population
+    );
+}
+
 /// FR-101-AC-21 (TC-1417): unbounded fields use canonical bytes as the retained
 /// representation and restore to the same checked state identity.
 #[trace("TC-1417", "FR-101-AC-21")]
@@ -3152,6 +3295,10 @@ fn float_snapshot(world: &mut World, name: &str, overrides: Json) -> DocumentRef
     for (field, value) in overrides.as_object().expect("field overrides") {
         object["fields"][field] = value.clone();
     }
+    store_float_snapshot(world, name, object)
+}
+
+fn store_float_snapshot(world: &mut World, name: &str, object: Json) -> DocumentRef {
     let document = json!({
         "format": "filament.state.snapshot/v1",
         "identity": {"authority": "test", "identity": name},
@@ -3226,6 +3373,7 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
 /// a field, including the sign bit on zero.
 #[trace(
     "TC-3005",
+    "TC-1417",
     "FR-056-AC-58",
     "FR-106-AC-57",
     "FR-106-AC-58",
@@ -3233,9 +3381,32 @@ fn a_float_field_model_explores_by_its_ieee_bits() {
 )]
 #[test]
 fn float_model_state_keys_distinguish_signed_zero() {
-    let mut world = float_world();
-    let plus_zero = float_start(&mut world, "plus-zero", "0000000000000000");
-    let minus_zero = float_start(&mut world, "minus-zero", "8000000000000000");
+    let mut document: Json =
+        serde_json::from_slice(&counters_document(Vec::new(), false)).expect("fixture JSON");
+    let counter = document["types"]
+        .as_array_mut()
+        .expect("the declared types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Counter"))
+        .expect("Counter declaration");
+    counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .push(wire_field("a", "ix://filament/native/Float64", "required"));
+    let mut world = build_world_document(
+        serde_json::to_vec(&document).expect("fixture serializes"),
+        "",
+        false,
+        false,
+    )
+    .expect("the Float64 model checks");
+    let mut zero = |name, bits| {
+        let mut object = object_json(&Obj("c1", 0, 0, None), false, false);
+        object["fields"]["a"] = json!({"kind":"float64", "bits":bits});
+        store_float_snapshot(&mut world, name, object)
+    };
+    let plus_zero = zero("plus-zero", "0000000000000000");
+    let minus_zero = zero("minus-zero", "8000000000000000");
     let system = system(&world, vec![plus_zero, minus_zero], &["c1"]);
     let initial = system
         .try_initial(&mut route::root(&route::bounds()))
@@ -3267,12 +3438,39 @@ fn float_model_state_keys_distinguish_signed_zero() {
         plus_key, minus_key,
         "states differing only by signed zero have distinct keys"
     );
-    assert!(
-        system
-            .packed_layout(&route::root(&route::bounds()))
-            .expect("the layout forms within the route bounds")
-            .is_none(),
-        "float fields use the byte fallback"
+    let bounds = route::bounds();
+    let ctx = route::root(&bounds);
+    let layout = system
+        .packed_layout(&ctx)
+        .expect("the layout forms within the route bounds")
+        .expect("the checked Float64 field has a fixed-width layout");
+    let mut records = Vec::new();
+    for (native, key) in [(plus, &plus_key), (minus, &minus_key)] {
+        let record = system
+            .pack_state(native, &ctx)
+            .expect("packing stays within the route bounds")
+            .expect("signed zero is a valid Binary64 value");
+        let restored = layout
+            .unpack(&record, ctx.bounds(), ctx.builder())
+            .expect("unpacking stays within the route bounds")
+            .expect("the record unpacks in its checked layout");
+        assert_eq!(
+            float_bits(&restored, "c1"),
+            float_bits(native.state(), "c1")
+        );
+        assert_eq!(
+            system
+                .packed_state_key(&record, &ctx)
+                .unwrap()
+                .unwrap()
+                .as_bytes(),
+            key.as_bytes(),
+        );
+        records.push(record);
+    }
+    assert_ne!(
+        records[0], records[1],
+        "the sign bit changes the packed record"
     );
     let plus_payload = system
         .packed_state(plus, &route::root(&route::bounds()))
@@ -3284,6 +3482,9 @@ fn float_model_state_keys_distinguish_signed_zero() {
         .expect("the exact canonical key is a retained fallback");
     assert_ne!(plus_payload, minus_payload);
     for (source, payload) in [(plus, plus_payload), (minus, minus_payload)] {
+        assert!(payload
+            .downcast_ref::<fsl_eval::simulation::model::PackedModelSnapshot>()
+            .is_none());
         let restored = system
             .restore_packed_state(&payload, &route::root(&route::bounds()))
             .expect("the model recognizes its fallback")

@@ -910,7 +910,7 @@ fn retained<'l, S: LiveSubject>(
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
-    type Reconstruction = ModelLiveReconstruction;
+    type Reconstruction = ();
 
     #[implements("FR-255-AC-42")]
     #[implements("FR-259-AC-7")]
@@ -925,42 +925,29 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         ))
     }
 
-    #[implements("FR-126-AC-32", "FR-101-AC-21")]
+    #[implements("FR-126-AC-32", "FR-101-AC-22")]
     fn reconstruction(
         &self,
-        state: &ModelSimState,
-        model_key: &StateKey,
-        ctx: &EvalContext<'_>,
+        _state: &ModelSimState,
+        _model_key: &StateKey,
+        _ctx: &EvalContext<'_>,
     ) -> Result<Self::Reconstruction, ReconstructionError> {
-        let packed = self
-            .packed_state(state, ctx)
-            .map_err(ReconstructionError::Stopped)?;
-        Ok(match packed {
-            Some(payload) => ModelLiveReconstruction::Packed(payload),
-            None => ModelLiveReconstruction::CanonicalKey(copy_product_key(model_key.as_bytes())?),
-        })
+        // The liveness row already owns its canonical checkpoint key.
+        // Keeping the pending row native requires no second state owner.
+        Ok(())
     }
 
-    #[implements("FR-126-AC-32", "FR-101-AC-21")]
+    #[implements("FR-126-AC-32", "FR-101-AC-22")]
     #[implements("FR-259-AC-7")]
     fn restore_reconstruction(
         &self,
-        reconstruction: &Self::Reconstruction,
-        _model_key: &StateKey,
+        _reconstruction: &Self::Reconstruction,
+        model_key: &StateKey,
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<Self::State, StateRebuildError> {
-        match reconstruction {
-            ModelLiveReconstruction::Packed(payload) => self
-                .restore_packed_state(payload, ctx)
-                .ok_or_else(|| {
-                    StateRebuildError::Restore("packed model restore is unavailable".into())
-                })?
-                .map_err(StateRebuildError::Expansion),
-            ModelLiveReconstruction::CanonicalKey(key) => self
-                .restore_state_key_for_reconstruction(key, identity, ctx)
-                .map_err(super::graph::model_restore_error),
-        }
+        self.restore_state_key_for_reconstruction(model_key.as_bytes(), identity, ctx)
+            .map_err(super::graph::model_restore_error)
     }
 
     fn constraint_value(
@@ -1093,12 +1080,6 @@ impl<'a> LiveSubject for ModelSystem<'a> {
     ) -> Result<Second<ModelTransition>, ModelCheckRefusal> {
         run.quotient_phase(explored, ctx)
     }
-}
-
-#[derive(Clone, Debug)]
-enum ModelLiveReconstruction {
-    Packed(fsl_eval::simulation::PackedPayload),
-    CanonicalKey(Vec<u8>),
 }
 
 impl<M> LiveSubject for ProtocolSystem<'_, M>

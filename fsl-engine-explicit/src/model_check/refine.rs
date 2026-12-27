@@ -68,6 +68,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, guard_stop, GuardSite, GuardStop, ModelFinding, ModelSimState, ModelSystem,
+    PackedProductDirectory,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
@@ -284,7 +285,7 @@ pub fn check_refinement(
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let result = check_with(request, abstract_classes, None, ctx);
+    let result = check_with(request, abstract_classes, None, None, ctx);
     settle_refinement_stop(result, ctx)
 }
 
@@ -293,11 +294,18 @@ pub fn check_refinement(
 #[doc(hidden)]
 pub fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
+    packing_workspace_bytes: Option<u64>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    let result = check_with(request, abstract_classes, Some(accounting), ctx);
+    let result = check_with(
+        request,
+        abstract_classes,
+        packing_workspace_bytes,
+        Some(accounting),
+        ctx,
+    );
     settle_refinement_stop(result, ctx)
 }
 
@@ -333,6 +341,7 @@ type ClassesOf = fn(
 fn check_with(
     request: RefinementCheckRequest<'_>,
     classes_of: ClassesOf,
+    packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
@@ -340,7 +349,16 @@ fn check_with(
         request.refinement,
         &request.concrete.simulation,
         request.abstract_package,
-        |world| check_with_world(&request, world, classes_of, accounting, ctx),
+        |world| {
+            check_with_world(
+                &request,
+                world,
+                classes_of,
+                packing_workspace_bytes,
+                accounting,
+                ctx,
+            )
+        },
     )
     .map_err(open_refusal)?
 }
@@ -351,6 +369,7 @@ fn check_with_world(
     request: &RefinementCheckRequest<'_>,
     abstract_world: &dyn RefinementWorld,
     classes_of: ClassesOf,
+    packing_workspace_bytes: Option<u64>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
@@ -367,7 +386,16 @@ fn check_with_world(
         ),
         (max_states, request.spill_memory_ceiling_bytes),
         ctx,
-        |systems, ctx| check_opened(request, systems, classes_of, accounting, ctx),
+        |systems, ctx| {
+            check_opened(
+                request,
+                systems,
+                classes_of,
+                packing_workspace_bytes,
+                accounting,
+                ctx,
+            )
+        },
     );
     match opened {
         Ok(outcome) => outcome,
@@ -436,6 +464,7 @@ fn check_opened(
     request: &RefinementCheckRequest<'_>,
     systems: RefinementSystems<'_>,
     classes_of: ClassesOf,
+    packing_workspace_bytes: Option<u64>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
@@ -492,6 +521,19 @@ fn check_opened(
             .cloned()
             .unwrap_or_else(|| published_item_budget(ctx.bounds().cancel())),
         nodes: Vec::new(),
+        packing: packing_workspace_bytes
+            .filter(|_| {
+                request.spill_memory_ceiling_bytes.is_none()
+                    && request.fingerprint.is_none()
+                    && systems.concrete_protocol.is_none()
+                    && protocol_system.is_none()
+            })
+            .map(|bytes| usize::try_from(bytes).unwrap_or(usize::MAX))
+            .and_then(|bytes| bytes.checked_sub(size_of::<Option<RefinementPacking>>()))
+            .map(|bytes| RefinementPacking {
+                bytes,
+                retained: None,
+            }),
         known: SeenSet::new(),
         resident: Resident::new(request.spill_memory_ceiling_bytes),
         queue: Frontier::new(request.spill_memory_ceiling_bytes),
@@ -789,6 +831,7 @@ struct Run<'r, 'a> {
     /// The item's `analysis.retained_bytes` allowance.
     retained: Budget,
     nodes: Vec<Node>,
+    packing: Option<RefinementPacking>,
     /// Each product state's index by its key: the concrete state's key
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
@@ -810,7 +853,38 @@ struct Run<'r, 'a> {
     classes_of: ClassesOf,
 }
 
+/// The first ordinary node is a donor for one retained directory. Both
+/// nodes are live until the phase ends, including during terminal stutter.
+struct RefinementPacking {
+    bytes: usize,
+    retained: Option<(usize, PackedProductDirectory)>,
+}
+
 impl Run<'_, '_> {
+    #[implements("FR-101-AC-22")]
+    fn with_concrete_state<R>(
+        &mut self,
+        at: usize,
+        use_state: impl FnOnce(&ModelSimState) -> R,
+    ) -> R {
+        if let Some((packed_at, directory)) = self
+            .packing
+            .as_mut()
+            .and_then(|packing| packing.retained.as_mut())
+        {
+            if *packed_at == at {
+                let (first, rest) = self.nodes.split_at_mut(1);
+                return self.concrete.with_restored_product_state(
+                    &mut rest[at - 1].state,
+                    &mut first[0].state,
+                    directory,
+                    use_state,
+                );
+            }
+        }
+        use_state(&self.nodes[at].state)
+    }
+
     #[implements("FR-141-AC-18")]
     fn concrete_key(&self, state: &ConcreteState, ctx: &EvalContext<'_>) -> Result<Vec<u8>, End> {
         let (key, _) = match state {
@@ -847,7 +921,7 @@ impl Run<'_, '_> {
 
     #[implements("FR-141-AC-18")]
     fn concrete_expansion(
-        &self,
+        &mut self,
         at: usize,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ConcreteExpansion, End> {
@@ -885,9 +959,9 @@ impl Run<'_, '_> {
                 Some(terminal),
             ));
         }
+        let concrete = self.concrete;
         let expansion = self
-            .concrete
-            .successors(&node.state, ctx)
+            .with_concrete_state(at, |state| concrete.successors(state, ctx))
             .map_err(|stop| self.expansion_stop(stop, ctx))?;
         Ok((
             Expansion {
@@ -2729,7 +2803,11 @@ impl Run<'_, '_> {
                 .concrete_protocol
                 .clone()
                 .map_or_else(
-                    || ConcreteState::Model(Box::new(self.nodes[at].state.clone())),
+                    || {
+                        ConcreteState::Model(Box::new(
+                            self.with_concrete_state(at, ModelSimState::clone),
+                        ))
+                    },
                     |candidate| ConcreteState::Protocol(Box::new(candidate)),
                 );
             edges.push((Vec::new(), self.nodes[at].key.clone(), None, state));
@@ -2737,6 +2815,10 @@ impl Run<'_, '_> {
         let mut listed = Vec::with_capacity(edges.len());
         for (_, key, transition, state) in edges {
             let (state, candidate) = state.split();
+            #[cfg(feature = "test-support")]
+            fsl_eval::simulation::model::record_product_charge(
+                fsl_eval::simulation::model::ProductRouteCharge::Transition(self.transitions),
+            );
             if self.transitions >= self.limits.limits.max_transitions {
                 return Err(Self::stopped(
                     ModelCheckLimit::MaxTransitions,
@@ -3020,7 +3102,7 @@ impl Run<'_, '_> {
             },
         )
         .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
-        let node = match admission {
+        let mut node = match admission {
             CandidateAdmission::Existing(existing) => return Ok(existing),
             CandidateAdmission::ExistingAndNew(_, _) => {
                 return Err(End::Fault(InternalFault::new(
@@ -3037,6 +3119,17 @@ impl Run<'_, '_> {
             CandidateAdmission::New(node) => node,
         };
         let at = self.nodes.len();
+        if let (Some(packing), Some(donor)) = (&mut self.packing, self.nodes.first()) {
+            if packing.retained.is_none() {
+                if let Some(prepared) = self.concrete.prepare_product_directory(
+                    &node.state,
+                    &donor.state,
+                    packing.bytes,
+                ) {
+                    packing.retained = Some((at, prepared.retain(&mut node.state)));
+                }
+            }
+        }
         self.nodes.push(node);
         self.known
             .insert(
