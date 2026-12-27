@@ -43,9 +43,9 @@ use execution::normalize_then_bind;
 use super::limits::CommandLimits;
 use super::settle::Settle;
 use super::{
-    check_sources, intake_with_limit, request_integer_division, require_native_header, wire,
-    DependentLimit, FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits,
-    RunResult,
+    check_admitted_sources, intake_with_limit, request_integer_division, require_native_header,
+    wire, AdmittedSourceInputs, CaptureBudget, DependentLimit, FileCounts, FormalSource,
+    NativeResult, Result, RunCause, RunError, RunLimits, RunResult, SourceCheckContext,
 };
 
 #[implements("FR-254-AC-17")]
@@ -1337,6 +1337,18 @@ fn read<'d>(
     family: super::request_shape::Family,
     exec: &Exec<'_>,
 ) -> Result<Readout<'d>> {
+    read_with_capture(directory, bytes, limits, caller, family, exec, None)
+}
+
+fn read_with_capture<'d>(
+    directory: &'d Path,
+    bytes: &[u8],
+    limits: RunLimits,
+    caller: &CommandLimits,
+    family: super::request_shape::Family,
+    exec: &Exec<'_>,
+    capture: Option<CaptureBudget>,
+) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
     let mut request = decode(bytes, family)?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
@@ -1347,6 +1359,9 @@ fn read<'d>(
     }
     let engine_set = read_engine_set(request.engine_set.take())?;
     let certification = read_certification_override(request.require_certified.take())?;
+    if capture.is_some() {
+        require_protocol_capture(&request, engine_set)?;
+    }
     if let Some(package) = &request.package {
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller, exec)?;
@@ -1384,6 +1399,7 @@ fn read<'d>(
         Some(DependentLimit::CallerConfigured),
         Some(exec),
     )?;
+    intake.capture = capture;
     let source = intake.source(&program.source, "program.source")?;
     require_native_header(source.source())?;
     let RunMembers {
@@ -1434,6 +1450,32 @@ fn read<'d>(
         }),
         intake,
     ))
+}
+
+fn require_protocol_capture(
+    request: &wire::AnalyzeRequest,
+    engine_set: Option<EngineSet>,
+) -> Result<()> {
+    if request.package.is_some() || request.program.is_none() {
+        return Err(invalid(
+            "program",
+            "prepared finite replay requires a program source",
+        ));
+    }
+    if engine_set.is_some_and(|set| set != EngineSet::Linked) {
+        return Err(invalid(
+            "engine_set",
+            "prepared finite replay requires the linked registry",
+        ));
+    }
+    if !matches!(request.items.as_deref(), Some([item]) if item.kind.as_deref() == Some("finite-replay") && item.trace.is_some())
+    {
+        return Err(invalid(
+            "items",
+            "prepared finite replay requires one item with a supplied trace",
+        ));
+    }
+    Ok(())
 }
 
 /// Admit the shared source/package members of `native-generate/1` through the
@@ -1849,23 +1891,43 @@ pub fn analyze_with_providers_and_limits(
         cancel,
         |execution| execution.execute(),
         |bytes, cause, ledger| {
-            let operation = fsl_replay::Operation::Analyze;
-            let family = super::request_shape::Family::Analyze;
-            let Some(open) =
-                OpenRequest::of_bytes(bytes, family, registered, options, caller, operation)
-            else {
-                return Err(cause);
-            };
-            let settled = open.settle(cancel, cause, ledger)?;
-            Ok(Ok(RunResult {
-                exit_code: settled.exit_code,
-                value: super::NativeResult::analyze_document(settled.document),
-                outcome: None,
-                requirements: None,
-                sources: crate::Sources::default(),
-            }))
+            settle_unadmitted_analyze(bytes, cause, ledger, registered, options, caller, cancel)
+                .map(Ok)
         },
     )?
+}
+
+fn settle_unadmitted_analyze(
+    bytes: &[u8],
+    cause: RunCause,
+    ledger: &SettledLedger,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    caller: &CommandLimits,
+    cancel: &Cancel,
+) -> Result<RunResult> {
+    let Some(open) = OpenRequest::of_bytes(
+        bytes,
+        super::request_shape::Family::Analyze,
+        providers,
+        options,
+        caller,
+        fsl_replay::Operation::Analyze,
+    ) else {
+        return Err(cause);
+    };
+    let settled = open.settle(cancel, cause, ledger)?;
+    Ok(interrupted_analyze_result(settled))
+}
+
+fn interrupted_analyze_result(settled: SettledRun) -> RunResult {
+    RunResult {
+        exit_code: settled.exit_code,
+        value: NativeResult::analyze_document(settled.document),
+        outcome: None,
+        requirements: None,
+        sources: crate::Sources::default(),
+    }
 }
 
 /// Admit one analyze command and visit its selected operation before execution.
@@ -1999,6 +2061,8 @@ pub struct AnalyzeExecution<'a> {
 
 pub(super) mod deadline;
 mod execution;
+mod protocol_replay;
+pub use protocol_replay::{prepare_protocol_replay, PreparedProtocolReplay};
 
 #[cfg(test)]
 pub(crate) fn actual_missing_stream_prove_run() -> SettledRun {
@@ -2377,6 +2441,34 @@ fn run_input_with<R>(
     let effective_options = request_provider_options(input.engine_set, options);
     let options = &effective_options;
     let engines = engines_with(providers, options)?;
+    let selected = AdmittedSourceInputs::read(&input.compile, intake, None)?;
+    let context = SourceCheckContext::from_intake(intake);
+    let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+    run_admitted_input_with(
+        input, selected, &context, sources, caller, negotiate, &engines, options, cancel, deadline,
+        operation, ledger, visit,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Share the existing scoped analyzer execution and its native authorities."
+)]
+fn run_admitted_input_with<R>(
+    input: AnalyzeInput,
+    selected: AdmittedSourceInputs,
+    context: &SourceCheckContext,
+    admitted_sources: crate::Sources,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    engines: &Engines,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    deadline: &deadline::RouteDeadline<'_>,
+    operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+) -> Result<R> {
     let AnalyzeInput {
         engine_set: _,
         source,
@@ -2397,8 +2489,8 @@ fn run_input_with<R>(
         request,
     } = input;
     let routed = RoutedItems {
-        bounds: intake.bounds().clone(),
-        storage: intake.storage().clone(),
+        bounds: context.bounds.clone(),
+        storage: context.storage.clone(),
         request,
         documents,
         population_paths,
@@ -2411,19 +2503,19 @@ fn run_input_with<R>(
         invocation,
         source_observation,
     };
-    let open = OpenRequest::new(routed.items.as_deref(), &engines, &routed.limits, operation);
+    let open = OpenRequest::new(routed.items.as_deref(), engines, &routed.limits, operation);
     let sources = std::slice::from_ref(&source);
-    check_sources(
+    check_admitted_sources(
         &compile,
         None,
-        intake,
+        context,
+        selected,
         sources,
         false,
         caller.spine(),
         integer_division,
-        None,
         super::SourceClockSelections::Available,
-        |intake, checked, selections, _, packages, libraries, _, _, _, catalog, _| {
+        |checked, selections, _, packages, libraries, _, _, _, catalog, _| {
             let units = std::iter::once(&source).chain(libraries);
             with_settled_items(
                 checked.package(),
@@ -2434,7 +2526,7 @@ fn run_input_with<R>(
                 &routed,
                 &Settle {
                     negotiator: std::cell::RefCell::new(negotiate),
-                    engines: &engines,
+                    engines,
                     cancel,
                     deadline: Some(deadline),
                     ledger,
@@ -2447,8 +2539,7 @@ fn run_input_with<R>(
                             settled.or_else(|cause| open.settle(cancel, cause, ledger))
                         }),
                         cancel,
-                        sources: crate::Sources::from_sources(intake.sources.iter().cloned())
-                            .with_counterexample_operations(checked.package()),
+                        sources: admitted_sources.with_counterexample_operations(checked.package()),
                         inputs: execution::AnalyzeInputs::source(
                             checked.package(),
                             &routed,

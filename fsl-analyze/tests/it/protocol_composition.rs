@@ -210,6 +210,52 @@ fn prepare_replay_item(identity: &str, trace: &Value) -> (Workspace, std::path::
     (ws, path)
 }
 
+#[trace("FR-1076-AC-3", "FR-941-AC-1", "FR-941-AC-2", "FR-941-AC-3")]
+#[test]
+fn prepared_protocol_replay_keeps_native_bytes_after_all_files_are_removed() {
+    use crate::analyze_cli_support::Fr290;
+    use filament_exact::Cancel;
+    use fsl_command::command::{analyze, prepare_protocol_replay, RunLimits};
+
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let mut malformed = vec![steps[1].clone(), steps[0].clone(), steps[2].clone()];
+    malformed[2].as_object_mut().unwrap().remove("post_state");
+    for (name, prefix, expected, position) in [
+        ("malformed-later", malformed.as_slice(), "declined", Some(2)),
+        ("stale-first", &steps[1..2], "declined", Some(0)),
+        ("bare-prefix", &steps[..2], "proved", None),
+    ] {
+        let trace = trace_document(name, prefix);
+        let (workspace, path) = prepare_replay_item(name, &trace);
+        let serial = analyze(&path, &mut Fr290, &Cancel::new()).expect("native analyze record");
+        let item = &serial.value.as_value()["items"][0];
+        assert_eq!(label(item), expected);
+        if let Some(position) = position {
+            assert_eq!(item["record"]["diagnostic"]["detail"]["position"], position);
+        } else {
+            assert_eq!(item["record"]["steps"], 2);
+        }
+        let parent = Cancel::new();
+        let frozen = prepare_protocol_replay(&path, RunLimits::default(), 4 << 20, &parent)
+            .expect("owned source and trace");
+        workspace.write("trace.json", b"changed after admission");
+        drop(workspace);
+        let result = std::thread::spawn(move || {
+            let run = frozen
+                .execute(&mut Fr290, &parent)
+                .expect("native fileless replay");
+            (run.exit_code, run.value.to_bytes().unwrap())
+        })
+        .join()
+        .expect("the worker keeps its Analyze result owner");
+        assert_eq!(
+            result,
+            (serial.exit_code, serial.value.to_bytes().unwrap()),
+            "{name}"
+        );
+    }
+}
+
 /// Reusing a trace identity for separate requests must keep each request's
 /// input files isolated until its analyze call reads them.
 #[trace("TC-2621", "FR-941-AC-2")]
