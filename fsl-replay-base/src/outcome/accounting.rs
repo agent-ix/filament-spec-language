@@ -1245,7 +1245,7 @@ mod tests {
 
     type Record = AccountingRecord<RecordedWarning>;
 
-    #[trace("FR-621-AC-50")]
+    #[trace("FR-621-AC-50", "FSpec-FR-331-AC-104")]
     #[test]
     fn alternate_accounting_admits_only_a_closed_z3_tool_object() {
         let mut record = Record::new(RequestIndex::new(7), AccountingSettlement::Result).unwrap();
@@ -1260,6 +1260,22 @@ mod tests {
         let wire = serde_json::to_value(&record).unwrap();
         assert_eq!(Record::read_native(wire.clone()).unwrap(), record);
         assert!(Record::read_provider(wire.clone()).is_err());
+        let published: serde_json::Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/schema.json")
+                .unwrap(),
+        )
+        .unwrap();
+        let schema = json!({
+            "$schema": published["$schema"],
+            "$defs": published["$defs"],
+            "$ref": "#/$defs/AccountingRecord",
+        });
+        let compiled = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .compile(&schema)
+            .unwrap();
+        assert!(compiled.is_valid(&wire));
+        assert!(compiled.is_valid(&older));
 
         for tool in [
             json!(null),
@@ -1271,6 +1287,7 @@ mod tests {
         ] {
             let mut malformed = older.clone();
             malformed["cross_check_tool"] = tool;
+            assert!(!compiled.is_valid(&malformed));
             assert!(Record::read_native(malformed).is_err());
         }
         let mut disposition = wire;
