@@ -24,7 +24,13 @@ fn release_monitor_session_retention() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!([400_000, 4_000_000].contains(&length));
+    let (expected, early_start, measured) = match length {
+        // A throughput probe crosses the default identity window without
+        // committing the host to a full acceptance run.
+        12_000 => ([4096, 6144, length - 4096], 4096, 2048),
+        400_000 | 4_000_000 => ([8192, 65_536, length - 4096], 100_000, 100_000),
+        _ => panic!("unsupported monitor measurement length {length}"),
+    };
     let (source, names, kind, binding) = match scenario.as_str() {
         "finite" => (UNIT.to_owned(), &["Never"][..], MonitorTraceKind::Finite, None),
         "timed" => (
@@ -53,7 +59,6 @@ fn release_monitor_session_retention() {
     let violating = text(2);
     let timed_healthy = r#"{"req":{"boolean":false},"ack":{"boolean":false}}"#;
     let timed_request = r#"{"req":{"boolean":true},"ack":{"boolean":false}}"#;
-    let expected = [8192, 65_536, length - 4096];
     let mut actual = vec![Vec::new(); names.len()];
     let mut session = world
         .open(names, kind, binding, DEFAULT_RETAINED_POSITIONS)
@@ -93,10 +98,10 @@ fn release_monitor_session_retention() {
                     .unwrap()
             });
         let elapsed = start.elapsed();
-        if (100_000..200_000).contains(&position) {
+        if (early_start..early_start + measured).contains(&position) {
             early += elapsed;
         }
-        if position >= length - 100_000 {
+        if position >= length - measured {
             late += elapsed;
         }
         for step in std::iter::once(first).chain(asserted) {
@@ -129,7 +134,7 @@ fn release_monitor_session_retention() {
     }
     println!(
         "scenario={scenario} records={length} scope=MonitorSession early_mean_ns={} late_mean_ns={} breaches={actual:?}",
-        early.as_nanos() / 100_000,
-        late.as_nanos() / 100_000,
+        early.as_nanos() / u128::from(measured),
+        late.as_nanos() / u128::from(measured),
     );
 }
