@@ -2597,42 +2597,8 @@ impl RunError {
                 ])
             }
             RunCause::SynthesisSnapshot { file, record } => {
-                let request_pointer = "/request/synthesis/initial";
-                let snapshot_pointer =
-                    fsl_replay_base::outcome::locus::snapshot_admission_pointer(record);
-                let reason = record.fields.get("schema_reason");
-                let snapshot_located = !snapshot_pointer.is_empty() || reason.is_some();
-                let pointer = if snapshot_located {
-                    snapshot_pointer
-                } else {
-                    request_pointer.to_owned()
-                };
-                let message = match reason {
-                    Some(reason) if pointer.is_empty() => {
-                        format!("invalid initial snapshot {file}: {reason}")
-                    }
-                    Some(reason) => {
-                        format!("invalid initial snapshot {file} at {pointer}: {reason}")
-                    }
-                    None => self.to_string(),
-                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
-                    OutcomeDiagnostic::new(
-                        Some(record.catalog.cause()),
-                        record.catalog.code(),
-                        Some(OutcomeLocus::Input {
-                            operand: file.clone(),
-                            member: None,
-                            pointer: Some(pointer),
-                        }),
-                        message,
-                    )
-                    .with_details(snapshot_located.then(|| {
-                        serde_json::Map::from_iter([(
-                            "pointer".to_owned(),
-                            serde_json::json!(request_pointer),
-                        )])
-                    })),
+                    plan_synthesis::snapshot_diagnostic(file, record, || self.to_string()),
                 ])
             }
             RunCause::SynthesisUnsupported {

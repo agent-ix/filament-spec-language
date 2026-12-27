@@ -27,6 +27,7 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
+use fsl_replay::{OutcomeDiagnostic, OutcomeLocus};
 use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::{AdmissionRecord, DocumentProvision, PathStep};
@@ -125,6 +126,41 @@ fn read_initial_snapshot(
                 kernel: None,
             }),
         },
+    )
+}
+
+#[implements("FR-1013-AC-4")]
+pub(super) fn snapshot_diagnostic(
+    file: &str,
+    record: &AdmissionRecord,
+    admission_message: impl FnOnce() -> String,
+) -> OutcomeDiagnostic {
+    let request_pointer = "/request/synthesis/initial";
+    let snapshot_pointer = fsl_replay_base::outcome::locus::snapshot_admission_pointer(record);
+    let reason = record.fields.get("schema_reason");
+    let snapshot_located = !snapshot_pointer.is_empty() || reason.is_some();
+    let pointer = if snapshot_located {
+        snapshot_pointer
+    } else {
+        request_pointer.to_owned()
+    };
+    let message = match reason {
+        Some(reason) if pointer.is_empty() => format!("invalid initial snapshot {file}: {reason}"),
+        Some(reason) => format!("invalid initial snapshot {file} at {pointer}: {reason}"),
+        None => admission_message(),
+    };
+    OutcomeDiagnostic::new(
+        Some(record.catalog.cause()),
+        record.catalog.code(),
+        Some(OutcomeLocus::Input {
+            operand: file.to_owned(),
+            member: None,
+            pointer: Some(pointer),
+        }),
+        message,
+    )
+    .with_details(
+        snapshot_located.then(|| Map::from_iter([("pointer".to_owned(), json!(request_pointer))])),
     )
 }
 
