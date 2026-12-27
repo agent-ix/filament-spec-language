@@ -249,7 +249,7 @@ fn letter(subject: &Subject, holds: bool, activates: bool) -> Letter {
 #[test]
 fn published_profile_boundary_vectors_match_temporal_trace() {
     for profile in [EVENT, FIXED_SAMPLE] {
-        let subject = subject_with(profile, ORIGIN, "always holds(p)");
+        let subject = subject_with(profile, ORIGIN, "always[0,1] holds(p)");
         let word = [
             letter(&subject, true, false),
             letter(&subject, false, false),
