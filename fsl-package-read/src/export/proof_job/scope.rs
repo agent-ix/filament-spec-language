@@ -116,7 +116,7 @@ pub(super) fn admit(
                 return Err(Refusal::Binding);
             }
             scope.fields(call)?;
-            if !scope.operation_parameters(call)? {
+            if !scope.operation_parameters(call, arguments)? {
                 // Historical packages can still own the exact selected clause's
                 // arguments. Its result binder is never an entry assumption.
                 let first = usize::from(call.frame().result_view.is_some());
