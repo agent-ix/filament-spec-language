@@ -243,7 +243,7 @@ fn letter(subject: &Subject, holds: bool, activates: bool) -> Letter {
 /// automaton at each untimed profile boundary. Closed event/fixed-sample
 /// traces report the clause's origin as the violation location, while the
 /// monitor identifies the later letter that makes the prefix bad. An
-/// infinite lasso's violation is accepted by the automaton of the negation.
+/// infinite lasso's violation is rejected by the safety automaton.
 /// A closed finite window additionally settles by false extension.
 #[trace("TC-837", "FR-327-AC-1", "FR-338-AC-6")]
 #[test]
@@ -283,7 +283,7 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
         0,
         "infinite lasso violation location",
     );
-    assert!(accepts(&subject.gba, &word, 1));
+    assert!(!accepts(&subject.gba, &word, 1));
 
     let subject = bounded("eventually[0,2] holds(p)");
     let word = [letter(&subject, false, false); 2];
