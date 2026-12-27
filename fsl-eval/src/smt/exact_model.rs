@@ -587,7 +587,7 @@ fn model_sort_complete<'m>(
                     .all(|index| matches!(at(&format!(".s{index}")), Some(ExactModelValue::Int(_))))
         }
         FieldSort::Option(inner) => {
-            matches!(at(""), Some(ExactModelValue::Bool(_)))
+            matches!(at(".some"), Some(ExactModelValue::Bool(_)))
                 && model_sort_complete(inner, &format!("{path}.payload"), lookup)
         }
         FieldSort::Slot(inner) => {
@@ -625,6 +625,8 @@ fn model_matches_value<'m>(
         (FieldSort::Exact(ExactKind::Decimal), Value::Decimal(expected)) => {
             matches!(lookup(path), Some(ExactModelValue::Real(found))
                 if expected.normalized().to_rational(ctx.bounds(), ctx.builder())? == *found)
+                && int_at(".repr")
+                    == Some(&Integer::from(u64::from(expected.representation().scale())))
         }
         (FieldSort::Product(fields), Value::Composite(value))
             if fields.len() == value.slots().len() =>
@@ -801,10 +803,10 @@ fn model_matches_value<'m>(
         }
         (FieldSort::Option(inner), Value::Option(value)) => match value.payload() {
             Some(payload) => {
-                bool_at("") == Some(true)
+                bool_at(".some") == Some(true)
                     && model_matches_value(inner, payload, &format!("{path}.payload"), lookup, ctx)?
             }
-            None => bool_at("") == Some(false),
+            None => bool_at(".some") == Some(false),
         },
         _ => false,
     })

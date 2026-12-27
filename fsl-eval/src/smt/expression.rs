@@ -898,6 +898,9 @@ impl<'r, 'a> Reader<'r, 'a> {
                     };
                 } else {
                     value_term = Term::Int(Integer::from(elements.len()));
+                    while parts.len() < *maximum as usize {
+                        parts.push(dummy_terms(element));
+                    }
                 }
             }
             NodeKind::Map { entries, .. } => {
@@ -941,6 +944,9 @@ impl<'r, 'a> Reader<'r, 'a> {
                         value,
                         std::mem::replace(&mut value_operand.sym, Sym::Object(0)),
                     )?);
+                }
+                while parts.len() < (*maximum as usize).saturating_mul(2) {
+                    parts.extend([dummy_terms(key), dummy_terms(value)]);
                 }
                 value_term = Term::Int(Integer::from(entries.len()));
             }

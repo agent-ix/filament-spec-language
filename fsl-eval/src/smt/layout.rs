@@ -163,6 +163,17 @@ fn sort_of(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<FieldSort, NoSort>, Stop> {
+    sort_of_inner(value_type, exact, types, bounds, storage, &mut Vec::new())
+}
+
+fn sort_of_inner(
+    value_type: &ValueType,
+    exact: bool,
+    types: Option<&filament_semantic_value::declaration::TypeEnvironment>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+    active: &mut Vec<ValueType>,
+) -> Result<Result<FieldSort, NoSort>, Stop> {
     let held = |end: Integer| StorageBox::admitted(end, bounds, storage);
     Ok(match value_type {
         ValueType::Boolean => Ok(FieldSort::Bool),
@@ -197,67 +208,94 @@ fn sort_of(
         ValueType::JsonObject => Err(NoSort("JsonObject")),
         ValueType::Uuid => Err(NoSort("a Uuid")),
         ValueType::Timestamp => Err(NoSort("a Timestamp")),
-        ValueType::Option(inner) if exact => match sort_of(inner, exact, types, bounds, storage)? {
-            Ok(inner) => Ok(FieldSort::Option(Box::new(inner))),
-            Err(_) => Err(NoSort("an option payload without a supported SMT sort")),
-        },
+        ValueType::Option(inner) if exact => {
+            match sort_of_inner(inner, exact, types, bounds, storage, active)? {
+                Ok(inner) => Ok(FieldSort::Option(Box::new(inner))),
+                Err(_) => Err(NoSort("an option payload without a supported SMT sort")),
+            }
+        }
         ValueType::Option(_) => Err(NoSort("an Option")),
-        ValueType::Composite(key) if exact => match types
-            .and_then(|types| types.composite(key.clone()))
-        {
-            Some(declaration) => match declaration.shape() {
-                CompositeShape::Record(fields) => {
-                    let mut product = Vec::new();
-                    product.reserve(fields.len());
-                    for field in fields {
-                        let mut field_sort =
-                            sort_of(field.value_type(), exact, types, bounds, storage)?.map_err(
-                                |_| NoSort("a record field without a supported SMT sort"),
-                            )?;
-                        if field.presence() == Presence::Optional {
-                            field_sort = FieldSort::Slot(Box::new(field_sort));
+        ValueType::Composite(key) if exact => {
+            if active.iter().any(|ancestor| ancestor == value_type) {
+                return Ok(Err(NoSort("a recursive composite needs a user bound")));
+            }
+            active.push(value_type.clone());
+            let result = match types {
+                Some(types) => {
+                    match types.composite(key, bounds, storage)? {
+                        Some(declaration) => {
+                            match declaration.shape() {
+                                CompositeShape::Record(fields) => {
+                                    let mut product = Vec::new();
+                                    product.reserve(fields.len());
+                                    for field in fields {
+                                        let mut field_sort = sort_of_inner(
+                                            field.value_type(),
+                                            exact,
+                                            types,
+                                            bounds,
+                                            storage,
+                                            active,
+                                        )?
+                                        .map_err(|_| {
+                                            NoSort("a record field without a supported SMT sort")
+                                        })?;
+                                        if field.presence() == Presence::Optional {
+                                            field_sort = FieldSort::Slot(Box::new(field_sort));
+                                        }
+                                        product.push((field.name().to_owned(), field_sort));
+                                    }
+                                    Ok(FieldSort::Product(product))
+                                }
+                                CompositeShape::Tuple(fields) => {
+                                    let mut product = Vec::new();
+                                    product.reserve(fields.len());
+                                    for (index, field) in fields.iter().enumerate() {
+                                        let field_sort = sort_of_inner(
+                                            field, exact, types, bounds, storage, active,
+                                        )?
+                                        .map_err(|_| {
+                                            NoSort("a tuple position without a supported SMT sort")
+                                        })?;
+                                        product.push((index.to_string(), field_sort));
+                                    }
+                                    Ok(FieldSort::Product(product))
+                                }
+                                CompositeShape::Union(arms) => {
+                                    let mut variants = Vec::new();
+                                    variants.reserve(arms.len());
+                                    for arm in arms {
+                                        let mut fields = Vec::new();
+                                        fields.reserve(arm.positions().len());
+                                        for position in arm.positions() {
+                                            fields.push(
+                                    sort_of_inner(position, exact, types, bounds, storage, active)?.map_err(
+                                        |_| NoSort("a union payload without a supported SMT sort"),
+                                    )?,
+                                );
+                                        }
+                                        variants.push((arm.identifier().to_owned(), fields));
+                                    }
+                                    Ok(FieldSort::Union(variants))
+                                }
+                            }
                         }
-                        product.push((field.name().to_owned(), field_sort));
+                        None => Err(NoSort("an undeclared composite")),
                     }
-                    Ok(FieldSort::Product(product))
                 }
-                CompositeShape::Tuple(fields) => {
-                    let mut product = Vec::new();
-                    product.reserve(fields.len());
-                    for (index, field) in fields.iter().enumerate() {
-                        let field_sort = sort_of(field, exact, types, bounds, storage)?
-                            .map_err(|_| NoSort("a tuple position without a supported SMT sort"))?;
-                        product.push((index.to_string(), field_sort));
-                    }
-                    Ok(FieldSort::Product(product))
-                }
-                CompositeShape::Union(arms) => {
-                    let mut variants = Vec::new();
-                    variants.reserve(arms.len());
-                    for arm in arms {
-                        let mut fields = Vec::new();
-                        fields.reserve(arm.positions().len());
-                        for position in arm.positions() {
-                            fields.push(
-                                sort_of(position, exact, types, bounds, storage)?.map_err(
-                                    |_| NoSort("a union payload without a supported SMT sort"),
-                                )?,
-                            );
-                        }
-                        variants.push((arm.identifier().to_owned(), fields));
-                    }
-                    Ok(FieldSort::Union(variants))
-                }
-            },
-            None => Err(NoSort("an undeclared composite")),
-        },
+                None => Err(NoSort("an undeclared composite")),
+            };
+            active.pop();
+            result
+        }
         ValueType::Composite(_) => Err(NoSort("a record, tuple or union")),
         ValueType::Collection(collection) if exact => {
             let Some(bound) = collection.bound() else {
                 return Ok(Err(NoSort("an unbounded collection needs a user bound")));
             };
-            let element = sort_of(collection.element(), exact, types, bounds, storage)?
-                .map_err(|_| NoSort("a collection element without a supported SMT sort"))?;
+            let element =
+                sort_of_inner(collection.element(), exact, types, bounds, storage, active)?
+                    .map_err(|_| NoSort("a collection element without a supported SMT sort"))?;
             Ok(FieldSort::Collection {
                 kind: collection.kind(),
                 minimum: bound.minimum(),
@@ -270,9 +308,9 @@ fn sort_of(
             let Some(bound) = map.bound() else {
                 return Ok(Err(NoSort("an unbounded map needs a user bound")));
             };
-            let key = sort_of(map.key(), exact, types, bounds, storage)?
+            let key = sort_of_inner(map.key(), exact, types, bounds, storage, active)?
                 .map_err(|_| NoSort("a map key without a supported SMT sort"))?;
-            let value = sort_of(map.values(), exact, types, bounds, storage)?
+            let value = sort_of_inner(map.values(), exact, types, bounds, storage, active)?
                 .map_err(|_| NoSort("a map value without a supported SMT sort"))?;
             Ok(FieldSort::Map {
                 minimum: bound.minimum(),
@@ -872,11 +910,28 @@ fn recover_induction_value(
                 filament_exact::Outcome::Stopped(stop) => return Err(stop),
             }
         }
-        (FieldSort::Collection { kind, element, .. }, ValueType::Collection(collection)) => {
+        (
+            FieldSort::Collection {
+                kind,
+                minimum,
+                maximum,
+                element,
+            },
+            ValueType::Collection(collection),
+        ) => {
             let Some(length) = integer(".len").and_then(Integer::to_u64) else {
                 return Ok(None);
             };
-            let mut elements = Vec::with_capacity(length as usize);
+            let Ok(capacity) = usize::try_from(length) else {
+                return Ok(None);
+            };
+            if length < *minimum || length > *maximum {
+                return Ok(None);
+            }
+            let mut elements = Vec::new();
+            if elements.try_reserve_exact(capacity).is_err() {
+                return Ok(None);
+            }
             for index in 0..length {
                 let Some(value) = recover_induction_value(
                     element,
@@ -902,11 +957,28 @@ fn recover_induction_value(
                 filament_exact::Outcome::Stopped(stop) => return Err(stop),
             }
         }
-        (FieldSort::Map { key, value, .. }, ValueType::Map(map)) => {
+        (
+            FieldSort::Map {
+                minimum,
+                maximum,
+                key,
+                value,
+            },
+            ValueType::Map(map),
+        ) => {
             let Some(length) = integer(".len").and_then(Integer::to_u64) else {
                 return Ok(None);
             };
-            let mut entries = Vec::with_capacity(length as usize);
+            let Ok(capacity) = usize::try_from(length) else {
+                return Ok(None);
+            };
+            if length < *minimum || length > *maximum {
+                return Ok(None);
+            }
+            let mut entries = Vec::new();
+            if entries.try_reserve_exact(capacity).is_err() {
+                return Ok(None);
+            }
             for index in 0..length {
                 let Some(entry_key) = recover_induction_value(
                     key,
@@ -1305,12 +1377,12 @@ pub(super) fn value_terms(
                             parts: vec![payload],
                         }
                     }
-                    (FieldSort::Slot(_), filament_exact::FieldValue::Absent)
-                    | (FieldSort::Slot(_), filament_exact::FieldValue::Null) => FieldTerms {
+                    (FieldSort::Slot(inner), filament_exact::FieldValue::Absent)
+                    | (FieldSort::Slot(inner), filament_exact::FieldValue::Null) => FieldTerms {
                         value: Term::truth(true),
                         present: Some(Term::truth(false)),
                         representation: None,
-                        parts: vec![dummy_terms(child_sort)],
+                        parts: vec![dummy_terms(inner)],
                     },
                     (_, filament_exact::FieldValue::Present(value)) => {
                         let Some(terms) = value_terms(child_sort, value, bounds, storage)? else {
@@ -1894,6 +1966,171 @@ pub(super) fn field_terms_equal(sort: &FieldSort, left: &FieldTerms, right: &Fie
                 )),
             ])
         }
+    }
+}
+
+/// Equality of concrete state snapshots, including retained Decimal scale.
+/// Predicate equality remains normalized numeric equality; initial-state and
+/// frame identity must preserve the authored coefficient/scale representation.
+pub(super) fn field_terms_identical(
+    sort: &FieldSort,
+    left: &FieldTerms,
+    right: &FieldTerms,
+) -> Term {
+    Term::all([
+        field_terms_equal(sort, left, right),
+        representation_equal(sort, left, right),
+    ])
+}
+
+fn representation_equal(sort: &FieldSort, left: &FieldTerms, right: &FieldTerms) -> Term {
+    match sort {
+        FieldSort::Exact(ExactKind::Decimal) => match (&left.representation, &right.representation)
+        {
+            (Some(left), Some(right)) => left.clone().equal(right.clone()),
+            _ => Term::truth(false),
+        },
+        FieldSort::Product(fields) => {
+            Term::all(fields.iter().enumerate().map(|(index, (_, child))| {
+                representation_equal(child, &left.parts[index], &right.parts[index])
+            }))
+        }
+        FieldSort::Union(arms) => {
+            let mut offset = 0;
+            Term::all(arms.iter().enumerate().map(|(arm, (_, children))| {
+                let selected = left.value.clone().equal(Term::Int(Integer::from(arm)));
+                let same = Term::all(children.iter().enumerate().map(|(index, child)| {
+                    representation_equal(
+                        child,
+                        &left.parts[offset + index],
+                        &right.parts[offset + index],
+                    )
+                }));
+                offset += children.len();
+                selected.implies(same)
+            }))
+        }
+        FieldSort::Collection {
+            kind,
+            maximum,
+            element,
+            ..
+        } => {
+            let active = |terms: &FieldTerms, index: u64| {
+                terms.parts[index as usize]
+                    .present
+                    .clone()
+                    .unwrap_or_else(|| {
+                        Term::Int(Integer::from(index))
+                            .compare(crate::smt::script::Comparison::Less, terms.value.clone())
+                    })
+            };
+            let matches = |left_index: u64, right_index: u64| {
+                Term::all([
+                    field_terms_equal(
+                        element,
+                        &left.parts[left_index as usize],
+                        &right.parts[right_index as usize],
+                    ),
+                    representation_equal(
+                        element,
+                        &left.parts[left_index as usize],
+                        &right.parts[right_index as usize],
+                    ),
+                ])
+            };
+            if *kind == CollectionKind::Sequence {
+                Term::all((0..*maximum).map(|index| {
+                    active(left, index).implies(representation_equal(
+                        element,
+                        &left.parts[index as usize],
+                        &right.parts[index as usize],
+                    ))
+                }))
+            } else if *kind == CollectionKind::OrderedSet {
+                let rank = |terms: &FieldTerms, index: u64| {
+                    Term::Add(
+                        (0..=index)
+                            .map(|prior| {
+                                active(terms, prior)
+                                    .select(Term::Int(Integer::one()), Term::Int(Integer::zero()))
+                            })
+                            .collect(),
+                    )
+                };
+                Term::all((0..*maximum).map(|left_index| {
+                    active(left, left_index).implies(Term::any((0..*maximum).map(|right_index| {
+                        Term::all([
+                            active(right, right_index),
+                            rank(left, left_index).equal(rank(right, right_index)),
+                            matches(left_index, right_index),
+                        ])
+                    })))
+                }))
+            } else {
+                Term::all((0..*maximum).map(|left_index| {
+                    active(left, left_index).implies(Term::any((0..*maximum).map(|right_index| {
+                        Term::all([active(right, right_index), matches(left_index, right_index)])
+                    })))
+                }))
+            }
+        }
+        FieldSort::Map {
+            maximum,
+            key,
+            value,
+            ..
+        } => {
+            let active = |terms: &FieldTerms, index: u64| {
+                Term::Int(Integer::from(index))
+                    .compare(crate::smt::script::Comparison::Less, terms.value.clone())
+            };
+            Term::all((0..*maximum).map(|left_index| {
+                active(left, left_index).implies(Term::any((0..*maximum).map(|right_index| {
+                    let left_offset = left_index as usize * 2;
+                    let right_offset = right_index as usize * 2;
+                    Term::all([
+                        active(right, right_index),
+                        field_terms_equal(
+                            key,
+                            &left.parts[left_offset],
+                            &right.parts[right_offset],
+                        ),
+                        representation_equal(
+                            key,
+                            &left.parts[left_offset],
+                            &right.parts[right_offset],
+                        ),
+                        field_terms_equal(
+                            value,
+                            &left.parts[left_offset + 1],
+                            &right.parts[right_offset + 1],
+                        ),
+                        representation_equal(
+                            value,
+                            &left.parts[left_offset + 1],
+                            &right.parts[right_offset + 1],
+                        ),
+                    ])
+                })))
+            }))
+        }
+        FieldSort::Option(inner) => {
+            left.value
+                .clone()
+                .implies(representation_equal(inner, &left.parts[0], &right.parts[0]))
+        }
+        FieldSort::Slot(inner) => {
+            let (Some(left_present), Some(right_present)) = (&left.present, &right.present) else {
+                return Term::truth(false);
+            };
+            left_present.clone().implies(representation_equal(
+                inner,
+                &left.parts[0],
+                &right.parts[0],
+            ))
+        }
+        _ => Term::truth(true),
     }
 }
 
@@ -2601,6 +2838,10 @@ impl StateLayout {
                             .map(|valid| active(index as u64, &terms.value).implies(valid)),
                     );
                     if kind.is_unique() {
+                        if let Some(present) = &item.present {
+                            constraints
+                                .push(present.clone().equal(active(index as u64, &terms.value)));
+                        }
                         for (later, other) in terms.parts.iter().enumerate().skip(index + 1) {
                             let both = Term::all([
                                 active(index as u64, &terms.value),
@@ -2801,7 +3042,7 @@ impl StateLayout {
                                 self.terms(copy, object_index, field_index).ok_or_else(|| {
                                     SmtEncodingRefusal::fault("an initial field has declared terms")
                                 })?;
-                            conjuncts.push(field_terms_equal(field.sort(), &actual, &expected));
+                            conjuncts.push(field_terms_identical(field.sort(), &actual, &expected));
                         }
                     }
                 }
@@ -2829,7 +3070,7 @@ impl StateLayout {
             self.terms(later, object, field)?,
             self.terms(earlier, object, field)?,
         );
-        let equal = field_terms_equal(field_layout.sort(), &is, &was);
+        let equal = field_terms_identical(field_layout.sort(), &is, &was);
         Some(match (is.present, was.present) {
             (Some(is_present), Some(was_present)) => Term::all([
                 is_present.clone().equal(was_present),
@@ -2939,7 +3180,7 @@ mod carried_quantity_tests {
 
 #[cfg(test)]
 mod recursive_equality_tests {
-    use super::{field_terms_equal, FieldSort, FieldTerms};
+    use super::{field_terms_equal, field_terms_identical, FieldSort, FieldTerms};
     use filament_exact::{CollectionKind, Integer};
     use ix_trace_rs::trace;
 
@@ -3017,6 +3258,11 @@ mod recursive_equality_tests {
         assert_eq!(
             field_terms_equal(&FieldSort::Exact(super::ExactKind::Decimal), &left, &right),
             super::Term::constant("normalized").equal(super::Term::constant("normalized")),
+        );
+        assert_ne!(
+            field_terms_identical(&FieldSort::Exact(super::ExactKind::Decimal), &left, &right),
+            field_terms_equal(&FieldSort::Exact(super::ExactKind::Decimal), &left, &right),
+            "state snapshots retain authored scale while predicates compare values",
         );
     }
 
