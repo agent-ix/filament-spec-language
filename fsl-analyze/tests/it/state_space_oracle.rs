@@ -271,6 +271,15 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
         .iter()
         .flat_map(|(transition, _)| transition.arguments().iter().cloned())
         .collect();
+    let bindings: BTreeSet<_> = parameterized
+        .iter()
+        .filter_map(|(transition, _)| {
+            Some((
+                transition.receiver()?.to_owned(),
+                transition.arguments().first()?.clone(),
+            ))
+        })
+        .collect();
     assert_eq!(
         receivers.len(),
         2,
@@ -282,7 +291,7 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
         "all four bounded parameter values occur"
     );
     assert_eq!(
-        parameterized.len(),
+        bindings.len(),
         8,
         "receiver and parameter product is complete"
     );
