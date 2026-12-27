@@ -812,6 +812,83 @@ fn integer_state_temporal_order_distinguishes_exact_and_other_operands() {
     }
 }
 
+#[trace("FR-315-AC-44", "FR-315-AC-68", "FSpec-FR-837-AC-2")]
+#[test]
+fn exact_model_encoding_applies_constant_and_request_wide_candidate_limits() {
+    use fsl_eval::smt::{Measure, Refusal};
+    use fsl_replay::{SmtEncodingLimits, SmtEncodingRefusal};
+
+    let (documents, initial) = decimal_counter_inputs();
+    let unit = crate::counter::unit_text(CONTRACT).replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    ) + &crate::counter::clause_text(
+        "ExactCandidateBudget",
+        "",
+        "always[0,1] holds(let d: Decimal[0,20;0,2;exact] = decimal(5,1) in d + d = decimal(1,0))",
+    );
+    let package = crate::counter::package_from_text(&documents.document, &unit);
+    let [clause] = package.checked().temporal_clauses() else {
+        panic!("one checked Decimal clause");
+    };
+    let original = super::subject(&package, &documents, initial, &["c"]);
+    let encode = |depth, limits: &SmtEncodingLimits| {
+        let root = crate::route::TestRoot::new();
+        encode_exact_model_candidate(&original, clause.clause(), depth, limits, &mut root.exec())
+    };
+    let limits = SmtEncodingLimits::default();
+    let baseline = encode(1, &limits).expect("the original Decimal query admits");
+    assert!(matches!(
+        encode(1, &SmtEncodingLimits { max_constants: 0, ..limits }),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Constants,
+            value,
+            limit: 0,
+            setting: "smt_encoding.max_constants",
+        })) if value > 0
+    ));
+
+    // The Counter operation has four ordinary candidates. Measure the exact
+    // arithmetic's additional candidate count at a single temporal position.
+    let Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+        measure: Measure::Candidates,
+        value: per_position,
+        limit: 4,
+        setting: "smt_encoding.max_candidates",
+    })) = encode(
+        0,
+        &SmtEncodingLimits {
+            max_candidates: 4,
+            ..limits
+        },
+    )
+    else {
+        panic!("one position must charge the Decimal arithmetic candidates");
+    };
+    assert!(per_position > 4);
+    let total = 2 * per_position;
+    let at_boundary = encode(
+        1,
+        &SmtEncodingLimits {
+            max_candidates: total,
+            ..limits
+        },
+    )
+    .expect("two positions admit under the exact cumulative candidate count");
+    assert_eq!(at_boundary.bytes(), baseline.bytes());
+
+    let one_short = total - 1;
+    assert!(matches!(
+        encode(1, &SmtEncodingLimits { max_candidates: one_short, ..limits }),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Candidates,
+            value,
+            limit,
+            setting: "smt_encoding.max_candidates",
+        })) if value == total && limit == one_short
+    ));
+}
+
 #[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
 #[test]
 fn exact_model_live_solver_distinguishes_early_terminal_from_short_nonterminal() {
