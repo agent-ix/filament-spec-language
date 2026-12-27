@@ -687,6 +687,29 @@ fn item_named<'a>(document: &'a Value, claim: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no item {claim}: {document}"))
 }
 
+#[test]
+fn typed_product_analysis_accepts_packing_capacity_without_recording_it() {
+    let (_case, temporal) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let refinement = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/corpus/refinement/refinement-identity.analyze.json");
+    let packing = fsl_foundation::Setting::AnalysisPackingWorkspaceBytes;
+    for (path, claim) in [
+        (temporal.as_path(), "WithinCapacity"),
+        (refinement.as_path(), "CounterIdentity"),
+    ] {
+        let ordinary = analyze(path);
+        let expected = ordinary.expect("analyze", "success", 0);
+        assert_eq!(item_named(expected, claim)["record"]["result"], "proved");
+        for capacity in [0, 4096] {
+            let configured = analyze_with_limit(path, packing, capacity);
+            assert_eq!(configured.expect("analyze", "success", 0), expected);
+        }
+    }
+}
+
 /// The diagnostic of the item named `claim` when it settled a stage limit on
 /// `setting`; `None` when the item settled otherwise or the run refused before
 /// any item (an accepted bound can run on into a later stage).

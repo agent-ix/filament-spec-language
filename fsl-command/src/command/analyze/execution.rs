@@ -800,6 +800,7 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
     ]);
     for setting in fsl_analyze::analyze::ENGINE_SETTINGS {
         let bound = match setting {
+            Setting::AnalysisPackingWorkspaceBytes => continue,
             Setting::ModelCheckSpillMemoryCeilingBytes => {
                 limits
                     .effective_model_check_search()
@@ -958,6 +959,20 @@ mod recording_selection_meaning_tests {
     use super::*;
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
+
+    #[test]
+    fn packing_workspace_does_not_change_recorded_execution_meaning() {
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let meaning = meaning_settings(&limits);
+        let stage_limits = limits.replay_stage_limits();
+        let packing = Setting::AnalysisPackingWorkspaceBytes;
+        for bytes in [0, 4096] {
+            assert!(limits.engines.set(packing, bytes));
+            assert_eq!(limits.engines.packing_workspace_bytes(), Some(bytes));
+            assert_eq!(meaning_settings(&limits), meaning);
+            assert_eq!(limits.replay_stage_limits(), stage_limits);
+        }
+    }
 
     fn meaning(value: &Value) -> Vec<u8> {
         let selection = super::super::super::wire::decode_item_selection(value.clone()).unwrap();

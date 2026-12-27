@@ -44,8 +44,7 @@ pub enum BudgetStop {
     Kernel(Stop),
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),
-    /// The budget holds no row for `i2.native_join_storage`, which the
-    /// request's native storage owner enforces. Every production
+    /// The setting uses an owner outside this budget. Every production
     /// charge names a fixed setting the budget holds. The plan search and plan
     /// certificate meters map it to their `limit_reached` arm with their other
     /// stops; every other caller maps it to its internal-fault path.
@@ -88,26 +87,26 @@ struct Counters {
     consumed: [AtomicU64; ROWS],
 }
 
-/// How many settings a `Budget` holds a row for: every setting but the two
-/// `i2.native_join_storage` is held by the native storage owner.
+/// Number of settings with charged rows. Native join storage and optional
+/// packing workspace use separate owners.
 #[cfg(target_has_atomic = "64")]
-const ROWS: usize = Setting::COUNT - 1;
+const ROWS: usize = Setting::COUNT - 2;
 
-/// The `Budget` row of `setting`, or `None` for `i2.native_join_storage`.
-/// The request's `StorageBudget` enforces that setting.
+/// The `Budget` row of `setting`, if it uses a charged row.
 #[cfg(target_has_atomic = "64")]
 #[implements("FR-255-AC-66")]
 const fn row(setting: Setting) -> Option<usize> {
     let index = setting.index();
     let storage = Setting::I2NativeJoinStorage.index();
-    if index == storage {
+    let packing = Setting::AnalysisPackingWorkspaceBytes.index();
+    if index == storage || index == packing {
         return None;
     }
-    Some(index - (index > storage) as usize)
+    Some(index - (index > storage) as usize - (index > packing) as usize)
 }
 
 /// The [`HeldSetting`](crate::budget::HeldSetting) of a fixed setting,
-/// evaluated at compile time. `i2.native_join_storage` has no `Budget` row.
+/// evaluated at compile time.
 #[macro_export]
 macro_rules! held_setting {
     ($setting:expr) => {
@@ -120,9 +119,9 @@ macro_rules! held_setting {
     };
 }
 
-/// A setting a [`Budget`] holds a row for. The request's native storage owner
-/// enforces `i2.native_join_storage`. A caller whose setting is fixed names it with
-/// [`held_setting!`](crate::held_setting), which checks it at compile time.
+/// A setting a [`Budget`] holds a row for. Native join storage and packing
+/// workspace use separate owners. A caller whose setting is fixed names it
+/// with [`held_setting!`](crate::held_setting), which checks it at compile time.
 ///
 /// ```
 /// use fsl_foundation::budget::HeldSetting;
@@ -343,6 +342,24 @@ mod tests {
         assert_eq!(budget.bound(Setting::ExpansionMaxCandidates), Some(200_000));
         let required = Setting::MonitorMaxActivations;
         assert_eq!(budget.charge(required, 1), Err(reached(required, 0, 1)));
+    }
+
+    #[test]
+    fn packing_workspace_is_not_a_charged_budget_row_or_stop_setting() {
+        let packing = Setting::AnalysisPackingWorkspaceBytes;
+        let retained = Setting::AnalysisRetainedBytes;
+        let cache = Setting::StorageCacheBytes;
+        let owner = budget(vec![(retained, 3), (packing, 5), (cache, 7)]);
+        assert_eq!(owner.bound(packing), None);
+        assert_eq!(owner.bound(retained), Some(3));
+        assert_eq!(owner.bound(cache), Some(7));
+        assert!(crate::stop_record::portable_setting(
+            crate::stop_record::StopCause::StorageLimit,
+            Some(packing.name()),
+            Some(5),
+            None,
+        )
+        .is_err());
     }
 
     #[trace("FR-255-AC-1")]

@@ -77,6 +77,9 @@ pub fn portable_setting(
     } else if let Some(known) = Setting::from_name(name) {
         let (cause, unit) = match known {
             Setting::EvaluationDeadlineMs => return Err("deadline setting requires a deadline"),
+            Setting::AnalysisPackingWorkspaceBytes => {
+                return Err("optional packing workspace does not produce a stop");
+            }
             Setting::EvaluationLiveOccurrences => (StopCause::LiveFrames, StopUnit::Frames),
             Setting::ExactProbMaxRationalBits => (StopCause::ValueLimit, StopUnit::Bits),
             Setting::ModelCheckSpillMemoryCeilingBytes

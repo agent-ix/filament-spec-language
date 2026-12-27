@@ -199,8 +199,8 @@ const STORAGE_SETTINGS: [Setting; 4] = [
 pub(crate) const DEFAULT_CERTIFICATE_MAX_RANK: u64 = 9_007_199_254_740_991;
 
 /// The FR-255 engine-table limits accepted by the settings operation.
-/// Expansion and the EN-1 spill ceiling are absent until supplied by the
-/// caller. All other engine limits start at their published defaults.
+/// Expansion, the EN-1 spill ceiling and the packing capacity are absent
+/// until supplied by the caller. Other limits start at their published defaults.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EngineLimits {
     /// EN-1's search and product budgets.
@@ -234,6 +234,8 @@ pub struct EngineLimits {
     pub task_product_max_steps: u64,
     /// `analysis.retained_bytes` (FR-255).
     pub analysis_retained_bytes: u64,
+    /// Optional workspace for packing typed product states (FR-101).
+    pub analysis_packing_workspace_bytes: Option<u64>,
     /// `schedule.max_demand_points` (FR-247).
     pub schedule_max_demand_points: u64,
     /// `hybrid.max_solver_steps` and `hybrid.max_solver_time` (FR-250).
@@ -274,6 +276,7 @@ impl Default for EngineLimits {
                     .default_bound()
                     .expect("FR-255 tabulates a default")
             },
+            analysis_packing_workspace_bytes: None,
             schedule_max_demand_points: 1_048_576,
             hybrid: [1_000_000, 60],
             smt_encoding: SmtEncodingLimits::default(),
@@ -418,6 +421,9 @@ impl SettingLimits for EngineLimits {
         if let Some(bytes) = self.spill_memory_ceiling_bytes {
             bounds.push((Setting::ModelCheckSpillMemoryCeilingBytes, bytes));
         }
+        if let Some(bytes) = self.analysis_packing_workspace_bytes {
+            bounds.push((Setting::AnalysisPackingWorkspaceBytes, bytes));
+        }
         if let Some(expansion) = self.expansion {
             bounds.push((Setting::ExpansionMaxCandidates, expansion.max_candidates));
         }
@@ -473,6 +479,9 @@ impl SettingLimits for EngineLimits {
             Setting::ZoneCheckMaxCheckWork => self.certificate.max_check_work = bound,
             Setting::TaskProductMaxWork => self.task_product_max_steps = bound,
             Setting::AnalysisRetainedBytes => self.analysis_retained_bytes = bound,
+            Setting::AnalysisPackingWorkspaceBytes => {
+                self.analysis_packing_workspace_bytes = Some(bound);
+            }
             Setting::CertificateCheckMaxCertificateEdges => {
                 self.certificate.max_certificate_edges = bound;
             }
@@ -710,11 +719,13 @@ impl CallerLimitsExt for CallerLimits {
             ..Self::default()
         };
         for (setting, bound) in stage_limits.iter() {
-            // Requests carry neither their own envelope limit nor the
-            // formatter's limit: replay performs neither operation.
+            // Replay requests have separate envelope limits and omit
+            // formatter and producer-only packing settings.
             if !matches!(
                 setting,
-                Setting::ReplayInputBytes | Setting::FormatOutputBytes
+                Setting::ReplayInputBytes
+                    | Setting::FormatOutputBytes
+                    | Setting::AnalysisPackingWorkspaceBytes
             ) {
                 limits.set_bound(setting, bound);
             }
@@ -992,6 +1003,9 @@ mod tests {
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
         for setting in Setting::ALL {
+            if *setting == Setting::AnalysisPackingWorkspaceBytes {
+                continue;
+            }
             // S0 extraction belongs to the library's CheckLimits. Monitor
             // and generate own their respective command settings.
             if OUTSIDE_CALLER_LIMITS.contains(setting) {
@@ -1020,6 +1034,34 @@ mod tests {
             };
             assert_eq!(bound_of(&requested, *setting), expected, "{setting}");
         }
+    }
+
+    #[test]
+    fn packing_workspace_setting_accepts_zero_but_is_unavailable_to_replay() {
+        let setting = Setting::AnalysisPackingWorkspaceBytes;
+        let name = "analysis.packing_workspace_bytes";
+        assert_eq!(Setting::from_name(name), Some(setting));
+        let defaults = CallerLimits::from_operands([]).expect("published defaults");
+        assert_eq!(defaults.engines.analysis_packing_workspace_bytes, None);
+        for bytes in [0, 4096, u64::MAX] {
+            let operand = format!("{name}={bytes}");
+            let resolved = CallerLimits::from_operands([operand.as_str()])
+                .expect("a workspace capacity is a u64");
+            let mut expected = defaults;
+            expected.engines.analysis_packing_workspace_bytes = Some(bytes);
+            assert_eq!(resolved, expected);
+            assert_eq!(bound_of(&resolved, setting), bytes);
+        }
+        assert_eq!(
+            StageLimits::default().with_named(name, 4096),
+            Err(super::spine_limits::StageLimitNameRefusal {
+                name: name.to_owned(),
+            })
+        );
+        let stages = [(setting, 4096)].into_iter().collect();
+        let resolved =
+            CallerLimits::for_request(&stages, default_value_limits(), ReplayLimits::default());
+        assert_eq!(resolved.engines.analysis_packing_workspace_bytes, None);
     }
 
     /// FR-255-AC-14: the settings operation returns the SMT run values and
