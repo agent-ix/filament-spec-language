@@ -397,7 +397,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
         PathBuf::from,
     );
     let owners = LaunchOwners::real();
-    let ceiling = NonZeroU64::new(5_000_000_000).unwrap();
+    let ceiling = NonZeroU64::new(4_999_999_488).unwrap();
     let timeout = Duration::from_secs(60);
     for case in [
         Case::Healthy,
