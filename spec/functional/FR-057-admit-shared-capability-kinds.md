@@ -19,6 +19,12 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-331
     type: references
+  - target: ix://agent-ix/filament-specification/FR-838
+    type: references
+  - target: ix://agent-ix/filament-specification/FR-833
+    type: references
+  - target: ix://agent-ix/filament-specification/FR-776
+    type: references
 ---
 # FR-057: Admit exactly the shared FR-290 capability kinds
 
@@ -179,14 +185,33 @@ application in its body is one claim of its own, its value validity
 | Operation precondition, postcondition or invariant | `operation-contract` |
 | Frame obligation (`modifies`, `creates`, `deletes`) | `operation-contract` |
 | Replay of one finite execution against protocol semantics | `finite-replay` |
-| Refinement between two operation contracts or state models (a proof route no V1 ticket owns; the [#191](https://github.com/agent-ix/filament-spec-language/issues/191) and [#192](https://github.com/agent-ix/filament-spec-language/issues/192) corpus gates are test gates that request no kind, ADR-017 RF-1) | `operation-contract`, one claim per clause implication |
+| Initial or per-step obligation of a model refinement (ADR-020 RE-2), or a refinement implication between two operation contracts | `operation-contract`, one claim per implication |
 | Abstraction relation (filament-specification FR-353) | none; it is a premise of the `operation-contract` claim it binds |
 | Temporal requirement under a finite-trace or infinite-trace profile | `temporal-satisfaction` |
+| State-graph claim, model-behaviour `hyper` clause, model claim of a step relation, or whole model refinement | `temporal-satisfaction` |
+| Code claim of a step relation with every operation bound (FR-180) | `operation-contract`, separate from the model claim |
+| Initialization, transition simulation, frame or no-divergence obligation of an implementation guarantee (FSpec FR-490) | `operation-contract`, carrying `correspondence` |
 | Refinement between two protocols | `refinement` |
 | Other protocol analysis claim | its `protocol`-family kind |
+| Task-set schedulability or response-time claim (FR-246) | `schedulability` |
 
-Each recorded requirement names one kind from this table, and applies to the
-declaration family that holds its claim form, as FR-507 states.
+FR-507 supplies the complete FSL declaration-family mapping. A generated
+obligation keeps its own claim identity; assigning its kind does not create
+a source requirement record. Planner-local implementation guarantees and
+fairness-correspondence items (FSpec FR-488/490) consume the required evidence
+without creating backend request items. The ADR-017 RF-1 refinement corpus
+gates remain tests of sampled cases.
+
+Under FSpec FR-838, a model-behaviour hyperproperty keeps its declared
+execution quantifiers. A bound step relation compares independently invoked
+operations under each lane's own invariants and effective precondition. Step
+identities and declared clock and epoch references are checked operands with
+their original identities. Neither adds a capability or reads a wall clock.
+FR-252 owns logical timing obligations; physical elapsed time and WCET
+require measured evidence. Task-set schedulability and response time go to
+EN-7 by default under FR-246/962. Synthesis uses FR-754/1037; a candidate
+retains that status after its own native check under FR-1082, and any proof
+about it requires separate evidence.
 
 ### Kind applicability
 
@@ -300,11 +325,11 @@ requests. Each item also carries its extent and the extent classification
 (`bounded` or `unbounded`) that
 [#222](https://github.com/agent-ix/filament-spec-language/issues/222) defines.
 
-Negotiation is not an FSL stage. filament-contract-codegen's `negotiate_*` is the
-single negotiation point (filament-specification AD-016). It settles each item
-from its candidate set and extent under FR-290, evaluating an absent or unknown
-kind first, then an absent extent classification, then this table top row
-first:
+Codegen's `negotiate_*` applies the generic candidate table (FSpec AD-016).
+The checked linked implementation rule below runs before that table. For
+generic items, Codegen settles from the candidate set and extent under
+FR-290, evaluating an absent or unknown kind first, then an absent extent
+classification, then this table top row first:
 
 | Candidate set | Disposition |
 | --- | --- |
@@ -321,7 +346,25 @@ The routing SHALL take settled dispositions as input data, and SHALL route an
 item to its one candidate only when the item is settled `supported`.
 
 The routing SHALL NOT make any selection depend on registration order, display
-text or ambient global state. There is no preference order among candidates.
+text or ambient global state. Generic items retain the candidate table above
+and FSpec FR-776's selection rules.
+
+For a checked linked implementation item, FSL SHALL apply the FSpec FR-290
+operation-to-tool rule before the generic table, on the original admitted
+subject, occurrence, operation laws, domain and extent. An unnamed exhaustive
+finite obligation within its qualified envelope selects eligible Kani; an
+unnamed inductive obligation selects eligible Verus. Bounded trace searches
+keep their bounded extent under FSpec FR-839. Item options alone select no
+provider. An explicitly selected provider stays binding. Explicit Kani on a
+Verus-only obligation settles before dispatch as `unsupported` with
+`unsupported_projection`/`unsupported-requested-capability`, retaining
+`backend: kani` and `required_backend: verus` under FSpec FR-272-AC-9.
+FSL passes the one resulting selection or refusal through the existing
+Driver/Codegen boundary; dispatch uses the selected provider and a refusal
+dispatches no tool. No other provider retries that item. FSpec TC-271 NG-28
+and FR-833-AC-25 own the dispatch controls. Full NG-28 dispatch qualification
+is Planned; forwarding unchanged options and request identity is a separate
+control.
 
 ### Absence, unsupported, refusal, timeout and hold
 
@@ -431,7 +474,7 @@ checker's definition permissions. Their ownership is decided in #211.
 | FR-057-AC-6 | Given settled dispositions in which one item is `unsupported` for an empty candidate set and one is `supported`, routing routes only the `supported` item. The `unsupported` item gets no target and no artifact, and is not turned into a refusal or a hold. The other item routes without delay. | Test (TC-155) |
 | FR-057-AC-7 | The FSL source tree defines one type carrying capability-kind labels, and no other type parses or emits an FR-290 label. | Test (TC-153) |
 | FR-057-AC-8 | A backend registration advertising an absent or unknown kind or an unknown mode is refused with `invalid_capability` and its cause, keyed by backend identity; the refused registration contributes nothing, and any registration already held under that identity stands. A registration repeating an already-held identity with an equal complete descriptor is not refused; with an unequal descriptor, every registration of that identity -- the one already held and the new one -- is refused `invalid_capability`/`duplicate-backend` and the held registration is withdrawn (FR-075-AC-4, FR-075-AC-7). Candidate sets, their order, and the routing of `supported` items are identical under every registration order; two capable backends with no named backend yield two candidates, never a chosen one. | Test (TC-155) |
-| FR-057-AC-10 | Each claim form in this requirement's claim-form table requests exactly its listed kind, one kind per item, except the row for refinement between two operation contracts or state models, whose proof route no V1 ticket owns (ADR-017 RF-1); an expression nested in a clause adds no kind; a scalar operation application in a `Value` function body requests `value-validity` once per occurrence (FR-062-AC-13); a `case` exhaustiveness obligation and an abstraction relation request none. | Test (TC-153, TC-160) |
+| FR-057-AC-10 | Each requested item has its listed kind. The model and code claims of a bound step relation keep separate identities and kinds. A model refinement's generated initial and per-step obligations keep `operation-contract` and their own identities. A scalar operation application in a `Value` function body requests `value-validity` once per occurrence (FR-062-AC-13). Nested operands, `case` exhaustiveness and an abstraction relation add no request item. | Test (TC-153, TC-160) |
 | FR-057-AC-11 | Each kind is applicable to exactly the declaration families whose FR-507 row lists it. A required `operation-contract` request on a state declaration is admitted; a `finite-replay` request on a state declaration and a `probabilistic-satisfaction` request on a state declaration are inapplicable, name the declaration family `state-model`, and leave its body reaching its family checker; a `probabilistic-satisfaction` request on a probabilistic claim, a `schedulability` request on a task-set claim, and both the `temporal-satisfaction` model claim and the `operation-contract` code claim of one `relation` clause with an implementation binding are applicable (FR-507). | Test (TC-115, TC-971, TC-1302) |
 | FR-057-AC-12 | A registration whose `domains` is present but empty, holds `quantity`, `loop`, `infinite-trace` or a label not byte-equal to an FR-331 domain kind (such as `Collection`), or repeats a kind, is refused `invalid_capability`/`invalid-domains`, keyed by backend identity, both when it advertises a `bounded` pair and when it advertises only `unbounded` pairs; a refusal for an unknown or non-boundable label names the received bytes. A registration with no `domains` is refused `invalid-domains` when it advertises a `bounded` pair and is admitted when it advertises only `unbounded` pairs. A registration with both a pair defect and a `domains` defect refuses with the pair's cause. A registration whose `domains` holds each of `collection`, `population`, `integer` and `recursive` once is admitted, and its descriptor's `domains()` returns those four kinds. | Test (TC-155) |
 | FR-057-AC-13 | The family projection for each capability label equals the FR-290 family column in this requirement's table, including `probabilistic-satisfaction` → `probabilistic` and `schedulability` → `real-time`; it introduces no FSL alias. | Test (TC-971) |
@@ -460,8 +503,8 @@ checker's definition permissions. Their ownership is decided in #211.
   and the removal of backend reading from `requests::report`. #185 implements
   registration, candidate sets and routing over that type. FR-057-AC-10 also
   needs function application (#217) and the abstraction relation
-  (filament-specification FR-353) in FSL. The refinement gates (#191, #192)
-  request no kind (ADR-017 RF-1), so AC-10 does not wait on them.
+  (filament-specification FR-353) in FSL. ADR-020 RE-2 owns proof-eligible
+  model-refinement premises independently of the refinement corpus gates.
   FR-057-AC-1 to AC-5, AC-7 and AC-10 have no #222 prerequisite; only `requires-bound` and the
   `unbounded-extent` case are #222's.
 - Where this requirement abbreviates FR-290 (diagnostic payloads, report

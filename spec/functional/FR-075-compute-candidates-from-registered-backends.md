@@ -183,6 +183,12 @@ comparing a candidate's advertised mode against the item's extent is
 `negotiate_*`'s work, after candidates are computed (ADR-012 §1.1, §7.2 step
 3), and this requirement's registry SHALL NOT perform it.
 
+For an admitted linked implementation item, FR-057's operation-to-tool
+rule governs the selection or refusal before the generic candidate table.
+The registry retains the authored backend, exact matching identities and
+bytewise ordering. It does not infer a provider from option keys or assign
+an order of preference to generic capabilities.
+
 ### Requested items from a package's requirement records
 
 `route`'s request builder (design name

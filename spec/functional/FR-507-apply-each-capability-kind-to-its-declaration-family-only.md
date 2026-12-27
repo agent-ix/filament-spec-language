@@ -100,6 +100,7 @@ the kind FR-057's claim-form table gives where that table has the form:
 | Code claim of that `relation` clause when every operation has an implementation binding (FR-180) | `operation-contract` | `relation-claim` |
 | Whole refinement between two model subjects (FR-144), including one whose abstract side is a protocol (FR-147) | `temporal-satisfaction` | `relation-claim` |
 | Per-step and initial-state obligation of a model refinement (FR-146); refinement between two operation contracts or state models | `operation-contract` | `relation-claim` |
+| Initialization, transition simulation, frame or no-divergence obligation of an implementation guarantee (FSpec FR-490) | `operation-contract` carrying `correspondence` | `relation-claim` |
 | Replay of one finite execution against protocol semantics | `finite-replay` | `protocol` |
 | Refinement between two protocols | `refinement` | `protocol` |
 | Composition of component guarantees under any of the four rules (FSpec FR-491): `protocol-refinement`, `refinement-transfer`, `interface`, and `assume-guarantee` when selected by name as an item of an analyze request | `composition` | `protocol` |
@@ -113,8 +114,12 @@ its items are `temporal-satisfaction` and `operation-contract` on
 `relation-claim`, never `refinement`. The `refinement` kind applies only to a
 refinement between two protocols, which a protocol declaration holds.
 
-A claim transferred through a refinement (FSpec FR-380) is planner-local and
-is not a request item, so it takes no family and is never checked.
+A guarantee transferred through a refinement (FSpec FR-380), and a temporal
+implementation guarantee or its fairness-correspondence item (FSpec
+FR-488/490), settle in the planner from their required evidence. They have no
+backend request item or declaration-family assignment. The generated
+correspondence obligations retain their own identities and do not add source
+requirement records.
 
 ### Where the family is read
 

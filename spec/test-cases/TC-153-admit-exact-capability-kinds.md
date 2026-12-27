@@ -39,6 +39,13 @@ FR-057-AC-1, FR-057-AC-2, FR-057-AC-4, FR-057-AC-7 and FR-057-AC-10.
    relation, a finite replay, a temporal requirement, a protocol refinement, a
    `global-conformance` claim, an exhaustive `case` and a non-exhaustive
    `case`.
+8. Inspect the admitted item descriptions for a model-behaviour hyperproperty,
+   both claims of a bound step relation, a whole model refinement and its
+   initial and per-step obligations, and a task-set schedulability claim.
+   Include step and clock references as operands of applicable claims.
+   Compare the correspondence and planner-local cases against FR-507.
+   This planned alignment control inspects kinds and identities; the linked
+   dispatch controls are FSpec TC-271 NG-28.
 
 ## Expected Results
 
@@ -58,11 +65,17 @@ FR-057-AC-1, FR-057-AC-2, FR-057-AC-4, FR-057-AC-7 and FR-057-AC-10.
   label.
 - Step 7: each item records exactly one kind: `value-validity` (twice),
   `operation-contract` (for each of the three clauses, the frame obligation
-  and the bound operation's clauses; the operation-contract refinement row is
-  outside V1, ADR-017 RF-1),
+  and the bound operation's clauses),
   `finite-replay`, `temporal-satisfaction`, `refinement` and
   `global-conformance`. The abstraction relation and the exhaustive `case`
   record no kind. The non-exhaustive `case` refuses as
   `undefined_expression`/`unproved-exhaustiveness` and records no kind.
+- Step 8: the model-behaviour hyperproperty, model step relation and whole
+  model refinement require `temporal-satisfaction`. The distinct bound code
+  step-relation claim and each generated refinement premise require
+  `operation-contract`; a correspondence proof item keeps that kind and its
+  own identity. Task-set schedulability requires `schedulability`.
+  Planner-local guarantees, fairness correspondence and operand references
+  create no backend request item.
 - Assertions compare typed codes, causes and received bytes, never message
   text.
