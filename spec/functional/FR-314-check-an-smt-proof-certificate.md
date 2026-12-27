@@ -406,6 +406,15 @@ command. The checker also checks `poly_simp` and `poly_simp_rel` only under
 the following local rules. It checks the named local rules below for only the
 listed instances; every other rule instance is unchecked.
 
+- For `equiv1`, `equiv2`, `not_equiv1` and `not_equiv2`, the checker
+  SHALL require one earlier visible unit premise and no arguments.
+  The premise SHALL be a positive binary Boolean equality for the first
+  two rules and a negated binary Boolean equality for the last two.
+  For premise operands `a` and `b`, the respective conclusions are the
+  ordered literal pairs `[¬a, b]`, `[a, ¬b]`, `[a, b]` and `[¬a, ¬b]`.
+  Match the whole pair under either orientation of the equality's operands.
+  The check uses the existing empty-context restriction.
+
 - For `poly_simp`, the checker SHALL accept a command only when it has no
   premises and its conclusion
   is an equality of two Int-sorted polynomial terms whose exact normal forms
@@ -537,6 +546,7 @@ command must discharge.
 | FR-314-AC-23 | Over FR-315-AC-1's `Counter` fixture (universe `{c}`, `value: Int[0, 3]`, initial value `0`, and `inc` with precondition `self.value < 3` and postcondition `self.value = pre(self.value) + 1`) under event-position false-extension, the TP-2 `on origin` claim `always[0,3] holds(c.value <= 3)` with an accepted `BoundedComplete{depth: 3}` certificate settles `proved`, `Certified`; its FR-621 outcome document has `certificate.checker` exactly `smt-proof` and `certificate.accepted` `true`. | Test |
 | FR-314-AC-24 | The checker accepts an `la_generic` command only when every coefficient in its `:args` is nonzero; a zero coefficient makes the command invalid. A proof of the four commands `(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))`, `(step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))`, `(step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) :rule la_generic :args (1 1))` and `(step t4 (cl) :rule resolution :premises (t1 t3 t2))`, with no `assume`, is rejected `ProofStepInvalid` at command 0, and the item settles `inconclusive`, `CertificateRejected`. An `la_generic` command with positive coefficients that satisfies the rule is still accepted. | Test (TC-893) |
 | FR-314-AC-25 | For a `subproof` whose last inner clause is empty, the checker accepts the closing clause with or without one trailing literal `false` beside the required discharged complements. A different trailing term, a missing complement or an incomplete discharge is rejected `ProofStepInvalid` at the closing command. | Test (TC-893) |
+| FR-314-AC-26 | Each premise-based equivalence rule accepts its exact ordered pair with either orientation of the premise operands. Wrong polarity, premise shape or visibility, nonempty arguments, numeric terms as Boolean literals, and incorrect literal identity, position or multiplicity are rejected `ProofStepInvalid`. A well-sorted instance in a nonempty anchor context is `Unverifiable`. | Test (TC-893) |
 
 ## Dependencies
 

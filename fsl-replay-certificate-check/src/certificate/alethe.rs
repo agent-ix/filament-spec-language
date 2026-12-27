@@ -81,6 +81,8 @@ mod walks;
 mod authored_tests;
 #[cfg(test)]
 mod deep_tests;
+#[cfg(test)]
+mod equivalence_tests;
 
 use self::walks::{
     aci_normal, alpha_equal, evaluate_boolean, evaluate_integer, free_symbols, linear, polynomial,
@@ -2325,6 +2327,33 @@ impl Step {
         }
     }
 
+    /// Eliminate either source orientation of a canonical Boolean equality.
+    #[implements("FR-314-AC-26")]
+    fn eliminates_equivalence(&self, rule: Rule) -> bool {
+        if !self.args.is_empty() {
+            return false;
+        }
+        let Some(unit) = self.premise_unit() else {
+            return false;
+        };
+        let clause = self.clause.as_slice();
+        let not = Term::not;
+        match rule {
+            Rule::Equiv1 => equiv(unit)
+                .is_some_and(|[a, b]| oriented(clause, &[not(a), b.clone()], &[not(b), a.clone()])),
+            Rule::Equiv2 => equiv(unit)
+                .is_some_and(|[a, b]| oriented(clause, &[a.clone(), not(b)], &[b.clone(), not(a)])),
+            Rule::NotEquiv1 => unit.negated().and_then(equiv).is_some_and(|[a, b]| {
+                oriented(clause, &[a.clone(), b.clone()], &[b.clone(), a.clone()])
+            }),
+            Rule::NotEquiv2 => unit
+                .negated()
+                .and_then(equiv)
+                .is_some_and(|[a, b]| oriented(clause, &[not(a), not(b)], &[not(b), not(a)])),
+            _ => false,
+        }
+    }
+
     /// The argument `k` as an index.
     /// The one integer argument `k` of `and`, `not_or`, `and_pos` and
     /// `or_neg`, which the Alethe rules require.
@@ -2503,13 +2532,12 @@ impl Step {
                     clause.len() == conjuncts.len()
                         && clause.iter().zip(conjuncts).all(|(l, c)| *l == not(c))
                 }),
+            Rule::Equiv1 | Rule::Equiv2 | Rule::NotEquiv1 | Rule::NotEquiv2 => {
+                self.eliminates_equivalence(rule)
+            }
             Rule::Implies
             | Rule::NotImplies1
             | Rule::NotImplies2
-            | Rule::Equiv1
-            | Rule::Equiv2
-            | Rule::NotEquiv1
-            | Rule::NotEquiv2
             | Rule::Ite1
             | Rule::Ite2
             | Rule::NotIte1
@@ -2534,12 +2562,6 @@ impl Step {
                         .args_of("=>")
                         .and_then(two)
                         .map(|[_, b]| vec![not(b)]),
-                    (Rule::Equiv1, false) => equiv(operand).map(|[a, b]| vec![not(a), b.clone()]),
-                    (Rule::Equiv2, false) => equiv(operand).map(|[a, b]| vec![a.clone(), not(b)]),
-                    (Rule::NotEquiv1, true) => {
-                        equiv(operand).map(|[a, b]| vec![a.clone(), b.clone()])
-                    }
-                    (Rule::NotEquiv2, true) => equiv(operand).map(|[a, b]| vec![not(a), not(b)]),
                     (Rule::Ite1, false) => ite(operand).map(|[c, _, e]| vec![c.clone(), e.clone()]),
                     (Rule::Ite2, false) => ite(operand).map(|[c, t, _]| vec![not(c), t.clone()]),
                     (Rule::NotIte1, true) => ite(operand).map(|[c, _, e]| vec![c.clone(), not(e)]),
@@ -3270,7 +3292,6 @@ mod tests {
         let root = context();
         proof.outcome(query, &root.ctx()).map_err(|_| ())
     }
-
 
     const A: &str = "(> x 0)";
 
