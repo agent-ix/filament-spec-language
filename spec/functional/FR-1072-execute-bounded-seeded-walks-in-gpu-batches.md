@@ -32,6 +32,13 @@ materialization in qualification. FR-166's witness sampling has per-initial
 indexing, full expansion observation, closure and early-stop requirements
 and remains on the existing route.
 
+Qualify independent finite sampling separately from bounded enumeration.
+Enumeration requires canonical frontier, exact coalescing and its complete
+trace and coverage contract. A sample can propose a trace inside a finite
+checked model with no external effects. A virtual clock tick, delay or fault
+must be an admitted model transition under the selected schedule. A source of
+unvirtualized time, randomness or external I/O is outside device eligibility.
+
 ## Dependencies
 
 - [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md)
@@ -46,3 +53,4 @@ and remains on the existing route.
 | FR-1072-AC-1 | For the same seed and trace-index range, two launch geometries and the CPU fixture return equal per-index endpoints, including an uneven final work group. | Test |
 | FR-1072-AC-2 | An interrupted batch and a result shorter than the requested trace-index range both fail the batch without a partial success or model verdict. | Test |
 | FR-1072-AC-3 | Before admitting a future in-process simulator accelerator, zero, one and multiple enabled successors, multiple initial states, ordered stops and canonical sampler vectors yield interpreter-identical outputs including provenance, coverage and findings. Native replay agrees for every reported trace in the fixture. | Test |
+| FR-1072-AC-4 | A finite model with a virtual delay and fault schedule uses the same seed, trace index, step and choice coordinates across launch geometry and replays identically. A stopped expansion preserves the native trace prefix and the simulator's remaining-samples disposition. An unvirtualized clock or external I/O case is ineligible. A sample-only target cannot settle bounded enumeration as exhausted. | Test |
