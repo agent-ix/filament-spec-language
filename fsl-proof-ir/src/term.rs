@@ -11,6 +11,7 @@ use filament_contract_model::{
 use filament_exact::{StopRecord, Value, ValueType};
 use ix_trace_rs::implements;
 
+use crate::goal::{Goal, GoalRecord};
 use crate::inventory::ProofTool;
 use crate::law::Law;
 use crate::product::{Lane, Product, ProductDraft};
@@ -140,8 +141,10 @@ impl<'a> Occurrence<'a> {
     }
 }
 
+mod producer;
 #[cfg(test)]
 mod tests;
+pub use producer::{checked_operation, prepare_member, CheckedOperation};
 
 /// A declaration represented by its original checked declaration occurrence.
 pub type Declaration<'a> = Occurrence<'a>;
@@ -617,7 +620,7 @@ impl<'a> Diagnostic<'a> {
             inner: None,
         }
     }
-    const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
+    pub(crate) const fn at(code: DiagnosticCode, original: Occurrence<'a>) -> Self {
         Self {
             code,
             original: Some(original),
@@ -787,6 +790,7 @@ pub struct Program<'a> {
     kind: RuleKind,
     calls: Box<[Occurrence<'a>]>,
     dependencies: Box<[Receipt]>,
+    goals: Box<[GoalRecord<'a>]>,
     products: Box<[Product]>,
     constants: Box<[&'a Value]>,
     bounds: &'a Bounds,
@@ -848,6 +852,20 @@ impl<'a> Program<'a> {
     /// The sealed evidence dependencies in their original order.
     pub fn dependencies(&self) -> &[Receipt] {
         &self.dependencies
+    }
+    /// Every mandatory assertion in its original obligation order.
+    pub fn goals(&self) -> impl ExactSizeIterator<Item = Goal<'_, 'a>> {
+        self.goals.iter().map(|record| Goal::new(self, record))
+    }
+    /// Borrow one assertion only from this original semantic program.
+    pub fn goal(&self, id: GoalId) -> Option<Goal<'_, 'a>> {
+        owns(self.id.arena, id.arena, id.index, self.goals.len())
+            .then(|| Goal::new(self, &self.goals[id.index as usize]))
+    }
+    /// The original shape of a program slot.
+    pub fn slot_shape(&self, slot: Slot) -> Option<ShapeId> {
+        owns(self.id.arena, slot.arena, slot.index, self.slots.len())
+            .then(|| self.slots[slot.index as usize])
     }
     /// The analyzed products in arena order.
     pub fn products(&self) -> &[Product] {
@@ -1566,7 +1584,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             return Err(missing);
         }
         let mut reached = HashSet::new();
-        let mut goals = HashSet::new();
+        let mut goals = vec![None; self.goals as usize];
         let mut reads = HashSet::new();
         let mut pending = vec![entry];
         while let Some(id) = pending.pop() {
@@ -1576,7 +1594,17 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             let block = &blocks[id.index as usize];
             for instruction in block.body.iter().chain(std::iter::once(&block.exit)) {
                 if let Op::Assert(goal) = instruction.operation {
-                    if !goals.insert(goal) {
+                    let [condition] = instruction.inputs.as_ref() else {
+                        return Err(invalid);
+                    };
+                    let record = GoalRecord {
+                        id: goal,
+                        block: id,
+                        condition: *condition,
+                        site: instruction.site,
+                        origin: instruction.origin,
+                    };
+                    if goals[goal.index as usize].replace(record).is_some() {
                         return Err(duplicate);
                     }
                 }
@@ -1586,9 +1614,10 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 pending.extend(instruction.children.iter().map(|(child, _)| *child));
             }
         }
-        if goals.len() != self.goals as usize {
-            return Err(missing);
-        }
+        let goals = goals
+            .into_iter()
+            .collect::<Option<Box<[_]>>>()
+            .ok_or(missing)?;
         if reads.len() != self.reads.len() || !self.reads.iter().all(|site| reads.contains(site)) {
             return Err(missing);
         }
@@ -1657,6 +1686,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             kind: self.kind,
             calls: self.calls.into(),
             dependencies: self.dependencies.into(),
+            goals,
             products: self.products.into(),
             constants: self.constants.into(),
             bounds: self.bounds,

@@ -5,6 +5,7 @@
 //! shared program carries their semantic obligations into target-specific
 //! planning and emission.
 
+pub mod goal;
 pub mod inventory;
 pub mod law;
 pub mod product;

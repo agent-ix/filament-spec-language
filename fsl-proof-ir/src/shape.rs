@@ -11,6 +11,9 @@ use ix_trace_rs::implements;
 use crate::inventory::ShapeFamily;
 use crate::term::{Declaration, FieldId, ShapeId};
 
+mod project;
+pub use project::{Declarations, DeclaredArm, DeclaredField, Nominal, ShapeProjectionRefusal};
+
 /// The mathematical integer carrier before physical realization.
 #[derive(Clone, Copy, Debug)]
 pub enum Extent<'a> {

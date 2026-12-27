@@ -2078,6 +2078,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package-base",
  "fsl-package-write",
+ "fsl-proof-ir",
  "fsl-semantics",
  "ix-trace-rs",
  "jsonschema 0.17.1",
