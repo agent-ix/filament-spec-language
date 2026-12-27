@@ -705,6 +705,10 @@ fn retain_atom_reading(
             )
         })
         .saturating_add(atom_reading_retained_bytes(&reading));
+    #[cfg(feature = "test-support")]
+    fsl_eval::simulation::model::record_product_charge(
+        fsl_eval::simulation::model::ProductRouteCharge::RetainedBytes(widen(bytes)),
+    );
     retained
         .charge(Setting::AnalysisRetainedBytes, widen(bytes))
         .map_err(AtomReadingCacheStop::Budget)?;
