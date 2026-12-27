@@ -3443,9 +3443,16 @@ fn checkpoint_preserves_the_original_retained_position_limit() {
     use filament_semantic_value::catalog::Category;
     use serde_json::{json, Value};
 
-    let world = world();
+    let world = world_source(&format!(
+        "{UNIT}\n\
+         temporal CapturedLate using e over (r: Reading) clock \"events\"\n\
+         on each (q: Reading) when (q.level = 7) {{\n\
+             capture saved: Int[0,9] = q.level;\n\
+             eventually[1,9] holds(r.level = saved)\n\
+         }}"
+    ));
     let cancel = Cancel::new();
-    let names = ["Recent", "Reaches"];
+    let names = ["Recent", "CapturedLate"];
     let request = || MonitorOpen {
         clauses: clauses(&names),
         kind: MonitorTraceKind::Finite,
@@ -3486,10 +3493,28 @@ fn checkpoint_preserves_the_original_retained_position_limit() {
             &cancel,
         )
         .expect("the checkpoint resumes");
-        let step = resumed.step(sample(&text(2)), &cancel).unwrap();
+        for level in [7, 0, 0] {
+            resumed.step(sample(&text(level)), &cancel).unwrap();
+        }
+        let step = resumed.step(sample(&text(0)), &cancel).unwrap();
         assert_eq!(step.statuses[0].1.settlement(), Some(settlement));
         assert_eq!(category(&step, 0), Category::Incomplete);
-        assert_eq!(category(&step, 1), Category::Success);
+        if cap == 2 {
+            assert_eq!(category(&step, 1), Category::Incomplete);
+            let spine::ClauseDisposition::Temporal(spine::TemporalVerdict::ProgressLimitReached(
+                limit,
+            )) = &step.statuses[1].1.record().report().disposition
+            else {
+                panic!("CapturedLate reaches the old retained-position cap");
+            };
+            assert_eq!(
+                (limit.setting, limit.value),
+                ("monitor.retained_positions", 2)
+            );
+        } else {
+            assert_eq!(category(&step, 1), Category::Pending);
+            assert!(step.statuses[1].1.settlement().is_none());
+        }
         assert!(!resumed.0.counts().clauses[0].breaches_complete);
         let finished = resumed.finish(&cancel).unwrap();
         assert_eq!(&finished.settlements[0], settlement);
@@ -3533,9 +3558,18 @@ fn checkpoint_preserves_the_original_retained_position_limit() {
         json!({"limit":"node count", "setting":"progress.covered_positions", "value":2}),
         json!({"limit":"node count", "setting":"monitor.retained_positions"}),
         json!({"limit":"node count", "setting":"monitor.retained_positions", "value":"2"}),
+        json!({"limit":"node count", "setting":"monitor.retained_positions", "value":2, "extra":true}),
     ] {
         let mut damaged = checkpoint.clone();
         damaged["clauses"][0]["incomplete"] = invalid;
+        refuses(damaged);
+    }
+    for counts in [
+        json!({"breaches":0, "breaches_complete":true}),
+        json!({"breaches":1, "breaches_complete":false}),
+    ] {
+        let mut damaged = checkpoint.clone();
+        damaged["clauses"][0]["counts"] = counts;
         refuses(damaged);
     }
 }

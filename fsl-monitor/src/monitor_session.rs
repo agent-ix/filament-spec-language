@@ -2752,6 +2752,8 @@ impl<'a> MonitorSession<'a> {
                     if !saved["state"].is_null()
                         || !saved["decided_state"].is_null()
                         || !saved["reading"].is_null()
+                        || slot.counts.breaches != 0
+                        || slot.counts.breaches_complete
                     {
                         return Err(state_mismatch());
                     }
