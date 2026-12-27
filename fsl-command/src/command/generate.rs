@@ -5274,7 +5274,9 @@ mod tests {
             let original = package
                 .requirement_rows(&bounds, &storage)
                 .claim_context("Unused")
-                .unwrap();
+                .unwrap()
+                .occurrence()
+                .clone();
             let subject = package.subject().clone();
             for index in [7, 3] {
                 let (requirements, evidence, parts) = package
@@ -5284,7 +5286,7 @@ mod tests {
                 assert_eq!(evidence, None);
                 assert_eq!(parts.index, fsl_foundation::RequestIndex::new(index));
                 assert_eq!(parts.kind, kind);
-                assert_eq!(&parts.occurrence, original.occurrence());
+                assert_eq!(parts.occurrence, original);
                 assert!(parts.model_subject);
                 assert!(parts.path_condition.is_empty());
             }
@@ -5866,10 +5868,14 @@ mod tests {
                 .row_index_for_claim("Unused", kind)
                 .expect("the fixture claim lookup completes")
                 .expect("the fixture claim has a requirement row");
-            let claim = rows
+            let occurrence = rows
                 .claim_context("Unused")
-                .expect("the fixture has an admitted occurrence");
+                .expect("the fixture has an admitted occurrence")
+                .occurrence()
+                .clone();
             assert!(!rows.requires_hybrid_read(row).unwrap());
+            let checked = std::sync::Arc::clone(&package.package);
+            let claim = GenerateClaimContext::from_occurrence(&checked, occurrence);
             let subject = package.subject().clone();
             let _reserved = storage
                 .reserve(storage.bound() - storage.live())
