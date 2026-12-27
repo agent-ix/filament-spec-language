@@ -43,7 +43,9 @@ a previous request cannot bypass the current ceiling.
   `U32Launch { items, output_words, parameter }`, the current device byte
   ceiling and the request cancellation handle. The launch ABI, in order,
   is input pointer, output pointer, logical item count and scalar parameter,
-  with 256 threads per block. Kernels guard item indices above the logical count.
+  with 256 threads per block. The initial ABI admits exactly one input word
+  and one output word per item. Kernels write each requested output word
+  and guard indices at or above the logical count.
 
 ## Settlement
 
