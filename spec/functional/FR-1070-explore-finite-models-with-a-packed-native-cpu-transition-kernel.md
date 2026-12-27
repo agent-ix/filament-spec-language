@@ -62,6 +62,22 @@ the authored construct locus for binary32, rational, unbounded integer,
 text, composite/record/union, sequence, set, map, relationship extent, dynamic
 call, operation result, random/probabilistic effect, or an expression or frame
 outside the grammar above. A refusal names the construct and its source locus.
+Each refusal carries the checked declaration occurrence, its source artifact
+identity and coordinates when available, and the smallest checked child
+occurrence that makes the construct inadmissible. The locus rules are: a
+missing integer bound points to the integer field or parameter declaration;
+an unfixed identity domain points to the population declaration; an
+unsupported value shape points to its declared type node; an unsupported
+expression operator or dynamic call points to that expression node; an
+unsupported operation effect or result points to its operation declaration;
+an unsupported frame points to the frame clause; a temporal/form feature
+points to the checked item occurrence; a reduction feature points to the
+reduction selection field; and a request-only mode such as fingerprint or
+spill points to its stable request member path (for example
+`request.fingerprint`). Generated declarations retain their checked
+occurrence identity and omit source coordinates when none exist. Request
+member loci carry the request path and no source coordinates. A refusal never
+guesses a source offset from rendered text.
 Liveness, fairness, symmetry, temporal-product, fingerprint, and spill
 requests are routed to the existing exact reference engine before native
 preparation. Once native preparation begins, a refusal or stop is returned as
@@ -78,7 +94,11 @@ pub native_prepare_limits: NativePreparationLimits,
 
 The extension is defined here; FR-126's base request remains unchanged. The
 member is read only after the EN-1 router selects the native provider. It does
-not affect reference-engine requests or protocol subjects.
+not affect reference-engine requests or protocol subjects. It is operational
+request configuration and is excluded from FR-126's
+`ModelCheckRequestIdentity`: limits may change a request from complete to
+stopped, but cannot change its semantic identity or a completed proof. The
+common stop record carries the selected setting, bound and measured need.
 
 - A checked model subject and EN-1 request.
 - The declared finite-layout support profile and caller limits.
@@ -200,7 +220,7 @@ common stop record and the setting name listed above.
 | FR-1070-AC-2 | For each construct outside the native profile, the router selects the exact reference engine; direct native preparation returns a stable typed refusal with source locus and starts no search. | Test |
 | FR-1070-AC-3 | Every native counterexample fixture replays through the existing runtime to the same verdict and ordered trace. | Test |
 | FR-1070-AC-4 | Requests that require liveness, fairness, symmetry, or product exploration reach their current exact EN-1 implementations until that capability has separate parity evidence and explicit admission. | Inspection |
-| FR-1070-AC-5 | The published admission profile lists each supported construct and finite value domain, and each excluded construct's typed refusal cause and source-locus rule. | Inspection |
+| FR-1070-AC-5 | The published admission profile lists each supported construct and finite value domain, and each excluded construct's typed refusal cause and source-locus rule. For each refusal family, tests assert the checked declaration occurrence and the source artifact/coordinates when available, including missing integer bounds, unfixed identity domains, unsupported value shapes, expression operators/calls, operation effects/results, frames, and request features excluded before preparation. | Test |
 | FR-1070-AC-6 | A native preparation whose checked-model node visits exceed `model_check.native_prepare_work_units` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full visit count is known, `AtLeast(n)` when only a visit lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a visit count. A request at the exact needed bound prepares successfully, and one below it stops before the denied visit. | Test |
 | FR-1070-AC-7 | A native preparation whose generated executable and immutable-table bytes exceed `model_check.native_prepare_code_bytes` returns an incomplete result with a common stop record naming that setting and its configured bound. `needed` is `Exact(n)` when the full byte count is known, `AtLeast(n)` when only a byte lower bound is known, or `Unrepresentable` on checked counter overflow; each numeric value is a byte count. A request at the exact needed bound prepares successfully, and one below it stops before retaining the denied output bytes. | Test |
 | FR-1070-AC-8 | Cancellation during native preparation returns the typed cancellation outcome before search begins; neither a preparation limit nor cancellation starts a search or falls back to the reference engine. | Test |

@@ -85,6 +85,23 @@ settlement.
 - Keep `fsl-jit` out of the first design. ADR-029 EB-7's Cranelift path
   translates checked terms for evaluation; its acceptance, parity, and
   resource contract do not supply graph storage, traversal, or replay.
+- The provider may use Cranelift directly to compile its finite transition
+  IR; it must not call or depend on `fsl-jit`. Such a direct dependency needs
+  its own pinned workspace dependency evidence and is justified only by the
+  state-transition ABI and preparation budget owned here.
+- FR-1070's native preparation limits are operational caller bounds, excluded
+  from `ModelCheckRequestIdentity`. They may turn execution into a named
+  incomplete stop, but do not change the semantic request identity or a
+  completed proof. The common stop record retains the actual setting, bound,
+  and measured need; certificate identity does not include preparation cost.
+- Typed refusals carry checked declaration occurrence identity and the
+  original artifact/coordinates when present. The smallest inadmissible
+  child is selected by category: declaration for unbounded integer or
+  population identity, type node for unsupported values, expression node
+  for unsupported syntax/calls, operation declaration for effects/results,
+  frame clause for frame violations, and request item/reduction selection for
+  features rejected before preparation. Generated nodes have identity but no
+  source coordinates; offsets are never guessed from text.
 
 ## Benchmark and go criteria
 
