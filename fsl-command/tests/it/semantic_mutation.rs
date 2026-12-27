@@ -28,6 +28,8 @@ use fsl_replay::spine::{self, CheckedUnit, DependencyInput, ParseRequest, SpineL
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
+mod measurement;
+
 const TEMPERATURE: Domain = Domain { first: 0, last: 10 };
 const FIXED: [FixedCase; 3] = [
     FixedCase {
@@ -94,8 +96,11 @@ struct Scenario {
 
 impl Scenario {
     fn new(variants: &[&str]) -> Self {
-        let domain = TEMPERATURE;
-        let original = checked("set-point-original", domain, "x <= 5");
+        Self::with_domain(TEMPERATURE, "x <= 5", variants)
+    }
+
+    fn with_domain(domain: Domain, original: &str, variants: &[&str]) -> Self {
+        let original = checked("set-point-original", domain, original);
         let variants = variants
             .iter()
             .enumerate()
