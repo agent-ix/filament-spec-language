@@ -309,6 +309,9 @@ pub enum UnbuildableCause {
     Stopped(std::sync::Arc<Stop>),
     /// An admitted observation carries its canonical bounded stop record.
     StoppedRecord(std::sync::Arc<fsl_foundation::stop_record::StopRecord>),
+    /// The request names an accounting limit the native call API cannot
+    /// enforce without changing the call's evaluation semantics.
+    UnrepresentedAccountingLimit(String),
 }
 
 impl UnbuildableCause {
@@ -334,6 +337,7 @@ impl UnbuildableCause {
             | Self::ExtraArgument(_)
             | Self::Stopped(_)
             | Self::StoppedRecord(_)
+            | Self::UnrepresentedAccountingLimit(_)
             | Self::Fault => false,
         }
     }
@@ -2007,13 +2011,13 @@ fn build_corpus_case(
         .and_then(serde_json::Value::as_str)
         .ok_or(MissingMember("/id"))?;
     let expected = vector.get("expected").ok_or(MissingMember("/expected"))?;
-    match native_request::build(root, files, id, expected, schemas, inputs, cancel)? {
+    match native_request::build(root, files, id, expected, inputs, cancel)? {
         native_request::NativeCase::Absent => {}
         native_request::NativeCase::Clause | native_request::NativeCase::NotSelected => {
             return Ok(None)
         }
         native_request::NativeCase::Function(case) => return Ok(Some(CorpusCase::Backend(*case))),
-        native_request::NativeCase::IncompleteOutcome(outcome) => {
+        native_request::NativeCase::Outcome(outcome) => {
             return Ok(Some(CorpusCase::NativeOutcome(*outcome)))
         }
     }
@@ -2656,6 +2660,56 @@ fn corpus_input_value(
                     .map(Value::Integer)
                     .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))
             }),
+        Some("rational") => {
+            if !matches!(value_type, filament_exact::ValueType::Rational(_)) {
+                return Err(Undecodable);
+            }
+            let numerator = value
+                .get("numerator")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Undecodable)?;
+            let denominator = value
+                .get("denominator")
+                .and_then(serde_json::Value::as_str)
+                .ok_or(Undecodable)?;
+            let numerator = Integer::parse_canonical(numerator, bounds, storage)
+                .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))?;
+            let denominator = Integer::parse_canonical(denominator, bounds, storage)
+                .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))?;
+            filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage)
+                .map(Value::Rational)
+                .map_err(|stop| ArgumentStop::Stopped(std::sync::Arc::new(stop)))
+        }
+        Some("sequence") => {
+            let filament_exact::ValueType::Collection(collection) = value_type else {
+                return Err(Undecodable);
+            };
+            if collection.kind() != filament_exact::CollectionKind::Sequence {
+                return Err(Undecodable);
+            }
+            let elements = value
+                .get("elements")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(Undecodable)?
+                .iter()
+                .map(|element| {
+                    corpus_input_value(
+                        element,
+                        collection.element(),
+                        compiled,
+                        observations,
+                        environment,
+                        population_limits,
+                        bounds,
+                        storage,
+                    )
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            match filament_exact::form_collection(collection, elements, bounds, storage) {
+                Outcome::Completed(value) => Ok(value),
+                Outcome::Stopped(stop) => Err(ArgumentStop::Stopped(std::sync::Arc::new(stop))),
+            }
+        }
         Some("population") => {
             let name = value
                 .get("name")
