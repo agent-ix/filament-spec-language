@@ -2430,9 +2430,27 @@ impl<'wire> BareWalker<'wire> {
             let Some((parameters, _)) = function_parts(&node.body) else {
                 return Ok(Ok(None));
             };
-            builder
-                .read_parameters(parameters)
-                .map(|parameters| Ok(Some(parameters)))
+            let mut projected = Vec::new();
+            for (position, parameter) in parameters.iter().enumerate() {
+                match builder.read_parameters(std::slice::from_ref(parameter)) {
+                    Ok(mut read) => projected.append(&mut read),
+                    Err(BuildError::Unsupported { reason, node }) => {
+                        let key = self.index.key(&node)?;
+                        return Ok(Err(Failure::Selection(
+                            crate::BareSelectionFailure::FunctionParameterType {
+                                position,
+                                view: Box::new(UnsupportedView {
+                                    package: self.index.admitted.name().to_owned(),
+                                    locus: ViewLocus::node(key),
+                                    reason,
+                                }),
+                            },
+                        )));
+                    }
+                    Err(failure) => return Err(failure),
+                }
+            }
+            Ok(Ok(Some(projected)))
         })();
         if let Some(original) = self.index.native.and_then(|native| native.take_failure()) {
             return Err(Failure::Preparation(original));
