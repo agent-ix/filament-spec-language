@@ -146,4 +146,5 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   the caller's value 1.
 - Step 16: the exact storage allowance admits the read. At one unit less,
   the typed stop retains the read-back owner's storage class, configured bound
-  and needed amount. Both contexts retain their original cancellation causes.
+  and needed amount. Both the original and read-back contexts preserve
+  `Requested` for requested cancellation and `Deadline` for a deadline.
