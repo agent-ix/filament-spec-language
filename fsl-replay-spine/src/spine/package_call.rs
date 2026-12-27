@@ -136,7 +136,7 @@ pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
     }
 }
 
-#[implements("FR-945-AC-1", "FR-945-AC-3", "FR-255-AC-81")]
+#[implements("FR-945-AC-1", "FR-945-AC-3", "FR-945-AC-4", "FR-255-AC-81")]
 fn run_package_resolving(
     request: PackageRun<'_, '_>,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
@@ -234,6 +234,12 @@ fn run_package_resolving(
         .map_err(stopped)?;
     let world = match package.world(&bounds, &storage) {
         Ok(world) => world,
+        Err(BareSelectionFailure::Identity(fsl_package_read::IdentityWitnessRefusal::Missing)) => {
+            match package.identity_free_call_world(&selected) {
+                Some(world) => world,
+                None => return Err(call_failure(package, &name, objects, &mut ctx)),
+            }
+        }
         Err(failure) => match failure.into_stop() {
             Ok(stop) => return Err(stopped(stop)),
             Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
@@ -501,8 +507,8 @@ mod tests {
     /// FR-945-AC-1: preserve the typed missing-equality refusal and source
     /// call outcome when the equality and model identity witnesses are admitted.
     #[test]
-    #[ix_trace_rs::trace("FR-945-AC-1")]
-    fn admitted_config_version_package_returns_typed_call_refusals() {
+    #[ix_trace_rs::trace("FR-945-AC-1", "FR-945-AC-4")]
+    fn fr945_admitted_config_version_package_returns_typed_call_refusals() {
         let source = crate::reference_fixture::unit_text();
         let identity = SourceIdentity::new("fsl-bench", "config_version");
         let path = "config_version";
@@ -630,6 +636,12 @@ mod tests {
             ))
             .outcome
         };
+        let unwitnessed = fsl_package_read::BarePackage::new(&admitted).with_canonical_bytes(bytes);
+        let unwitnessed_result = package_run(&unwitnessed);
+        assert!(
+            matches!(&unwitnessed_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package_read::reader_protocol_projection::UnsupportedReason::MissingIdentityWitness)),
+            "identity-bearing parameters keep requiring a handoff witness: {unwitnessed_result:?}"
+        );
         let package_result = package_run(&bare);
         assert!(
             matches!(&package_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package_read::reader_protocol_projection::UnsupportedReason::MissingEqualityWitness)),

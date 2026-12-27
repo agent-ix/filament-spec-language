@@ -94,6 +94,16 @@ over the source the package was compiled from, and FR-650's refusals.
   identity rows where the checked type requires them (FR-531).
   If the selected package file lacks that witness, FSL SHALL refuse at the
   call stage and direct the caller to the package directory.
+- A file-selected package call without a handoff identity file SHALL run only
+  when each selected parameter and the result have identity-free value types:
+  Boolean, Integer, Rational, or a sequence whose element type is recursively
+  identity-free. FSL SHALL NOT create `ReadIdentityRows` from the package's
+  checked graph or source map. If a selected parameter or result needs an
+  identity-bearing type, including a record, enum, reference, population, or
+  unit-bearing type, a file-only call without identity rows SHALL refuse at
+  stage `call` with `unknown_required_feature`. A result refusal SHALL identify
+  its function. Supplying the required rows through a valid handoff directory
+  retains the existing package-call behavior.
 
 ## Acceptance Criteria
 
@@ -102,6 +112,7 @@ over the source the package was compiled from, and FR-650's refusals.
 | FR-945-AC-1 | The spine unit compiled to its v2 bytes and selected as `package`, with the same `models` and `call` of FR-650-AC-5's `same` over the healthy current snapshot, completes with the value and exit code of the source request; the same request with `program` also present refuses `invalid-request` naming `program`, and with a `package` file holding `{}` refuses `invalid_package` at stage `request`, exit 20. | Test (TC-2625) |
 | FR-945-AC-2 | FR-650-AC-6's fixture `tests/fixtures/population-collection.checked-package.json` selected as `package` refuses `unknown_required_feature`/`unsupported-feature` at stage `call`, exit 21, before any call, `details` `{"function": "gives"}` for `gives` and `{"position": 0}` for `takes`; `call.function` `missing` refuses `missing_declaration` at stage `call`. | Test (TC-2625) |
 | FR-945-AC-3 | A function returning source-declared records, with nested records, records in collections, and both present and absent optional fields, returns the same complete call result and exit from source and from a complete handoff after the source is removed, apart from the request selection echo. A lone package file lacking the source-record identity witness refuses at stage `call`, `unknown_required_feature`/`unsupported-feature`, exit 21, names the missing witness and directs the caller to select the package directory. | Test |
+| FR-945-AC-4 | A file-selected package with no identity file completes and matches the source result when the selected parameter and result types are Boolean, Integer, Rational, or sequences recursively containing those types. A file-selected package without identity rows refuses `unknown_required_feature` at stage `call` when a selected parameter or result is identity-bearing; the result refusal identifies its function. A valid handoff directory with the required identity rows retains its existing call result. The package-file route does not synthesize identity rows from the checked graph or source map. | Test |
 
 ## Dependencies
 

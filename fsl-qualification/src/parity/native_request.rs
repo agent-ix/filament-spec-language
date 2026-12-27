@@ -1268,8 +1268,8 @@ mod back004_tests {
     }
 
     #[test]
-    #[trace("FR-563-AC-17", "FR-563-AC-20", "FR-563-AC-21")]
-    fn back004_positive_scalar_and_collection_vectors_match() {
+    #[trace("FR-563-AC-17", "FR-563-AC-20", "FR-563-AC-21", "FR-945-AC-4")]
+    fn fr945_back004_positive_scalar_and_collection_vectors_match() {
         let ids = [
             "V1-BACK-004-positive-boolean-source",
             "V1-BACK-004-positive-boolean-package",
@@ -1290,7 +1290,7 @@ mod back004_tests {
 
     #[test]
     #[trace("FR-563-AC-17")]
-    fn back004_zero_work_refusals_are_explicitly_unrepresented() {
+    fn fr945_back004_zero_work_refusals_are_explicitly_unrepresented() {
         let ids = [
             "V1-BACK-004-refusal-boolean-source",
             "V1-BACK-004-refusal-boolean-package",
@@ -1312,8 +1312,8 @@ mod back004_tests {
     }
 
     #[test]
-    #[trace("FR-563-AC-17")]
-    fn back004_package_route_preserves_shape_and_safe_path_refusals() {
+    #[trace("FR-563-AC-17", "FR-945-AC-4")]
+    fn fr945_back004_package_route_preserves_shape_and_safe_path_refusals() {
         let root = tempfile::tempdir().expect("temporary root");
         let files = [serde_json::json!({"kind": "input", "path": "request.json"})];
         for (request, expected) in [

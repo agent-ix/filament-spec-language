@@ -433,6 +433,36 @@ fn contains_unrepresented_composite(
 }
 
 impl BarePackage<'_> {
+    /// Build a call world without identity rows when every selected parameter
+    /// and result type is identity-free. This world does not imply that an
+    /// identity witness was read or admitted.
+    #[implements("FR-945-AC-4")]
+    pub fn identity_free_call_world(
+        &self,
+        function: &crate::reader_protocol_projection::ReaderProtocolFunction<'_>,
+    ) -> Option<BareWorld> {
+        if function
+            .parameters
+            .iter()
+            .any(|parameter| !identity_free_call_type(&parameter.value_type))
+            || !identity_free_call_type(function.result_type)
+        {
+            return None;
+        }
+        let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
+        Some(BareWorld {
+            owner: self.owner(),
+            types: std::sync::Arc::new(TypeEnvironment::default()),
+            source_enums: SourceEnumCatalog::identity_free_empty(),
+            ieee_profile: self
+                .package()
+                .lock()
+                .definition_selections
+                .iter()
+                .any(|selected| selected.identity.as_ref() == ieee),
+        })
+    }
+
     /// The declarations this package's slots evaluate against, read from its
     /// nodes and identity rows (FR-533). A composite Contract IR cannot project
     /// is absent: a slot that reads it refuses `MissingTypeRepresentation`
@@ -823,6 +853,18 @@ impl BarePackage<'_> {
             ),
             None => Ok(world),
         }
+    }
+}
+
+fn identity_free_call_type(value_type: &ValueType) -> bool {
+    match value_type {
+        ValueType::Boolean | ValueType::Integer | ValueType::Rational(_) => true,
+        ValueType::Collection(collection)
+            if collection.kind() == filament_exact::CollectionKind::Sequence =>
+        {
+            identity_free_call_type(collection.element())
+        }
+        _ => false,
     }
 }
 

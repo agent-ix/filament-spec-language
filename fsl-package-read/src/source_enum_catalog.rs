@@ -101,6 +101,17 @@ fn push<T>(
 }
 
 impl SourceEnumCatalog {
+    /// An empty catalog for an identity-free call. This contains no rows and
+    /// does not stand in for an identity witness.
+    pub(crate) fn identity_free_empty() -> Self {
+        let data = fsl_package_base::internal::source_enum_catalog_data(
+            Vec::new(),
+            Vec::new(),
+            EnumMemberIndex::default(),
+        );
+        Self(Arc::new(data))
+    }
+
     /// The retained catalog arc for test-support ownership and sharing assertions.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
