@@ -1,0 +1,25 @@
+[package]
+name = "fsl-proof-ir"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "Checked proof-program interfaces shared by Kani, Verus and Lean."
+
+[dependencies]
+filament-contract-model = { workspace = true }
+filament-exact = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
+
+[build-dependencies]
+filament-verification-contracts = { version = "0.3", git = "https://github.com/agent-ix/filament-verification-contracts", rev = "29389d6335599f8eabb20b78009e0fa4c59fb77" }
+serde = { workspace = true }
+serde_json = "1.0.151"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"
