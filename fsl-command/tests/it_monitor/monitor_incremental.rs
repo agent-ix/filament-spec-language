@@ -3437,6 +3437,171 @@ fn recent_reports_incomplete_at_the_retained_positions_limit() {
     assert!(counts.clauses[1..].iter().all(|counts| counts.breaches_complete));
 }
 
+#[test]
+#[trace("FR-643-AC-28")]
+fn checkpoint_preserves_the_original_retained_position_limit() {
+    use filament_semantic_value::catalog::Category;
+    use serde_json::{json, Value};
+
+    let world = world();
+    let cancel = Cancel::new();
+    let names = ["Recent", "Reaches"];
+    let request = || MonitorOpen {
+        clauses: clauses(&names),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut session = world
+        .open(&names, MonitorTraceKind::Finite, None, 2)
+        .unwrap();
+    for level in [0, 1] {
+        session.step(sample(&text(level)), &cancel).unwrap();
+    }
+    let original = session.step(sample(&text(0)), &cancel).unwrap();
+    let settlement = original.statuses[0].1.settlement().expect("Recent settled");
+    assert_eq!(settlement.step, 3);
+    assert_eq!(
+        settlement.trigger,
+        fsl_analyze::monitor::SettleTrigger::Limit
+    );
+    assert_eq!(category(&original, 1), Category::Pending);
+    let saved = session.checkpoint().unwrap();
+    let checkpoint: Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    assert_eq!(checkpoint["format"], "filament.monitor-state/5");
+    let limit = json!({"limit":"node count", "setting":"monitor.retained_positions", "value":2});
+    assert_eq!(checkpoint["clauses"][0]["incomplete"], limit);
+
+    for cap in [2, 32] {
+        let mut resumed = MonitorSession::resume(
+            world.unit.package(),
+            &saved,
+            request(),
+            &limits(cap),
+            &cancel,
+        )
+        .expect("the checkpoint resumes");
+        let step = resumed.step(sample(&text(2)), &cancel).unwrap();
+        assert_eq!(step.statuses[0].1.settlement(), Some(settlement));
+        assert_eq!(category(&step, 0), Category::Incomplete);
+        assert_eq!(category(&step, 1), Category::Success);
+        assert!(!resumed.0.counts().clauses[0].breaches_complete);
+        let finished = resumed.finish(&cancel).unwrap();
+        assert_eq!(&finished.settlements[0], settlement);
+        let spine::ClauseDisposition::Temporal(spine::TemporalVerdict::ProgressLimitReached(
+            reached,
+        )) = &finished.records[0].report().disposition
+        else {
+            panic!("the original local limit report is retained");
+        };
+        assert_eq!(
+            (reached.limit, reached.setting, reached.value),
+            ("node count", "monitor.retained_positions", 2)
+        );
+    }
+
+    let refuses = |checkpoint: Value| {
+        let state = MonitorState::from_bytes(serde_json::to_vec(&checkpoint).unwrap());
+        let Err(error) = MonitorSession::resume(
+            world.unit.package(),
+            &state,
+            request(),
+            &limits(32),
+            &cancel,
+        ) else {
+            panic!("a checkpoint without its valid retained-position cap was admitted");
+        };
+        let MonitorRefusal::State { failure } = refusal(error) else {
+            panic!("a checkpoint mismatch is reported");
+        };
+        let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = *failure else {
+            panic!("the checkpoint is refused at admission");
+        };
+        assert_eq!(record.fields["reason"], "monitor-state-mismatch");
+    };
+    let mut legacy = checkpoint.clone();
+    legacy["format"] = json!("filament.monitor-state/4");
+    legacy["clauses"][0]["incomplete"] = Value::Null;
+    refuses(legacy);
+    for invalid in [
+        Value::Null,
+        json!({"limit":"node count", "setting":"progress.covered_positions", "value":2}),
+        json!({"limit":"node count", "setting":"monitor.retained_positions"}),
+        json!({"limit":"node count", "setting":"monitor.retained_positions", "value":"2"}),
+    ] {
+        let mut damaged = checkpoint.clone();
+        damaged["clauses"][0]["incomplete"] = invalid;
+        refuses(damaged);
+    }
+}
+
+#[test]
+#[trace("FR-643-AC-28")]
+fn version_four_checkpoint_restores_pending_decided_and_stop_reports() {
+    use filament_semantic_value::catalog::Category;
+    use serde_json::{json, Value};
+
+    let world = world();
+    let names = ["Below", "Never", "Recent"];
+    let cancel = Cancel::new();
+    let mut session = world
+        .open(&names, MonitorTraceKind::Finite, None, 4)
+        .unwrap();
+    session.step(sample(&text(0)), &cancel).unwrap();
+    let step = session.step(sample(&text(2)), &cancel).unwrap();
+    assert_eq!(category(&step, 0), Category::Pending);
+    assert_eq!(category(&step, 1), Category::Violation);
+    let saved = session.checkpoint().unwrap();
+    let mut checkpoint: Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    checkpoint["format"] = json!("filament.monitor-state/4");
+    // The established /4 representation for a terminal evaluator stop.
+    checkpoint["clauses"][2] = json!({
+        "state":null, "decided_state":null, "progress_state":null,
+        "settled_step":2, "trigger":"limit", "reading":null, "limited":"stop",
+        "incomplete":{"cause":"storage-limit", "setting":"storage.pending_bytes", "bound":64,
+                      "needed":{"kind":"exact", "amount":65, "unit":"bytes"}},
+        "announced":true, "counts":{"breaches":0, "breaches_complete":false},
+    });
+    let legacy = MonitorState::from_bytes(serde_json::to_vec(&checkpoint).unwrap());
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &legacy,
+        MonitorOpen {
+            clauses: clauses(&names),
+            kind: MonitorTraceKind::Finite,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &world.packages,
+            sources: &world.sources,
+            temporal_selections: &world.selections,
+        },
+        &limits(32),
+        &cancel,
+    )
+    .expect("the recoverable /4 checkpoint resumes");
+    let after = resumed.step(sample(&text(0)), &cancel).unwrap();
+    assert_eq!(category(&after, 0), Category::Pending);
+    assert_eq!(category(&after, 1), Category::Violation);
+    assert_eq!(
+        after.statuses[1].1.settlement(),
+        step.statuses[1].1.settlement()
+    );
+    assert_eq!(category(&after, 2), Category::Incomplete);
+    assert!(!resumed.0.counts().clauses[2].breaches_complete);
+
+    let saved = resumed.checkpoint().unwrap();
+    let current: Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    assert_eq!(current["format"], "filament.monitor-state/5");
+    assert_eq!(current["clauses"][2], checkpoint["clauses"][2]);
+}
+
 /// FR-643-AC-5 (TC-1667): once progress with scope `closed` is retained, a
 /// further observation is refused on `Closure` and the session is unchanged.
 #[test]

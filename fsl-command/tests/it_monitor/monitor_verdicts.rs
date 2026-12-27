@@ -774,7 +774,7 @@ fn helped(first: &str, second: &str, bound: u8) -> String {
 
 /// FR-643-AC-17: a saved state resumes only over the content it was saved
 /// from, whatever names that content keeps.
-#[trace("FR-643-AC-17")]
+#[trace("FR-643-AC-17", "FR-643-AC-28")]
 #[test]
 fn a_saved_state_refuses_changed_content_under_unchanged_names() {
     let directory = tempfile::tempdir().expect("a private working directory");
@@ -819,12 +819,18 @@ fn a_saved_state_refuses_changed_content_under_unchanged_names() {
     }
     let path = directory.path().join("saved.json");
     let saved = std::fs::read_to_string(&path).expect("the state is written");
+    let legacy = saved.replace("filament.monitor-state/5", "filament.monitor-state/4");
+    assert_ne!(saved, legacy);
+    std::fs::write(&path, legacy).expect("the compatible previous state is written");
+    let (exit, previous) = run(&original, Some("saved.json"), &next);
+    assert_eq!(exit, 0, "{previous}");
+    assert_eq!(previous, resumed);
     for format in [
         "filament.monitor-state/1",
         "filament.monitor-state/2",
         "filament.monitor-state/3",
     ] {
-        let older = saved.replace("filament.monitor-state/4", format);
+        let older = saved.replace("filament.monitor-state/5", format);
         assert_ne!(saved, older);
         std::fs::write(&path, older).expect("the state is rewritten");
         let (_, refused) = run(&original, Some("saved.json"), &next);
