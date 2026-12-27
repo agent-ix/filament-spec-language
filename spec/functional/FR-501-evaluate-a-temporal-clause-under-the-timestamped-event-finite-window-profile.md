@@ -336,14 +336,22 @@ ranks below 10.
 ### A whole `on each` clause
 
 An `on each` clause holds over every activation, those of positions not yet
-observed included. When every activation seen is true, the clause SHALL report
-`Completed(true)` only when the decision scope is `Closed` and `complete` covers
-the newest stamp plus the formula's future reach; otherwise it SHALL report that
-a later position may still activate it, which maps to `pending` with basis
-`unsettled`. A violating activation is decided as above under either scope. The
-one activation FR-516 evaluates for an instance is not a whole clause and keeps
-its own settlement. The event-position and fixed-sample profiles (FR-504) follow
-the same rule.
+observed included. When every observed activation is true under the timestamped
+event or fixed-sample profile, the clause SHALL report `Completed(true)` only
+when the decision scope is `Closed` and `complete` covers the newest stamp or
+sample index plus the formula's future reach.
+
+When a progressed event-position trace has scope and execution `Closed` and
+completeness covers the last admitted position, the evaluator SHALL read beyond
+that position by [FR-504](./FR-504-carry-progress-on-event-position-and-fixed-sample-traces.md)
+false extension. When that coverage holds and every observed activation is
+true, the whole clause SHALL report `Completed(true)`. The watermark is a
+premise and supplies no additional event positions.
+
+When every observed activation is true and the applicable closure or coverage
+condition is absent, the whole clause SHALL report `pending` with basis
+`unsettled`. A violating activation is decided as above under either scope.
+The single activation FR-516 evaluates for an instance keeps its own settlement.
 
 ### Counter cover
 
