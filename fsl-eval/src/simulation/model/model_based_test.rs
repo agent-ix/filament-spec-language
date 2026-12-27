@@ -22,9 +22,15 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
 mod capture_storage;
+mod concrete_coverage;
 mod graph_reads;
 mod plan_clause;
 mod proposals;
+pub use concrete_coverage::{
+    assess_bounded_model_coverage, BoundedCoverageClosure, BoundedCoverageError,
+    BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
+    ConcreteModelPair, CoverageReplayPath,
+};
 pub use plan_clause::{read_clause, read_prepared_plan_clause, read_prepared_tick_plan_clause};
 pub(super) use proposals::ProposalRun;
 pub use proposals::{SeededProposalLimits, SeededProposalStats};

@@ -22,6 +22,29 @@ use crate::simulation::{
     trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace},
 };
 
+pub(super) fn supports_explicit_snapshots(system: &ModelSystem<'_>) -> bool {
+    let request = &system.worker_request;
+    let covered = system.worker_initial_set == InitialSet::Snapshots
+        && !system.initial_domain
+        && !system.probability_worker
+        && system.shared_expansions.is_none()
+        && system.worker_other_populations.is_none()
+        && system.worker_selections.len() == 1
+        && request.input.source_package().is_some()
+        && request.input.reference_budget().is_none()
+        && request.input.source_read.is_none()
+        && request.input.claim_expansions.is_none()
+        && request.input.timed_models.is_empty()
+        && request.input.probabilistic.random_parameters().is_empty()
+        && request.input.probabilistic.rewards().is_empty()
+        && request.input.probabilistic.read_rewards().is_empty()
+        && request.input.probabilistic.workloads().is_empty()
+        && request.input.probabilistic.delays().is_empty();
+    #[cfg(feature = "engine-probe")]
+    let covered = covered && request.input.work_observer.is_none();
+    covered
+}
+
 /// Separate host allowances for the optional CPU proposal run.
 #[derive(Clone, Copy, Debug)]
 pub struct SeededProposalLimits {
@@ -283,25 +306,6 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
         max_steps: usize,
         omitted: Option<&'s NodeKey>,
     ) -> Self {
-        let request = &system.worker_request;
-        let covered = system.worker_initial_set == InitialSet::Snapshots
-            && !system.initial_domain
-            && !system.probability_worker
-            && system.shared_expansions.is_none()
-            && system.worker_other_populations.is_none()
-            && system.worker_selections.len() == 1
-            && request.input.source_package().is_some()
-            && request.input.reference_budget().is_none()
-            && request.input.source_read.is_none()
-            && request.input.claim_expansions.is_none()
-            && request.input.timed_models.is_empty()
-            && request.input.probabilistic.random_parameters().is_empty()
-            && request.input.probabilistic.rewards().is_empty()
-            && request.input.probabilistic.read_rewards().is_empty()
-            && request.input.probabilistic.workloads().is_empty()
-            && request.input.probabilistic.delays().is_empty();
-        #[cfg(feature = "engine-probe")]
-        let covered = covered && request.input.work_observer.is_none();
         Self {
             system,
             draw: Draw {
@@ -311,7 +315,10 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
                 max_steps,
                 omitted,
             },
-            run: system.seeded_proposals.as_deref().filter(|_| covered),
+            run: system
+                .seeded_proposals
+                .as_deref()
+                .filter(|_| supports_explicit_snapshots(system)),
             buffered: VecDeque::new(),
             next_window: 0,
         }

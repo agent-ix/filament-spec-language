@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::support::route;
+#[path = "model_based_run/concrete_coverage.rs"]
+mod concrete_coverage;
 #[path = "model_based_run/frame_authority.rs"]
 mod frame_authority;
 #[path = "model_based_run/seeded_proposals.rs"]

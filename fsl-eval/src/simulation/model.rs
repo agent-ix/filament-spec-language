@@ -90,6 +90,9 @@ use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
+    assess_bounded_model_coverage, BoundedCoverageClosure, BoundedCoverageError,
+    BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop, ConcreteModelEdge,
+    ConcreteModelPair, CoverageReplayPath,
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
     read_prepared_tick_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
