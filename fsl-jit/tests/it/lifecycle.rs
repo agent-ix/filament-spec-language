@@ -64,7 +64,8 @@ fn embedded_operand_records_survive_prepared_value_relocation() {
     let package = package_of("function answer using v(): Integer pure { 7 * 6 }");
     let prepared = Box::new(prepare(&package, &["answer"]));
     let got = jitted(&prepared, &package, "answer", &[], ROOMY);
-    assert_eq!(got.result.value, Some(int(42)));
+    let want = interpreted(&package, "answer", &[], ROOMY);
+    assert_eq!(got.result, want.result);
     assert!(!got.cancelled);
 }
 
