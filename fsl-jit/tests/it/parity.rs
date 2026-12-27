@@ -71,7 +71,13 @@ fn parity_smoke_over_the_first_200_generated_units() {
 #[trace("FR-295-AC-1")]
 #[test]
 fn the_jit_passes_the_parity_gate_over_ten_thousand_generated_units() {
+    let _ = fsl_jit::take_integer_arithmetic_calls_for_test();
     let report = gate(10_000);
+    let shim_calls = fsl_jit::take_integer_arithmetic_calls_for_test();
+    assert!(
+        !shim_calls.is_empty(),
+        "default-seed generated corpus must exercise a typed integer shim"
+    );
     assert_eq!(
         report.exit_code(),
         0,

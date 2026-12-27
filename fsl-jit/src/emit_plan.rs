@@ -191,7 +191,13 @@ pub(crate) fn emit<'g>(
         module
             .define_function(current, &mut context)
             .map_err(|_| fault("jit-define-plan-function"))?;
-        visit_code(&context, &allowed_functions, &imports, meter)?;
+        visit_code(
+            &context,
+            &format!("plan-function-{index}"),
+            &allowed_functions,
+            &imports,
+            meter,
+        )?;
     }
     entries
         .iter()
@@ -213,11 +219,13 @@ pub(crate) fn emit<'g>(
 
 fn visit_code(
     context: &cranelift_codegen::Context,
+    function: &str,
     allowed_functions: &[FuncId],
     allowed_imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
-    audit_relocations(context, allowed_functions, allowed_imports)?;
+    audit_relocations(context, function, allowed_functions, allowed_imports)
+        .map_err(|failure| fault(failure.reason))?;
     let code = context
         .compiled_code()
         .ok_or_else(|| fault("jit-plan-code-present"))?;
@@ -227,13 +235,19 @@ fn visit_code(
 
 fn audit_relocations(
     context: &cranelift_codegen::Context,
+    function: &str,
     allowed_functions: &[FuncId],
     allowed_imports: &[FuncId],
-) -> Result<(), Failed> {
-    audit_indirect_calls(context)?;
-    let direct_call_targets = direct_call_targets(context)?;
+) -> Result<(), AuditFailure> {
+    audit_indirect_calls(context, function)?;
+    let direct_calls = direct_calls(context, function)?;
     let Some(code) = context.compiled_code() else {
-        return Err(fault("jit-relocation-code-is-compiled"));
+        return Err(AuditFailure::new(
+            function,
+            None,
+            None,
+            "jit-relocation-code-is-compiled",
+        ));
     };
     let allowed = allowed_functions
         .iter()
@@ -243,34 +257,96 @@ fn audit_relocations(
         .iter()
         .map(|id| id.as_u32())
         .collect::<std::collections::BTreeSet<_>>();
+    let call_sites = code
+        .buffer
+        .call_sites()
+        .map(|call_site| call_site.ret_addr)
+        .collect::<Vec<_>>();
     audit_relocation_records(
+        function,
         code.buffer.relocs(),
         context.func.params.user_named_funcs(),
         &allowed,
         &allowed_imports,
-        &direct_call_targets,
-        code.buffer.call_sites().count(),
+        &direct_calls,
+        &call_sites,
     )
 }
 
-fn audit_indirect_calls(context: &cranelift_codegen::Context) -> Result<(), Failed> {
+#[derive(Debug)]
+struct AuditFailure {
+    function: String,
+    block: Option<u32>,
+    target: Option<String>,
+    reason: &'static str,
+}
+
+impl AuditFailure {
+    fn new(
+        function: &str,
+        block: Option<u32>,
+        target: Option<String>,
+        reason: &'static str,
+    ) -> Self {
+        Self {
+            function: function.to_owned(),
+            block,
+            target,
+            reason,
+        }
+    }
+}
+
+impl std::fmt::Display for AuditFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.function)?;
+        if let Some(block) = self.block {
+            write!(formatter, " block {block}")?;
+        }
+        if let Some(target) = &self.target {
+            write!(formatter, " target {target}")?;
+        }
+        write!(formatter, ": {}", self.reason)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DirectCallTarget {
+    block: u32,
+    target: u32,
+}
+
+fn audit_indirect_calls(
+    context: &cranelift_codegen::Context,
+    function: &str,
+) -> Result<(), AuditFailure> {
     for block in context.func.layout.blocks() {
         for inst in context.func.layout.block_insts(block) {
-            if matches!(
-                context.func.dfg.insts[inst].opcode(),
-                Opcode::CallIndirect
-                    | Opcode::ReturnCallIndirect
-                    | Opcode::TryCallIndirect
-                    | Opcode::FuncAddr
-            ) {
-                return Err(fault("jit-plan-call-is-direct"));
+            let opcode = context.func.dfg.insts[inst].opcode();
+            let target = match opcode {
+                Opcode::CallIndirect | Opcode::ReturnCallIndirect | Opcode::TryCallIndirect => {
+                    Some("frame-loaded".to_owned())
+                }
+                Opcode::FuncAddr => Some("function-address".to_owned()),
+                _ => None,
+            };
+            if target.is_some() {
+                return Err(AuditFailure::new(
+                    function,
+                    Some(block.as_u32()),
+                    target,
+                    "jit-plan-call-is-direct",
+                ));
             }
         }
     }
     Ok(())
 }
 
-fn direct_call_targets(context: &cranelift_codegen::Context) -> Result<Vec<u32>, Failed> {
+fn direct_calls(
+    context: &cranelift_codegen::Context,
+    function: &str,
+) -> Result<Vec<DirectCallTarget>, AuditFailure> {
     let mut targets = Vec::new();
     for block in context.func.layout.blocks() {
         for inst in context.func.layout.block_insts(block) {
@@ -280,18 +356,32 @@ fn direct_call_targets(context: &cranelift_codegen::Context) -> Result<Vec<u32>,
                 _ => continue,
             };
             let ExternalName::User(name) = &context.func.dfg.ext_funcs[func_ref].name else {
-                return Err(fault("jit-direct-call-target-is-module-function"));
+                return Err(AuditFailure::new(
+                    function,
+                    Some(block.as_u32()),
+                    Some("non-module-function".to_owned()),
+                    "jit-direct-call-target-is-module-function",
+                ));
             };
             let Some(target) = context.func.params.user_named_funcs().get(*name) else {
-                return Err(fault("jit-direct-call-target-is-declared"));
+                return Err(AuditFailure::new(
+                    function,
+                    Some(block.as_u32()),
+                    Some(format!("user-name-{}", name.as_u32())),
+                    "jit-direct-call-target-is-declared",
+                ));
             };
-            targets.push(target.index);
+            targets.push(DirectCallTarget {
+                block: block.as_u32(),
+                target: target.index,
+            });
         }
     }
     Ok(targets)
 }
 
 fn audit_relocation_records(
+    function: &str,
     relocations: &[MachReloc],
     user_functions: &cranelift_codegen::entity::PrimaryMap<
         cranelift_codegen::ir::UserExternalNameRef,
@@ -299,25 +389,74 @@ fn audit_relocation_records(
     >,
     allowed: &std::collections::BTreeSet<u32>,
     allowed_imports: &std::collections::BTreeSet<u32>,
-    direct_call_targets: &[u32],
-    call_sites: usize,
-) -> Result<(), Failed> {
-    if call_sites != direct_call_targets.len() {
-        return Err(fault("jit-call-site-has-direct-relocation"));
+    direct_calls: &[DirectCallTarget],
+    call_sites: &[u32],
+) -> Result<(), AuditFailure> {
+    if call_sites.len() != direct_calls.len() || relocations.len() != direct_calls.len() {
+        return Err(AuditFailure::new(
+            function,
+            direct_calls.first().map(|call| call.block),
+            direct_calls.first().map_or_else(
+                || Some("machine-call-site-without-direct-target".to_owned()),
+                |call| Some(format!("function-id-{}", call.target)),
+            ),
+            "jit-call-site-has-direct-relocation",
+        ));
     }
-    let mut unrelocated_calls = direct_call_targets.to_vec();
-    for relocation in relocations {
+    // Cranelift emits blocks and instructions in layout order. The finalized
+    // buffer keeps relocations and call-site records in that same code order,
+    // so pairing the ordered triples proves which direct call consumes each
+    // relocation. `FuncAddr` and every indirect call are rejected before this
+    // check; an Abs4/Abs8 can therefore only name the direct shim call paired
+    // with its call-site record.
+    let mut ordered_relocations = relocations.iter().collect::<Vec<_>>();
+    ordered_relocations.sort_by_key(|relocation| relocation.offset);
+    for ((relocation, call), call_site) in ordered_relocations
+        .into_iter()
+        .zip(direct_calls)
+        .zip(call_sites)
+    {
         let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
-            return Err(fault(
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("non-user-external:{:?}", relocation.target)),
                 "jit-relocation-target-is-prepared-function-or-import",
             ));
         };
         let Some(target) = user_functions.get(*name) else {
-            return Err(fault("jit-relocation-user-function-is-declared"));
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("user-name-{}", name.as_u32())),
+                "jit-relocation-user-function-is-declared",
+            ));
         };
+        let target_label = format!("function-id-{}", target.index);
+        if relocation.offset >= *call_site {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(target_label),
+                "jit-relocation-precedes-consuming-call-site",
+            ));
+        }
+        if target.index != call.target {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(target_label),
+                "jit-relocation-matches-direct-call-target",
+            ));
+        }
         if matches!(relocation.kind, Reloc::Abs4 | Reloc::Abs8) {
             if !allowed_imports.contains(&target.index) {
-                return Err(fault("jit-relocation-absolute-target-is-shim-import"));
+                return Err(AuditFailure::new(
+                    function,
+                    Some(call.block),
+                    Some(target_label),
+                    "jit-relocation-absolute-target-is-shim-import",
+                ));
             }
         } else if matches!(
             relocation.kind,
@@ -330,23 +469,21 @@ fn audit_relocation_records(
                 | Reloc::S390xPLTRel32Dbl
         ) {
             if !allowed.contains(&target.index) {
-                return Err(fault(
+                return Err(AuditFailure::new(
+                    function,
+                    Some(call.block),
+                    Some(target_label),
                     "jit-relocation-target-is-prepared-function-or-import",
                 ));
             }
         } else {
-            return Err(fault("jit-relocation-is-direct-call-only"));
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(target_label),
+                "jit-relocation-is-direct-call-only",
+            ));
         }
-        let Some(index) = unrelocated_calls
-            .iter()
-            .position(|call_target| *call_target == target.index)
-        else {
-            return Err(fault("jit-relocation-matches-direct-call-target"));
-        };
-        unrelocated_calls.swap_remove(index);
-    }
-    if !unrelocated_calls.is_empty() {
-        return Err(fault("jit-call-site-has-direct-relocation"));
     }
     Ok(())
 }
@@ -358,16 +495,12 @@ mod relocation_tests {
 
     #[trace("FR-561-AC-3")]
     #[test]
-    fn relocation_audit_allows_import_calls_and_rejects_pointer_and_outside_controls() {
+    fn relocation_audit_matches_each_import_relocation_to_its_call_site() {
         let mut context = cranelift_codegen::Context::new();
         let imported = context
             .func
             .params
             .ensure_user_func_name(cranelift_codegen::ir::UserExternalName::new(0, 7));
-        let outside = context
-            .func
-            .params
-            .ensure_user_func_name(cranelift_codegen::ir::UserExternalName::new(0, 8));
         let allowed = [7].into_iter().collect();
         let imported_ids = [7].into_iter().collect();
         let call = MachReloc {
@@ -377,61 +510,69 @@ mod relocation_tests {
             addend: 0,
         };
         assert!(audit_relocation_records(
+            "import-call",
             std::slice::from_ref(&call),
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
-            &[7],
-            1,
+            &[DirectCallTarget {
+                block: 3,
+                target: 7,
+            }],
+            &[4],
         )
         .is_ok());
 
+        // Non-PIC x86 imports use an absolute symbol relocation for the call
+        // target. It is accepted only when that exact target is the paired IR
+        // direct call and its machine call-site record follows the relocation.
         let imported_far_call = MachReloc {
             kind: Reloc::Abs8,
             ..call.clone()
         };
         assert!(audit_relocation_records(
+            "far-import-call",
             &[imported_far_call.clone()],
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
-            &[7],
-            1,
+            &[DirectCallTarget {
+                block: 4,
+                target: 7,
+            }],
+            &[12],
         )
         .is_ok());
-        assert!(audit_relocation_records(
+
+        let mismatch = audit_relocation_records(
+            "relocation-target-mismatch",
             &[imported_far_call],
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
-            &[],
-            0,
+            &[DirectCallTarget {
+                block: 9,
+                target: 8,
+            }],
+            &[12],
         )
-        .is_err());
+        .expect_err("an Abs8 relocation must match the paired direct-call target");
+        let diagnostic = mismatch.to_string();
+        assert!(diagnostic.contains("relocation-target-mismatch"));
+        assert!(diagnostic.contains("block 9"));
+        assert!(diagnostic.contains("target function-id-7"));
 
-        let direct_outside = MachReloc {
-            target: RelocTarget::ExternalName(ExternalName::user(outside)),
-            ..call
-        };
-        assert!(audit_relocation_records(
-            &[direct_outside],
-            context.func.params.user_named_funcs(),
-            &allowed,
-            &imported_ids,
-            &[8],
-            1,
-        )
-        .is_err());
-
-        let indirect_call_without_relocation = audit_relocation_records(
-            &[],
+        let missing_callsite = audit_relocation_records(
+            "unpaired-relocation",
+            std::slice::from_ref(&call),
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
             &[],
-            1,
-        );
-        assert!(indirect_call_without_relocation.is_err());
+            &[],
+        )
+        .expect_err("an absolute address without a consuming call is rejected");
+        assert!(missing_callsite.to_string().contains("unpaired-relocation"));
     }
 
     #[trace("FR-561-AC-3")]
@@ -461,7 +602,12 @@ mod relocation_tests {
         builder.ins().return_(&[result]);
         builder.seal_all_blocks();
         builder.finalize(module.target_config());
-        assert!(audit_indirect_calls(&context).is_err());
+        let indirect_failure = audit_indirect_calls(&context, "frame-loaded-target")
+            .expect_err("a frame-loaded indirect target is rejected");
+        let diagnostic = indirect_failure.to_string();
+        assert!(diagnostic.contains("frame-loaded-target"));
+        assert!(diagnostic.contains("block 0"));
+        assert!(diagnostic.contains("target frame-loaded"));
         let function = module
             .declare_anonymous_function(&context.func.signature)
             .expect("indirect-call negative control function is declared");
@@ -473,15 +619,23 @@ mod relocation_tests {
             .expect("indirect-call negative control has machine code");
         let call_sites = code.buffer.call_sites().count();
         assert_eq!(call_sites, 1);
-        assert!(audit_relocation_records(
+        let missing_target_relocation = audit_relocation_records(
+            "frame-loaded-target",
             code.buffer.relocs(),
             context.func.params.user_named_funcs(),
             &[function.as_u32()].into_iter().collect(),
             &std::collections::BTreeSet::new(),
             &[],
-            call_sites,
+            &code
+                .buffer
+                .call_sites()
+                .map(|call_site| call_site.ret_addr)
+                .collect::<Vec<_>>(),
         )
-        .is_err());
+        .expect_err("an indirect machine call has no direct target relocation");
+        let diagnostic = missing_target_relocation.to_string();
+        assert!(diagnostic.contains("frame-loaded-target"));
+        assert!(diagnostic.contains("machine-call-site-without-direct-target"));
     }
 
     #[trace("FR-561-AC-3")]
@@ -493,15 +647,26 @@ mod relocation_tests {
         let mut signature = module.make_signature();
         signature.returns.push(AbiParam::new(types::I64));
         let outside = module
-            .declare_function(
-                "qsl1939_outside",
-                cranelift_module::Linkage::Import,
-                &signature,
-            )
-            .expect("outside function is declared as an import");
+            .declare_anonymous_function(&signature)
+            .expect("outside local function is declared");
         let local = module
             .declare_anonymous_function(&signature)
-            .expect("control function is declared");
+            .expect("caller function is declared");
+        let mut outside_context = module.make_context();
+        outside_context.func.signature.clone_from(&signature);
+        let mut outside_builder_context = FunctionBuilderContext::new();
+        let mut outside_builder =
+            FunctionBuilder::new(&mut outside_context.func, &mut outside_builder_context);
+        let outside_entry = outside_builder.create_block();
+        outside_builder.switch_to_block(outside_entry);
+        let outside_result = outside_builder.ins().iconst(types::I64, 4);
+        outside_builder.ins().return_(&[outside_result]);
+        outside_builder.seal_all_blocks();
+        outside_builder.finalize(module.target_config());
+        module
+            .define_function(outside, &mut outside_context)
+            .expect("outside local target compiles");
+
         let mut context = module.make_context();
         context.func.signature.clone_from(&signature);
         let outside_ref = module.declare_func_in_func(outside, &mut context.func);
@@ -517,7 +682,12 @@ mod relocation_tests {
         module
             .define_function(local, &mut context)
             .expect("control direct call compiles");
-        assert!(audit_relocations(&context, &[local], &[]).is_err());
+        let failure = audit_relocations(&context, "outside-local-caller", &[local], &[])
+            .expect_err("a direct call to an excluded local function is rejected");
+        let diagnostic = failure.to_string();
+        assert!(diagnostic.contains("outside-local-caller"));
+        assert!(diagnostic.contains("block 0"));
+        assert!(diagnostic.contains(&format!("target function-id-{}", outside.as_u32())));
     }
 }
 
@@ -594,8 +764,7 @@ fn emit_resume_dispatch(
         .chain(std::iter::once(dispatch))
         .chain(imports.iter().copied())
         .collect::<Vec<_>>();
-    audit_relocations(&context, &allowed, imports)?;
-    visit_code(&context, &allowed, imports, meter)
+    visit_code(&context, "resume-dispatch", &allowed, imports, meter)
 }
 
 fn wrapper(
@@ -641,7 +810,13 @@ fn wrapper(
     module
         .define_function(id, &mut context)
         .map_err(|_| fault("jit-define-entry"))?;
-    visit_code(&context, allowed_functions, allowed_imports, meter)?;
+    visit_code(
+        &context,
+        "entry-wrapper",
+        allowed_functions,
+        allowed_imports,
+        meter,
+    )?;
     Ok(Translated {
         id,
         result_is_boolean: rep == Rep::Boolean,
