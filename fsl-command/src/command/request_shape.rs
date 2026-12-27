@@ -318,6 +318,40 @@ const SELECTORS: [&str; 5] = [
     "refinement_transfer",
 ];
 
+fn has_non_call_selector(request: &BTreeMap<String, &RawValue>) -> bool {
+    SELECTORS
+        .into_iter()
+        .chain(["items", "clause", "export", "export_evidence"])
+        .any(|name| request.contains_key(name))
+}
+
+fn has_extraction(request: &BTreeMap<String, &RawValue>) -> bool {
+    request
+        .get("program")
+        .and_then(|program| object(program))
+        .is_some_and(|program| program.contains_key("extraction"))
+}
+
+/// Whether these same request bytes can enter the stopped call's item path.
+/// Competing routes never get a fresh admission handle.
+pub(super) fn requires_call_items(bytes: &[u8]) -> bool {
+    let Ok(Some(members)) = super::wire::RequestMembers::read(bytes) else {
+        return false;
+    };
+    if !members.has_format(WireFormat::RunRequest)
+        || members.envelope.contains_key("argv")
+        || has_non_call_selector(&members.request)
+        || has_extraction(&members.request)
+    {
+        return false;
+    }
+    members
+        .request
+        .get("call")
+        .and_then(|call| object(call))
+        .is_some_and(|call| call.contains_key("requirements"))
+}
+
 /// Only a source call can reach the compiled execution seam. Check the
 /// selector before any special reader can start work or open a dependency.
 #[implements("FR-296-AC-5", "FR-296-AC-8", "FR-1047-AC-10")]
@@ -336,15 +370,7 @@ pub(super) fn require_source_call(
         return super::require_interpreter(Some(backend));
     }
     let request: Members<'_> = serde_json::from_str(envelope.request.get())?;
-    let competing = SELECTORS
-        .into_iter()
-        .chain(["items", "clause", "export", "export_evidence"])
-        .any(|name| request.contains_key(name));
-    let extracted = request
-        .get("program")
-        .and_then(|program| object(program))
-        .is_some_and(|program| program.contains_key("extraction"));
-    if competing || extracted {
+    if has_non_call_selector(&request) || has_extraction(&request) {
         return super::require_interpreter(Some(backend));
     }
     // Member presence alone admits nulls and bypasses the run reader's

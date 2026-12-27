@@ -75,6 +75,40 @@ pub(super) fn plan_predicate_catalog(
 }
 
 impl RunCause {
+    /// Publish the caller's first stop when the child admission clock expires.
+    #[implements("FR-296-AC-9", "FR-961-AC-5")]
+    pub(super) fn retain_required_call_stop(&mut self, first: filament_exact::CancelCause) {
+        use filament_exact::{CancelCause, Stop};
+        use fsl_foundation::stop_record::interruption;
+        use fsl_replay::spine::RunRefusal;
+
+        match self {
+            Self::InputCancelled { cause, .. } if *cause == CancelCause::Deadline => {
+                *cause = first;
+            }
+            Self::SpineRun(refusal)
+                if refusal.cancel_cause() == Some(CancelCause::Deadline)
+                    || matches!(refusal.as_ref(), RunRefusal::Stopped(record)
+                    if interruption(record) == Some(CancelCause::Deadline)) =>
+            {
+                **refusal = RunRefusal::Cancelled(first);
+            }
+            Self::NativeStop(Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            })
+            | Self::PackageReadStopped {
+                stop:
+                    Stop::Cancelled {
+                        cause: CancelCause::Deadline,
+                    },
+                ..
+            } => {
+                *self = Self::SpineRun(Box::new(RunRefusal::Cancelled(first)));
+            }
+            _ => {}
+        }
+    }
+
     #[implements("FR-1012-AC-19")]
     pub(super) fn plan_timed_predicate_catalog(
         &self,

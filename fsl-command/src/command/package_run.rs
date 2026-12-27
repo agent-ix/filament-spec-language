@@ -1744,13 +1744,7 @@ fn read_equality_file(
     }
     let bytes = intake
         .file(path, intake.remaining)
-        .map_err(|cause| match cause {
-            limit @ RunCause::Limit(_) => limit,
-            _ => invalid(
-                "package.equality",
-                format!("the equality file at {path} cannot be read"),
-            ),
-        })?;
+        .map_err(|cause| equality_read_failure(path, cause))?;
     match fsl_package::ReadEqualityRows::read(&bytes, package, join.bounds(), join.storage()) {
         Ok(rows) => Ok(Some(rows)),
         Err(fsl_package::EqualityFileRefusal::Stopped(stop)) => Err(super::native_join_stop(stop)),
@@ -1771,6 +1765,17 @@ fn read_equality_file(
                 ),
             })
         }
+    }
+}
+
+fn equality_read_failure(path: &str, cause: RunCause) -> RunCause {
+    match &cause {
+        RunCause::Limit(_) | RunCause::InputCancelled { .. } => cause,
+        RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => cause,
+        _ => invalid(
+            "package.equality",
+            format!("the equality file at {path} cannot be read"),
+        ),
     }
 }
 
@@ -2689,7 +2694,7 @@ pub(super) fn execute_value_invariants(
 
 #[cfg(test)]
 mod reader_failure_tests {
-    use super::{package_refusal, RunCause};
+    use super::{equality_read_failure, package_refusal, RunCause};
     use filament_contract_model::{
         CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCause,
     };
@@ -2699,6 +2704,71 @@ mod reader_failure_tests {
         PackageAdmissionReaderFailure as Failure, PackageAdmissionRefusal as Refusal,
     };
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-296-AC-9")]
+    fn package_equality_intake_keeps_the_callers_first_stop() {
+        use crate::command::analyze::deadline::{with_fake_now, DeadlineCheckpoint, RouteDeadline};
+        use crate::command::{intake_with_bytes, FileCounts, RunError};
+        use filament_exact::Cancel;
+        use fsl_replay::{spine::RunRefusal, Operation};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let directory = tempfile::tempdir().unwrap();
+        let equality = "equality.json";
+        std::fs::write(directory.path().join(equality), b"{}").unwrap();
+        let caller = Cancel::new();
+        caller.cancel(CancelCause::Requested);
+        let limit = Duration::from_millis(100);
+        with_fake_now(
+            Arc::new(move |checkpoint| match checkpoint {
+                DeadlineCheckpoint::RunRequiredCallAdmission => limit,
+                _ => Duration::ZERO,
+            }),
+            || {
+                let deadline = RouteDeadline::start(&caller, limit);
+                let admission = Cancel::new();
+                let child = deadline.for_required_call_admission(&admission);
+                let mut intake = intake_with_bytes(directory.path(), FileCounts::default(), 64)
+                    .unwrap()
+                    .with_cancel(&admission);
+                child.poll_at(DeadlineCheckpoint::RunRequiredCallAdmission);
+                assert_eq!(admission.cause(), Some(CancelCause::Deadline));
+
+                let before_read = intake.file(equality, 64).unwrap_err();
+                assert!(matches!(&before_read, RunCause::SpineRun(refusal)
+                    if matches!(refusal.as_ref(), RunRefusal::Cancelled(CancelCause::Deadline))));
+                let during_read = intake.bounded_file(equality, 64).unwrap_err();
+                assert!(matches!(
+                    &during_read,
+                    RunCause::InputCancelled {
+                        cause: CancelCause::Deadline,
+                        ..
+                    }
+                ));
+                let first = caller.cause().unwrap();
+                assert_eq!(first, CancelCause::Requested);
+                for stop in [before_read, during_read] {
+                    let mut cause = equality_read_failure(equality, stop);
+                    cause.retain_required_call_stop(first);
+                    let error = RunError::unlocated(Operation::Execute, cause);
+                    let refusal = error.value().unwrap();
+                    assert_eq!(error.category().exit_code(), 22);
+                    assert_eq!(refusal["code"], "cancelled", "{refusal}");
+                    assert_eq!(refusal["cause"], "requested", "{refusal}");
+                    assert!(error.requirements().is_none());
+                }
+
+                let io_error = super::super::input_io(
+                    &directory.path().join(equality),
+                    std::io::ErrorKind::PermissionDenied.into(),
+                );
+                assert!(matches!(equality_read_failure(equality, io_error),
+                    RunCause::ClauseRequest { member, .. } if member == "package.equality"));
+            },
+        );
+    }
 
     fn refusal(failure: Failure, code: Code, cause: Option<CheckedPackageRefusalCause>) -> Refusal {
         Refusal {
