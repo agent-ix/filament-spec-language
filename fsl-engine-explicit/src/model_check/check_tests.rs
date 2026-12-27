@@ -152,14 +152,16 @@ mod worker_determinism_tests {
         );
         request.subject = subject;
 
-        let refusal = with_ctx(|ctx| check_model(request, ctx))
-            .expect_err("zero preparation work stops before the exporter");
+        let outcome = with_ctx(|ctx| check_model(request, ctx))
+            .expect("the work-limit stop is returned as a settled run outcome");
         assert_eq!(calls.load(Ordering::Relaxed), 0);
-        let ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop)) = refusal else {
-            panic!("expected the native preparation work stop, got {refusal:?}");
+        let ModelCheckOutcome::Stopped { stop, .. } = outcome else {
+            panic!("expected the native preparation work stop, got {outcome:?}");
         };
+        assert_eq!(stop.cause, StopCause::SearchLimit);
         assert_eq!(stop.setting, Some("model_check.native_prepare_work_units"));
         assert_eq!(stop.bound, Some(0));
+        assert_eq!(stop.needed, Some(filament_exact::Needed::AtLeast(1)));
     }
 
     #[test]
