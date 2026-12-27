@@ -539,7 +539,7 @@ fn replay_corpus_protocol_keeps_one_rows_deadline_local() {
     }
 }
 
-#[trace("FR-1076-AC-3", "FR-941-AC-2")]
+#[trace("FR-1076-AC-3")]
 #[test]
 fn replay_corpus_protocol_capture_meters_repeated_source_occurrences() {
     use filament_exact::Cancel;

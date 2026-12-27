@@ -13,6 +13,7 @@ use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use ix_trace_rs::implements;
 
 use super::{
+    analyze::deadline::{with_parent_cancel, DeadlineCheckpoint, PreparedDeadline},
     execute_prepared_clause, PreparedClauseRun, PreparedProtocolReplay, RunError, RunResult,
 };
 
@@ -171,6 +172,8 @@ pub struct CorpusPublication {
     pub exit_code: u8,
     /// Exact canonical `filament-outcome/1` bytes from the existing writer.
     pub outcome: Vec<u8>,
+    /// Canonical bytes of the existing native clause report when rendered.
+    pub native_report: Option<Vec<u8>>,
     /// A located native command refusal, when the route returned one.
     pub diagnostic: Option<Vec<u8>>,
     /// Canonical bytes of the native result's complete evidence ledger.
@@ -324,11 +327,43 @@ fn charge_ledger(
     ledger: Option<&EvidenceLedgerFile>,
 ) -> Result<(), CorpusRefusal> {
     if let Some(ledger) = ledger {
-        let bytes = fsl_foundation::canonical_json::encode(ledger)
+        let remaining = u64::try_from(limit - *used).unwrap_or(u64::MAX);
+        let bytes = ledger
+            .canonical_byte_len(remaining)
             .map_err(|_| CorpusRefusal::InputBytes { limit })?;
-        charge_input_bytes(used, limit, bytes.len())?;
+        let bytes = usize::try_from(bytes).map_err(|_| CorpusRefusal::InputBytes { limit })?;
+        charge_input_bytes(used, limit, bytes)?;
     }
     Ok(())
+}
+
+fn charge_observations(
+    used: &mut usize,
+    limit: usize,
+    trace: &TraceInput,
+) -> Result<(), CorpusRefusal> {
+    let mut charge = |document: &fsl_semantics::model::observation::DocumentRef| {
+        charge_input_bytes(used, limit, document.authority.len())?;
+        charge_input_bytes(used, limit, document.identity.len())
+    };
+    match trace {
+        TraceInput::Finite(trace) | TraceInput::Progressed { trace, .. } => {
+            trace.iter().try_for_each(charge)
+        }
+        TraceInput::Timestamped { observations, .. } => observations
+            .iter()
+            .try_for_each(|sample| charge(&sample.document)),
+        TraceInput::Timed { prefix, repeat, .. } => prefix
+            .iter()
+            .chain(repeat)
+            .try_for_each(|sample| charge(&sample.document)),
+        TraceInput::Lasso { prefix, repeat } => prefix.iter().chain(repeat).try_for_each(charge),
+        TraceInput::Model {
+            initial, universes, ..
+        } => std::iter::once(initial)
+            .chain(universes)
+            .try_for_each(charge),
+    }
 }
 
 fn admit_rows(
@@ -357,12 +392,12 @@ fn admit_rows(
             }
             RowRequest::Temporal { request, authority } => (request, authority),
         };
-        if !matches!(
-            &request.selection,
-            ClauseRunSelection::Temporal { .. } | ClauseRunSelection::SampledTemporal { .. }
-        ) {
-            return Err(CorpusRefusal::OutsideCoverage(row.ordinal));
-        }
+        let trace = match &request.selection {
+            ClauseRunSelection::Temporal { trace, .. }
+            | ClauseRunSelection::SampledTemporal { trace, .. } => trace,
+            _ => return Err(CorpusRefusal::OutsideCoverage(row.ordinal)),
+        };
+        charge_observations(&mut input_bytes, limit, trace)?;
         for source in request.sources.as_slice() {
             charge_input_bytes(&mut input_bytes, limit, source.text().len())?;
         }
@@ -413,6 +448,12 @@ struct Staged {
     ledger: Option<EvidenceLedgerFile>,
     started: bool,
     probe: Option<FiniteWindowProbe>,
+    deadline: Option<TemporalPublication>,
+}
+
+struct TemporalPublication {
+    deadline: PreparedDeadline,
+    sources: crate::Sources,
 }
 
 impl Staged {
@@ -422,6 +463,7 @@ impl Staged {
             ledger: None,
             started: true,
             probe: None,
+            deadline: None,
         }
     }
 }
@@ -442,6 +484,7 @@ fn stage_request(
             ledger: None,
             started: false,
             probe: None,
+            deadline: None,
         };
     }
     match request {
@@ -450,8 +493,7 @@ fn stage_request(
             allowance,
             cancel,
             capture_probe && authority.is_none(),
-        )
-        .unwrap_or_else(Staged::failed),
+        ),
         RowRequest::Protocol(request) => stage_protocol(request, allowance, cancel),
     }
 }
@@ -477,52 +519,118 @@ fn encode_staged(
 
 #[implements("FR-1076-AC-1", "FR-1076-AC-2")]
 fn stage_native_result(
-    request: PreparedClauseRun,
+    mut request: PreparedClauseRun,
     allowance: usize,
-    cancel: &Cancel,
+    parent: &Cancel,
     capture_probe: bool,
-) -> Result<Staged, CorpusOutcome> {
-    let mut remaining = allowance;
+) -> Staged {
+    let deadline = request
+        .deadline
+        .take()
+        .expect("prepared temporal row retains intake");
+    let publication = deadline.clone();
     let sources = request.sources.clone();
     let capture = std::cell::Cell::new(None);
-    let mut probe = None;
-    let (exit_code, outcome, diagnostic, ledger) =
-        match execute_prepared_clause(request, cancel, capture_probe.then_some(&capture)) {
-            Ok((result, report)) => {
-                use fsl_replay::spine::{ClauseDisposition, TemporalVerdict};
-                let truth = match report.disposition {
-                    ClauseDisposition::Temporal(TemporalVerdict::Holds) => Some(true),
-                    ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }) => Some(false),
-                    _ => None,
-                };
-                probe = capture
-                    .get()
-                    .filter(|candidate| Some(candidate.native_holds) == truth);
-                let ledger = report
-                    .finite_window
-                    .as_ref()
-                    .and_then(|window| window.correction())
-                    .map(|correction| encode_staged(&correction.ledger, &mut remaining))
-                    .transpose()?;
-                (
-                    result.exit_code,
-                    result.outcome.ok_or(CorpusOutcome::OutputFault)?,
-                    None,
-                    ledger,
-                )
+    deadline.run(|deadline| {
+        with_parent_cancel(parent, deadline.cancel(), || {
+            let cancel = deadline.cancel();
+            let executed = super::poll_cancel(cancel).and_then(|()| {
+                execute_prepared_clause(request, cancel, capture_probe.then_some(&capture))
+            });
+            match executed {
+                Ok((result, report)) => {
+                    use fsl_replay::spine::{ClauseDisposition, TemporalVerdict};
+                    let truth = match report.disposition {
+                        ClauseDisposition::Temporal(TemporalVerdict::Holds) => Some(true),
+                        ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }) => {
+                            Some(false)
+                        }
+                        _ => None,
+                    };
+                    let probe = capture
+                        .get()
+                        .filter(|candidate| Some(candidate.native_holds) == truth);
+                    let already_cancelled = cancel.cause().is_some() && result.exit_code == 22;
+                    let ledger = report
+                        .finite_window
+                        .as_ref()
+                        .and_then(|window| window.correction())
+                        .map(|correction| &correction.ledger);
+                    let mut staged = result
+                        .outcome
+                        .ok_or(CorpusOutcome::OutputFault)
+                        .and_then(|outcome| {
+                            stage_temporal_document(
+                                result.exit_code,
+                                outcome,
+                                Some(result.value.as_value()),
+                                None,
+                                ledger,
+                                probe,
+                                allowance,
+                            )
+                        })
+                        .unwrap_or_else(Staged::failed);
+                    if !already_cancelled {
+                        staged.deadline = Some(TemporalPublication {
+                            deadline: publication,
+                            sources,
+                        });
+                    }
+                    staged
+                }
+                Err(cause) => stage_temporal_refusal(cause, sources, allowance),
             }
-            Err(cause) => {
-                let error = RunError::new(fsl_replay::Operation::Monitor, cause, sources);
-                let message = error.value().map_err(|_| CorpusOutcome::OutputFault)?;
-                let diagnostic = encode_staged(&message, &mut remaining)?;
-                (
-                    error.category().exit_code(),
-                    error.outcome_document(),
-                    Some(diagnostic),
-                    None,
-                )
-            }
-        };
+        })
+    })
+}
+
+fn stage_temporal_refusal(
+    cause: super::RunCause,
+    sources: crate::Sources,
+    allowance: usize,
+) -> Staged {
+    let error = RunError::new(fsl_replay::Operation::Monitor, cause, sources);
+    error
+        .value()
+        .map_err(|_| CorpusOutcome::OutputFault)
+        .and_then(|diagnostic| {
+            stage_temporal_document(
+                error.category().exit_code(),
+                error.outcome_document(),
+                None,
+                Some(diagnostic),
+                None,
+                None,
+                allowance,
+            )
+        })
+        .unwrap_or_else(Staged::failed)
+}
+
+fn stage_temporal_document(
+    exit_code: u8,
+    outcome: fsl_replay::OutcomeDocument,
+    native_report: Option<&serde_json::Value>,
+    diagnostic: Option<serde_json::Value>,
+    ledger: Option<&serde_json::Value>,
+    probe: Option<FiniteWindowProbe>,
+    allowance: usize,
+) -> Result<Staged, CorpusOutcome> {
+    let mut remaining = allowance;
+    let diagnostic = diagnostic
+        .map(|message| {
+            let encoded = encode_staged(&message, &mut remaining);
+            fsl_foundation::node_wire::discard_node_json(message);
+            encoded
+        })
+        .transpose()?;
+    let ledger = ledger
+        .map(|ledger| encode_staged(ledger, &mut remaining))
+        .transpose()?;
+    let native_report = native_report
+        .map(|report| encode_staged(report, &mut remaining))
+        .transpose()?;
     let projection = crate::outcome_format::outcome_document_value(&outcome)
         .map_err(|_| CorpusOutcome::OutputFault)?;
     let outcome = encode_staged(&projection, &mut remaining);
@@ -537,12 +645,14 @@ fn stage_native_result(
         outcome: CorpusOutcome::Published(CorpusPublication {
             exit_code,
             outcome,
+            native_report,
             diagnostic,
             ledger,
         }),
         ledger: next,
         started: true,
         probe,
+        deadline: None,
     })
 }
 
@@ -580,6 +690,7 @@ fn stage_protocol_result(
         ledger: None,
         started: true,
         probe: None,
+        deadline: None,
     })
 }
 
@@ -809,13 +920,27 @@ fn replay_with_publication(
         );
         before_publication(wave_index);
         let cancelled = cancel.cause();
-        for (index, staged) in staged {
+        for (index, mut staged) in staged {
             if let Some(cause) = cancelled {
                 results[index].outcome = CorpusOutcome::Cancelled {
                     cause,
                     started: staged.started,
                 };
                 continue;
+            }
+            if let Some(publication) = staged.deadline.take() {
+                if let Some(cause) = publication
+                    .deadline
+                    .cause_at(DeadlineCheckpoint::RunPublication)
+                {
+                    staged = stage_temporal_refusal(
+                        super::RunCause::SpineRun(Box::new(
+                            fsl_replay::spine::RunRefusal::Cancelled(cause),
+                        )),
+                        publication.sources,
+                        allowance,
+                    );
+                }
             }
             if let (Group::Authority(slot), Some(ledger)) = (groups[index], staged.ledger) {
                 authorities[slot] = Some(ledger);

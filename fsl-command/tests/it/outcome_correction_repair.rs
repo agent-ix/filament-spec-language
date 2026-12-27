@@ -220,8 +220,8 @@ use std::num::NonZeroUsize;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::command::corpus_replay::{
-    replay_temporal_corpus, CorpusLimits, CorpusOutcome, CorpusRefusal, CorpusRevision,
-    LedgerAuthority,
+    replay_temporal_corpus, CorpusLimits, CorpusOutcome, CorpusPublication, CorpusRefusal,
+    CorpusRevision, LedgerAuthority,
 };
 
 fn corpus_row(
@@ -265,6 +265,50 @@ fn corpus_limits(workers: usize) -> CorpusLimits {
         wave_rows: NonZeroUsize::new(4).unwrap(),
         workers: NonZeroUsize::new(workers).unwrap(),
     }
+}
+
+fn reference_publication(
+    result: Result<command::RunResult, Box<command::RunError>>,
+) -> CorpusPublication {
+    use fsl_foundation::canonical_json::encode_value;
+
+    let (exit_code, outcome, native_report, diagnostic) = match result {
+        Ok(result) => (
+            result.exit_code,
+            result.outcome.unwrap(),
+            Some(encode_value(result.value.as_value()).unwrap()),
+            None,
+        ),
+        Err(error) => (
+            error.category().exit_code(),
+            error.outcome_document(),
+            None,
+            Some(encode_value(&error.value().unwrap()).unwrap()),
+        ),
+    };
+    let outcome = fsl_command::outcome_format::outcome_document_bytes(&outcome).unwrap();
+    let document: Value = serde_json::from_slice(&outcome).unwrap();
+    let ledger = document["items"][0]
+        .get("evidence_ledger")
+        .map(|ledger| encode_value(ledger).unwrap());
+    CorpusPublication {
+        exit_code,
+        outcome,
+        native_report,
+        diagnostic,
+        ledger,
+    }
+}
+
+fn ordinary_publication(path: &Path) -> CorpusPublication {
+    reference_publication(command::run(&mut RunRequest::new(
+        path,
+        &mut crate::negotiation::Fr290,
+    )))
+}
+
+fn timestamped(request: &mut Value) -> &mut Value {
+    &mut request["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"]
 }
 
 #[trace("FR-1076-AC-1", "FR-1076-AC-2")]
@@ -435,6 +479,277 @@ fn probe_fixture(samples: &[(u64, u8)], complete: u64) -> Value {
     trace["progress"]["watermark"] = json!(complete);
     trace["progress"]["completeness"]["complete"]["through"] = json!(complete);
     selected
+}
+
+#[test]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-501-AC-20", "FR-522-AC-6")]
+fn replay_corpus_temporal_matches_mixed_native_evidence() {
+    use command::corpus_replay::replay_temporal_corpus_with_probe;
+    use std::io::Write;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(dir.join("seen.native"))
+        .unwrap()
+        .write_all(
+            br#"
+temporal Ordered using w over (r: Reading) clock "plant-ms" on origin
+{ holds(r.level > 0) until[0,1] holds(r.level = 2) }
+temporal Other using w over (r: Reading) clock "plant-us" on origin
+{ eventually[0,5] holds(r.level = 2) }
+"#,
+        )
+        .unwrap();
+    let endpoint = probe_fixture(&[(0, 0), (5, 2)], 7);
+    let mut other = endpoint.clone();
+    other["request"]["clause"]["selection"]["temporal"]["name"] = json!("Other");
+    timestamped(&mut other)["binding"]["clock"] = json!("plant-us");
+    timestamped(&mut other)["binding"]["parameters"]["timestamp_unit"] = json!("us");
+    let mut mismatch = other.clone();
+    timestamped(&mut mismatch)["binding"]["parameters"]["timestamp_unit"] = json!("ms");
+
+    let mut ordered = probe_fixture(&[(0, 1), (1, 0), (1, 2)], 7);
+    ordered["request"]["clause"]["selection"]["temporal"]["name"] = json!("Ordered");
+    timestamped(&mut ordered)["observations"][1]["order_key"] =
+        json!({"authority":"clock","key":1});
+    timestamped(&mut ordered)["observations"][2]["order_key"] =
+        json!({"authority":"clock","key":2});
+    let mut order_changed = ordered.clone();
+    timestamped(&mut order_changed)["observations"][1]["order_key"]["key"] = json!(2);
+    timestamped(&mut order_changed)["observations"][2]["order_key"]["key"] = json!(1);
+    let mut permuted = ordered.clone();
+    timestamped(&mut permuted)["observations"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+
+    let mut unknown = request(0);
+    timestamped(&mut unknown)["missing"] = json!([{"position": 1, "atom": 1}]);
+    let closed = request(0);
+    let mut open = closed.clone();
+    timestamped(&mut open)["progress"] = json!({"watermark":4,"completeness":{"complete":{"through":4}},"scope":"open","execution":"open"});
+    let mut cutoff = request(0);
+    timestamped(&mut cutoff)["observations"] = json!([
+        {"position":{"sample":{"level":{"integer":"0"}}},"stamp":0,"arrival":0},
+        {"position":{"sample":{"level":{"integer":"0"}}},"stamp":4,"arrival":6},
+        {"position":{"sample":{"level":{"integer":"2"}}},"stamp":3,"arrival":6}
+    ]);
+    timestamped(&mut cutoff)["late_data_cutoff"] = json!({"allowed_lateness":2});
+    let paths: Vec<_> = [
+        endpoint,
+        other,
+        mismatch,
+        ordered,
+        permuted,
+        order_changed,
+        unknown,
+        open,
+        closed,
+        cutoff,
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(ordinal, mut row)| {
+        row["request"]["clocks"]["plant-us"] =
+            json!({"kind":"timestamped_event","timestamp_unit":"us"});
+        write(dir, &format!("mixed-{ordinal}.json"), &row)
+    })
+    .collect();
+    let expected: Vec<_> = paths
+        .iter()
+        .map(|path| ordinary_publication(path))
+        .collect();
+    assert_eq!(
+        (
+            expected[0].exit_code,
+            expected[1].exit_code,
+            expected[2].exit_code
+        ),
+        (0, 0, 20)
+    );
+    assert_eq!(expected[3], expected[4]);
+    assert_eq!((expected[3].exit_code, expected[5].exit_code), (10, 0));
+    assert_eq!(expected[6].exit_code, 11);
+    assert_ne!(expected[7].exit_code, expected[8].exit_code);
+    let report = |ordinal: usize| {
+        serde_json::from_slice::<Value>(expected[ordinal].native_report.as_ref().unwrap()).unwrap()
+    };
+    assert!(report(2)["disposition"]
+        .to_string()
+        .contains("TimestampUnit"));
+    assert_eq!(expected[9].exit_code, 10);
+    let late = report(9)["late"].as_array().unwrap().clone();
+    assert_eq!(late.len(), 1);
+    assert_eq!(
+        (
+            late[0]["position"].clone(),
+            late[0]["stamp"].clone(),
+            late[0]["arrival"].clone()
+        ),
+        (json!(1), json!(3), json!(6))
+    );
+
+    for workers in [1, 2, 4] {
+        let mut rows: Vec<_> = paths
+            .iter()
+            .enumerate()
+            .map(|(ordinal, path)| {
+                prepared_corpus_row(path, ordinal as u64, (ordinal == 8).then_some(7), None)
+            })
+            .collect();
+        rows.rotate_left(workers);
+        rows.reverse();
+        let (actual, probe) = replay_temporal_corpus_with_probe(
+            rows,
+            &corpus_limits(workers),
+            &Cancel::new(),
+            NonZeroUsize::new(paths.len()).unwrap(),
+        )
+        .unwrap();
+        for (ordinal, (row, reference)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(row.ordinal, ordinal as u64);
+            assert_eq!(
+                output(row),
+                reference,
+                "native evidence at ordinal {ordinal}"
+            );
+        }
+        let compared = probe
+            .compare(&Cancel::new(), |words, _| {
+                assert_eq!(words, [2, 2, 0]);
+                Ok::<_, std::convert::Infallible>(
+                    words.iter().map(|&word| u32::from(word != 0)).collect(),
+                )
+            })
+            .unwrap();
+        assert!(compared.iter().map(|row| row.ordinal).eq([0, 1, 8]));
+    }
+}
+
+#[test]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2")]
+fn replay_corpus_temporal_meters_inline_samples_before_dispatch() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let small = probe_fixture(&[(0, 0), (5, 2)], 7);
+    let large = probe_fixture(&[(0, 0), (2, 0), (3, 0), (5, 2)], 7);
+    let source_bytes = std::fs::read(dir.join("seen.native")).unwrap().len();
+    let exact_bytes = source_bytes
+        + "trace-0".len()
+        + 2 * ("record-sample".len() + r#"{"level":{"integer":"0"}}"#.len());
+    let mut limits = corpus_limits(1);
+    limits.input_bytes = exact_bytes;
+    let fits = replay_temporal_corpus(
+        vec![corpus_row(dir, 0, None, &small, None)],
+        &limits,
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(output(&fits[0]).exit_code, 0);
+    assert_eq!(
+        replay_temporal_corpus(
+            vec![corpus_row(dir, 0, None, &large, None)],
+            &limits,
+            &Cancel::new()
+        ),
+        Err(CorpusRefusal::InputBytes { limit: exact_bytes })
+    );
+    limits.input_bytes -= 1;
+    assert_eq!(
+        replay_temporal_corpus(
+            vec![corpus_row(dir, 0, None, &small, None)],
+            &limits,
+            &Cancel::new()
+        ),
+        Err(CorpusRefusal::InputBytes {
+            limit: exact_bytes - 1
+        })
+    );
+}
+
+#[test]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-287-AC-15")]
+fn replay_corpus_temporal_preserves_the_intake_deadline_through_publication() {
+    use command::{
+        corpus_replay::replay_temporal_corpus_with_test_publication, DeadlineCheckpoint,
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    setup(dir);
+    let (_, original) = printed(dir, "deadline-origin.json", &request(0));
+    let repair = correction(&original, 2);
+    let mut expires = request(0);
+    expires["request"]["deadline_ms"] = json!(1_000);
+    let path = write(dir, "deadline.json", &expires);
+    let sibling = write(dir, "funded.json", &request(2));
+    let expected = reference_publication(command::run_with_test_clock(
+        &mut RunRequest::new(&path, &mut crate::negotiation::Fr290),
+        Arc::new(|checkpoint| {
+            if checkpoint == DeadlineCheckpoint::RunPublication {
+                Duration::from_secs(2)
+            } else {
+                Duration::ZERO
+            }
+        }),
+    ));
+    assert_eq!(expected.exit_code, 22);
+    assert!(expected.ledger.is_none());
+    for expired_before_worker in [true, false] {
+        let expired = Arc::new(AtomicBool::new(false));
+        let clock = expired.clone();
+        let command::PreparedRun::Clause(request) = command::prepare_run_with_test_clock(
+            &RunRequest::new(&path, &mut crate::negotiation::Fr290),
+            Arc::new(move |_| {
+                if clock.load(Ordering::Acquire) {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::ZERO
+                }
+            }),
+        )
+        .unwrap() else {
+            panic!("prepared temporal row")
+        };
+        let authority = LedgerAuthority::new(None);
+        let rows = vec![
+            corpus_row(dir, 2, Some(0), &repair, Some(authority.clone())),
+            prepared_corpus_row(&sibling, 1, None, None),
+            CorpusRevision {
+                ordinal: 0,
+                revision: "expiring".to_owned(),
+                after: None,
+                authority: Some(authority),
+                request: *request,
+            },
+        ];
+        expired.store(expired_before_worker, Ordering::Release);
+        let campaign = Cancel::new();
+        let result = replay_temporal_corpus_with_test_publication(
+            rows,
+            &corpus_limits(4),
+            &campaign,
+            |wave| {
+                if wave == 0 {
+                    expired.store(true, Ordering::Release);
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(output(&result[0]), &expected);
+        assert_eq!(output(&result[1]), &ordinary_publication(&sibling));
+        assert_native_refusal(&result[2], "no-ledger");
+        assert!(campaign.cause().is_none());
+    }
 }
 
 #[trace("FR-1076-AC-1", "FR-1076-AC-2")]
@@ -647,7 +962,7 @@ fn replay_corpus_temporal_probe_matches_native_on_cuda() {
 #[cfg(feature = "gpu-temporal-probe")]
 #[test]
 #[ignore = "paired native replay and CUDA verification timing requires a qualified device"]
-#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1084-AC-1", "FR-1084-AC-2")]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1084-AC-1")]
 fn paired_temporal_corpus_cuda_verification_overhead() {
     use fsl_command::command::corpus_replay::replay_temporal_corpus_with_probe;
     use fsl_gpu::{GpuDevice, PreparedNonzeroWords, U32_BLOCK_THREADS};

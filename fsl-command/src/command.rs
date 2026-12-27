@@ -1054,6 +1054,7 @@ pub struct PreparedModelBasedTestRun {
 
 /// A typed clause request together with every source admitted to prepare it.
 pub struct PreparedClauseRun {
+    deadline: Option<analyze::deadline::PreparedDeadline>,
     request: Box<fsl_replay::spine::ClauseRunRequest>,
     sources: crate::Sources,
     emit_output_bytes: u64,
@@ -4901,6 +4902,23 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
     )
 }
 
+/// Prepare a split run with a controlled operation clock.
+#[cfg(feature = "test-support")]
+pub fn prepare_run_with_test_clock(
+    request: &RunRequest<'_>,
+    now: std::sync::Arc<dyn Fn(DeadlineCheckpoint) -> std::time::Duration + Send + Sync>,
+) -> std::result::Result<PreparedRun, Box<RunError>> {
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let deadline = analyze::deadline::RouteDeadline::start_with_fake_now(
+        &cancel,
+        std::time::Duration::from_millis(
+            request.limits.deadline_ms(request.overrides.deadline_ms()),
+        ),
+        now,
+    );
+    deadline.run(|deadline| prepare_selected(request.path, request.limits, &request.overrides, deadline))
+}
+
 #[implements("FR-287-AC-15")]
 fn prepare_selected(
     path: &Path,
@@ -4931,6 +4949,7 @@ fn prepare_selected(
                 match &mut prepared {
                     PreparedRun::Package(package) => package.deadline = Some(deadline.prepared()),
                     PreparedRun::TlLowering(lowering) => lowering.deadline = Some(deadline.prepared()),
+                    PreparedRun::Clause(clause) => clause.deadline = Some(deadline.prepared().isolated()),
                     _ => {}
                 }
                 prepared
@@ -8126,6 +8145,7 @@ fn prepare_complete_run(
         )?;
         let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         return Ok(PreparedRun::Clause(Box::new(PreparedClauseRun {
+            deadline: None,
             emit_output_bytes: fsl_package_base::internal::emit_limit_values(
                 &overrides::item_limits(overrides).subject.emit,
             )

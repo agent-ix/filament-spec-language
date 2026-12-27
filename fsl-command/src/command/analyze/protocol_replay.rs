@@ -158,7 +158,7 @@ impl PreparedProtocolReplay {
         let ledger = SettledLedger::default();
         self.deadline.run(|deadline| {
             let cancel = deadline.cancel();
-            with_parent_cancel(parent, cancel, || {
+            deadline::with_parent_cancel(parent, cancel, || {
                 let executed = match self.admission {
                     Admission::Open { request, cause } => settle_unadmitted_analyze(
                         &request,
@@ -220,32 +220,4 @@ impl PreparedProtocolReplay {
             })
         })
     }
-}
-
-/// Relay the caller's first observed cause while native code holds its own
-/// row-local handle. The relay never polls or cancels the parent itself.
-fn with_parent_cancel<T>(parent: &Cancel, row: &Cancel, work: impl FnOnce() -> T) -> T {
-    if let Some(cause) = parent.cause() {
-        row.cancel(cause);
-        return work();
-    }
-    std::thread::scope(|scope| {
-        let (done, pending) = std::sync::mpsc::channel::<()>();
-        scope.spawn(move || loop {
-            if let Some(cause) = parent.cause() {
-                row.cancel(cause);
-                break;
-            }
-            match pending.recv_timeout(Duration::from_millis(1)) {
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                _ => break,
-            }
-        });
-        let result = work();
-        drop(done);
-        if let Some(cause) = parent.cause() {
-            row.cancel(cause);
-        }
-        result
-    })
 }
