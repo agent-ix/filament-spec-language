@@ -557,6 +557,8 @@ fn a_reversed_later_sample_error_is_discarded_after_the_decision() {
 struct BooleanAudit {
     committed: Vec<(AuditSample, bool)>,
     rechecked: Vec<AuditSample>,
+    inactive_trace: Option<u64>,
+    cancel_on_recheck: bool,
 }
 
 fn boolean_evaluation(value: bool) -> filament_eval::Evaluation {
@@ -578,8 +580,10 @@ impl InterpreterAudit for BooleanAudit {
         drawn: &Drawn,
         _numbers: &Numbers<'_>,
     ) -> Result<(), Stop> {
-        let Sample::Event(primary) = drawn.sample else {
-            panic!("expected a Boolean sample");
+        let primary = match drawn.sample {
+            Sample::Event(holds) | Sample::Measured { holds, .. } => holds,
+            Sample::NotActivated => false,
+            _ => panic!("expected an activation or Boolean sample"),
         };
         self.committed.push((sample, primary));
         Ok(())
@@ -588,21 +592,26 @@ impl InterpreterAudit for BooleanAudit {
     fn recheck(
         &mut self,
         sample: AuditSample,
-        _numbers: &Numbers<'_>,
+        numbers: &Numbers<'_>,
     ) -> Result<(), AuditReplayFailure> {
         self.rechecked.push(sample);
+        if self.cancel_on_recheck {
+            let cause = CancelCause::Requested;
+            numbers.bounds().cancel().cancel(cause);
+            return Err(AuditReplayFailure::Stopped(Stop::Cancelled { cause }));
+        }
         let (_, primary) = self
             .committed
             .iter()
             .find(|(recorded, _)| *recorded == sample)
             .expect("recheck names an admitted sample");
-        // The fixture's independently read claim always holds.
-        if *primary {
+        let interpreter = self.inactive_trace != Some(sample.trace);
+        if *primary == interpreter {
             return Ok(());
         }
         Err(AuditReplayFailure::Different(Box::new(AuditDifference {
             primary: Ok(boolean_evaluation(*primary)),
-            interpreter: Ok(boolean_evaluation(true)),
+            interpreter: Ok(boolean_evaluation(interpreter)),
         })))
     }
 }
@@ -733,6 +742,86 @@ fn interpreter_audit_rejects_invalid_counts_and_faults_on_wrong_primary_result()
             filament_exact::Value::Boolean(true)
         ))
     ));
+}
+
+#[trace("FR-1055-AC-2")]
+#[test]
+fn interpreter_audit_includes_inactive_quantile_draws_past_the_counted_target() {
+    let claim = four_sample_claim(
+        ClaimForm::Quantile,
+        3,
+        ratio(1, 2),
+        ratio(3, 10),
+        ratio(2, 5),
+    );
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let request = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
+    let mut primary = ByInitial(|_, trace| {
+        if trace == 0 {
+            Sample::NotActivated
+        } else {
+            Sample::Measured {
+                holds: true,
+                value: MeasureValue::Value(int(1)),
+            }
+        }
+    });
+    let mut audit = BooleanAudit {
+        inactive_trace: Some(0),
+        ..BooleanAudit::default()
+    };
+    let verdict = completed(
+        check_sampled_audited(request, &mut primary, Some(5), &mut audit, &num())
+            .expect("there are five eligible draws"),
+    );
+    assert_eq!((verdict.basis.samples, verdict.basis.draws), (4, 5));
+    assert_eq!(
+        audit
+            .rechecked
+            .iter()
+            .map(|sample| sample.trace)
+            .collect::<Vec<_>>(),
+        [0, 1, 2, 3, 4]
+    );
+}
+
+#[trace("FR-1055-AC-3")]
+#[test]
+fn interpreter_audit_cancellation_stops_before_the_next_recheck_or_a_verdict() {
+    let claim = half_claim();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let request = request(&claim, &tests, StatisticalMethod::Okamoto, &sampler);
+    let mut primary = fixed(Ok(Sample::Event(true)));
+    let mut audit = BooleanAudit {
+        cancel_on_recheck: true,
+        ..BooleanAudit::default()
+    };
+    let fixture = Fixture::new();
+    let outcome = check_sampled_audited(
+        request,
+        &mut primary,
+        Some(3),
+        &mut audit,
+        &fixture.numbers(),
+    )
+    .expect("a cancelled recheck is a stop");
+    let StatisticalOutcome::Stopped {
+        stop: StatisticalStop::Stopped(stop),
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the cancelled audit must end without a verdict, got {outcome:?}");
+    };
+    assert_eq!(stop.cause, StopCause::Cancelled);
+    assert_eq!(
+        (partial.samples, partial.draws),
+        (primary.calls, primary.calls)
+    );
+    assert_eq!(provenance.tests[0].traces.count, primary.calls);
+    assert_eq!(audit.rechecked.len(), 1);
 }
 
 /// FR-191-AC-6: witnesses belong to the committed trace prefix at each

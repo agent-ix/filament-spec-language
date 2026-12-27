@@ -242,7 +242,8 @@ fn admission_refused(
 /// # Errors
 ///
 /// [`UnsettledRefusal`] for a `NotStatistical`, `RequiresBound`,
-/// `Admission`, `Symmetry`, `Workers` or `AuditCount` refusal, which settles no terminal record.
+/// `Admission`, `Symmetry`, `Workers`, `AuditCount` or `AuditFault` refusal,
+/// which settles no terminal record.
 #[implements("FR-192-AC-1", "FR-192-AC-7", "FR-875-AC-5")]
 pub fn settle_statistical_refusal(
     refusal: StatisticalRefusal,
@@ -287,13 +288,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::AuditMethod(_) => statistical_record_of(TerminalValue::Unsupported(
             UnavailabilityCause::BackendAbsent,
         )),
-        StatisticalRefusal::AuditFault(_) => statistical_record_failed(
-            filament_semantic_value::catalog::InternalFault::new(
-                "statistical",
-                "interpreter-audit-disagrees",
-            )
-            .catalog_code(),
-        ),
+        StatisticalRefusal::AuditFault(fault) => return Err(UnsettledRefusal::AuditFault(fault)),
         StatisticalRefusal::ConfidenceBeyondPrecision => statistical_record_of(
             TerminalValue::Unsupported(UnavailabilityCause::ConfidenceBeyondPrecision),
         ),

@@ -1213,7 +1213,11 @@ impl Plan<'_> {
                 }
             }
         }
-        if let (Some(audit), Some(fixed)) = (&audit, fixed) {
+        // A quantile can commit draws that do not activate. Its counted
+        // target does not bound the eligible draws in the finished prefix.
+        if let (Some(audit), Some(fixed), ClaimForm::Probability | ClaimForm::MeanOfFraction) =
+            (&audit, fixed, claim.form())
+        {
             audit.admit(fixed)?;
         }
         let stride = u64::from(self.tests);

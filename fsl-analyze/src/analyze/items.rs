@@ -2960,7 +2960,7 @@ fn preparation_stop_refusal(stop: &filament_exact::Stop) -> Refusal {
 
 /// An EN-4 refusal: FR-192's map settles most; the rest are the "Engine
 /// refusals" rows.
-#[implements("FR-1055-AC-2", "FR-1055-AC-3")]
+#[implements("FR-1055-AC-2")]
 pub(super) fn statistical_refusal(
     refusal: fsl_replay::statistical::StatisticalRefusal,
     exec: &fsl_foundation::exec::Exec<'_>,
@@ -2989,13 +2989,6 @@ pub(super) fn statistical_refusal(
                 INVALID_VALUE,
                 detail,
             )
-        }
-        R::AuditFault(fault) => {
-            let mut detail = serde_json::Map::new();
-            detail.insert("seed".to_owned(), serde_json::json!(fault.sample.seed));
-            detail.insert("test".to_owned(), serde_json::json!(fault.sample.test));
-            detail.insert("trace".to_owned(), serde_json::json!(fault.sample.trace));
-            Refusal::failed_with_detail(BROKEN, detail)
         }
         R::RequiresBound(_) => Refusal::RequiresBound,
         R::NotStatistical { .. } => Refusal::NotStatistical,

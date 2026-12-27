@@ -1866,6 +1866,47 @@ fn statistical_interpreter_audit_setting_from_source() {
     assert!(item.get("verdict").is_none(), "{item}");
 }
 
+#[trace("FR-1055-AC-3")]
+#[test]
+fn statistical_interpreter_audit_fault_keeps_its_coordinates_and_evaluations() {
+    use fsl_replay::settle::{settle_statistical_refusal, UnsettledRefusal};
+    use fsl_replay_base::statistical::vocabulary::{
+        AuditDifference, AuditFault, AuditSample, StatisticalRefusal,
+    };
+
+    let evaluation = |value| filament_eval::Evaluation {
+        outcome: filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+            filament_exact::Value::Boolean(value),
+        )),
+        location: None,
+        losses: Vec::new(),
+        stop: None,
+        peak_live_occurrences: 0,
+    };
+    let sample = AuditSample {
+        seed: 7,
+        test: 2,
+        trace: 11,
+    };
+    let fault = Box::new(AuditFault {
+        sample,
+        difference: AuditDifference {
+            primary: Ok(evaluation(false)),
+            interpreter: Ok(evaluation(true)),
+        },
+    });
+    let original = std::ptr::from_ref(fault.as_ref());
+    let result = settle_statistical_refusal(
+        StatisticalRefusal::AuditFault(fault),
+        &TestRoot::new().exec(),
+    );
+    let Err(UnsettledRefusal::AuditFault(fault)) = result else {
+        panic!("an audit fault must retain its original typed evidence without settling a record");
+    };
+    assert_eq!(fault.sample, sample);
+    assert!(std::ptr::eq(original, fault.as_ref()));
+}
+
 /// FR-741-AC-4, FR-191-AC-1: a claim whose indifference region (0.00005)
 /// makes the fixed sample count about 9.2e8, far above the default
 /// `max_samples`, settles `incomplete` before any sample, naming the limit,

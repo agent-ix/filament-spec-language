@@ -8,7 +8,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, ExpansionLimits};
 use fsl_eval::simulation::ExpansionFailure;
 use ix_trace_rs::implements;
 
-use crate::statistical::vocabulary::AuditSampleCount;
+use crate::statistical::vocabulary::{AuditFault, AuditSampleCount};
 use crate::statistical::{ClaimForm, StatisticalMethod};
 
 /// The FR-120 limits of a statistical request's subject: the configured
@@ -60,6 +60,9 @@ pub enum UnsettledRefusal {
     /// The audit count was invalid for the statistical request (FR-1055).
     #[error(transparent)]
     AuditCount(AuditSampleCount),
+    /// An audited run faulted without a statistical terminal verdict.
+    #[error(transparent)]
+    AuditFault(Box<AuditFault>),
     /// FR-192's `NotStatistical` row: a negotiation outcome.
     #[error(transparent)]
     NotStatistical(NotStatisticalRequest),
@@ -98,6 +101,7 @@ impl UnsettledRefusal {
             Self::PredicateShared(outcome) => outcome.as_ref(),
             Self::Workers
             | Self::AuditCount(_)
+            | Self::AuditFault(_)
             | Self::NotStatistical(_)
             | Self::RequiresBound
             | Self::Admission
