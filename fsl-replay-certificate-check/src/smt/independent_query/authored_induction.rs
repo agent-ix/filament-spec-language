@@ -3,12 +3,11 @@
 
 mod read;
 
-use super::script::{Comparison, Script, Sort, Term};
+use super::script::{Comparison, Script, Sort, Term, MAX_SCRIPT_BYTES};
 use crate::certificate::exact_ops::{self, Route};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::{length_amount, Integer, IntegerArithmetic, Stop, StorageLease};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::smt::SmtEncodingLimits;
 use ix_trace_rs::implements;
 use std::rc::Rc;
 
@@ -26,6 +25,9 @@ impl From<Stop> for AuthoredQueryFailure {
 
 type Result<T> = std::result::Result<T, AuthoredQueryFailure>;
 
+// The authored-induction fragment's finite expression projection ceiling.
+const MAX_EXPRESSION_WORK: u64 = 1 << 16;
+
 pub(crate) struct AuthoredQueries {
     pub(crate) parts: [Vec<u8>; 2],
     _held: StorageLease,
@@ -37,9 +39,8 @@ pub(crate) fn encode_authored_queries(
     occurrence: &OccurrenceKey,
     route: &dyn Route,
 ) -> Result<AuthoredQueries> {
-    let limits = SmtEncodingLimits::default();
     let mut meter = Meter {
-        remaining: limits.max_applications,
+        remaining: MAX_EXPRESSION_WORK,
         held: route.storage().reserve(0)?,
         route,
     };
@@ -90,7 +91,7 @@ pub(crate) fn encode_authored_queries(
     ]);
 
     let mut parts = [Vec::new(), Vec::new()];
-    let mut remaining = limits.max_script_bytes;
+    let mut remaining = length_amount(MAX_SCRIPT_BYTES);
     for ((arity, predicate), part) in [(1, base), (2, step)].into_iter().zip(&mut parts) {
         meter.fund_print(&predicate)?;
         let mut script = Script::with_max_bytes(remaining);
@@ -233,13 +234,16 @@ fn integer_term(value: Integer) -> Term {
 
 fn compare(left: Term, right: Term, strict: bool, route: &dyn Route) -> Result<Term> {
     let le = Comparison::LessOrEqual;
-    if let (Some((lvar, lvalue)), Some((rvar, mut rvalue))) =
+    if let (Some((lvar, lvalue)), Some((rvar, rvalue))) =
         (affine(&left, route)?, affine(&right, route)?)
     {
-        let subtract = |a, b| exact_ops::integer(IntegerArithmetic::Subtract(a, b), route);
-        if strict {
-            rvalue = subtract(&rvalue, &Integer::one())?;
-        }
+        let rvalue = if strict {
+            exact_ops::integer(IntegerArithmetic::Subtract(&rvalue, &Integer::one()), route)?
+        } else {
+            rvalue
+        };
+        let subtract =
+            |a: &Integer, b: &Integer| exact_ops::integer(IntegerArithmetic::Subtract(a, b), route);
         match (lvar, rvar) {
             (Some(left), None) => {
                 return Ok(
