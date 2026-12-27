@@ -5,17 +5,17 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use filament_contract_model::{
-    CheckedAbstractionFrame, CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence,
-    CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedAbstractionFrame, CheckedNodeId, CheckedOccurrence, CheckedPackageV2,
+    CheckedSemanticNodeV2, CheckedTerm,
 };
-use filament_exact::{StopRecord, Value};
+use filament_exact::{StopRecord, Value, ValueType};
 use ix_trace_rs::implements;
 
 use crate::inventory::ProofTool;
 use crate::law::Law;
 use crate::product::{Lane, Product, ProductDraft};
 use crate::rule::RuleKind;
-use crate::shape::{Field, Shape, Size};
+use crate::shape::{Field, FieldInput, Shape, Size};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Arena(u64);
@@ -313,16 +313,34 @@ impl<'a, Members: ?Sized, Bindings: ?Sized, Scope: ?Sized> Selected<'a, Members,
     }
 }
 
-/// One original typed access, with its complete resolution context.
-#[derive(Debug)]
-pub struct Site<'a> {
-    pub(crate) occurrence: Occurrence<'a>,
-    pub(crate) phase: Phase,
-    pub(crate) lane: u32,
-    pub(crate) shape: ShapeId,
+/// The original occurrence and the adapter's typed borrows for an evaluation site.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadSite<'a> {
+    occurrence: Occurrence<'a>,
+    phase: Phase,
+    lane: u32,
+    path: &'a CheckedTerm,
+    domain: &'a ValueType,
 }
 
-impl<'a> Site<'a> {
+impl<'a> ReadSite<'a> {
+    /// Retain the exact access term and positional domain supplied by the checked reader.
+    pub const fn project(
+        occurrence: Occurrence<'a>,
+        phase: Phase,
+        lane: u32,
+        path: &'a CheckedTerm,
+        domain: &'a ValueType,
+    ) -> Self {
+        Self {
+            occurrence,
+            phase,
+            lane,
+            path,
+            domain,
+        }
+    }
+
     /// The selected occurrence for this access.
     pub const fn occurrence(&self) -> Occurrence<'a> {
         self.occurrence
@@ -336,16 +354,39 @@ impl<'a> Site<'a> {
         self.lane
     }
     /// The original checked access path.
-    pub fn path(&self) -> &'a [CheckedNodePathSegment] {
-        &self.occurrence.node().path
-    }
-    /// The semantic shape.
-    pub const fn shape(&self) -> ShapeId {
-        self.shape
+    pub const fn path(&self) -> &'a CheckedTerm {
+        self.path
     }
     /// The checked domain at the site.
-    pub const fn domain(&self) -> &'a CheckedNodeId {
-        &self.occurrence.original().semantic_type
+    pub const fn domain(&self) -> &'a ValueType {
+        self.domain
+    }
+
+    fn same(self, other: Self) -> bool {
+        self.occurrence.same(other.occurrence)
+            && self.phase == other.phase
+            && self.lane == other.lane
+            && std::ptr::eq(self.path, other.path)
+            && std::ptr::eq(self.domain, other.domain)
+    }
+}
+
+/// A source site whose original accessed value has one semantic shape.
+#[derive(Debug)]
+pub struct Site<'a> {
+    read: ReadSite<'a>,
+    shape: ShapeId,
+}
+
+impl<'a> Site<'a> {
+    /// The original typed path, domain and observation context.
+    pub const fn read(&self) -> ReadSite<'a> {
+        self.read
+    }
+
+    /// The semantic shape of the original site.
+    pub const fn shape(&self) -> ShapeId {
+        self.shape
     }
 }
 
@@ -422,6 +463,18 @@ pub enum Invocation<'a, Snapshot, Abi> {
     Call(&'a Snapshot, Resolved<'a, Abi>),
 }
 
+/// Read-only projection supplied by the adapter for the one original checked
+/// member and its resolved invocation. A production consumer specifies that
+/// adapter's concrete type as its source.
+pub trait MemberSource<'a, Snapshot, Abi> {
+    /// The original selected member occurrence.
+    fn original(&self) -> Occurrence<'a>;
+    /// The complete ordered checked census of original read paths and domains.
+    fn reads(&self) -> &[ReadSite<'a>];
+    /// The original input-only or resolved code invocation for this member.
+    fn invocation(&self) -> &Invocation<'a, Snapshot, Abi>;
+}
+
 /// The effect comparison sites in their original order.
 #[derive(Debug)]
 pub struct EffectSet {
@@ -448,37 +501,40 @@ impl EffectSet {
 /// ```
 #[derive(Debug)]
 pub struct PreparedMember<'a, Job, Snapshot, Abi> {
-    pub(crate) job: &'a Job,
-    pub(crate) invocation: Invocation<'a, Snapshot, Abi>,
-    pub(crate) reads: Box<[SiteId]>,
-    pub(crate) program: &'a Program<'a>,
-    pub(crate) effects: &'a EffectSet,
+    job: &'a Job,
+    invocation: &'a Invocation<'a, Snapshot, Abi>,
+    program: &'a Program<'a>,
 }
 
 impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     /// Join an original reader-owned job to the lowering of its exact occurrence.
     ///
-    /// The concrete adapter owns the correspondence between `job` and
-    /// `occurrence`, and between the resolved call and source snapshot.
+    /// The concrete adapter supplies its original occurrence, read census and
+    /// resolved invocation together. The consumer uses that concrete type.
     #[implements("FSpec-FR-840-AC-6")]
-    pub fn project(
-        job: &'a Job,
-        occurrence: Occurrence<'a>,
-        program: &'a Program<'a>,
-        reads: Box<[SiteId]>,
-        invocation: Invocation<'a, Snapshot, Abi>,
-    ) -> Result<Self, Diagnostic<'a>> {
-        if !program.original.same(occurrence)
-            || reads.iter().any(|site| program.site(*site).is_none())
+    pub fn project(job: &'a Job, program: &'a Program<'a>) -> Result<Self, Diagnostic<'a>>
+    where
+        Job: MemberSource<'a, Snapshot, Abi>,
+    {
+        let original = job.original();
+        if !program.original.same(original) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original));
+        }
+        let invocation = job.invocation();
+        if program.invokes_implementation != matches!(invocation, Invocation::Call(..))
+            || !program
+                .reads()
+                .map(Site::read)
+                .zip(job.reads())
+                .all(|(checked, original)| checked.same(*original))
+            || program.reads.len() != job.reads().len()
         {
-            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, occurrence));
+            return Err(Diagnostic::at(DiagnosticCode::InvalidProgram, original));
         }
         Ok(Self {
             job,
             invocation,
-            reads,
             program,
-            effects: &program.effects,
         })
     }
 
@@ -488,15 +544,11 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     }
     /// The one owed invocation or input-only reading.
     pub const fn invocation(&self) -> &Invocation<'a, Snapshot, Abi> {
-        &self.invocation
+        self.invocation
     }
     /// The original checked reads in evaluation order.
     pub fn reads(&self) -> impl ExactSizeIterator<Item = &'a Site<'a>> + '_ {
-        self.reads.iter().map(|id| {
-            self.program
-                .site(*id)
-                .expect("prepared read belongs to the original immutable program")
-        })
+        self.program.reads()
     }
     /// The sealed semantic program used by this member.
     pub const fn program(&self) -> &'a Program<'a> {
@@ -504,7 +556,7 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     }
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
-        self.effects
+        &self.program.effects
     }
 }
 
@@ -736,6 +788,9 @@ pub struct Program<'a> {
     original: Occurrence<'a>,
     shapes: Box<[Shape<'a>]>,
     sites: Box<[Site<'a>]>,
+    reads: Box<[SiteId]>,
+    fields: Box<[FieldInput<'a>]>,
+    invokes_implementation: bool,
     laws: Box<[Law<'a>]>,
     blocks: Box<[Block<'a>]>,
     entry: BlockId,
@@ -778,6 +833,15 @@ impl<'a> Program<'a> {
     /// Every typed site in arena order.
     pub fn sites(&self) -> &[Site<'a>] {
         &self.sites
+    }
+    /// The complete original read census, in checked order.
+    pub fn reads(&self) -> impl ExactSizeIterator<Item = &Site<'a>> + '_ {
+        self.reads.iter().map(|id| &self.sites[id.index as usize])
+    }
+    /// The backed original name, owner and position of a field.
+    pub fn field_identity(&self, id: FieldId) -> Option<FieldInput<'a>> {
+        owns(self.id.arena, id.arena, id.index, self.fields.len())
+            .then(|| self.fields[id.index as usize])
     }
     /// Every used law in arena order.
     pub fn laws(&self) -> &[Law<'a>] {
@@ -1064,6 +1128,8 @@ pub struct ProgramBuilder<'a> {
     kind: RuleKind,
     shapes: Vec<Option<Shape<'a>>>,
     sites: Vec<Site<'a>>,
+    reads: Vec<SiteId>,
+    invokes_implementation: bool,
     laws: Vec<Law<'a>>,
     blocks: Vec<Option<Block<'a>>>,
     calls: Vec<Occurrence<'a>>,
@@ -1071,7 +1137,7 @@ pub struct ProgramBuilder<'a> {
     products: Vec<Product>,
     constants: Vec<&'a Value>,
     slots: Vec<ShapeId>,
-    fields: u32,
+    fields: Vec<FieldInput<'a>>,
     goals: u32,
     abi_types: u32,
     effects: Vec<SiteId>,
@@ -1083,6 +1149,7 @@ impl<'a> ProgramBuilder<'a> {
         original: Occurrence<'a>,
         kind: RuleKind,
         bounds: Bounds,
+        invokes_implementation: bool,
     ) -> Result<Self, Diagnostic<'a>> {
         Ok(Self {
             arena: Arena::allocate()?,
@@ -1091,6 +1158,8 @@ impl<'a> ProgramBuilder<'a> {
             bounds,
             shapes: Vec::new(),
             sites: Vec::new(),
+            reads: Vec::new(),
+            invokes_implementation,
             laws: Vec::new(),
             blocks: Vec::new(),
             calls: Vec::new(),
@@ -1098,7 +1167,7 @@ impl<'a> ProgramBuilder<'a> {
             products: Vec::new(),
             constants: Vec::new(),
             slots: Vec::new(),
-            fields: 0,
+            fields: Vec::new(),
             goals: 0,
             abi_types: 0,
             effects: Vec::new(),
@@ -1142,15 +1211,19 @@ impl<'a> ProgramBuilder<'a> {
     /// Associate a field with one original child shape.
     pub fn field(
         &mut self,
+        original: FieldInput<'a>,
         shape: ShapeId,
         presence: crate::shape::Presence,
     ) -> Result<Field, Diagnostic<'a>> {
         self.require(shape.arena, shape.index, self.shapes.len())?;
-        let index = self.fields;
-        self.fields = self
-            .fields
-            .checked_add(1)
-            .ok_or_else(|| self.diagnostic(DiagnosticCode::Capacity))?;
+        match original {
+            FieldInput::Named { declaration, .. } | FieldInput::Position { declaration, .. } => {
+                self.require_origin(declaration)?;
+            }
+            FieldInput::BuiltinPayload(_) => {}
+        }
+        let index = self.next(self.fields.len())?;
+        self.fields.push(original);
         Ok(Field {
             name: FieldId {
                 arena: self.arena,
@@ -1168,7 +1241,7 @@ impl<'a> ProgramBuilder<'a> {
         payload: Box<[Field]>,
     ) -> Result<crate::shape::Arm, Diagnostic<'a>> {
         for field in &payload {
-            self.require(field.name.arena, field.name.index, self.fields as usize)?;
+            self.require(field.name.arena, field.name.index, self.fields.len())?;
         }
         Ok(crate::shape::Arm {
             tag: crate::shape::Tag(position),
@@ -1187,25 +1260,24 @@ impl<'a> ProgramBuilder<'a> {
         })
     }
 
-    /// Preserve one original read site and its phase and lane.
-    pub fn site(
-        &mut self,
-        occurrence: Occurrence<'a>,
-        phase: Phase,
-        lane: u32,
-        shape: ShapeId,
-    ) -> Result<SiteId, Diagnostic<'a>> {
-        self.require_origin(occurrence)?;
+    /// Preserve one original typed site and its phase and lane.
+    pub fn site(&mut self, read: ReadSite<'a>, shape: ShapeId) -> Result<SiteId, Diagnostic<'a>> {
+        self.require_origin(read.occurrence())?;
         self.require(shape.arena, shape.index, self.shapes.len())?;
         let arena = self.arena;
         let index = self.next(self.sites.len())?;
-        self.sites.push(Site {
-            occurrence,
-            phase,
-            lane,
-            shape,
-        });
+        self.sites.push(Site { read, shape });
         Ok(SiteId { arena, index })
+    }
+
+    /// Record an original read in the checked member's census.
+    pub fn record_read(&mut self, site: SiteId) -> Result<(), Diagnostic<'a>> {
+        self.require(site.arena, site.index, self.sites.len())?;
+        if self.reads.contains(&site) {
+            return Err(self.diagnostic(DiagnosticCode::DuplicateMember));
+        }
+        self.reads.push(site);
+        Ok(())
     }
 
     /// Record an effect comparison in the checked operation's order.
@@ -1499,6 +1571,7 @@ impl<'a> ProgramBuilder<'a> {
         }
         let mut reached = HashSet::new();
         let mut goals = HashSet::new();
+        let mut reads = HashSet::new();
         let mut pending = vec![entry];
         while let Some(id) = pending.pop() {
             if !reached.insert(id) {
@@ -1511,10 +1584,16 @@ impl<'a> ProgramBuilder<'a> {
                         return Err(duplicate);
                     }
                 }
+                if matches!(instruction.operation, Op::Read) {
+                    reads.insert(instruction.site);
+                }
                 pending.extend(instruction.children.iter().map(|(child, _)| *child));
             }
         }
         if goals.len() != self.goals as usize {
+            return Err(missing);
+        }
+        if reads.len() != self.reads.len() || !self.reads.iter().all(|site| reads.contains(site)) {
             return Err(missing);
         }
         let mut definitions = HashSet::new();
@@ -1564,6 +1643,9 @@ impl<'a> ProgramBuilder<'a> {
             original: self.original,
             shapes,
             sites: self.sites.into(),
+            reads: self.reads.into(),
+            fields: self.fields.into(),
+            invokes_implementation: self.invokes_implementation,
             laws: self.laws.into(),
             blocks,
             entry,
@@ -1606,7 +1688,7 @@ impl<'a> ProgramBuilder<'a> {
         match &input.operation {
             Op::Const(id) => self.require(id.arena, id.index, self.constants.len()),
             Op::Construct(id) => self.require(id.arena, id.index, self.shapes.len()),
-            Op::Select(id) => self.require(id.arena, id.index, self.fields as usize),
+            Op::Select(id) => self.require(id.arena, id.index, self.fields.len()),
             Op::Apply(id) => self.require(id.arena, id.index, self.laws.len()),
             Op::Call(id) => self.require(id.arena, id.index, self.calls.len()),
             Op::Iterate(id) => self.require(id.arena, id.index, self.bounds.sizes.len()),
@@ -1632,7 +1714,7 @@ impl<'a> ProgramBuilder<'a> {
                 }
                 Ok(())
             }
-            Op::Observe(phase) if children == 0 && *phase == site.phase => Ok(()),
+            Op::Observe(phase) if children == 0 && *phase == site.read().phase() => Ok(()),
             Op::Read
                 if input.inputs.is_empty()
                     && children == 0

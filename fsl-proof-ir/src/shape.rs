@@ -113,6 +113,29 @@ pub enum UnicodeProfile {
     Raw,
 }
 
+/// The original identity of a field before allocating its program-local ID.
+#[derive(Clone, Copy, Debug)]
+pub enum FieldInput<'a> {
+    /// A named field of the checked record or union declaration.
+    Named {
+        /// The checked owner of the field.
+        declaration: Declaration<'a>,
+        /// The original authored name.
+        name: &'a str,
+        /// Its checked position.
+        position: u32,
+    },
+    /// An unnamed tuple or union-payload position.
+    Position {
+        /// The checked owner of the position.
+        declaration: Declaration<'a>,
+        /// The original declared position.
+        position: u32,
+    },
+    /// A position in a built-in option or JSON payload.
+    BuiltinPayload(u32),
+}
+
 /// An exact declared field in a product or sum payload.
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -193,6 +216,11 @@ pub struct ReferenceDomain<'a> {
 }
 
 impl<'a> ReferenceDomain<'a> {
+    /// Borrow the checked target and population from their original admission.
+    pub const fn project(target: &'a EffectiveId, population: &'a PopulationId) -> Self {
+        Self { target, population }
+    }
+
     /// The declared target; runtime liveness is a separate observation.
     pub const fn target(&self) -> &'a EffectiveId {
         self.target
@@ -469,8 +497,17 @@ mod tests {
         }
         check!(
             fixture::map(MapType::new(ValueType::String, ValueType::Boolean, Some(bound)).unwrap()),
-            ShapeInput::Map(_)
+            ShapeInput::Map(map)
+                if map.bound() == Some(bound)
+                    && matches!(map.key(), ValueType::String)
+                    && matches!(map.values(), ValueType::Boolean)
         );
+        let population =
+            PopulationId::construct(node("Objects"), &fixture::bounds(), &fixture::storage())
+                .unwrap();
+        let domain = ReferenceDomain::project(&reference, &population);
+        assert!(std::ptr::eq(domain.target(), &reference));
+        assert!(std::ptr::eq(domain.population(), &population));
         check!(ValueType::Reference(reference), ShapeInput::Ref(_));
         check!(
             ValueType::Population(Some(2)),

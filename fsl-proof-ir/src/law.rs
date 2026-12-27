@@ -174,6 +174,25 @@ mod tests {
         })
     }
 
+    fn adr_recipe(ordinal: usize) -> Recipe {
+        // ADR-005 §5.2 defines these spans independently of the signature rows.
+        match ordinal {
+            1..=6 => Recipe::Boolean,
+            7..=19 => Recipe::Integral,
+            20..=30 => Recipe::Fraction,
+            31..=41 => Recipe::Decimal,
+            42..=56 => Recipe::Quantity,
+            57..=77 => Recipe::Ieee,
+            78..=98 => Recipe::Text,
+            99..=124 => Recipe::Identity,
+            125..=139 => Recipe::Control,
+            140..=167 => Recipe::Collection,
+            168..=175 | 197 => Recipe::Invocation,
+            176..=196 | 198 => Recipe::Temporal,
+            _ => panic!("no ADR-005 recipe for row {ordinal}"),
+        }
+    }
+
     #[test]
     #[trace("FSpec-FR-840-AC-1")]
     fn the_generated_catalog_is_closed_and_signatures_preserve_the_row() {
@@ -181,9 +200,17 @@ mod tests {
         let published = catalog["operations"].as_array().unwrap();
         assert_eq!(published.len(), OperationId::ALL.len());
         let mut identities = BTreeSet::new();
-        for (operation, published) in OperationId::ALL.into_iter().zip(published) {
+        for (position, (operation, published)) in
+            OperationId::ALL.into_iter().zip(published).enumerate()
+        {
             let signature = operation.signature();
             assert!(identities.insert(signature.identity));
+            assert_eq!(
+                operation.recipe(),
+                adr_recipe(position + 1),
+                "{}",
+                signature.identity
+            );
             let mut original = published.clone();
             for constraint in original["constraints"].as_array_mut().unwrap() {
                 if constraint.get("operands").is_none() {

@@ -5,7 +5,7 @@ use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 
 use super::*;
-use crate::shape::{Presence, SumDeclaration};
+use crate::shape::{FieldInput, Presence, SumDeclaration};
 use crate::visit::{walk, Edge, Event, VisitRefusal};
 
 fn selected(package: &CheckedPackageV2) -> Occurrence<'_> {
@@ -23,13 +23,14 @@ struct Draft<'a> {
 }
 
 impl<'a> Draft<'a> {
-    fn open(original: Occurrence<'a>) -> Self {
+    fn open(original: Occurrence<'a>, domain: &'a ValueType, linked: bool) -> Self {
         let bounds = Bounds::admit(Box::new([]), Box::new([]), 5, None).unwrap();
-        let mut builder = ProgramBuilder::new(original, RuleKind::Value, bounds).unwrap();
+        let mut builder = ProgramBuilder::new(original, RuleKind::Value, bounds, linked).unwrap();
         let boolean = builder.reserve_shape().unwrap();
         builder.define_shape(boolean, Shape::Bool).unwrap();
         let predicate = builder.slot(boolean).unwrap();
-        let read = builder.site(original, Phase::Entry, 0, boolean).unwrap();
+        let site = ReadSite::project(original, Phase::Entry, 0, &original.original().body, domain);
+        let read = builder.site(site, boolean).unwrap();
         let entry = builder.reserve_block().unwrap();
         Self {
             builder,
@@ -57,18 +58,25 @@ impl<'a> Draft<'a> {
     }
 
     fn finish(mut self) -> Program<'a> {
+        self.builder.record_read(self.read).unwrap();
+        let read = self
+            .builder
+            .instruction(InstructionInput {
+                operation: Op::Read,
+                inputs: Box::new([]),
+                outputs: Box::new([(self.predicate, self.boolean)]),
+                children: Box::new([]),
+                site: self.read,
+                origin: self.original,
+            })
+            .unwrap();
         let goal = self.builder.goal().unwrap();
         let assertion = self
             .instruction(Op::Assert(goal), Box::new([self.predicate]))
             .unwrap();
         let exit = self.instruction(Op::Return, Box::new([])).unwrap();
         self.builder
-            .define_block(
-                self.entry,
-                Box::new([(self.predicate, self.boolean)]),
-                Box::new([assertion]),
-                exit,
-            )
+            .define_block(self.entry, Box::new([]), Box::new([read, assertion]), exit)
             .unwrap();
         self.builder.seal(self.entry).unwrap()
     }
@@ -123,8 +131,9 @@ impl Emit for TestEmitter {
 fn material_always_carries_the_program_from_the_concrete_plan() {
     let package = crate::test_support::checked_package();
     let occurrence = selected(&package);
-    let program = Draft::open(occurrence).finish();
-    let other_program = Draft::open(occurrence).finish();
+    let domain = ValueType::Boolean;
+    let program = Draft::open(occurrence, &domain, false).finish();
+    let other_program = Draft::open(occurrence, &domain, false).finish();
     let material = program.material(TestPlan(program.id())).unwrap();
     assert!(std::ptr::eq(material.program(), &program));
     assert_eq!(TestEmitter.emit(&material).unwrap(), program.id());
@@ -132,15 +141,69 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
         program.material(TestPlan(other_program.id())),
         Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
-    let other_package = crate::test_support::checked_package();
-    let wrong_occurrence = selected(&other_package);
+}
+
+struct Member<'a> {
+    original: Occurrence<'a>,
+    reads: &'a [ReadSite<'a>],
+    invocation: Invocation<'a, (), ()>,
+}
+
+impl<'a> MemberSource<'a, (), ()> for Member<'a> {
+    fn original(&self) -> Occurrence<'a> {
+        self.original
+    }
+
+    fn reads(&self) -> &[ReadSite<'a>] {
+        self.reads
+    }
+
+    fn invocation(&self) -> &Invocation<'a, (), ()> {
+        &self.invocation
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn prepared_member_uses_its_owners_reads_and_invocation() {
+    let package = crate::test_support::checked_package();
+    let occurrence = selected(&package);
+    let domain = ValueType::Boolean;
+    let program = Draft::open(occurrence, &domain, false).finish();
+    let linked = Draft::open(occurrence, &domain, true).finish();
+    let exact = [program.reads().next().unwrap().read()];
+    let member = Member {
+        original: occurrence,
+        reads: &exact,
+        invocation: Invocation::InputsOnly,
+    };
+    let prepared = PreparedMember::project(&member, &program).unwrap();
+    assert!(std::ptr::eq(prepared.job(), &member));
+    assert!(std::ptr::eq(
+        prepared.reads().next().unwrap().read().path(),
+        &occurrence.original().body
+    ));
+    assert!(std::ptr::eq(
+        prepared.reads().next().unwrap().read().domain(),
+        &domain
+    ));
     assert!(matches!(
-        PreparedMember::<_, (), ()>::project(
-            &package,
-            wrong_occurrence,
+        PreparedMember::project(&member, &linked),
+        Err(refusal) if refusal.code() == DiagnosticCode::InvalidProgram
+    ));
+    assert!(matches!(
+        PreparedMember::project(&Member { reads: &[], ..member }, &program),
+        Err(refusal) if refusal.code() == DiagnosticCode::InvalidProgram
+    ));
+    let other_package = crate::test_support::checked_package();
+    assert!(matches!(
+        PreparedMember::project(
+            &Member {
+                original: selected(&other_package),
+                reads: &exact,
+                invocation: Invocation::InputsOnly,
+            },
             &program,
-            Box::new([]),
-            Invocation::InputsOnly,
         ),
         Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
@@ -150,7 +213,8 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
 #[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 fn assertion_requires_one_boolean_and_cannot_be_omitted() {
     let package = crate::test_support::checked_package();
-    let mut draft = Draft::open(selected(&package));
+    let domain = ValueType::Boolean;
+    let mut draft = Draft::open(selected(&package), &domain, false);
     let goal = draft.builder.goal().unwrap();
     assert_eq!(
         draft
@@ -174,9 +238,14 @@ fn assertion_requires_one_boolean_and_cannot_be_omitted() {
 #[trace("FSpec-FR-840-AC-5")]
 fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
     let package = crate::test_support::checked_package();
-    let mut draft = Draft::open(selected(&package));
+    let domain = ValueType::Boolean;
+    let mut draft = Draft::open(selected(&package), &domain, false);
     let root = draft.builder.reserve_shape().unwrap();
-    let recursive = draft.builder.field(root, Presence::Optional).unwrap();
+    let recursive = draft
+        .builder
+        .field(FieldInput::BuiltinPayload(0), root, Presence::Optional)
+        .unwrap();
+    let field = recursive.name();
     let arm = draft.builder.arm(1, Box::new([recursive])).unwrap();
     let base = draft.builder.arm(0, Box::new([])).unwrap();
     draft
@@ -190,6 +259,10 @@ fn recursive_walk_keeps_arm_order_and_original_storage_owner() {
         )
         .unwrap();
     let program = draft.finish();
+    assert!(matches!(
+        program.field_identity(field),
+        Some(FieldInput::BuiltinPayload(0))
+    ));
     let bounds = exact_fixture::bounds();
     let storage = exact_fixture::storage();
     let mut observed = Vec::new();
