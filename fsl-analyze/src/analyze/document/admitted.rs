@@ -111,8 +111,7 @@ mod retained_authority_tests {
         let admitted = AdmittedAnalyze::<()>::new(
             AnalyzeSelection {
                 registry: &registry,
-                emission: None,
-                source_admitted: None,
+                source_read: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),
@@ -147,8 +146,7 @@ mod retained_authority_tests {
 /// The original admitted registry and the request items selected for execution.
 pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
-    pub(super) emission: Option<&'a fsl_package_base::Emission>,
-    pub(super) source_admitted: Option<&'a filament_contract_model::CheckedPackageV2>,
+    pub(super) source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
@@ -354,12 +352,14 @@ impl<'a> AnalyzeSelection<'a> {
     /// The original source emission admitted by native preparation, when available.
     #[implements("FR-620-AC-19")]
     pub fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
-        self.emission
+        self.source_read
+            .map(fsl_package::AdmittedPackageRead::emission)
     }
 
-    /// The strict read of that emission retained by the source route.
+    /// The checked package from the source route's original strict read.
     pub fn source_admitted_package(&self) -> Option<&filament_contract_model::CheckedPackageV2> {
-        self.source_admitted
+        self.source_read
+            .map(fsl_package::AdmittedPackageRead::admitted)
     }
 
     /// The selected descriptors, in negotiated item order, preserving origins.
@@ -872,8 +872,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Self::new(
             AnalyzeSelection {
                 registry,
-                emission: None,
-                source_admitted: None,
+                source_read: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),

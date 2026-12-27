@@ -1680,7 +1680,7 @@ fn with_package_settlement<R>(
         super::AdmittedAnalyze::new(
             super::AnalyzeSelection {
                 registry: &registry,
-                emission: None,
+                source_read: None,
                 selected: selection.selected,
                 requests: selection.requests,
                 claim_names: selection.claim_names,
@@ -1692,7 +1692,6 @@ fn with_package_settlement<R>(
                 )),
                 cancel: Some(cancel.clone()),
                 source_owner: None,
-                source_admitted: None,
                 admitted_owner: Some(package),
                 certification,
             },
