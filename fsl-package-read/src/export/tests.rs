@@ -584,15 +584,21 @@ fn assert_original_argument_range(
         Some(site.ordinal())
     );
     let parameter = serde_json::from_value(locus["node"].clone()).unwrap();
-    assert_eq!(parameter, fsl_package_base::wire_id::structural_id(key));
+    assert_eq!(
+        checked.structural_key(&parameter).unwrap(),
+        &fsl_package_base::wire_id::structural_id(key)
+    );
     let binder = checked.parameter_declaration(&parameter).unwrap();
     assert_eq!(binder.name.as_ref(), "n");
     assert_eq!(binder.level.as_ref(), "1");
 }
 
 fn without_abstraction_arguments(
+    checked: &filament_contract_model::CheckedPackageV2,
     emission: &fsl_package_base::Emission,
     arguments: &[(filament_exact::NodeKey, filament_exact::Origin)],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Vec<u8> {
     use serde_json::{json, Value};
 
@@ -600,7 +606,9 @@ fn without_abstraction_arguments(
     // but did not issue the abstraction binding's own argument occurrences.
     let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
     for (argument, site) in arguments {
-        let key = json!(fsl_package_base::wire_id::structural_id(argument));
+        let position =
+            super::proof_job::source_node_position(checked, argument, bounds, storage).unwrap();
+        let key = json!(checked.document_held_id(position).unwrap());
         let ordinal = site.ordinal();
         let keep = |row: &mut Value| {
             if row["role"] != "expression" {
@@ -612,12 +620,7 @@ fn without_abstraction_arguments(
             }
             observed != ordinal
         };
-        let argument = wire["semantic_graph"]["nodes"]
-            .as_array_mut()
-            .unwrap()
-            .iter_mut()
-            .find(|row| row["node_id"] == key)
-            .unwrap();
+        let argument = &mut wire["semantic_graph"]["nodes"][position];
         argument["occurrences"]
             .as_array_mut()
             .unwrap()
@@ -768,7 +771,8 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
             &storage,
         );
         assert_original_argument_range(&source_checked, &range, arguments);
-        let legacy_bytes = without_abstraction_arguments(&emission, arguments);
+        let legacy_bytes =
+            without_abstraction_arguments(&source_checked, &emission, arguments, &bounds, &storage);
         let checked = read_operation_scope(&legacy_bytes, &emission, &document);
         range["locus"]["occurrence"]["ordinal"] = json!(0);
         let bare = super::PreparedProof::select(
@@ -853,13 +857,16 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
         "post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
          abstraction A using v {{\n{UPDATE_SCOPE_BINDING}}}\n"
     );
-    let point = fsl_semantics::value::AcceptedPoint::new(ExecutionPoint::Post {
+    let point = ExecutionPoint::Post {
         operation: AnchorName::new("attemptUpdate").unwrap().into(),
-    });
+    };
     let package = package_with_points(
         &source,
         &document,
-        BTreeMap::from([("Updated".to_owned(), point)]),
+        BTreeMap::from([(
+            "Updated".to_owned(),
+            fsl_semantics::value::AcceptedPoint::new(point.clone()),
+        )]),
     );
     let (emission, checked) = emit_operation_scope(&package, &document);
     let bare = crate::BarePackage::new(&checked);
@@ -874,12 +881,13 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
             let (_, operation) = bare
                 .operation_anchor_ref(&node.node_id, &bounds, &storage)
                 .unwrap()?;
-            (operation == "attemptUpdate").then_some((&node.node_id, body.members.len()))
+            (operation == "attemptUpdate").then_some((&node.node_id, body.execution_point.as_ref()))
         })
         .collect();
-    let [(original_anchor, 4)] = anchors.as_slice() else {
+    let [(original_anchor, Some(observed_point))] = anchors.as_slice() else {
         panic!("only the original explicit-point anchor can be emitted: {anchors:?}");
     };
+    assert_eq!(*observed_point, &point);
     let item = clause_item(&package, "Updated");
     let proof = super::PreparedProof::select_from_source(
         &checked,

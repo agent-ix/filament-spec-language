@@ -674,20 +674,23 @@ impl<'p, 'b> Scope<'p, 'b> {
             .transpose()?;
         for (position, (parameter_key, origin)) in declarations.iter().enumerate() {
             self.poll()?;
-            let parameter =
-                super::try_structural_id_bounded(parameter_key, self.bounds, self.storage)
-                    .map_err(|error| match error {
-                        super::BoundedStructuralIdError::Stopped(stop) => Refusal::Stopped(stop),
-                        super::BoundedStructuralIdError::Allocation(source) => {
-                            Refusal::Allocation(source)
-                        }
-                    })?;
+            let node_position = super::source_node_position(
+                self.package,
+                parameter_key,
+                self.bounds,
+                self.storage,
+            )?;
+            let node = self
+                .package
+                .resolved_graph()
+                .nodes
+                .get(node_position)
+                .ok_or(Refusal::Binding)?;
+            let parameter = &node.node_id;
             let binder = self
                 .package
-                .parameter_declaration(&parameter)
+                .parameter_declaration(parameter)
                 .map_err(|_| Refusal::Binding)?;
-            let node =
-                super::read_node(self.package, &parameter, self.bounds)?.ok_or(Refusal::Binding)?;
             if binder.level.parse::<usize>().ok() != position.checked_add(1)
                 || signature
                     .is_some_and(|parameters| parameters[position].name() != binder.name.as_ref())
@@ -706,7 +709,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                 return Err(Refusal::Binding);
             }
             self.field_at(
-                Some(&parameter),
+                Some(parameter),
                 &mapping.view,
                 None,
                 Some(origin.ordinal()),

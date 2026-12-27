@@ -12,6 +12,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::obligation_identity::{ObligationIdentity, ObligationIdentityError};
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
+use ix_trace_rs::implements;
 
 mod contract_calls;
 mod scope;
@@ -50,6 +51,37 @@ fn read_node<'a>(
         }
     }
     Ok(None)
+}
+
+fn source_node_position(
+    package: &CheckedPackageV2,
+    key: &filament_exact::NodeKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<usize, ProofSelectionRefusal> {
+    let node = try_structural_id_bounded(key, bounds, storage).map_err(|error| match error {
+        BoundedStructuralIdError::Stopped(stop) => ProofSelectionRefusal::Stopped(stop),
+        BoundedStructuralIdError::Allocation(source) => ProofSelectionRefusal::Allocation(source),
+    })?;
+    let mut funding = crate::input_preparation::InputPreparation::new(bounds, storage, LOCUS);
+    for (position, structural) in package.structural_keys().iter().enumerate() {
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        let order =
+            compare_checked_node_ids(&node, structural, &mut funding, LOCUS).map_err(|error| {
+                match error {
+                    CheckedNodeComparisonError::Budget(stop) => {
+                        ProofSelectionRefusal::Stopped(stop)
+                    }
+                    CheckedNodeComparisonError::Allocation { source, .. } => {
+                        ProofSelectionRefusal::Allocation(source)
+                    }
+                }
+            })?;
+        if order.is_eq() {
+            return Ok(position);
+        }
+    }
+    Err(ProofSelectionRefusal::Binding)
 }
 
 /// The checked semantic target of one selected proof item.
@@ -548,7 +580,7 @@ impl<'a> ProofJob<'a> {
 
     /// Project the checked restrictions and original loci of an invocation member.
     /// The renderer can carry these loci into its emitted scope in member order.
-    #[ix_trace_rs::implements("FSpec-FR-331-AC-95")]
+    #[implements("FSpec-FR-331-AC-95")]
     pub fn member_scope(
         &self,
         position: usize,
@@ -1237,7 +1269,7 @@ fn operation_anchor<'p>(
     let mut anchor = None;
     for node in &package.resolved_graph().nodes {
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-        if !matches!(&node.body, CheckedTerm::OperationAnchorBody(body) if body.members.len() == 3)
+        if !matches!(&node.body, CheckedTerm::OperationAnchorBody(body) if body.execution_point.is_none())
         {
             continue;
         }
