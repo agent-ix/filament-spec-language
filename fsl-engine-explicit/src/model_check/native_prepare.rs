@@ -199,7 +199,7 @@ impl NativeUnsupportedConstruct {
 pub enum NativeRefusalLocus {
     /// Exact checked exporter locus, including declaration, child identity,
     /// artifact and coordinates where the checked input retained them.
-    Checked(fsl_eval::simulation::native_ir::NativeSourceLocus),
+    Checked(fsl_eval::simulation::NativeSourceLocus),
     /// Request-only feature that has no authored source node.
     RequestMember {
         /// Stable request path such as `request.fingerprint`.
@@ -235,10 +235,10 @@ impl NativePreparationRefusal {
     /// locus at the public native preparation boundary.
     #[must_use]
     pub fn from_export(
-        kind: fsl_eval::simulation::native_ir::NativeIrUnsupported,
-        locus: fsl_eval::simulation::native_ir::NativeSourceLocus,
+        kind: fsl_eval::simulation::NativeIrUnsupported,
+        locus: fsl_eval::simulation::NativeSourceLocus,
     ) -> Self {
-        use fsl_eval::simulation::native_ir::NativeIrUnsupported as Source;
+        use fsl_eval::simulation::NativeIrUnsupported as Source;
 
         let code = if matches!(kind, Source::RequiresExplicitBound) {
             NativeRefusalCode::RequiresExplicitBound
@@ -455,7 +455,7 @@ impl fsl_eval::simulation::NativeKernelPreparationMeter for NativePreparationBud
 mod tests {
     use super::*;
     use filament_exact::{Cancel, CancelCause};
-    use fsl_eval::simulation::native_ir::{NativeIrNodeIdentity, NativeSourceLocus};
+    use fsl_eval::simulation::{NativeIrNodeIdentity, NativeSourceLocus};
     use fsl_foundation::stop_record::{StopCause, StopUnit};
     use ix_trace_rs::trace;
 
@@ -550,7 +550,7 @@ mod tests {
     #[test]
     #[trace("FR-1070-AC-5")]
     fn every_export_refusal_family_has_a_stable_public_code_and_source_locus() {
-        use fsl_eval::simulation::native_ir::NativeIrUnsupported as Source;
+        use fsl_eval::simulation::NativeIrUnsupported as Source;
 
         let declaration = filament_checked::key::DeclarationKey {
             package: "test/native-profile".to_owned(),
