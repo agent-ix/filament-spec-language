@@ -8448,17 +8448,21 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
 fn execute_prepared_clause(
     prepared: PreparedClauseRun,
     cancel: &filament_exact::Cancel,
+    probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
 ) -> Result<(RunResult, fsl_replay_clause::spine::clause::ClauseRunReport)> {
     let PreparedClauseRun { request, sources, .. } = prepared;
     let accounting = request.accounting;
     let mut source_map = None;
-    let (mut report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
-        fsl_replay::spine::ClauseRun {
-            source_map: Some(&mut source_map),
-            ..fsl_replay::spine::ClauseRun::from(*request)
-        },
-        cancel,
-    )
+    let run = fsl_replay::spine::ClauseRun {
+        source_map: Some(&mut source_map),
+        ..fsl_replay::spine::ClauseRun::from(*request)
+    };
+    let (mut report, selection) = match probe {
+        Some(capture) => fsl_replay_clause::spine::clause::run_clause_with_finite_window_probe(
+            run, cancel, capture,
+        ),
+        None => fsl_replay::spine::run_clause_with_cancel_and_selection(run, cancel),
+    }
     .map_err(|error| RunCause::ClauseRequest {
         member: "clause".to_owned(),
         reason: error.to_string(),
@@ -8506,7 +8510,8 @@ fn execute_prepared(
             return transfer::execute(*prepared, settle);
         }
         PreparedRun::Clause(prepared) => {
-            return execute_prepared_clause(*prepared, settle.cancel).map(|(result, _)| result);
+            return execute_prepared_clause(*prepared, settle.cancel, None)
+                .map(|(result, _)| result);
         }
     };
     let mut prepared = *prepared.data;

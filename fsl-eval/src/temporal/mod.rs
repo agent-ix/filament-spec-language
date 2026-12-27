@@ -75,11 +75,12 @@ pub use covered::CoveredList;
 pub use engine::{unrolling, DecisiveAtom, DecisiveSearch, DecisiveStop, Unrolling};
 pub use finite_window::{
     correction_identity, evaluate_finite_window, evaluate_finite_window_at, window_reach,
-    Assessment, Basis, ClockCover, Containment, IndeterminateReason, LateCutoff, LateObservation,
-    Lateness, LowerBoundary, OrderKey, Premises, ProgressedRefusal, ResultIdentity, SampleProgress,
-    StampInterval, SupportPair, TimestampedObservation, TimestampedTrace, Valuation, Watermark,
-    WindowClock, WindowEvaluation, WindowEvaluationView, WindowProgress, WindowProgressState, WindowState,
-    WindowVerdict, WindowVisit, WindowVisitAdmission,
+    Assessment, Basis, ClockCover, Containment, FiniteWindowProbe, IndeterminateReason, LateCutoff,
+    LateObservation, Lateness, LowerBoundary, OrderKey, Premises, ProgressedRefusal,
+    ResultIdentity, SampleProgress, StampInterval, SupportPair, TimestampedObservation,
+    TimestampedTrace, Valuation, Watermark, WindowClock, WindowEvaluation, WindowEvaluationView,
+    WindowProgress, WindowProgressState, WindowState, WindowVerdict, WindowVisit,
+    WindowVisitAdmission,
 };
 pub use input::TemporalTrace;
 pub use ledger::{

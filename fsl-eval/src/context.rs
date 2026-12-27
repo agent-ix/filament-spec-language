@@ -104,6 +104,7 @@ pub struct EvalContext<'b> {
     route: RouteExec<'b>,
     settings: StorageSettings,
     live_occurrences: u64,
+    finite_window_probe: Option<&'b std::cell::Cell<Option<crate::temporal::FiniteWindowProbe>>>,
 }
 
 impl<'b> EvalContext<'b> {
@@ -123,6 +124,7 @@ impl<'b> EvalContext<'b> {
             eval,
             settings,
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
+            finite_window_probe: None,
         }
     }
 
@@ -144,6 +146,7 @@ impl<'b> EvalContext<'b> {
             eval,
             settings: ROUTE_STORAGE_SETTINGS,
             live_occurrences: DEFAULT_LIVE_OCCURRENCES,
+            finite_window_probe: None,
         }
     }
 
@@ -167,6 +170,7 @@ impl<'b> EvalContext<'b> {
             eval,
             settings,
             live_occurrences,
+            finite_window_probe: None,
         };
         let result = body(&mut ctx);
         *exec = ctx.eval;
@@ -177,6 +181,22 @@ impl<'b> EvalContext<'b> {
     #[must_use]
     pub const fn live_occurrences(&self) -> u64 {
         self.live_occurrences
+    }
+
+    /// Retain an optional scratch projection from one ordinary finite-window evaluation.
+    #[must_use]
+    pub fn with_finite_window_probe(
+        mut self,
+        capture: Option<&'b std::cell::Cell<Option<crate::temporal::FiniteWindowProbe>>>,
+    ) -> Self {
+        self.finite_window_probe = capture;
+        self
+    }
+
+    pub(crate) fn finite_window_probe(
+        &self,
+    ) -> Option<&std::cell::Cell<Option<crate::temporal::FiniteWindowProbe>>> {
+        self.finite_window_probe
     }
 
     /// Session limits for an independent entry started under this context.

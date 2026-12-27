@@ -407,6 +407,136 @@ fn correction(previous: &Value, level: u8) -> Value {
     row
 }
 
+#[trace("FR-1076-AC-1", "FR-1076-AC-2")]
+#[test]
+fn replay_corpus_temporal_probe_compares_only_native_settled_words() {
+    use fsl_command::command::corpus_replay::{
+        replay_temporal_corpus_with_probe, TemporalProbeFailure,
+    };
+    use std::convert::Infallible;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let dir = workspace.path();
+    setup(dir);
+    let source = dir.join("seen.native");
+    let authored = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        authored.replace("eventually[0,5]", "eventually[2,32]"),
+    )
+    .unwrap();
+    let fixture = |samples: &[(u64, u8)], complete: u64| {
+        let mut selected = request(0);
+        let trace =
+            &mut selected["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"];
+        trace["observations"] = Value::Array(samples.iter().map(|(stamp, level)| {
+            json!({"position": {"sample": {"level": {"integer": level.to_string()}}}, "stamp": stamp})
+        }).collect());
+        trace["progress"]["watermark"] = json!(complete);
+        trace["progress"]["completeness"]["complete"]["through"] = json!(complete);
+        selected
+    };
+    let lower = fixture(&[(0, 0), (2, 2)], 40);
+    let upper = fixture(&[(0, 0), (32, 2)], 40);
+    let empty = fixture(&[(0, 2), (33, 2)], 40);
+    let wide: Vec<_> = (0..32)
+        .map(|stamp| (stamp, if stamp == 31 { 2 } else { 0 }))
+        .collect();
+    let wide = fixture(&wide, 40);
+    let mut open = lower.clone();
+    open["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"]["progress"]
+        ["scope"] = json!("open");
+    let unestablished = fixture(&[(0, 0), (2, 2)], 2);
+    let conflict = fixture(&[(0, 0), (2, 0), (2, 2)], 40);
+    let mut correction = lower.clone();
+    correction["request"]["clause"]["selection"]["temporal"]["relation"] =
+        json!({"superseding": "absent"});
+    let rows = || {
+        [
+            &lower,
+            &upper,
+            &empty,
+            &wide,
+            &open,
+            &unestablished,
+            &conflict,
+            &correction,
+        ]
+        .into_iter()
+        .enumerate()
+        .rev()
+        .map(|(ordinal, row)| corpus_row(dir, ordinal as u64, None, row, None))
+        .collect()
+    };
+    let ordinary = replay_temporal_corpus(rows(), &corpus_limits(1), &Cancel::new()).unwrap();
+    let (native, probe) = replay_temporal_corpus_with_probe(
+        rows(),
+        &corpus_limits(4),
+        &Cancel::new(),
+        NonZeroUsize::new(8).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(native, ordinary);
+    assert!(output(&native[0]).ledger.is_some());
+    assert_native_refusal(&native[7], "no-ledger");
+
+    let cancel = Cancel::new();
+    let accepted = probe
+        .compare(&cancel, |words, _| {
+            assert_eq!(words, [2, 2, 0, 1 << 31]);
+            Ok::<_, Infallible>(words.iter().map(|word| u32::from(*word != 0)).collect())
+        })
+        .unwrap();
+    assert_eq!(
+        accepted.iter().map(|row| row.ordinal).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
+    assert!(matches!(
+        probe.compare(&cancel, |_, _| Ok::<_, Infallible>(vec![1])),
+        Err(TemporalProbeFailure::Malformed)
+    ));
+    assert!(matches!(
+        probe.compare(&cancel, |_, _| Ok::<_, Infallible>(vec![1, 1, 0, 2])),
+        Err(TemporalProbeFailure::Malformed)
+    ));
+    assert!(matches!(
+        probe.compare(&cancel, |_, _| Ok::<_, Infallible>(vec![1, 0, 0, 1])),
+        Err(TemporalProbeFailure::Disagreement(1))
+    ));
+    assert!(matches!(
+        probe.compare(&cancel, |words, stop| {
+            stop.cancel(CancelCause::Deadline);
+            Ok::<_, Infallible>(words.iter().map(|word| u32::from(*word != 0)).collect())
+        }),
+        Err(TemporalProbeFailure::Cancelled(CancelCause::Deadline))
+    ));
+    assert_eq!(native, ordinary);
+
+    let (_, empty) = replay_temporal_corpus_with_probe(
+        vec![corpus_row(dir, 7, None, &open, None)],
+        &corpus_limits(1),
+        &Cancel::new(),
+        NonZeroUsize::MIN,
+    )
+    .unwrap();
+    assert!(empty
+        .compare::<Infallible>(&Cancel::new(), |_, _| panic!("empty launch"))
+        .unwrap()
+        .is_empty());
+    let (native, capped) = replay_temporal_corpus_with_probe(
+        rows(),
+        &corpus_limits(2),
+        &Cancel::new(),
+        NonZeroUsize::MIN,
+    )
+    .unwrap();
+    assert_eq!(native, ordinary);
+    assert!(matches!(
+        capped.compare::<Infallible>(&Cancel::new(), |_, _| panic!("denied launch")),
+        Err(TemporalProbeFailure::Capacity)
+    ));
+}
+
 #[test]
 #[trace("FR-1076-AC-1", "FR-1076-AC-2")]
 fn replay_corpus_temporal_corrections_match_native_documents_and_widths() {

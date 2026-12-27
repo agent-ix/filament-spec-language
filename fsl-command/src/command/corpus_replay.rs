@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::Negotiate;
+use fsl_eval::temporal::FiniteWindowProbe;
 use fsl_replay_spine::spine::evidence_ledger::{read_evidence_ledger, EvidenceLedgerFile};
 use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use ix_trace_rs::implements;
@@ -14,6 +15,9 @@ use ix_trace_rs::implements;
 use super::{
     execute_prepared_clause, PreparedClauseRun, PreparedProtocolReplay, RunError, RunResult,
 };
+
+mod probe;
+pub use probe::{TemporalProbeBatch, TemporalProbeFailure, TemporalProbeRow};
 
 /// One host-owned correction ledger provision for a corpus execution.
 ///
@@ -408,6 +412,7 @@ struct Staged {
     outcome: CorpusOutcome,
     ledger: Option<EvidenceLedgerFile>,
     started: bool,
+    probe: Option<FiniteWindowProbe>,
 }
 
 impl Staged {
@@ -416,6 +421,7 @@ impl Staged {
             outcome,
             ledger: None,
             started: true,
+            probe: None,
         }
     }
 }
@@ -424,6 +430,7 @@ fn stage_request(
     request: RowRequest,
     allowance: usize,
     cancel: &Cancel,
+    capture_probe: bool,
     stage_protocol: &impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged,
 ) -> Staged {
     if let Some(cause) = cancel.cause() {
@@ -434,12 +441,17 @@ fn stage_request(
             },
             ledger: None,
             started: false,
+            probe: None,
         };
     }
     match request {
-        RowRequest::Temporal { request, .. } => {
-            stage_native_result(request, allowance, cancel).unwrap_or_else(Staged::failed)
-        }
+        RowRequest::Temporal { request, authority } => stage_native_result(
+            request,
+            allowance,
+            cancel,
+            capture_probe && authority.is_none(),
+        )
+        .unwrap_or_else(Staged::failed),
         RowRequest::Protocol(request) => stage_protocol(request, allowance, cancel),
     }
 }
@@ -468,36 +480,49 @@ fn stage_native_result(
     request: PreparedClauseRun,
     allowance: usize,
     cancel: &Cancel,
+    capture_probe: bool,
 ) -> Result<Staged, CorpusOutcome> {
     let mut remaining = allowance;
     let sources = request.sources.clone();
-    let (exit_code, outcome, diagnostic, ledger) = match execute_prepared_clause(request, cancel) {
-        Ok((result, report)) => {
-            let ledger = report
-                .finite_window
-                .as_ref()
-                .and_then(|window| window.correction())
-                .map(|correction| encode_staged(&correction.ledger, &mut remaining))
-                .transpose()?;
-            (
-                result.exit_code,
-                result.outcome.ok_or(CorpusOutcome::OutputFault)?,
-                None,
-                ledger,
-            )
-        }
-        Err(cause) => {
-            let error = RunError::new(fsl_replay::Operation::Monitor, cause, sources);
-            let message = error.value().map_err(|_| CorpusOutcome::OutputFault)?;
-            let diagnostic = encode_staged(&message, &mut remaining)?;
-            (
-                error.category().exit_code(),
-                error.outcome_document(),
-                Some(diagnostic),
-                None,
-            )
-        }
-    };
+    let capture = std::cell::Cell::new(None);
+    let mut probe = None;
+    let (exit_code, outcome, diagnostic, ledger) =
+        match execute_prepared_clause(request, cancel, capture_probe.then_some(&capture)) {
+            Ok((result, report)) => {
+                use fsl_replay::spine::{ClauseDisposition, TemporalVerdict};
+                let truth = match report.disposition {
+                    ClauseDisposition::Temporal(TemporalVerdict::Holds) => Some(true),
+                    ClauseDisposition::Temporal(TemporalVerdict::Violated { .. }) => Some(false),
+                    _ => None,
+                };
+                probe = capture
+                    .get()
+                    .filter(|candidate| Some(candidate.native_holds) == truth);
+                let ledger = report
+                    .finite_window
+                    .as_ref()
+                    .and_then(|window| window.correction())
+                    .map(|correction| encode_staged(&correction.ledger, &mut remaining))
+                    .transpose()?;
+                (
+                    result.exit_code,
+                    result.outcome.ok_or(CorpusOutcome::OutputFault)?,
+                    None,
+                    ledger,
+                )
+            }
+            Err(cause) => {
+                let error = RunError::new(fsl_replay::Operation::Monitor, cause, sources);
+                let message = error.value().map_err(|_| CorpusOutcome::OutputFault)?;
+                let diagnostic = encode_staged(&message, &mut remaining)?;
+                (
+                    error.category().exit_code(),
+                    error.outcome_document(),
+                    Some(diagnostic),
+                    None,
+                )
+            }
+        };
     let projection = crate::outcome_format::outcome_document_value(&outcome)
         .map_err(|_| CorpusOutcome::OutputFault)?;
     let outcome = encode_staged(&projection, &mut remaining);
@@ -517,6 +542,7 @@ fn stage_native_result(
         }),
         ledger: next,
         started: true,
+        probe,
     })
 }
 
@@ -553,6 +579,7 @@ fn stage_protocol_result(
         }),
         ledger: None,
         started: true,
+        probe: None,
     })
 }
 
@@ -561,12 +588,18 @@ fn execute_wave(
     workers: NonZeroUsize,
     allowance: usize,
     cancel: &Cancel,
+    capture_probe: bool,
     stage_protocol: &(impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged + Sync),
 ) -> Vec<(usize, Staged)> {
     if workers == NonZeroUsize::MIN || jobs.len() < 2 {
         return jobs
             .into_iter()
-            .map(|(index, job)| (index, stage_request(job, allowance, cancel, stage_protocol)))
+            .map(|(index, job)| {
+                (
+                    index,
+                    stage_request(job, allowance, cancel, capture_probe, stage_protocol),
+                )
+            })
             .collect();
     }
     let mut jobs = jobs.into_iter();
@@ -581,7 +614,10 @@ fn execute_wave(
                 .into_iter()
                 .map(|(index, job)| {
                     scope.spawn(move || {
-                        (index, stage_request(job, allowance, cancel, stage_protocol))
+                        (
+                            index,
+                            stage_request(job, allowance, cancel, capture_probe, stage_protocol),
+                        )
                     })
                 })
                 .collect();
@@ -617,7 +653,34 @@ pub fn replay_temporal_corpus(
         cancel,
         |_| {},
         temporal_only,
+        None,
     )
+}
+
+/// Publish the ordinary temporal corpus and retain optional finite-scan
+/// comparison inputs separately. A probe backend runs only after this call
+/// returns, with its own cancellation handle.
+///
+/// # Errors
+/// Returns the ordinary corpus admission refusal.
+#[implements("FR-1076-AC-1", "FR-1076-AC-2")]
+pub fn replay_temporal_corpus_with_probe(
+    rows: Vec<CorpusRevision>,
+    limits: &CorpusLimits,
+    cancel: &Cancel,
+    probe_rows: NonZeroUsize,
+) -> Result<(Vec<CorpusResult>, TemporalProbeBatch), CorpusRefusal> {
+    let mut probe = TemporalProbeBatch::new(probe_rows);
+    let result = replay_with_publication(
+        rows.into_iter().map(CorpusRow::from),
+        limits,
+        cancel,
+        |_| {},
+        temporal_only,
+        Some(&mut probe),
+    )?;
+    probe.sort();
+    Ok((result, probe))
 }
 
 /// Replay a mixed corpus over the native temporal and linked Analyze owners.
@@ -646,6 +709,7 @@ pub fn replay_corpus<N: Negotiate>(
                 stage_protocol_result(result, allowance).unwrap_or_else(Staged::failed)
             })
         },
+        None,
     )
 }
 
@@ -670,6 +734,7 @@ pub fn replay_temporal_corpus_with_test_publication(
         cancel,
         before_publication,
         temporal_only,
+        None,
     )
 }
 
@@ -679,6 +744,7 @@ fn replay_with_publication(
     cancel: &Cancel,
     mut before_publication: impl FnMut(usize),
     stage_protocol: impl Fn(PreparedProtocolReplay, usize, &Cancel) -> Staged + Sync,
+    mut probe: Option<&mut TemporalProbeBatch>,
 ) -> Result<Vec<CorpusResult>, CorpusRefusal> {
     if rows.len() > limits.rows {
         return Err(CorpusRefusal::Rows {
@@ -733,7 +799,14 @@ fn replay_with_publication(
                 (index, row)
             })
             .collect();
-        let staged = execute_wave(jobs, workers, allowance, cancel, &stage_protocol);
+        let staged = execute_wave(
+            jobs,
+            workers,
+            allowance,
+            cancel,
+            probe.is_some(),
+            &stage_protocol,
+        );
         before_publication(wave_index);
         let cancelled = cancel.cause();
         for (index, staged) in staged {
@@ -748,6 +821,12 @@ fn replay_with_publication(
                 authorities[slot] = Some(ledger);
             }
             results[index].outcome = staged.outcome;
+            if let (Some(probe), Some(scan)) = (probe.as_deref_mut(), staged.probe) {
+                probe.push(TemporalProbeRow {
+                    ordinal: results[index].ordinal,
+                    scan,
+                });
+            }
         }
     }
     Ok(results)
