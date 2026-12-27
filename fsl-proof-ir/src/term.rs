@@ -23,7 +23,7 @@ pub(crate) struct Arena(u64);
 impl Arena {
     fn allocate() -> Result<Self, Diagnostic<'static>> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
         })
         .map(Self)
@@ -395,7 +395,7 @@ impl<'a> Site<'a> {
 pub struct Resolved<'a, Abi> {
     pub(crate) item: &'a [String],
     pub(crate) module: &'a [String],
-    pub(crate) args: Instantiation<'a>,
+    pub(crate) args: &'a [ValueType],
     pub(crate) abi: &'a Abi,
     pub(crate) frame: &'a CheckedAbstractionFrame,
     pub(crate) adapter: Digest,
@@ -407,7 +407,7 @@ impl<'a, Abi> Resolved<'a, Abi> {
     pub const fn project(
         item: &'a [String],
         module: &'a [String],
-        args: Instantiation<'a>,
+        args: &'a [ValueType],
         abi: &'a Abi,
         frame: &'a CheckedAbstractionFrame,
         adapter: Digest,
@@ -432,8 +432,8 @@ impl<'a, Abi> Resolved<'a, Abi> {
     pub const fn module(&self) -> &'a [String] {
         self.module
     }
-    /// The original concrete type arguments.
-    pub const fn args(&self) -> Instantiation<'a> {
+    /// The original concrete type arguments, available before shape interning.
+    pub const fn args(&self) -> &'a [ValueType] {
         self.args
     }
     /// The binding owner's resolved ABI.

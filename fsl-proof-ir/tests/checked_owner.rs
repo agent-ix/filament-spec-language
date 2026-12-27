@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//! A downstream reader can borrow the original checked proof selection.
 
 use fsl_proof_ir::rule::ClaimRoute;
 use fsl_proof_ir::term::{Occurrence, Selected};

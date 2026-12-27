@@ -258,6 +258,7 @@ fn lowering_retains_the_first_call_when_the_source_switches_its_projection() {
     let original_snapshot = "fn check() -> bool { true }".to_owned();
     let changed_snapshot = "fn check() -> bool { false }".to_owned();
     let item = ["check".to_owned()];
+    let arguments = [ValueType::Boolean, ValueType::Integer];
     let frame = CheckedAbstractionFrame {
         context: occurrence.node().clone(),
         operation: "check".into(),
@@ -270,7 +271,7 @@ fn lowering_retains_the_first_call_when_the_source_switches_its_projection() {
     let call = |snapshot, closure| {
         Invocation::Call(
             snapshot,
-            Resolved::project(&item, &[], &[], &abi, &frame, [1; 32], closure),
+            Resolved::project(&item, &[], &arguments, &abi, &frame, [1; 32], closure),
         )
     };
     let mut original = Member::inputs(occurrence, &domain);
@@ -284,9 +285,14 @@ fn lowering_retains_the_first_call_when_the_source_switches_its_projection() {
     ));
     let prepared = draft.finish();
     assert!(std::ptr::eq(prepared.program().bounds(), &original.bounds));
+    let Invocation::Call(snapshot, resolved) = prepared.invocation() else {
+        panic!("lowering preserves the original checked call");
+    };
+    assert!(std::ptr::eq(*snapshot, &original_snapshot));
+    assert!(std::ptr::eq(resolved.args(), arguments.as_slice()));
     assert!(matches!(
-        prepared.invocation(),
-        Invocation::Call(snapshot, _) if std::ptr::eq(*snapshot, &original_snapshot)
+        resolved.args(),
+        [ValueType::Boolean, ValueType::Integer]
     ));
 }
 
