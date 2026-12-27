@@ -473,6 +473,9 @@ pub(crate) struct CarriedAdmission {
     trace: Option<TimestampedTrace>,
     /// The ledger the last admission returned.
     ledger: Option<LedgerCarry>,
+    /// The immutable clock selection for this clause state's package and
+    /// occurrence, shared by readings of the same trace kind and binding.
+    clock: Option<(&'static str, TraceBinding, super::AuthenticatedTemporalSelection)>,
 }
 
 /// The ledger a carried admission returned, and what it was admitted from.
@@ -1139,6 +1142,40 @@ fn authenticate_trace(
         ctx,
     )
     .map(Some)
+}
+
+#[implements("FR-522-AC-9")]
+fn authenticate_carried_trace(
+    site: ClauseSite<'_>,
+    trace: &TraceInput,
+    authentication: Option<TemporalAuthentication<'_>>,
+    admission: Option<&std::cell::RefCell<CarriedAdmission>>,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<super::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
+    let binding = match trace {
+        TraceInput::Progressed { binding, .. } => Some(binding),
+        TraceInput::Timestamped { window, .. } => window.binding.as_ref(),
+        _ => None,
+    };
+    let (Some(admission), Some(binding), Some(authentication)) =
+        (admission, binding, authentication)
+    else {
+        return authenticate_trace(site, trace, authentication, ctx);
+    };
+    let kind = trace.kind();
+    if let Some((held_kind, held_binding, selection)) = &admission.borrow().clock {
+        if *held_kind == kind && held_binding == binding {
+            ctx.bounds()
+                .poll()
+                .map_err(|stop| Box::new(carried_stop(ctx, stop)))?;
+            return Ok(Some(selection.clone()));
+        }
+    }
+    let selection = authenticate_trace(site, trace, Some(authentication), ctx)?;
+    if let Some(selection) = &selection {
+        admission.borrow_mut().clock = Some((kind, binding.clone(), selection.clone()));
+    }
+    Ok(selection)
 }
 
 /// FR-283: the profile fit and FR-522 authentication of `trace` for the
@@ -2261,8 +2298,16 @@ fn admit_and_evaluate(
         package: run.package,
         node,
     };
+    let monitor_admission = tape
+        .filter(|tape| tape.monitor_progress.is_some())
+        .and_then(|tape| tape.admission)
+        .or_else(|| {
+            values
+                .filter(|readers| readers.identities.is_some())
+                .map(|readers| readers.admission)
+        });
     let authenticated_temporal_selection =
-        match authenticate_trace(site, trace, authentication, ctx) {
+        match authenticate_carried_trace(site, trace, authentication, monitor_admission, ctx) {
             Ok(selection) => selection,
             Err(disposition) => return early(*disposition),
         };
@@ -4131,6 +4176,7 @@ fn with_counterexample_from(
     }
 }
 
+#[implements("FSpec-FR-364-AC-30")]
 fn with_evidence_window(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     trace: &TraceInput,
@@ -4148,15 +4194,18 @@ fn with_evidence_window(
     }
     let first = tape.evidence_base;
     let skip = usize::try_from(first.saturating_sub(tape.listing_base)).unwrap_or(usize::MAX);
-    let suffix = TraceInput::Finite(trace.documents().skip(skip).cloned().collect());
     let undefined_document = undefined.as_ref()
         .filter(|reading| reading.position.index() < first)
         .and_then(|reading| {
             let offset = usize::try_from(reading.position.index().checked_sub(tape.listing_base)?).ok()?;
             trace.documents().nth(offset).cloned()
         });
-    let monitor = fsl_replay_engine::observed_counterexample::MonitorPrefix { first, undefined_document };
-    with_counterexample_from(clause, &suffix, disposition, undefined, monitor)
+    let monitor = fsl_replay_engine::observed_counterexample::MonitorPrefix {
+        first,
+        skip: Some(skip),
+        undefined_document,
+    };
+    with_counterexample_from(clause, trace, disposition, undefined, monitor)
 }
 
 /// Each formula node's atom class: the index of the first `holds` node whose
