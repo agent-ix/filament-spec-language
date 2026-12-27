@@ -143,12 +143,10 @@ FSL recomputes from the declaration.
   assumptions member and FSL adds none, because FSpec FR-491 puts the set on
   the composition item and on the slot key only. So the `request` member of one
   guarantee under two assumption sets MAY be equal, and the two items are told
-  apart by the typed key. No engine `Engines::fsl()` registers checks a clause
-  under a peer's assumptions, so every premise item is run by the engine that
-  takes its clause under the empty assumption set. A proof under fewer
-  assumptions is valid under more: its `proved` record fills the slot
-  whatever the slot's assumption set, and the discharge record names the
-  empty used set for it (FSpec FR-176 "Filling a
+  apart by the typed key. FR-1083 governs assumption-aware engine checks. A
+  proof under fewer assumptions is valid under more: its `proved` record fills
+  the slot when its exact used set is a subset of the slot's assumption set,
+  and the discharge record names that used set (FSpec FR-176 "Filling a
   slot by weakening"). A `refuted`, `inconclusive` or other non-proved record
   never fills a slot whose assumption set is non-empty; a `refuted` one is
   settled by the real-counterexample test below.
@@ -239,8 +237,8 @@ FSpec FR-492 `discharge` shape: `rule`, `run` (the content digest of the
 analyze request's canonical RFC 8785 bytes), `order`, `fairness` (the
 conclusion fairness), `environment` (`{name, digest}` per environment record
 used), and per slot its `discharges` entry, a
-`component-guarantee` entry with `assumptions`, `assumptions_used` (`[]` for
-every native premise item), `premise` (`request_index` and the typed slot key
+  `component-guarantee` entry with `assumptions`, `assumptions_used` (the exact
+  context of the proved premise item), `premise` (`request_index` and the typed slot key
 of the premise item in this document), `documents` (the snapshot and universe
 content digests) and `certificate` (the content digest of the premise item's
 certificate bytes, or `null`), and a `rely` or `liveness-dependency` entry with
@@ -276,11 +274,15 @@ it selects:
    or `environment` slot is not item-backed and writes no item. FSL writes no
    `fixed-point` item.
 
-A premise item with the same request identity as another derived item is
-written once, at its first position, and shared: every premise item runs under
-the empty assumption set, so two `component-guarantee` slots whose keys differ
-only in `assumptions` share one premise item, and each slot's discharge entry
-names the empty used set. A caller's own entry is never merged with a derived
+A premise item with the same request identity and the same assumption context
+as another derived item is written once, at its first position, and shared.
+The typed assumption context is part of the premise item's identity: two
+`component-guarantee` slots whose keys differ in `assumptions` share an item
+only when the proved item's used set is a subset of both slots' declared sets,
+as FR-176 "Filling a slot by weakening" permits. For an `assume-guarantee`
+item, FSL preserves the derived peer assumptions and requests an assumption-
+aware check when an empty-set proof is unavailable (FR-1083). Other composition
+rules use the empty set. A caller's own entry is never merged with a derived
 item, and the same name listed twice writes two composition items, at two
 indices, over one shared set of premise items.
 
@@ -350,9 +352,11 @@ indices, over one shared set of premise items.
   the native composition backend after every premise item of its group has
   settled, by "Native assume-guarantee settlement", and SHALL NOT send it to
   a registered external provider.
-- When a premise item's slot has a non-empty assumption set, FSL SHALL run the
-  item under the empty set by the engine that takes its clause, and a `proved`
-  record of it SHALL fill the slot with the empty used set recorded.
+- When a premise item's slot has a non-empty assumption set, FSL MAY fill it
+  with a `proved` item whose exact used set is a subset of the slot's declared
+  assumptions. When no such proof is available, FR-1083 governs the
+  assumption-aware check; an engine that cannot check that exact context SHALL
+  not return a proof for the slot.
 - When an entry names a name no declaration resolves, FSL SHALL settle that
   item `invalid-request` with `invalid_capability`/`unknown-claim` naming the
   name, and the request's other items still run.
