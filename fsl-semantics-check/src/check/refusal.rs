@@ -3020,7 +3020,6 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::I2Edges
             | Setting::I2Occurrences
             | Setting::I2Diagnostics
-            | Setting::I2Steps
             | Setting::I2NativeJoinStorage
             | Setting::I2ReadStorageBytes
             | Setting::OutputProjectedNodes

@@ -956,12 +956,7 @@ fn try_compile_plan_root(
 ) -> Result<Value, Refusal> {
     let identity = SourceIdentity::new("catalog-source", name);
     let package_name = LibraryName::new("catalog-source").expect("package name");
-    let mut limits = SpineLimits::default();
-    // This generated plan graph exceeds the default while the strict reader
-    // exhaustively walks each root to prove no use-location application is
-    // uncovered. Give this handoff a bounded allowance; other cases keep the
-    // default.
-    limits.imports.work = 10_000_000;
+    let limits = SpineLimits::default();
     let fixture = FixtureContext::new();
     let root = emit_plan_root(
         &PlanRootRequest {

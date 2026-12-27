@@ -58,6 +58,26 @@ fn every_accepted_limit_name_is_listed_and_every_listed_name_is_accepted() {
     }
 }
 
+#[test]
+#[trace("TC-721", "FR-255-AC-80")]
+fn retired_i2_work_settings_are_absent_and_refuse_named_operands() {
+    let listed = listed();
+    let defaults = CallerLimits::default().bounds();
+    for name in ["i2.steps", "i2.work_units"] {
+        assert!(!listed.iter().any(|listed| listed == name), "{name}");
+        assert!(!defaults.iter().any(|(setting, _)| setting.name() == name));
+        for value in ["1", "0", "bad"] {
+            let operand = format!("{name}={value}");
+            let settings = parse_operands([operand.as_str()]).unwrap_err();
+            let cli = CallerLimits::from_operands([operand.as_str()]).unwrap_err();
+            for refusal in [settings, cli] {
+                assert_eq!(refusal.operand, operand);
+                assert_eq!(refusal.cause, UsageCause::UnknownSetting);
+            }
+        }
+    }
+}
+
 /// FR-255-AC-5, AC-9: a name with no `=`, an unknown name, a value that is
 /// not a non-negative integer and a repeated name each refuse with their
 /// cause, naming the operand.

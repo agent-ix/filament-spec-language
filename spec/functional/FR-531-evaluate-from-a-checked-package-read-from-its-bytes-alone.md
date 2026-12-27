@@ -99,8 +99,8 @@ pub struct BarePackage<'p> { /* private; neither Copy nor Clone */ }
 
 impl<'p> BarePackage<'p> {
     pub fn new(package: &'p CheckedPackageV2) -> Self;
-    pub fn with_supply(self, supply: BareSupply<'p>, budget: &mut NativeJoinBudget)
-        -> Result<Self, ExactTypeProjectionError>;
+    pub fn with_supply(self, supply: BareSupply<'p>, bounds: &Bounds, storage: &StorageBudget)
+        -> Result<Self, NativeJoinFailure>;
     pub fn package(&self) -> &'p CheckedPackageV2;
 }
 
@@ -158,7 +158,7 @@ impl ReadEqualityRows {
   observation admission, as for the in-process route; they are bytes the caller
   holds, not source.
 
-`NativeJoinBudget` and `ExactTypeProjectionError` are Contract IR's (FR-358).
+`StorageBudget` and `Bounds` are Exact's. Native identity and type projection retain Contract IR's `ExactTypeProjectionError` (FR-358).
 `fsl_eval::bare` re-exports `BarePackage`, implements `CheckedPackageEvaluation`
 for it and gives `EvidencePackage` the constructor
 `EvidencePackage::from_package(&'p BarePackage<'p>) -> Result<Self,
@@ -320,19 +320,19 @@ checker's path of the term written against the path of the term the walk
 visits just before it, with the least `up`. The rows of a body therefore
 hold a number of entries linear in the body, and S4 SHALL charge
 `emit.output_bytes` for the canonical bytes it writes. For AC-41's two
-deep-body families, the complete canonical artifact size and the charged
-native strict-read and location-reconstruction work SHALL have linear upper
+deep-body families, the complete canonical artifact size and the strict-read
+and location-reconstruction operations SHALL have linear upper
 bounds derived from the checked input's node and edge counts, source and
 identifier byte lengths, and the fixed schema and body-walk structure. The
 relative entry count is one `up` entry per row plus the number of `down`
 entries; it SHALL not exceed the BL-D1 and BL-D2 bounds of FSpec
 FR-322-AC-510. The caller SHALL
-state finite byte, work and read-storage ceilings from those bounds before
+state finite byte, structural and read-storage ceilings from those bounds before
 emission. The bound coefficients SHALL be independent of body depth and of
 the term or binding count; neither the ceilings nor their coefficients are
 derived from the completed artifact or its measured consumption. Qualification SHALL record
 each artifact's actual canonical byte length, relative entry count and
-charged native work against its declared bounds. Success at one size alone
+observed reader and cursor visits against their linear bounds. Success at one size alone
 is not evidence of a linear bound.
 
 Those explicit ceilings do not change the published default. With the same
@@ -455,9 +455,9 @@ admitted checked-term sidecar and pair it with its captured occurrence,
 region and relative path. The sealed package's strict admission already
 owns coverage and association validation; attribution SHALL NOT repeat a
 semantic graph walk or select a candidate by text, containment or rank.
-Native work and storage remain within the invocation's existing finite
-admission allowance. Each visited row, identity/source copy and path-link
-operation is admitted before inspection, allocation or mutation. Missing
+Native storage remains within the invocation's existing finite
+admission allowance. Cancellation checkpoints cover the row and path-link work.
+Each owned identity/source copy reserves storage before allocation. Missing
 or inconsistent rows retain their typed refusal and expose no partial
 successful projection; neither a coarser declaration locus nor candidate
 matching supplies missing facts. An operation that specifically needs the
@@ -633,7 +633,7 @@ variant identities, never derives them from case keys, and orders cases by the
 shape's canonical rank, independently of authored source positions or model
 aliases. Contract IR's `SelectedExactIdentities::with_admitted_model_enum_rows`
 joins all three channels against this package's selected model documents under
-the invocation's cumulative native work and storage budget. Missing, foreign,
+the invocation's cumulative native storage budget.
 conflicting or noncanonical witnesses refuse before a partial enum view is
 exposed. Full runtime projection and bare evaluation consume those same joined
 shapes; an enum is never represented as a record or a union. Every producer-owned
@@ -1204,93 +1204,46 @@ as the root. Each of these answers is a refusal.
 
 ### The native join budget
 
-Joining the supply's identity rows to the package is native work and native
-logical storage, which Contract IR accounts for in one caller-owned
-`NativeJoinBudget` (Contract IR FR-358). Its work and storage are not the
-`Meter`'s counters and are not an input-byte count. FSL states the budget as
-follows.
+Native identity joins use the caller's logical `StorageBudget` and
+cancellation checkpoints carried by `Bounds`.
 
-- **One finite budget per pass, built by the pass entry.** The entry of a pass
-  (the read's evaluation view, `BarePackage::with_supply`, the temporal
-  evidence constructors that hold a source, the handoff writer) builds or is
-  given one `NativeJoinBudget` of finite work and storage and passes that same
-  value to every join of the pass. No helper below an entry builds, defaults,
-  resets or enlarges a budget, and no entry has an unbounded form. The helpers
-  `selected_exact_identities_from_rows`, `SelectedModels::exact_identities`,
-  `CheckedGraph::selected_exact_identities` and `ReadIdentityRows::selected`
-  take `&mut NativeJoinBudget` directly, because `fsl-semantics` is below
-  `fsl-package` and cannot name the package limits.
-- **Where the ceilings come from.** `V2ReadLimits` (FR-255's `i2.*` row owner)
-  gains the required member `storage`, the logical-storage ceiling, and has no
-  `Default`; `V2ReadLimits::bounded(storage)` states it, takes `work` from FSL’s
-  published `i2.work_units` row (FR-255), and takes the node, edge, occurrence
-  and diagnostic ceilings from Contract IR’s bounded reader limits. A read's view builds its
-  budget once from the read's `work` and `storage`. The storage ceiling is a
-  count of logical ownership units, never derived from `artifact_bytes`, and
-  is the `i2.native_join_storage` setting (FR-255); `V2ReadLimits.work` is
-  `i2.work_units`. The table default 16777216 applies only where the outer
-  configuration reads the `i2.*` settings table: the compile entry's
-  `SpineLimits` supplies it, and a request's `native_join` limits and a test
-  fixture state their finite values explicitly. Nothing below an entry
-  supplies a budget.
-- **One join, then borrowing.** `with_supply` joins the supply once, moves the
-  joined identities into the `BarePackage`, and every later selection, world,
-  projection and temporal call borrows them. A `BarePackage` is therefore
-  neither `Copy` nor `Clone`, and no call re-joins or copies the identities.
-- **Exact projection shares the admission budget.** The source evaluation view
-  and supplied bare package retain the owner `ExactTypeProjection` answers
-  needed by their protocol world and slots under that same native budget.
-  Unsupported owner answers remain available to the reading stage; a denied
-  native charge refuses admission. Subsequent world, slot and capture reads
-  borrow these answers and never create a replacement allowance. A bytes-only
-  temporal evidence entry without a supply takes the caller's native budget
-  explicitly for its capture projections, as do native report admission and
-  evaluation entries. These native work and storage counts remain separate
-  from the evaluator's value, search, live-frame and storage bounds.
+- **One allowance per pass.** A read, source evaluation view, supply join,
+  temporal evidence constructor or handoff writer shares its entry's storage
+  allowance across native joins and owned projections in the pass.
+  `V2ReadLimits.storage` is required and binds `i2.native_join_storage`.
+  `V2ReadLimits::bounded(storage)` takes that logical-storage ceiling and the
+  remaining bounded-reader defaults. The outer configuration can supply the
+  published default 16777216 (FR-255). A compile handoff and library fixtures
+  supply their finite storage explicitly. Native logical storage and strict
+  reader heap bytes are distinct resources.
+- **One join, then borrowing.** `with_supply` joins the supply once. Later
+  selections and projections borrow the admitted identities. `BarePackage`
+  is neither `Copy` nor `Clone`. Exact projections retained by supply
+  admission and the source view are available to later world, slot and
+  capture reads. Operations that build an owning world can still reserve
+  storage for that world (FR-1044).
 - **Witness defects keep their stage.** A missing, foreign or structurally
-  unknown identity witness is not refused by `with_supply`; it is held and
-  refused, with the order FR-390 states, by the call that reads the identities
-  (FR-531-AC-5). `with_supply` returns an error only for a denied native charge.
-- **Denial is its own typed refusal.** A denied work or storage charge returns
-  `NativeJoinFailure` retaining Contract IR's original typed cause: an
-  `ExactTypeProjectionError` with code `ExhaustedWork` or `ExhaustedStorage`
-  for identity/type projection, or an `AdmittedEqualityReadError` with code
-  `WorkLimit` or `StorageLimit` for equality admission.
-  `BarePackage::with_dependency_artifacts` returns that failure as
-  `DependencyJoinRefusal::Native`. The shared budget
-  retains the first unpaid charge and cumulative admitted counters. No
-  `BarePackage` is returned. It is not an `UnknownIdentityWitness`, not an
-  `InternalFault` and not an empty set of identities. A denial surfaced through
-  the stage-failure or diagnostic path is a `stage_limit_exceeded`-class refusal
-  naming `i2.work_units` or `i2.native_join_storage`; the original owner error
-  and its code remain available in the library form. The same denial from a
-  view's join is `ViewFailure::Exhausted`, from an evidence constructor
-  `PackageMismatch::Exhausted`, and from the handoff writer
-  `Error::NativeJoinExhausted`. `fsl-eval`'s `CallFailure` has no arm for it:
-  the denial happens at the pass entry, before any call that returns one.
-  Every entry, including `with_supply`, `from_read` and `from_emission`
-  with an opaque caller budget, retains the original native error and its
-  stage diagnostic. The diagnostic is a `LimitExceeded`, carried by
-  `NativeJoinLimitError` or inline alongside the native row error, with the
-  original configured bound and the cumulative attempted count (consumed plus
-  the first unpaid charge). `NativeJoinFailure::limit()` reads the diagnostic
-  from either form, and its catalog fields include the setting. Original
-  ceilings come from IR's owner budget getters and configured-bound refusal
-  field, including after prior successful joins; remaining allowance is never
-  substituted for the original bound.
-  The native error retains its structural locus.
+  unknown identity witness is held for the call that reads the identities,
+  in the order FR-390 states (FR-531-AC-5). A native stop refuses admission.
+- **Denial is typed.** `NativeJoinFailure` retains the original owner error
+  and stop, and `BarePackage::with_dependency_artifacts` returns it as
+  `DependencyJoinRefusal::Native`. A native-storage refusal at the stage
+  boundary names `i2.native_join_storage` and reports the original configured
+  bound and attempted amount. Projection, equality and row materialization
+  retain their typed reason and locus. Cancellation returns its original
+  cause. A refused join produces no partial admissible package or witness.
 
 ### Selected-monitor row materialization
 
 When materializing selected-monitor rows from an `Emission`,
 `identity_rows`, `equality_witness` and `selected_source_enum_rows` SHALL take the pass's
-caller-owned `NativeJoinBudget` by mutable reference. Their shared row-building
+caller-owned storage and bounds by reference. Their shared row-building
 helpers SHALL use that same allowance on source-view admission and handoff
 writing paths.
 
-Each adapter SHALL charge its inspections and every owned allocation through
-Contract IR's public accounted-charge API before the corresponding inspection
-or allocation. The charged material includes vector and temporary-container
+Each adapter SHALL reserve every owned allocation through
+the owner's storage API before the corresponding
+allocation. The charged material
 storage, copied node and occurrence identities, paths, source-map entries,
 owner/type/unit payloads, enum declarations, canonical case rows and source-unit
 rows. A borrowed row accessor incurs no owned-storage charge.
@@ -1400,7 +1353,7 @@ locus rather than becoming a partial or differently typed witness.
 The bare route preserves FR-523's thirteen temporal counters and FR-255's ten
 value counters, attributed per binder as FR-520-AC-11 states. Construction of a
 `BarePackage`, supply admission and view creation do not evaluate a call;
-supply admission and view creation use only the caller's `NativeJoinBudget`.
+supply admission and view creation use the caller's native storage and bounds.
 
 ### Relationship to the consumers
 
@@ -1433,19 +1386,19 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-18 | For a row whose fact value type is each of a `carried_quantity` over a decimal carrier, over an integer carrier and over a rational carrier, a `bounded_quantity` with both bounds and with `min` and `max` null, and a `map` with a bound and without one (including the example of "Value encodings"), `ReadEqualityRows::to_bytes` followed by `ReadEqualityRows::read` returns equal rows, a second write is byte-identical, and the value-type subtree the writer emits for the example, parsed as JSON, equals the example's JSON value with its members in the stated order (members compared in order, not as a set); a `bounded_quantity` whose bound is in another unit than `unit`, and a `carried_quantity` carrier tagged other than `decimal`, `integer` or `rational`, return `Malformed`. Two `map` types that differ only by `key` (a `string` key against an `integer` key) write different value-type subtrees, and a `map` whose `key` is an `option`, `collection` or `map` returns `Malformed`. | Test (TC-1331) |
 | FR-531-AC-19 | An authentic final emission with a source record round-trips its original opaque record key, source owner, final structural/type IDs, ordered original member identities, final admitted names, presence and exact value types, including nested opaque identities. The bytes-only read joins it through native IR and `source_record_view` equals the original row; no healthy source record succeeds by structural-key substitution. | Test (TC-1331) |
 | FR-531-AC-20 | A file with `/1`, absent `source_records`, an unknown/repeated member, malformed or over-depth opaque key/type, foreign structural/type node, stale admitted name or conflicting record row refuses with the named typed format/shape/native-join condition and no partial identity read. With a supplied empty record-row list, an actual request for that record preserves native `UnavailableIdentityWitness`, never succeeding by structural-key substitution. Whole-witness completeness is not asserted by this carrier read. | Test (TC-1331) |
-| FR-531-AC-21 | A `BarePackage::with_supply` over a fixture whose identity join is measured on a fresh budget at work **W** and storage **S** returns the package on `NativeJoinBudget::new(W, S)`, and returns `ExhaustedWork` on `new(W - 1, S)` and `ExhaustedStorage` on `new(W, S - 1)`, each with IR's locus and attempted charge, no package, the work denial naming `i2.work_units` and the storage denial naming `i2.native_join_storage`, and the budget's consumed counters equal to those IR reports. The three results differ in kind from `UnknownIdentityWitness`, `InternalFault` and an empty identity set. | Test (TC-1331) |
+| FR-531-AC-21 | A `BarePackage::with_supply` over a fixed fixture succeeds at its measured storage S. At S - 1 it returns a typed storage denial naming `i2.native_join_storage`, with the original locus and attempted amount and no package. A requested cancellation preserves its cause. The stop differs in kind from `UnknownIdentityWitness`, `InternalFault` and an empty identity set. | Test (TC-1331) |
 | FR-531-AC-22 | Over a supply with rows of another package, with rows IR does not join, and with no supply, `with_supply` over a budget that admits the join returns a package whose slot call refuses `ForeignIdentityWitness`, `UnknownIdentityWitness` and `MissingIdentityWitness`, as FR-531-AC-5 states, and the same rows over a budget one unit short of the unknown rows' join return the budget denial and not `UnknownIdentityWitness`. | Test (TC-1331) |
-| FR-531-AC-23 | Two joins on one budget are charged cumulatively: after a successful `with_supply` the budget's consumed counters equal the join's measured work and storage, a second `with_supply` on the same budget is refused at the first charge that crosses the remaining allowance, and a selection, a world and a projection call made on the first package consume no further native work or storage. | Test (TC-1331) |
+| FR-531-AC-23 | Two joins on one budget are charged cumulatively: after a successful `with_supply` the budget's consumed storage equals the join's measured storage, a second `with_supply` on the same budget is refused at the first charge that crosses the remaining allowance, and a selection, a world and a projection call made on the first package borrow the retained identities without charging a new identity join. | Test (TC-1331) |
 | FR-531-AC-24 | `V2ReadLimits` has a required `storage` member and no `Default`; a read's evaluation view over limits whose `storage` is exactly the measured join storage succeeds and over one unit less returns `ViewFailure::Exhausted` with `ExhaustedStorage`, whose refusal names `i2.native_join_storage`; `EvidencePackage::from_read` and `from_emission` over a budget one unit short of the source join return `PackageMismatch::Exhausted`; the handoff writer over `native_join` one unit short returns `Error::NativeJoinExhausted` and writes no directory. | Test (TC-1331) |
-| FR-531-AC-25 | An inspection of the public signatures of `selected_exact_identities_from_rows`, `SelectedModels::exact_identities`, `CheckedGraph::selected_exact_identities`, `ReadIdentityRows::selected`, `BarePackage::with_supply` and the evidence constructors finds each takes a `NativeJoinBudget` by mutable reference, finds no `NativeJoinBudget::new` and no `u64::MAX` allowance in a library path below an entry, and finds that `BarePackage` implements neither `Copy` nor `Clone`. | Inspection (TC-1331) |
+| FR-531-AC-25 | An inspection of the public signatures of `selected_exact_identities_from_rows`, `SelectedModels::exact_identities`, `CheckedGraph::selected_exact_identities`, `ReadIdentityRows::selected`, `BarePackage::with_supply` and the evidence constructors finds each uses the caller's `Bounds` and `StorageBudget` by reference, finds no replacement unbounded storage allowance below a pass entry, and finds that `BarePackage` implements neither `Copy` nor `Clone`. | Inspection (TC-1331) |
 | FR-531-AC-26 | An authentic final emission's source-union rows round-trip original type handles, settled keys, sealed member identities, final structural and payload node IDs and ordered Exact payload types; the read rows equal the emitter rows, native `source_union_rows` retains them and rewriting is byte-identical. | Test (TC-1331) |
 | FR-531-AC-27 | `/2`, absent `source_unions`, malformed member identity, stale member name, foreign source owner and conflicting union rows return typed format, malformed or native-join refusals without a partial read. An empty union list never fabricates a producer witness from the graph. | Test (TC-1331) |
-| FR-531-AC-28 | Producer and bytes-only equality admission pass the caller's same `NativeJoinBudget` through IR's admitted equality reader after identity/type projection. Decisions and non-resource witness refusals are retained for later unmetered selection and projection. Successful reads consume native work and storage cumulatively; exact measured bounds admit, and one unit less in either resource refuses with the original typed IR equality denial and recorded first unpaid charge, never an unknown witness or internal fault. Reusing an admitted slot consumes no additional native allowance. | Test (TC-1331) |
-| FR-531-AC-29 | Materializing an authentic emission's equality witness with a shared native budget preserves every application, fact and source-unit row, including original identities and order. The source admission and handoff paths use the same budgeted row builder. Exact measured work and storage allowances return the complete witness; one unit less in either resource refuses without allocating the denied material or a diagnostic, retains the first unpaid resource, amount and original locus, and returns no partial witness. Two individually affordable materializations that exceed one shared allowance refuse at the second call's first unpaid step without resetting prior consumption. | Test |
-| FR-531-AC-30 | Source-enum materialization and FSL-to-IR model-enum-shape and selected-collection conversion preserve original structural/declaration/member identities, canonical case order and complete Exact types on one shared native budget. Exact measured bounds admit; work or storage one short and zero storage return allocation-free compact denials at the first unpaid locus with prior consumption intact. A later conversion cannot reset a preceding adapter's charges or replace its first denial. A selected source map preserves its original optional key node and complete Exact map value type through actual native joining and projection; absent or wrong map keys and a map key misplaced on a non-map row return the native typed collection refusal. An unrelated retained map leaves conversion and native projection of a selected sequence unchanged. External row denials name AdapterRow(i) at the actual retained input index and keep that locus across a later attempted charge; native read loci remain in their own namespace. Borrowing already retained rows incurs no owned-storage charge. | Test |
-| FR-531-AC-31 | An authentic emission with source records, record members and unions produces complete identity rows equal to the original producer claims after native joining and FSL materialization. The measured work and storage include the FSL producer input copies, the single native join and each later FSL declaration, field, record/member and union copy. Exact allowances admit; one unit below either measured allowance refuses at its first unpaid step with no partial identity rows, the original configured bound and the admitted prefix intact. Denied external row copies retain AdapterRow(i) at their original per-channel retained input or joined-output position; sparse selection does not renumber inputs, and nested members retain the outer record or union index. Two materializations on one budget compose without reconstructing or resetting it. | Test |
+| FR-531-AC-28 | Producer and bytes-only equality admission pass the caller's same `StorageBudget` through IR's admitted equality reader after identity/type projection. Decisions and non-resource witness refusals are retained for later unmetered selection and projection. Successful reads consume native storage cumulatively; the measured storage bound admits, and one unit less refuses with the original typed IR equality denial and recorded first unpaid charge, never an unknown witness or internal fault. Reusing an admitted slot consumes no additional native allowance. | Test (TC-1331) |
+| FR-531-AC-29 | Materializing an authentic emission's equality witness with a shared native budget preserves every application, fact and source-unit row, including original identities and order. The source admission and handoff paths use the same budgeted row builder. The measured storage allowance return the complete witness; one unit less refuses without allocating the denied material or a diagnostic, retains the first unpaid resource, amount and original locus, and returns no partial witness. Two individually affordable materializations that exceed one shared allowance refuse at the second call's first unpaid step without resetting prior consumption. | Test |
+| FR-531-AC-30 | Source-enum materialization and FSL-to-IR model-enum-shape and selected-collection conversion preserve original structural/declaration/member identities, canonical case order and complete Exact types on one shared native budget. The measured storage bound admits; storage one short and zero storage return allocation-free compact denials at the first unpaid locus with prior consumption intact. A later conversion cannot reset a preceding adapter's charges or replace its first denial. A selected source map preserves its original optional key node and complete Exact map value type through actual native joining and projection; absent or wrong map keys and a map key misplaced on a non-map row return the native typed collection refusal. An unrelated retained map leaves conversion and native projection of a selected sequence unchanged. External row denials name AdapterRow(i) at the actual retained input index and keep that locus across a later attempted charge; native read loci remain in their own namespace. Borrowing already retained rows incurs no owned-storage charge. | Test |
+| FR-531-AC-31 | An authentic emission with source records, record members and unions produces complete identity rows equal to the original producer claims after native joining and FSL materialization. The measured storage includes the FSL producer input copies, the single native join and each later FSL declaration, field, record/member and union copy. The measured storage allowance admits; one unit below that allowance refuses at its first unpaid step with no partial identity rows, the original configured bound and the admitted prefix intact. Denied external row copies retain AdapterRow(i) at their original per-channel retained input or joined-output position; sparse selection does not renumber inputs, and nested members retain the outer record or union index. Two materializations on one budget compose without reconstructing or resetting it. | Test |
 | FR-531-AC-32 | A real tick-monitor plan's retained context supplies the same emission's plan, obligations, admitted order and progress association to the actual native row join and selected type-closure projection. The resulting native nodes, original declaration/member identities and Exact types equal those of that emission. Substituting another genuine emission's context, even with identical authored names, or omitting required order/progress authority returns a typed refusal and no executable context. Borrowing retained context leaves native storage consumption unchanged. | Test |
-| FR-531-AC-33 | Allocation observation encloses only the adapter/conversion call, with fixture preparation and assertions outside it. A successful owned materialization performs observed allocations; a denial before its first allocation performs none, and a later denial allocates neither the denied material nor an owned diagnostic. The controls include fresh owner-produced lazy numeric payloads, values `2^127` and `-(2^127 + 1)`, and larger heap-backed values without prior warming or formatting. These values remain exact on successful copies; insufficient work/storage retains the first real row locus and original bound. | Test |
+| FR-531-AC-33 | Allocation observation encloses only the adapter/conversion call, with fixture preparation and assertions outside it. A successful owned materialization performs observed allocations; a denial before its first allocation performs none, and a later denial allocates neither the denied material nor an owned diagnostic. The controls include fresh owner-produced lazy numeric payloads, values `2^127` and `-(2^127 + 1)`, and larger heap-backed values without prior warming or formatting. These values remain exact on successful copies; insufficient storage retains the first real row locus and original bound. | Test |
 | FR-531-AC-34 | Over the unit `record W { c: Clock; n: Integer; }`, `tuple P (Clock, Integer);`, `union U { armed(Clock), idle }`, `object O { w: W; d: Clock; q: Sequence<Clock>[0, 3]; p: P; u: U; operation arm(x: Clock, k: Integer) modifies self.d; }` and `time O dense unit ms;`, `identities.json` has `format` `/7`; `O`'s `source_objects` row has the data entries `w`, `p`, `u` and the clock entries `d` (`member_type` `ix://filament/native/Clock`, `collections` `[]`) and `q` (`Sequence<ix://filament/native/Clock>`, `[{"kind": "sequence", "minimum": "0", "maximum": "3"}]`) in field order, and the operation `{"identity": "O::arm", "query": false, "clock_parameters": ["x"]}`; `W`'s `source_records` row has the clock entry `c` and the data entry `n`; `P`'s `source_tuples` row has the clock position `0` and the data position `1`; `U`'s `armed` member has empty `payload_nodes` and one `clock_payload` entry; the file reads back equal. A `/6` document, an absent `source_tuples`, an entry with both `type_node` and `member_type`, one with neither, a clock entry named `w`, and an operation entry without `clock_parameters` each refuse `Malformed` with no partial read. | Test (TC-1331) |
 | FR-531-AC-35 | The unit of FR-062's RR-12 (`g` and `f`) and RR-16 (`g`, `h` and `f`, renamed `g2`, `h2` and `f2`), with RR-5's `sq` added, is emitted with one `requirement_items` row per record of `CheckedGraph::requirements()` in its iteration order (eight rows: three for `f`, two for `f2`, three for `sq`), each row's `claim`, `kind` and `extent` equal to its record's key, capability and extent and each `value-validity` row's record node equal to its record's owner, bound, conversion, guards, roots and objects; the package read with `read_checked_package` gives a `BarePackage` whose `call_requirements("f")`, `("f2")` and `("sq")` equal, member for member and request index for request index, FR-395's `call_requirements_for` over the compiled unit, and `call_requirements("g")` is empty. The same package with `f2`'s second row removed is refused by the strict reader (FSpec FR-825 rule 14), so no `BarePackage` gives a shorter member list. | Test (TC-1331) |
 | FR-531-AC-36 | Over `function f using v(p: Float64[nearest-even], q: Float64[nearest-even], r: Float64[nearest-even]): Boolean pure { sqrt(p) <= sqrt(q) }` and `function g using v(p: Float64[nearest-even], q: Float64[nearest-even], r: Float64[nearest-even]): Boolean pure { f(p, q, r) }`, each called with `p`, `q` and `r` at `2.0` on the source route and on the `BarePackage` of the same unit's written bytes under the same caller bounds: for each of `f` and `g` both routes return `Completed(true)` and equal semantic outcomes, and both return exactly two losses, each `IeeeFlags` with the inexact flag, located at `Body { function: "f", index: 0 }` paths `[0]` and `[1]` in that order (for `g` too, since the loss is in `f`'s body, never at `g`'s call site); the package's `body_locations` rows of `f` give those two paths for the two `sqrt` terms. A bare route that locates `f`'s body from the child-index paths of the lowered body places the second loss at `[1, 0]` and fails the equality; one that has no location faults `value-loss-site-is-located` and fails; the same bytes with the second `sqrt`'s row removed are refused by the strict reader (FSpec FR-322-AC-490) and evaluate nothing. | Test (TC-3133) |
@@ -1453,10 +1406,10 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-38 | For FR-531-AC-36's `f` at `2.0`, `2.0` and `2.0`, each route under the same caller value, live-frame and storage bounds returns the same semantic outcome. When a bound stops the call, both routes return the same common stop record and `Evaluation.location`; the locations include `Body { function: "f", index: 0 }` path `[1]`, which a bare route that derives locations from the lowered body would incorrectly report as `[1, 0]`. | Test (TC-3133) |
 | FR-531-AC-39 | Over the `Config` domain fixture of `tests/it/dispatch_emission.rs`, the unit holding its three `size` bodies, `pre rootCall using v on Config::ConfigVersion::probe { self.size() > 0 }` (`rootCall`'s call of `size` is what makes `sqrtPre` a clause function: the checker builds a clause function only for an operation a dispatch candidate reaches, and no candidate reaches `probe`) and `pre sqrtPre using v on Config::ConfigVersion::size { filament::value::ieee::sqrt(float64(bits: 0x4000000000000000)) <= filament::value::ieee::sqrt(float64(bits: 0x4000000000000000)) }` emits, for the precondition's clause function (a `function` node with a `clause` binding `precondition` and a `body` binding), one `body_locations` row per term of its body walk, every row's origin carrying the checker's `Body` owner `function` and `index` of that clause function, and the two `sqrt` rows the paths `[0]` and `[1]` that the checked graph's locations of those two nodes hold (the lowered body holds them at `[0]` and `[1, 0]`); each `size` body, a literal with no term, has no row. The strict reader admits the package, and refuses it at `/checked_term_data/body_locations` once the second `sqrt`'s row is removed. | Test (TC-3133) |
 | FR-531-AC-40 | FR-531-AC-39's unit with `ConfigVersion` declared in the unit's own source as `object ConfigVersion { versionNumber: Integer; operation probe(): Integer; operation size(): Integer; }` with its three `size` bodies (`SourceOwner` identity `I`), in place of the selected `Config` model, and with `rootCall` and `sqrtPre` written `on ConfigVersion::probe` and `on ConfigVersion::size`, whose body is `filament::value::ieee::sqrt(convert<Float64[nearest-even]>(float64(bits: 0x4000000000000000))) <= filament::value::ieee::sqrt(convert<Float64[nearest-even]>(float64(bits: 0x4000000000000000)))`. The `body_locations` rows of the precondition's clause function carry a `name` `F` beginning `ix://I/`, and no row and no other byte of the package holds `ix://source/`. Evaluating that clause function at `size`'s pre-state on the source route and on the `BarePackage` of the unit's written bytes with the same remaining budget returns two `IeeeFlags` losses with the inexact flag on each route, located at `Body { function: F, index: k }` paths `[0]` and `[1]`, with the same `F` and `k` on both routes, and equal `Evaluation.location` under the same caller bounds in FR-531-AC-38. A source route that reports the checker's `ix://source/<unit>/...` name fails the equality. A declared function `f` keeps the location `Body { function: "f", index: 0 }` on both routes (FR-531-AC-36). | Test (TC-3133) |
-| FR-531-AC-41 | For two separate units, one holding `function d(x: Integer): Integer pure { x + x + ... + x }` with 100,000 `+` applications (100,001 terms), the other holding 100,000 nested `let`s whose first binding is `x + 1`, each subsequent binding is the previous binder plus 1 and the result is the last binder, S4 writes complete packages and their `body_locations` on a 512 KiB stack under finite explicit caller ceilings chosen before emission from the checked input and the declared linear bounds above. The actual complete canonical byte lengths, relative entry counts and charged native strict-read and lending-cursor work are recorded separately for the two units and do not exceed those bounds. The rows use FSpec FR-322's relative form (FSpec FR-322-AC-510's BL-D1 and BL-D2 rows exactly); the strict reader admits each package, and each typed path lent in body-walk order equals the checker's path without retaining all expanded paths. With the same checked units and other stage ceilings unchanged, setting only `emit.output_bytes` to the published default 16,777,216 instead refuses `OutputLimit` with setting `emit.output_bytes`, configured bound 16,777,216 and first unpaid byte 16,777,217, and no partial package. A row written with a whole `path` is refused `malformed_wire` at its `location`. | Test |
+| FR-531-AC-41 | For two separate units, one holding `function d(x: Integer): Integer pure { x + x + ... + x }` with 100,000 `+` applications (100,001 terms), the other holding 100,000 nested `let`s whose first binding is `x + 1`, each subsequent binding is the previous binder plus 1 and the result is the last binder, S4 writes complete packages and their `body_locations` on a 512 KiB stack under finite explicit caller ceilings chosen before emission from the checked input and the declared linear bounds above. The actual complete canonical byte lengths, relative entry counts and observed strict-read and lending-cursor visits are recorded separately for the two units and do not exceed those bounds. The rows use FSpec FR-322's relative form (FSpec FR-322-AC-510's BL-D1 and BL-D2 rows exactly); the strict reader admits each package, and each typed path lent in body-walk order equals the checker's path without retaining all expanded paths. With the same checked units and other stage ceilings unchanged, setting only `emit.output_bytes` to the published default 16,777,216 instead refuses `OutputLimit` with setting `emit.output_bytes`, configured bound 16,777,216 and first unpaid byte 16,777,217, and no partial package. A row written with a whole `path` is refused `malformed_wire` at its `location`. | Test |
 | FR-531-AC-42 | A selected model with `Tier` cases `Gold`, `Standard` and an unused payload-free variant with non-identifier cases in noncanonical authored order writes all three required model-enum channels in identities/8. Reading the file preserves every original declaration, member and shape; full runtime projection retains both enums, and the bare world resolves every case to its authenticated canonical rank and member identity. Calling enum-valued functions, including a nested typed parameter round trip, and equality and inequality callers from source and the bytes gives equal values, variants and ranks; renaming the model alias changes no enum value identity. | Test |
 | FR-531-AC-43 | Omitting or repeating any required enum channel, including `source_enums`, an unknown channel, or identities/6 or older refuses without a partial read. Foreign selected-document claims, missing or repeated members, reversed shape variants, and reordered canonical case rows each fail the native witness join. For source enum rows, an unknown or repeated nested field, malformed original key or non-enum shape returns `Malformed`; changing the source owner, qualified declaration, declaration node, ordered flag, member literal, variant owner or case likewise fails the native witness join. A present empty `source_enums` array supplies no row for a demanded enum: projection refuses `UnavailableIdentityWitness`, without a source fallback. | Test |
-| FR-531-AC-44 | For original model-enum rows and, separately, original source-enum rows, one cumulative native budget covers producer materialization, native identity join and full runtime projection. The exact measured work and storage ceilings succeed with the same consumed totals; zero and one-less work or storage ceilings refuse with the original first-unpaid resource, attempted amount, configured bound, locus and admitted prefix, and no partial enum view. | Test |
+| FR-531-AC-44 | For original model-enum rows and, separately, original source-enum rows, one cumulative native budget covers producer materialization, native identity join and full runtime projection. The exact measured storage ceiling succeeds with the same consumed total; zero and one-less storage ceilings refuse with the original first-unpaid resource, attempted amount, configured bound, locus and admitted prefix, and no partial enum view. | Test |
 | FR-531-AC-45 | For an admitted selected model that declares a payload-bearing variant type reached by the checked package, `Emission::selected_model_union_rows` returns one `SelectedModelUnionRow` per emitted union. Each row carries the emitted structural node, the selected document's identity, the original composite type handle, the settled declaration key, and its cases in ascending UTF-8 byte order of case name. Each case carries its canonical rank, authored position in the selected document, original case identity, sealed member and exactly one payload: `Data` with the lowered payload node and original value type, `Clock`, or `None`. | Test (TC-1331) |
 | FR-531-AC-46 | When the rows of `Emission::selected_model_union_rows` are passed as `model_unions` of `SelectedMonitorClosureRows` for a monitor whose typed input reaches a union with `Idle`, `Circle(Integer)` and `Armed(Clock)` cases authored out of canonical order, the native closure admits and projects the union node, and the rows retain each case's rank, authored position and payload kind. The same closure given no union rows refuses with `Exact(UnavailableIdentityWitness)`. | Test (TC-1331) |
 | FR-531-AC-47 | A union case's payload is classified `Clock` when its alias-resolved payload type is `Clock`, including through an alias. A payload that resolves to a sequence or map over `Clock`, a payload with a data position but no authored payload type, and a payload with more than one checked data position are each not classified `Clock` and have no payload form. | Test (TC-1331) |

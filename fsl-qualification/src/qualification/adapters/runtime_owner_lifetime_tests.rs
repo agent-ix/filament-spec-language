@@ -92,8 +92,7 @@ fn native_authority_refusal_and_storage_owner_survive_full_report_and_projection
         "expected-observation.json",
         |_, _| {},
         |inputs, file, bytes, vector| {
-            let mut compilation = fsl_replay::spine::SpineLimits::default();
-            compilation.imports.work = 100_000_000;
+            let compilation = fsl_replay::spine::SpineLimits::default();
             runtime_authority::with_settlement(
                 inputs,
                 file,

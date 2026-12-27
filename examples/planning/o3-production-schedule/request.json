@@ -23,8 +23,7 @@
     "synthesis": {
       "declaration": "Reach",
       "initial": "snapshot.json",
-      "policy": [],
-      "i2": {"steps": 2000000}
+      "policy": []
     }
   }
 }
