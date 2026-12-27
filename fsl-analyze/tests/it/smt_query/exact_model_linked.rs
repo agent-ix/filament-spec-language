@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Exact model candidates crossing the ordinary linked provider and replay seam.
+
+use std::ffi::OsString;
+
+use filament_checked::model::capability::Capability;
+use filament_exact::Cancel;
+use fsl_analyze::analyze::{
+    analyze, AnalyzeLimits, AnalyzeRequest, BackendTool, ClaimItem, Counterexample, DeadlineSupply,
+    Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, SourceProvision, SubjectBinding,
+    TemporalItem,
+};
+use fsl_analyze::provider::{
+    ExactTemporalModelFailure, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget,
+};
+use fsl_eval::context::EvalContext;
+use fsl_eval::smt::ExactModelFailure;
+use fsl_foundation::bound::DomainKind;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::{CrossCheckRun, TerminalValue};
+use fsl_route::{
+    request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
+    ObligationForm, ProviderOrigin, ProviderParty,
+};
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+use super::exact_model_parity::execute;
+use super::{ModelDocuments, CONTRACT};
+
+const BACKEND: &str = "test-exact-model-smt";
+const SOLVER_MODEL: &[u8] = br"sat
+(
+  (define-fun h0 () Bool false) (define-fun h1 () Bool false)
+  (define-fun s0.c.value () Int 0) (define-fun s1.c.value () Int 1)
+  (define-fun s0.c.rate () Real (/ 3 2)) (define-fun s1.c.rate () Real (/ 3 2))
+  (define-fun s0.c.rate.repr () Int 0) (define-fun s1.c.rate.repr () Int 0)
+)
+";
+
+#[derive(Debug)]
+struct ExactProvider {
+    executable: Option<OsString>,
+}
+
+impl ExternalProvider for ExactProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _owner: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        let [first, second] = request.items() else {
+            panic!("two checked linked temporal items");
+        };
+        let [ProviderTarget::Temporal(selected), ProviderTarget::Temporal(other)] =
+            request.targets()
+        else {
+            panic!("the linked provider received checked temporal selections");
+        };
+        let caller = request.exec();
+        let mut exec =
+            EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
+        let build = |exec: &mut EvalContext<'_>| {
+            selected
+                .exact_model_qualification(exec)
+                .expect("the first checked invocation")
+        };
+        let invocation = build(&mut exec);
+        let submitted = invocation.query().to_vec();
+        let script = std::str::from_utf8(&submitted).expect("exact SMT-LIB");
+        assert!(script.contains("(= s0.c.rate.repr 0)") && script.contains("(= s0.c.rate.repr 1)"));
+        let captured = self
+            .executable
+            .as_ref()
+            .map_or_else(|| SOLVER_MODEL.to_vec(), |path| execute(path, &submitted));
+        let cross_check = || CrossCheckRun::Absent {
+            tool: "z3".to_owned(),
+        };
+        assert!(matches!(
+            invocation.qualification_counterexample_answer(
+                request,
+                second.index(),
+                &submitted,
+                &captured,
+                cross_check(),
+                &mut exec
+            ),
+            Err(ExactTemporalModelFailure::AttemptAssociation)
+        ));
+        let mut different = submitted.clone();
+        different.push(b' ');
+        assert!(matches!(
+            build(&mut exec).qualification_counterexample_answer(
+                request,
+                first.index(),
+                &different,
+                &captured,
+                cross_check(),
+                &mut exec
+            ),
+            Err(ExactTemporalModelFailure::AttemptAssociation)
+        ));
+        assert!(matches!(
+            build(&mut exec).qualification_counterexample_answer(
+                request,
+                first.index(),
+                &submitted,
+                b"unsat\n",
+                cross_check(),
+                &mut exec
+            ),
+            Err(ExactTemporalModelFailure::MalformedModel)
+        ));
+
+        let edited = mutate_later_selector(&captured);
+        let rejected = build(&mut exec).qualification_counterexample_answer(
+            request,
+            first.index(),
+            &submitted,
+            &edited,
+            cross_check(),
+            &mut exec,
+        );
+        let Err(ExactTemporalModelFailure::Recovery(reason)) = rejected else {
+            panic!("changing only the later Decimal selector must cause native rejection");
+        };
+        assert!(matches!(*reason, ExactModelFailure::Model { position: 1 }));
+
+        let second_attempt = other
+            .exact_model_qualification(&mut exec)
+            .expect("the second checked invocation");
+        assert_eq!(
+            second_attempt.query(),
+            submitted,
+            "the item association distinguishes identical query bytes"
+        );
+        let first_answer = build(&mut exec)
+            .qualification_counterexample_answer(
+                request,
+                first.index(),
+                &submitted,
+                &captured,
+                cross_check(),
+                &mut exec,
+            )
+            .expect("the solver model becomes the first ordinary answer")
+            .expect("a candidate");
+        let second_answer = second_attempt
+            .qualification_counterexample_answer(
+                request,
+                second.index(),
+                &submitted,
+                &captured,
+                cross_check(),
+                &mut exec,
+            )
+            .expect("the solver model becomes the second ordinary answer")
+            .expect("a candidate");
+        Ok(vec![first_answer, second_answer])
+    }
+}
+
+fn mutate_later_selector(model: &[u8]) -> Vec<u8> {
+    let captured = std::str::from_utf8(model).expect("the captured UTF-8 model");
+    let (_, entry) = captured
+        .split_once("s1.c.rate.repr")
+        .expect("captured later Decimal selector");
+    let (_, integer) = entry.split_once("Int").expect("selector sort");
+    let original = integer.trim_start();
+    let start = captured.len() - original.len();
+    let replacement = match original.as_bytes().first() {
+        Some(b'0') => "1",
+        Some(b'1') => "0",
+        _ => panic!("the captured selector names one of two rows: {captured}"),
+    };
+    let mut edited = captured.to_owned();
+    edited.replace_range(start..start + 1, replacement);
+    edited.into_bytes()
+}
+
+#[trace("FR-315-AC-67", "FR-315-AC-68")]
+#[test]
+fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
+    let mut document: Value =
+        serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
+    let mut rate = document["types"][1]["fields"][0].clone();
+    let identity = "ix://test/counter/Counter/rate";
+    rate["identity"] = json!(identity);
+    rate["name"] = json!("rate");
+    rate["typeRef"] = json!("ix://filament/native/Decimal");
+    rate["decimal"] = json!({"precision": 3, "scale": 2});
+    rate["origin"]["generated"]["generatorIdentity"] = json!(identity);
+    rate["origin"]["generated"]["inputIdentities"] = json!([identity]);
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .push(rate);
+    let mut documents =
+        ModelDocuments::new(serde_json::to_vec(&document).expect("expanded Counter document"));
+    let initial = [("one-place", "15", "1"), ("two-places", "150", "2")].into_iter().map(|(label, coefficient, scale)| {
+        documents.write(label, crate::counter::PACKAGE, vec![json!({
+            "population": "ix://test/counter/counters", "complete": true,
+            "objects": [{"key": "c", "type": "ix://test/counter/Counter", "fields": {
+                "value": {"integer": "0"}, "rate": {"kind":"decimal", "coefficient":coefficient, "scale":scale}
+            }}],
+        })])
+    }).collect();
+    let formula = "always[0,1] holds(c.rate = c.rate and c.value = 0)";
+    let unit = crate::counter::unit_text(CONTRACT).replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    ) + &crate::counter::clause_text("FirstExact", "", formula)
+        + &crate::counter::clause_text("SecondExact", "", formula);
+    let package = crate::counter::package_from_text(&documents.document, &unit);
+    let backend = BackendId::new(BACKEND);
+    let candidate = Candidate::new(backend.clone());
+    let descriptor = BackendDescriptor::new(
+        candidate.clone(),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::TemporalSatisfaction, Mode::Bounded)],
+        Some([DomainKind::Integer, DomainKind::Population].into()),
+        None,
+    )
+    .expect("a bounded linked candidate")
+    .with_obligation_forms([
+        ObligationForm::Quantification,
+        ObligationForm::Induction,
+        ObligationForm::MathematicalInteger,
+    ]);
+    let executable = std::env::var_os("FILAMENT_CVC5_BIN");
+    let external = Engine::external(
+        descriptor,
+        BackendTool::new("test-exact-temporal-provider", "1").expect("tool identity"),
+        Box::new(ExactProvider { executable }),
+    )
+    .expect("the linked fixture registration admits");
+    let mut engines = Engines::fsl().expect("native FSL engines register");
+    engines
+        .with(external)
+        .expect("one separate fixture backend");
+    let items = package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .enumerate()
+        .map(|(index, node)| NegotiatedItem {
+            item: ClaimItem {
+                request_index: RequestIndex::new(index),
+                claim: fsl_replay::node_occurrence(node),
+                kind: Capability::TemporalSatisfaction,
+                extent: ExtentClassification::Bounded,
+                backend: Some(backend.clone()),
+                candidates: vec![candidate.clone()],
+                options: ItemOptions {
+                    required: true,
+                    ..Default::default()
+                },
+                form: Some(ItemForm::Temporal(TemporalItem {
+                    max_depth: Some(1),
+                    ..Default::default()
+                })),
+            },
+            disposition: RouteDisposition::Supported(candidate.clone()),
+            diagnostic: None,
+        })
+        .collect();
+    let result = analyze(
+        &package,
+        &AnalyzeRequest {
+            binding: SubjectBinding {
+                packages: &documents.packages,
+                snapshots: &documents.snapshots,
+                initial,
+                universe_selectors: Vec::new(),
+                universes: crate::counter::universe(&["c"]),
+            },
+            items,
+            provision: SourceProvision::single(package.checker_record().source(), unit.as_bytes()),
+            certification: Default::default(),
+            invocation: None,
+        },
+        &engines,
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &Cancel::new(),
+    )
+    .expect("the real linked analysis admits")
+    .into_value();
+    assert_eq!(result.records.len(), 2);
+    assert!(
+        result
+            .records
+            .iter()
+            .all(|record| matches!(record.value().native_value(), TerminalValue::Refuted)),
+        "{:?}",
+        result.records
+    );
+    assert_eq!(result.counterexamples.len(), 2);
+    for replayed in result.counterexamples {
+        let Counterexample::Temporal { counterexample, .. } = replayed.counterexample else {
+            panic!("the ordinary finish path reproduces each native temporal witness");
+        };
+        assert_eq!(counterexample.prefix.len(), 1);
+        assert_eq!(replayed.backend, backend);
+    }
+}

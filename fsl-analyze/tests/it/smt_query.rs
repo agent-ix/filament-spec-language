@@ -15,6 +15,10 @@ use crate::counter::{package_with_clauses, subject, Letters, CONTRACT};
 #[path = "smt_query/exact_model_parity.rs"]
 mod exact_model_parity;
 
+#[cfg(feature = "test-support")]
+#[path = "smt_query/exact_model_linked.rs"]
+mod exact_model_linked;
+
 fn world(
     formula: &'static str,
 ) -> (

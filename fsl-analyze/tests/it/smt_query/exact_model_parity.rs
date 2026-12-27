@@ -65,7 +65,7 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
                 clause: node.clause(),
                 letters: &letters,
             },
-            max_depth: Some(2),
+            max_depth: None,
             limits,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -94,12 +94,16 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             encode_exact_model_candidate(&original(), node.clause(), 2, &encoding, &mut ctx)
                 .unwrap_or_else(|error| panic!("{case}: exact query refused: {error:?}"));
         assert!(
-            super::bytes(
-                &original(),
-                node.clause(),
-                fsl_replay::SmtQueryKind::Unrolling { depth: 2 }
-            )
-            .is_err(),
+            matches!(
+                super::bytes(
+                    &original(),
+                    node.clause(),
+                    fsl_replay::SmtQueryKind::Unrolling { depth: 2 }
+                ),
+                Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+                    fsl_eval::smt::Refusal::OutOfFragment { .. }
+                )),
+            ),
             "the legacy proof route stays fenced for the exact predicate"
         );
         if case == "holds" {
@@ -232,7 +236,7 @@ fn check_native<'a>(
     }
 }
 
-fn execute(executable: &std::ffi::OsStr, bytes: &[u8]) -> Vec<u8> {
+pub(super) fn execute(executable: &std::ffi::OsStr, bytes: &[u8]) -> Vec<u8> {
     let mut process = Command::new(executable)
         .args(["--lang=smt2", "--produce-models", "--dump-models"])
         .stdin(Stdio::piped())
