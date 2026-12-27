@@ -149,7 +149,7 @@ reproduce the exact predicate, position and cause on its Runtime path
 cannot authenticate any of these code refutations.
 
 An SG-1 target path, SG-2 witness for an instance or SG-3 single first-hit
-path can accompany `BoundReached` once replay confirms it from that same
+path is retained with `BoundReached` once replay confirms it from that same
 artifact and Runtime state (FSpec FR-839-AC-7). An SG-1 path is evidence only
 for its recorded initial state and bounded search, with source
 `Unrolled{depth: k}`. These paths supply no code-claim proof. The native
