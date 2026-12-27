@@ -2458,15 +2458,19 @@ impl Executor<'_, '_> {
         Ok(0)
     }
 
-    pub fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
+    /// Borrow the checked argument words for a call frame.
+    ///
+    /// The returned slice is the frame's mutable argument storage. Backends
+    /// that need a native address must keep that conversion in their private
+    /// boundary layer.
+    pub fn run_frame_words(&mut self, frame_word: i64) -> Result<&mut [i64], Halt> {
         let index =
             usize::try_from(frame_word).map_err(|_| Halt::Fault("executor-call-frame-index"))?;
         let slots = self
             .call_slots
             .get_mut(index)
             .ok_or(Halt::Fault("executor-call-frame-index"))?;
-        Ok(i64::try_from(slots.as_mut_ptr() as usize)
-            .map_err(|_| Halt::Fault("executor-call-frame-address"))?)
+        Ok(slots.as_mut_slice())
     }
 
     pub fn run_continuation_start(&mut self, count_word: i64) -> Result<i64, Halt> {
