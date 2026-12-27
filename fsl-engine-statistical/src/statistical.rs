@@ -67,12 +67,15 @@ pub use claim::{
 #[cfg(feature = "test-support")]
 pub use model::idle_clock::{monotone, Monotone};
 pub use model::{
-    check_statistical, check_statistical_with_sample_backend, witness_reader,
+    check_statistical, check_statistical_with_event_diagnostic, witness_reader,
     witness_reader_with_timed_sampling, ModelWitnessReader, StatisticalRequest,
 };
-pub use model::{check_statistical_with_references, StatisticalOutput, StatisticalOutputRefusal};
 #[cfg(feature = "test-support")]
-pub use model::{check_statistical_with_worker_observer, ModelSampleEvent};
+pub use model::{
+    check_statistical_with_event_diagnostic_observed, check_statistical_with_worker_observer,
+    ModelSampleEvent,
+};
+pub use model::{check_statistical_with_references, StatisticalOutput, StatisticalOutputRefusal};
 
 pub use numbers::Numbers;
 
@@ -811,6 +814,7 @@ struct Plan<'r> {
     tests: u32,
     alpha: Rational,
     beta: Rational,
+    fixed_prefix_only: bool,
 }
 
 /// Why a test cannot continue: the request is refused, or the kernel stopped
@@ -1164,7 +1168,7 @@ impl Plan<'_> {
 
     /// One Okamoto or SPRT test (FR-189 "Methods"): sample `i` at trace
     /// index `i · m + j`, until the method decides or a budget is reached.
-    #[implements("FR-191-AC-8", "FR-254-AC-3")]
+    #[implements("FR-191-AC-8", "FR-254-AC-3", "FR-1073-AC-2")]
     fn sampled_test<S: BehaviourSampler>(
         &self,
         index: u32,
@@ -1278,7 +1282,12 @@ impl Plan<'_> {
                 return Ok(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
             }
             {
-                let remaining = limits.max_draws.saturating_sub(tally.draws).max(1);
+                let mut remaining = limits.max_draws.saturating_sub(tally.draws).max(1);
+                if let Some(required) = fixed.filter(|_| self.fixed_prefix_only) {
+                    // A draw adds at most one counted sample. The diagnostic
+                    // must not audit a suffix the fixed method cannot consume.
+                    remaining = remaining.min(required.saturating_sub(tally.counted));
+                }
                 let batch_len = self
                     .request
                     .workers
@@ -1861,6 +1870,15 @@ pub fn check_sampled<S: BehaviourSampler>(
     sampler: &mut S,
     numbers: &Numbers<'_>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    check_sampled_inner(request, sampler, numbers, false)
+}
+
+fn check_sampled_inner<S: BehaviourSampler>(
+    request: SampledRequest<'_>,
+    sampler: &mut S,
+    numbers: &Numbers<'_>,
+    fixed_prefix_only: bool,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
     if request.workers == 0 {
         return Err(StatisticalRefusal::Workers);
     }
@@ -1914,6 +1932,7 @@ pub fn check_sampled<S: BehaviourSampler>(
         tests,
         alpha,
         beta,
+        fixed_prefix_only,
     };
     let regenerative = match request.method {
         StatisticalMethod::Regenerative { min_cycles } => {

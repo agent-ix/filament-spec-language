@@ -86,9 +86,9 @@ use super::claim::{
 };
 use super::numbers::Numbers;
 use super::{
-    check_sampled, require_statistical, setup_kernel_stop, setup_stop, violating, BehaviourSampler,
-    Drawn, NegativeWeight, NotAFraction, RegenerationWalk, Sample, SampleHalt, SampledRequest,
-    StatisticalClaim, TestSubject, UnitFraction, WalkStep, Weight,
+    check_sampled_inner, require_statistical, setup_kernel_stop, setup_stop, violating,
+    BehaviourSampler, Drawn, NegativeWeight, NotAFraction, RegenerationWalk, Sample, SampleHalt,
+    SampledRequest, StatisticalClaim, TestSubject, UnitFraction, WalkStep, Weight,
 };
 use fsl_engine_kernel::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use fsl_engine_kernel::model_check::false_extension::false_extension_rejects;
@@ -200,9 +200,14 @@ pub fn check_statistical(
     check_statistical_inner(request, ctx, None, None, None)
 }
 
-/// Check an untimed fixed-sample request with an explicitly supplied bounded
-/// event backend. The native sampler owns weighted choices, predicates,
-/// trace evidence and settlement. It audits every proposed event.
+/// Check a request while comparing eligible untimed fixed-sample event
+/// observations with an explicitly supplied diagnostic backend.
+///
+/// The native sampler owns weighted choices, predicates, trace evidence and
+/// settlement. It checks every proposed event before committing the batch.
+/// This is a qualification route. EN-4's ordinary entry point uses its native
+/// sampler, and this diagnostic does not implement the FR-1055 phase-2
+/// producer and configurable interpreter-audit subset.
 ///
 /// Ineligible requests and declined batches use the native result. A failed
 /// dispatch or mismatched reply withholds the batch and refuses the run. This
@@ -213,10 +218,19 @@ pub fn check_statistical(
 /// The same refusals as [`check_statistical`], including an internal refusal
 /// when an attempted batch fails or disagrees with native interpretation.
 #[implements("FR-1073-AC-3")]
-pub fn check_statistical_with_sample_backend<B: SampledWalkBackend + ?Sized>(
+pub fn check_statistical_with_event_diagnostic<B: SampledWalkBackend + ?Sized>(
     request: StatisticalRequest<'_>,
     ctx: &mut EvalContext<'_>,
     backend: &mut B,
+) -> Result<StatisticalOutcome, StatisticalRefusal> {
+    check_statistical_with_event_diagnostic_inner(request, ctx, backend, None)
+}
+
+fn check_statistical_with_event_diagnostic_inner<B: SampledWalkBackend + ?Sized>(
+    request: StatisticalRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    backend: &mut B,
+    observer: Option<WorkerSampleObserver>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let mut dispatch =
         |chunk: WalkChunk<'_>, cancel: &Cancel| backend.execute(chunk, cancel).map_err(|_| ());
@@ -225,7 +239,7 @@ pub fn check_statistical_with_sample_backend<B: SampledWalkBackend + ?Sized>(
         StatisticalMethod::Okamoto | StatisticalMethod::ClopperPearson
     )
     .then_some(EventProbe::new(&mut dispatch));
-    check_statistical_inner(request, ctx, None, None, probe)
+    check_statistical_inner(request, ctx, observer, None, probe)
 }
 
 /// The references written for one statistical run.
@@ -362,8 +376,42 @@ pub fn check_statistical_with_worker_observer<F>(
 where
     F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
 {
-    let observer = Arc::new(observer);
-    let adapter: WorkerSampleObserver = Arc::new(move |trace, event| {
+    check_statistical_inner(
+        request,
+        ctx,
+        Some(worker_sample_observer(observer)),
+        None,
+        None,
+    )
+}
+
+/// Run the explicit event diagnostic while reporting native worker events.
+/// This test-support entry uses the same sample lifecycle as the native route.
+#[cfg(feature = "test-support")]
+pub fn check_statistical_with_event_diagnostic_observed<B, F>(
+    request: StatisticalRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    backend: &mut B,
+    observer: F,
+) -> Result<StatisticalOutcome, StatisticalRefusal>
+where
+    B: SampledWalkBackend + ?Sized,
+    F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
+{
+    check_statistical_with_event_diagnostic_inner(
+        request,
+        ctx,
+        backend,
+        Some(worker_sample_observer(observer)),
+    )
+}
+
+#[cfg(feature = "test-support")]
+fn worker_sample_observer<F>(observer: F) -> WorkerSampleObserver
+where
+    F: Fn(u64, ModelSampleEvent) + Send + Sync + 'static,
+{
+    Arc::new(move |trace, event| {
         observer(
             trace,
             match event {
@@ -372,8 +420,7 @@ where
                 WorkerSampleEvent::Finished => ModelSampleEvent::Finished,
             },
         )
-    });
-    check_statistical_inner(request, ctx, Some(adapter), None, None)
+    })
 }
 
 type StatisticalOutputObserver<'a> =
@@ -490,6 +537,7 @@ fn check_statistical_inner<'b>(
         max_witnesses,
         timed_sampling,
     };
+    let fixed_prefix_only = event_probe.is_some();
     let mut outcome = if workers <= 1 {
         let mut model = ModelSampler {
             shared: Rc::new(RefCell::new(shared)),
@@ -499,7 +547,7 @@ fn check_statistical_inner<'b>(
             worker_pool: None,
             event_probe,
         };
-        check_sampled(request, &mut model, &numbers)?
+        check_sampled_inner(request, &mut model, &numbers, fixed_prefix_only)?
     } else {
         std::thread::scope(|thread_scope| {
             let mut worker_senders = Vec::new();
@@ -610,7 +658,7 @@ fn check_statistical_inner<'b>(
                 }),
                 event_probe,
             };
-            check_sampled(request, &mut model, &numbers)
+            check_sampled_inner(request, &mut model, &numbers, fixed_prefix_only)
         })?
     };
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {

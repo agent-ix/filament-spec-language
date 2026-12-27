@@ -2,25 +2,32 @@
 //! Paired checked EN-4 runs through the bounded event backend (FR-1073).
 
 use std::mem::size_of;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_bench::mc::ring;
 use fsl_bench::route;
 use fsl_bench::world::{World, AMPLE, BOOLEAN};
 use fsl_engine_statistical::statistical::{
-    check_statistical, check_statistical_with_sample_backend, witness_reader, StatisticalRequest,
+    check_statistical, check_statistical_with_event_diagnostic,
+    check_statistical_with_event_diagnostic_observed, check_statistical_with_worker_observer,
+    witness_reader, ModelSampleEvent, StatisticalRequest,
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::walk::{SampledWalkBackend, WalkChunk};
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_gpu_plan::walk::{CudaWalk, ParallelWalk};
 use fsl_replay::statistical::{
-    replay_sampled_witness, SampledWitnessReplay, StatisticalLimits, StatisticalMethod,
-    StatisticalOutcome, StatisticalRefusal, StatisticalVerdict, TimedSampling, WitnessReplay,
+    replay_sampled_witness, SampledWitnessReplay, StatisticalBasis, StatisticalLimits,
+    StatisticalMethod, StatisticalOutcome, StatisticalProvenance, StatisticalRefusal,
+    StatisticalStop, StatisticalVerdict, TimedSampling, WitnessReplay,
 };
 use fsl_replay::ClaimRef;
 use fsl_replay_base::statistical::wire::statistical_verdict_wire;
@@ -192,7 +199,9 @@ fn accelerated_trial(
     };
     let result = trial(
         world,
-        |request, ctx| check_statistical_with_sample_backend(request, ctx, &mut observed).unwrap(),
+        |request, ctx| {
+            check_statistical_with_event_diagnostic(request, ctx, &mut observed).unwrap()
+        },
         workers,
     );
     (result, observed.trial)
@@ -252,6 +261,7 @@ enum Reply {
     Invalid,
     Wrong,
     Fault,
+    Cancel,
 }
 
 struct Controlled {
@@ -265,7 +275,7 @@ impl SampledWalkBackend for Controlled {
     fn execute(
         &mut self,
         chunk: WalkChunk<'_>,
-        _cancel: &Cancel,
+        cancel: &Cancel,
     ) -> Result<Option<Vec<u32>>, Self::Error> {
         self.calls += 1;
         let output = match self.reply {
@@ -274,6 +284,10 @@ impl SampledWalkBackend for Controlled {
             Reply::Invalid => vec![u32::MAX; chunk.input().len()],
             Reply::Wrong => vec![0; chunk.input().len()],
             Reply::Fault => return Err(std::io::Error::other("test dispatch failure")),
+            Reply::Cancel => {
+                cancel.cancel(CancelCause::Deadline);
+                return Ok(None);
+            }
         };
         Ok(Some(output))
     }
@@ -291,13 +305,20 @@ fn fixed_sample_preflight_fallback_and_failed_audit() {
     };
     let mut capped = request(&eligible, WORKERS);
     capped.limits.max_samples = native.0.provenance.tests[0].traces.count - 1;
-    let outcome =
-        check_statistical_with_sample_backend(capped, &mut route::root(&bounds), &mut declined)
-            .unwrap();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let outcome = check_statistical_with_event_diagnostic_observed(
+        capped,
+        &mut route::root(&bounds),
+        &mut declined,
+        count_started(&starts),
+    )
+    .unwrap();
     let StatisticalOutcome::Stopped { partial, .. } = outcome else {
         panic!("fixed preflight failed to stop before draws: {outcome:?}");
     };
     assert_eq!(partial.samples, 0);
+    assert_eq!(partial.draws, 0);
+    assert_eq!(starts.load(Ordering::Relaxed), 0);
     assert_eq!(declined.calls, 0);
 
     let (fallback, _) = accelerated_trial(&eligible, WORKERS, &mut declined);
@@ -314,7 +335,7 @@ fn fixed_sample_preflight_fallback_and_failed_audit() {
 
     for reply in [Reply::Cut, Reply::Invalid, Reply::Wrong, Reply::Fault] {
         let mut bad = Controlled { reply, calls: 0 };
-        let result = check_statistical_with_sample_backend(
+        let result = check_statistical_with_event_diagnostic(
             request(&eligible, WORKERS),
             &mut route::root(&bounds),
             &mut bad,
@@ -325,6 +346,209 @@ fn fixed_sample_preflight_fallback_and_failed_audit() {
         );
         assert!(bad.calls > 0);
     }
+}
+
+fn count_started(
+    counter: &Arc<AtomicUsize>,
+) -> impl Fn(u64, ModelSampleEvent) + Send + Sync + 'static {
+    let counter = Arc::clone(counter);
+    move |_, event| {
+        if event == ModelSampleEvent::Started {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+struct SuffixFault {
+    per_test: usize,
+    accepted: usize,
+    batches: Vec<usize>,
+}
+
+impl SampledWalkBackend for SuffixFault {
+    type Error = std::convert::Infallible;
+
+    fn execute(
+        &mut self,
+        chunk: WalkChunk<'_>,
+        _cancel: &Cancel,
+    ) -> Result<Option<Vec<u32>>, Self::Error> {
+        let remaining = self.per_test - self.accepted % self.per_test;
+        self.batches.push(chunk.input().len());
+        let output = chunk
+            .input()
+            .iter()
+            .enumerate()
+            .map(|(lane, &word)| {
+                if lane < remaining {
+                    chunk.cpu_word(word)
+                } else {
+                    u32::MAX
+                }
+            })
+            .collect();
+        self.accepted += chunk.input().len().min(remaining);
+        Ok(Some(output))
+    }
+}
+
+#[trace("FR-1073-AC-2", "FR-1073-AC-3")]
+#[test]
+fn fixed_event_never_submits_the_unused_suffix() {
+    let world = world(2, 2300);
+    let native = native_trial(&world, 1);
+    let per_test = usize::try_from(native.0.provenance.tests[0].traces.count).unwrap();
+    let mut backend = SuffixFault {
+        per_test,
+        accepted: 0,
+        batches: Vec::new(),
+    };
+    let (actual, stats) = accelerated_trial(&world, WORKERS, &mut backend);
+    assert_eq!(actual, native);
+    assert_eq!(stats.lanes, 2 * per_test);
+    let width = std::thread::available_parallelism()
+        .unwrap()
+        .get()
+        .min(WORKERS);
+    if width > 1 {
+        let tail = per_test % width;
+        assert!(
+            tail > 0,
+            "the fixture must have an otherwise speculative suffix"
+        );
+        assert_eq!(backend.batches.last(), Some(&tail));
+    }
+}
+
+fn stopped(
+    outcome: StatisticalOutcome,
+) -> (
+    StatisticalStop,
+    Box<StatisticalBasis>,
+    StatisticalProvenance,
+) {
+    match outcome {
+        StatisticalOutcome::Stopped {
+            stop,
+            partial,
+            provenance,
+        } => (stop, partial, provenance),
+        other => panic!("expected a typed stop, got {other:?}"),
+    }
+}
+
+fn stopped_record(stop: StatisticalStop) -> StopRecord {
+    match stop {
+        StatisticalStop::Stopped(record)
+        | StatisticalStop::Expansion(ExpansionFailure::Stopped(record)) => record,
+        other => panic!("expected a native stop record, got {other:?}"),
+    }
+}
+
+#[trace("FR-1073-AC-2")]
+#[test]
+fn event_diagnostic_preserves_the_completed_prefix_on_cancellation() {
+    let world = world(2, 2500);
+    let native_bounds = route::bounds(AMPLE);
+    let native_cancel = native_bounds.cancel().clone();
+    let native = check_statistical_with_worker_observer(
+        request(&world, 1),
+        &mut route::root(&native_bounds),
+        move |trace, event| {
+            if trace == 0 && event == ModelSampleEvent::Finished {
+                native_cancel.cancel(CancelCause::Deadline);
+            }
+        },
+    )
+    .unwrap();
+    let mut cancelling = Controlled {
+        reply: Reply::Cancel,
+        calls: 0,
+    };
+    let bounds = route::bounds(AMPLE);
+    let diagnostic = check_statistical_with_event_diagnostic(
+        request(&world, 1),
+        &mut route::root(&bounds),
+        &mut cancelling,
+    )
+    .unwrap();
+    let (expected, basis, provenance) = stopped(native);
+    let (actual, actual_basis, actual_provenance) = stopped(diagnostic);
+    let record = stopped_record(actual);
+    assert_eq!(record.cause, StopCause::Deadline);
+    assert_eq!(record, stopped_record(expected));
+    assert_eq!(*actual_basis, *basis);
+    assert_eq!(actual_provenance, provenance);
+    assert_eq!(cancelling.calls, 1);
+}
+
+#[trace("FR-1073-AC-2")]
+#[test]
+fn event_diagnostic_preserves_the_earliest_delayed_expansion_stop() {
+    let world = world(2, 2500);
+    let capped_request = |workers| {
+        let mut request = request(&world, workers);
+        request.subject.simulation.limits.expansion.max_candidates = 1;
+        request
+    };
+    let bounds = route::bounds(AMPLE);
+    let native = check_statistical(capped_request(1), &mut route::root(&bounds)).unwrap();
+    let mut backend = Controlled {
+        reply: Reply::Fault,
+        calls: 0,
+    };
+    let completed = Arc::new((Mutex::new(Vec::new()), Condvar::new()));
+    let observed = Arc::clone(&completed);
+    let concurrent = std::thread::available_parallelism().unwrap().get() > 1;
+    let diagnostic = check_statistical_with_event_diagnostic_observed(
+        capped_request(WORKERS),
+        &mut route::root(&bounds),
+        &mut backend,
+        move |trace, event| {
+            let (order, changed) = &*observed;
+            if concurrent && trace == 0 && event == ModelSampleEvent::Evaluating {
+                let order = order.lock().unwrap();
+                let (_order, timeout) = changed
+                    .wait_timeout_while(order, Duration::from_secs(10), |order| !order.contains(&2))
+                    .unwrap();
+                assert!(
+                    !timeout.timed_out(),
+                    "trace two must finish before trace zero"
+                );
+            } else if event == ModelSampleEvent::Finished {
+                order.lock().unwrap().push(trace);
+                changed.notify_all();
+            }
+        },
+    )
+    .unwrap();
+    let (expected, basis, provenance) = stopped(native);
+    let (actual, actual_basis, actual_provenance) = stopped(diagnostic);
+    let record = stopped_record(actual);
+    assert_eq!(record.setting, Some("expansion.max_candidates"));
+    assert_eq!(record, stopped_record(expected));
+    assert_eq!(*actual_basis, *basis);
+    assert_eq!(actual_provenance, provenance);
+    assert_eq!(backend.calls, 0);
+    if concurrent {
+        let order = completed.0.lock().unwrap();
+        let early = order.iter().position(|&trace| trace == 0).unwrap();
+        let late = order.iter().position(|&trace| trace == 2).unwrap();
+        assert!(late < early);
+    }
+}
+
+fn physical_native_draws(world: &World, workers: usize, expected: &StatisticalVerdict) -> usize {
+    let started = Arc::new(AtomicUsize::new(0));
+    let bounds = route::bounds(AMPLE);
+    let observed = check_statistical_with_worker_observer(
+        request(world, workers),
+        &mut route::root(&bounds),
+        count_started(&started),
+    )
+    .unwrap();
+    assert_eq!(*completed(observed), *expected);
+    started.load(Ordering::Relaxed)
 }
 
 #[trace("FR-1073-AC-1", "FR-1073-AC-3")]
@@ -348,12 +572,14 @@ fn paired_fixed_sample_event() {
         let world = world(horizon, epsilon);
         let source_us = start.elapsed().as_micros();
         let reference = native_trial(&world, WORKERS);
+        let serial_draws = physical_native_draws(&world, 1, &reference.0);
+        let parallel_draws = physical_native_draws(&world, WORKERS, &reference.0);
         let mut reused = CudaWalk::new(DEVICE_BYTES);
         let (warmup, cold) = accelerated_trial(&world, WORKERS, &mut reused);
         assert_eq!(warmup, reference);
         assert!(cold.batches > 0);
         eprintln!(
-            "horizon={horizon}, epsilon_10000={epsilon}, source_us={source_us}, samples={}, draws={}, witnesses={}, wire_bytes={}, cold_first_dispatch_us={}, device_bytes={DEVICE_BYTES}",
+            "horizon={horizon}, epsilon_10000={epsilon}, source_us={source_us}, samples={}, draws={}, serial_physical={serial_draws}, parallel_physical={parallel_draws}, witnesses={}, wire_bytes={}, cold_first_dispatch_us={}, device_bytes={DEVICE_BYTES}",
             reference.0.basis.samples,
             reference.0.provenance.tests.iter().map(|test| test.traces.count).sum::<u64>(),
             reference.0.witnesses.len(),

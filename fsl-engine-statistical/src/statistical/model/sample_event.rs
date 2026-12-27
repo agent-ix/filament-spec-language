@@ -105,7 +105,7 @@ impl EventPlan {
     #[implements("FR-1073-AC-3")]
     fn audit(
         &self,
-        lanes: &mut [ObservedEvent],
+        lanes: &[ObservedEvent],
         cancel: &Cancel,
         dispatch: &mut Dispatch<'_>,
     ) -> Result<bool, ()> {
@@ -144,7 +144,7 @@ impl EventPlan {
         if !chunk.valid_output(&output, self.ranks) {
             return Err(());
         }
-        for ((_, draw, letters), word) in lanes.iter_mut().zip(output) {
+        for ((_, draw, letters), word) in lanes.iter().zip(output) {
             let (
                 Ok(Drawn {
                     sample: Sample::Event(expected),
@@ -160,7 +160,6 @@ impl EventPlan {
             if proposed != *expected {
                 return Err(());
             }
-            *expected = proposed;
         }
         Ok(true)
     }
@@ -264,7 +263,7 @@ impl<'a> EventProbe<'a> {
             return false;
         }
         let keep = if lanes.len() == traces.len() && !cancel.poll() {
-            match plan.audit(&mut lanes, cancel, self.dispatch) {
+            match plan.audit(&lanes, cancel, self.dispatch) {
                 Ok(used) => used,
                 Err(()) => return false,
             }
