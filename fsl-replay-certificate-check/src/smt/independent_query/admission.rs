@@ -101,7 +101,7 @@ pub(super) const fn refusal_row(failure: &SmtEncodingRefusal) -> u8 {
             ..
         } => 17,
         Refusal::TooLarge { .. } => 15,
-        Refusal::OutOfFragment { .. } => 16,
+        Refusal::OutOfFragment { .. } | Refusal::ExactScalar { .. } => 16,
         Refusal::HyperForm { .. } => 18,
         Refusal::SubjectBinding { .. } => 19,
         Refusal::InstanceBinding { .. } => 20,

@@ -419,7 +419,11 @@ pub fn encode_hyper_script(
     for read in firsts {
         match read {
             Ok(facts) => first_facts.push(facts),
-            Err(refusal @ SmtEncodingRefusal::Refused(Refusal::OutOfFragment { .. })) => {
+            Err(
+                refusal @ SmtEncodingRefusal::Refused(
+                    Refusal::OutOfFragment { .. } | Refusal::ExactScalar { .. },
+                ),
+            ) => {
                 pending.get_or_insert(refusal);
             }
             Err(refusal) => return Err(refusal),

@@ -35,7 +35,7 @@ pub struct ExactTemporalModelAttempt<'a> {
     invocation: ExactTemporalModelInvocation<'a>,
     index: RequestIndex,
     depth: u64,
-    primary_attempt: Option<NonZeroU64>,
+    solver_attempts: Option<(NonZeroU64, Option<NonZeroU64>)>,
 }
 
 /// The checked linked host's observation of one solver invocation.
@@ -82,7 +82,7 @@ impl<'a> ExactTemporalModelAttempt<'a> {
             invocation,
             index,
             depth,
-            primary_attempt: None,
+            solver_attempts: None,
         }
     }
 
@@ -101,11 +101,15 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         self.index
     }
 
-    /// Bind the identity reserved for the primary invocation before launch.
-    /// A previously selected identity stays bound to this attempt.
+    /// Bind the identities reserved for this solver group before launch.
+    /// Previously selected identities stay bound to this attempt.
     #[must_use]
-    pub fn bind_primary_attempt(mut self, attempt: NonZeroU64) -> Self {
-        self.primary_attempt.get_or_insert(attempt);
+    pub fn bind_solver_attempts(
+        mut self,
+        primary: NonZeroU64,
+        alternate: Option<NonZeroU64>,
+    ) -> Self {
+        self.solver_attempts.get_or_insert((primary, alternate));
         self
     }
 
@@ -121,6 +125,22 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         request: &ProviderRequest<'_>,
         result: ExactTemporalSolverResult<'_>,
         output: &mut super::OutputAdmission,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        self.settle_with_late_stop(request, result, output, || None)
+    }
+
+    /// Settle this attempt and check the linked runner's shared stop before
+    /// publication. A late stop uses the already-bound native request.
+    ///
+    /// # Errors
+    /// The observation or its typed result could not attach to this request.
+    #[implements("FR-315-AC-68", "FR-950-AC-6")]
+    pub fn settle_with_late_stop(
+        self,
+        request: &ProviderRequest<'_>,
+        result: ExactTemporalSolverResult<'_>,
+        output: &mut super::OutputAdmission,
+        late_stop: impl FnOnce() -> Option<SolverStatus>,
     ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
         use crate::model_check::smt::temporal_smt_outcome_evidence;
         use fsl_replay::{
@@ -157,14 +177,16 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                 .bound
                 .belongs_to_provider_selection(&selected.selected.binding)
             || result.primary.as_ref().is_some_and(|run| !same_query(run))
-            || result
-                .primary
-                .as_ref()
-                .is_some_and(|run| Some(run.attempt) != self.primary_attempt)
+            || result.primary.as_ref().is_some_and(|run| {
+                Some(run.attempt) != self.solver_attempts.map(|(primary, _)| primary)
+            })
             || result
                 .alternate
                 .as_ref()
                 .is_some_and(|run| !same_query(run))
+            || result.alternate.as_ref().is_some_and(|run| {
+                Some(run.attempt) != self.solver_attempts.and_then(|(_, alternate)| alternate)
+            })
             || matches!((&result.primary, &result.alternate), (Some(primary), Some(z3)) if primary.attempt == z3.attempt)
             || (result.proof.is_some() && result.completion != SolverStatus::Unsat)
         {
@@ -218,6 +240,21 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         if !cross_check_matches {
             return Err(TemporalSmtAnswerRefusal::Association);
         }
+        let late_nonproof = |status,
+                             exec: &mut EvalContext<'_>,
+                             output: &mut super::OutputAdmission| {
+            match temporal_smt_outcome_evidence(
+                &self.invocation.bound,
+                Err(status),
+                vec![result.cross_check.clone()],
+                selected.certificate_limits(),
+                output,
+                exec,
+            ) {
+                Ok(evidence) => temporal_answer(self.index, Contribution::ExactOutcome(evidence)),
+                Err(cause) => failure(TemporalSmtFailure::Evidence(cause)),
+            }
+        };
         let mut completion = result.completion;
         let captured_proof = if completion == SolverStatus::Unsat {
             let stdout = result
@@ -247,12 +284,15 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                     if let Err(stop) = caller.bounds().poll() {
                         return failure(TemporalSmtFailure::Encoding(stop.into()));
                     }
+                    if let Some(status) = late_stop() {
+                        return late_nonproof(status, &mut exec, output);
+                    }
                     return request.attach_temporal_smt_counterexample(
                         self.index,
                         &self.invocation.bound,
                         self.role(),
                         candidate,
-                        result.cross_check,
+                        result.cross_check.clone(),
                         CounterexampleAuthorization::ExactModel,
                     );
                 }
@@ -282,7 +322,7 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         let evidence = match temporal_smt_outcome_evidence(
             &self.invocation.bound,
             proof.as_ref().ok_or(completion),
-            vec![result.cross_check],
+            vec![result.cross_check.clone()],
             selected.certificate_limits(),
             output,
             &mut exec,
@@ -293,6 +333,9 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         if let Err(stop) = caller.bounds().poll() {
             return failure(TemporalSmtFailure::Encoding(stop.into()));
         }
+        if let Some(status) = late_stop() {
+            return late_nonproof(status, &mut exec, output);
+        }
         temporal_answer(self.index, Contribution::ExactOutcome(evidence))
     }
 }
@@ -301,9 +344,11 @@ pub(super) fn recovery_report(
     failure: ExactModelFailure,
     target: &TemporalSmtSelection<'_>,
     engine: &super::Engine,
+    exec: &EvalContext<'_>,
     accounting: fsl_replay::outcome::accounting::ItemAccounting,
 ) -> Result<super::EngineReport, super::AnalyzeRefusal> {
-    use crate::analyze::items::kernel_stop_refusal;
+    use crate::analyze::items::{kernel_stop_refusal, model_refusal};
+    use crate::model_check::refusal::ModelCheckRefusal;
     use fsl_eval::model_subject::AtomStop;
     use fsl_eval::simulation::model::{LettersPreparationError, LettersRefusal};
     use fsl_eval::simulation::StateKeyError;
@@ -339,6 +384,10 @@ pub(super) fn recovery_report(
         | ExactModelFailure::Letters(LettersPreparationError::Policy(
             fsl_eval::automaton::PolicyStateError::Stopped(stop),
         )) => kernel_stop_refusal(stop),
+        ExactModelFailure::Atom {
+            cause: AtomStop::Refused(outcome),
+            ..
+        } => model_refusal(ModelCheckRefusal::AtomRefused(*outcome), exec),
         _ => {
             let record = super::replay_parity_record(
                 target.selected.item.request_index,

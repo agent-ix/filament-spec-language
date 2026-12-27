@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact model candidates crossing the ordinary linked provider and replay seam.
 
-use std::ffi::OsString;
+use std::{ffi::OsString, num::NonZeroU64};
 
 use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, Integer, Value as ExactValue};
@@ -25,10 +25,10 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, CrossCheckRun, InconclusiveCause, ModelCheckItem, ModelCheckOutcome,
-    ModelTraceObservation, ModelTraceSubject, ModelTraceValue, ProofFormat, RefutedQuery,
-    SmtProofCertificate, SmtProofOutcome, SmtQueryKind, SolverStatus, TemporalCounterexample,
-    TerminalValue,
+    CounterexampleKind, CrossCheck, CrossCheckRun, CrossCheckVerdict, IncompleteCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckOutcome, ModelTraceObservation, ModelTraceSubject,
+    ModelTraceValue, ProofFormat, RefutedQuery, SmtProofCertificate, SmtProofOutcome, SmtQueryKind,
+    SolverStatus, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
@@ -67,8 +67,16 @@ struct ExactUnrollingProof {
     proof: Option<&'static [u8]>,
     stdout: &'static [u8],
     expect_refusal: bool,
-    stale_primary: bool,
-    erased_alternate: bool,
+    control: ExactReplyControl,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExactReplyControl {
+    Ordinary,
+    StalePrimary,
+    ErasedAlternate,
+    StaleAlternate,
+    LateStop,
 }
 
 impl ExternalProvider for ExactUnrollingProof {
@@ -97,20 +105,37 @@ impl ExternalProvider for ExactUnrollingProof {
                 let role = attempt.role();
                 let query = attempt.query().to_vec();
                 let identity = u64::try_from(position).unwrap() + 1;
+                let alternate_identity = matches!(
+                    self.control,
+                    ExactReplyControl::ErasedAlternate | ExactReplyControl::StaleAlternate
+                )
+                .then(|| NonZeroU64::new(identity + 2).unwrap());
+                let cross_check = if self.control == ExactReplyControl::StaleAlternate {
+                    CrossCheckRun::Ran(CrossCheck {
+                        tool: "z3".to_owned(),
+                        verdict: CrossCheckVerdict::Refuted,
+                    })
+                } else {
+                    CrossCheckRun::Absent {
+                        tool: "z3".to_owned(),
+                    }
+                };
                 let answer = attempt
-                    .bind_primary_attempt(std::num::NonZeroU64::new(identity).unwrap())
-                    .settle(
+                    .bind_solver_attempts(NonZeroU64::new(identity).unwrap(), alternate_identity)
+                    .settle_with_late_stop(
                         request,
                         ExactTemporalSolverResult {
                             completion: SolverStatus::Unsat,
                             primary: Some(ExactTemporalSolverObservation {
                                 role,
                                 query: &query,
-                                attempt: std::num::NonZeroU64::new(if self.stale_primary {
-                                    3 - identity
-                                } else {
-                                    identity
-                                })
+                                attempt: NonZeroU64::new(
+                                    if self.control == ExactReplyControl::StalePrimary {
+                                        3 - identity
+                                    } else {
+                                        identity
+                                    },
+                                )
                                 .unwrap(),
                                 tool: Some(&tool),
                                 status: SolverStatus::Unsat,
@@ -118,11 +143,15 @@ impl ExternalProvider for ExactUnrollingProof {
                                 version_refused: false,
                                 stdout: Some(self.stdout),
                             }),
-                            alternate: self.erased_alternate.then(|| {
+                            alternate: alternate_identity.map(|id| {
                                 ExactTemporalSolverObservation {
                                     role,
                                     query: &query,
-                                    attempt: std::num::NonZeroU64::new(identity + 2).unwrap(),
+                                    attempt: if self.control == ExactReplyControl::StaleAlternate {
+                                        NonZeroU64::new(5 - identity).unwrap()
+                                    } else {
+                                        id
+                                    },
                                     tool: Some(&z3),
                                     status: SolverStatus::Sat,
                                     started: true,
@@ -130,12 +159,14 @@ impl ExternalProvider for ExactUnrollingProof {
                                     stdout: Some(b"sat\n"),
                                 }
                             }),
-                            cross_check: CrossCheckRun::Absent {
-                                tool: "z3".to_owned(),
-                            },
+                            cross_check,
                             proof: self.proof,
                         },
                         owner,
+                        || {
+                            (self.control == ExactReplyControl::LateStop)
+                                .then_some(SolverStatus::StoppedAtWallClockLimit)
+                        },
                     );
                 if self.expect_refusal {
                     assert!(matches!(
@@ -564,7 +595,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     ));
     assert!(rejected.counterexamples.is_empty());
 
-    let exact_proof_engine = |proof, stdout, expect_refusal, stale_primary, erased_alternate| {
+    let exact_proof_engine = |proof, stdout, expect_refusal, control| {
         Engine::trusted_linked_smt(
             descriptor.clone(),
             tool.clone(),
@@ -572,8 +603,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
                 proof,
                 stdout,
                 expect_refusal,
-                stale_primary,
-                erased_alternate,
+                control,
             }),
         )
         .unwrap()
@@ -587,7 +617,12 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             b"unsat\n((assume a0 false))",
         ),
     ] {
-        let outcomes = run(exact_proof_engine(proof, stdout, false, false, false));
+        let outcomes = run(exact_proof_engine(
+            proof,
+            stdout,
+            false,
+            ExactReplyControl::Ordinary,
+        ));
         assert_eq!(outcomes.records.len(), 2);
         for record in outcomes.records {
             let value = record.value().native_value();
@@ -613,18 +648,18 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             }
         }
     }
-    for (proof, stdout, stale, erased) in [
-        (None, b"unsat\n()".as_slice(), false, false),
+    for (proof, stdout, control) in [
+        (None, b"unsat\n()".as_slice(), ExactReplyControl::Ordinary),
         (
             Some(b"(assume a0 true)".as_slice()),
             b"unsat\n((assume a0 false))",
-            false,
-            false,
+            ExactReplyControl::Ordinary,
         ),
-        (None, b"unsat\n", true, false),
-        (None, b"unsat\n", false, true),
+        (None, b"unsat\n", ExactReplyControl::StalePrimary),
+        (None, b"unsat\n", ExactReplyControl::ErasedAlternate),
+        (None, b"unsat\n", ExactReplyControl::StaleAlternate),
     ] {
-        let outcome = run(exact_proof_engine(proof, stdout, true, stale, erased));
+        let outcome = run(exact_proof_engine(proof, stdout, true, control));
         assert!(outcome.counterexamples.is_empty());
         assert!(outcome
             .records
@@ -634,13 +669,24 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     let malformed = run(exact_proof_engine(
         None,
         b"unsat\n() junk",
-        false,
-        false,
+        ExactReplyControl::Ordinary,
         false,
     ));
     assert!(malformed.records.iter().all(|record| matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(_)
+    )));
+    let timed_out = run(exact_proof_engine(
+        None,
+        b"unsat\n",
+        false,
+        ExactReplyControl::LateStop,
+    ));
+    assert_eq!(timed_out.records.len(), 2);
+    assert!(timed_out.counterexamples.is_empty());
+    assert!(timed_out.records.iter().all(|record| matches!(
+        record.value().native_value(),
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
     )));
 
     let result = run(trusted);
@@ -688,7 +734,7 @@ fn integer_state_temporal_order_distinguishes_exact_and_other_operands() {
     ) + &crate::counter::clause_text(
         "TextOrder",
         "",
-        "always[0,1] holds(Text(\"a\") < Text(\"b\") and c.value <= 3)",
+        "always[0,1] holds((let a: Text[0,8;nfc] = Text(\"a\") in a) < Text(\"b\") and c.value <= 3)",
     );
     let package = crate::counter::package_from_text(&documents.document, &unit);
     let original = super::subject(&package, &documents, initial, &["c"]);
