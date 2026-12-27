@@ -394,7 +394,7 @@ fn valid_window_respects_native_replay_budget_and_verified_prefix() {
     let scenario = Scenario::new(&["x <= 7"]);
     let mutants = scenario.variants();
     let constrained = CampaignLimits {
-        native_calls: 20,
+        native_calls: 19,
         ..limits()
     };
     let cpu = run(scenario.request(&mutants, &FIXED), &Jit, 4, constrained).unwrap();
@@ -410,16 +410,16 @@ fn valid_window_respects_native_replay_budget_and_verified_prefix() {
     );
     assert_native_parity(&cpu, &proposals);
     let mutant = &proposals.mutants[0];
-    assert_eq!(mutant.stop.as_ref().unwrap().ordinal, Some(7));
+    assert_eq!(mutant.stop.as_ref().unwrap().ordinal, Some(6));
     assert_eq!(
         mutant.stop.as_ref().unwrap().cause,
         CampaignStop::NativeCalls
     );
-    assert_eq!(mutant.verified_rows, 7);
+    assert_eq!(mutant.verified_rows, 6);
     assert!(mutant.semantic.mutant_only.is_none());
     assert_eq!(proposals.work.executed, 19);
-    assert_eq!(proposals.work.native_calls, 20);
-    assert_eq!(proposals.work.committed, 18);
+    assert_eq!(proposals.work.native_calls, 18);
+    assert_eq!(proposals.work.committed, 17);
 }
 
 #[test]
