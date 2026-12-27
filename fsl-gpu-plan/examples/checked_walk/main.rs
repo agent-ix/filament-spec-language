@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! End-to-end comparison for packed endpoint and visit-flag sampling of a checked ring.
-//! Both backends draw on the host with the canonical FSL sampler.
+//! End-to-end diagnostic for packed endpoints and visit flags of a checked ring.
+//! Both backends draw on the host with FSL's public weighted-choice API,
+//! which prepares the weights for each draw.
 
 use std::error::Error;
 use std::mem::size_of_val;
@@ -144,15 +145,22 @@ fn check_native(
     sampler: &DefinitionRef,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), GpuError> {
-    const SAMPLES: usize = 9;
-    for steps in [0, 1, CHUNK_STEPS, CHUNK_STEPS + 1, 64] {
-        let expected = ring.native(system, sampler, SAMPLES, steps, ctx);
-        assert_eq!(cpu_walk(pool, ring, SAMPLES, steps), expected);
+    let cases = [
+        (9, 0),
+        (9, 1),
+        (9, CHUNK_STEPS),
+        (WORKER_CHUNK + 1, CHUNK_STEPS + 1),
+        (9, 64),
+    ];
+    for (samples, steps) in cases {
+        let expected = ring.native(system, sampler, samples, steps, ctx);
+        assert_eq!(cpu_walk(pool, ring, samples, steps), expected);
         if let Some(kernel) = kernel.as_deref_mut() {
-            assert_eq!(gpu_walk(pool, kernel, SAMPLES, steps)?.0, expected);
+            assert_eq!(gpu_walk(pool, kernel, samples, steps)?.0, expected);
         }
     }
-    println!("Native endpoint and visited (1,1) agree on 45 traces across five horizons (0 through 64 steps)");
+    let samples: usize = cases.iter().map(|(samples, _)| samples).sum();
+    println!("Native endpoint and visited (1,1) agree on {samples} traces across five horizons (0 through 64 steps)");
     Ok(())
 }
 
