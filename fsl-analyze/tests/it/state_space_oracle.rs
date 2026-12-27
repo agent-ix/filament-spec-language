@@ -221,7 +221,21 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
             (transition.clone(), key)
         })
         .collect();
-    assert_eq!(reference_sequence, native_sequence);
+    let reference_transitions: Vec<_> = reference_sequence
+        .iter()
+        .map(|(transition, _)| transition)
+        .collect();
+    let native_transitions: Vec<_> = native_sequence
+        .iter()
+        .map(|(transition, _)| transition)
+        .collect();
+    assert_eq!(reference_transitions, native_transitions, "successor order");
+    let reference_keys: Vec<_> = reference_sequence.iter().map(|(_, key)| key).collect();
+    let native_keys: Vec<_> = native_sequence.iter().map(|(_, key)| key).collect();
+    assert_eq!(
+        reference_keys, native_keys,
+        "canonical post-state identities"
+    );
 
     let parameterized: Vec<_> = reference_expansion
         .successors
