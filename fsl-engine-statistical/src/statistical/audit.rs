@@ -135,10 +135,8 @@ impl<'a> Audit<'a> {
                     test: test.index,
                     trace,
                 };
-                let rechecked = self.replay.recheck(sample, numbers);
-                numbers.poll()?;
-                match rechecked {
-                    Ok(()) => {}
+                match self.replay.recheck(sample, numbers) {
+                    Ok(()) => numbers.poll()?,
                     Err(AuditReplayFailure::Stopped(stop)) => return Err(stop.into()),
                     Err(AuditReplayFailure::Different(difference)) => {
                         return Err(StatisticalRefusal::AuditFault(Box::new(AuditFault {
