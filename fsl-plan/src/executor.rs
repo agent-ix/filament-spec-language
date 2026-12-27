@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::node::Visit;
-use filament_eval::{FrameRecord, ReferenceUnresolved, StopRecord};
+use filament_eval::{FrameRecord, StateModelUndefined, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
@@ -20,7 +20,7 @@ use filament_exact::{
     RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
     Undefined, UnionValue, Value, ValueType,
 };
-use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::catalog::{render_identity, CatalogCoded};
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
@@ -29,7 +29,8 @@ use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_eval::context::EvalContext;
 use fsl_eval::value::{
-    convert_exact_scalar, NamedPopulationIncomplete, NavigationRefusal, ScalarConversionStop,
+    convert_exact_scalar, NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped,
+    ScalarConversionStop,
 };
 use fsl_semantics::check::SourceCheckedGraph;
 
@@ -104,6 +105,8 @@ pub enum Halt {
     LocatedStop(Stop, ExpressionLocation),
     /// A refusal from an evaluation family.
     FamilyRefused(Box<dyn CatalogCoded>),
+    /// An undefined result from an evaluation family.
+    FamilyUndefined(Box<dyn CatalogCoded>),
     /// A collection operation could not evaluate an unavailable source value.
     FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.
@@ -668,11 +671,12 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_value(&mut self, value: &Value) -> Result<i64, Stop> {
         store(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
-                Stop::Physical(PhysicalStop::Capacity {
-                    requested: Needed::Unrepresentable,
-                })
-            }
+            Halt::FamilyRefused(_)
+            | Halt::FamilyUndefined(_)
+            | Halt::FamilyIncomplete(_)
+            | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }),
         })
     }
 
@@ -680,11 +684,12 @@ impl<'a, 'e> Executor<'a, 'e> {
     pub fn store_admitted_reference(&mut self, value: &ObjectReference) -> Result<i64, Stop> {
         store_admitted_reference(&mut self.values, self.exec, value).map_err(|halt| match halt {
             Halt::Stop(stop) | Halt::LocatedStop(stop, _) => stop,
-            Halt::FamilyRefused(_) | Halt::FamilyIncomplete(_) | Halt::Fault(_) => {
-                Stop::Physical(PhysicalStop::Capacity {
-                    requested: Needed::Unrepresentable,
-                })
-            }
+            Halt::FamilyRefused(_)
+            | Halt::FamilyUndefined(_)
+            | Halt::FamilyIncomplete(_)
+            | Halt::Fault(_) => Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }),
         })
     }
 
@@ -1714,18 +1719,34 @@ impl Executor<'_, '_> {
                 Undefined::NoneValue,
             ))));
         };
-        store(&mut self.values, self.exec, payload)
+        match payload {
+            Value::Boolean(value) => Ok(i64::from(*value)),
+            payload => store(&mut self.values, self.exec, payload),
+        }
     }
 
     #[implements("FR-560-AC-5")]
     pub fn run_option_some(&mut self, data: &OptionSomeData<'_>, handle: i64) -> Result<i64, Halt> {
-        let payload = held(&self.values, handle)?;
+        let payload = scalar_operand(
+            [
+                if data.boolean || data.integer {
+                    Repr::Register
+                } else {
+                    Repr::Handle
+                },
+                Repr::Handle,
+            ],
+            &self.values,
+            (handle, 0),
+            (data.boolean, data.integer),
+        )?
+        .into_owned(self.exec)?;
         let ValueType::Option(payload_type) = data.value_type else {
             return Err(Halt::Fault("executor-option-some-result-is-option"));
         };
         let option = completed(filament_exact::OptionValue::construct(
             (**payload_type).checked_copy(self.exec.bounds(), self.exec.builder())?,
-            Some(payload.checked_copy(self.exec.bounds(), self.exec.builder())?),
+            Some(payload),
             self.exec.bounds(),
             self.exec.builder(),
         ))?;
@@ -1741,18 +1762,54 @@ impl Executor<'_, '_> {
         let environment = self
             .environment
             .ok_or(Halt::Fault("executor-attribute-environment-is-present"))?;
-        if environment.references_are_unresolved() && !environment.objects().contains(reference) {
-            return Err(Halt::FamilyRefused(Box::new(ReferenceUnresolved)));
-        }
+        let admitted_reference = environment
+            .references()
+            .iter()
+            .find(|candidate| *candidate == reference)
+            .or_else(|| {
+                (environment.references().is_empty() && environment.objects().contains(reference))
+                    .then_some(reference)
+            });
+        let Some(admitted_reference) = admitted_reference else {
+            let binding = environment
+                .population_completeness()
+                .keys()
+                .find(|identity| {
+                    environment
+                        .population_node(identity)
+                        .and_then(|node| environment.population_provenance(node))
+                        .is_some_and(|population| {
+                            population.member_types().iter().any(|(member, universe)| {
+                                member == reference.object_type()
+                                    && universe == reference.universe()
+                            })
+                        })
+                        || environment
+                            .population_binding(identity)
+                            .is_some_and(|binding| binding.universe() == reference.universe())
+                })
+                .ok_or(Halt::Fault("executor-attribute-slot-is-admitted"))?;
+            return Err(Halt::FamilyUndefined(Box::new(
+                StateModelUndefined::AbsentKey {
+                    binding: binding.as_str().to_owned(),
+                    key: render_identity(reference.object().as_str().as_bytes()),
+                },
+            )));
+        };
         let slot = environment
-            .attribute(self.types, reference, data.field)
-            .ok_or(Halt::Fault("executor-attribute-slot-is-admitted"))?;
+            .attribute(self.types, admitted_reference, data.field)
+            .ok_or_else(|| {
+                Halt::FamilyRefused(Box::new(ObjectFieldIllTyped {
+                    field: data.field.name.clone(),
+                }))
+            })?;
+        let witnessed = environment.is_witnessed(self.types, reference, data.field);
         let value = fsl_eval::value::composite::project(
             self.types,
             slot,
             data.optional,
             data.value_type,
-            false,
+            witnessed,
             self.exec,
         )?;
         match value {

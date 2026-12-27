@@ -2342,13 +2342,22 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(self.option_value_shim, (), operands, location, sites, a, b);
         }
         if let Some(Operation {
-            kind: ShimOp::Kernel(fsl_plan::KernelOp::OptionSome(value_type)),
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::OptionSome {
+                    value_type,
+                    boolean,
+                    integer,
+                }),
             ..
         }) = self.ops.get(id)
         {
             return self.typed_call(
                 self.option_some_shim,
-                crate::shim::OptionSomeData { value_type },
+                crate::shim::OptionSomeData {
+                    value_type,
+                    boolean,
+                    integer,
+                },
                 operands,
                 location,
                 sites,

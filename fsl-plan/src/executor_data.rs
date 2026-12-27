@@ -145,6 +145,10 @@ pub struct FieldData<'p> {
 pub struct OptionSomeData<'p> {
     /// The checked option type.
     pub value_type: &'p ValueType,
+    /// Whether the payload is carried as a Boolean word.
+    pub boolean: bool,
+    /// Whether the payload is carried as a bounded integer word.
+    pub integer: bool,
 }
 
 /// Data for a model attribute read.

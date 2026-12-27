@@ -43,6 +43,8 @@ fn the_published_coverage_lists_the_value_floor() {
         "deref",
         "value",
         "optionsome",
+        "field",
+        "self",
         "union",
         "case",
         "seq",

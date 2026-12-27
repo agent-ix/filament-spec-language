@@ -1000,7 +1000,11 @@ impl<'g> Lower<'g, '_, '_> {
             },
             NodeKind::Present(_) => KernelOp::Present,
             NodeKind::Value(_) => KernelOp::OptionValue,
-            NodeKind::OptionSome(_) => KernelOp::OptionSome(node.value_type()),
+            NodeKind::OptionSome(_) => KernelOp::OptionSome {
+                value_type: node.value_type(),
+                boolean: boolean(a),
+                integer: integer(a),
+            },
             NodeKind::Attribute {
                 field, optional, ..
             } => KernelOp::Attribute {

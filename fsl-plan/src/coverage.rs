@@ -32,6 +32,8 @@ pub fn coverage() -> &'static BackendCoverage {
             "deref",
             "value",
             "optionsome",
+            "field",
+            "self",
             "union",
             "case",
             "seq",
@@ -76,6 +78,35 @@ pub fn coverage() -> &'static BackendCoverage {
         let tuple = Ty::Tuple;
         let collection = Ty::Collection;
         let reference = Ty::Reference;
+        let option = Ty::Other("Option".to_owned());
+        add(
+            Op::Other("present".to_owned()),
+            vec![option.clone()],
+            boolean.clone(),
+        );
+        for result in [
+            boolean.clone(),
+            integer.clone(),
+            rational.clone(),
+            decimal.clone(),
+            text.clone(),
+            record.clone(),
+            tuple.clone(),
+            collection.clone(),
+            reference.clone(),
+            option.clone(),
+        ] {
+            add(
+                Op::Other("value".to_owned()),
+                vec![option.clone()],
+                result.clone(),
+            );
+            add(
+                Op::Other("optionsome".to_owned()),
+                vec![result],
+                option.clone(),
+            );
+        }
         for ty in [
             integer.clone(),
             boolean.clone(),
@@ -311,6 +342,7 @@ pub fn coverage() -> &'static BackendCoverage {
                 tuple,
                 collection,
                 reference,
+                option,
                 Ty::Union,
             ]
             .into_iter()

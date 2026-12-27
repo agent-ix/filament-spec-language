@@ -62,7 +62,11 @@ pub enum KernelOp<'g> {
     },
     Present,
     OptionValue,
-    OptionSome(&'g ValueType),
+    OptionSome {
+        value_type: &'g ValueType,
+        boolean: bool,
+        integer: bool,
+    },
     Attribute {
         field: &'g FieldRef,
         optional: bool,

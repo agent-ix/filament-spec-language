@@ -49,6 +49,12 @@ pub(crate) enum Halt {
         ExpressionLocation,
         Box<StopRecord>,
     ),
+    /// A semantic undefined result owned by an evaluation family.
+    FamilyUndefined(
+        Box<dyn filament_semantic_value::catalog::CatalogCoded>,
+        ExpressionLocation,
+        Box<StopRecord>,
+    ),
     /// A semantic incomplete result from a collection operation.
     FamilyIncomplete(
         Box<UnavailableObservation>,
@@ -253,6 +259,12 @@ fn invoke_operation(
         Err(KernelHalt::FamilyRefused(cause)) => {
             let stop_record = frame.state.stop_record(None);
             frame.halt = Some(Halt::FamilyRefused(cause, location, stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyUndefined(cause)) => {
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyUndefined(cause, location, stop_record));
             frame.failed = 1;
             0
         }
