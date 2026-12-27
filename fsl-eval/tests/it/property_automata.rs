@@ -211,7 +211,7 @@ fn assert_violated_at(outcome: TemporalOutcome, expected: u64, case: &str) {
 /// The first finite bad prefix, if the supplied word already violates the
 /// automaton. Terminal false extension is checked separately because it can
 /// settle a closed trace without changing the activation's failure position.
-fn monitor_first_bad_prefix(automaton: PropertyAutomaton, word: &[Letter]) -> Option<u64> {
+fn monitor_first_bad_prefix(automaton: &Gba, word: &[Letter]) -> Option<u64> {
     let mut monitor = Monitor::bad_prefix(automaton, LIMIT).expect("a safety automaton");
     let mut state = monitor.initial().expect("the initial state fits");
     for (position, letter) in word.iter().enumerate() {
@@ -239,72 +239,139 @@ fn letter(subject: &Subject, holds: bool, activates: bool) -> Letter {
     result
 }
 
-/// IR-1783 X7: the same short prefix is interpreted by the evaluator and
-/// automaton at each untimed profile boundary. Closed event/fixed-sample
-/// traces report the clause's origin as the violation location, while the
-/// monitor identifies the later letter that makes the prefix bad. An
-/// infinite lasso's violation is rejected by the safety automaton.
-/// A closed finite window additionally settles by false extension.
-#[trace("TC-837", "FR-327-AC-1", "FR-338-AC-6")]
+fn published_oracle() -> serde_json::Value {
+    serde_json::from_str(include_str!("../fixtures/ir-1783-temporal-oracle.json"))
+        .expect("the published IR-1783 oracle vectors are valid JSON")
+}
+
+fn oracle_text<'a>(case: &'a serde_json::Value, key: &str) -> &'a str {
+    case.get(key)
+        .and_then(serde_json::Value::as_str)
+        .expect("the oracle field is text")
+}
+
+fn oracle_levels(case: &serde_json::Value) -> Vec<i64> {
+    case.get("levels")
+        .and_then(serde_json::Value::as_array)
+        .expect("the oracle field is a level array")
+        .iter()
+        .map(|level| level.as_i64().expect("an integer level"))
+        .collect()
+}
+
+/// IR-1783 X7: the FR-327-AC-1 prefix is sent through the evaluator and
+/// monitor for both finite false-extension profiles. The final all-true
+/// prefix only fails when closed, which distinguishes terminal extension
+/// from a bad prefix already observed by the monitor.
+#[trace("TC-837", "FR-327-AC-1", "TC-1299", "FR-504-AC-7")]
 #[test]
 fn published_profile_boundary_vectors_match_temporal_trace() {
+    let oracle = published_oracle();
+    let finite = &oracle["finite_prefix"];
+    let finite_body = oracle_text(finite, "body");
+    let levels = oracle_levels(finite);
     for profile in [EVENT, FIXED_SAMPLE] {
-        let subject = subject_with(profile, ORIGIN, "always[0,1] holds(p)");
-        let word = [
-            letter(&subject, true, false),
-            letter(&subject, false, false),
-        ];
-        assert_violated_at(
-            evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
-            0,
-            &format!("{profile}: closed trace violation location"),
-        );
+        let subject = subject_with(profile, ORIGIN, finite_body);
+        let word: Vec<Letter> = levels
+            .iter()
+            .map(|level| letter(&subject, *level == 2, false))
+            .collect();
+        for prefix_len in 1..=word.len() {
+            let prefix = &word[..prefix_len];
+            let outcome = evaluator_outcome(
+                &subject,
+                prefix,
+                TemporalTrace::Finite {
+                    len: u64::try_from(prefix_len).expect("small prefix"),
+                },
+            );
+            let evaluator_violates = matches!(outcome, TemporalOutcome::Violated { .. });
+            let first_bad = monitor_first_bad_prefix(&subject.gba, prefix);
+            let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+            let mut state = monitor.initial().expect("the initial state fits");
+            for letter in prefix {
+                state = monitor
+                    .step(state, *letter)
+                    .expect("the monitor reads the letter");
+            }
+            let terminal_rejects = monitor
+                .false_extension_rejects(state)
+                .expect("terminal false extension fits");
+            assert_eq!(
+                evaluator_violates,
+                first_bad.is_some() || terminal_rejects,
+                "{profile} prefix {prefix_len}: evaluator {outcome:?}, first bad {first_bad:?}, terminal {terminal_rejects}"
+            );
+            assert!(evaluator_violates, "the oracle vector refutes at origin");
+        }
         assert_eq!(
-            monitor_first_bad_prefix(subject.property, &word),
-            Some(1),
-            "{profile}: monitor first failure"
+            monitor_first_bad_prefix(&subject.gba, &word),
+            finite["first_bad_prefix"].as_u64(),
+            "{profile}: the second position is the first bad prefix"
         );
-    }
 
-    let subject = infinite("always holds(p)");
-    let word = [
-        letter(&subject, true, false),
-        letter(&subject, false, false),
-    ];
+        let terminal = &oracle["terminal_closure"];
+        let closed = subject_with(profile, ORIGIN, oracle_text(terminal, "body"));
+        let all_true: Vec<Letter> = oracle_levels(terminal)
+            .iter()
+            .map(|_| letter(&closed, true, false))
+            .collect();
+        assert_violated_at(
+            evaluator_outcome(
+                &closed,
+                &all_true,
+                TemporalTrace::Finite {
+                    len: u64::try_from(all_true.len()).expect("small trace"),
+                },
+            ),
+            terminal["violation_at"]
+                .as_u64()
+                .expect("an origin position"),
+            "FR-327-AC-1 false extension at closure",
+        );
+        let mut monitor =
+            Monitor::bad_prefix(&closed.gba, LIMIT).expect("a bounded safety automaton");
+        let mut state = monitor.initial().expect("the initial state fits");
+        for letter in all_true {
+            state = monitor
+                .step(state, letter)
+                .expect("the monitor reads the letter");
+        }
+        assert!(!monitor
+            .is_rejecting(state)
+            .expect("the reached state exists"));
+        assert!(monitor
+            .false_extension_rejects(state)
+            .expect("closure fits"));
+    }
+}
+
+/// The FR-329-AC-1 three-position lasso is checked by both semantic routes:
+/// the evaluator reports the refutation at the origin and the liveness
+/// automaton accepts that violating lasso.
+#[trace("TC-839", "FR-329-AC-1")]
+#[test]
+fn published_lasso_vector_matches_temporal_trace() {
+    let oracle = published_oracle();
+    let lasso = &oracle["infinite_lasso"];
+    let subject = infinite(oracle_text(lasso, "body"));
+    let word: Vec<Letter> = oracle_levels(lasso)
+        .iter()
+        .map(|level| letter(&subject, *level == 0, false))
+        .collect();
     assert_violated_at(
         evaluator_outcome(
             &subject,
             &word,
             TemporalTrace::Lasso {
-                prefix: 1,
-                loop_len: 1,
+                prefix: lasso["prefix"].as_u64().expect("a loop prefix"),
+                loop_len: lasso["loop_len"].as_u64().expect("a loop length"),
             },
         ),
-        0,
+        lasso["violation_at"].as_u64().expect("an origin position"),
         "infinite lasso violation location",
     );
-    assert!(!accepts(&subject.gba, &word, 1));
-
-    let subject = bounded("eventually[0,2] holds(p)");
-    let word = [letter(&subject, false, false); 2];
-    assert_violated_at(
-        evaluator_outcome(&subject, &word, TemporalTrace::Finite { len: 2 }),
-        0,
-        "closed window fails at its activation",
-    );
-    let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
-    let mut state = monitor.initial().expect("the initial state fits");
-    for letter in word {
-        state = monitor
-            .step(state, letter)
-            .expect("the monitor reads the letter");
-    }
-    assert!(
-        monitor
-            .false_extension_rejects(state)
-            .expect("terminal false extension fits"),
-        "closed window terminal false extension"
-    );
+    assert!(accepts(&subject.gba, &word, 0));
 }
 
 /// Whether `gba` accepts the lasso `word`, whose loop starts at `prefix`: a

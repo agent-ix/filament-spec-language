@@ -1330,6 +1330,83 @@ fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
     assert!(refused > 0, "no repeated punctual interval drawn");
 }
 
+/// FR-242-AC-1 (TC-697): tied timestamp positions remain ordered samples.
+/// The timed claim automaton and TemporalTrace receive the same stamps and
+/// letters, including two events at 1 ms, and agree for both a witness and a
+/// refuted eventuality on the lasso.
+#[trace("TC-697", "FR-242-AC-1")]
+#[test]
+fn the_timed_claim_automaton_agrees_on_a_tied_timestamp_lasso() {
+    let oracle: serde_json::Value =
+        serde_json::from_str(include_str!("../fixtures/ir-1783-temporal-oracle.json"))
+            .expect("the published IR-1783 oracle vectors are valid JSON");
+    let tied = &oracle["tied_timestamp_lasso"];
+    let body = tied["body"].as_str().expect("a formula");
+    let fixture = timed(body);
+    let stamps: Vec<u64> = tied["stamps_quarters_ms"]
+        .as_array()
+        .expect("timestamp vector")
+        .iter()
+        .map(|stamp| stamp.as_u64().expect("an integer stamp"))
+        .collect();
+    let loop_start = usize::try_from(tied["loop_start"].as_u64().expect("loop start"))
+        .expect("small loop start");
+    let period = tied["period_quarters_ms"]
+        .as_u64()
+        .expect("period quarters");
+
+    for level_vector in tied["levels"].as_array().expect("level vectors") {
+        let levels: Vec<i64> = level_vector
+            .as_array()
+            .expect("one level vector")
+            .iter()
+            .map(|level| level.as_i64().expect("an integer level"))
+            .collect();
+        let mut claim = TimedClaim::new(
+            &fixture.clause,
+            1 << 20,
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("the tied-time clause translates");
+        let atom_levels = levels_of(&fixture, claim.atoms());
+        let word: Vec<Letter> = levels
+            .iter()
+            .map(|level| letter_of(&atom_levels, *level))
+            .collect();
+        let trace = TimedTrace::lasso(
+            stamps.iter().copied().map(quarters).collect(),
+            u64::try_from(loop_start).expect("small loop index"),
+            quarters(period),
+            &crate::ctx(),
+        )
+        .expect("the tied-time lasso admits");
+        let mut letters = Levels {
+            fixture: &fixture,
+            levels: levels.to_vec(),
+            undefined_at: None,
+        };
+        let outcome = evaluate_timed_at(
+            &fixture.clause,
+            &trace,
+            TemporalPosition::new(0),
+            &mut letters,
+            &mut crate::ctx(),
+        )
+        .expect("the tied-time lasso is readable");
+        let refuted = matches!(&outcome, TemporalOutcome::Violated { .. });
+        assert!(
+            refuted || matches!(&outcome, TemporalOutcome::Holds),
+            "{body}: {outcome:?}"
+        );
+        assert_eq!(
+            claim_accepts(&mut claim, &stamps, &word, loop_start, period),
+            refuted,
+            "{body} on tied stamps {stamps:?} with levels {levels:?}"
+        );
+    }
+}
+
 /// (TC-697): MightyL's bounded copies, form by form. For an
 /// interval operator the negation starts at many positions with an
 /// interval not from a closed 0 (`eventually` and `always` from a positive

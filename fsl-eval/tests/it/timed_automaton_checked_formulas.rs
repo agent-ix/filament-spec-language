@@ -194,9 +194,6 @@ fn checker_built_window_corpus_matches_timed_reference() {
         ([0_u64, 1, 2, 4], [1_i64, 0, 1, 0]),
         ([0_u64, 1, 2, 4], [0_i64, 1, 0, 1]),
         ([0_u64, 2, 3, 5], [1_i64, 1, 0, 1]),
-        // Two events at the same watermark exercise the closed/open boundary
-        // ordering without changing their sequence positions.
-        ([0_u64, 1, 1, 2], [1_i64, 0, 1, 0]),
     ];
 
     for body in formulas {
