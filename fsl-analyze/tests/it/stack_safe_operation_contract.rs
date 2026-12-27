@@ -3,7 +3,7 @@
 //! nested option and sequence operation parameter through the analyze request on a
 //! 512 KiB stack.
 //!
-//! Public entry: `fsl_command::command::analyze_with_providers` over a
+//! Public entry: `fsl_command::command::analyze_with_limits` over a
 //! `native-analyze/1` request whose `operation-contract` item names the
 //! generated refinement occurrences of ADR-020 section 8's
 //! `CasRefinesCounterAdd`. The abstract `Spec::Counter::add` takes one
@@ -17,7 +17,7 @@ use crate::refinement_fixture;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze, request_members, Workspace};
+use crate::analyze_cli_support::{analyze_under, request_members, Workspace};
 use crate::stack_safe_support::on_small_stack;
 
 /// The depth is 400, not 100,000 (QSL-4039 arch ruling: the smallest depth
@@ -154,7 +154,7 @@ fn run(depth: usize) -> Value {
             .to_string()
             .as_bytes(),
     );
-    analyze(&path).document()
+    analyze_under(&path, &[]).document()
 }
 
 /// FR-356-AC-9: the operation-contract simulation reads an operation whose
