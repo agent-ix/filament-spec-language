@@ -328,8 +328,12 @@ mutex fixtures at `n = 3, 5, 7`. The Rust harness builds and checks one QSL
 world for each row, then runs the equivalent TLA+ model with TLC. Each QSL row
 runs in a fresh child process so its peak RSS is not contaminated by an earlier
 case. Both tools use one worker. The harness prints CSV rows with distinct
-states, states per second, peak RSS in KiB, worker count, TLC version, expected
-state count, and whether the two tools agree.
+states, rates, peak RSS in KiB, worker count, TLC version, expected state count,
+and whether the two tools agree. `qsl_end_to_end_states_s` includes fixture
+generation, world setup and QSL checking. `tlc_java_process_states_s` measures
+the Java process, including JVM startup and TLC model loading. The timing
+boundaries differ, so these rates are not a direct speedup comparison; compare
+the distinct-state counts for semantic agreement.
 
 The models use these reachable-state counts as a cross-check: two-phase commit
 has `1 + 2 * 2^n + 3^n` states; the mutex model has `2^n + n * 2^(n-1)` states.

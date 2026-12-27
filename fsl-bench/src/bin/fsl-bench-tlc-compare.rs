@@ -124,7 +124,7 @@ fn run_matrix(arguments: &mut impl Iterator<Item = String>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("family,n,qsl_states,qsl_edges,qsl_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match");
+    println!("family,n,qsl_states,qsl_edges,qsl_end_to_end_states_s,qsl_peak_rss_kib,qsl_workers,tlc_states,tlc_java_process_states_s,tlc_peak_rss_kib,tlc_workers,tlc_version,expected_states,counts_match");
     let mut failed = false;
     for family in [Family::TwoPhaseCommit, Family::Mutex] {
         for size in SIZES {
