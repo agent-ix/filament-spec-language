@@ -218,3 +218,8 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[test]]
+name = "it_native_model_oracle"
+path = "tests/it/native_model_oracle_binary.rs"
+required-features = ["test-support"]
