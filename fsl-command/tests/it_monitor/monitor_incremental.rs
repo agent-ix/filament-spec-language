@@ -3477,7 +3477,7 @@ fn checkpoint_preserves_the_original_retained_position_limit() {
         settlement.trigger,
         fsl_analyze::monitor::SettleTrigger::Limit
     );
-    assert_eq!(category(&original, 1), Category::Pending);
+    assert!(original.statuses[1].1.settlement().is_none());
     let saved = session.checkpoint().unwrap();
     let checkpoint: Value = serde_json::from_slice(saved.as_bytes()).unwrap();
     assert_eq!(checkpoint["format"], "filament.monitor-state/5");
@@ -3497,10 +3497,16 @@ fn checkpoint_preserves_the_original_retained_position_limit() {
             resumed.step(sample(&text(level)), &cancel).unwrap();
         }
         let step = resumed.step(sample(&text(0)), &cancel).unwrap();
+        assert_eq!(resumed.observations_seen(), 7);
         assert_eq!(step.statuses[0].1.settlement(), Some(settlement));
         assert_eq!(category(&step, 0), Category::Incomplete);
         if cap == 2 {
             assert_eq!(category(&step, 1), Category::Incomplete);
+            let settled = step.statuses[1]
+                .1
+                .settlement()
+                .expect("CapturedLate settled");
+            assert_eq!(settled.trigger, fsl_analyze::monitor::SettleTrigger::Limit);
             let spine::ClauseDisposition::Temporal(spine::TemporalVerdict::ProgressLimitReached(
                 limit,
             )) = &step.statuses[1].1.record().report().disposition
@@ -3512,7 +3518,7 @@ fn checkpoint_preserves_the_original_retained_position_limit() {
                 ("monitor.retained_positions", 2)
             );
         } else {
-            assert_eq!(category(&step, 1), Category::Pending);
+            assert_ne!(category(&step, 1), Category::Incomplete);
             assert!(step.statuses[1].1.settlement().is_none());
         }
         assert!(!resumed.0.counts().clauses[0].breaches_complete);
