@@ -489,8 +489,8 @@ fn emitted_operation_scope(
     other_binding: &str,
 ) -> (
     CheckedPackage,
-    fsl_package_base::Emission,
-    filament_contract_model::CheckedPackageV2,
+    std::sync::Arc<fsl_package_base::Emission>,
+    Box<filament_contract_model::CheckedPackageV2>,
 ) {
     let source = format!("{VERSIONED_SCOPE}{precondition}\nabstraction A using v {{\n{UPDATE_SCOPE_BINDING}{other_binding}\n}}\n");
     let package = package_with_document(&source, document);
