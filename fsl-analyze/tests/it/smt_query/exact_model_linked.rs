@@ -12,16 +12,19 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::provider::{
-    ExactTemporalModelFailure, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget,
+    ExactTemporalModelFailure, ExactTemporalModelInvocation, ExternalProvider, ProviderAnswer,
+    ProviderRequest, ProviderTarget,
 };
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::smt::ExactModelFailure;
+use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, CrossCheckRun, ModelCheckItem, ModelCheckOutcome, TerminalValue,
+    CounterexampleKind, CrossCheckRun, ModelCheckItem, ModelCheckOutcome, ModelTraceObservation,
+    ModelTraceSubject, ModelTraceValue, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
@@ -185,9 +188,7 @@ fn mutate_later_selector(model: &[u8]) -> Vec<u8> {
     edited.into_bytes()
 }
 
-#[trace("FR-315-AC-67", "FR-315-AC-68")]
-#[test]
-fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
+fn decimal_counter_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
     let mut document: Value =
         serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
     let mut rate = document["types"][1]["fields"][0].clone();
@@ -212,6 +213,13 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             }}],
         })])
     }).collect();
+    (documents, initial)
+}
+
+#[trace("FR-315-AC-67", "FR-315-AC-68")]
+#[test]
+fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
+    let (documents, initial) = decimal_counter_inputs();
     let formula = "always[0,1] holds(c.rate = c.rate and c.value = 0)";
     let unit = crate::counter::unit_text(CONTRACT).replace(
         "filament.temporal.infinite-trace/v1",
@@ -219,7 +227,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     ) + &crate::counter::clause_text("FirstExact", "", formula)
         + &crate::counter::clause_text("SecondExact", "", formula);
     let package = crate::counter::package_from_text(&documents.document, &unit);
-    let expected = independent_decimal_verdicts(&package, &documents, &initial);
+    let expected = independent_decimal_witnesses(&package, &documents, &initial);
     let backend = BackendId::new(BACKEND);
     let candidate = Candidate::new(backend.clone());
     let descriptor = BackendDescriptor::new(
@@ -309,17 +317,165 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         let Counterexample::Temporal { counterexample, .. } = replayed.counterexample else {
             panic!("the ordinary finish path reproduces each native temporal witness");
         };
+        let native = &expected[replayed.request_index.get()];
+        assert_eq!(native.prefix.len(), 1);
         assert_eq!(counterexample.prefix.len(), 1);
-        assert_eq!(counterexample.kind, expected[replayed.request_index.get()]);
+        assert_eq!(counterexample.kind, native.kind);
         assert_eq!(replayed.backend, backend);
     }
 }
 
-fn independent_decimal_verdicts(
+#[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
+#[test]
+fn exact_model_live_solver_distinguishes_early_terminal_from_short_nonterminal() {
+    let (documents, initial) = decimal_counter_inputs();
+    let unit = crate::counter::unit_text(CONTRACT).replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    ) + &crate::counter::clause_text(
+        "EndBeforeCover",
+        "",
+        "always[0,4] holds(c.rate = c.rate and c.value <= 3)",
+    ) + &crate::counter::clause_text(
+        "ShortPrefix",
+        "",
+        "always[0,4] holds(c.rate = c.rate and c.value = 0)",
+    );
+    let package = crate::counter::package_from_text(&documents.document, &unit);
+    let native = independent_decimal_witnesses(&package, &documents, &initial);
+    let [terminal_native, short_native] = native.as_slice() else {
+        panic!("two independent native results");
+    };
+    assert_eq!(
+        terminal_native.prefix.len(),
+        3,
+        "only the false end letter refutes"
+    );
+    assert_eq!(
+        short_native.prefix.len(),
+        1,
+        "the live atom first fails at position one"
+    );
+
+    let original = || crate::counter::subject(&package, &documents, initial.clone(), &["c"]);
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
+    let system = ModelSystem::new(original().simulation, &mut ctx).expect("the Decimal model");
+    for state in system
+        .initial_states(&ctx)
+        .expect("original initial states")
+    {
+        let first = system.successors(state, &mut ctx).expect("first expansion");
+        let [(_, at_one)] = first.successors.as_slice() else {
+            panic!("each initial Decimal row admits one increment");
+        };
+        let next = system
+            .successors(at_one, &mut ctx)
+            .expect("expand position one");
+        assert_eq!(
+            next.successors.len(),
+            1,
+            "each one-step prefix is still enabled"
+        );
+    }
+
+    let [terminal, short] = package.checked().temporal_clauses() else {
+        panic!("two source-checked clauses");
+    };
+    let subject = original();
+    let limits = Default::default();
+    let terminal_query =
+        encode_exact_model_candidate(&subject, terminal.clause(), 4, &limits, &mut ctx)
+            .expect("the unrolling covers the first end letter");
+    let short_query = encode_exact_model_candidate(&subject, short.clause(), 1, &limits, &mut ctx)
+        .expect("the unrolling stops while the operation is still enabled");
+    let Some(executable) = std::env::var_os("FILAMENT_CVC5_BIN") else {
+        eprintln!("FILAMENT_CVC5_BIN is unset; only the native and encoding checks ran");
+        return;
+    };
+    let short_model = execute(&executable, short_query.bytes());
+    assert!(
+        short_model.starts_with(b"sat\n"),
+        "the short live violation has a model"
+    );
+    assert!(
+        ExactTemporalModelInvocation::decode_qualification_model(
+            &short_query,
+            &short_model,
+            &mut ctx
+        )
+        .expect("the checked short model is valid")
+        .is_none(),
+        "the still-enabled prefix supplies no candidate before cover"
+    );
+
+    let terminal_model = execute(&executable, terminal_query.bytes());
+    assert!(
+        terminal_model.starts_with(b"sat\n"),
+        "the real end letter has a model"
+    );
+    let terminal_witness = ExactTemporalModelInvocation::decode_qualification_model(
+        &terminal_query,
+        &terminal_model,
+        &mut ctx,
+    )
+    .expect("the checked terminal model is valid")
+    .expect("the real terminal closes the prefix");
+    assert_eq!(terminal_witness.prefix.len(), terminal_native.prefix.len());
+    assert_eq!(terminal_witness.kind, terminal_native.kind);
+
+    let clocks = crate::fill::tcb_01_event_position_selection(&package);
+    let claim = fsl_replay::node_occurrence(terminal);
+    let witness = crate::model_settle_support::envelope_at(
+        *terminal_witness,
+        terminal.identity().clone(),
+        claim,
+    );
+    let simulation = original().simulation;
+    let replay_subject = ModelTraceSubject {
+        timed: None,
+        initial: simulation.initial,
+        universes: simulation.universes,
+        expansion: simulation.limits.expansion,
+        stutter_closure: false,
+    };
+    let wire = crate::model_settle_support::request(
+        &package,
+        &clocks,
+        &documents.document,
+        documents.snapshot_bytes(),
+        unit.as_bytes(),
+    );
+    let replay = fsl_replay::replay_model_trace_with_temporal_selections(
+        wire,
+        &documents.packages,
+        fsl_replay::ModelTraceEvidence {
+            subject: &replay_subject,
+            envelope: &witness,
+        },
+        None,
+        &clocks,
+        Default::default(),
+        &Cancel::new(),
+    )
+    .expect("ordinary FR-128 replay of the same original Decimal subject");
+    assert!(
+        matches!(
+            replay.settlement(),
+            ModelTraceObservation::Reproduced {
+                value: ModelTraceValue::Truth(false),
+                ..
+            }
+        ),
+        "{replay:?}"
+    );
+}
+
+fn independent_decimal_witnesses(
     package: &fsl_package::CheckedPackage,
     documents: &ModelDocuments,
     initial: &[DocumentRef],
-) -> Vec<CounterexampleKind> {
+) -> Vec<TemporalCounterexample> {
     let clocks = crate::fill::tcb_01_event_position_selection(package);
     package
         .checked()
@@ -357,9 +513,8 @@ fn independent_decimal_verdicts(
             let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
                 panic!("the independent native result is {outcome:?}");
             };
-            assert_eq!(counterexample.prefix.len(), 1);
             assert_eq!(counterexample.kind, CounterexampleKind::Formula);
-            counterexample.kind
+            *counterexample
         })
         .collect()
 }
