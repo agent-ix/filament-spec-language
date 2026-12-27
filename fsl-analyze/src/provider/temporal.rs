@@ -350,6 +350,120 @@ fn temporal_answer(
     Ok(answer)
 }
 
+impl BoundSmtProofRequest<'_> {
+    /// Decode the SAT model's initial state using the same FR-315 state
+    /// constants. The result is a position-zero candidate for native replay.
+    #[implements("FR-950-AC-6")]
+    pub fn initial_model_counterexample(
+        &self,
+        model: &[u8],
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<Box<TemporalCounterexample>>, TemporalSmtFailure> {
+        use super::{
+            model_definition, parse_scalar_value, read_smt_model, Value, SCALAR_MODEL_MAX_DIGITS,
+        };
+        use crate::model_check::smt::certificate_model_subject;
+        use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
+        use fsl_eval::simulation::NotSimulated;
+
+        let request = self.certificate_request();
+        let (fsl_replay::SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
+            (request.subject.package, request.item)
+        else {
+            return Ok(None);
+        };
+        let Some(clause) = package
+            .checked()
+            .temporal_clauses()
+            .iter()
+            .find(|node| node.identity() == claim.node() && node.claim() == claim.origin())
+        else {
+            return Ok(None);
+        };
+        let stop = |stop| TemporalSmtFailure::Subject(PolicyStateError::from(stop));
+        let Ok((entries, _parse_storage)) = read_smt_model(model, exec).map_err(stop)? else {
+            return Ok(None);
+        };
+        let _model_storage = exec
+            .builder()
+            .reserve(filament_exact::length_amount(entries.len()).saturating_mul(128))
+            .map_err(stop)?;
+        let mut values = std::collections::BTreeMap::new();
+        for entry in &entries {
+            let Some((name, sort, value)) = model_definition(entry) else {
+                return Ok(None);
+            };
+            let name = model_symbol(name);
+            if !name.starts_with("s0.") {
+                continue;
+            }
+            let Ok(value) =
+                parse_scalar_value(value, SCALAR_MODEL_MAX_DIGITS, exec).map_err(stop)?
+            else {
+                return Ok(None);
+            };
+            if !matches!(
+                (sort, &value),
+                (None, _) | (Some("Int"), Value::Integer(_)) | (Some("Bool"), Value::Boolean(_))
+            ) || values.insert(name, value).is_some()
+            {
+                return Ok(None);
+            }
+        }
+        let subject = certificate_model_subject(&request.subject, exec)
+            .map_err(TemporalSmtFailure::Subject)?;
+        let system = ModelSystem::new(subject.simulation, exec).map_err(|cause| {
+            TemporalSmtFailure::Encoding(
+                fsl_eval::smt::Refusal::SubjectAdmission(Box::new(cause)).into(),
+            )
+        })?;
+        let instances = match system.claim_instances(
+            &clause.clause().over().1,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(instances) => instances,
+            Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => {
+                return Err(TemporalSmtFailure::Subject(PolicyStateError::Stopped(stop)));
+            }
+            Err(cause) => {
+                return Err(TemporalSmtFailure::Encoding(
+                    fsl_eval::smt::Refusal::from(cause).into(),
+                ))
+            }
+        };
+        let [instance] = instances.as_slice() else {
+            return Ok(None);
+        };
+        let initial_state = fsl_eval::smt::model_initial_index(
+            &system,
+            |name| values.get(model_symbol(name)),
+            exec,
+        )
+        .map_err(TemporalSmtFailure::Encoding)?;
+        Ok(initial_state.map(|initial_state| {
+            Box::new(TemporalCounterexample {
+                initial_state,
+                prefix: Vec::new(),
+                over_binding: Some(instance.clone()),
+                fairness: Vec::new(),
+                kind: fsl_replay::CounterexampleKind::Formula,
+                lasso: None,
+                blocked: Vec::new(),
+                refinement: None,
+                final_delay: None,
+                closure_stutters: Vec::new(),
+            })
+        }))
+    }
+}
+
+fn model_symbol(name: &str) -> &str {
+    name.strip_prefix('|')
+        .and_then(|name| name.strip_suffix('|'))
+        .unwrap_or(name)
+}
+
 pub(crate) fn item<'a>(
     package: &'a CheckedPackage,
     item: &'a ClaimItem,

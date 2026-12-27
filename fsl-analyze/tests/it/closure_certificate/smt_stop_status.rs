@@ -24,9 +24,14 @@ use ix_trace_rs::trace;
 struct DeadlineAtNegotiation(bool);
 
 #[derive(Debug)]
-struct LinkedTemporalStop;
+enum LinkedTemporal {
+    Stop,
+    Model(&'static [u8]),
+    ProbeMismatch,
+    ToolLost,
+}
 
-impl fsl_analyze::provider::ExternalProvider for LinkedTemporalStop {
+impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
     fn settle(
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
@@ -68,12 +73,46 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporalStop {
             .bind(&exec)
             .unwrap()
             .expect("the selected model subject binds");
-        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
-            &bound,
-            Err(SolverStatus::StoppedAtStepLimit {
+        use fsl_analyze::provider::SmtToolUnavailable;
+        let tool_failure = match self {
+            Self::ProbeMismatch => Some(SmtToolUnavailable::VersionMismatch {
+                expected_version: "1.4.2".into(),
+                observed_version: "1.4.3".into(),
+            }),
+            Self::ToolLost => Some(SmtToolUnavailable::ToolLost),
+            _ => None,
+        };
+        if let Some(failure) = tool_failure {
+            return Ok(vec![request
+                .smt_tool_unavailable(item.index(), failure, None)
+                .unwrap()]);
+        }
+        let status = match self {
+            Self::Model(model) => {
+                if let Some(candidate) = bound
+                    .initial_model_counterexample(model, &mut exec)
+                    .unwrap()
+                {
+                    return Ok(vec![request
+                        .temporal_smt_counterexample(
+                            item.index(),
+                            &bound,
+                            fsl_replay::SmtQueryKind::Unrolling { depth: 3 },
+                            candidate,
+                            fsl_replay::CrossCheckRun::Absent { tool: "z3".into() },
+                        )
+                        .unwrap()]);
+                }
+                SolverStatus::Sat
+            }
+            _ => SolverStatus::StoppedAtStepLimit {
                 bound: 1,
                 needed: None,
-            }),
+            },
+        };
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound,
+            Err(status),
             Vec::new(),
             &CertificateCheckLimits::default(),
             owner,
@@ -86,16 +125,16 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporalStop {
     }
 }
 
-#[test]
-#[trace("FR-950-AC-6", "FR-315-AC-41")]
-fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
+fn linked_temporal_result(
+    property: &str,
+    reply: LinkedTemporal,
+) -> fsl_analyze::analyze::AnalyzeOutcome {
     use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
     use fsl_route::{
         BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
     };
 
     let world = world(CONTRACT, &[("c", 0)]);
-    let property = "always[0,3] holds(c.value <= 3)";
     let package = crate::counter::bounded_package_with_clauses(
         &world.documents.document,
         &[("Bounded", "", property)],
@@ -130,7 +169,7 @@ fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
     let mut engines = Engines::fsl().unwrap();
     let tool = BackendTool::new("linked-smt-fixture", "1").unwrap();
     engines
-        .with(Engine::external(descriptor, tool, Box::new(LinkedTemporalStop)).unwrap())
+        .with(Engine::external(descriptor, tool, Box::new(reply)).unwrap())
         .unwrap();
     let root = TestRoot::new();
     let exec = root.exec();
@@ -193,10 +232,66 @@ fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
     .unwrap()
     .into_value();
     assert_eq!(result.records[0].request_index(), RequestIndex::new(7));
+    result
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-41")]
+fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
+    let result = linked_temporal_result("always[0,3] holds(c.value <= 3)", LinkedTemporal::Stop);
     assert!(
         matches!(result.records[0].value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
         if stop.setting == Some("smt.max_solver_steps") && stop.bound == Some(1) && stop.needed.is_none())
     );
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-128-AC-20")]
+fn linked_temporal_model_refutation_requires_native_replay() {
+    let captured = LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 0))\n");
+    let result = linked_temporal_result("always[0,3] holds(c.value < 0)", captured);
+    assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
+    assert!(matches!(
+        &result.counterexamples[0].counterexample,
+        fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. }
+            if counterexample.initial_state == 0 && counterexample.prefix.is_empty()
+    ));
+    for (property, solver_model) in [
+        (
+            "always[0,3] holds(c.value < 0)",
+            b"sat\n((define-fun s0.c.value () Int 2))\n".as_slice(),
+        ),
+        (
+            "always[0,3] holds(c.value <= 3)",
+            b"sat\n((define-fun s0.c.value () Int 0))\n".as_slice(),
+        ),
+    ] {
+        let changed = linked_temporal_result(property, LinkedTemporal::Model(solver_model));
+        assert!(matches!(
+            changed.records[0].value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
+        ));
+        assert!(changed.counterexamples.is_empty());
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-102")]
+fn linked_temporal_tool_refusals_keep_exact_probe_and_loss_diagnostics() {
+    let property = "always[0,3] holds(c.value <= 3)";
+    let mismatch = linked_temporal_result(property, LinkedTemporal::ProbeMismatch);
+    let record = &mismatch.records[0];
+    assert!(matches!(record.value(), TerminalValue::Unsupported(_)));
+    assert!(!record.settled_by_disposition());
+    assert_eq!(record.diagnostic().unwrap().cause(), "tool-unavailable");
+    let detail = record.diagnostic_detail().unwrap();
+    assert_eq!(detail["expected_version"], "1.4.2");
+    assert_eq!(detail["observed_version"], "1.4.3");
+    let loss = linked_temporal_result(property, LinkedTemporal::ToolLost);
+    let record = &loss.records[0];
+    assert!(matches!(record.value(), TerminalValue::Failed));
+    assert_eq!(record.diagnostic().unwrap().cause(), "tool-unavailable");
+    assert_eq!(record.diagnostic_detail().unwrap()["absent"], "cvc5");
 }
 
 impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {

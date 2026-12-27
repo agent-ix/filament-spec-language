@@ -1480,12 +1480,10 @@ enum ModelShape {
     SetElement,
 }
 
-fn decode_parameter_model(
-    parameters: &[fsl_replay::value_check::TargetParameter],
-    bytes: &[u8],
-    shape: ModelShape,
+fn read_smt_model<'a>(
+    bytes: &'a [u8],
     exec: &EvalContext<'_>,
-) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
+) -> Result<Result<(Vec<ScalarSexp<'a>>, StorageLease), ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
         return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
     }
@@ -1498,7 +1496,7 @@ fn decode_parameter_model(
         return Ok(Err(ScalarSmtModelFailure::TooComplex));
     };
     let tree_bytes = node_bound.saturating_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3);
-    let _tree_storage = exec.builder().reserve(tree_bytes as u64)?;
+    let tree_storage = exec.builder().reserve(tree_bytes as u64)?;
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
@@ -1522,11 +1520,42 @@ fn decode_parameter_model(
         Err(ScalarSmtModelFailure::ExecutionStopped(stop)) => return Err(stop),
         Err(failure) => return Ok(Err(failure)),
     };
-    let ScalarSexp::List(entries) = root else {
+    let ScalarSexp::List(mut entries) = root else {
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
     };
-    let is_model = matches!(entries.first(), Some(ScalarSexp::Atom("model")));
-    let entries = entries.into_iter().skip(if is_model { 1 } else { 0 });
+    if matches!(entries.first(), Some(ScalarSexp::Atom("model"))) {
+        entries.remove(0);
+    }
+    Ok(Ok((entries, tree_storage)))
+}
+
+fn model_definition<'a, 'r>(
+    entry: &'r ScalarSexp<'a>,
+) -> Option<(&'a str, Option<&'a str>, &'r ScalarSexp<'a>)> {
+    let ScalarSexp::List(pair) = entry else {
+        return None;
+    };
+    match pair.as_slice() {
+        [ScalarSexp::Atom(name), value] => Some((*name, None, value)),
+        [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
+            if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
+        {
+            Some((*name, Some(*sort), value))
+        }
+        _ => None,
+    }
+}
+
+fn decode_parameter_model(
+    parameters: &[fsl_replay::value_check::TargetParameter],
+    bytes: &[u8],
+    shape: ModelShape,
+    exec: &EvalContext<'_>,
+) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
+    let (entries, _tree_storage) = match read_smt_model(bytes, exec)? {
+        Ok(model) => model,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let assignment_bytes = parameters
         .len()
         .saturating_mul(std::mem::size_of::<Value>());
@@ -1534,19 +1563,10 @@ fn decode_parameter_model(
     let _seen_storage = exec.builder().reserve(parameters.len() as u64)?;
     let mut assignment = Vec::with_capacity(parameters.len());
     let mut seen = vec![false; parameters.len()];
-    for entry in entries {
+    for entry in &entries {
         exec.bounds().poll()?;
-        let ScalarSexp::List(pair) = entry else {
+        let Some((name, sort, value_sexp)) = model_definition(entry) else {
             return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
-        };
-        let (name, sort, value_sexp) = match pair.as_slice() {
-            [ScalarSexp::Atom(name), value] => (*name, None, value),
-            [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
-                if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
-            {
-                (*name, Some(*sort), value)
-            }
-            _ => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
         };
         let Some(index) = name.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) else {
             return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
@@ -1693,6 +1713,19 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
             }
         }
         let start = self.offset;
+        if self.text.as_bytes()[start] == b'|' {
+            self.offset += 1;
+            while self.offset < self.text.len() {
+                self.bounds
+                    .poll()
+                    .map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+                self.offset += 1;
+                if self.text.as_bytes()[self.offset - 1] == b'|' {
+                    return Ok(Some(ScalarSexp::Atom(&self.text[start..self.offset])));
+                }
+            }
+            return Err(ScalarSmtModelFailure::TooComplex);
+        }
         while self.offset < self.text.len()
             && !self.text.as_bytes()[self.offset].is_ascii_whitespace()
             && !matches!(self.text.as_bytes()[self.offset], b'(' | b')')
