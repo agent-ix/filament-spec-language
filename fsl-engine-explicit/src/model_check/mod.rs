@@ -46,12 +46,6 @@ pub(crate) mod refusal;
 mod relation;
 mod request;
 mod state_graph;
-#[cfg(test)]
-#[allow(
-    dead_code,
-    reason = "the collision fixture tests this standalone index helper"
-)]
-mod state_key_index;
 mod zero_progress;
 
 pub use ample::{Atoms, Por};

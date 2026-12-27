@@ -109,6 +109,7 @@ mod worker_determinism_tests {
             },
             false,
             &retained,
+            None,
             #[cfg(feature = "engine-probe")]
             None,
             None,

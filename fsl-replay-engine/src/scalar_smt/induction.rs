@@ -90,6 +90,21 @@ impl InductionQueries {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl InductionQueries {
+    /// Reproduce a producer choosing another checked obligation's proof terms
+    /// while preparing a fresh encoding of this same target for a test.
+    #[doc(hidden)]
+    pub fn with_sibling_proof_parts_for_test(&self, sibling: &Self) -> Self {
+        let mut candidate = self.clone();
+        for part in [InductionQueryPart::Base, InductionQueryPart::Step] {
+            candidate.bytes[part as usize] = sibling.bytes[part as usize].clone();
+        }
+        candidate.encoding = Arc::new(());
+        candidate
+    }
+}
+
 type Encoding<T> = Result<T, InductionEncodingRefusal>;
 
 /// Rebuild all four exact queries from the checked roles under one budget.

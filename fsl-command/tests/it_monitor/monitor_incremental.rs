@@ -750,6 +750,68 @@ fn window_monitor_retention_continues_past_a_quiet_prefix() {
 }
 
 #[test]
+#[trace("FR-643-AC-13", "FR-643-AC-27", "FR-194-AC-17")]
+fn timestamped_missing_valuation_uses_the_absolute_position_after_eviction() {
+    let world = world_source(&format!(
+        "{UNIT}\ntemporal Windowed using w over (r: Reading) clock \"plant-ms\" \
+         on each (q: Reading) {{ holds(r.level < 2) }}"
+    ));
+    let cancel = Cancel::new();
+    let request = || MonitorOpen {
+        clauses: clauses(&["Windowed"]),
+        kind: MonitorTraceKind::Timestamped,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: Some(stamped_binding()),
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let bounded = MonitorLimits {
+        retained_identities: 4,
+        ..limits(DEFAULT_RETAINED_POSITIONS)
+    };
+    let ample = limits(DEFAULT_RETAINED_POSITIONS);
+    let package = world.unit.package();
+    let mut short = MonitorSession::open(package, request(), &bounded, &cancel).unwrap();
+    let mut full = MonitorSession::open(package, request(), &ample, &cancel).unwrap();
+    let text = text(0);
+    for position in 0..8 {
+        for session in [&mut short, &mut full] {
+            session.step(stamped(&text, position), &cancel).unwrap();
+            session.assert_progress(progress(position), &cancel).unwrap();
+        }
+    }
+    let saved = short.checkpoint().unwrap();
+    let checkpoint: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let state: serde_json::Value =
+        serde_json::from_str(checkpoint["clauses"][0]["state"].as_str().unwrap()).unwrap();
+    assert_eq!(state["identity_window"]["base"], serde_json::json!(4));
+    let mut short = MonitorSession::resume(package, &saved, request(), &bounded, &cancel).unwrap();
+    let missing = [spine::TimestampedMissingValuation {
+        position: 8,
+        atom: 0,
+    }];
+    let observation = MonitorObservation {
+        missing: &missing,
+        ..stamped(&text, 8)
+    };
+    let observed = short.step(observation.clone(), &cancel).unwrap();
+    let expected = full.step(observation, &cancel).unwrap();
+    assert_eq!(
+        observed.statuses[0].1.record().category,
+        expected.statuses[0].1.record().category
+    );
+    let observed = short.assert_progress(progress(8), &cancel).unwrap();
+    let expected = full.assert_progress(progress(8), &cancel).unwrap();
+    assert_eq!(
+        observed.statuses[0].1.record().category,
+        expected.statuses[0].1.record().category
+    );
+}
+
+#[test]
 #[trace("FR-502-AC-13", "FSpec-FR-094-AC-14")]
 fn timestamped_monitor_coverage_retains_only_recent_entries_after_resume() {
     let world = world();

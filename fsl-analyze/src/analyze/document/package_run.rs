@@ -1414,7 +1414,7 @@ fn with_package_settlement<R>(
     } else {
         BTreeMap::new()
     };
-    let execute = Box::new(|| {
+    let execute: super::admitted::ExecuteAnalyze<'_, PackageRunError> = Box::new(|mut walk| {
         // The identity graphs are read before any item runs: an item's
         // cancellation settles that item incomplete and must not stop the
         // write of the document that reports it.
@@ -1590,6 +1590,7 @@ fn with_package_settlement<R>(
                     item,
                     cancel,
                     &mut output_admission,
+                    &mut walk,
                 ) {
                     Ok(written) => simulated.push(written),
                     Err(super::super::simulation_item::SimulationFault::NativeConstruction(
@@ -1681,7 +1682,7 @@ fn with_package_settlement<R>(
         super::AdmittedAnalyze::new(
             super::AnalyzeSelection {
                 registry: &registry,
-                emission: None,
+                source_read: None,
                 selected: selection.selected,
                 requests: selection.requests,
                 claim_names: selection.claim_names,
