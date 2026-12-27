@@ -14,6 +14,7 @@ fsl-gpu = { path = "../fsl-gpu" }
 fsl-plan = { path = "../fsl-plan" }
 fsl-semantics = { path = "../fsl-semantics" }
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
+rayon = "1.12.0"
 thiserror = "2.0.20"
 
 [dev-dependencies]
@@ -22,7 +23,6 @@ filament-semantic-value = { workspace = true }
 fsl-bench = { path = "../fsl-bench" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
-rayon = "1.12.0"
 
 [[test]]
 name = "it"

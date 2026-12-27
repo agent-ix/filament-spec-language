@@ -5,6 +5,8 @@
 
 mod admit;
 mod emit;
+/// Compiled CPU and CUDA providers for checked sampled walks.
+pub mod walk;
 
 use std::ffi::CString;
 

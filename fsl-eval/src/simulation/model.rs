@@ -57,6 +57,8 @@ mod initial_domain;
 mod input;
 mod nested_shape;
 mod plan_native;
+mod prepared_walk;
+pub use prepared_walk::{sample_model_runs_with_walk_backend, SampledWalkError, SampledWalkResult};
 /// Native timestamp constraints over the caller's exact zone representation.
 pub mod plan_zone;
 mod relation_input;
@@ -7684,7 +7686,19 @@ pub fn sample_model_runs(
     position_limit: u64,
     sampler: &DefinitionRef,
     runs: SampledRuns,
+    poll: impl FnMut() -> bool,
+    ctx: &mut EvalContext<'_>,
+) -> Result<SampledDraw, NotSimulated> {
+    sample_model_runs_observed(system, position_limit, sampler, runs, poll, |_, _| {}, ctx)
+}
+
+fn sample_model_runs_observed(
+    system: &ModelSystem<'_>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    runs: SampledRuns,
     mut poll: impl FnMut() -> bool,
+    mut visit: impl FnMut(u64, &SampleObservation<'_, ModelSimState, ModelTransition, ModelFinding>),
     ctx: &mut EvalContext<'_>,
 ) -> Result<SampledDraw, NotSimulated> {
     check_model_bounds(system, position_limit, ctx)?;
@@ -7723,6 +7737,7 @@ pub fn sample_model_runs(
             },
             |state, _, ctx| expand(system, state, identity_limits(), ctx),
             |observation, _| {
+                visit(trace, observation);
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
                 {
