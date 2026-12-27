@@ -209,7 +209,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   ledger when the kind carries progress, and each settled clause's
   `Settlement`.
 - `MonitorState`: the checkpoint, bytes in the closed JSON form
-  `filament.monitor-state/4`: the package identity, the content the session
+  `filament.monitor-state/5`: the package identity, the content the session
   reads (`integrity`: a SHA-256 digest of each source's text in the order the
   package was checked from them, and of each domain package's canonical bytes,
   ADR-013 §2), the timestamp cover and temporal clock selections (`reading`),
@@ -223,6 +223,12 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   `filament.progress-ledger/1` form (FR-641). The checkpoint preserves the
   absolute position of the carried suffix and the progress ledger's expiry
   boundary, together with the cumulative counts used by FR-644.
+  For a clause settled on `monitor.retained_positions`, its slot records
+  `trigger: "limit"`, `limited: "monitor.retained_positions"` and an
+  `incomplete` object with exactly `limit: "node count"`, `setting:
+  "monitor.retained_positions"` and `value`, the original configured cap as
+  an unsigned 64-bit JSON integer. A typed evaluator stop keeps the separate
+  `limited: "stop"` form and its stop record.
 
 ## Behavior
 
@@ -544,13 +550,26 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 - **Atomic steps.** A refused step, a cancelled step and an admission failure SHALL
   leave the session exactly as before the call.
 - **Checkpoint.** The session SHALL resume from `checkpoint()` to a session
-  whose every later step reports what the original session would have
-  reported. `resume` SHALL refuse, at stage `admit`, `invalid_runtime_input`/`invalid-value` with
-  `reason` `monitor-state-mismatch`, a state whose package identity, content
-  digests, cover, temporal clock selections, clause
-  selections, kind or binding differ from the given package and request, and a
-  state document that is not a closed `filament.monitor-state/4`. A state of an
-  earlier format is refused, never converted.
+  whose later calls preserve every report already settled in the checkpoint.
+  A clause settled on `monitor.retained_positions` retains its original
+  incomplete report, cap, settlement step and trigger when `resume` supplies
+  a different cap. Pending clauses continue with the supplied call bounds.
+  With the same bounds, later steps report what the uninterrupted session
+  would have reported.
+  `resume` SHALL accept `filament.monitor-state/4` checkpoints for the same
+  closed shape, identity, semantic validation and restoration lifecycle
+  bounds as before, provided no clause settled on `monitor.retained_positions`.
+  Pending, decided and evaluator-stop slots carry enough data in that version.
+  A `/4` slot settled on
+  `monitor.retained_positions` omits its original cap, so that checkpoint
+  cannot restore the settled report.
+  `resume` SHALL refuse, at stage `admit`, `invalid_runtime_input`/`invalid-value`
+  with `reason` `monitor-state-mismatch` and no session, a checkpoint with
+  that missing cap. It gives the same refusal when package identity, content
+  digests, cover, temporal clock selections, clause selections, kind or
+  binding differ from the given package and request, or when the document
+  fails the closed shape or uses an unsupported format. Versions `/1` through
+  `/3` are unsupported.
 - `open` SHALL refuse a clause whose profile does not read `kind` with FR-645's
   `trace-kind-mismatch`, before any observation.
 
@@ -585,6 +604,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-25 | A finite and a progressed session over the observed-position root report breaches at 1, 2, and 3 for true, false, false, refused input, false. Progress and end of input add no breaches. Resuming after the first breach preserves the later positions, first report, and checkpoint bytes. The all-true finite session ends successfully on a nonempty trace. | Test |
 | FR-643-AC-26 | Feed the same ordered event, log-record and metric-sample fixtures through a direct source adapter and an aggregator adapter. Each adapter produces the same admitted `MonitorObservation` sequence and the same reports and checkpoint bytes. An empty poll and a period of silence add no observation or progress; only an explicit watermark or completeness assertion advances progress. An input that cannot be mapped to the selected subject is refused without changing checkpoint bytes or the next accepted position. | Test |
 | FR-643-AC-27 | With `retained_identities` 4, a checkpoint taken after the identity base advances resumes with the same absolute positions, later breach events, reports and `omitted_prefix` counts as the uninterrupted session. Once the window is full, growing discarded identity history does not increase checkpoint size; retained semantic summaries remain bounded separately by `monitor.retained_positions`. A re-delivery below the retained progress ledger window is refused as a contradiction and leaves the checkpoint unchanged. | Test |
+| FR-643-AC-28 | Resume a `/5` checkpoint under a higher `monitor.retained_positions` cap after one clause settles `incomplete` on that limit while another remains pending. The terminal clause keeps its original limit kind, setting, cap, deciding step, trigger and breach completeness through later steps and finish. The pending clause uses the higher cap. Reject a `/5` retained-position terminal payload with an incorrect setting, missing cap or malformed cap. A valid `/4` checkpoint recovers pending, decided and evaluator-stop reports. A `/4` checkpoint containing a retained-position terminal clause refuses `monitor-state-mismatch` before a session or report is produced. | Test |
 
 ## Dependencies
 
