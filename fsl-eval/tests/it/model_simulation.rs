@@ -1052,6 +1052,19 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
             .next()
             .expect("shared population"),
     );
+    let original_object = shared
+        .state()
+        .populations
+        .values()
+        .next()
+        .expect("shared population")
+        .get("c1")
+        .expect("shared object");
+    let object_count = Arc::strong_count(original_object);
+    let (original_indices, original_writes) = shared
+        .product_test_origin_custody()
+        .expect("the checked successor has its original admission");
+    let original_writes = original_writes.expect("the checked step wrote its value");
     let (_, key) = system
         .state_key(&state, Default::default(), &ctx)
         .expect("native key");
@@ -1061,6 +1074,22 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         .expect("native copy-on-write")
         .successors
         .remove(0);
+    let denied = |native: &fsl_eval::simulation::model::ModelSimState| {
+        system
+            .actions_with_budget(
+                native,
+                Default::default(),
+                &mut route::root_with_storage(&bounds, 0),
+            )
+            .expect_err("the native expansion has no builder or pending allowance")
+    };
+    let native_denial = denied(&state);
+    assert!(matches!(
+        &native_denial,
+        fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop)
+            if stop.stop_record().is_some_and(|record|
+                record.cause == fsl_foundation::stop_record::StopCause::StorageLimit)
+    ));
 
     let conversion = system.product_packing_conversion_bytes(&donor);
     assert!(system
@@ -1087,7 +1116,21 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         Arc::as_ptr(donor.state().populations.values().next().unwrap()),
         donor_population
     );
-    let actual =
+    let packed_denial =
+        system.with_restored_product_state(&mut state, &mut donor, &mut packed, denied);
+    let fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(native_denial) =
+        native_denial
+    else {
+        panic!("a native storage refusal")
+    };
+    let fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(packed_denial) =
+        packed_denial
+    else {
+        panic!("a restored storage refusal")
+    };
+    assert_eq!(native_denial, packed_denial);
+
+    let mut actual =
         system.with_restored_product_state(&mut state, &mut donor, &mut packed, |restored| {
             let handle = restored
                 .state()
@@ -1097,11 +1140,28 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
                 .expect("restored population");
             assert_eq!(Arc::as_ptr(handle), population);
             assert_eq!(Arc::strong_count(handle), count);
+            let object = handle.get("c1").expect("restored object");
+            assert!(Arc::ptr_eq(object, original_object));
+            assert_eq!(Arc::strong_count(object), object_count);
             assert_eq!(restored.provenance(), &provenance);
+            let (indices, writes) = restored
+                .product_test_origin_custody()
+                .expect("restored origin");
+            assert!(indices.shares_storage_with(original_indices));
+            assert!(Arc::ptr_eq(
+                writes.expect("restored native writes"),
+                original_writes
+            ));
+            let encodes = system.canonical_encode_count();
             let (_, restored_key) = system
                 .state_key(restored, Default::default(), &ctx)
                 .expect("the restored key");
             assert_eq!(restored_key.as_bytes(), key.as_bytes());
+            assert_eq!(
+                system.canonical_encode_count(),
+                encodes,
+                "retention preserves the warm memo"
+            );
             system
                 .successors(restored, &mut ctx)
                 .expect("restored copy-on-write")
@@ -1110,6 +1170,10 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
                 .1
         });
     assert_eq!(actual.provenance(), expected.provenance());
+    assert_eq!(
+        actual.required_anchor().unwrap(),
+        expected.required_anchor().unwrap()
+    );
     assert_eq!(int_field(shared.state(), "c1", "value"), "1");
     assert_eq!(int_field(actual.state(), "c1", "value"), "2");
     assert_eq!(
@@ -1127,6 +1191,14 @@ fn typed_product_directory_restores_original_sharing_for_a_checked_write() {
         Arc::as_ptr(donor.state().populations.values().next().unwrap()),
         donor_population
     );
+    drop(packed);
+    let mut reused = system
+        .prepare_product_directory(&actual, &donor, conversion)
+        .expect("the next checked state fits the same workspace")
+        .retain(&mut actual);
+    system.with_restored_product_state(&mut actual, &mut donor, &mut reused, |restored| {
+        assert_eq!(int_field(restored.state(), "c1", "value"), "2");
+    });
 }
 
 /// FR-101-AC-21 (TC-1417): unbounded fields use canonical bytes as the retained
@@ -3420,6 +3492,13 @@ fn float_model_state_keys_distinguish_signed_zero() {
         .iter()
         .find(|state| float_bits(state.state(), "c1") == 0x8000_0000_0000_0000)
         .expect("the -0 state is present");
+    let conversion = system.product_packing_conversion_bytes(minus);
+    assert!(system
+        .prepare_product_directory(plus, minus, conversion)
+        .is_none());
+    assert!(system
+        .prepare_product_directory(minus, plus, conversion)
+        .is_none());
     let (_, plus_key) = system
         .state_key(
             plus,

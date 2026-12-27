@@ -84,6 +84,10 @@ impl ModelSystem<'_> {
         donor: &ModelSimState,
         available: usize,
     ) -> Option<PreparedProductDirectory> {
+        #[cfg(feature = "test-support")]
+        if test_support::packing_is_off() {
+            return None;
+        }
         available.checked_sub(self.product_packing_conversion_bytes(donor))?;
         let populations = &state.state().populations;
         let donor_populations = &donor.state().populations;
@@ -290,6 +294,16 @@ impl Drop for Loan<'_> {
 pub(super) mod test_support {
     use std::cell::{Cell, RefCell};
 
+    /// Typed product storage mode for a scoped test run.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum Packing {
+        /// Use the normal optional packing admission.
+        #[default]
+        Auto,
+        /// Keep native retention even with sufficient packing capacity.
+        Off,
+    }
+
     /// Observed checked product directory storage operations.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
     pub struct ProductPackingEvents {
@@ -297,6 +311,9 @@ pub(super) mod test_support {
         pub retained: usize,
         /// Restorations through the original evaluator state's native owners.
         pub restored: usize,
+        /// Number of ordinary charge attempts before the first restoration
+        /// when a charge observer is active in the same execution.
+        pub charges_before_first_restore: Option<usize>,
     }
 
     /// A charge attempted by the ordinary typed model product route.
@@ -309,29 +326,32 @@ pub(super) mod test_support {
     }
 
     thread_local! {
-        static OBSERVED: Cell<Option<ProductPackingEvents>> = const { Cell::new(None) };
+        static OBSERVED: Cell<Option<(Packing, ProductPackingEvents)>> = const { Cell::new(None) };
         static CHARGES: RefCell<Option<Vec<ProductRouteCharge>>> = const { RefCell::new(None) };
     }
 
     /// Observe the actual typed product storage operations on this thread
     /// for the duration of the given checked product execution.
-    pub fn observe_product_packing<R>(run: impl FnOnce() -> R) -> (R, ProductPackingEvents) {
-        struct Restore(Option<ProductPackingEvents>);
+    pub fn observe_product_packing<R>(
+        packing: Packing,
+        run: impl FnOnce() -> R,
+    ) -> (R, ProductPackingEvents) {
+        struct Restore(Option<(Packing, ProductPackingEvents)>);
         impl Drop for Restore {
             fn drop(&mut self) {
                 OBSERVED.set(self.0);
             }
         }
 
-        let _restore = Restore(OBSERVED.replace(Some(ProductPackingEvents::default())));
+        let _restore = Restore(OBSERVED.replace(Some((packing, ProductPackingEvents::default()))));
         let result = run();
-        (result, OBSERVED.get().unwrap_or_default())
+        (result, product_packing_events().unwrap_or_default())
     }
 
     /// Read the active observer from an ordinary caller poll callback.
     #[must_use]
     pub fn product_packing_events() -> Option<ProductPackingEvents> {
-        OBSERVED.get()
+        OBSERVED.get().map(|(_, events)| events)
     }
 
     /// Observe the ordinary route's ordered product charges and first attempt
@@ -359,17 +379,27 @@ pub(super) mod test_support {
         });
     }
 
+    pub(super) fn packing_is_off() -> bool {
+        OBSERVED
+            .get()
+            .is_some_and(|(packing, _)| packing == Packing::Off)
+    }
+
     pub(super) fn retained() {
-        if let Some(mut events) = OBSERVED.get() {
+        if let Some((packing, mut events)) = OBSERVED.get() {
             events.retained += 1;
-            OBSERVED.set(Some(events));
+            OBSERVED.set(Some((packing, events)));
         }
     }
 
     pub(super) fn restored() {
-        if let Some(mut events) = OBSERVED.get() {
+        if let Some((packing, mut events)) = OBSERVED.get() {
+            if events.restored == 0 {
+                events.charges_before_first_restore =
+                    CHARGES.with_borrow(|charges| charges.as_ref().map(Vec::len));
+            }
             events.restored += 1;
-            OBSERVED.set(Some(events));
+            OBSERVED.set(Some((packing, events)));
         }
     }
 }

@@ -92,7 +92,7 @@ pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 #[cfg(feature = "test-support")]
 pub use product_packed::test_support::{
     observe_product_charges, observe_product_packing, product_packing_events,
-    record_product_charge, ProductPackingEvents, ProductRouteCharge,
+    record_product_charge, Packing, ProductPackingEvents, ProductRouteCharge,
 };
 pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;

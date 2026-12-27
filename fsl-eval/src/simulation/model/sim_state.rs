@@ -130,6 +130,15 @@ impl ModelSimState {
             .map(|indices| (indices, self.origin_writes.as_ref()))
     }
 
+    /// Test-only borrowed view of the original index and write-mask owners.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn product_test_origin_custody(
+        &self,
+    ) -> Option<(&ReferenceOriginIndices, Option<&Arc<ReferenceOriginWrites>>)> {
+        self.origin_custody()
+    }
+
     /// Clone the exact unchanged original state while removing only effect
     /// metadata. This is not an authentication path for a supplied new state.
     #[implements("FR-226-AC-9")]
