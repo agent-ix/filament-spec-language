@@ -2160,8 +2160,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.run_with_root_frame(root, slots, arguments, false, false)
     }
 
-    /// Evaluate a call frame the caller already admitted against the live
-    /// occurrence bound.
+    /// Evaluate a call, admitting its root frame unless the live session
+    /// already opened it.
     pub(crate) fn run_call(
         self,
         root: N,
