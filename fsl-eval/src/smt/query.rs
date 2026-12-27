@@ -405,6 +405,9 @@ fn encode_query<'a>(
             clause.property_form() == Some(PropertyForm::BoundedMltl)
                 && clause.activation() == Activation::Origin
                 && clause.profile() == TemporalProfile::EventPositionFalseExtension
+                && clause.clock() == "model-steps"
+                && clause.captures().is_empty()
+                && clause.fairness().is_empty()
         })
     {
         return Err(Refusal::ItemForm {
@@ -544,6 +547,22 @@ fn encode_query<'a>(
         None => None,
     };
     // Rows 9 to 13: the subject.
+    if exact {
+        let initial = system.initial_states(ctx).map_err(|failure| {
+            SmtEncodingRefusal::admission(failure, |failure| {
+                Refusal::SubjectAdmission(Box::new(failure)).into()
+            })
+        })?;
+        if initial
+            .iter()
+            .any(|state| !state.state().extents.is_empty())
+        {
+            return Err(Refusal::ItemForm {
+                form: "an exact model subject with unencoded relationship extents",
+            }
+            .into());
+        }
+    }
     let symbolic = system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let layout = StateLayout::with_exact(&symbolic, exact, bounds, storage)?;

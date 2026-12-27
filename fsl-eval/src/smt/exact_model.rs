@@ -387,6 +387,9 @@ impl ExactModelQuery<'_> {
         lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
         ctx: &EvalContext<'_>,
     ) -> Result<bool, Stop> {
+        if !state.state().extents.is_empty() {
+            return Ok(false);
+        }
         let copy = StateCopy::at(position);
         for (object_index, (object, symbol)) in self
             .layout

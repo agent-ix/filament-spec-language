@@ -38,6 +38,12 @@ pub enum ExactTemporalModelFailure {
     DecodeStopped(Stop),
     /// Original native recovery refusal or incomplete result.
     Recovery(Box<ExactModelFailure>),
+    /// The attempt used different submitted bytes or a different request item.
+    #[cfg(feature = "test-support")]
+    AttemptAssociation,
+    /// The original provider answer association or accounting refusal.
+    #[cfg(feature = "test-support")]
+    Answer(super::TemporalSmtAnswerRefusal),
 }
 
 impl TemporalSmtSelection<'_> {
@@ -66,6 +72,11 @@ impl TemporalSmtSelection<'_> {
             .map_err(|cause| selection(TemporalSmtFailure::Subject(cause)))?
             .ok_or_else(|| selection(TemporalSmtFailure::NoSubject))?;
         let request = bound.certificate_request();
+        if !request.temporal_clock_selections.is_empty() {
+            return Err(selection(TemporalSmtFailure::Encoding(
+                fsl_eval::smt::Refusal::Profile.into(),
+            )));
+        }
         let (SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
             (request.subject.package, request.item)
         else {
@@ -132,6 +143,61 @@ impl ExactTemporalModelInvocation<'_> {
         exec: &mut EvalContext<'_>,
     ) -> Result<Option<Box<TemporalCounterexample>>, ExactTemporalModelFailure> {
         decode_candidate(query, raw, exec)
+    }
+
+    /// Attach this checked model attempt to its original provider item for
+    /// qualification through ordinary counterexample replay. The invocation
+    /// is consumed. The submitted bytes must match the invocation and the
+    /// captured solver output must identify itself as SAT.
+    /// # Errors
+    /// The association differs, the solver model refused, or the ordinary
+    /// answer owner could not admit the recovered candidate.
+    #[cfg(feature = "test-support")]
+    #[implements("FR-315-AC-68")]
+    pub fn qualification_counterexample_answer(
+        self,
+        request: &super::ProviderRequest<'_>,
+        index: super::RequestIndex,
+        submitted: &[u8],
+        captured: &[u8],
+        cross_check: super::CrossCheckRun,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<Option<super::ProviderAnswer>, ExactTemporalModelFailure> {
+        use ExactTemporalModelFailure::{Answer, AttemptAssociation, MalformedModel};
+        let Some(super::ProviderTarget::Temporal(selected)) = request.targets().get(index.get())
+        else {
+            return Err(AttemptAssociation);
+        };
+        if !self
+            .bound
+            .belongs_to_provider_selection(&selected.selected.binding)
+            || self.query() != submitted
+        {
+            return Err(AttemptAssociation);
+        }
+        let SmtProofBasis::BoundedComplete { depth } = self.basis else {
+            return Err(AttemptAssociation);
+        };
+        if std::str::from_utf8(captured)
+            .ok()
+            .and_then(|text| text.split_ascii_whitespace().next())
+            != Some("sat")
+        {
+            return Err(MalformedModel);
+        }
+        self.counterexample(captured, exec)?
+            .map(|candidate| {
+                request
+                    .temporal_smt_counterexample(
+                        index,
+                        &self.bound,
+                        super::SmtQueryKind::Unrolling { depth },
+                        candidate,
+                        cross_check,
+                    )
+                    .map_err(Answer)
+            })
+            .transpose()
     }
 }
 
