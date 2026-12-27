@@ -1108,12 +1108,9 @@ fn target<'p, 'w>(
             .ok_or(ProofSelectionRefusal::Binding)?;
         operation_binding(package, anchor, bounds, storage)
     };
-    if row.occurrence.role == CheckedOccurrenceRole::Anchor {
+    if package.node_kind(&row.claim) == Some(CheckedNodeKind::State(StateForm::Frame)) {
         let binding = call()?;
-        if binding.frame_node() != &row.claim
-            || package.node_kind(binding.frame_node())
-                != Some(CheckedNodeKind::State(StateForm::Frame))
-        {
+        if !is_frame_occurrence(row) || binding.frame_node() != &row.claim {
             return Err(ProofSelectionRefusal::Binding);
         }
         return Ok(Target::Frame(binding));
@@ -1143,6 +1140,13 @@ fn target<'p, 'w>(
         Ok(Some(StateClauseKind::Constraint) | None) => Ok(Target::Model(row)),
         Err(_) => Err(ProofSelectionRefusal::Form),
     }
+}
+
+fn is_frame_occurrence(row: &RequirementItemRow) -> bool {
+    matches!(
+        row.occurrence.role,
+        CheckedOccurrenceRole::Generated | CheckedOccurrenceRole::Anchor
+    )
 }
 
 fn invariant_target<'p, 'w>(
@@ -1302,8 +1306,9 @@ fn operation_anchor<'p>(
         {
             return Err(ProofSelectionRefusal::Binding);
         }
-        if row.occurrence.role == CheckedOccurrenceRole::Anchor {
-            if selected_frame != &row.claim
+        if package.node_kind(&row.claim) == Some(CheckedNodeKind::State(StateForm::Frame)) {
+            if !is_frame_occurrence(row)
+                || selected_frame != &row.claim
                 || frame_occurrence
                     .replace(anchor)
                     .is_some_and(|other| other != anchor)
