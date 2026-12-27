@@ -771,6 +771,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
         self.shim(id, a, b)
     }
 
+    #[implements("FR-561-AC-1")]
     fn shim(&mut self, id: usize, a: Value, b: Value) -> Result<Value, Failed> {
         let Some(operation) = self.ops.get(id) else {
             return Err(fault("jit-plan-op-index"));

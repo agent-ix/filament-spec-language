@@ -112,6 +112,22 @@ fn every_supported_function_returns_the_interpreters_outcome() {
     }
 }
 
+#[trace("FR-561-AC-10")]
+#[test]
+fn typed_operation_paths_match_for_ten_thousand_inputs() {
+    let package = package_of(SOURCE);
+    let prepared = prepare(&package, &["add"]);
+    for a in 0..100 {
+        for b in 0..100 {
+            let arguments = [int(a), int(b)];
+            let want = interpreted(&package, "add", &arguments, ROOMY);
+            let got = jitted(&prepared, &package, "add", &arguments, ROOMY);
+            assert_eq!(got.result, want.result, "a={a}, b={b}");
+            assert!(!got.cancelled, "a={a}, b={b}");
+        }
+    }
+}
+
 /// Under a narrow integer width a result that does not fit is refused by the
 /// value-limit rule, and the JIT returns the interpreter's refusal at every
 /// width, so an over-limit value is the same outcome in both backends.

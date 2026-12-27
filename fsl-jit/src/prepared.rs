@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
 use crate::operand_pool::OperandPool;
-use crate::shim::{register_kind, Op, RegisterKind};
+use crate::shim::{register_kind, RegisterKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 use fsl_plan::analysis::analysis;
@@ -96,7 +96,6 @@ pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
-    ops: Vec<Op<'p>>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
     // The pool is last so executable memory is released before its embedded
     // record addresses can become invalid.
@@ -165,7 +164,6 @@ fn refused_prepared<'p>(
         package,
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
-        ops: Vec::new(),
         pool: OperandPool::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
         _machine: None,
@@ -366,7 +364,6 @@ impl Jit {
             package,
             compiled,
             compiled_clauses,
-            ops,
             pool,
             unsupported,
             _machine: Some(machine),
@@ -781,7 +778,6 @@ impl<'p> PreparedJit<'p> {
         });
         let frame = EntryFrame::new(
             &mut *exec,
-            &self.ops,
             self.package.checker_record(),
             environment,
             live,
@@ -963,10 +959,12 @@ fn registers(
             (Some(RegisterKind::ExactValue), Value::Reference(reference))
                 if clause_receiver_is_admitted && parameter == 0 =>
             {
-                frame.store_admitted_reference(reference).map_err(|stop| match stop {
-                    Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-                    stop => CallFailure::Storage { parameter, stop },
-                })
+                frame
+                    .store_admitted_reference(reference)
+                    .map_err(|stop| match stop {
+                        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                        stop => CallFailure::Storage { parameter, stop },
+                    })
             }
             (Some(RegisterKind::ExactValue), value) => {
                 frame.store_value(value).map_err(|stop| match stop {

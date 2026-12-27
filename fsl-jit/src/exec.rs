@@ -37,7 +37,6 @@ use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
 use crate::operand_pool::{OperandMeta, OperandRecord};
-use crate::shim::Op;
 
 /// Why the backend stopped a run.
 pub(crate) enum Halt {
@@ -60,33 +59,16 @@ pub(crate) enum Halt {
     Fault(&'static str),
 }
 
-/// FR-561: the fixed set of kernel entry points generated code may call.
-/// This backend's table has one entry, the shim, which dispatches on the
-/// operation table by index.
-#[derive(Clone, Copy)]
-pub(crate) struct KernelTable {
-    shim: unsafe extern "C" fn(*mut c_void, i64, i64, i64) -> i64,
-}
-
-impl KernelTable {
-    /// The shim this table lists.
-    pub(crate) fn shim(self) -> unsafe extern "C" fn(*mut c_void, i64, i64, i64) -> i64 {
-        self.shim
-    }
-}
-
 /// FR-568: the frame generated code runs over. Generated code reads
 /// `failed`, `arguments` and `result` at the offsets [`FAILED_OFFSET`],
 /// [`ARGUMENTS_OFFSET`] and [`RESULT_OFFSET`]; every other field is read only
-/// by `exec`. The kernel table is the module's imported shim symbol
-/// (registered in [`Machine::new`]), so the frame does not carry it.
+/// by `exec`.
 #[repr(C)]
 pub(crate) struct EntryFrame<'a, 'e> {
     failed: u64,
     arguments: *const i64,
     result: i64,
     state: KernelState<'a, 'e>,
-    ops: &'a [Op<'a>],
     halt: Option<Halt>,
 }
 
@@ -105,7 +87,6 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
         exec: &'a mut EvalContext<'e>,
-        ops: &'a [Op<'a>],
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
@@ -122,7 +103,6 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
                 initial_live_occurrences,
                 live_occurrence_limit,
             ),
-            ops,
             halt: None,
         }
     }
@@ -207,82 +187,7 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     }
 }
 
-/// The kernel shim every generated operation calls: `(frame, op index,
-/// left, right) -> value`. It takes one step of the execution's counter and
-/// polls cancellation before the operation runs. On a stop it records the
-/// stop, the node's location and the frame stack in the frame, sets `failed`,
-/// and returns 0; the generated code then returns without another call.
-///
-/// # Safety
-/// `frame` is the `*mut EntryFrame` that [`Entry::call`] passed to the
-/// generated function: valid, exclusively borrowed for the call, and not
-/// aliased while the generated function runs.
-unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 {
-    // SAFETY: `frame` is the `&mut EntryFrame` that `Entry::call` passed to
-    // the generated function, which passes it back unchanged to every shim
-    // call; the frame outlives the call and nothing else aliases it while the
-    // generated function runs.
-    let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
-    let Some(op) = usize::try_from(node)
-        .ok()
-        .and_then(|index| frame.ops.get(index))
-    else {
-        frame.halt = Some(Halt::Fault("jit-shim-operation-index"));
-        frame.failed = 1;
-        return 0;
-    };
-    if let Err(stop) = frame.state.dispatch() {
-        let record = frame.state.stop_record(Some(&stop));
-        frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
-        frame.failed = 1;
-        return 0;
-    }
-    if let Some((stop, site)) = frame.state.operand_refusal(op, (a, b)) {
-        let record = frame.state.stop_record(Some(&stop));
-        frame.halt = Some(Halt::Stop(stop, site, record));
-        frame.failed = 1;
-        return 0;
-    }
-    match frame.state.run(op, a, b) {
-        Ok(value) => value,
-        Err(KernelHalt::Stop(stop)) => {
-            let record = frame.state.stop_record(Some(&stop));
-            frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::LocatedStop(stop, location)) => {
-            let record = frame.state.stop_record(Some(&stop));
-            frame.halt = Some(Halt::Stop(stop, location, record));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::FamilyRefused(cause)) => {
-            let record = frame.state.stop_record(None);
-            frame.halt = Some(Halt::FamilyRefused(cause, op.location.clone(), record));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::FamilyIncomplete(cause)) => {
-            let record = frame.state.stop_record(None);
-            frame.halt = Some(Halt::FamilyIncomplete(cause, op.location.clone(), record));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::Fault(invariant)) => {
-            frame.halt = Some(Halt::Fault(invariant));
-            frame.failed = 1;
-            0
-        }
-    }
-}
-
-/// The immutable literal record read by `literal_shim`.
-type LiteralRecord = OperandRecord<&'static filament_exact::Value>;
-
-/// Adapt a safe kernel result into the status and halt slots read by the
-/// generated caller. Operation selection stays in the operation-specific
-/// shim; this shared path only preserves the kernel's typed result.
+/// Adapt a typed kernel result into the generated caller's status frame.
 fn invoke_operation(
     frame: &mut EntryFrame<'_, '_>,
     meta: &OperandMeta,
@@ -336,6 +241,9 @@ fn invoke_operation(
     }
 }
 
+/// The immutable literal record read by `literal_shim`.
+type LiteralRecord = OperandRecord<&'static filament_exact::Value>;
+
 /// Store an exact literal through its operation-specific imported symbol.
 ///
 /// # Safety
@@ -360,6 +268,7 @@ unsafe extern "C" fn literal_shim(
 
 macro_rules! typed_shim {
     ($name:ident, $data:ty, $operation:expr) => {
+        #[implements("FR-561-AC-1")]
         unsafe extern "C" fn $name(
             frame: *mut c_void,
             record: *const OperandRecord<$data>,
@@ -807,7 +716,6 @@ typed_shim!(
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
 pub(crate) struct Shim {
-    dispatch: FuncId,
     literal: FuncId,
     check_native: FuncId,
     integer_arithmetic: FuncId,
@@ -871,10 +779,6 @@ pub(crate) struct Shim {
 }
 
 impl Shim {
-    pub(crate) fn id(&self) -> FuncId {
-        self.dispatch
-    }
-
     pub(crate) fn literal(&self) -> FuncId {
         self.literal
     }
@@ -1095,7 +999,6 @@ impl Machine {
             .finish(settings::Flags::new(flags))
             .map_err(|_| MachineError::Unavailable)?;
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
-        builder.symbol("fsl_jit_shim", KernelTable { shim }.shim() as *const u8);
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
         builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
         builder.symbol(
@@ -1206,14 +1109,6 @@ impl Machine {
         builder.symbol("fsl_jit_frame_leave", frame_leave_shim as *const u8);
         let mut module = JITModule::new(builder);
         let pointer = module.target_config().pointer_type();
-        let mut signature = module.make_signature();
-        for ty in [pointer, types::I64, types::I64, types::I64] {
-            signature.params.push(AbiParam::new(ty));
-        }
-        signature.returns.push(AbiParam::new(types::I64));
-        let id = module
-            .declare_function("fsl_jit_shim", Linkage::Import, &signature)
-            .map_err(|_| MachineError::Unavailable)?;
         let mut literal_signature = module.make_signature();
         for ty in [pointer, pointer, types::I64, types::I64] {
             literal_signature.params.push(AbiParam::new(ty));
@@ -1512,7 +1407,6 @@ impl Machine {
                 module: Some(module),
             },
             Shim {
-                dispatch: id,
                 literal,
                 check_native,
                 integer_arithmetic,
@@ -1841,7 +1735,7 @@ mod exit_tests {
                     pending: "storage.session_bytes",
                 },
             );
-            let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);
+            let mut frame = EntryFrame::new(&mut exec, graph, None, 0, 16);
             let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
             let index = match frame.state.run_frame_start(&callee) {
                 Ok(index) => index,
