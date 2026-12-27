@@ -36,6 +36,8 @@ use super::numbers::fixture::Run as Fixture;
 use super::*;
 use crate::test_ids;
 
+mod buffered_batch;
+
 include!("tests/sampler_fixtures.rs");
 
 /// The one run every test computes under: generous value limits and a

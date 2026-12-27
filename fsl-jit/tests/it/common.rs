@@ -116,6 +116,35 @@ pub fn bounds(limits: ValueLimits) -> Bounds {
     Bounds::new(limits, Cancel::new())
 }
 
+/// Run with a counted native token, optionally releasing a deadline on a poll.
+pub fn with_native_deadline<R>(
+    limits: ValueLimits,
+    at: Option<usize>,
+    run: impl FnOnce(&Bounds) -> R,
+) -> (R, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let handle = Arc::new(OnceLock::<Cancel>::new());
+    let polls = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::downgrade(&handle);
+    let counted = Arc::clone(&polls);
+    let cancel = Cancel::observing(move || {
+        let current = counted.fetch_add(1, Ordering::SeqCst) + 1;
+        if at == Some(current) {
+            observed
+                .upgrade()
+                .unwrap()
+                .get()
+                .unwrap()
+                .cancel(filament_exact::CancelCause::Deadline);
+        }
+    });
+    assert!(handle.set(cancel.clone()).is_ok());
+    let result = run(&Bounds::new(limits, cancel));
+    (result, polls.load(Ordering::SeqCst))
+}
+
 /// The `storage.*` settings a storage stop of the test route names.
 const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",

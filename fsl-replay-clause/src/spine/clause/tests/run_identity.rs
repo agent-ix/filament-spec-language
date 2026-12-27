@@ -27,6 +27,7 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
                 retain_source_map: Some(&mut retain),
                 consequent_limits: None,
                 cancel_override: None,
+                model_activation: None,
             },
             &mut binding,
         )

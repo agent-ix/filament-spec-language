@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, EffectiveId, EnumMember, Integer, IntegerArithmetic,
-    ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget, Value, ValueType,
+    evaluate_integer_arithmetic, Bounds, EffectiveId, EnumMember, IeeeValue, IeeeWidth, Integer,
+    IntegerArithmetic, ObjectReference, OptionValue, Outcome, Stop, StorageBox, StorageBudget,
+    Value, ValueType,
 };
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StatePopulation};
 use ix_trace_rs::implements;
@@ -127,6 +128,7 @@ impl PackedField {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum PackedValueType {
     Boolean,
+    Binary64,
     Integer {
         lower: StorageBox<Integer>,
         upper: StorageBox<Integer>,
@@ -159,6 +161,7 @@ impl PackedLayout {
         universes: &BTreeMap<DeclarationKey, Vec<String>>,
         fields: &BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Self>, Stop> {
@@ -181,6 +184,7 @@ impl PackedLayout {
                         let Some(value) = PackedValueType::new(
                             &field.value_type,
                             references,
+                            binary64,
                             0,
                             bounds,
                             storage,
@@ -428,6 +432,7 @@ impl PackedValueType {
     fn new(
         value_type: &ValueType,
         references: &BTreeMap<EffectiveId, Vec<ObjectReference>>,
+        binary64: bool,
         depth: usize,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -437,6 +442,9 @@ impl PackedValueType {
         }
         Ok(match value_type {
             ValueType::Boolean => Some(Self::Boolean),
+            ValueType::Float(ty) if binary64 && ty.width() == IeeeWidth::Binary64 => {
+                Some(Self::Binary64)
+            }
             ValueType::Int(interval) => {
                 let distance = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Subtract(interval.upper(), interval.lower()),
@@ -476,7 +484,8 @@ impl PackedValueType {
                 })
             }),
             ValueType::Option(payload) => {
-                let Some(inner) = Self::new(payload, references, depth + 1, bounds, storage)?
+                let Some(inner) =
+                    Self::new(payload, references, binary64, depth + 1, bounds, storage)?
                 else {
                     return Ok(None);
                 };
@@ -496,6 +505,7 @@ impl PackedValueType {
     fn bit_len(&self) -> Option<usize> {
         Some(match self {
             Self::Boolean => 1,
+            Self::Binary64 => 64,
             Self::Integer { bits, .. } | Self::Enum { bits, .. } | Self::Reference { bits, .. } => {
                 usize::from(*bits)
             }
@@ -513,6 +523,9 @@ impl PackedValueType {
     ) -> Result<Option<()>, Stop> {
         match (self, value) {
             (Self::Boolean, Value::Boolean(value)) => writer.write_bit(*value),
+            (Self::Binary64, Value::Float(value)) if value.width() == IeeeWidth::Binary64 => {
+                writer.write(value.bits(), 64);
+            }
             (Self::Integer { lower, upper, bits }, Value::Integer(value)) => {
                 if value < &**lower || value > &**upper {
                     return Ok(None);
@@ -565,6 +578,9 @@ impl PackedValueType {
     ) -> Result<Option<Value>, Stop> {
         Ok(match self {
             Self::Boolean => reader.read_bit().map(Value::Boolean),
+            Self::Binary64 => reader
+                .read(64)
+                .map(|bits| Value::Float(IeeeValue::binary64(bits))),
             Self::Integer { lower, bits, .. } => {
                 let Some(offset) = reader.read(*bits) else {
                     return Ok(None);
@@ -838,6 +854,7 @@ mod tests {
                 &BTreeMap::from([(declaration("population"), vec!["member".to_owned()])]),
                 &fields,
                 references,
+                true,
                 bounds,
                 storage,
             )
@@ -884,7 +901,14 @@ mod tests {
     #[test]
     fn unbounded_integer_type_has_no_packed_layout() {
         assert!(roomy(|bounds, storage| {
-            PackedValueType::new(&ValueType::Integer, &BTreeMap::new(), 0, bounds, storage)
+            PackedValueType::new(
+                &ValueType::Integer,
+                &BTreeMap::new(),
+                true,
+                0,
+                bounds,
+                storage,
+            )
         })
         .expect("roomy bounds")
         .is_none());

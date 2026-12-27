@@ -7,7 +7,7 @@ use ix_trace_rs::implements;
 
 use super::{
     emit, has_original_source_operation, provide_closure_emissions, source_emission_operation,
-    CheckedPackage, EmitLimits, EmitRequest, ImportViewRefusal, TemporalClockSelection,
+    Analysis, CheckedPackage, EmitLimits, EmitRequest, ImportViewRefusal, TemporalClockSelection,
     UseEmissionBudget,
 };
 
@@ -33,15 +33,42 @@ pub fn provide_package(
         .selections(selections)
         .cancel(cancel)
         .analysis();
+    provide_requested_package(package, &request, cancel)
+}
+
+/// Exercise package provision with an injected writer failure.
+#[cfg(feature = "test-support")]
+pub fn provide_package_with_fault_for_test(
+    package: &CheckedPackage,
+    selections: &[TemporalClockSelection],
+    limits: EmitLimits,
+    cancel: &Cancel,
+    fault: &impl Fn(&super::CheckedNodeId) -> Option<super::EmitRefusal>,
+) -> Result<PackageProvision, ImportViewRefusal> {
+    let request = EmitRequest::new(limits)
+        .selections(selections)
+        .cancel(cancel)
+        .analysis()
+        .fault(fault);
+    provide_requested_package(package, &request, cancel)
+}
+
+#[implements("FR-1051-AC-4")]
+fn provide_requested_package(
+    package: &CheckedPackage,
+    request: &EmitRequest<'_, Analysis>,
+    cancel: &Cancel,
+) -> Result<PackageProvision, ImportViewRefusal> {
+    let limits = request.limits;
     let emission = if has_original_source_operation(package) {
         let mut owner = UseEmissionBudget::new(limits, cancel);
         let emission = match source_emission_operation(package, &mut owner) {
-            Ok(mut operation) => operation.emit(&request),
+            Ok(mut operation) => operation.emit(request),
             Err(refusal) => AnalysisEmission::Refused(refusal),
         };
         emission
     } else {
-        emit(package, &request)
+        emit(package, request)
     };
     let closure = match &emission {
         AnalysisEmission::Complete(root) => ClosureProvision::new(

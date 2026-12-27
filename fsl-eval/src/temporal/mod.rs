@@ -255,6 +255,63 @@ pub fn evaluate_with_enabledness_decisive<L: TemporalLetters>(
     (result, decisive)
 }
 
+/// Whether the owning evaluation reached the requested activation position.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ActivationPresence {
+    /// The evaluator did not reach this position as an activation candidate.
+    #[default]
+    Unread,
+    /// The checked guard was false at this position.
+    Inactive,
+    /// The evaluator entered the clause's active formula at this position.
+    Active,
+}
+
+/// One requested activation and the owning evaluation's observation of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActivationObservation {
+    /// The logical position, including any represented lasso iteration.
+    pub at: TemporalPosition,
+    /// What the evaluator established at that position.
+    pub presence: ActivationPresence,
+    /// The entire closed scope held without an admitted activation.
+    pub clause_inactive: bool,
+}
+
+/// Read one activation during the same enabledness-checked evaluation that
+/// returns the verdict and decisive atom. The observation alone is no verdict.
+pub fn evaluate_with_enabledness_at_activation<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    trace: TemporalTrace,
+    at: TemporalPosition,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+) -> (
+    Result<TemporalOutcome, TemporalRefusal>,
+    Option<DecisiveSearch>,
+    ActivationObservation,
+) {
+    let mut activation = ActivationObservation {
+        at,
+        presence: ActivationPresence::Unread,
+        clause_inactive: false,
+    };
+    let (result, decisive, inactive) = engine::run_seeking_observing_activation(
+        engine::Subject {
+            fairness: &[],
+            ..engine::Subject::of_clause(clause)
+        },
+        trace,
+        engine::Goal::Clause,
+        true,
+        letters,
+        ctx,
+        Some(&mut activation),
+    );
+    activation.clause_inactive = inactive;
+    (result, decisive, activation)
+}
+
 /// [`evaluate`] that also reports whether the clause is inactive: a guarded
 /// `on each` clause over a closed trace or a lasso that holds with no guard
 /// true at any position, so no instance of it exists.

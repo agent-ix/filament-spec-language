@@ -816,7 +816,8 @@ pub mod spine {
         assertion_json, assertion_of, authenticate_emission, disposition_report, name_clause_atom,
         package_function_claim_report, package_function_claim_snapshot_refusal, pending_report,
         profile_reads, render_clause_atom, run_bare_value_invariants, run_clause, run_clause_batch,
-        run_clause_with_cancel, run_clause_with_cancel_and_selection, run_package_behaviours,
+        run_clause_with_cancel, run_clause_with_cancel_and_selection,
+        run_model_clause_observing_activation, run_package_behaviours,
         run_package_frame, run_package_snapshots, run_package_state_clause,
         run_package_trace_subject, run_program_batch_with_cancel, run_temporal_behaviours,
         run_temporal_behaviours_with_cancel, run_temporal_behaviours_with_cancel_and_selection,
@@ -1359,6 +1360,9 @@ pub use model_check::settle::{
     ProtocolSettlementRequest, SmtProofSettlement, TraceReplayData, TraceReplayRoute, Truth,
     EXPLICIT_STATE, K_INDUCTION,
 };
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use fsl_replay_engine::settlement_replay::with_failing_replay_emitter;
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
     settle_model_check_with_source, settle_protocol_check_with_source, ModelCheckOutcomeView,

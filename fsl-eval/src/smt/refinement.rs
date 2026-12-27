@@ -449,7 +449,7 @@ fn field_terms(mut sym: Sym, optional: bool) -> Option<FieldTerms> {
             value: value.take(),
             present: optional.then(|| Term::literal(true)),
         }),
-        Sym::Object(_) => None,
+        Sym::Object(_) | Sym::Exact(_, _) => None,
     }
 }
 

@@ -243,17 +243,18 @@ pub(crate) fn native_protocol_session_policy() -> SessionLimits {
     }
 }
 
-/// Find an admitted object without invoking recursive ordering of its
-/// structural universe identity on the evaluator's bounded stack.
+/// Find the first matching object in the admitted reference order. The
+/// kernel's structural universe ordering is stack-safe.
 #[implements("FR-106-AC-12")]
 fn admitted_reference<'a>(
     environment: &'a ObjectEnvironment,
     requested: &ObjectReference,
 ) -> Option<&'a ObjectReference> {
-    environment
-        .references()
-        .iter()
-        .find(|candidate| same_object_reference(candidate, requested))
+    let references = environment.references();
+    let first = references.partition_point(|candidate| candidate < requested);
+    references
+        .get(first)
+        .filter(|candidate| same_object_reference(candidate, requested))
 }
 
 #[implements("FR-106-AC-12")]
@@ -1145,6 +1146,7 @@ enum Anchor {
 struct Iteration<N> {
     node: N,
     state: IterationState,
+    observed_sum: bool,
     source_origins: ReferenceOrigins,
     population_origin: Option<ReferenceOrigins>,
     stable_sequence: bool,
@@ -1171,6 +1173,8 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     world: World<'a>,
     objects: &'a ObjectEnvironment,
     checked_population_bounds: Option<CheckedBounds<'a>>,
+    named_sum_observation: Option<NamedSumObservation<'a>>,
+    observed_named_sum: bool,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1473,6 +1477,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self
     }
 
+    pub(super) fn with_named_sum_observation(
+        mut self,
+        observation: Option<NamedSumObservation<'a>>,
+    ) -> Self {
+        self.named_sum_observation = observation;
+        self
+    }
+
     /// Register the formed `unit` in this evaluation's scope.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn form_unit(
@@ -1607,6 +1619,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             world,
             objects,
             checked_population_bounds: None,
+            named_sum_observation: None,
+            observed_named_sum: false,
             clock_declarations: clocks.cloned(),
             pre_objects,
             diagnostic_points: None,
@@ -7114,6 +7128,24 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         Ok(Spec::new(shape, node.value_type()))
     }
 
+    fn current_named_field(&self, node: N) -> Option<&'a FieldRef> {
+        // Only the ordinary current observation uses its own immutable object
+        // closure without receiver substitution or a metered location lookup.
+        if self.anchor != Anchor::Post
+            || self.pre_objects.is_some()
+            || self.components.is_some()
+            || self.prepared_pre_reads.is_some()
+            || self.diagnostic_work.is_some()
+            || self.objects.references_are_unresolved()
+        {
+            return None;
+        }
+        let shape = named_sum::shape(node)?;
+        (self.objects.population_completeness().get(shape.population.node.as_str()) == Some(&true)
+            && self.reads?.get(shape.read.location()?) != Some(&filament_checked::model::observation::Observation::Pre))
+            .then_some(shape.field)
+    }
+
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
         self.iterations = self.iterations.saturating_add(1);
         let (identity, reduce) = match node.kind() {
@@ -7183,8 +7215,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             }
             Err(other) => return Err(lift(other)),
         };
+        let observed_sum = self.observe_named_sum(node, state.source.elements());
         self.iterate(Box::new(Iteration {
             node,
+            observed_sum,
             state,
             source_origins,
             population_origin,
@@ -7974,13 +8008,25 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             )?;
         }
         self.push_value(finished.value, false)?;
+        if iteration.observed_sum {
+            if let (Some(observation), Some(Value::Integer(value))) =
+                (self.named_sum_observation, self.values.last())
+            {
+                observation.observer.settled(value);
+            }
+        }
         Ok(())
     }
 }
 
 mod carried_sum;
+mod named_sum;
+pub use named_sum::{NamedSumObserver, NamedSumSite};
+pub(super) use named_sum::NamedSumObservation;
 #[cfg(test)]
 mod invariants;
+#[cfg(test)]
+mod reference_lookup_tests;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
 mod text_conversion;

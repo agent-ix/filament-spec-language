@@ -37,7 +37,7 @@ fn empty_stream(cause: Option<Value>) -> Value {
     stream
 }
 
-#[trace("FSpec-FR-331-AC-79", "FR-226-AC-13")]
+#[trace("FSpec-FR-331-AC-81", "FR-226-AC-13")]
 #[test]
 fn standalone_stream_subcodec_preserves_complete_and_incomplete_empty_prefixes() {
     for written in [
@@ -57,7 +57,7 @@ fn standalone_stream_subcodec_preserves_complete_and_incomplete_empty_prefixes()
     }
 }
 
-#[trace("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-80")]
+#[trace("FSpec-FR-331-AC-80", "FSpec-FR-331-AC-81", "FSpec-FR-331-AC-82")]
 #[test]
 fn standalone_stream_subcodec_refuses_incomplete_status_cause_and_usage_skew() {
     let valid = empty_stream(Some(json!({"type":"cancelled", "source":"requested"})));
@@ -398,13 +398,9 @@ fn diagnostic_occurrence_uses_the_pinned_roles_and_native_unsigned_ordinal_domai
         point["locus"]["occurrence"]["role"] = json!(role);
         point["locus"]["occurrence"]["ordinal"] = json!(u64::MAX);
         let valid = empty_stream(Some(json!({"type":"non-boolean","where":point})));
-        // The pinned schema's usage also requires `frontier_visits`, which
-        // the v0.4 stream does not carry; the ordinal is what is checked here.
-        let mut schema_view = valid.clone();
-        schema_view["usage"]["frontier_visits"] = json!("0");
         assert!(
-            validator.is_valid(&schema_view),
-            "the pinned schema admits the role/u64 ordinal: {schema_view}"
+            validator.is_valid(&valid),
+            "the pinned schema admits the role/u64 ordinal: {valid}"
         );
         let read: RecordedDiagnosticStream = serde_json::from_value(valid.clone()).unwrap();
         assert_eq!(serde_json::to_value(read).unwrap(), valid);
@@ -413,9 +409,7 @@ fn diagnostic_occurrence_uses_the_pinned_roles_and_native_unsigned_ordinal_domai
         let mut point = source_point();
         point["locus"]["occurrence"]["role"] = malformed;
         let stream = empty_stream(Some(json!({"type":"non-boolean","where":point})));
-        let mut schema_view = stream.clone();
-        schema_view["usage"]["frontier_visits"] = json!("0");
-        assert!(!validator.is_valid(&schema_view));
+        assert!(!validator.is_valid(&stream));
         assert!(serde_json::from_value::<RecordedDiagnosticStream>(stream).is_err());
     }
     for malformed in [json!(-1), json!("3"), json!(1.5)] {

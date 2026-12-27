@@ -22,6 +22,7 @@ fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 # ADR-040 D-2: value-validity and operation-contract producer arms.
 fsl-engine-arms = { path = "../fsl-engine-arms" }
+fsl-engine-mutation = { path = "../fsl-engine-mutation" }
 # ADR-040 D-2: exact probabilistic product production lives in A2.
 fsl-engine-probabilistic = { path = "../fsl-engine-probabilistic" }
 # ADR-040 D-2: explicit-state search and certificate writing live in A2.

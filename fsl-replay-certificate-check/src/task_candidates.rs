@@ -2,8 +2,9 @@
 //! Producer construction of task rows and closure candidates.
 
 use filament_exact::{
-    evaluate_integer_arithmetic, evaluate_rational_arithmetic, Bounds, Integer, IntegerArithmetic,
-    Outcome, Rational, RationalArithmetic, Stop, StorageBudget,
+    divide, evaluate_integer_arithmetic, evaluate_rational_arithmetic, Bounds, DivisionMember,
+    DivisionProfile, Integer, IntegerArithmetic, IntegerDomain, Outcome, Rational,
+    RationalArithmetic, Stop, StorageBudget,
 };
 use fsl_replay_base::certificate::task_product::vocabulary;
 use ix_trace_rs::implements;
@@ -21,6 +22,7 @@ use vocabulary::{
 ///
 /// # Errors
 /// The kernel stop the division raised under the caller's bounds.
+#[implements("FR-249-AC-1")]
 pub fn task_queue_bound_candidate_max_jobs(
     interarrival: &Rational,
     relative_deadline: &Rational,
@@ -40,12 +42,20 @@ pub fn task_queue_bound_candidate_max_jobs(
         Outcome::Completed(periods) => periods,
         Outcome::Stopped(stop) => return Err(stop),
     };
-    let route = crate::certificate::exact_ops::RouteParts {
+    let divide_periods = |member| match divide(
+        DivisionProfile::Floor,
+        member,
+        periods.numerator(),
+        periods.denominator(),
+        &IntegerDomain::Mathematical,
         bounds,
-        storage: storage.clone(),
+        storage,
+    ) {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(stop) => Err(stop),
     };
-    let (floor, remainder) =
-        crate::certificate::exact_ops::floor_div_mod(periods.numerator(), periods.denominator(), &route)?;
+    let floor = divide_periods(DivisionMember::Quotient)?;
+    let remainder = divide_periods(DivisionMember::Remainder)?;
     let ceiling = if remainder.is_zero() {
         floor
     } else {

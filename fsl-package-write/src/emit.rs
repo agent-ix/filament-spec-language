@@ -3302,6 +3302,13 @@ fn equality_fact_witness_rows(
             filament_semantic_value::declaration::EqualitySchedule::Text
                 | filament_semantic_value::declaration::EqualitySchedule::Plan
         ) {
+            let Some(BodyTerm::Application(application)) =
+                graph_nodes.get(row.application()).map(|node| node.body())
+            else {
+                return Err(EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application().clone(),
+                });
+            };
             for (position, (ordinal, key)) in row
                 .producer_identity()
                 .text_plan_type_nodes()
@@ -3315,8 +3322,10 @@ fn equality_fact_witness_rows(
                         },
                     );
                 }
-                let expected_role = if row.producer_data().authored_operands()[position]
-                    .target()
+                let expected_role = if application
+                    .arguments
+                    .get(position)
+                    .and_then(|operand| equality_operand_conversion(operand, &graph_nodes))
                     .is_some()
                 {
                     fsl_semantics::check::EqualityUnitOperandRole::ConversionTarget
@@ -3707,6 +3716,25 @@ fn quantity_equality_witness_rows(
     }
     Ok(())
 }
+
+/// The conversions recognized by IR's equality operand projection.
+fn equality_operand_conversion<'a>(
+    operand: &MemberTerm,
+    graph_nodes: &HashMap<NodeKey, &'a SemanticNode>,
+) -> Option<&'a fsl_semantics::check::ApplicationTerm> {
+    let MemberTerm::Leaf(LeafTerm::Reference { target }) = operand else {
+        return None;
+    };
+    let BodyTerm::Application(convert) = graph_nodes.get(target.admitted()?)?.body() else {
+        return None;
+    };
+    matches!(
+        convert.operation.identity(),
+        "filament.op.numeric.convert" | "filament.op.quantity.convert"
+    )
+    .then_some(convert)
+}
+
 /// Turns the checked equality decision and its exact occurrence witness into
 /// FR-322's wire sidecar. The structural graph supplies operand type nodes;
 /// the producer rows supply the schedule and occurrence-specific decision.
@@ -3804,17 +3832,15 @@ fn checked_equality_term_data(
         } else {
             None
         };
-        for (position, authored) in row.producer_data().authored_operands().iter().enumerate() {
-            let Some(fsl_semantics::check::MemberTerm::Leaf(operand)) =
-                application_body.arguments.get(position)
-            else {
+        for (position, argument) in application_body.arguments.iter().enumerate() {
+            let MemberTerm::Leaf(operand) = argument else {
                 return Err(
                     fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
                         application: row.application().clone(),
                     },
                 );
             };
-            let (operand_node, lowered_compared_type_key) = match operand {
+            let lowered_compared_type_key = match operand {
                 fsl_semantics::check::LeafTerm::Reference { target } => {
                     let Some(operand_node) = target.admitted().and_then(|key| graph_nodes.get(key))
                     else {
@@ -3829,7 +3855,7 @@ fn checked_equality_term_data(
                             application: row.application().clone(),
                         }
                     })?;
-                    (Some(*operand_node), compared_type_key)
+                    compared_type_key
                 }
                 fsl_semantics::check::LeafTerm::Literal { ty, .. } => {
                     let Some(ty) = ty.admitted() else {
@@ -3839,7 +3865,7 @@ fn checked_equality_term_data(
                             },
                         );
                     };
-                    (None, ty.clone())
+                    ty.clone()
                 }
                 fsl_semantics::check::LeafTerm::DependencyReference { .. } => {
                     return Err(
@@ -3855,49 +3881,37 @@ fn checked_equality_term_data(
                 .cloned()
                 .unwrap_or_else(|| lowered_compared_type_key.clone());
             compared_type_keys.push(compared_type_key.clone());
-            let conversion_target_key = compared_type_key.clone();
-            let mut source_type = match operand {
+            let mut source_type_key = match operand {
                 fsl_semantics::check::LeafTerm::Literal { .. } => lowered_compared_type_key,
                 fsl_semantics::check::LeafTerm::Reference { .. }
                 | fsl_semantics::check::LeafTerm::DependencyReference { .. } => {
                     compared_type_key.clone()
                 }
             };
-            if authored.target().is_some() {
-                if let Some(operand_node) = operand_node {
-                    if let fsl_semantics::check::BodyTerm::Application(convert) =
-                        operand_node.body()
-                    {
-                        if convert.operation.identity().ends_with(".convert") {
-                            let Some(fsl_semantics::check::MemberTerm::Leaf(
-                                fsl_semantics::check::LeafTerm::Reference { target },
-                            )) = convert.arguments.first()
-                            else {
-                                return Err(
-                                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                                        application: row.application().clone(),
-                                    },
-                                );
-                            };
-                            let Some(source_node) =
-                                target.admitted().and_then(|key| graph_nodes.get(key))
-                            else {
-                                return Err(
-                                    fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                                        application: row.application().clone(),
-                                    },
-                                );
-                            };
-                            source_type = source_node.semantic_type().ok_or_else(|| {
-                                fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                                    application: row.application().clone(),
-                                }
-                            })?;
-                        }
-                    }
+            let conversion_target = if let Some(convert) =
+                equality_operand_conversion(argument, &graph_nodes)
+            {
+                let missing = || EmitRefusal::MissingEqualityIdentityContext {
+                    application: row.application().clone(),
+                };
+                source_type_key = match convert.arguments.as_slice() {
+                    [MemberTerm::Leaf(LeafTerm::Reference { target })] => target
+                        .admitted()
+                        .and_then(|key| graph_nodes.get(key))
+                        .and_then(|node| node.semantic_type()),
+                    [MemberTerm::Leaf(LeafTerm::Literal { ty, .. })] => ty.admitted().cloned(),
+                    _ => None,
                 }
-            }
-            let source_type_key = source_type;
+                .ok_or_else(missing)?;
+                Some(
+                    emitted_node_ids
+                        .get(&compared_type_key)
+                        .cloned()
+                        .ok_or_else(missing)?,
+                )
+            } else {
+                None
+            };
             let source_type = emitted_node_ids
                 .get(&source_type_key)
                 .cloned()
@@ -3910,24 +3924,10 @@ fn checked_equality_term_data(
                 == filament_semantic_value::declaration::EqualitySchedule::Quantity
             {
                 quantity_type_keys.push(source_type_key.clone());
-                if authored.target().is_some() {
+                if conversion_target.is_some() {
                     quantity_type_keys.push(compared_type_key);
                 }
             }
-            let conversion_target = if authored.target().is_some() {
-                Some(
-                    emitted_node_ids
-                        .get(&conversion_target_key)
-                        .cloned()
-                        .ok_or_else(|| {
-                            fsl_package_base::EmitRefusal::MissingEqualityIdentityContext {
-                                application: row.application().clone(),
-                            }
-                        })?,
-                )
-            } else {
-                None
-            };
             operands.push(filament_contract_model::CheckedEqualityOperandDecision {
                 operand: u8::try_from(position)
                     .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
@@ -5837,6 +5837,7 @@ fn emit_checked_for_analysis_impl(
     cancel: &Cancel,
     limits: EmitLimits,
     source_owner: Option<&mut UseEmissionBudget>,
+    fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
 ) -> fsl_package_base::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
         return fsl_package_base::AnalysisEmission::Refused(refusal);
@@ -5846,7 +5847,7 @@ fn emit_checked_for_analysis_impl(
     let result = emit_package_nodes(
         package,
         |location| graph.region(location),
-        |_| None,
+        fault,
         cancel,
         &ir_decodes,
         selections,
@@ -14742,6 +14743,8 @@ mod provision;
 mod source_writer;
 #[cfg(feature = "std")]
 pub use provision::provide_package;
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use provision::provide_package_with_fault_for_test;
 pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;

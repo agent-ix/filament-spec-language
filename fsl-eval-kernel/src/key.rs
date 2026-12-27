@@ -283,32 +283,75 @@ pub type StateKeyMap<V> = IdentityMap<StateKey, V>;
 
 /// A set of full canonical state identities.
 #[derive(Debug, Default)]
-pub struct StateKeySet(StateKeyMap<()>);
+pub struct StateKeySet {
+    ordered: StateKeyMap<()>,
+    #[cfg(any(test, feature = "test-support"))]
+    hash_probe: Option<StateKeyHashProbe>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+struct StateKeyHashProbe {
+    keys: Vec<StateKey>,
+    index: super::state_key_index::StateKeyIndex,
+}
 
 impl StateKeySet {
+    /// Use the test probe's hash for membership, preserving full canonical key
+    /// equality and the set's ordinary canonical iteration order.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_hash(hash: fn(&[u8]) -> u64) -> Self {
+        Self {
+            ordered: StateKeyMap::default(),
+            hash_probe: Some(StateKeyHashProbe {
+                keys: Vec::new(),
+                index: super::state_key_index::StateKeyIndex::with_hash(hash),
+            }),
+        }
+    }
+
     /// Number of distinct canonical keys stored in the set.
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.ordered.len()
     }
 
     /// Whether the set contains no canonical keys.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.ordered.is_empty()
     }
 
     /// Keys in canonical state-key order.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &StateKey> + ExactSizeIterator + '_ {
-        self.0.keys()
+        self.ordered.keys()
     }
 
     /// Return whether the full canonical key is present.
     pub fn contains(&self, key: &StateKey) -> bool {
-        self.0.get(key).is_some()
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(probe) = &self.hash_probe {
+            return probe
+                .index
+                .contains_key(key.as_bytes(), |at| probe.keys[at].as_bytes());
+        }
+        self.ordered.get(key).is_some()
     }
 
     /// Insert the key, returning whether it was newly present.
     pub fn insert(&mut self, key: StateKey) -> bool {
-        self.0.insert(key, ()).is_none()
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(probe) = &mut self.hash_probe {
+            let at = probe.keys.len();
+            if self.ordered.insert(key.clone(), ()).is_some() {
+                return false;
+            }
+            probe.keys.push(key);
+            probe.index.insert(probe.keys[at].as_bytes(), at, |at| {
+                probe.keys[at].as_bytes()
+            });
+            return true;
+        }
+        self.ordered.insert(key, ()).is_none()
     }
 }
 

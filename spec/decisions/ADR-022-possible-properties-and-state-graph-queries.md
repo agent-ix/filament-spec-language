@@ -129,6 +129,14 @@ and evidence shape.
 | GE-3 | **EN-2, SMT unrolling** (ADR-018 §3), when the SMT backend exists. For SG-1 it searches for a path of at most `k` steps from each initial state to `P`. A path found is a witness, but EN-2 does not explore every reachable state, so its witnesses settle V-6 `WellDefinednessUnchecked` (GV-1, RU-5); none for some initial state settles V-5. | SG-1 only. An SG-2 or SG-3 item routed to it settles `unsupported` (ADR-014 §6 step 4) |
 | GE-4 | **EN-8, Kani bounded model checking** (ADR-018 §3), a bounded-refutation route that never settles `proved`. FSL owns state-graph model semantics: `fsl-eval` supplies the checked predicate meanings, `fsl-analyze` supplies EN-1 exploration, and `fsl-replay` confirms graph evidence and replay. Each Kani harness searches paths of at most `k` steps from an initial state. **Witness (SG-1):** a path to a node where `P` holds from each initial state is a witness with source `Unrolled{depth: k}`; like an EN-2 witness it does not check every reachable node for an undefined evaluation, so it settles V-6 `WellDefinednessUnchecked{sources}` (GV-1). **Trap (SG-1, SG-2, SG-3):** a path to a node `n` that the form requires to reach `P` (or `Y`), together with the harness's check that every path of `k'` steps from `n` revisits a state, so the forward closure of `n` lies inside the bound, and that no node of that closure satisfies `P` (or `Y`), is a trap candidate; it settles V-10 `refuted`, `closed-scope`, only once GX-3 replay re-explores the closure with the core's code and confirms it, and a candidate replay rejects settles V-6 `ReplayParity` (GV-6). **Path pair (SG-3):** two distinct paths of at most `k` steps from one reachable node where `X` holds to `Y` settle V-4 `refuted`, `decisive-counterexample`, once GX-1 replay reproduces both (GV-3). **Undefined evaluation:** a path to a node where a predicate evaluates undefined settles V-4 with `UndefinedEvaluation` after replay (GV-7). A run that finds none of these settles V-5 `BoundReached{depth: k}`, and a Kani stop V-7. | SG-1: witness (V-6), trap (V-10), undefined (V-4), else V-5. SG-2: trap (V-10), undefined (V-4), else V-5. SG-3: path pair (V-4), trap (V-10), undefined (V-4), else V-5. Never V-1 or V-9 |
 
+**Code-bound state-graph checks (IR-1771).** When SG-1 through SG-3 are
+bound to Rust, their checked predicate and path meanings are goals and
+observations in ADR-018's common bounded transition product. The product's
+completed Kani outcomes and replay boundary are EN-8's; the model-subject
+state-graph meanings, EN-1 exploration and graph evidence in GE-1 to GE-4
+remain owned by FSL and retain their verdicts. A bounded code result does not
+establish an exhaustive model graph or a code-side `proved` result.
+
 **Phase 1 algorithms.** After exploration, each runs in time linear in the
 retained graph's nodes and edges.
 

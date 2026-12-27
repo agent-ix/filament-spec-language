@@ -178,7 +178,7 @@ pub(crate) fn settle_plan_step(
         exec: &exec,
         admitted: Some(std::sync::Arc::new(
             crate::provider::AdmittedProviderPackage {
-                name: input.package().package().name().to_owned(),
+                checked: input.package().package(),
                 bytes: bytes.to_vec(),
                 dependencies: supply
                     .dependencies

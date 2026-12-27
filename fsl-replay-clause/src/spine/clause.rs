@@ -1450,7 +1450,7 @@ impl From<ClauseRunRequest> for ClauseRun<'_> {
 /// name (FR-640).
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 pub fn run_clause<'a>(run: impl Into<ClauseRun<'a>>) -> Result<ClauseRunReport, ClauseRunRefusal> {
-    run_clause_under(run.into(), None, None).map(|(report, _)| report)
+    run_clause_under(run.into(), None, None, None).map(|(report, _)| report)
 }
 
 /// Execute a clause with the cancellation handle supplied at route intake.
@@ -1469,7 +1469,7 @@ pub fn run_clause_retaining_selection<'a>(
     run: impl Into<ClauseRun<'a>>,
     cancel: &Cancel,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
-    run_clause_under(run.into(), Some(cancel), None)
+    run_clause_under(run.into(), Some(cancel), None, None)
 }
 
 /// Execute a clause and return its original selection for result writing.
@@ -1505,13 +1505,35 @@ pub fn run_clause_with_finite_window_probe(
         _ => false,
     };
     capture.set(None);
-    run_clause_under(run, Some(cancel), selected.then_some(capture))
+    run_clause_under(run, Some(cancel), selected.then_some(capture), None)
+}
+
+/// Run the ordinary source clause route and retain one activation when its
+/// supplied model lasso completes. Other trace arms supply no observation.
+#[implements("FR-1075-AC-3")]
+pub fn run_model_clause_observing_activation<'a>(
+    run: impl Into<ClauseRun<'a>>,
+    at: fsl_eval::temporal::TemporalPosition,
+    cancel: &Cancel,
+) -> Result<(ClauseRunReport, Option<fsl_eval::temporal::ActivationObservation>), ClauseRunRefusal> {
+    let probe = ModelActivationProbe {
+        at,
+        observation: std::cell::Cell::new(None),
+    };
+    let (report, _) = run_clause_under(run.into(), Some(cancel), None, Some(&probe))?;
+    Ok((report, probe.observation.into_inner()))
+}
+
+struct ModelActivationProbe {
+    at: fsl_eval::temporal::TemporalPosition,
+    observation: std::cell::Cell<Option<fsl_eval::temporal::ActivationObservation>>,
 }
 
 fn run_clause_under(
     run: ClauseRun<'_>,
     cancel: Option<&Cancel>,
     finite_window_probe: Option<&std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
+    model_activation: Option<&ModelActivationProbe>,
 ) -> Result<(ClauseRunReport, ClauseRunSelection), ClauseRunRefusal> {
     let ClauseRun {
         request,
@@ -1538,6 +1560,7 @@ fn run_clause_under(
                 consequent_limits,
                 cancel_override: cancel,
                 finite_window_probe,
+                model_activation,
             },
             &mut binding,
         )?;
@@ -1666,6 +1689,7 @@ fn run_clause_reading(
             consequent_limits: None,
             cancel_override: cancel,
             finite_window_probe: None,
+            model_activation: None,
         },
         &mut binding,
     )?;
@@ -1696,6 +1720,7 @@ struct ClauseObservers<'capture> {
     cancel_override: Option<&'capture Cancel>,
     finite_window_probe:
         Option<&'capture std::cell::Cell<Option<fsl_eval::temporal::FiniteWindowProbe>>>,
+    model_activation: Option<&'capture ModelActivationProbe>,
 }
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
@@ -1719,6 +1744,7 @@ fn run_compiling(
         consequent_limits,
         cancel_override,
         finite_window_probe,
+        model_activation,
     } = observers;
     let unit = request.source.unit();
     if unit.bytes.is_empty() {
@@ -2006,6 +2032,7 @@ fn run_compiling(
                     valuation,
                     tape: None,
                     values: None,
+                    model_activation: None,
                 },
                 &mut ctx,
             ))
@@ -2039,6 +2066,7 @@ fn run_compiling(
                     valuation,
                     tape: None,
                     values: None,
+                    model_activation,
                 },
                 &mut ctx,
             ))
@@ -3061,6 +3089,7 @@ fn evaluate_compiled_selection(
                     valuation: false,
                     tape: None,
                     values: None,
+                    model_activation: None,
                 },
                 &mut ctx,
             )
@@ -3094,6 +3123,7 @@ fn evaluate_compiled_selection(
                     valuation: false,
                     tape: None,
                     values: None,
+                    model_activation: None,
                 },
                 &mut ctx,
             )

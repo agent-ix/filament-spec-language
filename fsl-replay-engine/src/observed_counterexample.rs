@@ -12,6 +12,9 @@ use ix_trace_rs::implements;
 pub struct MonitorPrefix {
     /// The absolute position of the first retained identity.
     pub first: u64,
+    /// When set, read a finite suffix of the supplied trace after this many
+    /// listed documents. Otherwise the supplied trace is already the evidence.
+    pub skip: Option<usize>,
     /// The actual deciding document when the undefined position was evicted.
     pub undefined_document: Option<DocumentRef>,
 }
@@ -96,7 +99,7 @@ fn counterexample_of(
     use fsl_replay_base::model_check::counterexample::{
         ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep,
     };
-    let documents: Vec<&DocumentRef> = trace.documents().collect();
+    let documents = trace.documents().skip(monitor.skip.unwrap_or(0));
     // FR-330-AC-18: a record sample is cited by its index in the trace, a
     // snapshot by its labels.
     let step = |index: usize, document: &DocumentRef| ObservedTemporalStep {
@@ -117,12 +120,11 @@ fn counterexample_of(
             omitted_prefix: std::num::NonZeroU64::new(monitor.first),
             omitted_undefined_document: None,
             prefix: documents
-                .iter()
                 .enumerate()
                 .map(|(index, document)| step(index, document))
                 .collect(),
-            loop_start: match trace {
-                TraceInput::Lasso { prefix, .. } => Some(u64::try_from(prefix.len()).ok()?),
+            loop_start: match (monitor.skip, trace) {
+                (None, TraceInput::Lasso { prefix, .. }) => Some(u64::try_from(prefix.len()).ok()?),
                 _ => None,
             },
             fairness: clause.fairness().to_vec(),
@@ -133,10 +135,11 @@ fn counterexample_of(
         verdict if undefined_violation_at(verdict).is_some() => {
             let at = undefined_violation_at(verdict)?;
             let first = undefined.filter(|first| first.position.index() == at)?;
+            let documents: Vec<_> = documents.collect();
             // A lasso position past its represented positions re-enters the
             // loop.
-            let (prefix_len, loop_len) = match trace {
-                TraceInput::Lasso { prefix, repeat } => (prefix.len(), repeat.len()),
+            let (prefix_len, loop_len) = match (monitor.skip, trace) {
+                (None, TraceInput::Lasso { prefix, repeat }) => (prefix.len(), repeat.len()),
                 _ => (documents.len(), 0),
             };
             let slot = |index: usize| {

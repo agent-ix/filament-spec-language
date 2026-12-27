@@ -122,6 +122,8 @@ use crate::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 
 pub mod coverage;
+/// Bounded sampled-walk execution inside the native simulator.
+pub mod walk;
 
 /// One typed value-family operation listed by a backend's coverage (FR-560).
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]

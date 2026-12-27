@@ -21,6 +21,7 @@ pub mod package_inputs;
 #[cfg(not(feature = "test-support"))]
 mod package_inputs;
 pub mod replay_request;
+pub mod semantic_mutation;
 pub mod sources;
 pub use sources::Sources;
 

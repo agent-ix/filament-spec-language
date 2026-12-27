@@ -81,6 +81,14 @@ fn orders_package_with_population_clause_source(
     clause_body: &str,
     population_members: &[&str],
 ) -> (CheckedPackage, Vec<u8>) {
+    orders_package_with_population_bound(clause_body, population_members, 1)
+}
+
+fn orders_package_with_population_bound(
+    clause_body: &str,
+    population_members: &[&str],
+    population_bound: usize,
+) -> (CheckedPackage, Vec<u8>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let end = |object: &str, role: &str| RelationshipEnd {
         type_identity: key(object),
@@ -131,7 +139,7 @@ fn orders_package_with_population_clause_source(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
-         bound B on M::pumps [1]\n\
+         bound B on M::pumps [{population_bound}]\n\
          invariant TankLevel using v on M::Pump at current {{ {clause_body} }}\n"
     );
     let selected = SelectedModels::fixture(
@@ -905,12 +913,28 @@ fn jit_named_all_instances_retains_population_completeness_refusal() {
     compare_population_clause("size(allInstances<M::Pump>(M::pumps)) = 1", false);
 }
 
+#[trace("FR-1077-AC-1")]
+#[test]
+fn jit_population_column_preserves_count_and_incomplete_outcome() {
+    for (rows, complete) in [(0, true), (4097, true), (4097, false)] {
+        compare_population_rows(
+            &format!("size(allInstances<M::Pump>(M::pumps)) = {rows}"),
+            complete,
+            rows,
+        );
+    }
+}
+
 fn compare_clause(body: &str) {
     compare_population_clause(body, true);
 }
 
 fn compare_population_clause(body: &str, complete: bool) {
-    let (package, source) = orders_package_with_clause_source(body);
+    compare_population_rows(body, complete, 1);
+}
+
+fn compare_population_rows(body: &str, complete: bool, rows: usize) {
+    let (package, source) = orders_package_with_population_bound(body, &["Pump"], rows.max(1));
     let package = Arc::new(package);
     let clause = package
         .checked()
@@ -932,27 +956,36 @@ fn compare_population_clause(body: &str, complete: bool) {
     );
 
     let bounds = crate::common::bounds(crate::common::ROOMY);
-    let (mut observations, member) = crate::common::with_ctx(&bounds, None, |ctx| {
-        let make_reference = || {
-            let root = NodeKey::construct(
-                "test".to_owned(),
-                vec![PathSegment::Text("root".to_owned())],
-                9,
+    let (mut observations, members) = crate::common::with_ctx(&bounds, None, |ctx| {
+        let root = NodeKey::construct(
+            "test".to_owned(),
+            vec![PathSegment::Text("root".to_owned())],
+            9,
+            ctx.bounds(),
+            ctx.builder(),
+        )?;
+        let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
+        let object_type = clause.context().checked_copy(ctx.bounds(), ctx.builder())?;
+        let make_reference = |position: usize| {
+            let object =
+                ObjectId::construct(format!("p{position:06}"), ctx.bounds(), ctx.builder())?;
+            ObjectReference::construct(
+                universe.clone(),
+                object_type.clone(),
+                object,
                 ctx.bounds(),
                 ctx.builder(),
-            )?;
-            let universe = UniverseId::construct(root, ctx.bounds(), ctx.builder())?;
-            let object_type = clause.context().checked_copy(ctx.bounds(), ctx.builder())?;
-            let object = ObjectId::construct("p1".to_owned(), ctx.bounds(), ctx.builder())?;
-            ObjectReference::construct(universe, object_type, object, ctx.bounds(), ctx.builder())
+            )
         };
         let clause_identity = fsl_foundation::node_wire::node_key_from_view(
             clause.identity().view(),
             ctx.bounds(),
             ctx.builder(),
         )?;
-        let self_object = make_reference()?;
-        let member = make_reference()?;
+        let self_object = make_reference(0)?;
+        let members = (0..rows)
+            .map(make_reference)
+            .collect::<Result<Vec<_>, _>>()?;
         Ok::<_, filament_exact::Stop>((
             AdmittedObservations {
                 usage: Default::default(),
@@ -980,7 +1013,7 @@ fn compare_population_clause(body: &str, complete: bool) {
                 created: Vec::new(),
                 deleted: Vec::new(),
             },
-            member,
+            members,
         ))
     })
     .unwrap_or_else(|stop| panic!("bounded observation fixture: {stop:?}"));
@@ -988,9 +1021,9 @@ fn compare_population_clause(body: &str, complete: bool) {
     let current = observations.current.as_mut().unwrap();
     current.populations.insert(population.clone(), complete);
     current.environment = ObjectEnvironment::default()
-        .with_population_sizes([(population.clone(), 1)].into())
+        .with_population_sizes([(population.clone(), u64::try_from(rows).unwrap())].into())
         .with_population_completeness(current.populations.clone())
-        .with_population_members([(population, vec![member])].into());
+        .with_population_members([(population, members)].into());
     let expected = crate::common::with_ctx(&bounds, None, |ctx| {
         package.evaluate_clause(&crate::common::name("TankLevel"), &observations, ctx)
     })

@@ -1801,8 +1801,9 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         Ok(support)
     }
 
-    /// Whether the trace is asserted complete through the last observation
-    /// and the clause's reach beyond it.
+    /// Whether the assertion supplies all positions needed for whole-clause
+    /// coverage under this profile.
+    #[implements("FR-643-AC-16")]
     fn complete(&self) -> bool {
         // The observations this run holds start at `base`; a carried state
         // that dropped them all keeps the stamp of the last one.
@@ -1814,6 +1815,12 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             .max()
             .copied()
             .or(self.trace.last_observed.map(i128::from));
+        // Closed event positions read by false extension. The asserted
+        // watermark does not add observations beyond the end of execution.
+        if self.clause.profile() == TemporalProfile::EventPositionFalseExtension {
+            return self.trace.asserted.execution == ProgressClosure::Closed
+                && last.is_some_and(|last| covers(self.trace.asserted.completeness, last));
+        }
         let reach = self.reach.get(self.plan.root).copied();
         last.zip(reach).is_some_and(|(last, reach)| {
             covers(
