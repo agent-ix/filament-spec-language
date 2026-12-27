@@ -23,8 +23,10 @@ use ix_trace_rs::trace;
 
 fn toggle_world() -> World {
     let mut model = ring(1, 2, false, "");
+    model
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
     model.body = r#"
-        profile val = "filament.value.complete/v1";
         function Next using val(bit: Boolean): Boolean pure {
             if bit then false else true
         }
