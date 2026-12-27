@@ -8299,7 +8299,7 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
 fn execute_prepared_clause(
     prepared: PreparedClauseRun,
     cancel: &filament_exact::Cancel,
-) -> Result<(RunResult, fsl_replay::spine::ClauseRunReport)> {
+) -> Result<(RunResult, fsl_replay_clause::spine::clause::ClauseRunReport)> {
     let PreparedClauseRun { request, sources, .. } = prepared;
     let accounting = request.accounting;
     let mut source_map = None;
