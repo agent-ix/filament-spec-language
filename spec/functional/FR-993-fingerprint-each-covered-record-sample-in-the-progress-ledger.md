@@ -97,6 +97,14 @@ normalized identity is never hashed still holds.
   counted with it in the `progress.covered_positions` bound (FR-502, FR-255).
   A position that would exceed the bound returns FR-502's
   `Incomplete(LimitReached{...})`, and no fingerprint is kept for it.
+- **Stepping-window expiry.** In FR-643's long-lived monitor session, the
+  session SHALL keep a fingerprint only while its covered identity remains in
+  `monitor.retained_identities`' latest-`K` window for that binding. Evicting
+  an older identity also evicts its fingerprint, while the session retains
+  the binding's watermark and completeness. For an expired identity, the
+  session SHALL refuse re-delivery under FR-502; it never admits it without
+  comparing the missing fingerprint. `progress.covered_positions` continues
+  to bound all entries still present in the ledger.
 - **No empty fingerprint.** If the sample's canonical bytes or their digest
   cannot be produced, the evaluator SHALL refuse with `internal_fault`
   `content-fingerprint-failed` and leave the ledger and the state unchanged.
@@ -109,6 +117,7 @@ normalized identity is never hashed still holds.
 | FR-993-AC-1 | Given the ledger a batch `Progressed` request over record-sample levels 1, 2 with `Complete { through: 1 }` returns, a later batch request over levels 1, 5, 3 with `Complete { through: 2 }` is refused `Completeness` and returns the input ledger unchanged, and one over levels 1, 2, 3 is accepted. A carried state opened on the same ledger (`ClauseOpen.ledger`) and advanced over the same positions, and the same state written by `to_bytes` after the first position and read by `from_bytes`, gives the same two verdicts and equal ledgers. | Test (TC-2810) |
 | FR-993-AC-2 | Every ledger above names each covered record sample by its index with a fingerprint member, and no report or ledger contains any sample's text or value; two ledgers that differ only in a fingerprint differ in no identity or verdict member of their reports. | Test (TC-2810) |
 | FR-993-AC-3 | With `progress.covered_positions` set to 2, covering a third record-sample position returns `Incomplete(LimitReached{limit: node count, value: 2, setting: progress.covered_positions})` and leaves the ledger unchanged, holding two fingerprints, in both batch and carried evaluation. | Test (TC-2810) |
+| FR-993-AC-4 | In a stepping session with `monitor.retained_identities` 2, covering record-sample positions 0, 1 and 2 retains fingerprints only for identities 1 and 2 while preserving the watermark. After checkpoint and resume, a re-delivery for expired identity 0 is refused as a completeness contradiction; identities 1 and 2 are compared by their retained fingerprints, and a changed sample at either retained identity is refused. | Test |
 
 ## Dependencies
 
