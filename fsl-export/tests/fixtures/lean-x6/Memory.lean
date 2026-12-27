@@ -2,7 +2,12 @@
 prelude
 import Init
 
-def main : IO Unit := do
-  let data : Array Nat := Array.replicate (16 * 1024 * 1024) 1
-  IO.println data[data.size / 2]!
-  IO.sleep 5000
+def main (args : List String) : IO Unit := do
+  let count ← match args with
+    | ["calibration"] => pure (1024 : Nat)
+    | ["pressure"] => pure (96 * 1024 * 1024)
+    | _ => throw (IO.userError "expected calibration or pressure")
+  let data : Array Nat := Array.replicate count 1
+  IO.sleep 1000
+  let index ← IO.rand 0 (count - 1)
+  IO.println s!"materialized {data.size} values, sample {data[index]!}"

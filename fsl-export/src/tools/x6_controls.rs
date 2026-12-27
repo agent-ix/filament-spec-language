@@ -32,6 +32,7 @@ const LASSO: &str = include_str!("../../tests/fixtures/lean-x6/Lasso.lean");
 const OUTSIDE: &str = include_str!("../../tests/fixtures/lean-x6/Outside.lean");
 const DEADLINE: &str = include_str!("../../tests/fixtures/lean-x6/Deadline.lean");
 const MEMORY: &str = include_str!("../../tests/fixtures/lean-x6/Memory.lean");
+const MEMORY_TRIAL_BYTES: u64 = 512 * 1024 * 1024;
 
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -50,7 +51,7 @@ fn setting(scope: &Path, name: &str) -> Option<u64> {
 }
 
 /// Require a finite enclosing cgroup-v2 scope before invoking any tool.
-fn hard_scope() -> (PathBuf, u64) {
+fn hard_scope(maximum: u64) -> (PathBuf, u64) {
     let cgroups = fs::read_to_string("/proc/self/cgroup").unwrap();
     let path = cgroups
         .lines()
@@ -62,10 +63,21 @@ fn hard_scope() -> (PathBuf, u64) {
         .take_while(|ancestor| ancestor.starts_with("/sys/fs/cgroup"))
         .find_map(|ancestor| {
             let bytes = setting(ancestor, "memory.max")?;
-            (bytes <= MEMORY_BYTES && setting(ancestor, "memory.swap.max") == Some(0))
+            (bytes <= maximum && setting(ancestor, "memory.swap.max") == Some(0))
                 .then(|| (ancestor.to_path_buf(), bytes))
         })
         .expect("run X6 in an ix-build memory scope with swap disabled")
+}
+
+fn scope_oom_kills(scope: &Path) -> u64 {
+    fs::read_to_string(scope.join("memory.events"))
+        .unwrap()
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("oom_kill ")
+                .map(|count| count.parse().unwrap())
+        })
+        .expect("cgroup v2 exposes its OOM kill count")
 }
 
 fn proof(body: &str) -> String {
@@ -175,6 +187,22 @@ impl<'a> Trial<'a> {
         writable: &Path,
         private_search: &[PathBuf],
     ) -> RunEnd {
+        match self.run_attempt(name, tool, args, writable, private_search) {
+            SandboxRun::Run(outcome) => outcome,
+            SandboxRun::Unavailable(reason) => {
+                panic!("X6 {name}: namespace sandbox unavailable: {reason}")
+            }
+        }
+    }
+
+    fn run_attempt(
+        &mut self,
+        name: &str,
+        tool: &Probed,
+        args: &[OsString],
+        writable: &Path,
+        private_search: &[PathBuf],
+    ) -> SandboxRun {
         let mut search = private_search.to_vec();
         search.push(self.tools.stdlib.clone());
         let environment = self.tools.host.lean_environment(&search);
@@ -188,33 +216,32 @@ impl<'a> Trial<'a> {
             &self.tools.host,
             &environment,
         );
-        let outcome = match run_sandboxed(invocation, &mut self.budget) {
-            SandboxRun::Run(outcome) => outcome,
-            SandboxRun::Unavailable(reason) => {
-                panic!("X6 {name}: namespace sandbox unavailable: {reason}")
-            }
-        };
+        let attempt = run_sandboxed(invocation, &mut self.budget);
         let mut record = json!({"phase": name, "elapsed_ms": started.elapsed().as_millis()});
-        record["outcome"] = match &outcome {
-            RunEnd::Exited {
+        record["outcome"] = match &attempt {
+            SandboxRun::Unavailable(reason) => {
+                record["diagnostic"] = json!(reason);
+                json!("sandbox-unavailable")
+            }
+            SandboxRun::Run(RunEnd::Exited {
                 code,
                 stdout,
                 stderr,
-            } => {
+            }) => {
                 fs::write(self.directory.join(format!("{name}.stdout")), stdout).unwrap();
                 fs::write(self.directory.join(format!("{name}.stderr")), stderr).unwrap();
                 record["code"] = json!(code);
                 json!("exited")
             }
-            RunEnd::WallExceeded => json!("wall-exceeded"),
-            RunEnd::MemoryExceeded => json!("rss-exceeded"),
-            RunEnd::OutputExceeded => json!("output-exceeded"),
-            RunEnd::Cancelled(_) => json!("cancelled"),
+            SandboxRun::Run(RunEnd::WallExceeded) => json!("wall-exceeded"),
+            SandboxRun::Run(RunEnd::MemoryExceeded) => json!("rss-exceeded"),
+            SandboxRun::Run(RunEnd::OutputExceeded) => json!("output-exceeded"),
+            SandboxRun::Run(RunEnd::Cancelled(_)) => json!("cancelled"),
         };
         self.phases.push(record);
         // Keep the data already observed if a later expectation fails.
         self.record(json!("in-progress"));
-        outcome
+        attempt
     }
 
     fn compile(
@@ -474,7 +501,7 @@ fn resource_trial(
 #[ignore = "requires pinned Lean v4.36.0, Bubblewrap, and a bounded ix-build lease"]
 #[trace("FR-1022-AC-10", "FR-1022-AC-11", "FR-1022-AC-12")]
 fn ir1782_x6_pinned_standalone_lean_controls() {
-    let (scope, cap) = hard_scope();
+    let (scope, cap) = hard_scope(MEMORY_BYTES);
     let out = PathBuf::from(env::var_os("IR1782_EVIDENCE_DIR").expect("set IR1782_EVIDENCE_DIR"));
     let toolchain = PathBuf::from(env::var_os("IR1782_LEAN_ROOT").expect("set IR1782_LEAN_ROOT"));
     let round = env::var("IR1782_ROUND").expect("set IR1782_ROUND (first or repeat)");
@@ -599,17 +626,9 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
         MEMORY_BYTES,
         RunEnd::WallExceeded,
     );
-    resource_trial(
-        &tools,
-        &out,
-        "memory",
-        MEMORY,
-        20,
-        32 * 1024 * 1024,
-        RunEnd::MemoryExceeded,
-    );
     let report = json!({
         "round": round, "disposition": "controls-passed", "elapsed_ms": started.elapsed().as_millis(),
+        "memory_control": "separate hard-cgroup trial",
         "requested_memory_bytes": MEMORY_BYTES, "effective_hard_memory_bytes": cap,
         "aggregate_peak_at_record_bytes": setting(&scope, "memory.peak"),
     });
@@ -619,4 +638,83 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
     )
     .unwrap();
     println!("{report}");
+}
+
+#[test]
+#[ignore = "requires pinned Lean v4.36.0, Bubblewrap, and its own 512 MiB ix-build lease"]
+fn ir1782_x6_pinned_lean_hard_memory() {
+    let mode =
+        env::var("IR1782_MEMORY_MODE").expect("set IR1782_MEMORY_MODE (calibration or pressure)");
+    assert!(matches!(mode.as_str(), "calibration" | "pressure"));
+    let (scope, cap) = hard_scope(MEMORY_TRIAL_BYTES);
+    assert_eq!(
+        cap, MEMORY_TRIAL_BYTES,
+        "run both trials under the same 512 MiB cap"
+    );
+    let out = PathBuf::from(env::var_os("IR1782_EVIDENCE_DIR").expect("set IR1782_EVIDENCE_DIR"));
+    let toolchain = PathBuf::from(env::var_os("IR1782_LEAN_ROOT").expect("set IR1782_LEAN_ROOT"));
+    assert!(out.is_absolute());
+    let tools = Tools::pinned(toolchain.canonicalize().unwrap(), scope.clone());
+    // Keep the legacy sampled RSS ceiling above the hard cgroup cap so only
+    // the existing enclosing scope is the memory limiter for this control.
+    let mut trial = Trial::new(&out, &tools, 20, MEMORY_BYTES);
+    let writable = trial.subdirectory("run");
+    let program = writable.join("Memory.lean");
+    fs::write(&program, MEMORY).unwrap();
+    trial.bind("memory-source", MEMORY.as_bytes());
+    trial.bind("mode", mode.as_bytes());
+    let before = scope_oom_kills(&scope);
+    let mut record = json!({
+        "disposition": "launching", "mode": mode, "cgroup": scope,
+        "effective_hard_memory_bytes": cap, "swap_max_bytes": 0, "wall_seconds": 20,
+        "oom_kills_before": before, "lean": TOOLCHAIN, "lean_sha256": LEAN_SHA256,
+    });
+    // The scope may kill the test along with Lean, so retain phase-start
+    // evidence before running the child. In that case the job receipt settles it.
+    let mut start = File::create(out.join("start.json")).unwrap();
+    serde_json::to_writer_pretty(
+        &mut start,
+        &json!({"inputs": trial.inputs, "phase": "memory-control", "record": record}),
+    )
+    .unwrap();
+    start.sync_all().unwrap();
+    let attempt = trial.run_attempt(
+        "memory-control",
+        &tools.lean,
+        &[
+            "--run".into(),
+            program.into_os_string(),
+            mode.as_str().into(),
+        ],
+        &writable,
+        &[],
+    );
+    let after = scope_oom_kills(&scope);
+    record["oom_kills_after"] = json!(after);
+    let terminal = match &attempt {
+        SandboxRun::Run(result) => describe(result),
+        SandboxRun::Unavailable(reason) => format!("sandbox unavailable: {reason}"),
+    };
+    record["terminal"] = json!(terminal);
+    trial.record(record.clone());
+    if mode == "calibration" {
+        let SandboxRun::Run(result) = attempt else {
+            panic!("{terminal}")
+        };
+        let stdout = success(result);
+        assert!(String::from_utf8_lossy(&stdout).contains("materialized 1024 values, sample 1"));
+        assert_eq!(after, before);
+        record["disposition"] = json!("calibration-completed");
+    } else {
+        assert!(
+            !matches!(
+                attempt,
+                SandboxRun::Run(RunEnd::Exited { code: Some(0), .. })
+            ),
+            "pressure completed under the hard cap"
+        );
+        assert!(after > before, "no cgroup OOM kill observed: {terminal}");
+        record["disposition"] = json!("hard-memory-resource-stop");
+    }
+    trial.record(record);
 }
