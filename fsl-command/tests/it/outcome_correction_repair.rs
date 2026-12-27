@@ -482,7 +482,7 @@ fn probe_fixture(samples: &[(u64, u8)], complete: u64) -> Value {
 }
 
 #[test]
-#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-501-AC-20", "FR-522-AC-6")]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-501-AC-21", "FR-522-AC-6")]
 fn replay_corpus_temporal_matches_mixed_native_evidence() {
     use command::corpus_replay::replay_temporal_corpus_with_probe;
     use std::io::Write;
@@ -496,8 +496,6 @@ fn replay_corpus_temporal_matches_mixed_native_evidence() {
         .unwrap()
         .write_all(
             br#"
-temporal Ordered using w over (r: Reading) clock "plant-ms" on origin
-{ holds(r.level > 0) until[0,1] holds(r.level = 2) }
 temporal Other using w over (r: Reading) clock "plant-us" on origin
 { eventually[0,5] holds(r.level = 2) }
 "#,
@@ -511,20 +509,21 @@ temporal Other using w over (r: Reading) clock "plant-us" on origin
     let mut mismatch = other.clone();
     timestamped(&mut mismatch)["binding"]["parameters"]["timestamp_unit"] = json!("ms");
 
-    let mut ordered = probe_fixture(&[(0, 1), (1, 0), (1, 2)], 7);
-    ordered["request"]["clause"]["selection"]["temporal"]["name"] = json!("Ordered");
-    timestamped(&mut ordered)["observations"][1]["order_key"] =
-        json!({"authority":"clock","key":1});
-    timestamped(&mut ordered)["observations"][2]["order_key"] =
-        json!({"authority":"clock","key":2});
+    let mut ordered = probe_fixture(&[(0, 0); 4], 7);
+    for (index, (authority, key)) in [("A", 1), ("A", 2), ("B", 1)].into_iter().enumerate() {
+        timestamped(&mut ordered)["observations"][index]["order_key"] =
+            json!({"authority":authority,"key":key});
+    }
+    timestamped(&mut ordered)["missing"] = json!([{"position":2,"atom":1}]);
     let mut order_changed = ordered.clone();
-    timestamped(&mut order_changed)["observations"][1]["order_key"]["key"] = json!(2);
-    timestamped(&mut order_changed)["observations"][2]["order_key"]["key"] = json!(1);
+    timestamped(&mut order_changed)["observations"][2]["order_key"] =
+        json!({"authority":"A","key":0});
     let mut permuted = ordered.clone();
     timestamped(&mut permuted)["observations"]
         .as_array_mut()
         .unwrap()
         .reverse();
+    timestamped(&mut permuted)["missing"][0]["position"] = json!(1);
 
     let mut unknown = request(0);
     timestamped(&mut unknown)["missing"] = json!([{"position": 1, "atom": 1}]);
@@ -571,7 +570,11 @@ temporal Other using w over (r: Reading) clock "plant-us" on origin
         (0, 0, 20)
     );
     assert_eq!(expected[3], expected[4]);
-    assert_eq!((expected[3].exit_code, expected[5].exit_code), (10, 0));
+    for (ordinal, position) in [(3, 2), (5, 0)] {
+        assert_eq!(expected[ordinal].exit_code, 11);
+        let outcome: Value = serde_json::from_slice(&expected[ordinal].outcome).unwrap();
+        assert_eq!(outcome["items"][0]["position"], json!(position));
+    }
     assert_eq!(expected[6].exit_code, 11);
     assert_ne!(expected[7].exit_code, expected[8].exit_code);
     let report = |ordinal: usize| {
@@ -589,7 +592,7 @@ temporal Other using w over (r: Reading) clock "plant-us" on origin
             late[0]["stamp"].clone(),
             late[0]["arrival"].clone()
         ),
-        (json!(1), json!(3), json!(6))
+        (json!(2), json!(3), json!(6))
     );
 
     for workers in [1, 2, 4] {
