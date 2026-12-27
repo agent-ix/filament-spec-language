@@ -968,6 +968,16 @@ pub(super) fn finish_evaluation(
             })
         }
         (_, Some(Halt::Fault(invariant))) => {
+            // Keep the established JIT frame-accounting identifiers stable while
+            // the shared executor owns their invariant checks.
+            let invariant = match invariant {
+                "executor-value-handle-overflow" => "jit-value-handle-overflow",
+                "executor-live-occurrences-do-not-underflow" => {
+                    "jit-live-occurrences-do-not-underflow"
+                }
+                "executor-call-frame-index" => "jit-call-frame-index",
+                _ => invariant,
+            };
             Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
         }
         _ => Err(CallFailure::Fault(InternalFault::new(

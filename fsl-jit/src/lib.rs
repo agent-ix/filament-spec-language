@@ -20,7 +20,6 @@
 mod emit_plan;
 #[allow(unsafe_code)]
 mod exec;
-mod invariant;
 mod kernel;
 mod operand_pool;
 mod population_column;
