@@ -822,6 +822,7 @@ pub(super) fn encoding_refusal(refusal: SmtEncodingRefusal) -> Refusal {
             };
             crate::analyze::items::kernel_stop_refusal(setting.stop_record(limit, None))
         }
+        SmtEncodingRefusal::Refused(SmtRefusal::ItemForm { form }) => unsupported(form),
         SmtEncodingRefusal::Refused(refusal) => unsupported(refusal.code()),
     }
 }
