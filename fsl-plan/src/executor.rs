@@ -28,8 +28,9 @@ use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_eval::context::EvalContext;
-use fsl_eval::value::expression::NavigationRefusal;
-use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
+use fsl_eval::value::{
+    convert_exact_scalar, NamedPopulationIncomplete, NavigationRefusal, ScalarConversionStop,
+};
 use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::analysis::analysis;
