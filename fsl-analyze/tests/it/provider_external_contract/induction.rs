@@ -45,7 +45,9 @@ fn induction_fixture_from_source(declaration: &str) -> Fixture {
 
 #[cfg(feature = "test-support")]
 #[derive(Debug)]
-struct ExactInductionCandidate;
+struct ExactInductionCandidate {
+    holding: bool,
+}
 
 #[cfg(feature = "test-support")]
 impl ExternalProvider for ExactInductionCandidate {
@@ -80,7 +82,7 @@ impl ExternalProvider for ExactInductionCandidate {
                 .expect("finite exact induction candidate encodes");
                 let step = std::str::from_utf8(candidate.bytes(InductionQueryPart::Step)).unwrap();
                 assert!(step.starts_with("(set-logic QF_LIA)\n"));
-                let offset = step
+                let offset_spelling = step
                     .split_once("(= p1 (+ p0 ")
                     .expect("affine edge")
                     .1
@@ -88,7 +90,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     .expect("encoded affine offset")
                     .0;
                 let offset =
-                    filament_exact::Integer::parse_canonical(offset, exec.bounds(), exec.builder())
+                    filament_exact::Integer::parse_canonical(offset_spelling, exec.bounds(), exec.builder())
                         .expect("canonical positive offset");
                 let coordinate = candidate
                     .decode_exact_coordinate(&offset, &exec)
@@ -121,11 +123,14 @@ impl ExternalProvider for ExactInductionCandidate {
                     .qualify_native_exact_induction(&mut exec, 4, 9, 100)
                     .expect("native evaluated the complete exact domain and its Cartesian square");
                 assert_eq!((native.members, native.edges), (3, 9));
-                assert!(native.failures.iter().any(|finding| {
-                    finding.check == NativeInductionCheck::RankDescent
-                        && finding.predecessor.is_some()
-                        && finding.stop.is_none()
-                }));
+                if self.holding {
+                    assert!(native.failures.is_empty(), "{:?}", native.failures);
+                } else {
+                    assert_eq!(native.failures.len(), 1);
+                    let finding = &native.failures[0];
+                    assert_eq!(finding.check, NativeInductionCheck::RankDescent);
+                    assert!(finding.predecessor.is_some() && finding.stop.is_none());
+                }
                 let evidence =
                     fsl_package::checked_package_evidence(&Default::default(), &Default::default())
                         .expect("model-free package evidence");
@@ -162,6 +167,32 @@ impl ExternalProvider for ExactInductionCandidate {
                         "the empty proof must be rejected after matching both queries: {other:?}"
                     ),
                 }
+                if let Some(solver) = std::env::var_os("FILAMENT_CVC5_BIN") {
+                    if self.holding {
+                        for part in [&mut certificate.base, &mut certificate.step] {
+                            let response = run_exact_candidate_solver(&solver, &part.query, true);
+                            part.proof = response.strip_prefix(b"unsat\n")
+                                .expect("the corresponding native oracle held").to_vec();
+                        }
+                        let checked_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
+                            &checked, occurrence, &certificate, &limits, &mut exec,
+                        );
+                        assert!(
+                            matches!(checked_proof, Ok(fsl_replay::SmtProofCheck::Verified)),
+                            "qualified authored induction needs both independently checked Alethe parts: {checked_proof:?}",
+                        );
+                    } else {
+                        assert!(run_exact_candidate_solver(&solver, step.as_bytes(), false).starts_with(b"sat\n"));
+                        let prefix = step.strip_suffix("(check-sat)\n").expect("canonical closing command");
+                        let narrowed = format!(
+                            "{prefix}(assert (not (and (= p0 0) (= p1 {offset_spelling}))))\n(check-sat)\n",
+                        );
+                        assert!(run_exact_candidate_solver(&solver, narrowed.as_bytes(), false)
+                            .starts_with(b"unsat\n"));
+                        // This differing status leaves the original, fully enumerated rank failure intact.
+                        assert_eq!(native.failures[0].check, NativeInductionCheck::RankDescent);
+                    }
+                }
                 certificate.step.query.push(b' ');
                 let mismatch = fsl_replay::check_exact_authored_induction_candidate_proof(
                     &checked,
@@ -181,9 +212,52 @@ impl ExternalProvider for ExactInductionCandidate {
 }
 
 #[cfg(feature = "test-support")]
+fn run_exact_candidate_solver(solver: &std::ffi::OsStr, query: &[u8], proof: bool) -> Vec<u8> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let mut command = Command::new(solver);
+    command.arg("--lang=smt2");
+    if proof {
+        command.args([
+            "--produce-proofs",
+            "--dump-proofs",
+            "--proof-format-mode=alethe",
+            "--proof-granularity=dsl-rewrite-strict",
+        ]);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("launch configured cvc5");
+    child
+        .stdin
+        .take()
+        .expect("solver stdin")
+        .write_all(query)
+        .expect("send exact query");
+    let result = child.wait_with_output().expect("read cvc5 response");
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    result.stdout
+}
+
+#[cfg(feature = "test-support")]
 #[test]
-#[trace("FR-1064-AC-12", "FSpec-FR-837-AC-5")]
+#[trace("FR-1064-AC-14", "FSpec-FR-837-AC-5")]
 fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_types() {
+    for holding in [false, true] {
+        exact_induction_fixture_controls(holding);
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn exact_induction_fixture_controls(holding: bool) {
     let descriptor = fsl_route::BackendDescriptor::new(
         Candidate::new(BackendId::new(EXTERNAL)),
         ProviderOrigin::Linked,
@@ -200,20 +274,39 @@ fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_t
             Engine::external(
                 descriptor,
                 fsl_analyze::analyze::BackendTool::new("exact-induction-test", "1").unwrap(),
-                Box::new(ExactInductionCandidate),
+                Box::new(ExactInductionCandidate { holding }),
             )
             .unwrap(),
         )
         .unwrap();
-    for (domain, offset) in [
-        ("Rational[0, 1; 1, 2]", "rational(1, 2)"),
-        ("Decimal[0, 2; 1, 1; exact]", "decimal(1, 1)"),
+    for (domain, zero, offset, maximum) in [
+        (
+            "Rational[0, 1; 1, 2]",
+            "rational(0, 1)",
+            "rational(1, 2)",
+            "rational(1, 1)",
+        ),
+        (
+            "Decimal[0, 2; 1, 1; exact]",
+            "decimal(0, 1)",
+            "decimal(1, 1)",
+            "decimal(2, 1)",
+        ),
     ] {
+        let (base, guard, rank) = if holding {
+            (
+                format!("x = {zero}"),
+                format!("x < {maximum}"),
+                format!("if x = {zero} then 0 else if x = {offset} then 1 else 2"),
+            )
+        } else {
+            ("true".to_owned(), format!("x = {zero}"), "0".to_owned())
+        };
         let fixture = induction_fixture_from_source(&format!(
             "predicate P using v(x: {domain}): Boolean {{ x = x }}
-             predicate B using v(x: {domain}): Boolean {{ true }}
-             predicate S using v(x: {domain}, y: {domain}): Boolean {{ y = x + {offset} }}
-             function O using v(x: {domain}): Integer pure {{ 0 }}
+             predicate B using v(x: {domain}): Boolean {{ {base} }}
+             predicate S using v(x: {domain}, y: {domain}): Boolean {{ {guard} and y = x + {offset} }}
+             function O using v(x: {domain}): Integer pure {{ {rank} }}
              induction I of P {{ base B; step S; order O; }}"
         ));
         let extent = ExtentClassification::Bounded;

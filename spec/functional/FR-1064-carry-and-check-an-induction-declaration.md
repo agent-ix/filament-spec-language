@@ -155,6 +155,47 @@ with `S(x,y) and R(x)<R(y) and P(x) and not P(y)`. These searches can
 supply assignments to native replay. They do not supply parts of the proof.
 An order or coverage failure alone settles inconclusive.
 
+### Exact finite induction qualification
+
+An exact-domain qualification invocation SHALL carry the original selected
+Rational or exact-rounding Decimal type, property occurrence, and the four
+checked authored roles. It SHALL use the existing Base, Step, BaseWitness
+and StepWitness association. Ordinary provider and persisted certificate
+entry points SHALL keep refusing the unqualified exact fragment.
+
+The candidate SHALL encode an injective QF_LIA coordinate for each exact
+value. For Rational the denominator is the positive least common multiple
+of every declared denominator in the admitted parameter and result domains
+and every retained literal denominator. For Decimal it is ten raised to
+the largest admitted declared maximum scale or normalized literal scale.
+Each projected arithmetic result SHALL be checked against its original
+checked result domain. Emit full-domain alternatives in ascending
+numerator and denominator order for Rational, keeping reduced pairs, and
+ascending scale and coefficient order for Decimal, keeping the canonical
+normalized representation lifted to the declared minimum scale. Candidate
+limits SHALL refuse the whole projection when the complete domain does
+not fit. Witness coordinates SHALL map back to original typed domain
+members before native replay.
+
+The Base query SHALL check demanded definedness, base property, predecessor
+coverage and rank floor over the original domain. Test membership of the
+substituted predecessor before reading the step's guards. The Step query
+SHALL constrain both arguments to that domain. It SHALL read the next
+property only after a true step and a true predecessor property, and read
+the integer ranks only on a true step. A role's reached undefinedness
+prevents proof. A dedicated witness SHALL retain only the defined original
+property-violation case and require native replay. Missing coverage and a
+failed rank alone remain inconclusive.
+
+Qualification SHALL compare the exact query outcomes with independent
+evaluation of the original native roles over the complete domain and its
+Cartesian square. Coverage in the native oracle SHALL search the complete
+predecessor domain. A narrowed query that omits a known failing pair SHALL
+disagree with that oracle and withhold qualification. The independently
+reconstructed Base and Step bytes SHALL match the candidate's original
+queried bytes, and each Alethe refutation SHALL pass the checked FR-314
+rules before the exact route can settle a certified proof.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -172,6 +213,7 @@ An order or coverage failure alone settles inconclusive.
 | FR-1064-AC-11 | Two differently named, otherwise valid inductions targeting the same property node in one or more units refuse `conflicting_declaration`/`duplicate-declaration` at the later induction name and identify both inductions. A malformed declaration retains its own refusal and does not reserve the property. | Test |
 | FR-1064-AC-12 | The checked source and admitted package reconstruct the same canonical Base and Step queries for the selected integer induction, including all guards, predecessor coverage and nonnegative strict rank. An unsupported domain, expression or missing affine predecessor is named before solver dispatch. | Test |
 | FR-1064-AC-13 | A dedicated search can recover a replayable strictly descending step witness when a grouped result supplies only a nondecreasing edge. Native replay rejects substituted assignments and nondecreasing edges, and a coverage or rank failure alone does not refute the property. | Test |
+| FR-1064-AC-14 | Rational and exact Decimal qualification candidates reconstruct both proof queries from the admitted package, decode exact checked coordinates, and agree with native execution over the complete bounded domain. One fewer allowed native pair refuses the oracle. Removing the known rank-failing pair can change satisfiability but leaves the native failure. A holding case verifies only with both independently checked proof parts. Altering a carried query refuses it, and the ordinary provider rejects the unqualified family. | Test |
 
 ## Dependencies
 
