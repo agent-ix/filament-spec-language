@@ -27,9 +27,9 @@ use crate::CheckedPackage;
 mod proof_job;
 
 pub use proof_job::{
-    AdmittedProofScope, EmittedMemberScope, InvariantMembers, OperationBinding, PreparedProof,
-    ProofJob, ProofMember, ProofScope, ProofSelectionRefusal, ProofSource, SelectedConstraint,
-    Target,
+    AdmittedProofScope, ContractArtifact, ContractCallSite, ContractProof, ContractProofSelection,
+    EmittedMemberScope, InvariantMembers, OperationBinding, PreparedProof, ProofJob, ProofMember,
+    ProofScope, ProofSelectionRefusal, ProofSource, SelectedConstraint, Target,
 };
 
 /// An item with every binding it references, in ascending key order.

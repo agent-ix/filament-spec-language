@@ -2283,6 +2283,75 @@ mod linked_results {
     use serde_json::json;
 
     #[test]
+    #[trace("FSpec-FR-331-AC-99")]
+    fn linked_kani_requires_the_original_invocation_members_and_covers() {
+        use crate::{settle_linked_proof, LinkedInvocation, LinkedMemberSuccess};
+        use std::num::NonZeroU32;
+
+        let fixture = FixtureContext::new();
+        let launch = || {
+            let node = filament_exact::NodeKey::construct(
+                "proof".to_owned(),
+                vec![filament_exact::PathSegment::Text("invariant".to_owned())],
+                0,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap();
+            let scope = AdmittedProofScope::for_reader_test(
+                fsl_package::ObligationIdentity::new(node, None, 0),
+                RequestIndex::new(0),
+                BackendId::new("kani"),
+                CapabilityKind::OperationContract,
+                None,
+                vec!["initial.rs", "preserve.rs"],
+                Vec::new(),
+            );
+            LinkedInvocation::start(scope, fixture.bounds(), fixture.storage()).unwrap()
+        };
+        let completed = |run: &mut LinkedInvocation<'_>, artifact, covers| {
+            run.next_member()
+                .unwrap()
+                .complete(
+                    artifact,
+                    &[],
+                    &[],
+                    LinkedMemberSuccess::Kani {
+                        goals: NonZeroU32::new(2).unwrap(),
+                        required_covers_reached: covers,
+                    },
+                )
+                .unwrap()
+        };
+        let mut original = launch();
+        let initial = completed(&mut original, "initial.rs", true);
+        let preserve = completed(&mut original, "preserve.rs", true);
+        let terminal = settle_linked_proof(original, vec![initial, preserve]).unwrap();
+        assert!(matches!(
+            terminal.value().proof_basis(),
+            Some(ProofBasis::Linked { basis, .. })
+                if matches!(basis.as_ref(), ProofBasis::Checks { success_checks: 4 })
+        ));
+
+        let mut original = launch();
+        let mut other = launch();
+        let initial = completed(&mut original, "initial.rs", true);
+        let _original_preserve = completed(&mut original, "preserve.rs", true);
+        let _foreign_initial = completed(&mut other, "initial.rs", true);
+        let foreign = completed(&mut other, "preserve.rs", true);
+        assert!(settle_linked_proof(original, vec![initial, foreign]).is_err());
+
+        let mut missing_member = launch();
+        let initial = completed(&mut missing_member, "initial.rs", true);
+        assert!(settle_linked_proof(missing_member, vec![initial]).is_err());
+
+        let mut uncovered = launch();
+        let initial = completed(&mut uncovered, "initial.rs", true);
+        let preserve = completed(&mut uncovered, "preserve.rs", false);
+        assert!(settle_linked_proof(uncovered, vec![initial, preserve]).is_err());
+    }
+
+    #[test]
     #[trace("FSpec-FR-331-AC-68")]
     fn verus_observed_memory_failure_retains_both_exact_byte_counts() {
         let fixture = FixtureContext::new();
@@ -2326,6 +2395,7 @@ mod linked_results {
             BackendId::new("verus"),
             CapabilityKind::OperationContract,
             Some(function),
+            vec!["proof.rs"],
             rows.to_vec(),
         )
     }

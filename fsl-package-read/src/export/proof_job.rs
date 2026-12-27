@@ -13,7 +13,12 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::obligation_identity::{ObligationIdentity, ObligationIdentityError};
 use fsl_package_base::wire_id::{try_structural_id_bounded, BoundedStructuralIdError};
 
+mod contract_calls;
 mod scope;
+
+pub use contract_calls::{
+    ContractArtifact, ContractCallSite, ContractProof, ContractProofSelection,
+};
 
 const LOCUS: NativeJoinLocus = NativeJoinLocus {
     source: NativeJoinLocusSource::Package,
@@ -134,6 +139,8 @@ pub struct PreparedProof<'p> {
     obligation: ObligationIdentity,
     target: Target<'p>,
     selected_types: SelectedExactIdentities,
+    contracts: Vec<ContractProof<'p>>,
+    _contract_storage: Option<StorageLease>,
 }
 
 /// A proof consumer borrows one projection from its preparation owner.
@@ -146,6 +153,8 @@ pub enum ProofMember<'a> {
     Inputs,
     /// This member owes the original checked operation invocation.
     Call(&'a OperationBinding<'a>),
+    /// A callee proof required by a caller that uses a generated contract.
+    Contract(&'a ContractProof<'a>),
 }
 
 /// The original identity authority of a checked proof input.
@@ -195,7 +204,8 @@ pub struct AdmittedProofScope<'a> {
     backend: BackendId,
     kind: CapabilityKind,
     verus_function: Option<&'a [Box<str>]>,
-    artifacts: Vec<&'a str>,
+    artifacts: Vec<(&'a str, &'a [ContractArtifact<'a>])>,
+    contract_proofs: &'a [ContractProof<'a>],
     scope: std::sync::Arc<ProofScope>,
     _artifacts_storage: Option<StorageLease>,
 }
@@ -228,11 +238,13 @@ pub struct EmittedMemberScope<'a> {
     pub anchor: Option<&'a CheckedNodeId>,
     /// The primary Rust artifact issued for this member.
     pub artifact: &'a str,
+    /// Exact generated contracts shared by this harness and its linked members.
+    pub contracts: &'a [ContractArtifact<'a>],
     /// The ranges and predicates actually assumed by this member.
     pub entries: &'a [serde_json::Value],
 }
 
-impl AdmittedProofScope<'_> {
+impl<'a> AdmittedProofScope<'a> {
     /// Borrow the original obligation that authorized these restrictions.
     pub const fn obligation(&self) -> &ObligationIdentity {
         &self.obligation
@@ -274,8 +286,20 @@ impl AdmittedProofScope<'_> {
     }
 
     /// Read a member's admitted primary artifact in the original census order.
-    pub fn member_artifact(&self, position: usize) -> Option<&str> {
-        self.artifacts.get(position).copied()
+    pub fn member_artifact(&self, position: usize) -> Option<&'a str> {
+        self.artifacts.get(position).map(|(artifact, _)| *artifact)
+    }
+
+    /// Borrow the generated contract artifacts this member actually uses.
+    pub fn member_contracts(&self, position: usize) -> Option<&'a [ContractArtifact<'a>]> {
+        self.artifacts
+            .get(position)
+            .map(|(_, contracts)| *contracts)
+    }
+
+    /// Borrow the original checked caller and callee associations for this invocation.
+    pub const fn contract_proofs(&self) -> &'a [ContractProof<'a>] {
+        self.contract_proofs
     }
 
     /// Consume the receipt with its original request item and linked backend.
@@ -294,6 +318,7 @@ impl<'a> AdmittedProofScope<'a> {
         backend: BackendId,
         kind: CapabilityKind,
         verus_function: Option<&'a [Box<str>]>,
+        artifacts: Vec<&'a str>,
         scope: Vec<serde_json::Value>,
     ) -> Self {
         Self {
@@ -302,7 +327,8 @@ impl<'a> AdmittedProofScope<'a> {
             backend,
             kind,
             verus_function,
-            artifacts: vec!["proof.rs"],
+            artifacts: artifacts.into_iter().map(|name| (name, &[][..])).collect(),
+            contract_proofs: &[],
             scope: std::sync::Arc::new(ProofScope {
                 rows: scope,
                 _storage: None,
@@ -345,6 +371,10 @@ impl<'a> ProofJob<'a> {
 
     /// Count all required members of the original linked proof.
     pub fn member_count(&self) -> usize {
+        self.base_member_count() + self.0.contracts.len()
+    }
+
+    fn base_member_count(&self) -> usize {
         match self.target() {
             Target::Value { .. }
             | Target::Definedness(_)
@@ -357,6 +387,14 @@ impl<'a> ProofJob<'a> {
 
     /// Read the original member at this zero-based proof position.
     pub fn member(&self, position: usize) -> Option<ProofMember<'a>> {
+        let base = self.base_member_count();
+        if position >= base && !self.0.contracts.is_empty() {
+            return self
+                .0
+                .contracts
+                .get(position - base)
+                .map(ProofMember::Contract);
+        }
         match (self.target(), position) {
             (Target::Value { .. } | Target::Definedness(_) | Target::Invariant { .. }, 0) => {
                 Some(ProofMember::Inputs)
@@ -473,10 +511,46 @@ impl<'a> ProofJob<'a> {
             }
             _ => return Err(ProofSelectionRefusal::EmittedScope),
         };
-        let scope = scope::admit(self.package(), self.target(), emitted, bounds, storage)?;
+        let (base, contracts) = emitted.split_at(self.base_member_count());
+        let mut scope = scope::admit(self.package(), self.target(), base, bounds, storage)?;
+        for (contract, member) in self.0.contracts.iter().zip(contracts) {
+            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            if member.artifact != contract.proof_harness()
+                || member.contracts != [contract.contract()]
+            {
+                return Err(ProofSelectionRefusal::EmittedScope);
+            }
+            let callee = contract.callee();
+            let callee_scope = scope::admit(
+                callee.package(),
+                callee.target(),
+                std::slice::from_ref(member),
+                bounds,
+                storage,
+            )?;
+            scope::merge_contract_scope(&mut scope, callee_scope, bounds, storage)?;
+        }
+        if self.0.contracts.iter().any(|contract| {
+            base.get(contract.caller_position())
+                .is_none_or(|member| member.artifact != contract.caller_harness())
+        }) {
+            return Err(ProofSelectionRefusal::EmittedScope);
+        }
+        for (position, member) in base.iter().enumerate() {
+            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            let expected = self
+                .0
+                .contracts
+                .iter()
+                .filter(|contract| contract.caller_position() == position)
+                .map(ContractProof::contract);
+            if !expected.eq(member.contracts.iter().copied()) {
+                return Err(ProofSelectionRefusal::EmittedScope);
+            }
+        }
         let artifact_bytes = emitted
             .len()
-            .checked_mul(std::mem::size_of::<&str>())
+            .checked_mul(std::mem::size_of::<(&str, &[ContractArtifact<'_>])>())
             .ok_or(ProofSelectionRefusal::EmittedScope)?;
         let artifacts_storage = storage
             .reserve(filament_exact::length_amount(artifact_bytes))
@@ -487,10 +561,12 @@ impl<'a> ProofJob<'a> {
             .map_err(ProofSelectionRefusal::Allocation)?;
         for member in emitted {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-            if member.artifact.is_empty() || artifacts.contains(&member.artifact) {
+            if member.artifact.is_empty()
+                || artifacts.iter().any(|(path, _)| *path == member.artifact)
+            {
                 return Err(ProofSelectionRefusal::EmittedScope);
             }
-            artifacts.push(member.artifact);
+            artifacts.push((member.artifact, member.contracts));
         }
         Ok(AdmittedProofScope {
             obligation: self.obligation().clone(),
@@ -499,6 +575,7 @@ impl<'a> ProofJob<'a> {
             kind,
             verus_function,
             artifacts,
+            contract_proofs: &self.0.contracts,
             scope: std::sync::Arc::new(scope),
             _artifacts_storage: Some(artifacts_storage),
         })
@@ -508,6 +585,9 @@ impl<'a> ProofJob<'a> {
 /// A proof selection that cannot be prepared from the admitted package.
 #[derive(Debug, thiserror::Error)]
 pub enum ProofSelectionRefusal {
+    /// A selected abstracted call or its joint invocation lacks exact checked authority.
+    #[error("the caller and selected contract proofs do not form a checked invocation")]
+    ContractInvocation,
     /// The checked type projection refused at its authoritative node.
     #[error(transparent)]
     Type(#[from] Box<filament_contract_model::ExactTypeProjectionError>),
@@ -650,6 +730,8 @@ impl<'p> PreparedProof<'p> {
             obligation,
             target,
             selected_types,
+            contracts: Vec::new(),
+            _contract_storage: None,
         })
     }
 
@@ -710,6 +792,8 @@ impl<'p> PreparedProof<'p> {
                 record: None,
             },
             selected_types,
+            contracts: Vec::new(),
+            _contract_storage: None,
         })
     }
 

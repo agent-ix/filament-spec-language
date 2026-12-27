@@ -498,11 +498,13 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
         super::EmittedMemberScope {
             anchor: None,
             artifact: "initial.rs",
+            contracts: &[],
             entries: &[],
         },
         super::EmittedMemberScope {
             anchor: Some(member.anchor()),
             artifact: "update.rs",
+            contracts: &[],
             entries: &[],
         },
     ];
@@ -668,6 +670,130 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         source_region["end"],
         binding_start + binding_text.len() as u64
     );
+}
+
+#[test]
+#[trace("FSpec-FR-196-AC-12")]
+fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contract() {
+    use crate::AnalysisView;
+    use filament_contract_model::CheckedPackageV2;
+
+    let (bounds, storage) = limits();
+    let package = package(
+        "function Eligible using v(balance: Integer): Boolean pure { balance >= 0 }\n\
+         function Submit using v(amount: Integer): Boolean pure { Eligible(amount) }\n",
+    );
+    let emission = fsl_package_write::emit(
+        &package,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
+    )
+    .unwrap();
+    let document = fixture::document();
+    let identity = document["package"]["identity"].as_str().unwrap().to_owned();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(identity, serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    let checked = match CheckedPackageV2::read(
+        emission.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the checked function call must admit: {failure:?}"),
+    };
+    let view = crate::BarePackage::new(&checked);
+    let body = |name| {
+        let function = view.value_function(name).unwrap();
+        view.value_function_clause(&function, &bounds, &storage)
+            .unwrap()
+            .unwrap()
+    };
+    let caller_body = body("Submit");
+    let callee_body = body("Eligible");
+    let prepare = |name, occurrence| {
+        super::PreparedProof::select_boolean_function(
+            &checked,
+            occurrence,
+            name,
+            super::ProofSource::Emitted(&emission),
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let caller = || prepare("Submit", &caller_body.occurrences[0]);
+    let callee = prepare("Eligible", &callee_body.occurrences[0]);
+    let call = checked.node(caller().job().node()).unwrap();
+    let sites = [super::ContractCallSite {
+        node: &call.node_id,
+        occurrence: &call.occurrences[0],
+    }];
+    let artifact = super::ContractArtifact {
+        path: "eligible_contract.rs",
+        bytes: b"checked contract bytes",
+    };
+    let artifacts = [artifact];
+    let resolved = ["crate".to_owned(), "eligible".to_owned()];
+    let other = checked.node(callee.job().node()).unwrap();
+    let wrong_use = [super::ContractCallSite {
+        node: &other.node_id,
+        occurrence: &other.occurrences[0],
+    }];
+    let selected = |sites| {
+        vec![super::ContractProofSelection {
+            caller_position: 0,
+            sites,
+            callee: &callee,
+            caller_harness: "submit.rs",
+            proof_harness: "eligible.rs",
+            contract: artifact,
+            rust_target: &resolved,
+        }]
+    };
+    let proof = caller()
+        .with_contract_proofs(selected(&sites), &bounds, &storage)
+        .unwrap();
+    let job = proof.job();
+    assert_eq!(job.member_count(), 2);
+    let Some(super::ProofMember::Contract(contract)) = job.member(1) else {
+        panic!("the original caller owes its exact callee proof");
+    };
+    assert_eq!(contract.call_sites()[0].node, &call.node_id);
+    assert_eq!(contract.parameters().len(), 1);
+    assert_eq!(contract.contract(), artifact);
+
+    let index = fsl_foundation::RequestIndex::new(0);
+    let backend = fsl_foundation::BackendId::new("kani");
+    let read = |members: &[super::EmittedMemberScope<'_>]| {
+        job.admit_emitted_scope(index, &backend, members, &bounds, &storage)
+    };
+    let altered = [super::ContractArtifact {
+        bytes: b"different contract bytes",
+        ..artifact
+    }];
+    let mut scope = [
+        super::EmittedMemberScope {
+            anchor: None,
+            artifact: "submit.rs",
+            contracts: &artifacts,
+            entries: &[],
+        },
+        super::EmittedMemberScope {
+            anchor: None,
+            artifact: "eligible.rs",
+            contracts: &artifacts,
+            entries: &[],
+        },
+    ];
+    read(&scope).unwrap();
+    assert!(read(&scope[..1]).is_err());
+    scope[1].contracts = &altered;
+    assert!(read(&scope).is_err());
+    assert!(matches!(
+        caller().with_contract_proofs(selected(&wrong_use), &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ContractInvocation)
+    ));
 }
 
 #[test]

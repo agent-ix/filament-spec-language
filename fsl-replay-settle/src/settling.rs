@@ -10,49 +10,173 @@ use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 /// A successful verdict already classified by the linked runtime.
 pub enum LinkedMemberSuccess {
     /// Kani completed the member with positive goal evidence.
-    Kani(std::num::NonZeroU32),
+    Kani {
+        /// Successful checks attributed to the emitted proof goals.
+        goals: std::num::NonZeroU32,
+        /// Whether every cover required by this member was reached.
+        required_covers_reached: bool,
+    },
     /// Verus verified the member with the selected executable and arguments.
     Verus {
+        /// The ordered checked Rust function path verified by the run.
         function: Vec<String>,
+        /// The captured executable version and effective options.
         tool: fsl_replay_base::proof_result::VerusProofTool,
     },
 }
 
-/// Report tied to the linked invocation's original request and emitted member.
-pub struct LinkedMemberReport<'a> {
-    pub index: fsl_foundation::RequestIndex,
-    pub obligation: &'a fsl_package::ObligationIdentity,
-    pub position: usize,
-    pub artifact: &'a str,
-    pub success: LinkedMemberSuccess,
+/// A result owner for the one launch of the original checked proof.
+pub struct LinkedInvocation<'a> {
+    scope: fsl_package::AdmittedProofScope<'a>,
+    identity: std::sync::Arc<()>,
+    next: usize,
+    _storage: filament_exact::StorageLease,
+}
+
+impl<'a> LinkedInvocation<'a> {
+    /// Start the invocation before giving the tools their exact member selectors.
+    pub fn start(
+        scope: fsl_package::AdmittedProofScope<'a>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        bounds.poll()?;
+        let held = storage.reserve((2 * std::mem::size_of::<usize>()) as u64)?;
+        Ok(Self {
+            scope,
+            identity: std::sync::Arc::new(()),
+            next: 0,
+            _storage: held,
+        })
+    }
+
+    /// Issue this invocation's next member selector to the runtime.
+    pub fn next_member(&mut self) -> Option<LinkedMemberLaunch<'a>> {
+        let position = self.next;
+        let artifact = self.scope.member_artifact(position)?;
+        let contracts = self.scope.member_contracts(position)?;
+        self.next += 1;
+        Some(LinkedMemberLaunch {
+            identity: self.identity.clone(),
+            position,
+            artifact,
+            contracts,
+            contract_proofs: self.scope.contract_proofs(),
+        })
+    }
+
+    /// Borrow the original scope while classifying reports or confirming a refutation.
+    pub const fn scope(&self) -> &fsl_package::AdmittedProofScope<'a> {
+        &self.scope
+    }
+}
+
+/// The single-use member selector captured with the actual tool run.
+pub struct LinkedMemberLaunch<'a> {
+    identity: std::sync::Arc<()>,
+    position: usize,
+    artifact: &'a str,
+    contracts: &'a [fsl_package::ContractArtifact<'a>],
+    contract_proofs: &'a [fsl_package::ContractProof<'a>],
+}
+
+/// Goals attributed to one original site of a caller that uses a checked contract.
+pub struct LinkedCallChecks<'a> {
+    /// Original checked application and occurrence.
+    pub site: fsl_package::ContractCallSite<'a>,
+    /// A successful goal proves the joint reachable caller domain is covered.
+    pub caller_domain_covered: bool,
+    /// The callee preconditions held at the checked call site.
+    pub callee_preconditions_hold: bool,
+}
+
+impl LinkedMemberLaunch<'_> {
+    /// The primary emitted Rust artifact carried into this launch.
+    pub const fn artifact(&self) -> &str {
+        self.artifact
+    }
+
+    /// Consume the launch selector when the runtime classifies the actual report.
+    pub fn complete(
+        self,
+        observed_artifact: &str,
+        observed_contracts: &[fsl_package::ContractArtifact<'_>],
+        calls: &[LinkedCallChecks<'_>],
+        success: LinkedMemberSuccess,
+    ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+        let expected_calls = self
+            .contract_proofs
+            .iter()
+            .filter(|proof| proof.caller_position() == self.position)
+            .flat_map(fsl_package::ContractProof::call_sites);
+        let complete = exact_call_checks(expected_calls, calls);
+        if self.artifact != observed_artifact || self.contracts != observed_contracts || !complete {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        }
+        Ok(LinkedMemberReport {
+            identity: self.identity,
+            position: self.position,
+            success,
+        })
+    }
+}
+
+fn exact_call_checks<'a, 'site: 'a>(
+    mut expected: impl Iterator<Item = &'a fsl_package::ContractCallSite<'site>>,
+    observed: &[LinkedCallChecks<'_>],
+) -> bool {
+    let mut observed = observed.iter();
+    expected.all(|expected| {
+        observed.next().is_some_and(|observed| {
+            expected.node == observed.site.node
+                && expected.occurrence == observed.site.occurrence
+                && observed.caller_domain_covered
+                && observed.callee_preconditions_hold
+        })
+    }) && observed.next().is_none()
+}
+
+/// Successful report sealed with the actual invocation and member selector.
+pub struct LinkedMemberReport {
+    identity: std::sync::Arc<()>,
+    position: usize,
+    success: LinkedMemberSuccess,
 }
 
 /// Consume all successful reports from the linked execution and settle once.
 #[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
 pub fn settle_linked_proof(
-    scope: fsl_package::AdmittedProofScope<'_>,
-    reports: Vec<LinkedMemberReport<'_>>,
+    invocation: LinkedInvocation<'_>,
+    reports: Vec<LinkedMemberReport>,
 ) -> Result<TerminalRecord, fsl_replay_base::proof_result::TerminalRecordRefusal> {
     use fsl_replay_base::proof_result::{
         Certification, ProofBasis, TerminalRecordRefusal::WrongLinkedBasis,
     };
 
-    if reports.is_empty() || reports.len() != scope.member_count() {
+    let LinkedInvocation {
+        scope,
+        identity,
+        next,
+        _storage,
+    } = invocation;
+    if reports.is_empty() || reports.len() != scope.member_count() || next != scope.member_count() {
         return Err(WrongLinkedBasis);
     }
     let mut checks = 0u32;
     let mut verus = None;
     for (position, report) in reports.into_iter().enumerate() {
-        if scope.index() != report.index
-            || scope.obligation() != report.obligation
-            || position != report.position
-            || scope.member_artifact(position) != Some(report.artifact)
-        {
+        if !std::sync::Arc::ptr_eq(&identity, &report.identity) || position != report.position {
             return Err(WrongLinkedBasis);
         }
         match (scope.backend().as_str(), report.success) {
-            ("kani", LinkedMemberSuccess::Kani(success)) => {
-                checks = checks.checked_add(success.get()).ok_or(WrongLinkedBasis)?;
+            (
+                "kani",
+                LinkedMemberSuccess::Kani {
+                    goals,
+                    required_covers_reached: true,
+                },
+            ) => {
+                checks = checks.checked_add(goals.get()).ok_or(WrongLinkedBasis)?;
             }
             ("verus", LinkedMemberSuccess::Verus { function, tool })
                 if scope.member_count() == 1
@@ -562,6 +686,57 @@ mod tests {
     use super::*;
     use fsl_replay_base::result::WitnessArmResult;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-196-AC-12")]
+    fn linked_caller_owes_domain_and_preconditions_at_each_original_call_site() {
+        use filament_contract_model::{
+            CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole,
+        };
+        let node = CheckedNodeId {
+            package: "caller".into(),
+            path: vec![CheckedNodePathSegment::Name("eligible".into())],
+            ordinal: 0,
+        };
+        let occurrence = CheckedOccurrence {
+            role: CheckedOccurrenceRole::Expression,
+            ordinal: 4,
+        };
+        let other = CheckedOccurrence {
+            role: CheckedOccurrenceRole::Expression,
+            ordinal: 5,
+        };
+        let site = fsl_package::ContractCallSite {
+            node: &node,
+            occurrence: &occurrence,
+        };
+        let check = |site, domain, preconditions| LinkedCallChecks {
+            site,
+            caller_domain_covered: domain,
+            callee_preconditions_hold: preconditions,
+        };
+        assert!(exact_call_checks(
+            std::iter::once(&site),
+            &[check(site, true, true)]
+        ));
+        assert!(!exact_call_checks(
+            std::iter::once(&site),
+            &[check(site, false, true)]
+        ));
+        assert!(!exact_call_checks(
+            std::iter::once(&site),
+            &[check(site, true, false)]
+        ));
+        assert!(!exact_call_checks(std::iter::once(&site), &[]));
+        let foreign = fsl_package::ContractCallSite {
+            node: &node,
+            occurrence: &other,
+        };
+        assert!(!exact_call_checks(
+            std::iter::once(&site),
+            &[check(foreign, true, true)]
+        ));
+    }
 
     fn violating_replay() -> ReplayResult {
         ReplayResult::Witness(WitnessArmResult::settle_range_violation(None, Vec::new()))

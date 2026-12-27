@@ -110,11 +110,20 @@ pub(super) fn admit(
             }
         }
         Target::Post { clause, call } => {
-            let (_, anchor) = clause_entry(clause)?;
+            let (parameters, anchor) = clause_entry(clause)?;
             if anchor != call.anchor() {
                 return Err(Refusal::Binding);
             }
-            scope.operation_entry(call)?;
+            scope.fields(call)?;
+            if !scope.operation_parameters(call)? {
+                // Historical packages can still own the exact selected clause's
+                // arguments. Its result binder is never an entry assumption.
+                let first = usize::from(call.frame().result_view.is_some());
+                let parameters = parameters.get(first..).ok_or(Refusal::Binding)?;
+                scope.check_parameters(call, parameters)?;
+                scope.parameters(parameters, Some(call))?;
+            }
+            scope.authored_preconditions(call.anchor())?;
             anchor = Some(call.anchor());
         }
         Target::Frame(call) => {
@@ -166,23 +175,39 @@ fn fund(held: &mut StorageLease, bytes: usize) -> Result<(), Refusal> {
     held.resize(requested).map_err(Refusal::Stopped)
 }
 
-fn reserve<T>(
+pub(super) fn reserve<T>(
     rows: &mut Vec<T>,
     additional: usize,
     held: &mut StorageLease,
 ) -> Result<(), Refusal> {
     let needed = rows.len().checked_add(additional).ok_or_else(capacity)?;
     if needed > rows.capacity() {
+        let before = held.bytes();
+        let old_capacity = rows
+            .capacity()
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or_else(capacity)?;
         fund(
             held,
             needed
                 .checked_mul(std::mem::size_of::<T>())
                 .ok_or_else(capacity)?,
         )?;
-        rows.try_reserve_exact(additional)
-            .map_err(Refusal::Allocation)?;
+        if let Err(error) = rows.try_reserve_exact(additional) {
+            held.resize(before).map_err(Refusal::Stopped)?;
+            return Err(Refusal::Allocation(error));
+        }
+        release_vector(held, old_capacity)?;
     }
     Ok(())
+}
+
+fn release_vector(held: &mut StorageLease, bytes: usize) -> Result<(), Refusal> {
+    let remaining = held
+        .bytes()
+        .checked_sub(filament_exact::length_amount(bytes))
+        .ok_or_else(capacity)?;
+    held.resize(remaining).map_err(Refusal::Stopped)
 }
 
 struct Discard;
@@ -254,14 +279,24 @@ fn canonical_rows(
     let mut keyed = Vec::new();
     reserve(&mut keyed, rows.len(), &mut held)?;
     for row in rows.drain(..) {
+        let kind = match row["kind"].as_str() {
+            Some("effective-range") => 0,
+            Some("authored-precondition") => 1,
+            Some("state-constraint") => 2,
+            _ => return Err(Refusal::Form),
+        };
         let locus = &row["locus"];
         let bytes = canonical(locus, &mut Discard, bounds, storage)?;
         let mut key = Vec::new();
         reserve(
             &mut key,
-            usize::try_from(bytes).map_err(|_| capacity())?,
+            usize::try_from(bytes)
+                .ok()
+                .and_then(|bytes| bytes.checked_add(1))
+                .ok_or_else(capacity)?,
             &mut held,
         )?;
+        key.push(kind);
         canonical(locus, &mut key, bounds, storage)?;
         keyed.push((key, row));
     }
@@ -279,6 +314,22 @@ fn canonical_rows(
         previous = Some(key);
     }
     Ok(())
+}
+
+pub(super) fn merge_contract_scope(
+    original: &mut ProofScope,
+    callee: ProofScope,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Refusal> {
+    let held = original._storage.as_mut().ok_or(Refusal::EmittedScope)?;
+    let other = callee._storage.ok_or(Refusal::EmittedScope)?;
+    reserve(&mut original.rows, callee.rows.len(), held)?;
+    let released = callee.rows.capacity() * std::mem::size_of::<Value>();
+    held.merge(other).map_err(|_| capacity())?;
+    original.rows.extend(callee.rows);
+    release_vector(held, released)?;
+    canonical_rows(&mut original.rows, bounds, storage)
 }
 
 pub(super) fn clause_entry(
@@ -341,7 +392,9 @@ impl<'p, 'b> Scope<'p, 'b> {
             self.premises.len() + usize::from(constraint.is_some()),
             &mut self.held,
         )?;
-        self.ranges.append(&mut self.premises);
+        let premises_capacity = self.premises.capacity() * std::mem::size_of::<Value>();
+        self.ranges.extend(self.premises);
+        release_vector(&mut self.held, premises_capacity)?;
         self.ranges.extend(constraint);
         fund(
             &mut self.held,
@@ -375,9 +428,15 @@ impl<'p, 'b> Scope<'p, 'b> {
         } = expected;
         reserve(&mut self.ranges, ranges.len(), &mut self.held)?;
         reserve(&mut self.premises, premises.len(), &mut self.held)?;
+        let retained_capacity = ranges
+            .capacity()
+            .checked_add(premises.capacity())
+            .and_then(|slots| slots.checked_mul(std::mem::size_of::<Value>()))
+            .ok_or_else(capacity)?;
         self.held.merge(held).map_err(|_| capacity())?;
         self.ranges.extend(ranges);
         self.premises.extend(premises);
+        release_vector(&mut self.held, retained_capacity)?;
         self.poll()
     }
 
@@ -421,13 +480,15 @@ impl<'p, 'b> Scope<'p, 'b> {
 
     fn operation_entry(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
         self.fields(call)?;
-        self.operation_parameters(call)?;
+        if !self.operation_parameters(call)? {
+            return Err(Refusal::SourceCensus);
+        }
         self.authored_preconditions(call.anchor())
     }
 
-    fn operation_parameters(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
+    fn operation_parameters(&mut self, call: &OperationBinding<'_>) -> Result<bool, Refusal> {
         if call.frame().parameters.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let (context, operation) = crate::BarePackage::new(self.package)
             .operation_anchor_ref(call.anchor(), self.bounds, self.storage)
@@ -435,6 +496,39 @@ impl<'p, 'b> Scope<'p, 'b> {
             .ok_or(Refusal::Binding)?;
         let anchor =
             super::operation_anchor(self.package, context, operation, self.bounds, self.storage)?;
+        let model_operations = if matches!(
+            self.package
+                .node(context)
+                .and_then(|node| node.owner.as_ref()),
+            Some(CheckedNodeOwner::Model { .. })
+        ) {
+            Some(
+                self.package
+                    .model_operations_bounded(context, self.bounds, self.storage)
+                    .map_err(|error| match error {
+                        CheckedOperationReadBoundedError::Stopped(stop) => Refusal::Stopped(stop),
+                        _ => Refusal::Binding,
+                    })?,
+            )
+        } else {
+            None
+        };
+        let parameters = model_operations
+            .as_ref()
+            .map(|census| {
+                let operation = census
+                    .operations()
+                    .iter()
+                    .find(|candidate| candidate.name() == operation)
+                    .ok_or(Refusal::Binding)?;
+                if operation.parameters().len() != call.frame().parameters.len()
+                    || operation.result().is_some() != call.frame().result_view.is_some()
+                {
+                    return Err(Refusal::Binding);
+                }
+                Ok(operation.parameters())
+            })
+            .transpose()?;
         let mut held = self.storage.reserve(0).map_err(Refusal::Stopped)?;
         let mut sites = Vec::new();
         reserve(&mut sites, call.frame().parameters.len(), &mut held)?;
@@ -447,6 +541,33 @@ impl<'p, 'b> Scope<'p, 'b> {
                     != Some(CheckedNodeKind::Value(ValueForm::Parameter))
             {
                 continue;
+            }
+            let binder = self
+                .package
+                .parameter_declaration(&row.node_id)
+                .map_err(|_| Refusal::Binding)?;
+            let Some(position) = binder
+                .level
+                .parse::<usize>()
+                .ok()
+                .and_then(|level| level.checked_sub(1))
+            else {
+                continue;
+            };
+            let node = self.package.node(&row.node_id).ok_or(Refusal::Binding)?;
+            let mut mappings = call.frame().parameters.iter().filter(|mapping| {
+                mapping.name == binder.name && mapping.view.type_id == node.semantic_type
+            });
+            let Some(mapping) = mappings.next() else {
+                continue;
+            };
+            if let Some(parameters) = parameters {
+                if !parameters
+                    .get(position)
+                    .is_some_and(|parameter| parameter.name() == mapping.name.as_ref())
+                {
+                    continue;
+                }
             }
             let mut owned = false;
             for frame_site in self.package.source_map() {
@@ -462,58 +583,19 @@ impl<'p, 'b> Scope<'p, 'b> {
             if !owned {
                 continue;
             }
-            let binder = self
-                .package
-                .parameter_declaration(&row.node_id)
-                .map_err(|_| Refusal::Binding)?;
-            let position = binder
-                .level
-                .parse::<usize>()
-                .ok()
-                .and_then(|level| level.checked_sub(1))
-                .ok_or(Refusal::Binding)?;
-            let node = self.package.node(&row.node_id).ok_or(Refusal::Binding)?;
-            let mut mappings = call.frame().parameters.iter().filter(|mapping| {
-                mapping.name == binder.name && mapping.view.type_id == node.semantic_type
-            });
-            let mapping = mappings.next().ok_or(Refusal::Binding)?;
             let slot = sites.get_mut(position).ok_or(Refusal::Binding)?;
             if mappings.next().is_some() || slot.replace((row, mapping)).is_some() {
                 return Err(Refusal::Binding);
             }
         }
-        if matches!(
-            self.package
-                .node(context)
-                .and_then(|node| node.owner.as_ref()),
-            Some(CheckedNodeOwner::Model { .. })
-        ) {
-            let operations = self
-                .package
-                .model_operations_bounded(context, self.bounds, self.storage)
-                .map_err(|error| match error {
-                    CheckedOperationReadBoundedError::Stopped(stop) => Refusal::Stopped(stop),
-                    _ => Refusal::Binding,
-                })?;
-            let selected = operations
-                .operations()
-                .iter()
-                .find(|candidate| candidate.name() == operation)
-                .ok_or(Refusal::Binding)?;
-            if selected.parameters().len() != sites.len() {
-                return Err(Refusal::Binding);
-            }
-            for (expected, site) in selected.parameters().iter().zip(&sites) {
-                if !site.is_some_and(|(_, binding)| binding.name.as_ref() == expected.name()) {
-                    return Err(Refusal::Binding);
-                }
-            }
+        if sites.iter().all(Option::is_none) {
+            return Ok(false);
         }
         for site in sites {
             let (row, mapping) = site.ok_or(Refusal::Binding)?;
             self.field_at(&row.node_id, &mapping.view, None, Some(row.ordinal))?;
         }
-        Ok(())
+        Ok(true)
     }
 
     fn check_parameters(
@@ -810,6 +892,7 @@ mod tests {
         let scope = EmittedMemberScope {
             anchor: Some(&deposit),
             artifact: "deposit.rs",
+            contracts: &[],
             entries: &rows,
         };
         assert!(check_member(&scope, Some(&deposit), &rows).is_ok());
@@ -829,5 +912,30 @@ mod tests {
             check_member(&scope, Some(&deposit), rows.iter().rev()),
             Err(Refusal::EmittedScope)
         ));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-27")]
+    fn member_scope_vector_growth_releases_replaced_capacity() {
+        let width = std::mem::size_of::<u64>();
+        let storage = StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            (127 * width) as u64,
+        );
+        let mut held = storage.reserve(0).unwrap();
+        let mut rows = Vec::new();
+        for value in 0..64u64 {
+            reserve(&mut rows, 1, &mut held).unwrap();
+            rows.push(value);
+            assert_eq!(storage.live(), (rows.capacity() * width) as u64);
+        }
+        assert!(matches!(
+            reserve(&mut rows, 1, &mut held),
+            Err(Refusal::Stopped(_))
+        ));
+        assert_eq!(storage.live(), (64 * width) as u64);
+        drop(rows);
+        drop(held);
+        assert_eq!(storage.live(), 0);
     }
 }
