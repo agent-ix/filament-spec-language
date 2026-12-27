@@ -12,7 +12,7 @@ use filament_exact::Cancel;
 use fsl_eval::execution::coverage::OutsideCoverage;
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_gpu::{GpuDevice, GpuError, PreparedU32Kernel, U32Launch};
-use fsl_plan::{FunctionId, Plan, Root};
+use fsl_plan::{FunctionId, Plan, Rep, Root};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
@@ -28,8 +28,13 @@ pub enum PlanRefusal {
     #[error("the function must accept and return a Boolean")]
     Signature,
     /// A slot requires a non-Boolean representation.
-    #[error("slot {0} does not use the Boolean representation")]
-    SlotRepresentation(usize),
+    #[error("slot {slot} uses unsupported representation {representation:?}")]
+    SlotRepresentation {
+        /// Slot with the unsupported representation.
+        slot: usize,
+        /// Representation of that slot in the shared plan.
+        representation: Rep,
+    },
     /// A slot index is outside the function's slot table.
     #[error("invalid slot index {0}")]
     SlotIndex(usize),

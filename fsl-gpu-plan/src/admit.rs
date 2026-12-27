@@ -20,10 +20,14 @@ pub(super) fn function(
         return Err(PlanRefusal::Signature.into());
     }
     slot(function, *parameter)?;
-    for (index, representation) in function.slots.iter().enumerate() {
+    for (slot, &representation) in function.slots.iter().enumerate() {
         meter.visit_node()?;
-        if *representation != Rep::Boolean {
-            return Err(PlanRefusal::SlotRepresentation(index).into());
+        if representation != Rep::Boolean {
+            return Err(PlanRefusal::SlotRepresentation {
+                slot,
+                representation,
+            }
+            .into());
         }
     }
     if function

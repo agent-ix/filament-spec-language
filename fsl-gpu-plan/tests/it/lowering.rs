@@ -31,7 +31,7 @@ fn toggle_world() -> World {
         predicate IsSet using val(bit: Boolean): Boolean {
             if bit then true else false
         }
-        function Numeric using val(bit: Int[0, 1]): Int[0, 1] pure { bit }
+        function Numeric using val(bit: Int[0, 1]): Boolean pure { bit = 1 }
         function Negate using val(bit: Boolean): Boolean pure { not bit }
         post Step using v on M::Cell::step {
             IsSet(self.v = 1) = Next(pre(self.v) = 1)
@@ -55,6 +55,19 @@ fn function_index(world: &World, name: &str) -> usize {
         .find(|(_, key)| key == identity)
         .expect("the function has a checked index")
         .0
+}
+
+fn pure_objects(world: &World, ctx: &EvalContext<'_>) -> ObjectEnvironment {
+    ObjectEnvironment::new(
+        ObjectClosure::new(
+            world.package.checked().scope().types(),
+            [],
+            &[],
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the pure calls admit the empty object environment"),
+    )
 }
 
 fn invoke_native(
@@ -122,16 +135,7 @@ fn checked_transition_and_predicate_match_the_native_model() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
     let device = GpuDevice::probe().expect("the qualification host exposes CUDA");
-    let objects = ObjectEnvironment::new(
-        ObjectClosure::new(
-            world.package.checked().scope().types(),
-            [],
-            &[],
-            ctx.bounds(),
-            ctx.builder(),
-        )
-        .expect("the pure calls admit the empty object environment"),
-    );
+    let objects = pure_objects(&world, &ctx);
     let transitions = checked_transition_words(&world, &mut ctx);
     let input: Vec<_> = (0..259).map(|index| index % 2).collect();
     let limits = PrepareLimits::default();
@@ -231,9 +235,10 @@ fn unsupported_words_operations_and_transfers_fail_before_device_load() {
     let numeric = lower("Numeric");
     assert!(matches!(
         numeric,
-        Err(GpuPlanError::Refused(
-            PlanRefusal::Signature | PlanRefusal::SlotRepresentation(_)
-        ))
+        Err(GpuPlanError::Refused(PlanRefusal::SlotRepresentation {
+            representation: Rep::Int { low: 0, high: 1 },
+            ..
+        }))
     ));
     let negate = lower("Negate");
     assert!(matches!(
@@ -264,4 +269,11 @@ fn unsupported_words_operations_and_transfers_fail_before_device_load() {
         ),
         Err(GpuPlanError::Refused(PlanRefusal::Transfer(usize::MAX)))
     ));
+
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let objects = pure_objects(&world, &ctx);
+    let native =
+        [false, true].map(|input| invoke_native(&world, "Negate", &objects, &mut ctx, input));
+    assert_eq!(native, [1, 0]);
 }
