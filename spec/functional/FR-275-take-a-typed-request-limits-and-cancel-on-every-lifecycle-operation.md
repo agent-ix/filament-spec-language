@@ -99,6 +99,34 @@ identity and the profile it runs under; its limits value; `&Cancel`.
   without re-running S1 or S2, and `package`, `execute`, `analyze` and
   `monitor` run no stage up to S4 over their `CheckedPackage`.
 
+### Proof-spine boundary
+
+For the accepted linked Rust proof spine, this lifecycle contract is extended
+by the existing package-read/package and command/result-reader entry points;
+it does not introduce another public proof protocol. The FSL package reader
+owns the projection of an admitted requirement occurrence and its checked
+package into one borrowed `ProofJob<'a>`. It constructs that borrow from the
+same retained source/package selection and obligation identity. It does not
+serialize or store a second copy of the job or its facts. Source and checked
+package entry paths must produce the same semantic projection for equivalent
+admitted input.
+
+The Driver owns one limits/deadline/cancellation value for a proof request and
+passes that same value through selection, preparation, execution, replay and
+settlement. FSL does not add a proof-specific limits type or re-read a source
+or package to reconstruct a request after preparation. FSL keeps the existing
+provider registry and result reader, evaluates observations through its
+existing semantics, and emits one terminal record per native request item.
+The Driver adapts providers to FSL's registry and invokes the FSL replay entry
+after receiving typed evidence when the job requires replay.
+FSL does not import Driver or a Codegen runner. A stopped phase preserves its
+original cause and cannot produce a proof result.
+
+The shared proof route has one provider negotiation and one terminal record.
+The execution-backend choice in FR-296 continues to govern `execute` calls;
+it is not a second selector for a proof job. A proof family cannot add a
+separate request, limits object, result envelope, replay path or fallback.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -108,6 +136,8 @@ identity and the profile it runs under; its limits value; `&Cancel`.
 | FR-275-AC-3 | Calling each of the twelve operations twice with equal requests and limits returns equal outcomes. | Test (TC-755) |
 | FR-275-AC-4 | A property test over arbitrary source bytes, arbitrary trace documents and arbitrary replay request bytes calls `parse`, `check`, `monitor` and `replay`; every call returns `Ok` or a typed `StageFailure`, and no call panics. | Test (TC-756) |
 | FR-275-AC-5 | `check` over the `ParsedSource` of FR-275-AC-1 runs no S1 or S2 stage, and `package`, `execute` and `monitor` over its `CheckedPackage` run none of S1 to S4: with every limit of those stages set to zero, each call returns the outcome it returns under default limits, and no stop it returns names a setting of those stages. | Test (TC-755) |
+| FR-275-AC-6 | For equivalent admitted source and checked-package proof requests, FSL's package reader projects the same occurrence, obligation identity, target and ordered members into one borrowed job; the projection retains references to admitted owner data and exposes no serialized or independently stored copy. A mismatch or missing required binding is a named refusal before Codegen preparation. | Inspection and Test |
+| FR-275-AC-7 | One caller limits/deadline/cancellation value reaches every proof-spine phase unchanged. A stop in selection, preparation, execution or replay retains its originating phase and cause, settles no proof, and cannot be replaced by a later success. Each admitted request item receives exactly one terminal record; no proof-family fallback or second result path runs. | Test |
 
 ## Dependencies
 
