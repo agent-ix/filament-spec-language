@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice, UntranslatableLocation};
+use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_eval::execution::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntrySelection,
@@ -207,10 +207,10 @@ impl PreparedEntries for WrongValuePrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                )),
+                ),
             },
         }))
     }
@@ -289,10 +289,10 @@ impl PreparedEntries for AlternatingPrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                )),
+                ),
             },
         }))
     }
@@ -428,10 +428,7 @@ impl ExecutionBackend for LetUnsupportedBackend {
                         backend: ExecutionBackendChoice::Jit,
                         cause: filament_eval::UnsupportedCause::Untranslatable {
                             construct: outside.construct,
-                            location: match outside.location {
-                                fsl_eval::execution::coverage::CoverageLocation::Expression(location) => UntranslatableLocation::Expression(location),
-                                fsl_eval::execution::coverage::CoverageLocation::FunctionParameter { function, slot } => UntranslatableLocation::FunctionParameter { function, slot },
-                            },
+                            location: outside.location,
                         },
                     },
                 ))
@@ -457,10 +454,10 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                )),
+                ),
             },
         }))
     }
@@ -540,10 +537,10 @@ impl PreparedEntries for MutationPrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                )),
+                ),
             },
         }))
     }
@@ -691,10 +688,10 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                )),
+                ),
             },
         }))
     }
@@ -759,7 +756,7 @@ impl ExecutionBackend for NamingBackend {
                             construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                                 self.construct.into(),
                             ),
-                            location: UntranslatableLocation::Expression(ExpressionLocation::at(ExpressionOwner::Expression, &[0])),
+                            location: ExpressionLocation::at(ExpressionOwner::Expression, &[0]),
                         },
                     },
                 )
@@ -2024,10 +2021,10 @@ impl PreparedEntries for CompletingPrepared<'_> {
                 construct: filament_eval::UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: UntranslatableLocation::Expression(filament_semantic_value::location::ExpressionLocation::at(
+                location: filament_semantic_value::location::ExpressionLocation::at(
                     filament_semantic_value::location::ExpressionOwner::Expression,
                     &[],
-                )),
+                ),
             },
         }))
     }

@@ -5,7 +5,6 @@ use crate::common::{int, jitted_call, name, package_of, prepare};
 use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause, UntranslatableConstruct,
-    UntranslatableLocation,
 };
 use filament_exact::{Integer, Outcome, Value, ValueType};
 use fsl_eval::execution::{EntrySelection, PreparedEntries};
@@ -25,14 +24,14 @@ fn call(package: &CheckedPackage, site: CheckedNode<'_>) -> UnsupportedCause {
     let key = package.checker_record().checked().node_key(site).unwrap();
     UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::Operation(key.clone()),
-        location: UntranslatableLocation::Expression(site.location().clone()),
+        location: site.location().clone(),
     }
 }
 
 fn timestamp(site: CheckedNode<'_>) -> UnsupportedCause {
     UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp)),
-        location: UntranslatableLocation::Expression(site.location().clone()),
+        location: site.location().clone(),
     }
 }
 

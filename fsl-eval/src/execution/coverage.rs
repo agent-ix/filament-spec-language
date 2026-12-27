@@ -21,7 +21,7 @@ use super::{
     BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntryKind,
     EntrySelection, PrepareFailure,
 };
-use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
+use filament_exact::{Bounds, Stop, StorageBudget};
 
 /// The first checked construct outside a coverage set and its source location.
 #[derive(Debug)]
@@ -38,10 +38,14 @@ pub struct OutsideCoverage {
 pub enum CoverageLocation {
     /// A checked expression node.
     Expression(ExpressionLocation),
-    /// A function parameter, identified by checked function identity and slot.
+    /// A function parameter, identified by its function body owner and slot.
+    /// The existing expression-only unsupported-result API can expose only
+    /// the body root until it carries this parameter location directly.
     FunctionParameter {
-        /// Stable function identity from the checked signature.
-        function: NodeKey,
+        /// The owning function body root.
+        body: ExpressionLocation,
+        /// The declared function name.
+        function: String,
         /// The zero-based parameter slot.
         slot: usize,
     },
@@ -52,6 +56,18 @@ impl CoverageLocation {
     #[must_use]
     pub fn expression(location: ExpressionLocation) -> Self {
         Self::Expression(location)
+    }
+
+    /// The expression-only compatibility location used by existing
+    /// unsupported-cause APIs. A parameter result currently maps to its body
+    /// root; callers needing the parameter slot must retain this enum.
+    #[implements("FR-560-AC-8")]
+    #[must_use]
+    pub fn expression_location(&self) -> ExpressionLocation {
+        match self {
+            Self::Expression(location) => location.clone(),
+            Self::FunctionParameter { body, .. } => body.clone(),
+        }
     }
 }
 
@@ -125,26 +141,21 @@ pub fn first_outside_body_with_calls<'a>(
             first_unlisted_type(graph, &coverage.value_types, value_type, bounds, storage)?
         {
             let function = match &body.location().origin {
-                ExpressionOwner::Body { function, .. } => graph
-                    .functions()
-                    .callable(function)
-                    .map(|callable| callable.identity().clone()),
+                ExpressionOwner::Body { function, .. } => function.clone(),
                 _ => {
                     return Err(PrepareFailure::Fault(InternalFault::new(
                         "execution-coverage",
                         "function-parameter-location-has-body-owner",
                     )));
                 }
-            }
-            .ok_or_else(|| {
-                PrepareFailure::Fault(InternalFault::new(
-                    "execution-coverage",
-                    "function-parameter-identity-is-retained",
-                ))
-            })?;
+            };
             return Ok(Some(OutsideCoverage {
                 construct: UntranslatableConstruct::ValueType(Box::new(value_type)),
-                location: CoverageLocation::FunctionParameter { function, slot },
+                location: CoverageLocation::FunctionParameter {
+                    body: body.location().clone(),
+                    function,
+                    slot,
+                },
             }));
         }
     }

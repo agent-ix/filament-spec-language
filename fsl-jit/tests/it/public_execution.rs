@@ -7,7 +7,7 @@ use crate::common::{
 };
 use filament_eval::{
     Evaluation, ExecutionBackendChoice as Choice, FamilyOutcome, UnsupportedCause,
-    UntranslatableConstruct, UntranslatableLocation,
+    UntranslatableConstruct,
 };
 use filament_exact::{Integer, Outcome, Value, ValueLimits, ValueType};
 use fsl_eval::execution::{EntrySelection, PreparedEntries};
@@ -35,11 +35,11 @@ fn jit_unsupported_callee_site() {
     let site = body("caller");
     let caller = UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::Operation(checked.node_key(site).unwrap().clone()),
-        location: UntranslatableLocation::Expression(site.location().clone()),
+        location: site.location().clone(),
     };
     let stamped = UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp)),
-        location: UntranslatableLocation::Expression(body("stamped").location().clone()),
+        location: body("stamped").location().clone(),
     };
     for order in [
         ["caller", "stamped", "seven"],

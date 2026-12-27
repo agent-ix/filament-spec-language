@@ -423,7 +423,7 @@ invariant Code using v on M::Widget at current { self.code = 7 }
                 assert_eq!(entry.backend, choice);
                 let UnsupportedCause::Untranslatable {
                     construct: filament_eval::UntranslatableConstruct::ExpressionForm(form),
-                    location: filament_eval::UntranslatableLocation::Expression(location),
+                    location,
                 } = entry.cause
                 else {
                     panic!("an object read names its untranslatable checked form");

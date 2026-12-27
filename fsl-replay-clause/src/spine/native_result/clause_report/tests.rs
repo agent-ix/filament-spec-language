@@ -345,7 +345,7 @@ mod execution_refusal_tests {
             backend: ExecutionBackendChoice::Jit,
             cause: UnsupportedCause::Untranslatable {
                 construct: UntranslatableConstruct::ExpressionForm("let".to_owned()),
-                location: filament_eval::UntranslatableLocation::Expression(location()),
+                location: location(),
             },
         }));
         assert_eq!(unsupported["code"], "unimplemented_capability");
