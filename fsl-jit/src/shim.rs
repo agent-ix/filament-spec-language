@@ -36,6 +36,15 @@ pub(crate) enum FrameOp {
     FrameLeave,
 }
 
+/// Constant flags for a typed `FrameArgument` operand record.
+pub(crate) struct FrameArgumentData {
+    pub(crate) boolean: bool,
+    pub(crate) integer: bool,
+    pub(crate) target_boolean: bool,
+    pub(crate) target_integer: bool,
+    pub(crate) count_occurrence: bool,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

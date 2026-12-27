@@ -280,6 +280,54 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
 /// The immutable literal record read by `literal_shim`.
 type LiteralRecord = OperandRecord<&'static filament_exact::Value>;
 
+/// Adapt a safe kernel result into the status and halt slots read by the
+/// generated caller. Operation selection stays in the operation-specific
+/// shim; this shared path only preserves the kernel's typed result.
+fn invoke_operation(
+    frame: &mut EntryFrame<'_, '_>,
+    location: ExpressionLocation,
+    operation: impl FnOnce(&mut KernelState<'_, '_>) -> Result<i64, KernelHalt>,
+) -> i64 {
+    if let Err(stop) = frame.state.dispatch() {
+        let stop_record = frame.state.stop_record(Some(&stop));
+        frame.halt = Some(Halt::Stop(stop, location, stop_record));
+        frame.failed = 1;
+        return 0;
+    }
+    match operation(&mut frame.state) {
+        Ok(value) => value,
+        Err(KernelHalt::Stop(stop)) => {
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::LocatedStop(stop, location)) => {
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyRefused(cause)) => {
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyRefused(cause, location, stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyIncomplete(cause)) => {
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyIncomplete(cause, location, stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::Fault(invariant)) => {
+            frame.halt = Some(Halt::Fault(invariant));
+            frame.failed = 1;
+            0
+        }
+    }
+}
+
 /// Store an exact literal through its operation-specific imported symbol.
 ///
 /// # Safety
@@ -297,63 +345,99 @@ unsafe extern "C" fn literal_shim(
     let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
     // SAFETY: the pool allocation outlives the generated code and is immutable.
     let record = unsafe { &*record };
-    if let Err(stop) = frame.state.dispatch() {
-        let stop_record = frame.state.stop_record(Some(&stop));
-        frame.halt = Some(Halt::Stop(
-            stop,
-            record.meta.location.clone(),
-            stop_record,
-        ));
-        frame.failed = 1;
-        return 0;
-    }
-    match frame.state.run_literal(record.data) {
-        Ok(value) => value,
-        Err(KernelHalt::Stop(stop)) => {
-            let stop_record = frame.state.stop_record(Some(&stop));
-            frame.halt = Some(Halt::Stop(stop, record.meta.location.clone(), stop_record));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::LocatedStop(stop, location)) => {
-            let stop_record = frame.state.stop_record(Some(&stop));
-            frame.halt = Some(Halt::Stop(stop, location, stop_record));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::FamilyRefused(cause)) => {
-            let stop_record = frame.state.stop_record(None);
-            frame.halt = Some(Halt::FamilyRefused(
-                cause,
-                record.meta.location.clone(),
-                stop_record,
-            ));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::FamilyIncomplete(cause)) => {
-            let stop_record = frame.state.stop_record(None);
-            frame.halt = Some(Halt::FamilyIncomplete(
-                cause,
-                record.meta.location.clone(),
-                stop_record,
-            ));
-            frame.failed = 1;
-            0
-        }
-        Err(KernelHalt::Fault(invariant)) => {
-            frame.halt = Some(Halt::Fault(invariant));
-            frame.failed = 1;
-            0
-        }
-    }
+    invoke_operation(frame, record.meta.location.clone(), |state| {
+        state.run_literal(record.data)
+    })
 }
+
+macro_rules! typed_shim {
+    ($name:ident, $data:ty, $operation:expr) => {
+        unsafe extern "C" fn $name(
+            frame: *mut c_void,
+            record: *const OperandRecord<$data>,
+            a: i64,
+            b: i64,
+        ) -> i64 {
+            // SAFETY: generated code passes the unique active frame and the
+            // stable record address embedded during translation.
+            let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
+            // SAFETY: the record is retained by PreparedJit after Machine.
+            let record = unsafe { &*record };
+            invoke_operation(frame, record.meta.location.clone(), |state| {
+                ($operation)(state, record, a, b)
+            })
+        }
+    };
+}
+
+typed_shim!(
+    frame_start_shim,
+    filament_exact::NodeKey,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<filament_exact::NodeKey>, _, _| {
+        state.run_frame_start(&record.data)
+    }
+);
+typed_shim!(
+    frame_argument_shim,
+    crate::shim::FrameArgumentData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::FrameArgumentData>, a, b| {
+        state.run_frame_argument(record, a, b)
+    }
+);
+typed_shim!(
+    frame_enter_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.enter_frame(a)
+);
+typed_shim!(
+    frame_address_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_frame_address(a)
+);
+typed_shim!(
+    continuation_start_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_continuation_start(a)
+);
+typed_shim!(
+    continuation_store_shim,
+    usize,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<usize>, a, b| {
+        state.run_continuation_store(record.data, a, b)
+    }
+);
+typed_shim!(
+    continuation_load_shim,
+    usize,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<usize>, a, _| {
+        state.run_continuation_load(record.data, a)
+    }
+);
+typed_shim!(
+    continuation_release_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.release_continuation(a)
+);
+typed_shim!(
+    frame_leave_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.leave_frame(a)
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
 pub(crate) struct Shim {
     dispatch: FuncId,
     literal: FuncId,
+    frame_start: FuncId,
+    frame_argument: FuncId,
+    frame_enter: FuncId,
+    frame_address: FuncId,
+    continuation_start: FuncId,
+    continuation_store: FuncId,
+    continuation_load: FuncId,
+    continuation_release: FuncId,
+    frame_leave: FuncId,
 }
 
 impl Shim {
@@ -364,6 +448,16 @@ impl Shim {
     pub(crate) fn literal(&self) -> FuncId {
         self.literal
     }
+
+    pub(crate) fn frame_start(&self) -> FuncId { self.frame_start }
+    pub(crate) fn frame_argument(&self) -> FuncId { self.frame_argument }
+    pub(crate) fn frame_enter(&self) -> FuncId { self.frame_enter }
+    pub(crate) fn frame_address(&self) -> FuncId { self.frame_address }
+    pub(crate) fn continuation_start(&self) -> FuncId { self.continuation_start }
+    pub(crate) fn continuation_store(&self) -> FuncId { self.continuation_store }
+    pub(crate) fn continuation_load(&self) -> FuncId { self.continuation_load }
+    pub(crate) fn continuation_release(&self) -> FuncId { self.continuation_release }
+    pub(crate) fn frame_leave(&self) -> FuncId { self.frame_leave }
 }
 
 /// A module of generated functions and the executable memory behind them.
@@ -402,6 +496,15 @@ impl Machine {
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         builder.symbol("fsl_jit_shim", KernelTable { shim }.shim() as *const u8);
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
+        builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
+        builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
+        builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
+        builder.symbol("fsl_jit_frame_address", frame_address_shim as *const u8);
+        builder.symbol("fsl_jit_continuation_start", continuation_start_shim as *const u8);
+        builder.symbol("fsl_jit_continuation_store", continuation_store_shim as *const u8);
+        builder.symbol("fsl_jit_continuation_load", continuation_load_shim as *const u8);
+        builder.symbol("fsl_jit_continuation_release", continuation_release_shim as *const u8);
+        builder.symbol("fsl_jit_frame_leave", frame_leave_shim as *const u8);
         let mut module = JITModule::new(builder);
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
@@ -420,6 +523,15 @@ impl Machine {
         let literal = module
             .declare_function("fsl_jit_literal", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let frame_start = module.declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let frame_argument = module.declare_function("fsl_jit_frame_argument", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let frame_enter = module.declare_function("fsl_jit_frame_enter", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let frame_address = module.declare_function("fsl_jit_frame_address", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let continuation_start = module.declare_function("fsl_jit_continuation_start", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let continuation_store = module.declare_function("fsl_jit_continuation_store", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let continuation_load = module.declare_function("fsl_jit_continuation_load", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let continuation_release = module.declare_function("fsl_jit_continuation_release", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
+        let frame_leave = module.declare_function("fsl_jit_frame_leave", Linkage::Import, &literal_signature).map_err(|_| MachineError::Unavailable)?;
         Ok((
             Self {
                 module: Some(module),
@@ -427,6 +539,15 @@ impl Machine {
             Shim {
                 dispatch: id,
                 literal,
+                frame_start,
+                frame_argument,
+                frame_enter,
+                frame_address,
+                continuation_start,
+                continuation_store,
+                continuation_load,
+                continuation_release,
+                frame_leave,
             },
         ))
     }

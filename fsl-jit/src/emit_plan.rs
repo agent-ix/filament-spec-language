@@ -86,6 +86,15 @@ pub(crate) fn emit<'g>(
             targets,
             shim: shim.id(),
             literal_shim: shim.literal(),
+            frame_start_shim: shim.frame_start(),
+            frame_argument_shim: shim.frame_argument(),
+            frame_enter_shim: shim.frame_enter(),
+            frame_address_shim: shim.frame_address(),
+            continuation_start_shim: shim.continuation_start(),
+            continuation_store_shim: shim.continuation_store(),
+            continuation_load_shim: shim.continuation_load(),
+            continuation_release_shim: shim.continuation_release(),
+            frame_leave_shim: shim.frame_leave(),
             pool: &mut *pool,
             ctx,
             data,
@@ -189,6 +198,15 @@ struct Emit<'b, 'm, 'g> {
     targets: SigRef,
     shim: FuncId,
     literal_shim: FuncId,
+    frame_start_shim: FuncId,
+    frame_argument_shim: FuncId,
+    frame_enter_shim: FuncId,
+    frame_address_shim: FuncId,
+    continuation_start_shim: FuncId,
+    continuation_store_shim: FuncId,
+    continuation_load_shim: FuncId,
+    continuation_release_shim: FuncId,
+    frame_leave_shim: FuncId,
     pool: &'m mut OperandPool<'g>,
     pointer: Type,
     ctx: Value,
@@ -656,32 +674,127 @@ impl Emit<'_, '_, '_> {
     }
 
     fn shim(&mut self, id: usize, a: Value, b: Value) -> Result<Value, Failed> {
+        let Some(operation) = self.ops.get(id) else {
+            return Err(fault("jit-plan-op-index"));
+        };
+        let operands = operation.operands;
+        let location = operation.location.clone();
+        let sites = operation.sites.clone();
         if let Some(Operation {
             kind: ShimOp::Kernel(fsl_plan::KernelOp::Literal(value)),
-            operands,
-            location,
-            sites,
+            ..
         }) = self.ops.get(id)
         {
-            let record = self.pool.retain(OperandRecord {
-                data: *value,
-                meta: OperandMeta {
-                    operands: *operands,
-                    location: location.clone(),
-                    sites: sites.clone(),
-                },
-            });
-            let record = self.builder.ins().iconst(self.pointer, record as i64);
-            let function = self
-                .module
-                .declare_func_in_func(self.literal_shim, self.builder.func);
-            let call = self
-                .builder
-                .ins()
-                .call(function, &[self.ctx, record, a, b]);
-            let value = self.builder.inst_results(call)[0];
-            self.leave_on_failure();
-            return Ok(value);
+            return self.typed_call(
+                self.literal_shim,
+                *value,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Frame(kind),
+            ..
+        }) = self.ops.get(id)
+        {
+            return match kind {
+                FrameOp::FrameStart { callee } => self.typed_call(
+                    self.frame_start_shim,
+                    callee.clone(),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::FrameArgument {
+                    boolean,
+                    integer,
+                    target_boolean,
+                    target_integer,
+                    count_occurrence,
+                } => self.typed_call(
+                    self.frame_argument_shim,
+                    crate::shim::FrameArgumentData {
+                        boolean: *boolean,
+                        integer: *integer,
+                        target_boolean: *target_boolean,
+                        target_integer: *target_integer,
+                        count_occurrence: *count_occurrence,
+                    },
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::FrameEnter => self.typed_call(
+                    self.frame_enter_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::FrameAddress => self.typed_call(
+                    self.frame_address_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::ContinuationStart => self.typed_call(
+                    self.continuation_start_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::ContinuationStore { slot } => self.typed_call(
+                    self.continuation_store_shim,
+                    *slot,
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::ContinuationLoad { slot } => self.typed_call(
+                    self.continuation_load_shim,
+                    *slot,
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::ContinuationRelease => self.typed_call(
+                    self.continuation_release_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+                FrameOp::FrameLeave => self.typed_call(
+                    self.frame_leave_shim,
+                    (),
+                    operands,
+                    location,
+                    sites,
+                    a,
+                    b,
+                ),
+            };
         }
         let index = i64::try_from(id).map_err(|_| fault("jit-plan-op-index"))?;
         let function = self
@@ -693,6 +806,35 @@ impl Emit<'_, '_, '_> {
         self.leave_on_failure();
         Ok(value)
     }
+
+    fn typed_call<T: Send + Sync + 'g>(
+        &mut self,
+        shim: FuncId,
+        data: T,
+        operands: [Repr; 2],
+        location: ExpressionLocation,
+        sites: [Option<ExpressionLocation>; 2],
+        a: Value,
+        b: Value,
+    ) -> Result<Value, Failed> {
+        let record = self.pool.retain(OperandRecord {
+            data,
+            meta: OperandMeta {
+                operands,
+                location,
+                sites,
+            },
+        });
+        let address = i64::try_from(record as usize)
+            .map_err(|_| fault("jit-operand-record-address"))?;
+        let record = self.builder.ins().iconst(self.pointer, address);
+        let function = self.module.declare_func_in_func(shim, self.builder.func);
+        let call = self.builder.ins().call(function, &[self.ctx, record, a, b]);
+        let value = self.builder.inst_results(call)[0];
+        self.leave_on_failure();
+        Ok(value)
+    }
+
 
     fn leave_on_failure(&mut self) {
         let failed =

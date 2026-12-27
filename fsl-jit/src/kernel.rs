@@ -29,7 +29,8 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 
 use crate::invariant::JitInvariant;
-use crate::shim::{divide, FrameOp, Op, ShimOp};
+use crate::operand_pool::OperandRecord;
+use crate::shim::{divide, FrameArgumentData, FrameOp, Op, ShimOp};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
@@ -155,12 +156,12 @@ fn held(values: &[StorageBox<Value>], handle: i64) -> Result<StorageBox<Value>, 
 
 /// A bounded integer operand: a register word, or an exact table value.
 fn integer_operand(
-    op: &Op<'_>,
+    operands: [Repr; 2],
     values: &[StorageBox<Value>],
     word: i64,
     position: usize,
 ) -> Result<Operand, Halt> {
-    match op.operands[position] {
+    match operands[position] {
         Repr::Register => Ok(Operand::Built(Value::Integer(Integer::from(word)))),
         Repr::Handle => {
             let operand = Operand::Held(held(values, word)?);
@@ -172,7 +173,7 @@ fn integer_operand(
 
 /// An operand carried as a Boolean word, a bounded integer, or a table handle.
 fn scalar_operand(
-    op: &Op<'_>,
+    operands: [Repr; 2],
     values: &[StorageBox<Value>],
     (word, position): (i64, usize),
     (boolean, integer): (bool, bool),
@@ -180,7 +181,7 @@ fn scalar_operand(
     if boolean {
         Ok(Operand::Built(Value::Boolean(word != 0)))
     } else if integer {
-        integer_operand(op, values, word, position)
+        integer_operand(operands, values, word, position)
     } else {
         Ok(Operand::Held(held(values, word)?))
     }
@@ -565,7 +566,7 @@ impl<'a, 'e> KernelState<'a, 'e> {
     }
 
     #[implements("FR-560-AC-2", "NFR-130-AC-5")]
-    fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
+    pub(crate) fn enter_frame(&mut self, frame: i64) -> Result<i64, Halt> {
         let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
         let occurrences = self
             .call_argument_occurrences
@@ -683,6 +684,142 @@ impl KernelState<'_, '_> {
         store(&mut self.values, self.exec, value)
     }
 
+    pub(crate) fn run_frame_start(&mut self, callee: &NodeKey) -> Result<i64, Halt> {
+        let index = self.call_argument_occurrences.len();
+        self.call_callees.push(callee.clone());
+        self.call_argument_occurrences.push(Vec::new());
+        self.call_slots.push(Vec::new());
+        Ok(i64::try_from(index).unwrap_or(i64::MAX))
+    }
+
+    pub(crate) fn run_frame_argument(
+        &mut self,
+        record: &OperandRecord<FrameArgumentData>,
+        frame_word: i64,
+        value_word: i64,
+    ) -> Result<i64, Halt> {
+        let OperandRecord { data, meta } = record;
+        let index = usize::try_from(frame_word)
+            .map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let argument = scalar_operand(
+            meta.operands,
+            &self.values,
+            (value_word, 1),
+            (data.boolean, data.integer),
+        )?;
+        let slot = if data.target_boolean {
+            match argument.get() {
+                Value::Boolean(value) => i64::from(*value),
+                _ => return Err(Halt::Fault("jit-call-boolean-argument-kind")),
+            }
+        } else if data.target_integer {
+            match argument.get() {
+                Value::Integer(value) => analysis()
+                    .to_i64(value)
+                    .ok_or(Halt::Fault("jit-call-integer-argument-fits"))?,
+                _ => return Err(Halt::Fault("jit-call-integer-argument-kind")),
+            }
+        } else if matches!(meta.operands[1], Repr::Handle) {
+            value_word
+        } else {
+            store(&mut self.values, self.exec, argument.get())?
+        };
+        let occurrences = if data.count_occurrence {
+            argument
+                .get()
+                .occ(self.exec.bounds(), self.exec.builder())
+                .map_err(Halt::Stop)?
+                .to_u64()
+        } else {
+            Some(0)
+        };
+        self.call_argument_occurrences
+            .get_mut(index)
+            .ok_or(Halt::Fault("jit-call-frame-index"))?
+            .push(occurrences);
+        self.call_slots
+            .get_mut(index)
+            .ok_or(Halt::Fault("jit-call-frame-index"))?
+            .push(slot);
+        Ok(0)
+    }
+
+    pub(crate) fn run_frame_address(&mut self, frame_word: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(frame_word)
+            .map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+        let slots = self
+            .call_slots
+            .get_mut(index)
+            .ok_or(Halt::Fault("jit-call-frame-index"))?;
+        Ok(i64::try_from(slots.as_mut_ptr() as usize)
+            .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
+    }
+
+    pub(crate) fn run_continuation_start(&mut self, count_word: i64) -> Result<i64, Halt> {
+        let count = usize::try_from(count_word).map_err(|_| continuation_capacity())?;
+        let slot_bytes = count
+            .checked_mul(std::mem::size_of::<i64>())
+            .ok_or_else(continuation_capacity)?;
+        let record_bytes = std::mem::size_of::<ContinuationRecord>();
+        let bytes = slot_bytes
+            .checked_add(record_bytes)
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(continuation_capacity)?;
+        let lease = self.exec.builder().reserve(bytes)?;
+        let index = i64::try_from(self.continuations.len()).map_err(|_| continuation_capacity())?;
+        let total = self
+            .continuations
+            .len()
+            .checked_add(1)
+            .and_then(|count| count.checked_mul(record_bytes))
+            .ok_or_else(continuation_capacity)?;
+        self.continuations
+            .try_reserve(1)
+            .map_err(|_| continuation_allocation(total))?;
+        let mut slots = Vec::new();
+        slots
+            .try_reserve_exact(count)
+            .map_err(|_| continuation_allocation(slot_bytes))?;
+        slots.resize(count, 0);
+        self.continuations.push(ContinuationRecord {
+            base_call_depth: self.call_frames.len(),
+            slots,
+            _lease: lease,
+        });
+        Ok(index)
+    }
+
+    pub(crate) fn run_continuation_store(
+        &mut self,
+        slot_index: usize,
+        continuation_word: i64,
+        value_word: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(continuation_word)
+            .map_err(|_| Halt::Fault("jit-continuation-index"))?;
+        let slot = self
+            .continuations
+            .get_mut(index)
+            .and_then(|record| record.slots.get_mut(slot_index))
+            .ok_or(Halt::Fault("jit-continuation-slot-present"))?;
+        *slot = value_word;
+        Ok(0)
+    }
+
+    pub(crate) fn run_continuation_load(
+        &mut self,
+        slot_index: usize,
+        continuation_word: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(continuation_word)
+            .map_err(|_| Halt::Fault("jit-continuation-index"))?;
+        self.continuations
+            .get(index)
+            .and_then(|record| record.slots.get(slot_index))
+            .copied()
+            .ok_or(Halt::Fault("jit-continuation-slot-present"))
+    }
+
     /// Run `op` on the operands `a` and `b`.
     #[implements(
         "FR-560-AC-2",
@@ -742,7 +879,7 @@ impl KernelState<'_, '_> {
             }
             ShimOp::Kernel(OpKind::Literal(value)) => store(values, exec, value),
             ShimOp::Kernel(OpKind::MaterializeInteger) => {
-                let operand = integer_operand(op, values, a, 0)?;
+                let operand = integer_operand(op.operands, values, a, 0)?;
                 store(values, exec, operand.get())
             }
             ShimOp::Kernel(OpKind::UnboxInteger) => match &*held(values, a)? {
@@ -766,7 +903,7 @@ impl KernelState<'_, '_> {
                 count_occurrence,
             }) => {
                 let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-                let argument = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?;
+                let argument = scalar_operand(op.operands, values, (b, 1), (*boolean, *is_integer))?;
                 let slot = if *target_boolean {
                     match argument.get() {
                         Value::Boolean(value) => i64::from(*value),
@@ -940,7 +1077,7 @@ impl KernelState<'_, '_> {
                     .ok()
                     .filter(|index| *index < builders.len())
                     .ok_or(Halt::Fault("jit-builder-handle-is-valid"))?;
-                let value = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?
+                let value = scalar_operand(op.operands, values, (b, 1), (*boolean, *is_integer))?
                     .into_owned(exec)?;
                 builders[index].push(value);
                 Ok(a)
@@ -1050,16 +1187,16 @@ impl KernelState<'_, '_> {
                 }
             }
             ShimOp::Kernel(OpKind::SequenceBound) => {
-                let operand = integer_operand(op, values, a, 0)?;
+                let operand = integer_operand(op.operands, values, a, 0)?;
                 let integer = operand.integer()?;
                 bounds.check(LimitKind::IntegerBits, integer.magnitude_bits())?;
                 Ok(a)
             }
             ShimOp::Kernel(OpKind::SequenceStart) => {
-                let low = integer_operand(op, values, a, 0)?
+                let low = integer_operand(op.operands, values, a, 0)?
                     .integer()?
                     .checked_copy(bounds, exec.builder())?;
-                let high = integer_operand(op, values, b, 1)?
+                let high = integer_operand(op.operands, values, b, 1)?
                     .integer()?
                     .checked_copy(bounds, exec.builder())?;
                 let index = i64::try_from(sequences.len())
@@ -1105,7 +1242,7 @@ impl KernelState<'_, '_> {
                     .ok()
                     .filter(|index| *index < sequences.len())
                     .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
-                let value = scalar_operand(op, values, (b, 1), (*boolean, *is_integer))?
+                let value = scalar_operand(op.operands, values, (b, 1), (*boolean, *is_integer))?
                     .into_owned(exec)?;
                 sequences[index].results.push(value);
                 Ok(a)
@@ -1121,8 +1258,8 @@ impl KernelState<'_, '_> {
                 store(values, exec, &formed)
             }
             ShimOp::Kernel(OpKind::Arithmetic(operator)) => {
-                let left = integer_operand(op, values, a, 0)?;
-                let right = integer_operand(op, values, b, 1)?;
+                let left = integer_operand(op.operands, values, a, 0)?;
+                let right = integer_operand(op.operands, values, b, 1)?;
                 let (left, right) = (left.integer()?, right.integer()?);
                 #[cfg(feature = "test-support")]
                 INTEGER_ARITHMETIC_CALLS.with(|calls| {
@@ -1263,7 +1400,7 @@ impl KernelState<'_, '_> {
                 integer_result,
             }) => {
                 let source =
-                    scalar_operand(op, values, (a, 0), (*source_boolean, *source_integer))?;
+                    scalar_operand(op.operands, values, (a, 0), (*source_boolean, *source_integer))?;
                 let converted = convert_exact_scalar(
                     types,
                     operand,
@@ -1312,7 +1449,7 @@ impl KernelState<'_, '_> {
                 let spec = Spec::new(*shape, value_type);
                 let identity = if *has_identity {
                     Some(
-                        scalar_operand(op, values, (b, 1), (*identity_boolean, *identity_integer))?
+                        scalar_operand(op.operands, values, (b, 1), (*identity_boolean, *identity_integer))?
                             .into_owned(exec)?,
                     )
                 } else {
@@ -1386,7 +1523,7 @@ impl KernelState<'_, '_> {
             }) => {
                 let index = iteration_index(iterations, a)?;
                 let result =
-                    scalar_operand(op, values, (b, 1), (*result_boolean, *result_integer))?
+                    scalar_operand(op.operands, values, (b, 1), (*result_boolean, *result_integer))?
                         .into_owned(exec)?;
                 let spec = Spec::new(*shape, value_type);
                 let mut decimal_loss = None;
@@ -1485,7 +1622,7 @@ impl KernelState<'_, '_> {
                 item_boolean,
                 item_integer,
             }) => {
-                let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
+                let item = scalar_operand(op.operands, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-contains-collection-is-covered"));
@@ -1516,7 +1653,7 @@ impl KernelState<'_, '_> {
                 }
             }
             ShimOp::Kernel(OpKind::Index) => {
-                let position = integer_operand(op, values, b, 1)?;
+                let position = integer_operand(op.operands, values, b, 1)?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-index-collection-is-covered"));
@@ -1553,7 +1690,7 @@ impl KernelState<'_, '_> {
                 item_boolean,
                 item_integer,
             }) => {
-                let item = scalar_operand(op, values, (b, 1), (*item_boolean, *item_integer))?;
+                let item = scalar_operand(op.operands, values, (b, 1), (*item_boolean, *item_integer))?;
                 let collection = held(values, a)?;
                 let Value::Collection(collection) = &*collection else {
                     return Err(Halt::Fault("jit-remove-one-collection-is-covered"));
@@ -1615,7 +1752,7 @@ impl KernelState<'_, '_> {
                 store(values, exec, &size)
             }
             ShimOp::Kernel(OpKind::Negate) => {
-                let operand = integer_operand(op, values, a, 0)?;
+                let operand = integer_operand(op.operands, values, a, 0)?;
                 let result = completed(evaluate_integer_arithmetic(
                     IntegerArithmetic::Negate(operand.integer()?),
                     None,
@@ -1628,8 +1765,8 @@ impl KernelState<'_, '_> {
                 operator,
                 selection,
             }) => {
-                let left = integer_operand(op, values, a, 0)?;
-                let right = integer_operand(op, values, b, 1)?;
+                let left = integer_operand(op.operands, values, a, 0)?;
+                let right = integer_operand(op.operands, values, b, 1)?;
                 let outcome = divide(
                     *operator,
                     selection.as_ref(),
@@ -1641,8 +1778,8 @@ impl KernelState<'_, '_> {
                 store(values, exec, &Value::Integer(completed(outcome)?))
             }
             ShimOp::Kernel(OpKind::ExactDivide(domain)) => {
-                let left = integer_operand(op, values, a, 0)?;
-                let right = integer_operand(op, values, b, 1)?;
+                let left = integer_operand(op.operands, values, a, 0)?;
+                let right = integer_operand(op.operands, values, b, 1)?;
                 let left =
                     Rational::from_parts(left.integer()?, &Integer::one(), bounds, exec.builder())?;
                 let right = Rational::from_parts(
@@ -1663,8 +1800,8 @@ impl KernelState<'_, '_> {
                 let storage = exec.builder();
                 let outcome = match kind {
                     OrderedKind::Integers => {
-                        let left = integer_operand(op, values, a, 0)?;
-                        let right = integer_operand(op, values, b, 1)?;
+                        let left = integer_operand(op.operands, values, a, 0)?;
+                        let right = integer_operand(op.operands, values, b, 1)?;
                         order_numbers(
                             *operator,
                             OrderedOperands::Integers(left.integer()?, right.integer()?),
@@ -1726,9 +1863,9 @@ impl KernelState<'_, '_> {
                 right_boolean,
                 right_integer,
             }) => {
-                let left = scalar_operand(op, values, (a, 0), (*left_boolean, *left_integer))
+                let left = scalar_operand(op.operands, values, (a, 0), (*left_boolean, *left_integer))
                     .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
-                let right = scalar_operand(op, values, (b, 1), (*right_boolean, *right_integer))
+                let right = scalar_operand(op.operands, values, (b, 1), (*right_boolean, *right_integer))
                     .map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?;
                 let holds = completed(checked.evaluate(
                     types,
@@ -1753,7 +1890,7 @@ impl KernelState<'_, '_> {
                 Ok(i64::from(completed(evaluate_boolean(decided, bounds))?))
             }
             ShimOp::Kernel(OpKind::Coerce(target)) => {
-                let operand = integer_operand(op, values, a, 0)?;
+                let operand = integer_operand(op.operands, values, a, 0)?;
                 let contained = target
                     .try_contains_bounded(
                         operand.integer()?,
@@ -1785,7 +1922,7 @@ impl KernelState<'_, '_> {
     }
 
     #[implements("FR-1056-AC-3")]
-    fn leave_frame(&mut self, frame: i64) -> Result<i64, Halt> {
+    pub(crate) fn leave_frame(&mut self, frame: i64) -> Result<i64, Halt> {
         let index = usize::try_from(frame).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
         let opened = self.leave_innermost()?;
         if opened != index {
@@ -1796,7 +1933,7 @@ impl KernelState<'_, '_> {
 
     /// Release the latest continuation and the activations it owns.
     #[implements("FR-1056-AC-3")]
-    fn release_continuation(&mut self, index: i64) -> Result<i64, Halt> {
+    pub(crate) fn release_continuation(&mut self, index: i64) -> Result<i64, Halt> {
         let index = usize::try_from(index).map_err(|_| Halt::Fault("jit-continuation-index"))?;
         if self.continuations.len().checked_sub(1) != Some(index) {
             return Err(Halt::Fault("jit-continuation-is-innermost"));
