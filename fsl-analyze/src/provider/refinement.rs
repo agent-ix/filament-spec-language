@@ -11,6 +11,7 @@ use super::{
     ToolFailure,
 };
 use crate::analyze::{AnalyzeLimits, AnalyzeRefusal, ClaimItem, Engines, ItemForm, TemporalItem};
+use fsl_engine_kernel::model_check::refinement_kernel::subject::abstract_universes;
 use fsl_replay::settle::model_check::step_records::settle_linked_refinement_proof;
 use fsl_replay::{
     encode_refinement_query, CertificateCheckLimits, CrossCheckRun, InconclusiveCause,
@@ -310,7 +311,7 @@ pub(crate) fn item<'a>(
     let Some(ItemForm::Temporal(form)) = &item.form else {
         return None;
     };
-    let (_, facts) = package
+    let (refinement, facts) = package
         .checker_record()
         .refinement_emitting(item.claim.node())?;
     let initial = facts.step_simulations().first()?;
@@ -328,17 +329,29 @@ pub(crate) fn item<'a>(
     {
         return None;
     }
+    let concrete_universes = binding
+        .universes
+        .iter()
+        .filter(|universe| universe.population.package == facts.concrete_model_selection().identity)
+        .map(|universe| RefinementUniverse::new(universe.population.clone(), universe.keys.clone()))
+        .collect();
+    let refinement = fsl_replay::SourceRefinement::new(refinement, facts);
+    let mapped_universes = abstract_universes(&refinement, &binding.universes)
+        .ok()?
+        .into_iter()
+        .map(|universe| RefinementUniverse::new(universe.population, universe.keys))
+        .collect();
     let concrete = subject(
         binding,
         binding.initial.clone(),
-        &facts.concrete_model_selection().identity,
+        concrete_universes,
         form,
         limits,
     );
     let abstract_ = subject(
         binding,
         form.abstract_initial.clone()?,
-        &facts.abstract_model_selection().identity,
+        mapped_universes,
         form,
         limits,
     );
@@ -367,7 +380,7 @@ pub(crate) fn item<'a>(
 fn subject<'a>(
     binding: &SubjectBinding<'a>,
     initial: Vec<DocumentRef>,
-    identity: &str,
+    universes: Vec<RefinementUniverse>,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
 ) -> RefinementQuerySubject<'a> {
@@ -375,14 +388,7 @@ fn subject<'a>(
         binding.packages,
         binding.snapshots,
         initial,
-        binding
-            .universes
-            .iter()
-            .filter(|universe| universe.population.package == identity)
-            .map(|universe| {
-                RefinementUniverse::new(universe.population.clone(), universe.keys.clone())
-            })
-            .collect(),
+        universes,
         form.max_candidates,
         limits.subject.emit,
     );

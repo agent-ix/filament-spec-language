@@ -544,7 +544,7 @@ fn mixed_linked_provider_retains_indices_limits_and_post_probe_loss() {
             ));
         } else {
             assert!(matches!(other.value(), TerminalValue::Unsupported(_)));
-            assert_eq!(other.diagnostic_detail().unwrap()["form"], "induction");
+            assert_eq!(other.disposition_detail().unwrap()["form"], "induction");
         }
     }
 }

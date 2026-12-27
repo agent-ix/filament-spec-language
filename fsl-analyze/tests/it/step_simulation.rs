@@ -135,7 +135,7 @@ impl fsl_analyze::provider::ExternalProvider for LinkedRefinement {
 #[test]
 #[trace("FR-950-AC-6", "FR-146-AC-8", "FSpec-FR-009-AC-27")]
 fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker() {
-    use crate::refinement_fixture::{unit_text, SPEC};
+    use crate::refinement_fixture::unit_text;
     use filament_checked::model::capability::Capability;
     use fsl_analyze::analyze::{
         analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Engine, Engines,
@@ -189,7 +189,6 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         .unwrap();
     let index = RequestIndex::new(7);
     let concrete = world.concrete_request();
-    let abstract_ = world.request(SPEC, vec![world.abstract_initial()]);
     let item = ClaimItem {
         request_index: index,
         claim,
@@ -202,7 +201,7 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         options: Default::default(),
         form: Some(ItemForm::Temporal(TemporalItem {
             item_kind: ItemKind::Refinement,
-            abstract_initial: Some(abstract_.initial),
+            abstract_initial: Some(vec![world.abstract_initial()]),
             ..TemporalItem::default()
         })),
     };
@@ -215,11 +214,7 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
                 packages: world.package_provision(),
                 snapshots: world.snapshot_provision(),
                 initial: concrete.initial,
-                universes: concrete
-                    .universes
-                    .into_iter()
-                    .chain(abstract_.universes)
-                    .collect(),
+                universes: concrete.universes,
             },
             provision: SourceProvision::single(
                 package.checker_record().source(),
