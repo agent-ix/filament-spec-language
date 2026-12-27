@@ -1796,13 +1796,17 @@ fn run_with_providers(
 }
 
 #[test]
-#[trace("FR-1037-AC-4")]
+#[trace("FR-1037-AC-4", "FSpec-TC-2038", "FSpec-FR-823-AC-4")]
 fn native_plan_grammar_refusals_retain_completed_package_stage() {
     let state_plan = plan_unit("Int[0, 1]", "", "Reach.length >= 0");
     let hybrid = tank_unit("Reach.final.mode = Tank::Mode::Drain");
+    let pick = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        type Digit = Int[0, 9];\n\
+        synthesis Pick using v grammar Digit domain Digit satisfies { Pick = 7 };";
     for (unit, with_model, member, cause, path, hint) in [
         (
-            &state_plan,
+            state_plan.as_str(),
             true,
             json!({"declaration": "Reach"}),
             "missing-member",
@@ -1810,7 +1814,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "Add the required member to the request document.",
         ),
         (
-            &hybrid,
+            hybrid.as_str(),
             false,
             tank_member(None),
             "missing-member",
@@ -1818,11 +1822,27 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             "Add the required member to the request document.",
         ),
         (
-            &hybrid,
+            hybrid.as_str(),
             false,
             json!({"declaration": "Reach", "initial": "must-not-be-read.json", "dwell_grid": rational("1", "1")}),
             "unknown-member",
             "/request/synthesis/initial",
+            "Remove the member that this request format does not define.",
+        ),
+        (
+            pick,
+            false,
+            json!({"declaration": "Pick", "i2": {"steps": 1}}),
+            "unknown-member",
+            "/request/synthesis/i2",
+            "Remove the member that this request format does not define.",
+        ),
+        (
+            pick,
+            false,
+            json!({"declaration": "Pick", "i2": {"work_units": 1}}),
+            "unknown-member",
+            "/request/synthesis/i2",
             "Remove the member that this request format does not define.",
         ),
     ] {

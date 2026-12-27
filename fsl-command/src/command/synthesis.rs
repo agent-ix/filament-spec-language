@@ -1101,6 +1101,7 @@ impl Requested {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
+        let mut early = object.clone();
         let requested = Self {
             declaration,
             member,
@@ -1108,20 +1109,24 @@ impl Requested {
         // Validate the closed union of request members before source intake.
         // The checked declaration, never the presence of a file member,
         // determines whether the request selects value or plan synthesis.
-        let mut early = requested.member.clone();
+        // Requests without an initial snapshot defer I2 members to the
+        // selected declaration. Value synthesis rejects the whole object.
+        if !requested.has_initial() {
+            early.remove("i2");
+        }
         if let Some(limits) = early.get_mut("limits").and_then(Value::as_object_mut) {
             if limits.contains_key("max_candidates") {
                 read_limit(limits, "max_candidates", DEFAULT_MAX_CANDIDATES)?;
                 limits.remove("max_candidates");
             }
             // A plan request (it names `initial`) has no `max_steps` member.
-            if requested.member.get("initial").is_none() && limits.contains_key("max_steps") {
+            if !requested.has_initial() && limits.contains_key("max_steps") {
                 read_limit(limits, "max_steps", DEFAULT_MAX_WORK)?;
                 limits.remove("max_steps");
             }
         }
         super::plan_request::PlanRequest::read(
-            &early,
+            &Value::Object(early),
             "/request/synthesis",
             ctx.bounds(),
             ctx.builder(),
