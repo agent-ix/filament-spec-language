@@ -911,73 +911,76 @@ fn the_state_key_is_the_simulation_state_envelope() {
 }
 
 /// FR-101-AC-21 (TC-1417): the checked bounded scalar layout is a bijection
-/// with canonical model-state bytes over a generated 201-state family.
+/// with canonical model-state bytes over 201 states reached from one root.
 #[trace("TC-1417", "FR-101-AC-21")]
 #[test]
 fn checked_packed_states_round_trip_to_the_same_canonical_keys() {
-    let mut world = world_with_level_bound(Vec::new(), "", 200);
-    let initial: Vec<_> = (0..=200)
-        .map(|value| world.start(&format!("s{value}"), &[Obj("c1", value, 0, None)]))
-        .collect();
-    let system = system(&world, initial, &["c1", "c2"]);
+    const LAST: u64 = 200;
+    let clauses = format!(
+        "pre CanInc using v on M::Counter::increment {{ self.value < {LAST} }}\n\
+         post Inc using v on M::Counter::increment {{ self.value - pre(self.value) = 1 }}"
+    );
+    let mut world = world_with_level_bound(vec![increment()], &clauses, LAST);
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![initial], &["c1", "c2"]);
     let bounds = route::bounds();
-    let ctx = route::root(&bounds);
+    let mut ctx = route::root(&bounds);
     let layout = system
         .packed_layout(&ctx)
         .expect("the layout is formed within the route bounds")
         .expect("bounded fields and finite object universes have a layout");
-    let states = system
-        .try_initial(&mut route::root(&route::bounds()))
+    let mut initial = system
+        .try_initial(&mut ctx)
         .expect("the fixture native initial domain constructs");
-    let packed: Vec<_> = states
-        .iter()
-        .map(|state| {
-            system
-                .pack_state(state, &ctx)
-                .expect("the state packs within the route bounds")
-                .expect("the state is in the layout")
-        })
-        .collect();
-    let canonical: Vec<_> = states
-        .iter()
-        .map(|state| {
-            system
-                .state_key(state, Default::default(), &route::root(&route::bounds()))
-                .expect("key")
-                .0
-        })
-        .collect();
+    assert_eq!(initial.len(), 1, "only the lower endpoint is seeded");
+    let mut state = initial.pop().expect("the initial state");
+    let mut records = Vec::new();
 
-    for ((state, packed_state), key) in states.iter().zip(&packed).zip(&canonical) {
+    for expected in 0..=LAST {
+        assert_eq!(
+            int_field(state.state(), "c1", "value"),
+            expected.to_string()
+        );
+        let packed = system
+            .pack_state(&state, &ctx)
+            .expect("the state packs within the route bounds")
+            .expect("the reached state is in the layout");
+        let (_, key) = system
+            .state_key(&state, Default::default(), &ctx)
+            .expect("the reached state has a canonical key");
         let unpacked = layout
-            .unpack(packed_state, ctx.bounds(), ctx.builder())
+            .unpack(&packed, ctx.bounds(), ctx.builder())
             .expect("the packed state unpacks within the route bounds")
             .expect("packed state unpacks");
-        let Value::Integer(unpacked_value) =
-            &*unpacked.populations[&counters()]["c1"].fields[&field("value")]
-        else {
-            panic!("unpacked value remains an integer");
-        };
-        let Value::Integer(source_value) =
-            &*state.state().populations[&counters()]["c1"].fields[&field("value")]
-        else {
-            panic!("source value remains an integer");
-        };
-        assert_eq!(unpacked_value, source_value);
+        assert_eq!(int_field(&unpacked, "c1", "value"), expected.to_string());
         assert_eq!(
             system
-                .packed_state_key(packed_state, &ctx)
+                .packed_state_key(&packed, &ctx)
                 .expect("canonical key")
                 .expect("the packed state is in the layout")
                 .as_bytes(),
-            key,
+            key.as_bytes(),
         );
+        records.push((packed, key));
+
+        let mut successors = system
+            .successors(&state, &mut ctx)
+            .expect("the checked counter expands")
+            .successors;
+        if expected == LAST {
+            assert!(successors.is_empty(), "the upper endpoint is terminal");
+        } else {
+            assert_eq!(successors.len(), 1, "one checked step from {expected}");
+            let (_, next) = successors.pop().expect("the next counter state");
+            state = next;
+        }
     }
-    for left in 0..packed.len() {
-        for right in 0..packed.len() {
+    for (left, (left_packed, left_key)) in records.iter().enumerate() {
+        for (right, (right_packed, right_key)) in records.iter().enumerate() {
             assert_eq!(
-                packed[left] == packed[right],
-                canonical[left] == canonical[right]
+                left_packed == right_packed,
+                left_key.as_bytes() == right_key.as_bytes(),
+                "counter values {left} and {right}",
             );
         }
     }
