@@ -71,6 +71,8 @@ use arch_lint::walk::UseLeafKind;
 pub(crate) const FSL_ABOVE_CORE: &[&str] = &[
     "filament-spec-language",
     "fsl-analyze",
+    "fsl-gpu",
+    "fsl-gpu-plan",
     "fsl-inspect",
     "fsl-jit",
     "fsl-plan",

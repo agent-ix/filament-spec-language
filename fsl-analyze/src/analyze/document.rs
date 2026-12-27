@@ -4092,6 +4092,8 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         );
         set(limits.max_walk_steps, &mut item.limits.max_walk_steps);
         item.max_clocks = limits.max_clocks;
+        item.smt_max_solver_steps = limits.max_solver_steps;
+        item.smt_max_solver_time = limits.max_solver_time;
         item.max_check_work = limits.max_check_work;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
@@ -6560,6 +6562,29 @@ fn with_settlement<'a, R>(
                         })?
                     } else {
                         match non_proof_status {
+                            Some(SolverStatus::MemoryEnforcementUnavailable) => {
+                                crate::provider::solver_unavailable_record(
+                                    index,
+                                    backend.clone(),
+                                    "memory-enforcement-unavailable",
+                                )
+                            }
+                            Some(
+                                status @ (SolverStatus::StoppedAtStepLimit { .. }
+                                | SolverStatus::StoppedAtQueryTimeLimit { .. }),
+                            ) => {
+                                let stop = status.request_limit_stop().ok_or_else(|| {
+                                    TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                        request_index: index,
+                                        status,
+                                    }
+                                })?;
+                                fsl_replay::TerminalRecord::incomplete(
+                                    index,
+                                    backend.clone(),
+                                    fsl_replay::IncompleteCause::Stopped { stop: Box::new(stop) },
+                                )
+                            }
                             Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
                                 fsl_replay::TerminalRecord::inconclusive(
                                     index,
@@ -7463,8 +7488,7 @@ struct SettledParts<'a> {
     diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
-    precomputed_outcomes:
-        BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
+    precomputed_outcomes: super::PrecomputedOutcomes,
     graphs: SettlementGraphs<'a>,
 }
 
