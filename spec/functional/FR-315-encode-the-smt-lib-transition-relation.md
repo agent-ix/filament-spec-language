@@ -3,6 +3,8 @@ id: FR-315
 title: "Encode a model subject's transition relation as SMT-LIB"
 type: FR
 relationships:
+  - target: ix://agent-ix/filament-specification/FR-837
+    type: references
   - target: ix://agent-ix/filament-spec-language/US-015
     type: implements
   - target: ix://agent-ix/filament-spec-language/ADR-018
@@ -1433,6 +1435,57 @@ impl HyperProductIdentity {
   result SHALL carry equal identities and equal depths. `settle_hyper_smt`
   settles an outcome only for the item and instance its identity names.
 
+### Exact numeric concrete relation parity
+
+The parity entry SHALL encode an argument-only FR-179 relation owned by the
+supplied checked package over one supplied concrete tuple in binder order.
+Both parity paths use that package, relation, types and original values. The
+parity encoder SHALL verify argument admission without building a model-state
+layout. It SHALL refuse a foreign relation, a model or reference read, or an
+unsupported type or operation with a located refusal and no query bytes.
+
+The exact fragment admits Boolean control and equality, integral and enum
+comparison, exact integral addition, subtraction, multiplication, negation
+and range coercion, and both Rational and Decimal literals and arguments.
+For each exact numeric family it admits equality, ordering, addition,
+subtraction, multiplication, division and negation. Checked integral
+division producing a Rational embeds both operands exactly. Decimal arithmetic
+requires an exact rounding target. Other conversions and lossy arithmetic
+remain outside this fragment.
+
+The parity queries SHALL use QF_NRA exact Real arithmetic. The value of a
+Rational is its reduced fraction and a Decimal is its coefficient times
+10 raised to the negative scale. Equal Decimal values with different written
+scales have the same comparison result. A reached zero divisor has a failed
+definedness guard. An arithmetic result SHALL satisfy its declared type
+before its parent consumes it. The Rational predicate enumerates ascending
+numerator and then ascending positive denominator and admits only reduced
+pairs. The Decimal predicate enumerates ascending scale and then ascending
+coefficient within the declared intervals, keeping only the unique form at
+the greater of normalized scale and declared minimum scale. The maximum
+scale accounts for exact representability. Existing short-circuit and
+conditional reachability applies to both types.
+
+The caller's `smt_encoding.max_candidates` SHALL bound the total number of
+candidate pairs tested in all arithmetic result predicates for both probes
+together, including skipped noncanonical pairs. The number of private
+result and domain definitions SHALL obey `smt_encoding.max_constants`. The
+completed scripts SHALL each obey `smt_encoding.max_script_bytes`. A refusal
+or stop returns neither script. Different sufficient limits produce the
+same bytes.
+
+The two independent scripts SHALL probe failed definedness and a defined
+false result. A valid pair of UNSAT responses corresponds to native true.
+UNSAT then SAT corresponds to native false. SAT then UNSAT corresponds to a
+native semantic stop that the case explicitly identifies and preserves.
+The pair does not attest the stop's detailed cause. A decisive mismatch,
+including a decisive solver verdict with a native resource stop, and two SAT
+responses are parity failures with the original outcomes. Malformed solver
+responses are failed evidence. A missing or stopped response, unknown, or an
+unmatched native stop keeps the case incomplete. Neither script is a
+production or certificate query, and the production encoders retain their
+existing type-family admission.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1500,6 +1553,10 @@ impl HyperProductIdentity {
 | FR-315-AC-61 | `encode_smt_query` for AC-60's item with `InductionStep{depth: 1}` and `SmtInstances::First(1)` refuses `query-kind` and returns no script; the same call with `SmtInstances::All` returns one. | Test (TC-1201) |
 | FR-315-AC-62 | Instancing outcomes are refused in FR-125's order. Over FR-315-AC-1's `Counter` with no universe for the population of `c` and an empty `initial` list, `encode_smt_query` refuses `requires-bound` naming the population, not `no-initial-state`. Over FR-125-AC-13's records, an `Animal` under `c` in `animals` and a `Dog` under `c` in `dogs`, a claim over `Animal` refuses `subject-admission` carrying `invalid_runtime_input`/`conflicting-identity`. Over `Counter` with the universe `[c]`, one initial state that holds no object and an operation `setTo(n: Integer)`, it refuses `no-instance`, not `object-lifecycle` or `parameter-domain`. Each call writes no script. | Test (TC-900) |
 | FR-315-AC-63 | Over a subject with an operation `widen(n: Int[0, 70000])`, which has 70,001 argument values, `encode_smt_query` refuses `parameter-domain` naming `widen` and `n` under the default limits and under `max_applications` 1,048,576, and writes no script. `encode_hyper_query` over a hyper clause of such a subject, and `encode_refinement_query` for a `Step` row that maps `widen` to the abstract `inc`, refuse the same. FR-314's checker rebuilds the query with the same refusal, so a temporal-clause certificate for it is rejected `QueryMismatch`, a refinement certificate is `Unencodable` at the step part, and neither is accepted. | Test (TC-900) |
+
+| FR-315-AC-64 | The exact tuple parity entry encodes the original checked relation with its admitted concrete arguments even when the model has an unread exact numeric field. The ordinary model encoder still gives `field-sort` for that field. A foreign checked relation, a state read or an unsupported operation returns neither parity query. | Test (TC-900) |
+| FR-315-AC-65 | Both probes execute over the same supplied tuple as native evaluation and distinguish true, false and reached semantic stops. The vectors cover every admitted exact numeric operation, canonical Rational membership, authored Decimal scales, Decimal representability, normalized coefficient bounds and guarded zero. Each no-value vector asserts its precise native cause independently. A wrong SMT encoding is detected. | Test (TC-900) |
+| FR-315-AC-66 | The exact request-wide candidate cap admits both probes, one fewer candidate refuses the pair, and higher successful limits produce byte-equal scripts. Canonical candidate ordering and equal Decimal value deduplication hold in the emitted predicates. | Test (TC-900) |
 
 ## Dependencies
 
