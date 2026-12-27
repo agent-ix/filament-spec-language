@@ -393,9 +393,13 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
         r#""id":{"integer":"1"},"start":{"boolean":false}"#,
         r#""id":{"integer":"2"},"start":{"boolean":false}"#,
     );
-    let (exit, summary, _) = monitor_request(&path, wrong_id.as_bytes());
+    let (exit, summary, events) = monitor_request(&path, wrong_id.as_bytes());
     assert_eq!(exit, 10, "{summary}");
-    assert_admitted_progress(&summary, 4, 2, &progress);
+    assert_eq!(summary["records"], 4, "{summary}");
+    assert_eq!(summary["checked"], 2, "{summary}");
+    assert_eq!(summary["refused"], 0, "{summary}");
+    // FR-644 allows a null ledger for the published first-breach report.
+    assert!(summary.get("ledger").is_some(), "{summary}");
     assert_eq!(
         summary["clauses"].as_array().map(Vec::len),
         Some(1),
@@ -404,8 +408,17 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
     let violation = &summary["clauses"][0];
     assert_eq!(violation["clause"], "Check", "{summary}");
     assert_eq!(violation["category"], "violation", "{summary}");
+    assert_eq!(violation["settled"], true, "{summary}");
     assert_eq!(violation["breaches"], 1, "{summary}");
     assert_eq!(violation["breaches_complete"], true, "{summary}");
+    let event = events.last().expect("the admitted progress decides a breach");
+    assert_eq!(event["record"], 2, "{events:?}");
+    assert_eq!(event["category"], "violation", "{events:?}");
+    assert_eq!(event["settled"], true, "{events:?}");
+    assert_eq!(event["settlement"]["step"], "3", "{events:?}");
+    assert_eq!(event["settlement"]["trigger"], "decided", "{events:?}");
+    assert_eq!(event["settlement"]["basis"], "closed-scope", "{events:?}");
+    assert_eq!(event["settlement"]["horizon"], "1", "{events:?}");
 
     let mut observations = INPUT.lines();
     let start = observations.next().expect("the start record");
