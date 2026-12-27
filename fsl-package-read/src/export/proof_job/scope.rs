@@ -9,7 +9,10 @@ use filament_exact::{Bounds, Integer, StorageBudget, ValueType};
 use fsl_foundation::identity_text::WireLimits;
 use serde_json::{json, Value};
 
-use super::{OperationBinding, ProofSelectionRefusal as Refusal, Target};
+use super::{
+    EmittedMemberScope, OperationBinding, ProofSelectionRefusal as Refusal, SelectedConstraint,
+    Target,
+};
 use crate::reader_protocol_projection::{integer_range_type, TypeError};
 
 pub(super) fn scalar_domain(
@@ -35,19 +38,53 @@ pub(super) fn scalar_domain(
     }
 }
 
-pub(super) fn scope(
+pub(super) fn admit(
     package: &CheckedPackageV2,
     target: &Target<'_>,
+    emitted: &[EmittedMemberScope<'_>],
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<Value>, Refusal> {
-    let mut scope = Scope {
+    let fresh = || Scope {
         package,
         bounds,
         storage,
         ranges: Vec::new(),
         premises: Vec::new(),
     };
+    if let Target::Invariant {
+        context,
+        members,
+        constraint,
+        ..
+    } = target
+    {
+        let Some((initial, emitted_calls)) = emitted.split_first() else {
+            return Err(Refusal::EmittedScope);
+        };
+        if emitted_calls.len() != members.operations().len() {
+            return Err(Refusal::EmittedScope);
+        }
+        let constraint = constraint.as_ref().map(constraint_entry);
+        let mut joined = fresh();
+        let mut scope = fresh();
+        scope.initial_fields(context)?;
+        joined.admit_member(scope, initial, None, None)?;
+        for (call, emitted) in members.operations().iter().zip(emitted_calls) {
+            let mut scope = fresh();
+            scope.operation_entry(call)?;
+            joined.admit_member(scope, emitted, Some(call.anchor()), constraint.as_ref())?;
+        }
+        let mut scope = joined.finish()?;
+        scope.extend(constraint);
+        return Ok(scope);
+    }
+
+    let [emitted] = emitted else {
+        return Err(Refusal::EmittedScope);
+    };
+    let mut scope = fresh();
+    let mut anchor = None;
     match target {
         Target::Value { declaration, .. } => {
             let function = package.term(declaration).ok_or(Refusal::Form)?;
@@ -81,16 +118,41 @@ pub(super) fn scope(
             scope.fields(call)?;
             scope.parameters(parameters)?;
             scope.authored_preconditions(call.anchor())?;
+            anchor = Some(call.anchor());
         }
-        Target::Frame(call) => scope.operation_entry(call)?,
-        Target::Invariant { members, .. } => {
-            for operation in members.operations() {
-                scope.operation_entry(operation)?;
-            }
+        Target::Frame(call) => {
+            scope.operation_entry(call)?;
+            anchor = Some(call.anchor());
         }
-        Target::Model(_) => return Err(Refusal::Form),
+        Target::Invariant { .. } | Target::Model(_) => return Err(Refusal::Form),
     }
-    scope.finish()
+    let scope = scope.finish()?;
+    check_member(emitted, anchor, &scope)?;
+    Ok(scope)
+}
+
+fn check_member<'a>(
+    emitted: &EmittedMemberScope<'_>,
+    anchor: Option<&CheckedNodeId>,
+    entries: impl IntoIterator<Item = &'a Value>,
+) -> Result<(), Refusal> {
+    if emitted.anchor != anchor || !entries.into_iter().eq(emitted.entries) {
+        return Err(Refusal::EmittedScope);
+    }
+    Ok(())
+}
+
+fn constraint_entry(constraint: &SelectedConstraint<'_>) -> Value {
+    json!({
+        "kind": "state-constraint",
+        "locus": {
+            "node": constraint.node(),
+            "occurrence": {
+                "role": CheckedOccurrenceRole::Claim.as_wire(),
+                "ordinal": constraint.ordinal(),
+            },
+        },
+    })
 }
 
 fn clause_entry(term: &CheckedTerm) -> Result<(&[CheckedTerm], &CheckedNodeId), Refusal> {
@@ -121,7 +183,7 @@ impl Scope<'_, '_> {
         self.bounds.poll().map_err(Refusal::Stopped)
     }
 
-    fn finish(mut self) -> Result<Vec<Value>, Refusal> {
+    fn canonicalize(&mut self) -> Result<(), Refusal> {
         for rows in [&mut self.ranges, &mut self.premises] {
             rows.sort_by_cached_key(|row| row["locus"].to_string());
             rows.dedup();
@@ -132,9 +194,53 @@ impl Scope<'_, '_> {
                 return Err(Refusal::Form);
             }
         }
+        self.poll()
+    }
+
+    fn finish(mut self) -> Result<Vec<Value>, Refusal> {
+        self.canonicalize()?;
         self.ranges.append(&mut self.premises);
-        self.poll()?;
         Ok(self.ranges)
+    }
+
+    fn admit_member(
+        &mut self,
+        mut expected: Scope<'_, '_>,
+        emitted: &EmittedMemberScope<'_>,
+        anchor: Option<&CheckedNodeId>,
+        constraint: Option<&Value>,
+    ) -> Result<(), Refusal> {
+        expected.canonicalize()?;
+        let entries = expected
+            .ranges
+            .iter()
+            .chain(&expected.premises)
+            .chain(constraint);
+        check_member(emitted, anchor, entries)?;
+        self.ranges.append(&mut expected.ranges);
+        self.premises.append(&mut expected.premises);
+        self.poll()
+    }
+
+    fn initial_fields(&mut self, context: &CheckedNodeId) -> Result<(), Refusal> {
+        let node = self.package.node(context).ok_or(Refusal::Form)?;
+        if matches!(node.owner, Some(CheckedNodeOwner::Model { .. })) {
+            return self.model_receiver_fields(context);
+        }
+        let mut receiver = None;
+        for node in &self.package.resolved_graph().nodes {
+            self.poll()?;
+            let CheckedTerm::AbstractionRelation { objects, .. } = &node.body else {
+                continue;
+            };
+            for object in objects {
+                self.poll()?;
+                if &object.type_id == context && receiver.replace(object).is_some() {
+                    return Err(Refusal::Binding);
+                }
+            }
+        }
+        self.receiver_fields(receiver.ok_or(Refusal::Binding)?)
     }
 
     fn operation_entry(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
@@ -217,7 +323,13 @@ impl Scope<'_, '_> {
     }
 
     fn fields(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
-        let receiver = call.receiver();
+        self.receiver_fields(call.receiver())
+    }
+
+    fn receiver_fields(
+        &mut self,
+        receiver: &filament_contract_model::CheckedAbstractionObject,
+    ) -> Result<(), Refusal> {
         let model = self
             .package
             .node(&receiver.type_id)
@@ -354,5 +466,50 @@ impl Scope<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use filament_contract_model::CheckedNodePathSegment;
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-99")]
+    fn member_scope_requires_its_anchor_and_every_ordered_entry() {
+        let anchor = |name: &str| CheckedNodeId {
+            package: "proof".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 0,
+        };
+        let deposit = anchor("deposit");
+        let withdraw = anchor("withdraw");
+        let rows = [
+            json!({"kind": "effective-range"}),
+            json!({"kind": "authored-precondition"}),
+        ];
+        let scope = EmittedMemberScope {
+            anchor: Some(&deposit),
+            entries: &rows,
+        };
+        assert!(check_member(&scope, Some(&deposit), &rows).is_ok());
+        assert!(matches!(
+            check_member(&scope, Some(&withdraw), &rows),
+            Err(Refusal::EmittedScope)
+        ));
+        assert!(matches!(
+            check_member(&scope, None, &rows),
+            Err(Refusal::EmittedScope)
+        ));
+        assert!(matches!(
+            check_member(&scope, Some(&deposit), &rows[..1]),
+            Err(Refusal::EmittedScope)
+        ));
+        assert!(matches!(
+            check_member(&scope, Some(&deposit), rows.iter().rev()),
+            Err(Refusal::EmittedScope)
+        ));
     }
 }

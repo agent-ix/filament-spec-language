@@ -184,6 +184,14 @@ pub struct AdmittedProofScope {
     scope: Vec<serde_json::Value>,
 }
 
+/// One member's restrictions, in the original checked proof order.
+pub struct EmittedMemberScope<'a> {
+    /// The original operation anchor, absent for an input-only member.
+    pub anchor: Option<&'a CheckedNodeId>,
+    /// The ranges and predicates actually assumed by this member.
+    pub entries: &'a [serde_json::Value],
+}
+
 impl AdmittedProofScope {
     /// Borrow the original obligation that authorized these restrictions.
     pub const fn obligation(&self) -> &ObligationIdentity {
@@ -270,30 +278,17 @@ impl<'a> ProofJob<'a> {
             })
     }
 
-    /// Read the expected ordered restrictions from the original checked proof.
-    pub fn expected_scope(
-        &self,
-        bounds: &Bounds,
-        storage: &StorageBudget,
-    ) -> Result<Vec<serde_json::Value>, ProofSelectionRefusal> {
-        scope::scope(self.package(), self.target(), bounds, storage)
-    }
-
-    /// Authenticate the exact restrictions recorded by the renderer.
+    /// Authenticate every ordered member and the restrictions it recorded.
     pub fn admit_emitted_scope(
         &self,
-        emitted: &[serde_json::Value],
+        emitted: &[EmittedMemberScope<'_>],
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<AdmittedProofScope, ProofSelectionRefusal> {
-        let expected = self.expected_scope(bounds, storage)?;
-        if expected != emitted {
-            return Err(ProofSelectionRefusal::EmittedScope);
-        }
-        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        let scope = scope::admit(self.package(), self.target(), emitted, bounds, storage)?;
         Ok(AdmittedProofScope {
             obligation: self.obligation().clone(),
-            scope: expected,
+            scope,
         })
     }
 }
