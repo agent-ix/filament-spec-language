@@ -530,6 +530,10 @@ fn run_tlc(family: Family, size: usize, jar: &Path) -> Result<Measurement, Strin
             OsStr::new("/tlc/tla2tools.jar"),
             OsStr::new("-workers"),
             OsStr::new("1"),
+            // Terminal model states are expected in these finite benchmark
+            // graphs; avoid TLC's deadlock trace writer targeting read-only
+            // `/spec` in the container.
+            OsStr::new("-deadlock"),
             OsStr::new("-metadir"),
             OsStr::new("/tmp/states"),
             OsStr::new("-cleanup"),
@@ -623,18 +627,20 @@ fn parse_tlc_measurement(
         .map(str::trim)
         .ok_or_else(|| "TLC did not report its version".to_owned())?
         .to_owned();
-    let words: Vec<&str> = output.split_whitespace().collect();
-    let distinct_index = words
-        .iter()
-        .position(|word| {
-            word.trim_matches(|character: char| !character.is_ascii_alphanumeric()) == "distinct"
+    let count_word = output
+        .lines()
+        .find(|line| line.contains(" distinct state") && line.contains(" found"))
+        .and_then(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            words
+                .iter()
+                .position(|word| word.starts_with("distinct"))
+                .and_then(|index| index.checked_sub(1))
+                .and_then(|index| words.get(index))
+                .copied()
         })
         .ok_or_else(|| "TLC did not report distinct states".to_owned())?;
-    let count_word = distinct_index
-        .checked_sub(1)
-        .and_then(|index| words.get(index))
-        .copied()
-        .ok_or_else(|| "TLC distinct-state count is missing".to_owned())?;
+    let words: Vec<&str> = output.split_whitespace().collect();
     let states = count_word
         .replace(',', "")
         .parse::<u64>()
