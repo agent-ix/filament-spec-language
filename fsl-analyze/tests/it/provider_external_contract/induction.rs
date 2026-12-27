@@ -191,21 +191,20 @@ impl ExternalProvider for ExactInductionCandidate {
                 let replaced = fsl_package::ReadEqualityRows::of_rows(
                     &checked, Vec::new(), Vec::new(), Vec::new(),
                 );
-                if let Ok(package) = fsl_package::BarePackage::new(&checked).with_supply(
+                let package = fsl_package::BarePackage::new(&checked).with_supply(
                     fsl_package::BareSupply {
                         identities: &self.identities,
                         equality: Some(&replaced),
                     },
                     exec.bounds(),
                     exec.builder(),
-                ) {
-                    assert!(matches!(
-                        fsl_replay::check_exact_authored_induction_candidate_proof(
-                            &package, occurrence, &certificate, &limits, &mut exec,
-                        ),
-                        Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
-                    ));
-                }
+                ).expect("a row-free equality witness joins while deferring missing decisions");
+                assert!(matches!(
+                    fsl_replay::check_exact_authored_induction_candidate_proof(
+                        &package, occurrence, &certificate, &limits, &mut exec,
+                    ),
+                    Ok(fsl_replay::SmtProofCheck::Unencodable { .. }),
+                ));
                 match fsl_replay::check_exact_authored_induction_candidate_proof(
                     &matching,
                     occurrence,
@@ -224,15 +223,20 @@ impl ExternalProvider for ExactInductionCandidate {
                     if self.holding {
                         for part in [&mut certificate.base, &mut certificate.step] {
                             let response = run_exact_candidate_solver(&solver, &part.query, true);
-                            part.proof = response.strip_prefix(b"unsat\n")
-                                .expect("the corresponding native oracle held").to_vec();
+                            part.proof = response
+                                .strip_prefix(b"unsat\n(")
+                                .and_then(|framed| framed.strip_suffix(b")\n"))
+                                .expect("cvc5 returned an unsat status and framed Alethe proof")
+                                .to_vec();
                         }
                         let checked_proof = fsl_replay::check_exact_authored_induction_candidate_proof(
                             &matching, occurrence, &certificate, &limits, &mut exec,
                         );
                         assert!(
                             matches!(checked_proof, Ok(fsl_replay::SmtProofCheck::Verified)),
-                            "qualified authored induction needs both independently checked Alethe parts: {checked_proof:?}",
+                            "qualified authored induction needs both independently checked Alethe parts: {checked_proof:?}\nBase proof prefix:\n{}\nStep proof prefix:\n{}",
+                            String::from_utf8_lossy(&certificate.base.proof[..certificate.base.proof.len().min(4_096)]),
+                            String::from_utf8_lossy(&certificate.step.proof[..certificate.step.proof.len().min(4_096)]),
                         );
                     } else if !self.unrelated_coverage_stop {
                         assert!(run_exact_candidate_solver(&solver, step.as_bytes(), false).starts_with(b"sat\n"));
