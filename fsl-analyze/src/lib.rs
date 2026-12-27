@@ -160,6 +160,7 @@ pub(crate) mod plan_source;
 pub mod protocol_analysis;
 pub mod provider;
 pub mod schedulability;
+pub mod semantic_mutation;
 pub mod statistical;
 pub mod step_simulation;
 pub mod task_admission;

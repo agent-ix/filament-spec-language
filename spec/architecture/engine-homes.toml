@@ -22,6 +22,7 @@ forbidden_crates = [
     "fsl-engine-kernel", "fsl-engine-explicit", "fsl-engine-probabilistic",
     "fsl-engine-zone", "fsl-engine-statistical", "fsl-engine-protocol",
     "fsl-engine-plan", "fsl-engine-arms",
+    "fsl-engine-mutation",
 ]
 # `*` counts name-matched references across the whole planned source crate.
 ratchet_crate = "*"
@@ -75,6 +76,11 @@ name = "fsl-engine-zone"
 rank = 2
 # Implementations live in the producer crate; fsl-analyze keeps these names
 # only as public facade modules.
+paths = []
+
+[[crates]]
+name = "fsl-engine-mutation"
+rank = 2
 paths = []
 
 [[crates]]

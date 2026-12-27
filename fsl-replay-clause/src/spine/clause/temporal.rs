@@ -287,6 +287,7 @@ pub(super) struct TemporalRun<'a> {
     pub(super) tape: Option<TapeInput<'a>>,
     /// Carried readers over observations still admitted by value.
     pub(super) values: Option<ValueReaders<'a>>,
+    pub(super) model_activation: Option<&'a super::ModelActivationProbe>,
 }
 
 /// The monitor carries these readers even when no shared letter tape can
@@ -1376,6 +1377,7 @@ pub(super) fn run_package_temporal_with_readers(
             valuation: false,
             tape,
             values,
+            model_activation: None,
         },
         ctx,
     )
@@ -2233,6 +2235,7 @@ fn admit_and_evaluate(
         valuation,
         tape,
         values,
+        model_activation,
     } = *request;
     let carried_admission = tape.and_then(|tape| tape.admission)
         .or_else(|| values.map(|readers| readers.admission));
@@ -2376,7 +2379,7 @@ fn admit_and_evaluate(
     }
     // FR-330: a model-arm behaviour is re-executed, not read as snapshots.
     if matches!(trace, TraceInput::Model { .. }) {
-        let model = super::model_trace::run_model(run, node, trace, over, ctx);
+        let model = super::model_trace::run_model(run, node, trace, over, ctx, model_activation);
         let mut finished = report(
             model.disposition,
             model.usage,

@@ -10,7 +10,8 @@ use filament_semantic_value::value_path::ValuePathSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource, ClauseRunStage,
+    run_clause, run_clause_with_cancel, ClauseDisposition, ClauseRunRequest, ClauseRunSource,
+    ClauseRunStage,
     DependencyInput, OverObject, SpineLimits, TemporalVerdict,
 };
 use fsl_replay::{CounterexampleKind, ModelCheckLimit, TemporalCounterexample};
@@ -81,7 +82,11 @@ fn selection(trace: TraceInput) -> ClauseRunSelection {
 
 /// The run of the fixture's clause `C` over `trace`.
 fn run(fixture: &Fixture, trace: TraceInput) -> ClauseRunReport {
-    run_clause(ClauseRunRequest {
+    run_clause(request(fixture, trace)).expect("a request that forms always reports")
+}
+
+fn request(fixture: &Fixture, trace: TraceInput) -> ClauseRunRequest {
+    ClauseRunRequest {
         clocks: Default::default(),
         source: ClauseRunSource::Program {
             identity: SourceIdentity::new("test", "model-trace"),
@@ -98,8 +103,7 @@ fn run(fixture: &Fixture, trace: TraceInput) -> ClauseRunReport {
         observation_limits: ObservationLimits::default(),
         accounting: scalar_limits(),
         cancel: Cancel::new(),
-    })
-    .expect("a request that forms always reports")
+    }
 }
 
 /// The behaviour EN-1 finds against `always holds(c.value <= 1)`, and the
@@ -132,6 +136,277 @@ fn stuttering() -> (Fixture, TemporalCounterexample) {
     );
     let fixture = counter(document(false), "", "always holds(c.value <= 1)");
     (fixture, payload)
+}
+
+fn response_request(
+    fixture: &Fixture,
+    trace: TraceInput,
+    guard: &str,
+    endpoint: u32,
+) -> ClauseRunRequest {
+    let mut request = request(fixture, trace);
+    let clause = crate::counter::clause_text_on(
+        "C",
+        &format!("on each (q: M::Counter) when ({guard})"),
+        &format!("eventually[0,{endpoint}] holds(c.value = 3)"),
+    );
+    let ClauseRunSource::Program { bytes, .. } = &mut request.source else {
+        unreachable!("the fixture supplies a native program");
+    };
+    *bytes =
+        crate::counter::unit_text(&(crate::counter::CONTRACT.to_owned() + &clause)).into_bytes();
+    request
+}
+
+#[test]
+#[trace("FR-1075-AC-3")]
+fn model_trace_records_the_active_endpoint_and_inactive_scope() {
+    use fsl_eval::temporal::{ActivationPresence, TemporalPosition};
+    use fsl_replay::spine::run_model_clause_observing_activation;
+
+    let (fixture, payload) = stuttering();
+    let cancel = Cancel::new();
+    let at = TemporalPosition::new(1);
+    let run = |guard, endpoint, at| {
+        run_model_clause_observing_activation(
+            response_request(&fixture, model_trace(&fixture, &payload), guard, endpoint),
+            at,
+            &cancel,
+        )
+        .expect("the native request reaches model evaluation")
+    };
+    let (narrow, narrow_activation) = run("q.value = 1", 1, at);
+    let (wide, wide_activation) = run("q.value = 1", 2, at);
+    assert!(
+        matches!(narrow.disposition, ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 1 })),
+        "{:?}", narrow.disposition,
+    );
+    assert!(
+        matches!(wide.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)),
+        "{:?}", wide.disposition,
+    );
+    for activation in [narrow_activation, wide_activation] {
+        let activation = activation.expect("a completed model lasso retains its activation");
+        assert_eq!(activation.at, at);
+        assert_eq!(activation.presence, ActivationPresence::Active);
+        assert!(!activation.clause_inactive);
+    }
+    let witness = narrow
+        .counterexample
+        .expect("the narrow clause supplies a native witness");
+    let fsl_replay::ClauseRunCounterexample::Model(witness) = witness else {
+        panic!("the model lasso supplies the model witness arm");
+    };
+    assert_eq!(witness.trace_position, at);
+    assert_eq!(witness.behaviour.trace_position(), Some(0));
+    let (_, wrong_anchor) = run("q.value = 1", 2, TemporalPosition::new(0));
+    let wrong_anchor = wrong_anchor.expect("the completed run records its requested guard");
+    assert_eq!(wrong_anchor.presence, ActivationPresence::Inactive);
+    assert!(!wrong_anchor.clause_inactive);
+    for endpoint in [1, 2] {
+        let (inactive, activation) = run("q.value < 0", endpoint, at);
+        assert!(
+            matches!(inactive.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)),
+            "{:?}", inactive.disposition,
+        );
+        assert!(inactive.counterexample.is_none());
+        let ordinary = run_clause_with_cancel(
+            response_request(
+                &fixture,
+                model_trace(&fixture, &payload),
+                "q.value < 0",
+                endpoint,
+            ),
+            &Cancel::new(),
+        )
+        .expect("the ordinary inactive model lasso completes");
+        assert!(matches!(
+            ordinary.disposition,
+            ClauseDisposition::Temporal(TemporalVerdict::Holds)
+        ));
+        let activation = activation.expect("the inactive model lasso retains its guard reading");
+        assert_eq!(activation.at, at);
+        assert_eq!(activation.presence, ActivationPresence::Inactive);
+        assert!(activation.clause_inactive);
+    }
+}
+
+#[test]
+#[trace("FR-1075-AC-3")]
+fn model_trace_with_a_disabled_step_has_no_activation_evidence() {
+    let (fixture, payload) = stuttering();
+    let mut trace = model_trace(&fixture, &payload);
+    let TraceInput::Model {
+        prefix,
+        terminal_stutter: true,
+        ..
+    } = &mut trace else {
+        panic!("the fixture supplies an admitted terminal stutter");
+    };
+    prefix.push(
+        prefix.last().expect("the counter reached 3 by a model step")
+            .copy_within(fixture_bounds(), fixture_storage()).expect("the fixture step fits"),
+    );
+    let (report, activation) = fsl_replay::spine::run_model_clause_observing_activation(
+        response_request(&fixture, trace, "q.value = 1", 1),
+        fsl_eval::temporal::TemporalPosition::new(1),
+        &Cancel::new(),
+    )
+    .expect("the native model route reports the blocked step");
+    let ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(refusal)) = &report.disposition else {
+        panic!("the disabled step is an admission refusal: {:?}", report.disposition);
+    };
+    assert!(
+        refusal.fields.get("reason").is_some_and(|reason| reason.contains("not enabled")),
+        "{refusal:?}",
+    );
+    assert!(report.counterexample.is_none());
+    assert!(activation.is_none());
+}
+
+#[test]
+#[trace("FR-1075-AC-3")]
+fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_oracle() {
+    use crate::counter::{clause_text_on, package_from_text, unit_text, universe, CounterStarts, CONTRACT};
+    use fsl_analyze::analyze::temporal_mutation::{
+        assess_model_lasso, TemporalCasePurpose, TemporalCaseResult, TemporalMutationCase,
+        TemporalMutationRefusal, TemporalMutationSide, TemporalSide,
+    };
+    use fsl_analyze::analyze::{
+        AnalyzeLimits, ClauseExplorationLimits, ClauseSubject, DeadlineSupply, RunInput,
+        SourceProvision, SubjectBinding,
+    };
+    use fsl_eval::temporal::TemporalPosition;
+
+    let (mut fixture, payload) = stuttering();
+    let other_initial = fixture.documents.start("other-initial", &[("c", 2)]);
+    let mut body = CONTRACT.to_owned();
+    for (name, guard, endpoint) in [
+        ("Narrow", "q.value = 1", 1),
+        ("Wide", "q.value = 1", 2),
+        ("Alternate", "q.value = 1", 1),
+        ("Inactive", "q.value < 0", 1),
+    ] {
+        body.push_str(&clause_text_on(
+            name,
+            &format!("on each (q: M::Counter) when ({guard})"),
+            &format!("eventually[0,{endpoint}] holds(c.value = 3)"),
+        ));
+    }
+    let unit = unit_text(&body);
+    let package = package_from_text(&fixture.documents.document, &unit);
+    let source = package.checker_record().source();
+    let provision = SourceProvision::single(source, unit.as_bytes());
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let binding = SubjectBinding {
+        packages: &fixture.documents.packages,
+        snapshots: &fixture.documents.snapshots,
+        initial: vec![other_initial, fixture.initial[0].clone()],
+        universe_selectors: fixture.initial.clone(),
+        universes: universe(&fixture.keys),
+    };
+    let at = TemporalPosition::new(1);
+    let make_subject = |name| {
+        let node = package.checked().temporal_clauses().iter()
+            .find(|node| node.clause().name() == name).expect("the source declares both variants and controls");
+        ClauseSubject::new(
+            &RunInput::source(&package),
+            binding.clone(),
+            limits,
+            &provision,
+            &fsl_replay::node_occurrence(node),
+            ClauseExplorationLimits::default(),
+        ).expect("the authored claim has independent checked identity")
+    };
+    let original = make_subject("Narrow");
+    let wide = make_subject("Wide");
+    let alternate = make_subject("Alternate");
+    let inactive = make_subject("Inactive");
+    let run_trace = |original, names: (&str, &str), mutant, purpose, trace| {
+        let side = |subject, name: &str| TemporalMutationSide {
+            subject,
+            source: ClauseRunSource::Program {
+                identity: SourceIdentity::new(source.authority(), source.identity()),
+                path: "counter.native".to_owned(),
+                bytes: unit.as_bytes().to_vec(),
+            },
+            name: name.to_owned(),
+            package_name: "package".to_owned(),
+            dependencies: DependencyInput::default(),
+        };
+        let ClauseRunSelection::Temporal { trace, over, .. } = selection(trace) else {
+            unreachable!("the fixture selects a model temporal claim");
+        };
+        assess_model_lasso(side(original, names.0), side(mutant, names.1), TemporalMutationCase {
+            trace, over, activation: at, purpose, source_limits: SpineLimits::default(),
+        }, &Cancel::new())
+    };
+    let run = |original, names: (&str, &str), mutant, purpose| {
+        run_trace(
+            original,
+            names,
+            mutant,
+            purpose,
+            model_trace(&fixture, &payload),
+        )
+    };
+    let semantic = run(&original, ("Narrow", "Wide"), &wide, TemporalCasePurpose::Semantic)
+        .expect("both declared variants bind");
+    let TemporalCaseResult::Different(witness) = semantic.result else {
+        panic!("the native false outcome must replay at the actual activation: {:?}", semantic.result);
+    };
+    assert_eq!(witness.violated, TemporalSide::Original);
+    assert_eq!(witness.witness.trace_position, at);
+    let fixed = |expected_original| TemporalCasePurpose::Fixed { expected_original };
+    assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(false)).unwrap().result, TemporalCaseResult::Detected(_)));
+    assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(true)).unwrap().result, TemporalCaseResult::OracleMismatch));
+    assert!(matches!(run(&original, ("Narrow", "Alternate"), &alternate, fixed(false)).unwrap().result, TemporalCaseResult::Missed));
+    let inactive_pair = run(&original, ("Narrow", "Inactive"), &inactive, fixed(false)).unwrap();
+    assert!(matches!(inactive_pair.mutant, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
+    assert!(matches!(inactive_pair.result, TemporalCaseResult::Unresolved));
+    // Alternate has the same source package and native false result. Use its
+    // name with Narrow's checked occurrence to try to substitute that witness.
+    assert!(matches!(run(&original, ("Alternate", "Wide"), &wide, fixed(false)), Err(TemporalMutationRefusal::Binding(TemporalSide::Original))));
+
+    let mut disabled_trace = model_trace(&fixture, &payload);
+    let TraceInput::Model {
+        prefix,
+        terminal_stutter: true,
+        ..
+    } = &mut disabled_trace else {
+        panic!("the fixture supplies an admitted terminal stutter");
+    };
+    prefix.push(
+        prefix
+            .last()
+            .expect("the counter reached 3 by a model step")
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("the fixture step fits"),
+    );
+    let refused_pair = run_trace(
+        &original,
+        ("Narrow", "Wide"),
+        &wide,
+        fixed(false),
+        disabled_trace,
+    )
+    .expect("the paired fixed route preserves the native admission refusal");
+    for disposition in [&refused_pair.original, &refused_pair.mutant] {
+        let ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(
+            refusal,
+        )) = disposition
+        else {
+            panic!("the disabled model step keeps its typed refusal: {disposition:?}");
+        };
+        assert!(
+            refusal
+                .fields
+                .get("reason")
+                .is_some_and(|reason| reason.contains("not enabled")),
+            "{refusal:?}",
+        );
+    }
+    assert!(matches!(refused_pair.result, TemporalCaseResult::Unresolved));
 }
 
 /// FR-641-AC-4, FR-330-AC-16: over the model lasso `0, 1, 2, 3` and its

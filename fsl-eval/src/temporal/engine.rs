@@ -440,18 +440,43 @@ pub(super) fn run_seeking<L: TemporalLetters>(
     Option<DecisiveSearch>,
     bool,
 ) {
+    run_seeking_observing_activation(clause, trace, goal, seek, source, ctx, None)
+}
+
+pub(super) fn run_seeking_observing_activation<L: TemporalLetters>(
+    clause: Subject<'_>,
+    trace: TemporalTrace,
+    goal: Goal,
+    seek: bool,
+    source: &mut L,
+    ctx: &mut EvalContext<'_>,
+    activation: Option<&mut super::ActivationObservation>,
+) -> (
+    Result<TemporalOutcome, TemporalRefusal>,
+    Option<DecisiveSearch>,
+    bool,
+) {
     let mut decisive = None;
     let mut inactive = false;
     let outcome = run_goal(
         clause,
         trace,
         goal,
-        seek.then_some(&mut decisive),
-        &mut inactive,
+        EvaluationObservers {
+            decisive: seek.then_some(&mut decisive),
+            inactive: &mut inactive,
+            activation,
+        },
         source,
         ctx,
     );
     (outcome, decisive, inactive)
+}
+
+struct EvaluationObservers<'a> {
+    decisive: Option<&'a mut Option<DecisiveSearch>>,
+    inactive: &'a mut bool,
+    activation: Option<&'a mut super::ActivationObservation>,
 }
 
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -459,8 +484,7 @@ fn run_goal<L: TemporalLetters>(
     clause: Subject<'_>,
     trace: TemporalTrace,
     goal: Goal,
-    decisive: Option<&mut Option<DecisiveSearch>>,
-    inactive: &mut bool,
+    observers: EvaluationObservers<'_>,
     source: &mut L,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
@@ -507,14 +531,14 @@ fn run_goal<L: TemporalLetters>(
     } else {
         None
     };
-    let seek = decisive.is_some();
+    let seek = observers.decisive.is_some();
     let evaluation = Evaluator::new(clause, plan, shape, steps, ctx).and_then(|mut evaluator| {
         evaluator.seek = seek;
-        let outcome = evaluator.execute(clause, goal, source);
-        if let Some(slot) = decisive {
+        let outcome = evaluator.execute(clause, goal, source, observers.activation);
+        if let Some(slot) = observers.decisive {
             *slot = evaluator.decisive.take();
         }
-        *inactive = evaluator.inactive;
+        *observers.inactive = evaluator.inactive;
         outcome
     });
     match evaluation {
@@ -1024,6 +1048,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         clause: Subject<'_>,
         goal: Goal,
         source: &mut L,
+        mut inspected: Option<&mut super::ActivationObservation>,
     ) -> Result<TemporalOutcome, Stop> {
         let activation = clause.activation;
         let clause_goal = matches!(goal, Goal::Clause);
@@ -1164,6 +1189,9 @@ impl<'a, 'c> Evaluator<'a, 'c> {
             if !self.represents(position) {
                 self.dispatch()?;
             }
+            let activation = inspected
+                .as_deref_mut()
+                .filter(|entry| i128::from(entry.at.index()) == position);
             if guarded {
                 let represented = match self.geometry.site(self.geometry.canon(position))? {
                     Site::Real(represented) => represented,
@@ -1172,6 +1200,9 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 match whens.get(&represented) {
                     Some(true) => {}
                     Some(false) => {
+                        if let Some(entry) = activation {
+                            entry.presence = super::ActivationPresence::Inactive;
+                        }
                         position += 1;
                         continue;
                     }
@@ -1212,6 +1243,9 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 own.undefined
             };
             let value = self.solve(target, position)?;
+            if let Some(entry) = activation.filter(|_| matches!(value, Tri::True | Tri::False)) {
+                entry.presence = super::ActivationPresence::Active;
+            }
             // An activation's own undefined atom makes the positions from
             // it on unknown for that activation; the clause's result is
             // the first undefined position over every activation, unless

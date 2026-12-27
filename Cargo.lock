@@ -1289,6 +1289,7 @@ dependencies = [
  "fsl-engine-arms",
  "fsl-engine-explicit",
  "fsl-engine-kernel",
+ "fsl-engine-mutation",
  "fsl-engine-plan",
  "fsl-engine-probabilistic",
  "fsl-engine-protocol",
@@ -1397,10 +1398,13 @@ dependencies = [
  "filament-walk",
  "fsl-analyze",
  "fsl-cst",
+ "fsl-engine-mutation",
  "fsl-eval",
  "fsl-export",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-gpu",
+ "fsl-gpu-plan",
  "fsl-inspect",
  "fsl-jit",
  "fsl-model-intake",
@@ -1573,6 +1577,21 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "fsl-engine-mutation"
+version = "0.4.1"
+dependencies = [
+ "filament-eval",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-package",
+ "fsl-semantics",
+ "ix-trace-rs",
+ "rayon",
 ]
 
 [[package]]
@@ -1849,6 +1868,7 @@ dependencies = [
 name = "fsl-gpu-plan"
 version = "0.1.0"
 dependencies = [
+ "filament-checked",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",

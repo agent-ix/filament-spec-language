@@ -469,6 +469,7 @@ const CLASSES: Classes = Classes {
         "fsl-package-write",
         "fsl-analyze",
         "fsl-engine-arms",
+        "fsl-engine-mutation",
         "fsl-engine-probabilistic",
         "fsl-engine-kernel",
         "fsl-engine-explicit",

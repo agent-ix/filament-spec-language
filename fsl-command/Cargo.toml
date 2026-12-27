@@ -32,6 +32,8 @@ fsl-replay-spine = { workspace = true }
 fsl-replay-base = { path = "../fsl-replay-base" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-jit = { path = "../fsl-jit" }
+fsl-gpu = { path = "../fsl-gpu" }
+fsl-gpu-plan = { path = "../fsl-gpu-plan" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
@@ -79,6 +81,7 @@ base64 = "0.22"
 # QSL-3829: the `analyze_heap` target's peak heap per emitted package byte.
 allocation-counter = "0.8.1"
 filament-observation = { workspace = true }
+fsl-engine-mutation = { path = "../fsl-engine-mutation" }
 # QSL-3570's S4 regression reads the feature-gated operand rewrite counter.
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
@@ -133,6 +136,10 @@ required-features = ["test-support"]
 name = "analyze_heap"
 path = "tests/it/analyze_heap.rs"
 required-features = ["test-support"]
+
+[[test]]
+name = "it_semantic_mutation"
+path = "tests/it/semantic_mutation_binary.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

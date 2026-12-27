@@ -3716,6 +3716,8 @@ pub struct ModelTraceRun {
     pub use_failure: Option<fsl_package_read::occurrence_source::UseSourceRefusal>,
     /// What the FR-329 (or FR-328, for a finite prefix) evaluator returned.
     pub outcome: Result<TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
+    /// Evidence for the one logical activation requested by the caller.
+    pub activation: Option<fsl_eval::temporal::ActivationObservation>,
     /// The decisive atom of a violation, found on the same evaluator.
     pub decisive: Option<fsl_eval::temporal::DecisiveSearch>,
     /// The state the decisive atom is evaluated over, when the run found one.

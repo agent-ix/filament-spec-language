@@ -18,7 +18,7 @@ pub use blocks::{
 pub use body::{lower_body, BodyFailure, CallTarget};
 pub use calls::{CallGraph, CallKind};
 pub use coverage::coverage;
-pub use lower::{lower, Lowered, Root};
+pub use lower::{lower, lower_with_signed_order_literals, Lowered, Root};
 pub use operation::{KernelOp, NativeArithmetic, Operation, Repr};
 pub use projected_sum::lower_named_integer_sum;
 

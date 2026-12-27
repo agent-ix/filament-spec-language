@@ -66,6 +66,7 @@ pub fn crate_roots() -> Vec<PathBuf> {
         "fsl-package-read/src",
         "fsl-package-write/src",
         "fsl-engine-arms/src",
+        "fsl-engine-mutation/src",
         "fsl-engine-explicit/src",
         "fsl-engine-kernel/src",
         "fsl-engine-plan/src",

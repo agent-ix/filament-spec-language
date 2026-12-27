@@ -22,11 +22,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
 fn toggle_world() -> World {
-    let mut model = ring(1, 2, false, "");
-    model
-        .profiles
-        .push_str("profile val = \"filament.value.complete/v1\";\n");
-    model.body = r#"
+    world_with_body(
+        r#"
         function Next using val(bit: Boolean): Boolean pure {
             if bit then false else true
         }
@@ -38,8 +35,16 @@ fn toggle_world() -> World {
         post Step using v on M::Cell::step {
             IsSet(self.v = 1) = Next(pre(self.v) = 1)
         }
-    "#
-    .to_owned();
+    "#,
+    )
+}
+
+pub(super) fn world_with_body(body: &str) -> World {
+    let mut model = ring(1, 2, false, "");
+    model
+        .profiles
+        .push_str("profile val = \"filament.value.complete/v1\";\n");
+    model.body = body.to_owned();
     World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .expect("the toggle model checks and its initial snapshot admits")
 }
@@ -72,18 +77,18 @@ pub(super) fn pure_objects(world: &World, ctx: &EvalContext<'_>) -> ObjectEnviro
     )
 }
 
-fn invoke_native(
+pub(super) fn invoke_native(
     world: &World,
     name: &str,
     objects: &ObjectEnvironment,
     ctx: &mut EvalContext<'_>,
-    input: bool,
+    input: Value,
 ) -> u32 {
     let name = QualifiedName::unqualified(name, ctx.bounds(), ctx.builder())
         .expect("the function name is admitted");
     let evaluation = world
         .package
-        .call(&name, vec![Value::Boolean(input)], objects, ctx)
+        .call(&name, vec![input], objects, ctx)
         .expect("the interpreter evaluates the checked function");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(result))) => u32::from(result),
@@ -143,8 +148,9 @@ fn checked_transition_and_predicate_match_the_native_model() {
     let limits = PrepareLimits::default();
 
     for name in ["Next", "IsSet"] {
-        let cpu =
-            [false, true].map(|argument| invoke_native(&world, name, &objects, &mut ctx, argument));
+        let cpu = [false, true].map(|argument| {
+            invoke_native(&world, name, &objects, &mut ctx, Value::Boolean(argument))
+        });
         if name == "Next" {
             assert_eq!(cpu, transitions);
         } else {
@@ -275,8 +281,8 @@ fn unsupported_words_operations_and_transfers_fail_before_device_load() {
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
     let objects = pure_objects(&world, &ctx);
-    let native =
-        [false, true].map(|input| invoke_native(&world, "Negate", &objects, &mut ctx, input));
+    let native = [false, true]
+        .map(|input| invoke_native(&world, "Negate", &objects, &mut ctx, Value::Boolean(input)));
     assert_eq!(native, [1, 0]);
 }
 

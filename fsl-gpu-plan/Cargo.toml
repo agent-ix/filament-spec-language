@@ -8,6 +8,7 @@ license = "AGPL-3.0-or-later"
 description = "CUDA emission for admitted FSL plan functions."
 
 [dependencies]
+filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
