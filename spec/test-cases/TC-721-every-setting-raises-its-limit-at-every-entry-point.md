@@ -18,6 +18,7 @@ stage runs, and that an
 unconfigured limit takes its default.
 
 Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-255-AC-24, FR-255-AC-25 and FR-255-AC-51; FR-644-AC-15 to FR-644-AC-19.
+Step 18 verifies FR-255-AC-82.
 
 ## Test Procedure
 
@@ -112,6 +113,17 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
       reached preparation/native/result-copy, source/certificate and second
       fairness-phase cases in TC-778, TC-1165 and TC-531.
 
+18. Resolve `analysis.packing_workspace_bytes` through the settings
+    operation with omission, zero, a positive byte count and `u64::MAX`.
+    Compare the other resolved allowances. Give the supported caller
+    routes the same positive value and observe it at the typed FR-126
+    and FR-142 product entries. Use TC-1417's native fallback controls
+    for omission, zero and insufficient backing. Inspect the persisted
+    result, evidence, and the diagnostic from a reached ordinary
+    caller bound. Supply the packing setting in a replay request's
+    `stage_limits`.
+    Tag this step `#[trace("TC-721", "FR-255-AC-82")]`.
+
 Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`. Step 17 is tagged `#[trace("TC-721", "FR-255-AC-81")]`.
 
 ## Expected Results
@@ -179,3 +191,12 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   at attempted count 6 and bound 5. Common stops retain the exact setting,
   bound and nullable needed amount on strict read-back. The reached
   cancellation cases return the original cause.
+- Step 18: the name maps to `Setting::AnalysisPackingWorkspaceBytes`.
+  The resolver leaves the capacity unset on omission, preserves an
+  explicit zero and preserves each positive byte count. Other allowances
+  keep their prior values. The same configured capacity reaches each typed
+  product. Omission, zero and insufficient backing use native retention.
+  The latter adds no caller stop. Stop records, persisted results and
+  evidence omit the packing setting and value. Replay refuses
+  `invalid_runtime_input`/`unknown-member` naming the supplied
+  `stage_limits` entry before replay work.

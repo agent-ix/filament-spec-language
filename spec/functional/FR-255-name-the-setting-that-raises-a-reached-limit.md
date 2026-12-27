@@ -399,6 +399,7 @@ its row (FR-315 "Size limits").
 | `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` discrete visit count | 10000000 visits for task-product search and certificate checking | FR-239 |
 | `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
 | `analysis.retained_bytes` | `retained_bytes` | analysis item retained exploration state | the item's retained-byte allowance, carried in `AnalyzeLimits.engines` | 4294967296 bytes | FR-255 |
+| `analysis.packing_workspace_bytes` | — | optional representation storage for the typed FR-126 and FR-142 products | shared resolver's optional `u64` byte capacity, `Setting::AnalysisPackingWorkspaceBytes` | unset (native retention) | FR-101 |
 | `storage.checker_bytes` | `checker_bytes` | certificate checker retained and working bytes, including an analysis item's counterexample readmission replay | the checker's storage owner, built at the item from `AnalyzeLimits.engines` | 1073741824 bytes | FR-255 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
 | `certificate_check.max_certificate_bytes` | `max_certificate_bytes` | certificate checkers | `CertificateCheckLimits` max_certificate_bytes; EN-5 `ExactProbLimits.document.bytes` | 1073741824 bytes | FR-245, FR-201 |
@@ -447,16 +448,26 @@ Existing request members for live occurrences select the same session
 bound. A route that consumes that bound uses its resolved value in the
 prepared call, including a call made through a borrowed JIT entry.
 
+The shared limit resolver SHALL register
+`analysis.packing_workspace_bytes` as the optional byte capacity for
+[FR-101's typed product packing workspace](FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md).
+It SHALL supply that one resolved capacity to the typed model-product
+routes of FR-126 and FR-142. An absent or zero value selects native
+retention. Optional admission uses the workspace's own backing and
+capacity. On denial the engine SHALL retain the native state under
+FR-101. The capacity has no reached-limit name. The engine SHALL keep the
+setting and value out of stop records, persisted results and evidence,
+including replay and certificate encodings.
+
 ## Lifecycle caller-limit coverage
 
 The `analyze`, `monitor` and `replay` command entry points SHALL accept the
 settings listed below through the caller-limit interface. Each spelling is
-the exact `--limit <setting>=<value>` operand and corresponding replay
-`stage_limits` key, except `replay.input_bytes`, which is supplied to the
-replay reader by the caller and is not a `stage_limits` entry. A setting is
-accepted only when that operation exposes the bound; an unavailable setting
-is refused before work starts. The lists name bounds each operation constructs
-or consumes, not every registered setting or default.
+the exact `--limit <setting>=<value>` operand. The replay list specifies the
+corresponding `stage_limits` keys, with `replay.input_bytes` supplied to
+the replay reader by the caller. The command accepts a setting when that
+operation exposes the bound and refuses an unavailable setting before work
+starts. Each list names the bounds its operation constructs or consumes.
 
 Every lifecycle route accepts `evaluation.deadline_ms` as the finite default
 and resolves an omitted request `deadline_ms` from it. The frontend arms the
@@ -497,7 +508,8 @@ items: `emit.output_bytes`, `expansion.max_candidates`,
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
 `task_product.max_steps`,
-`analysis.retained_bytes`, `schedule.max_demand_points`, `hybrid.max_solver_steps`,
+`analysis.retained_bytes`, `analysis.packing_workspace_bytes`,
+`schedule.max_demand_points`, `hybrid.max_solver_steps`,
 `hybrid.max_solver_time`, `hybrid.max_boxes`, `hybrid.max_constraints`,
 `hybrid.max_witnesses`, `hybrid.max_coefficient_bits`,
 `smt_encoding.max_constants`,
@@ -544,6 +556,7 @@ work. The preparation settings are accepted but unused without a target; with
 a target they bound plan preparation. If `items` requests provider-routed analysis,
 monitor also accepts all eleven `model_check.*`, all thirteen `exact_prob.*`, all
 four `statistical.*`, all five `zone_check.*`, `analysis.retained_bytes`,
+`analysis.packing_workspace_bytes`,
 `schedule.max_demand_points`,
 `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `hybrid.max_boxes`,
 `hybrid.max_constraints`, `hybrid.max_witnesses`,
@@ -560,6 +573,11 @@ accepted only for a clock-bearing trace (`progressed`, `timestamped`,
 `timed`), whose package is emitted for FR-522 authentication
 ([FR-283](FR-283-monitor-a-supplied-trace-offline.md)). Monitor does not execute
 `plan_search.*`.
+
+The settings operation SHALL accept `analysis.packing_workspace_bytes`
+as a nonnegative byte count. The `analyze` and routed `monitor` caller
+limits SHALL use the same resolver for typed FR-126 and FR-142 products.
+Other items in the same run leave the packing capacity unused.
 
 A replay request's `stage_limits` carries the source, package, admission and
 recompile settings its request can execute. It takes the names FSpec FR-323
@@ -582,7 +600,8 @@ execute is refused the same way on each surface, including `exact_prob.*`,
 `statistical.*`, `zone_check.*` other than the certificate case above, the
 other `certificate_check.*` settings, `schedule.max_demand_points`, `hybrid.*`,
 `smt_encoding.*`, `smt.*`, `plan_search.*`, `task_product.max_steps`,
-`analysis.retained_bytes`, `model_check.witness_samples`,
+`analysis.retained_bytes`, `analysis.packing_workspace_bytes`,
+`model_check.witness_samples`,
 `model_check.max_walk_steps`, `model_check.max_witness_set`,
 `model_check.max_relation_tuples`, `model_check.max_live_instances`,
 `model_check.max_store_buffer`, `model_check.max_messages`,
@@ -740,8 +759,8 @@ projection is bounded by its owner's byte limit.
 
 ## Behavior
 
-1. **One stop record.** When an operation reaches a configured bound or its
-   deadline, FSL SHALL return FR-286's common stop record with cause, setting,
+1. **One stop record.** When a configured bound or deadline stops an
+   operation, FSL SHALL return FR-286's common stop record with cause, setting,
    bound, needed amount/count, source location when available, call stack,
    route position and optional build-specific diagnostic steps. A reached
    bound stops before the denied growth or visit. `needed` is the exact amount
@@ -1003,6 +1022,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-79 | A certified claim over a program whose compiled package is above 1048576 bytes and below 16777216 bytes settles `proved` with every setting at its default. With `replay.input_bytes` at 1048576 the same request does not settle `proved`. | Test |
 | FR-255-AC-80 | Settings discovery omits `i2.steps` and `i2.work_units`. The settings operation and CLI `--limit` refuse either name and identify the operand. A `native-replay/1` request refuses `invalid_runtime_input`/`unknown-member` naming the exact entry in `stage_limits` before replay work. Source and checked-package plan synthesis refuse `unknown-member` at `/request/synthesis/i2/steps` or `/request/synthesis/i2/work_units`, respectively, before package intake and without a plan document. An omitted or empty `i2` member leaves plan synthesis unchanged. | Test (TC-721) |
 | FR-255-AC-81 | Source and checked-package calls of nullary `seven` complete at their measured live-frame need and stop one occurrence below it with `live-frames`, setting `evaluation.live_occurrences`, the configured bound and needed count. Both use the same published default when omitted. The `OWN_VALUE` replay reproduces under default reader limits and refuses a one-byte `replay.input_bytes` bound at `/package`, required 4140 bytes. The `StaysLow` monitor over the five-node `Load` source completes with default limits and refuses `s3.nodes=4` in S3 at attempted count 5. Settlement of `CONTRACT` with `model_check.max_states=1` becomes resource-incomplete when admission tries the second distinct state and preserves the original stop with `needed: null`, unavailable truth and no witness. Output admission at `output.projected_nodes=5` admits four projected nodes and refuses two more with its original output diagnostic, bound 5 and attempted count 6. The applicable FR-286 stops preserve the original setting, bound and nullable needed amount on strict read-back. The monitor's unavailable output override refuses at request. The reached cancellation checkpoints in TC-778, TC-1165 and TC-531 preserve the original cause. | Test (TC-721) |
+| FR-255-AC-82 | The settings operation resolves `analysis.packing_workspace_bytes` to one optional byte field. The setting accepts zero and positive `u64` values and changes only that field. The same resolved value reaches the typed FR-126 and FR-142 products through the analysis caller limits. Omission and explicit zero choose native retention. Insufficient workspace backing also selects native retention without a new stop. The setting and value are absent from stop records, persisted results and evidence. A replay request supplying the setting in `stage_limits` refuses the entry as `invalid_runtime_input`/`unknown-member`. | Test |
 
 ## Status
 
