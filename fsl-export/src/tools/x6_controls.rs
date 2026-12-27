@@ -74,7 +74,7 @@ fn proof(body: &str) -> String {
 
 fn generated_segment() -> String {
     let mut body = String::from(
-        "theorem Pf_segment : M_X6.Covers_segment := by\n  unfold M_X6.Covers_segment\n  constructor\n  · decide\n  · intro n member\n    have positions : n = 0 ∨ n = 1 ∨ n = 2 := by\n      simpa only [M_X6.prefix, List.mem_cons, List.not_mem_nil, or_false] using member\n    rcases positions with hit | hit | hit\n",
+        "theorem Pf_segment : M_X6.Covers_segment := by\n  unfold M_X6.Covers_segment\n  constructor\n  · decide\n  · intro n member\n    have positions : n = 0 ∨ n = 1 ∨ n = 2 := by\n      simpa only [M_X6.segmentValues, List.mem_cons, List.not_mem_nil, or_false] using member\n    rcases positions with hit | hit | hit\n",
     );
     for value in 0..3 {
         body.push_str(&format!(
@@ -256,6 +256,21 @@ impl<'a> Trial<'a> {
     }
 }
 
+fn describe(outcome: &RunEnd) -> String {
+    match outcome {
+        RunEnd::Exited {
+            code,
+            stdout,
+            stderr,
+        } => format!(
+            "exit {code:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(stdout),
+            String::from_utf8_lossy(stderr)
+        ),
+        outcome => format!("{outcome:?}"),
+    }
+}
+
 fn success(outcome: RunEnd) -> Vec<u8> {
     match outcome {
         RunEnd::Exited {
@@ -263,25 +278,17 @@ fn success(outcome: RunEnd) -> Vec<u8> {
             stdout,
             ..
         } => stdout,
-        outcome => panic!("expected exit 0, got {outcome:?}"),
+        outcome => panic!("expected exit 0, got {}", describe(&outcome)),
     }
 }
 
 fn refused(outcome: RunEnd) -> String {
-    let RunEnd::Exited {
-        code: Some(code),
-        stdout,
-        stderr,
-    } = outcome
-    else {
-        panic!("expected an explicit tool refusal, got {outcome:?}");
-    };
-    assert_ne!(code, 0);
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&stdout),
-        String::from_utf8_lossy(&stderr)
-    )
+    assert!(
+        matches!(&outcome, RunEnd::Exited { code: Some(code), .. } if *code != 0),
+        "expected an explicit tool refusal, got {}",
+        describe(&outcome)
+    );
+    describe(&outcome)
 }
 
 enum Check {
@@ -452,7 +459,11 @@ fn resource_trial(
         &writable,
         &[],
     );
-    assert_eq!(result, expected);
+    assert!(
+        result == expected,
+        "expected {expected:?}, got {}",
+        describe(&result)
+    );
     trial.record(json!({
         "disposition": "resource-stop", "wall_seconds": seconds,
         "sampled_rss_limit_bytes": rss_bytes, "kernel_started": false

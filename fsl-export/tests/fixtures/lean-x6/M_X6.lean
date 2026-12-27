@@ -31,10 +31,10 @@ def otherWitness : Nat := 6
 def Bad_counterexample : Prop := allowed witness ∧ ¬ property witness
 def Bad_other : Prop := allowed otherWitness ∧ ¬ property otherWitness
 
-def prefix : List Nat := [0, 1, 2]
+def segmentValues : List Nat := [0, 1, 2]
 def Covers_segment : Prop :=
-  prefix = List.range 3 ∧ ∀ n, n ∈ prefix → n < 3
-def Covers_wide : Prop := [0, 1, 2, 3].all (fun n : Nat => n < 4) = true
+  segmentValues = List.range 3 ∧ ∀ n, n ∈ segmentValues → n < 3
+def Covers_wide : Prop := [0, 1, 2, 3].all (fun n : Nat => decide (n < 4)) = true
 
 def edge (a b : Bool) : Prop := b = !a
 def initial : Bool := false
