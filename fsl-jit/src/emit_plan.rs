@@ -424,6 +424,22 @@ fn audit_compiled_x86_call_associations(
             _ => false,
         };
         if !valid_encoding {
+            #[cfg(feature = "test-support")]
+            {
+                let start = usize::try_from(relocation.offset.saturating_sub(8)).unwrap_or(0);
+                let end = usize::try_from(site.saturating_add(8))
+                    .unwrap_or(bytes.len())
+                    .min(bytes.len());
+                eprintln!(
+                    "JIT relocation encoding failure: function={function} block={} target={} marker={marker} kind={:?} relocation={} site={} bytes={:02x?}",
+                    call.block,
+                    call.target,
+                    relocation.kind,
+                    relocation.offset,
+                    site,
+                    bytes.get(start..end).unwrap_or_default(),
+                );
+            }
             return Err(AuditFailure::new(
                 function,
                 Some(call.block),
