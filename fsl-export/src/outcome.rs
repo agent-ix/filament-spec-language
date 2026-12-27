@@ -191,27 +191,6 @@ fn compose_with_observer(
     metadata: &OutcomeMetadata<'_>,
     observer: Option<(&str, impl FnOnce(&str) -> Value)>,
 ) -> Result<ComposedOutcome, ExportError> {
-    if let (
-        Some((name, _)),
-        Mapped::Assembled {
-            unlowered, records, ..
-        },
-    ) = (&observer, mapped)
-    {
-        let can_observe = unlowered.is_none()
-            && records
-                .iter()
-                .all(|record| record.disposition != Disposition::Unrepresented);
-        if !can_observe {
-            return Ok(observer_refusal(
-                metadata.target,
-                name,
-                None,
-                format!("observer `{name}` does not run on this export's mapping"),
-            ));
-        }
-    }
-
     let mut export = json!({
         "format": "filament.export-outcome/v1",
         "mapping_profile_id": metadata.target.profile(),
@@ -248,10 +227,21 @@ fn compose_with_observer(
         (Mapped::Assembled { text, .. }, Category::Success) => text.len(),
         _ => 0,
     };
-    if category == Category::Success {
-        if let (Some((_, observe)), Mapped::Assembled { text, .. }) = (observer, mapped) {
-            export["observer"] = observe(text);
+    if let (Category::Success, Some((name, observe)), Mapped::Assembled { records, text, .. }) =
+        (category, observer, mapped)
+    {
+        if records
+            .iter()
+            .any(|record| record.disposition == Disposition::Unrepresented)
+        {
+            return Ok(observer_refusal(
+                metadata.target,
+                name,
+                None,
+                format!("observer `{name}` does not run on this export's mapping"),
+            ));
         }
+        export["observer"] = observe(text);
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
         let refusal = &export["refusal"];
@@ -484,6 +474,75 @@ mod tests {
         );
         for member in ["observer", "package", "target_text"] {
             assert!(export.get(member).is_none(), "{export}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-1015-AC-7", "FSpec-FR-817-AC-3", "FSpec-FR-817-AC-10")]
+    fn mapping_refusals_keep_their_causes_with_an_admitted_observer() {
+        let metadata = OutcomeMetadata::new(
+            Target::Tla,
+            Floor::Conditional,
+            crate::ExportRequestLimits::default().effective(),
+            "counter",
+            "1",
+            "test",
+            "1",
+        );
+        let low_fidelity = Record {
+            obligation: "SlowEnough".to_owned(),
+            disposition: Disposition::Unrepresented,
+            conditions: Vec::new(),
+            causes: Vec::new(),
+            regions: Vec::new(),
+        };
+        let unimplemented = Unlowered::new(
+            "Equal".to_owned(),
+            "claim/hyperproperty".to_owned(),
+            String::new(),
+            "Equal".to_owned(),
+            Value::Null,
+            false,
+        );
+        for (records, unlowered, code, cause) in [
+            (
+                vec![low_fidelity],
+                None,
+                "unsupported_projection",
+                "below-fidelity-floor",
+            ),
+            (
+                vec![],
+                Some(unimplemented),
+                "unimplemented_capability",
+                "unimplemented-meaning",
+            ),
+        ] {
+            let mapped = Mapped::Assembled {
+                text: String::new(),
+                name_map: Vec::new(),
+                records,
+                unlowered,
+                projected_nodes: 1,
+                regions_written: 0,
+            };
+            let (export, category, bytes, unsupported_observer, _) = compose_with_observer(
+                &mapped,
+                &metadata,
+                Some(("tlc", |_: &str| {
+                    panic!("a refused mapping must not run TLC")
+                })),
+            )
+            .unwrap()
+            .into_parts();
+            assert_eq!(category, Category::Unsupported);
+            assert_eq!(bytes, 0);
+            assert!(!unsupported_observer);
+            assert_eq!(export["refusal"]["code"], code, "{export}");
+            assert_eq!(export["refusal"]["cause"], cause, "{export}");
+            for member in ["observer", "package", "target_text"] {
+                assert!(export.get(member).is_none(), "{export}");
+            }
         }
     }
 }
