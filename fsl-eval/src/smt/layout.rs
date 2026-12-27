@@ -32,8 +32,8 @@
 
 use filament_exact::{
     length_amount, Bounds, CollectionKind, EnumMember, FieldValue, Integer, IntegerArithmetic,
-    Needed, PhysicalStop, Rational, Stop, StorageBox, StorageBudget, StorageLease, TextProfile,
-    UnionMember, Value, ValueType,
+    Needed, PhysicalStop, Rational, Stop, StorageBox, StorageBudget, TextProfile, UnionMember,
+    UnionValue, Value, ValueType,
 };
 use filament_semantic_value::declaration::{CompositeShape, Presence};
 use ix_trace_rs::implements;
@@ -151,6 +151,13 @@ pub(crate) enum FieldSort {
 #[error("{0} has no SMT sort")]
 struct NoSort(&'static str);
 
+fn completed<T>(outcome: filament_exact::Outcome<T>) -> Result<T, Stop> {
+    match outcome {
+        filament_exact::Outcome::Completed(value) => Ok(value),
+        filament_exact::Outcome::Stopped(stop) => Err(stop),
+    }
+}
+
 /// The sort `value_type` has, or the name of the type that has none, its
 /// range's ends held under `bounds` and `storage`.
 ///
@@ -222,73 +229,82 @@ fn sort_of_inner(
             }
             active.push(value_type.clone());
             let result = match types {
-                Some(types) => {
-                    match types.composite(key, bounds, storage)? {
-                        Some(declaration) => {
-                            match declaration.shape() {
-                                CompositeShape::Record(fields) => {
-                                    let mut product = Vec::new();
-                                    product.reserve(fields.len());
-                                    for field in fields {
-                                        let mut field_sort = sort_of_inner(
-                                            field.value_type(),
-                                            exact,
-                                            Some(types),
-                                            bounds,
-                                            storage,
-                                            active,
-                                        )?
-                                        .map_err(|_| {
-                                            NoSort("a record field without a supported SMT sort")
-                                        })?;
-                                        if field.presence() == Presence::Optional {
-                                            field_sort = FieldSort::Slot(Box::new(field_sort));
-                                        }
-                                        product.push((field.name().to_owned(), field_sort));
-                                    }
-                                    Ok(FieldSort::Product(product))
+                Some(types) => match types.composite(key, bounds, storage)? {
+                    Some(declaration) => match declaration.shape() {
+                        CompositeShape::Record(fields) => {
+                            let mut product = Vec::new();
+                            product.reserve(fields.len());
+                            for field in fields {
+                                let Ok(mut field_sort) = sort_of_inner(
+                                    field.value_type(),
+                                    exact,
+                                    Some(types),
+                                    bounds,
+                                    storage,
+                                    active,
+                                )?
+                                else {
+                                    return Ok(Err(NoSort(
+                                        "a record field without a supported SMT sort",
+                                    )));
+                                };
+                                if field.presence() == Presence::Optional {
+                                    field_sort = FieldSort::Slot(Box::new(field_sort));
                                 }
-                                CompositeShape::Tuple(fields) => {
-                                    let mut product = Vec::new();
-                                    product.reserve(fields.len());
-                                    for (index, field) in fields.iter().enumerate() {
-                                        let field_sort = sort_of_inner(
-                                            field,
-                                            exact,
-                                            Some(types),
-                                            bounds,
-                                            storage,
-                                            active,
-                                        )?
-                                        .map_err(|_| {
-                                            NoSort("a tuple position without a supported SMT sort")
-                                        })?;
-                                        product.push((index.to_string(), field_sort));
-                                    }
-                                    Ok(FieldSort::Product(product))
-                                }
-                                CompositeShape::Union(arms) => {
-                                    let mut variants = Vec::new();
-                                    variants.reserve(arms.len());
-                                    for arm in arms {
-                                        let mut fields = Vec::new();
-                                        fields.reserve(arm.positions().len());
-                                        for position in arm.positions() {
-                                            fields.push(
-                                                    sort_of_inner(position, exact, Some(types), bounds, storage, active)?.map_err(
-                                        |_| NoSort("a union payload without a supported SMT sort"),
-                                    )?,
-                                );
-                                        }
-                                        variants.push((arm.identifier().to_owned(), fields));
-                                    }
-                                    Ok(FieldSort::Union(variants))
-                                }
+                                product.push((field.name().to_owned(), field_sort));
                             }
+                            Ok(FieldSort::Product(product))
                         }
-                        None => Err(NoSort("an undeclared composite")),
-                    }
-                }
+                        CompositeShape::Tuple(fields) => {
+                            let mut product = Vec::new();
+                            product.reserve(fields.len());
+                            for (index, field) in fields.iter().enumerate() {
+                                let Ok(field_sort) = sort_of_inner(
+                                    field,
+                                    exact,
+                                    Some(types),
+                                    bounds,
+                                    storage,
+                                    active,
+                                )?
+                                else {
+                                    return Ok(Err(NoSort(
+                                        "a tuple position without a supported SMT sort",
+                                    )));
+                                };
+                                product.push((index.to_string(), field_sort));
+                            }
+                            Ok(FieldSort::Product(product))
+                        }
+                        CompositeShape::Union(arms) => {
+                            let mut variants = Vec::new();
+                            variants.reserve(arms.len());
+                            for arm in arms {
+                                let mut fields = Vec::new();
+                                fields.reserve(arm.positions().len());
+                                for position in arm.positions() {
+                                    let Ok(position_sort) = sort_of_inner(
+                                        position,
+                                        exact,
+                                        Some(types),
+                                        bounds,
+                                        storage,
+                                        active,
+                                    )?
+                                    else {
+                                        return Ok(Err(NoSort(
+                                            "a union payload without a supported SMT sort",
+                                        )));
+                                    };
+                                    fields.push(position_sort);
+                                }
+                                variants.push((arm.identifier().to_owned(), fields));
+                            }
+                            Ok(FieldSort::Union(variants))
+                        }
+                    },
+                    None => Err(NoSort("an undeclared composite")),
+                },
                 None => Err(NoSort("an undeclared composite")),
             };
             active.pop();
@@ -299,9 +315,13 @@ fn sort_of_inner(
             let Some(bound) = collection.bound() else {
                 return Ok(Err(NoSort("an unbounded collection needs a user bound")));
             };
-            let element =
+            let Ok(element) =
                 sort_of_inner(collection.element(), exact, types, bounds, storage, active)?
-                    .map_err(|_| NoSort("a collection element without a supported SMT sort"))?;
+            else {
+                return Ok(Err(NoSort(
+                    "a collection element without a supported SMT sort",
+                )));
+            };
             Ok(FieldSort::Collection {
                 kind: collection.kind(),
                 minimum: bound.minimum(),
@@ -314,10 +334,13 @@ fn sort_of_inner(
             let Some(bound) = map.bound() else {
                 return Ok(Err(NoSort("an unbounded map needs a user bound")));
             };
-            let key = sort_of_inner(map.key(), exact, types, bounds, storage, active)?
-                .map_err(|_| NoSort("a map key without a supported SMT sort"))?;
-            let value = sort_of_inner(map.values(), exact, types, bounds, storage, active)?
-                .map_err(|_| NoSort("a map value without a supported SMT sort"))?;
+            let Ok(key) = sort_of_inner(map.key(), exact, types, bounds, storage, active)? else {
+                return Ok(Err(NoSort("a map key without a supported SMT sort")));
+            };
+            let Ok(value) = sort_of_inner(map.values(), exact, types, bounds, storage, active)?
+            else {
+                return Ok(Err(NoSort("a map value without a supported SMT sort")));
+            };
             Ok(FieldSort::Map {
                 minimum: bound.minimum(),
                 maximum: bound.maximum(),
@@ -463,6 +486,18 @@ pub enum InductionValueSort {
     Integer,
     /// An exact SMT real leaf.
     Real,
+}
+
+/// A typed model scalar borrowed from the existing provider decoder.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub enum InductionValueModel<'a> {
+    /// A solver Boolean leaf.
+    Boolean(&'a bool),
+    /// A solver integer leaf.
+    Integer(&'a Integer),
+    /// An exact solver real leaf.
+    Real(&'a Rational),
 }
 
 /// One declared leaf of a recursively encoded induction parameter.
