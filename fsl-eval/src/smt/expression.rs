@@ -616,9 +616,9 @@ impl<'r, 'a> Reader<'r, 'a> {
         node: CheckedNode<'_>,
         name: &str,
         optional: bool,
-        holder: Encoded,
+        mut holder: Encoded,
     ) -> Result<Encoded, SmtEncodingRefusal> {
-        let Sym::Object(object) = holder.sym else {
+        let Sym::Object(object) = holder.sym.take() else {
             return Err(self.refuse(node, "attribute of a computed reference"));
         };
         let observation = self.observation_of(node.location());
@@ -745,11 +745,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     let encoded = next.next().ok_or_else(|| {
                         SmtEncodingRefusal::fault("tuple operands follow declaration order")
                     })?;
-                    parts.push(self.terms_from_sym(
-                        node,
-                        child_sort,
-                        std::mem::replace(&mut encoded.sym, Sym::Object(0)),
-                    )?);
+                    parts.push(self.terms_from_sym(node, child_sort, encoded.sym.take())?);
                 }
             }
             NodeKind::UnionValue {
@@ -772,7 +768,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     selected_terms.push(self.terms_from_sym(
                         node,
                         child_sort,
-                        std::mem::replace(&mut encoded.sym, Sym::Object(0)),
+                        encoded.sym.take(),
                     )?);
                 }
                 for (arm, (_, positions)) in arms.iter().enumerate() {
@@ -797,11 +793,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                             let encoded = next.next().ok_or_else(|| {
                                 SmtEncodingRefusal::fault("record operands follow present slots")
                             })?;
-                            let payload = self.terms_from_sym(
-                                node,
-                                inner,
-                                std::mem::replace(&mut encoded.sym, Sym::Object(0)),
-                            )?;
+                            let payload = self.terms_from_sym(node, inner, encoded.sym.take())?;
                             parts.push(FieldTerms {
                                 value: Term::truth(true),
                                 present: Some(Term::truth(true)),
@@ -819,7 +811,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                             parts.push(self.terms_from_sym(
                                 node,
                                 child_sort,
-                                std::mem::replace(&mut encoded.sym, Sym::Object(0)),
+                                encoded.sym.take(),
                             )?);
                         }
                         _ => return Err(self.refuse(node, "required record slots are present")),
@@ -857,11 +849,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     let encoded = next.next().ok_or_else(|| {
                         SmtEncodingRefusal::fault("collection operands follow source order")
                     })?;
-                    let mut terms = self.terms_from_sym(
-                        node,
-                        element,
-                        std::mem::replace(&mut encoded.sym, Sym::Object(0)),
-                    )?;
+                    let mut terms = self.terms_from_sym(node, element, encoded.sym.take())?;
                     if expected_kind.is_unique() {
                         let active = Term::all(
                             parts
@@ -922,11 +910,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     let key_operand = next
                         .next()
                         .ok_or_else(|| SmtEncodingRefusal::fault("map key precedes its value"))?;
-                    let key_terms = self.terms_from_sym(
-                        node,
-                        key,
-                        std::mem::replace(&mut key_operand.sym, Sym::Object(0)),
-                    )?;
+                    let key_terms = self.terms_from_sym(node, key, key_operand.sym.take())?;
                     if (0..parts.len() / 2).any(|prior| {
                         !field_terms_definitely_distinct(key, &parts[prior * 2], &key_terms)
                     }) {
@@ -939,11 +923,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     let value_operand = next
                         .next()
                         .ok_or_else(|| SmtEncodingRefusal::fault("map key precedes its value"))?;
-                    parts.push(self.terms_from_sym(
-                        node,
-                        value,
-                        std::mem::replace(&mut value_operand.sym, Sym::Object(0)),
-                    )?);
+                    parts.push(self.terms_from_sym(node, value, value_operand.sym.take())?);
                 }
                 while parts.len() < (*maximum as usize).saturating_mul(2) {
                     parts.extend([dummy_terms(key), dummy_terms(value)]);
@@ -1006,13 +986,13 @@ impl<'r, 'a> Reader<'r, 'a> {
                 value: present,
                 present: None,
                 representation: None,
-                parts: vec![self.terms_from_sym(node, inner, *value)?],
+                parts: vec![self.terms_from_sym(node, inner, value.take())?],
             },
             (FieldSort::Slot(inner), Sym::Option { present, value }) => FieldTerms {
                 value: Term::truth(true),
                 present: Some(present),
                 representation: None,
-                parts: vec![self.terms_from_sym(node, inner, *value)?],
+                parts: vec![self.terms_from_sym(node, inner, value.take())?],
             },
             (expected, Sym::Structured(found, terms)) if expected == &found => terms,
             _ => return Err(self.refuse(node, "product operand matches its declared shape")),
@@ -1022,11 +1002,11 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn project(
         &self,
         node: CheckedNode<'_>,
-        holder: Encoded,
+        mut holder: Encoded,
         position: usize,
         expected_name: Option<&str>,
     ) -> Result<Encoded, SmtEncodingRefusal> {
-        let Sym::Structured(FieldSort::Product(fields), mut terms) = holder.sym else {
+        let Sym::Structured(FieldSort::Product(fields), mut terms) = holder.sym.take() else {
             return Err(self.refuse(node, "projection of a non-product value"));
         };
         let index = match expected_name {
@@ -1648,7 +1628,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 }
             }
             NodeKind::OptionSome(_) => {
-                let encoded = next()?;
+                let mut encoded = next()?;
                 let types = reader.type_environment().ok_or_else(|| {
                     reader.refuse(
                         node,
@@ -1660,7 +1640,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 else {
                     return Err(reader.refuse(node, "option construction has an option type"));
                 };
-                let terms = reader.terms_from_sym(node, &inner, encoded.sym)?;
+                let terms = reader.terms_from_sym(node, &inner, encoded.sym.take())?;
                 let payload = reader.value_sym(node, &inner, terms)?;
                 Ok(Encoded {
                     sym: Sym::Option {

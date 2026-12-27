@@ -32,10 +32,10 @@
 
 use filament_exact::{
     length_amount, Bounds, CollectionKind, EnumMember, FieldValue, Integer, IntegerArithmetic,
-    Needed, PhysicalStop, Rational, Stop, StorageBox, StorageBudget, TextProfile, UnionMember,
-    UnionValue, Value, ValueType,
+    Needed, PhysicalStop, Presence, Rational, Stop, StorageBox, StorageBudget, TextProfile,
+    UnionMember, UnionValue, Value, ValueType,
 };
-use filament_semantic_value::declaration::{CompositeShape, Presence};
+use filament_semantic_value::declaration::CompositeShape;
 use ix_trace_rs::implements;
 use std::ops::Not;
 
@@ -2377,6 +2377,7 @@ impl StateLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, SmtEncodingRefusal> {
+        let exact = footprint.is_some();
         // Names first, then sorts, in the order of FR-315's refusal table.
         for object in &subject.objects {
             for name in std::iter::once(&object.key).chain(object.fields.iter().map(|f| &f.name)) {
@@ -3076,7 +3077,9 @@ impl StateLayout {
                         } else {
                             Term::Add(widths)
                         };
-                        constraints.push(byte_length.clone().equal(encoded_width));
+                        if let Some(byte_length) = &terms.representation {
+                            constraints.push(byte_length.clone().equal(encoded_width));
+                        }
                     }
                 }
             }

@@ -123,6 +123,76 @@ pub enum Term {
     If(Box<Term>, Box<Term>, Box<Term>),
 }
 
+impl Clone for Term {
+    fn clone(&self) -> Self {
+        enum Work<'a> {
+            Visit(&'a Term),
+            Build(&'a Term, usize),
+        }
+
+        let mut work = vec![Work::Visit(self)];
+        let mut built = Vec::new();
+        while let Some(task) = work.pop() {
+            match task {
+                Work::Visit(term) if term.is_leaf() => built.push(match term {
+                    Self::Bool(value) => Self::Bool(*value),
+                    Self::Cond(value) => Self::Cond(*value),
+                    Self::Int(value) => Self::Int(value.clone()),
+                    Self::Real(value) => Self::Real(value.clone()),
+                    Self::Const(value) => Self::Const(value.clone()),
+                    _ => unreachable!("leaf classification is exhaustive"),
+                }),
+                Work::Visit(term) => {
+                    let children = term.operands().collect::<Vec<_>>();
+                    let count = children.len();
+                    work.push(Work::Build(term, count));
+                    work.extend(children.into_iter().rev().map(Work::Visit));
+                }
+                Work::Build(term, count) => {
+                    let start = built.len() - count;
+                    let mut children = built.split_off(start).into_iter();
+                    macro_rules! next {
+                        () => {
+                            children
+                                .next()
+                                .expect("the clone work stack built every child")
+                        };
+                    }
+                    built.push(match term {
+                        Self::Not(_) => Self::Not(Box::new(next!())),
+                        Self::And(_) => Self::And(children.collect()),
+                        Self::Or(_) => Self::Or(children.collect()),
+                        Self::Implies(..) => Self::Implies(Box::new(next!()), Box::new(next!())),
+                        Self::Equal(..) => Self::Equal(Box::new(next!()), Box::new(next!())),
+                        Self::Compare(operator, ..) => {
+                            Self::Compare(*operator, Box::new(next!()), Box::new(next!()))
+                        }
+                        Self::Add(_) => Self::Add(children.collect()),
+                        Self::Subtract(..) => Self::Subtract(Box::new(next!()), Box::new(next!())),
+                        Self::Negate(_) => Self::Negate(Box::new(next!())),
+                        Self::Scale(factor, _) => Self::Scale(factor.clone(), Box::new(next!())),
+                        Self::Product(..) => Self::Product(Box::new(next!()), Box::new(next!())),
+                        Self::Quotient(..) => Self::Quotient(Box::new(next!()), Box::new(next!())),
+                        Self::ToReal(_) => Self::ToReal(Box::new(next!())),
+                        Self::Modulo(_, divisor) => {
+                            Self::Modulo(Box::new(next!()), divisor.clone())
+                        }
+                        Self::If(..) => {
+                            Self::If(Box::new(next!()), Box::new(next!()), Box::new(next!()))
+                        }
+                        Self::Bool(_)
+                        | Self::Cond(_)
+                        | Self::Int(_)
+                        | Self::Real(_)
+                        | Self::Const(_) => unreachable!("non-leaf classification is exhaustive"),
+                    });
+                }
+            }
+        }
+        built.pop().expect("the clone work stack returns a root")
+    }
+}
+
 impl Term {
     /// The condition constant `value`: "no condition" or "no failure".
     pub const fn truth(value: bool) -> Self {

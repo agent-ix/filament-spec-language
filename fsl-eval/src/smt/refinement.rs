@@ -684,13 +684,13 @@ impl<'q> Sides<'q, '_> {
                     from,
                     copy_bindings(&bindings, self.route())?,
                 )?;
-                let Sym::Object(receiver) = target.sym else {
+                let Sym::Object(receiver) = &target.sym else {
                     return Err(out_of_fragment(&site, "a receiver that is no object"));
                 };
                 let receiver = self
                     .preimages
                     .iter()
-                    .position(|preimage| *preimage == receiver)
+                    .position(|preimage| preimage == receiver)
                     .ok_or_else(|| out_of_fragment(&site, "a receiver with no abstract image"))?;
                 let mut defined = vec![target.defined];
                 let mut supplied = Vec::new();
