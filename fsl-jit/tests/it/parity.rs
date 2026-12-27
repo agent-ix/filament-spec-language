@@ -33,7 +33,7 @@ fn kernel_checked_scalar_narrowings_keep_the_interpreter_refusal() {
     }
 }
 
-#[trace("FR-563-AC-23", "FR-295-AC-2")]
+#[trace("FR-563-AC-23")]
 #[test]
 fn only_completed_evaluations_keep_losses() {
     use crate::common::{bounds, interpreted_over, jitted_over, same_value};
