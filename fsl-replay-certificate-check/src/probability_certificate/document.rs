@@ -1177,14 +1177,15 @@ fn read_document(
 }
 
 /// Cancellation-aware working-byte budget for the canonical reader.
-struct CancellableReadReservation<'a> {
+struct CancellableReadReservation<'a, F> {
     cancel: &'a Cancel,
     bound: u64,
     charged: u64,
     refused: Option<u64>,
+    after_charge: F,
 }
 
-impl filament_canonical::Reservation for CancellableReadReservation<'_> {
+impl<F: FnMut(u64)> filament_canonical::Reservation for CancellableReadReservation<'_, F> {
     fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
         if self.cancel.poll() {
             return Err(filament_canonical::ReservationDenied);
@@ -1197,7 +1198,38 @@ impl filament_canonical::Reservation for CancellableReadReservation<'_> {
             return Err(filament_canonical::ReservationDenied);
         }
         self.charged = required;
+        (self.after_charge)(required);
         Ok(())
+    }
+}
+
+fn read_canonical_certificate(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    after_charge: impl FnMut(u64),
+) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
+    let mut reservation = CancellableReadReservation {
+        cancel,
+        bound: limits.storage_bytes,
+        charged: 0,
+        refused: None,
+        after_charge,
+    };
+    match filament_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation) {
+        Ok(parsed) => {
+            poll(cancel)?;
+            Ok(parsed)
+        }
+        Err(filament_canonical::ReadError::ReservationDenied { .. }) => {
+            poll(cancel)?;
+            Err(exceeded(
+                ProbabilityDocumentLimit::StorageBytes,
+                limits.storage_bytes,
+                reservation.refused.unwrap_or(u64::MAX),
+            ))
+        }
+        Err(_) => Err(ProbabilityDocumentError::Malformed),
     }
 }
 
@@ -1266,26 +1298,7 @@ fn read_document_profile_in_role(
             )
             .map_err(|error| admission.refusal(error))?
     } else {
-        let mut reservation = CancellableReadReservation {
-            cancel,
-            bound: limits.storage_bytes,
-            charged: 0,
-            refused: None,
-        };
-        match filament_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation) {
-            Ok(parsed) => parsed,
-            Err(filament_canonical::ReadError::ReservationDenied { .. }) => {
-                if let Some(cause) = cancel.cause() {
-                    return Err(ProbabilityDocumentError::Cancelled(cause));
-                }
-                return Err(exceeded(
-                    ProbabilityDocumentLimit::StorageBytes,
-                    limits.storage_bytes,
-                    reservation.refused.unwrap_or(u64::MAX),
-                ));
-            }
-            Err(_) => return Err(ProbabilityDocumentError::Malformed),
-        }
+        read_canonical_certificate(bytes, limits, cancel, |_| {})?
     };
     // Catch cancellation requested after the reader's final growth charge
     // and before any decoded document member can be accepted or exposed.
@@ -3557,10 +3570,28 @@ mod tests {
     use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
-    #[trace("TC-636", "FR-282-AC-21")]
+    #[trace("TC-636", "TC-1165", "FR-282-AC-21")]
     #[test]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at a reader charge"]
-    fn cancellation_at_a_certificate_reader_charge_stops_parsing() {}
+    fn cancellation_at_a_certificate_reader_charge_stops_parsing() {
+        use filament_exact::CancelCause;
+
+        let control = Cancel::new();
+        let document = document();
+        let bytes = write_probability_certificate(&document, limits(), &control).unwrap();
+        assert_eq!(read_probability_certificate(&bytes, limits(), &control).unwrap(), document);
+
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let mut charged = 0;
+            let result = read_canonical_certificate(&bytes, limits(), &cancel, |total| {
+                assert!(total > 0);
+                charged = total;
+                cancel.cancel(cause);
+            });
+            assert!(charged > 0, "a real reader allocation was admitted");
+            assert!(matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause));
+        }
+    }
 
     #[trace("TC-636", "FR-201-AC-25", "FR-282-AC-19")]
     #[test]

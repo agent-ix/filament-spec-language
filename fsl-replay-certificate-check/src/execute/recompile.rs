@@ -629,16 +629,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
             canonical_dependency_sources(index, entry.sources(), &definition_documents, exec)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let provided = |reference: &DefinitionSourceRef| {
-        crate::execute::recompile::poll(exec)?;
-        (request.provide)(reference).ok_or_else(|| {
-            // `decode_replay_request` refuses an incomplete provision.
-            ReplayRefusal::Fault(InternalFault::new(
-                "replay",
-                "decoded-request-byte-provision-complete",
-            ))
-        })
-    };
+    let provided = |reference: &DefinitionSourceRef| provide_source(exec, request.provide, reference);
     // Rule 3: the dependency input.
     let libraries = request
         .dependencies()
@@ -695,16 +686,7 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     // Rule 4: the recompile.
     let package_name =
         LibraryName::new(request.package_name()).map_err(ReplayRefusal::InvalidPackageName)?;
-    let units = sources
-        .iter()
-        .map(|source| {
-            Ok::<_, ReplayRefusal>((
-                labels(source),
-                source.identity().to_owned(),
-                provided(source)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let units = supplied_source_units(&sources, &provided)?;
     // FR-640-AC-8: without explicit selections the recompile reads its
     // clocks from the proving package's `temporal_bindings` rows; a replay
     // request carries no `clocks` member of its own.
@@ -995,6 +977,28 @@ fn canonical_sources<'a>(
     });
     Ok(canonical)
 }
+fn provide_source<'a>(
+    exec: &Exec<'_>,
+    provision: &dyn Fn(&DefinitionSourceRef) -> Option<&'a [u8]>,
+    reference: &DefinitionSourceRef,
+) -> Result<&'a [u8], ReplayRefusal> {
+    poll(exec)?;
+    // The decoded replay request requires a complete provision.
+    provision(reference).ok_or_else(|| ReplayRefusal::Fault(InternalFault::new(
+        "replay", "decoded-request-byte-provision-complete",
+    )))
+}
+
+// Borrow each admitted definition's actual source bytes in canonical order.
+fn supplied_source_units<'a>(
+    sources: &[&DefinitionSourceRef],
+    provide: impl Fn(&DefinitionSourceRef) -> Result<&'a [u8], ReplayRefusal>,
+) -> Result<Vec<(SourceIdentity, String, &'a [u8])>, ReplayRefusal> {
+    sources.iter().map(|source| {
+        Ok((labels(source), source.identity().to_owned(), provide(source)?))
+    }).collect()
+}
+
 struct RecompileInput<'a> {
     package: &'a ReplayPackage,
     package_name: &'a str,
@@ -1327,6 +1331,54 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         },
         evidence,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-636", "TC-1165", "FR-282-AC-21")]
+    fn source_provision_observes_cancellation_after_a_real_source() {
+        const FIRST: &[u8] = b"language \"ix:native\" edition \"1-draft\";\n";
+        const NEXT: &[u8] = b"profile v = \"filament.value.complete/v1\";\n";
+        let first = DefinitionSourceRef::new("test".into(), "a.native".into());
+        let next = DefinitionSourceRef::new("test".into(), "b.native".into());
+        let selected = [&first, &next];
+
+        for expected in [None, Some(CancelCause::Requested), Some(CancelCause::Deadline)] {
+            let cancel = Cancel::new();
+            let fixture = FixtureContext::new().with_cancel(cancel.clone());
+            let exec = Exec::route_root(fixture.bounds(), fsl_foundation::exec::StorageOwner::new(
+                fixture.storage().clone(), "storage.builder_bytes",
+            ));
+            let visits = std::cell::Cell::new(0);
+            let provision = |reference: &DefinitionSourceRef| {
+                visits.set(visits.get() + 1);
+                if reference == &first {
+                    if let Some(cause) = expected {
+                        cancel.cancel(cause);
+                    }
+                    Some(FIRST)
+                } else {
+                    assert_eq!(reference, &next);
+                    Some(NEXT)
+                }
+            };
+            let result = supplied_source_units(&selected, |reference| provide_source(&exec, &provision, reference));
+            if let Some(cause) = expected {
+                assert_eq!(visits.get(), 1);
+                assert!(matches!(result, Err(ReplayRefusal::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::from(cause)));
+            } else {
+                let units = result.unwrap();
+                assert_eq!(visits.get(), 2);
+                assert_eq!((units[0].2, units[1].2), (FIRST, NEXT));
+            }
+        }
+    }
 }
 
 /// A source reference's two FR-001 labels.

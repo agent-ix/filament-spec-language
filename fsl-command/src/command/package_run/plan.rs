@@ -115,6 +115,7 @@ pub(super) fn prepare(
         &core.package.lock().profile_selections,
     );
     Ok(PreparedPackageRun {
+        deadline: None,
         package: core.package,
         package_bytes: core.package_bytes,
         dependencies: core.dependencies,
