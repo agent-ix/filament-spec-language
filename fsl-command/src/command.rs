@@ -4,6 +4,7 @@
 mod analyze;
 mod cause;
 mod clause;
+pub mod corpus_replay;
 mod dependency_manifest;
 mod execution;
 mod export;
@@ -8292,6 +8293,38 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
     Ok(())
 }
 
+/// Execute and render through the native route. The corpus also needs the
+/// settled report's exact correction ledger, after result admission succeeds.
+#[implements("FR-1076-AC-2")]
+fn execute_prepared_clause(
+    prepared: PreparedClauseRun,
+    cancel: &filament_exact::Cancel,
+) -> Result<(RunResult, fsl_replay::spine::ClauseRunReport)> {
+    let PreparedClauseRun { request, sources, .. } = prepared;
+    let accounting = request.accounting;
+    let mut source_map = None;
+    let (mut report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
+        fsl_replay::spine::ClauseRun {
+            source_map: Some(&mut source_map),
+            ..fsl_replay::spine::ClauseRun::from(*request)
+        },
+        cancel,
+    )
+    .map_err(|error| RunCause::ClauseRequest {
+        member: "clause".to_owned(),
+        reason: error.to_string(),
+    })?;
+    let mut result = output::render_clause_report(
+        &mut report,
+        &selection,
+        &mut package_run::output_owner(),
+        accounting,
+        cancel,
+    )?;
+    result.sources = sources.with_source_map(source_map);
+    Ok((result, report))
+}
+
 #[implements("FR-296-AC-4", "FR-296-AC-5", "FR-100-AC-27")]
 #[implements("FR-296-AC-7", "FR-296-AC-9", "FR-296-AC-10")]
 fn execute_prepared(
@@ -8324,37 +8357,7 @@ fn execute_prepared(
             return transfer::execute(*prepared, settle);
         }
         PreparedRun::Clause(prepared) => {
-            let PreparedClauseRun {
-                request,
-                sources,
-                emit_output_bytes,
-            } = *prepared;
-            let accounting = request.accounting;
-            // The source map is kept on every clause run: it is an Arc clone of the
-            // emission's map, and JSON rendering never reads it, so only text
-            // witness lines pay for it.
-            let mut source_map = None;
-            let (report, selection) = fsl_replay::spine::run_clause_with_cancel_and_selection(
-                fsl_replay::spine::ClauseRun {
-                    source_map: Some(&mut source_map),
-                    ..fsl_replay::spine::ClauseRun::from(*request)
-                },
-                settle.cancel,
-            )
-            .map_err(|error| RunCause::ClauseRequest {
-                member: "clause".to_owned(),
-                reason: error.to_string(),
-            })?;
-            let mut output_owner = package_run::output_owner();
-            let mut result = output::clause_report(
-                report,
-                &selection,
-                &mut output_owner,
-                accounting,
-                settle.cancel,
-            )?;
-            result.sources = sources.with_source_map(source_map);
-            return Ok(result);
+            return execute_prepared_clause(*prepared, settle.cancel).map(|(result, _)| result);
         }
     };
     let mut prepared = *prepared.data;

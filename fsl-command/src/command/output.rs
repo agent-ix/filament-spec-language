@@ -1101,20 +1101,30 @@ pub(super) fn clause_report(
     limits: filament_exact::ValueLimits,
     cancel: &filament_exact::Cancel,
 ) -> super::Result<RunResult> {
+    render_clause_report(&mut report, selection, output_owner, limits, cancel)
+}
+
+pub(super) fn render_clause_report(
+    report: &mut fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &fsl_replay_spine::spine::ClauseRunSelection,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    limits: filament_exact::ValueLimits,
+    cancel: &filament_exact::Cancel,
+) -> super::Result<RunResult> {
     let bounds = fsl_replay_spine::route::route_bounds(limits, cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let wire = WireLimits::new(ctx.bounds(), ctx.builder());
-    project_clause_incomplete(&mut report, output_owner, &wire)?;
-    settle_correction(&mut report, selection, &wire)?;
+    project_clause_incomplete(report, output_owner, &wire)?;
+    settle_correction(report, selection, &wire)?;
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
-        &report,
+        report,
         Some(selection),
         None,
         output_owner,
         &wire,
     )
     .map_err(RunCause::clause_output)?;
-    clause_result(&report, selection, bytes.as_ref(), &wire)
+    clause_result(report, selection, bytes.as_ref(), &wire)
 }
 
 fn project_clause_incomplete(
