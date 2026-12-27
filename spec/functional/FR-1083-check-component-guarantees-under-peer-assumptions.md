@@ -82,10 +82,10 @@ shared subject or extent, or the trace's stutter behavior required by FR-176.
 FSL SHALL not infer that an assumption is true from its presence in a
 declaration.
 
-A `refuted` assumed check may fill a refuted slot only when its counterexample
-replays against the exact checked subject and used assumption set, violates
-`G`, and meets FR-176's shared-subject, closure-stutter and fairness rules. A
-counterexample that fails any of those checks SHALL leave the composition
+A `refuted` assumed check may settle the composition `refuted` only when its
+counterexample replays against the exact checked subject and used assumption
+set, violates `G`, and meets FR-176's shared-subject, closure-stutter and
+fairness rules. A counterexample that fails any of those checks SHALL leave the composition
 `inconclusive`, `premise-unproved`, or use another independently replayed real
 counterexample under FR-176; it SHALL not be reported as a refutation of the
 conditional check.

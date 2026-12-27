@@ -147,9 +147,11 @@ FSL recomputes from the declaration.
   proof under fewer assumptions is valid under more: its `proved` record fills
   the slot when its exact used set is a subset of the slot's assumption set,
   and the discharge record names that used set (FSpec FR-176 "Filling a
-  slot by weakening"). A `refuted`, `inconclusive` or other non-proved record
-  never fills a slot whose assumption set is non-empty; a `refuted` one is
-  settled by the real-counterexample test below.
+  slot by weakening"). Only a `proved` record fills a component-guarantee
+  slot as a discharge. A `refuted` record is not a discharge; it can settle
+  the composition only through FR-176's real-counterexample test, with an
+  assumed check also meeting FR-1083's exact-context replay requirement.
+  An `inconclusive` or other non-proved record never fills a slot.
 - **The composition names its premises by slot key.** FSpec FR-331 `premises`
   holds `{role, key}` per slot and no result. A routed composition item holds
   the slots of FSpec FR-331's five roles (`component-guarantee`, `rely`,
