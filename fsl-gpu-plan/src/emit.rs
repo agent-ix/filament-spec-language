@@ -4,15 +4,18 @@
 use std::ffi::CString;
 use std::fmt::Write as _;
 
+use filament_exact::OrderingOperator;
 use fsl_eval::execution::PrepareSteps;
 use fsl_gpu::U32_BLOCK_THREADS;
-use fsl_plan::{Block, Edge, Function, Instr, SlotId, Terminator};
+use fsl_plan::{Block, Edge, Function, Instr, Plan, Rep, SlotId, Terminator};
 
-use crate::{GpuPlanError, PlanRefusal};
+use crate::{GpuPlanError, PlanRefusal, WordInput};
 
 pub(super) fn function(
+    plan: &Plan<'_>,
     function: &Function,
     parameter: SlotId,
+    input: WordInput,
     meter: &mut PrepareSteps<'_>,
 ) -> Result<CString, GpuPlanError> {
     let slots = function.slots.len();
@@ -42,6 +45,20 @@ pub(super) fn function(
             meter,
         )?;
     }
+    if matches!(input, WordInput::Signed { .. }) {
+        append(
+            &mut module,
+            &format!(".reg .b32 %word;\n.reg .b64 %s<{slots}>;\n"),
+            meter,
+        )?;
+        if temporaries > 0 {
+            append(
+                &mut module,
+                &format!(".reg .b64 %stemp<{temporaries}>;\n"),
+                meter,
+            )?;
+        }
+    }
     let parameter = parameter.0;
     let prologue = format!(
         "ld.param.u32 %count, [items];\n\
@@ -54,13 +71,19 @@ pub(super) fn function(
          ld.param.u64 %input, [input];\n\
          ld.param.u64 %output, [output];\n\
          add.u64 %input, %input, %offset;\n\
-         add.u64 %output, %output, %offset;\n\
-         ld.global.u32 %v{parameter}, [%input];\n"
+         add.u64 %output, %output, %offset;\n"
     );
     append(&mut module, &prologue, meter)?;
+    let load = match input {
+        WordInput::Boolean => format!("ld.global.u32 %v{parameter}, [%input];\n"),
+        WordInput::Signed { .. } => {
+            format!("ld.global.u32 %word, [%input];\ncvt.s64.s32 %s{parameter}, %word;\n")
+        }
+    };
+    append(&mut module, &load, meter)?;
     for (index, block) in function.blocks.iter().enumerate() {
         let mut body = format!("BLOCK_{index}:\n");
-        emit_block(&mut body, function, block, index)?;
+        emit_block(&mut body, plan, function, block, index)?;
         append(&mut module, &body, meter)?;
     }
     // The dynamic loader retains a terminated string, not just PTX bytes.
@@ -71,17 +94,38 @@ pub(super) fn function(
 
 fn emit_block(
     body: &mut String,
+    plan: &Plan<'_>,
     function: &Function,
     block: &Block,
     index: usize,
-) -> Result<(), PlanRefusal> {
+) -> Result<(), GpuPlanError> {
     for instruction in &block.instrs {
         match instruction {
             Instr::Const { dst, word } => {
-                writeln!(body, "mov.u32 %v{}, {word};", dst.0).map_err(|_| PlanRefusal::Module)?;
+                let (width, register, _) = registers(function.slots[dst.0])?;
+                writeln!(body, "mov.{width} %{register}{}, {word};", dst.0)
+                    .map_err(|_| PlanRefusal::Module)?;
+            }
+            Instr::Kernel {
+                dst,
+                op,
+                args: [Some(left), Some(right)],
+            } => {
+                let operator = match crate::admit::order(plan, *op, index)? {
+                    OrderingOperator::Less => "lt",
+                    OrderingOperator::LessOrEqual => "le",
+                    OrderingOperator::Greater => "gt",
+                    OrderingOperator::GreaterOrEqual => "ge",
+                };
+                writeln!(
+                    body,
+                    "setp.{operator}.s64 %take, %s{}, %s{};\nselp.u32 %v{}, 1, 0, %take;",
+                    left.0, right.0, dst.0
+                )
+                .map_err(|_| PlanRefusal::Module)?;
             }
             Instr::Kernel { .. } | Instr::Native { .. } | Instr::HasItem { .. } => {
-                return Err(PlanRefusal::Module);
+                return Err(PlanRefusal::Module.into());
             }
         }
     }
@@ -107,7 +151,8 @@ fn emit_block(
             emit_edge(body, function, then)
         }
         Terminator::Call { .. } | Terminator::TailCall { .. } => Err(PlanRefusal::Module),
-    }
+    }?;
+    Ok(())
 }
 
 fn emit_edge(body: &mut String, function: &Function, edge: &Edge) -> Result<(), PlanRefusal> {
@@ -115,14 +160,32 @@ fn emit_edge(body: &mut String, function: &Function, edge: &Edge) -> Result<(), 
     // Save all arguments before changing any destination slot. Slot
     // assignment on a plan edge is parallel even when the slots overlap.
     for (index, argument) in edge.args.iter().enumerate() {
-        writeln!(body, "mov.b32 %temp{index}, %v{};", argument.0)
-            .map_err(|_| PlanRefusal::Module)?;
+        let (width, register, temporary) = registers(function.slots[argument.0])?;
+        writeln!(
+            body,
+            "mov.{width} %{temporary}{index}, %{register}{};",
+            argument.0
+        )
+        .map_err(|_| PlanRefusal::Module)?;
     }
     for (index, parameter) in target.params.iter().enumerate() {
-        writeln!(body, "mov.b32 %v{}, %temp{index};", parameter.0)
-            .map_err(|_| PlanRefusal::Module)?;
+        let (width, register, temporary) = registers(function.slots[parameter.0])?;
+        writeln!(
+            body,
+            "mov.{width} %{register}{}, %{temporary}{index};",
+            parameter.0
+        )
+        .map_err(|_| PlanRefusal::Module)?;
     }
     writeln!(body, "bra BLOCK_{};", edge.to.0).map_err(|_| PlanRefusal::Module)
+}
+
+fn registers(rep: Rep) -> Result<(&'static str, &'static str, &'static str), PlanRefusal> {
+    match rep {
+        Rep::Boolean => Ok(("b32", "v", "temp")),
+        Rep::Int { .. } => Ok(("b64", "s", "stemp")),
+        Rep::Handle => Err(PlanRefusal::Module),
+    }
 }
 
 fn append(

@@ -2,3 +2,4 @@
 //! Shared-plan lowering and hardware parity.
 
 mod lowering;
+mod signed;

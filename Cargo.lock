@@ -1855,6 +1855,7 @@ dependencies = [
 name = "fsl-gpu-plan"
 version = "0.1.0"
 dependencies = [
+ "filament-checked",
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
