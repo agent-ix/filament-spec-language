@@ -5,6 +5,8 @@ import M_X6
 
 namespace FslArtifact
 
-theorem Pf_lasso : M_X6.Bad_lasso := by decide
+theorem Pf_lasso : M_X6.Bad_lasso := by
+  unfold M_X6.Bad_lasso M_X6.edge
+  decide
 
 end FslArtifact

@@ -9,9 +9,11 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     env,
     ffi::OsString,
-    fs,
+    fs::{self, File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -72,7 +74,7 @@ fn proof(body: &str) -> String {
 
 fn generated_segment() -> String {
     let mut body = String::from(
-        "theorem Pf_segment : M_X6.Covers_segment := by\n  constructor\n  · decide\n  · intro n member\n    have cases : n = 0 ∨ n = 1 ∨ n = 2 := by\n      simpa only [M_X6.prefix, List.mem_cons, List.not_mem_nil, or_false] using member\n    rcases cases with hit | hit | hit\n",
+        "theorem Pf_segment : M_X6.Covers_segment := by\n  unfold M_X6.Covers_segment\n  constructor\n  · decide\n  · intro n member\n    have positions : n = 0 ∨ n = 1 ∨ n = 2 := by\n      simpa only [M_X6.prefix, List.mem_cons, List.not_mem_nil, or_false] using member\n    rcases positions with hit | hit | hit\n",
     );
     for value in 0..3 {
         body.push_str(&format!(
@@ -88,10 +90,11 @@ struct Tools {
     lean: Probed,
     checker: Probed,
     stdlib: PathBuf,
+    scope: PathBuf,
 }
 
 impl Tools {
-    fn pinned(root: PathBuf) -> Self {
+    fn pinned(root: PathBuf, scope: PathBuf) -> Self {
         let loader = Path::new("/lib64/ld-linux-x86-64.so.2")
             .canonicalize()
             .unwrap();
@@ -122,6 +125,7 @@ impl Tools {
             lean,
             checker,
             stdlib: root.join("lib/lean"),
+            scope,
         }
     }
 }
@@ -132,17 +136,28 @@ struct Trial<'a> {
     budget: EvidenceBudget,
     started: Instant,
     phases: Vec<Value>,
+    inputs: BTreeMap<String, String>,
+    peak: File,
 }
 
 impl<'a> Trial<'a> {
     fn new(directory: &'a Path, tools: &'a Tools, seconds: u64, rss_bytes: u64) -> Self {
         fs::create_dir(directory).unwrap();
+        let mut peak = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(tools.scope.join("memory.peak"))
+            .unwrap();
+        // A write resets the reading on this file description only.
+        peak.write_all(b"0\n").unwrap();
         Self {
             directory,
             tools,
             budget: EvidenceBudget::new(seconds, rss_bytes, OUTPUT_BYTES),
             started: Instant::now(),
             phases: Vec::new(),
+            inputs: BTreeMap::new(),
+            peak,
         }
     }
 
@@ -168,7 +183,7 @@ impl<'a> Trial<'a> {
             &self.tools.sandbox,
             tool,
             args,
-            self.directory,
+            writable.parent().expect("phase directory has a workspace"),
             writable,
             &self.tools.host,
             &environment,
@@ -211,6 +226,7 @@ impl<'a> Trial<'a> {
         search: &[PathBuf],
     ) -> RunEnd {
         let lean_file = directory.join(format!("{module}.lean"));
+        self.bind(&format!("{name}-source"), source.as_bytes());
         fs::write(&lean_file, source).unwrap();
         let args = [
             OsString::from("-R"),
@@ -222,8 +238,16 @@ impl<'a> Trial<'a> {
         self.run(name, &self.tools.lean, &args, directory, search)
     }
 
-    fn record(&self, result: Value) {
-        let record = json!({"elapsed_ms": self.started.elapsed().as_millis(), "phases": self.phases, "result": result});
+    fn bind(&mut self, input: &str, bytes: &[u8]) {
+        self.inputs.insert(input.to_owned(), sha256(bytes));
+    }
+
+    fn record(&mut self, result: Value) {
+        let mut peak = String::new();
+        self.peak.seek(SeekFrom::Start(0)).unwrap();
+        self.peak.read_to_string(&mut peak).unwrap();
+        let peak = peak.trim().parse::<u64>().unwrap();
+        let record = json!({"elapsed_ms": self.started.elapsed().as_millis(), "aggregate_peak_bytes": peak, "input_sha256": self.inputs, "phases": self.phases, "result": result});
         fs::write(
             self.directory.join("result.json"),
             serde_json::to_vec_pretty(&record).unwrap(),
@@ -243,6 +267,23 @@ fn success(outcome: RunEnd) -> Vec<u8> {
     }
 }
 
+fn refused(outcome: RunEnd) -> String {
+    let RunEnd::Exited {
+        code: Some(code),
+        stdout,
+        stderr,
+    } = outcome
+    else {
+        panic!("expected an explicit tool refusal, got {outcome:?}");
+    };
+    assert_ne!(code, 0);
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
+    )
+}
+
 enum Check {
     Kernel,
     Structural(&'static str),
@@ -251,78 +292,83 @@ enum Check {
 }
 
 fn artifact_trial(tools: &Tools, out: &Path, name: &str, claim: &str, source: &str, check: Check) {
-    let started = Instant::now();
-    let directory = out.join(name);
-    let mut trial = Trial::new(&directory, tools, TRIAL_SECONDS, MEMORY_BYTES);
-    let target = trial.subdirectory("target");
-    let caller = trial.subdirectory("caller");
-    let retained = trial.subdirectory("retained");
-    let scratch = trial.subdirectory("checker-scratch");
-    success(trial.compile("target", &target, "M_X6", FIXTURE_TARGET, &[]));
-    let target_seal = artifact_digest(&target, "M_X6.olean");
-    if matches!(check, Check::BlockedImport) {
+    let outside = matches!(check, Check::BlockedImport).then(|| {
         let sibling_path = out.join("unmounted-sibling");
         let mut sibling = Trial::new(&sibling_path, tools, TRIAL_SECONDS, MEMORY_BYTES);
         let outside = sibling.subdirectory("module");
         success(sibling.compile("outside", &outside, "Outside", OUTSIDE, &[]));
         sibling.record(json!({"outside_olean_sha256": artifact_digest(&outside, "Outside.olean")}));
+        outside
+    });
+    let directory = out.join(name);
+    let mut trial = Trial::new(&directory, tools, TRIAL_SECONDS, MEMORY_BYTES);
+    let target = trial.subdirectory("target");
+    let caller = trial.subdirectory("caller");
+    success(trial.compile("target", &target, "M_X6", FIXTURE_TARGET, &[]));
+    let target_bytes = artifact::read(&target, "M_X6.olean", ARTIFACT_BYTES).unwrap();
+    trial.bind("original-target-olean", &target_bytes);
+    let target_seal = sha256(&target_bytes);
+    if let Some(outside) = outside {
+        let outside_bytes = artifact::read(&outside, "Outside.olean", ARTIFACT_BYTES).unwrap();
+        trial.bind("outside-source", OUTSIDE.as_bytes());
+        trial.bind("outside-olean", &outside_bytes);
+        let admitted = trial.subdirectory("admitted-sibling");
+        fs::write(admitted.join("Outside.olean"), &outside_bytes).unwrap();
+        let calibration = trial.subdirectory("calibration");
+        success(trial.compile(
+            "calibration",
+            &calibration,
+            "FslArtifact",
+            source,
+            &[target.clone(), admitted.clone()],
+        ));
+        fs::remove_file(admitted.join("Outside.olean")).unwrap();
+        let diagnostic =
+            refused(trial.compile("caller", &caller, "FslArtifact", source, &[target, outside]));
+        assert!(!caller.join("FslArtifact.olean").exists());
+        assert!(
+            diagnostic.contains("unknown module prefix") && diagnostic.contains("Outside"),
+            "{diagnostic}"
+        );
+        trial.record(json!({"disposition": "outside-import-unavailable", "diagnostic": diagnostic, "target_sha256": target_seal, "kernel_started": false}));
+        return;
     }
-    let compiled = trial.compile(
+    success(trial.compile(
         "caller",
         &caller,
         "FslArtifact",
         source,
         std::slice::from_ref(&target),
-    );
-    if matches!(check, Check::BlockedImport) {
-        let RunEnd::Exited {
-            code: Some(code),
-            stdout,
-            stderr,
-        } = compiled
-        else {
-            panic!("outside import must be refused by the confined compiler: {compiled:?}");
-        };
-        assert_ne!(code, 0);
-        assert!(!caller.join("FslArtifact.olean").exists());
-        let diagnostics = format!(
-            "{}{}",
-            String::from_utf8_lossy(&stdout),
-            String::from_utf8_lossy(&stderr)
-        );
-        assert!(
-            diagnostics.contains("unknown module prefix") && diagnostics.contains("Outside"),
-            "{diagnostics}"
-        );
-        trial.record(json!({"disposition": "outside-import-unavailable", "target_sha256": target_seal, "kernel_started": false}));
-        return;
-    }
-    success(compiled);
+    ));
     let admitted = artifact::read(&caller, "FslArtifact.olean", ARTIFACT_BYTES).unwrap();
+    trial.bind("proof-olean", &admitted);
+    let replay = trial.subdirectory("replay");
+    let retained = replay.join("retained");
+    let scratch = replay.join("checker-scratch");
+    fs::create_dir(&retained).unwrap();
+    fs::create_dir(&scratch).unwrap();
     let artifact = retained.join("FslArtifact.olean");
     fs::write(&artifact, &admitted).unwrap();
     let proof_seal = sha256(&admitted);
-    let target = if matches!(check, Check::TargetChanged) {
+    let selected = if matches!(check, Check::TargetChanged) {
         let changed = trial.subdirectory("alternate-target");
-        let alternate = FIXTURE_TARGET.replace("def witness : Nat := 5", "def witness : Nat := 6");
+        let alternate = FIXTURE_TARGET.replace("def witness : Nat := 5", "def witness : Nat := 3");
         success(trial.compile("alternate-target", &changed, "M_X6", &alternate, &[]));
-        changed
+        artifact::read(&changed, "M_X6.olean", ARTIFACT_BYTES).unwrap()
     } else {
-        target
+        target_bytes
     };
-    let selected_seal = artifact_digest(&target, "M_X6.olean");
-    if matches!(check, Check::TargetChanged) {
-        assert_ne!(selected_seal, target_seal);
-        trial.record(json!({
-            "disposition": "target-seal-mismatch", "target_sha256": target_seal,
-            "selected_target_sha256": selected_seal, "proof_sha256": proof_seal, "kernel_started": false
-        }));
-        return;
-    }
-    assert_eq!(selected_seal, target_seal);
-    let search = [retained.clone(), target.clone()];
+    trial.bind("selected-target-olean", &selected);
+    let selected_seal = sha256(&selected);
+    assert_eq!(
+        selected_seal != target_seal,
+        matches!(check, Check::TargetChanged)
+    );
+    fs::write(retained.join("M_X6.olean"), selected).unwrap();
+    let search = [retained.clone()];
     let mut structural_search = search.to_vec();
     structural_search.push(tools.stdlib.clone());
+    let started = Instant::now();
     let checked = check_lean_artifact(
         &structural_search,
         &artifact,
@@ -330,6 +376,7 @@ fn artifact_trial(tools: &Tools, out: &Path, name: &str, claim: &str, source: &s
         claim,
         proof_name(claim),
     );
+    trial.phases.push(json!({"phase": "structural", "elapsed_ms": started.elapsed().as_millis(), "accepted": checked.is_ok()}));
     if let Check::Structural(expected) = check {
         let Err(StructuralFault::Artifact(detail)) = checked else {
             panic!("expected structural refusal containing {expected:?}, got {checked:?}");
@@ -342,18 +389,31 @@ fn artifact_trial(tools: &Tools, out: &Path, name: &str, claim: &str, source: &s
         return;
     }
     checked.unwrap();
-    // No caller-compiled sidecars or original writable build directory are
-    // visible on the checker path. Replay sees the copy just inspected.
-    success(trial.run(
+    // Replay mounts only the retained inputs just inspected and its scratch.
+    let replayed = trial.run(
         "kernel",
         &tools.checker,
         &["--verbose".into(), "FslArtifact".into()],
         &scratch,
         &search,
-    ));
-    assert_eq!(artifact_digest(&target, "M_X6.olean"), target_seal);
+    );
+    assert_eq!(artifact_digest(&retained, "M_X6.olean"), selected_seal);
     assert_eq!(artifact_digest(&retained, "FslArtifact.olean"), proof_seal);
-    assert!(started.elapsed().as_secs() < 300);
+    assert!(trial.started.elapsed().as_secs() < 300);
+    if matches!(check, Check::TargetChanged) {
+        let diagnostic = refused(replayed);
+        assert!(
+            diagnostic.contains("leanchecker found a problem in FslArtifact"),
+            "{diagnostic}"
+        );
+        trial.record(json!({
+            "disposition": "kernel-refused-altered-target", "diagnostic": diagnostic,
+            "target_sha256": target_seal, "selected_target_sha256": selected_seal,
+            "proof_sha256": proof_seal, "kernel_started": true
+        }));
+        return;
+    }
+    success(replayed);
     trial.record(json!({
         "disposition": "kernel-accepted", "target_sha256": target_seal,
         "proof_sha256": proof_seal, "kernel_started": true
@@ -383,6 +443,7 @@ fn resource_trial(
     let mut trial = Trial::new(&directory, tools, seconds, rss_bytes);
     let writable = trial.subdirectory("run");
     let program = writable.join("Control.lean");
+    trial.bind("resource-control-source", source.as_bytes());
     fs::write(&program, source).unwrap();
     let result = trial.run(
         "resource-control",
@@ -400,13 +461,7 @@ fn resource_trial(
 
 #[test]
 #[ignore = "requires pinned Lean v4.36.0, Bubblewrap, and a bounded ix-build lease"]
-#[trace(
-    "FR-1022-AC-10",
-    "FR-1022-AC-11",
-    "FR-1022-AC-12",
-    "FR-1022-AC-19",
-    "FR-1022-AC-21"
-)]
+#[trace("FR-1022-AC-10", "FR-1022-AC-11", "FR-1022-AC-12")]
 fn ir1782_x6_pinned_standalone_lean_controls() {
     let (scope, cap) = hard_scope();
     let out = PathBuf::from(env::var_os("IR1782_EVIDENCE_DIR").expect("set IR1782_EVIDENCE_DIR"));
@@ -414,7 +469,7 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
     let round = env::var("IR1782_ROUND").expect("set IR1782_ROUND (first or repeat)");
     assert!(out.is_absolute() && matches!(round.as_str(), "first" | "repeat"));
     fs::create_dir(&out).expect("evidence directory must be new");
-    let tools = Tools::pinned(toolchain.canonicalize().unwrap());
+    let tools = Tools::pinned(toolchain.canonicalize().unwrap(), scope.clone());
     let started = Instant::now();
     let version_dir = out.join("version");
     let mut version = Trial::new(&version_dir, &tools, TRIAL_SECONDS, MEMORY_BYTES);
@@ -478,7 +533,7 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
         &out,
         "changed-witness",
         "Bad_counterexample",
-        &proof("theorem Pf_counterexample : M_X6.Bad_other := by decide"),
+        &proof("theorem Pf_counterexample : M_X6.Bad_other := by unfold M_X6.Bad_other M_X6.allowed M_X6.property; decide"),
         Check::Structural("not structurally equal"),
     );
     artifact_trial(
@@ -486,10 +541,13 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
         &out,
         "changed-segment",
         "Covers_segment",
-        &proof("theorem Pf_segment : M_X6.Covers_wide := by decide"),
+        &proof("theorem Pf_segment : M_X6.Covers_wide := by unfold M_X6.Covers_wide; decide"),
         Check::Structural("not structurally equal"),
     );
-    let extra_axiom = proof("axiom unapproved : False\ntheorem Pf_counterexample : M_X6.Bad_counterexample := by decide");
+    let extra_axiom = NEGATIVE.replace(
+        "namespace FslArtifact",
+        "namespace FslArtifact\n\naxiom unapproved : False",
+    );
     artifact_trial(
         &tools,
         &out,
@@ -507,7 +565,12 @@ fn ir1782_x6_pinned_standalone_lean_controls() {
         &extra_import,
         Check::Structural("artifact imports"),
     );
-    let hidden_import = NEGATIVE.replace("import M_X6", "import M_X6\nimport Outside");
+    let hidden_import = NEGATIVE
+        .replace("import M_X6", "import M_X6\nimport Outside")
+        .replace(
+            "end FslArtifact",
+            "example : outsideMarker = 7 := rfl\n\nend FslArtifact",
+        );
     artifact_trial(
         &tools,
         &out,

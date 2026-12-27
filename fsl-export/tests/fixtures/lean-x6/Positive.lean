@@ -6,6 +6,7 @@ import M_X6
 namespace FslArtifact
 
 theorem Pf_positive : M_X6.Ob_positive := by
+  unfold M_X6.Ob_positive
   refine ⟨?_, by decide, by decide, by decide⟩
   intro tree
   induction tree with
