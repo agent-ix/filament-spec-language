@@ -1,14 +1,14 @@
 ---
-id: NFR-147
+id: NFR-159
 org: agent-ix
 title: "Qualify resident GPU safety throughput"
 type: NFR
 quality_attribute: performance_efficiency
 relationships:
-  - { target: ix://agent-ix/filament-spec-language/FR-1070, type: constrains }
+  - { target: ix://agent-ix/filament-spec-language/FR-1095, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/FR-1071, type: constrains }
 ---
-# NFR-147: Qualify resident GPU safety throughput
+# NFR-159: Qualify resident GPU safety throughput
 
 ## Statement
 
