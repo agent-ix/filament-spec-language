@@ -6656,6 +6656,11 @@ pub(crate) fn node_value_type(
         Ok(projection) => return index.copy_type(projection.value_type()),
         Err(error) => error,
     };
+    if error.code == Code::UnavailableIdentityWitness {
+        if let Some(value_type) = identity_free_type_without_witness(index, id)? {
+            return Ok(value_type);
+        }
+    }
     if error.code == Code::UnsupportedExactType {
         if let Some(clock) = clock_reference_carrier_type(index, id)? {
             return Ok(clock);
@@ -6919,6 +6924,39 @@ pub(crate) fn node_value_type(
             Err(TypeError::Unsupported)
         }
     }
+}
+
+/// Decode the narrow scalar and sequence type subset whose meaning is fully
+/// present in the checked type nodes. This does not consult selected identity
+/// rows, and intentionally refuses every other leaf or collection kind.
+#[implements("FR-945-AC-4")]
+fn identity_free_type_without_witness(
+    index: &TypeReader<'_>,
+    id: &CheckedNodeId,
+) -> Result<Option<ValueType>, TypeError> {
+    use filament_contract_model::{BoundedDomainForm, CheckedNodeKind, ScalarTypeForm};
+    use filament_exact::CollectionKind;
+
+    let Some(node) = index.node(id) else {
+        return Ok(None);
+    };
+    let Some((layers, leaf)) = type_layers(index, &node.semantic_type)? else {
+        return Ok(None);
+    };
+    if layers.iter().any(|layer| {
+        !matches!(layer, TypeLayer::Collection(CollectionKind::Sequence, _))
+    }) {
+        return Ok(None);
+    }
+    let value = match index.kind(&leaf.node_id) {
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => ValueType::Boolean,
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer)) => ValueType::Integer,
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(wrap_layers(index, value, layers)?))
 }
 
 /// The identity of the declared unit node `declaration`: its selected identity
