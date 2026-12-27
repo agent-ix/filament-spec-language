@@ -2,6 +2,7 @@
 //! Full trace parity for the supplied checked-walk backend.
 
 use std::cell::Cell;
+use std::num::{NonZeroU64, NonZeroUsize};
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -16,7 +17,8 @@ use fsl_eval::execution::walk::{
 use fsl_eval::simulation::model::{
     run_guided_model_suite, run_guided_model_suite_with_walk_backend, sample_model_runs,
     BoundedCoverageClosure, BoundedCoverageLimits, BoundedCoverageStop, GuidedSuiteRequest,
-    GuidedSuiteStop, GuidedWalkProbeLimits, ModelSystem, SampledDraw, SampledRuns,
+    GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits, ModelSystem, SampledDraw,
+    SampledRuns,
 };
 use fsl_eval::simulation::{replay_with, ExpansionLimit, StopReason, BOUND_POSITIONS};
 use fsl_gpu_plan::walk::{CudaWalk, ParallelWalk};
@@ -54,17 +56,17 @@ impl<B: SampledWalkBackend> SampledWalkBackend for GuidedBackend<B> {
     }
 }
 
-fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
-    use std::num::{NonZeroU64, NonZeroUsize};
-
+fn guided_world(jump_target: u8) -> World {
     // Both roots lie on the four-state cycle. Only state zero branches, so
     // the native exact continuation search can close through both horizons.
     let mut fixture = ring(
         1,
         4,
         false,
-        "pre CanJump using v on M::Cell::jump { self.v = 0 }\n\
-         post Jump using v on M::Cell::jump { self.v = 2 }",
+        &format!(
+            "pre CanJump using v on M::Cell::jump {{ self.v = 0 }}\n\
+             post Jump using v on M::Cell::jump {{ self.v = {jump_target} }}"
+        ),
     );
     fixture.operations.push(Operation {
         name: "jump".to_owned(),
@@ -82,6 +84,42 @@ fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
             .replacen("\"integer\":\"0\"", "\"integer\":\"1\"", 1);
     world.snapshots.insert(other.clone(), second.into_bytes());
     world.initial.insert(0, other);
+    world
+}
+
+fn guided_request(sampler: &DefinitionRef, horizon: usize, cases: usize) -> GuidedSuiteRequest<'_> {
+    GuidedSuiteRequest {
+        sampler,
+        seed: 719,
+        candidate_cases: cases,
+        window_cases: NonZeroUsize::new(5).unwrap(),
+        coverage: BoundedCoverageLimits {
+            horizon,
+            position_limit: BOUND_POSITIONS,
+            max_contexts: 1024,
+            max_transition_visits: 2048,
+            max_suite_paths: 11,
+            max_suite_steps: 11 * 17,
+            max_report_bytes: 1 << 20,
+        },
+        proposals: None,
+    }
+}
+
+fn guided_probe_limits() -> GuidedWalkProbeLimits {
+    GuidedWalkProbeLimits {
+        tile_cases: NonZeroU64::new(3).unwrap(),
+        builder_bytes: 16 << 20,
+        pending_bytes: 16 << 20,
+        cache_bytes: 16 << 20,
+        retained_bytes: 1 << 20,
+        window_bytes: 1 << 20,
+        window_steps: 5 * 17,
+    }
+}
+
+fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
+    let world = guided_world(2);
     let bounds = route::bounds(AMPLE);
     let mut ctx = route::root(&bounds);
     let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
@@ -101,22 +139,7 @@ fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
     .unwrap();
     assert_ne!(roots.traces[0].initial, roots.traces[1].initial);
     assert_eq!(roots.traces[0].initial, roots.traces[2].initial);
-    let request = || GuidedSuiteRequest {
-        sampler: &sampler,
-        seed: 719,
-        candidate_cases: 11,
-        window_cases: NonZeroUsize::new(5).unwrap(),
-        coverage: BoundedCoverageLimits {
-            horizon,
-            position_limit: BOUND_POSITIONS,
-            max_contexts: 1024,
-            max_transition_visits: 2048,
-            max_suite_paths: 11,
-            max_suite_steps: 11 * 17,
-            max_report_bytes: 1 << 20,
-        },
-        proposals: None,
-    };
+    let request = || guided_request(&sampler, horizon, 11);
     let expected = run_guided_model_suite(&model, request(), &mut ctx).unwrap();
     assert_eq!(
         expected.coverage.closure,
@@ -131,15 +154,7 @@ fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
         attempted: 0,
         completed: Vec::new(),
     };
-    let probe_limits = GuidedWalkProbeLimits {
-        tile_cases: NonZeroU64::new(3).unwrap(),
-        builder_bytes: 16 << 20,
-        pending_bytes: 16 << 20,
-        cache_bytes: 16 << 20,
-        retained_bytes: 1 << 20,
-        window_bytes: 1 << 20,
-        window_steps: 5 * 17,
-    };
+    let probe_limits = guided_probe_limits();
     let mut limited = request();
     limited.coverage.max_contexts = 2;
     let stopped = run_guided_model_suite_with_walk_backend(
@@ -211,6 +226,235 @@ fn guided_backend_cuda_matches_native_tiled_windows() {
     for horizon in [16, 17] {
         guided_backend_parity(CudaWalk::new(3 * 2 * size_of::<u32>()), horizon);
     }
+}
+
+#[derive(Clone, Copy)]
+enum LateGuidedReply {
+    Short,
+    WrongRank,
+    NativeDeadline,
+}
+
+struct LateGuidedTile<'a> {
+    reply: LateGuidedReply,
+    calls: usize,
+    native_cancel: &'a Cancel,
+}
+
+impl SampledWalkBackend for LateGuidedTile<'_> {
+    type Error = std::convert::Infallible;
+
+    fn execute(
+        &mut self,
+        chunk: WalkChunk<'_>,
+        _: &Cancel,
+    ) -> Result<Option<Vec<u32>>, Self::Error> {
+        self.calls += 1;
+        let mut words: Vec<_> = chunk
+            .input()
+            .iter()
+            .map(|&word| chunk.cpu_word(word))
+            .collect();
+        // At horizon two, the fourth chunk is the last tile of window two.
+        if self.calls == 4 {
+            match self.reply {
+                LateGuidedReply::Short => {
+                    words.pop();
+                }
+                LateGuidedReply::WrongRank => words[0] ^= 1,
+                LateGuidedReply::NativeDeadline => {
+                    self.native_cancel.cancel(CancelCause::Deadline);
+                    words.pop();
+                }
+            }
+        }
+        Ok(Some(words))
+    }
+}
+
+#[test]
+#[trace("FR-1074-AC-2", "FR-1074-AC-3")]
+fn guided_regression_late_tile_withholds_an_improving_window() {
+    let world = guided_world(2);
+    let sampler = sampler();
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let prefix = run_guided_model_suite(&model, guided_request(&sampler, 2, 5), &mut ctx).unwrap();
+    let full = run_guided_model_suite(&model, guided_request(&sampler, 2, 11), &mut ctx).unwrap();
+    assert_eq!(prefix.selected.len(), 1);
+    assert!((5..8).contains(&full.selected[1].ordinal));
+    assert!(full.coverage.observed_pairs.len() > prefix.coverage.observed_pairs.len());
+
+    for reply in [
+        LateGuidedReply::Short,
+        LateGuidedReply::WrongRank,
+        LateGuidedReply::NativeDeadline,
+    ] {
+        let native = route::bounds(AMPLE);
+        let mut ctx = route::root(&native);
+        let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+        let mut backend = LateGuidedTile {
+            reply,
+            calls: 0,
+            native_cancel: native.cancel(),
+        };
+        let result = run_guided_model_suite_with_walk_backend(
+            &model,
+            guided_request(&sampler, 2, 11),
+            &mut ctx,
+            guided_probe_limits(),
+            &Cancel::new(),
+            &mut backend,
+        )
+        .unwrap();
+        assert_eq!(backend.calls, 4);
+        assert_eq!(result.compared_windows, 1);
+        assert_eq!(result.suite.selected, prefix.selected);
+        assert_eq!(result.suite.coverage, prefix.coverage);
+        match reply {
+            LateGuidedReply::Short => {
+                assert!(matches!(
+                    result.suite.stopped,
+                    Some(GuidedSuiteStop::WalkProbe)
+                ));
+                assert!(matches!(
+                    result.failure,
+                    Some(GuidedWalkProbeFailure::Candidate(
+                        SampledWalkError::MalformedPaths
+                    ))
+                ));
+            }
+            LateGuidedReply::WrongRank => {
+                assert!(matches!(
+                    result.suite.stopped,
+                    Some(GuidedSuiteStop::WalkProbe)
+                ));
+                assert!(matches!(
+                    result.failure,
+                    Some(GuidedWalkProbeFailure::Candidate(
+                        SampledWalkError::Disagreement { trace: 8, step: 1 }
+                    ))
+                ));
+            }
+            LateGuidedReply::NativeDeadline => {
+                assert!(matches!(
+                    result.suite.stopped,
+                    Some(GuidedSuiteStop::Cancelled(CancelCause::Deadline))
+                ));
+                assert!(result.failure.is_none());
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1074-AC-2", "FR-1074-AC-3")]
+fn guided_regression_private_caps_and_cancellation_admit_no_tiles() {
+    let world = guided_world(2);
+    let sampler = sampler();
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let request = || guided_request(&sampler, 2, 11);
+    let expected = run_guided_model_suite(&model, request(), &mut ctx).unwrap();
+    let calls = Cell::new(0);
+    let limits = guided_probe_limits();
+    for denied in [
+        GuidedWalkProbeLimits {
+            retained_bytes: 1,
+            ..limits
+        },
+        GuidedWalkProbeLimits {
+            window_bytes: 1,
+            ..limits
+        },
+        GuidedWalkProbeLimits {
+            window_steps: 1,
+            ..limits
+        },
+    ] {
+        let result = run_guided_model_suite_with_walk_backend(
+            &model,
+            request(),
+            &mut ctx,
+            denied,
+            &Cancel::new(),
+            &mut Probe::Fail(&calls),
+        )
+        .unwrap();
+        assert!(result.failure.is_none());
+        assert!(result.suite.stopped.is_none());
+        assert_eq!(result.compared_windows, 0);
+        assert_eq!(result.suite.selected, expected.selected);
+        assert_eq!(result.suite.coverage, expected.coverage);
+    }
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let result = run_guided_model_suite_with_walk_backend(
+            &model,
+            request(),
+            &mut ctx,
+            limits,
+            &cancel,
+            &mut Probe::Fail(&calls),
+        )
+        .unwrap();
+        assert!(
+            matches!(result.failure, Some(GuidedWalkProbeFailure::Cancelled(actual)) if actual == cause)
+        );
+        assert!(matches!(
+            result.suite.stopped,
+            Some(GuidedSuiteStop::WalkProbe)
+        ));
+        assert_eq!(
+            result.suite.coverage.closure,
+            BoundedCoverageClosure::ClosedWithinBound
+        );
+        assert_eq!(result.compared_windows, 0);
+        assert!(result.suite.selected.is_empty());
+        assert!(result.suite.coverage.observed_edges.is_empty());
+        assert!(result.suite.coverage.observed_pairs.is_empty());
+        assert!(bounds.cancel().cause().is_none());
+    }
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+fn guided_regression_same_rank_choices_retain_both_native_transitions() {
+    let world = guided_world(1);
+    let sampler = sampler();
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let request = || guided_request(&sampler, 17, 11);
+    let expected = run_guided_model_suite(&model, request(), &mut ctx).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let result = run_guided_model_suite_with_walk_backend(
+        &model,
+        request(),
+        &mut ctx,
+        guided_probe_limits(),
+        &Cancel::new(),
+        &mut ParallelWalk::new(&pool),
+    )
+    .unwrap();
+    assert!(result.failure.is_none());
+    assert!(result.suite.stopped.is_none());
+    assert_eq!(result.compared_windows, 3);
+    assert_eq!(result.suite.selected, expected.selected);
+    assert_eq!(result.suite.coverage, expected.coverage);
+    let edges = &result.suite.coverage.observed_edges;
+    assert!(edges.iter().any(|left| edges.iter().any(|right| {
+        left.source == right.source
+            && left.target == right.target
+            && left.transition != right.transition
+    })));
 }
 
 fn assert_equal(
