@@ -3,6 +3,8 @@
 
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+#[cfg(feature = "test-support")]
+use fsl_analyze::provider::InductionQueries;
 use fsl_analyze::provider::{
     InductionEncodingRefusal, InductionEvidenceRefusal, InductionInvocation,
     InductionInvocationEvidence, InductionQueryPart,
@@ -120,6 +122,8 @@ impl ExternalProvider for Certified {
         );
         let mut answers = Vec::new();
         let mut proof_parts = Vec::new();
+        #[cfg(feature = "test-support")]
+        let mut encodings = Vec::new();
         for item in request.items() {
             let selected = request.induction_selection(item.index()).unwrap();
             let limits = SmtEncodingLimits::default();
@@ -169,6 +173,11 @@ impl ExternalProvider for Certified {
                     base: part(&base),
                     step: part(&step),
                 });
+                #[cfg(feature = "test-support")]
+                encodings.push((
+                    queries.clone(),
+                    [base.response.clone(), step.response.clone()],
+                ));
                 let second = |part, attempt| ProofRun {
                     invocation: selected
                         .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
@@ -229,8 +238,40 @@ impl ExternalProvider for Certified {
         if let [_, sibling] = proof_parts.as_slice() {
             check_foreign_obligation(request, sibling, &mut exec);
         }
+        #[cfg(feature = "test-support")]
+        if let [(first, _), (sibling, responses)] = encodings.as_slice() {
+            check_foreign_live_handoff(request, first, sibling, responses, output, &mut exec);
+        }
         Ok(answers)
     }
+}
+
+#[cfg(feature = "test-support")]
+fn check_foreign_live_handoff(
+    request: &ProviderRequest<'_>,
+    first: &InductionQueries,
+    sibling: &InductionQueries,
+    responses: &[Vec<u8>; 2],
+    output: &mut OutputAdmission,
+    exec: &mut EvalContext<'_>,
+) {
+    let selected = request
+        .induction_selection(request.items()[0].index())
+        .unwrap();
+    let candidate = first.with_sibling_proof_parts_for_test(sibling);
+    let evidence = |part, attempt, response: &Vec<u8>| ProofRun {
+        invocation: selected
+            .invocation(&candidate, part, NonZeroU64::new(attempt).unwrap())
+            .unwrap(),
+        response: response.clone(),
+    };
+    let base = evidence(InductionQueryPart::Base, 5, &responses[0]);
+    let step = evidence(InductionQueryPart::Step, 6, &responses[1]);
+    assert!(
+        matches!(selected.certified_answer(&candidate, &base, &step, output, exec),
+        Err(InductionEvidenceRefusal::Rejected(rejection))
+            if rejection.rule == CertificateRule::QueryMismatch)
+    );
 }
 
 fn check_foreign_obligation(
