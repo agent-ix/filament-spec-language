@@ -174,10 +174,7 @@ use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
-use super::graph::{
-    drive_fifo, CandidateAdmission, ModelReconstruction, ReconstructionError,
-    RetainedTransitionSystem,
-};
+use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
@@ -1465,7 +1462,6 @@ fn check_safety<'a>(
                     request.spill_memory_ceiling_bytes.is_none() && request.fingerprint.is_none()
                 })
                 .and_then(FrontierPacking::new),
-            native_spill_checkpoint: Some(canonical_model_checkpoint),
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
             max_candidates,
@@ -2680,7 +2676,6 @@ impl ProtocolRun<'_> {
             scratch: None,
             state_keys: None,
             packing: None,
-            native_spill_checkpoint: None,
             product_identity: product::Identity::default(),
             fingerprint_key_inputs: 0,
             max_candidates: self.max_candidates,
@@ -3043,7 +3038,6 @@ fn check_reduced<'a>(
                 scratch: None,
                 state_keys: None,
                 packing: None,
-                native_spill_checkpoint: Some(canonical_model_checkpoint),
                 product_identity: product::Identity::default(),
                 fingerprint_key_inputs: 0,
                 max_candidates,
@@ -4163,21 +4157,6 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
 
 type RetainDirectory<S, T> = fn(&S, &mut T, &T, usize) -> Option<PackedProductDirectory>;
 type CloneRestored<S, T> = fn(&S, &mut T, &mut T, &mut PackedProductDirectory) -> T;
-type NativeSpillCheckpoint<R> = fn(&[u8]) -> Result<R, ReconstructionError>;
-
-/// Reuse the admitted state key for FR-126's ordinary model spill
-/// checkpoint. A spill checkpoint has no live donor and cannot use Auto.
-#[implements("FR-101-AC-22")]
-fn canonical_model_checkpoint(key: &[u8]) -> Result<ModelReconstruction, ReconstructionError> {
-    let mut checkpoint = Vec::new();
-    checkpoint
-        .try_reserve_exact(key.len())
-        .map_err(|_| filament_canonical::Error::Allocation {
-            requested: key.len(),
-        })?;
-    checkpoint.extend_from_slice(key);
-    Ok(ModelReconstruction::CanonicalKey(checkpoint))
-}
 
 struct FrontierPacking<S, T> {
     bytes: usize,
@@ -4280,7 +4259,6 @@ struct Run<'r, 'capture, S: SubjectSystem + RetainedTransitionSystem> {
     retained: &'r Budget,
     nodes: Vec<Node<S::State, S::TransitionId>>,
     packing: Option<FrontierPacking<S, S::State>>,
-    native_spill_checkpoint: Option<NativeSpillCheckpoint<S::Reconstruction>>,
     /// Compact state snapshots used to restore spill-mode nodes without
     /// replaying and caching their entire ancestor expansions.
     reconstructions: Vec<Option<S::Reconstruction>>,
@@ -6424,26 +6402,26 @@ where
             && node.parent.is_some()
             && node.depth % EXACT_SPILL_RECONSTRUCTION_DEPTH == 0
         {
-            let snapshot = if let Some(checkpoint) = self.native_spill_checkpoint {
-                checkpoint(&key)
-            } else {
-                let state = node
-                    .state
-                    .as_deref()
-                    .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
+            let state = node
+                .state
+                .as_deref()
+                .ok_or_else(|| fault("a-spilled-node-has-a-live-state-to-snapshot"))?;
+            Some(
                 self.system
                     .reconstruction_with_identity(state, self.limits.identity, ctx)
-            };
-            Some(snapshot.map_err(|error| -> Halt {
-                match error {
-                    ReconstructionError::Encoding(error) => {
-                        super::graph::StateRebuildError::Encoding(error)
-                            .model_refusal(self.limits.identity)
-                            .into()
-                    }
-                    ReconstructionError::Stopped(stop) => self.expansion_stop(stop, ctx),
-                }
-            })?)
+                    .map_err(|error| -> Halt {
+                        match error {
+                            super::graph::ReconstructionError::Encoding(error) => {
+                                super::graph::StateRebuildError::Encoding(error)
+                                    .model_refusal(self.limits.identity)
+                                    .into()
+                            }
+                            super::graph::ReconstructionError::Stopped(stop) => {
+                                self.expansion_stop(stop, ctx)
+                            }
+                        }
+                    })?,
+            )
         } else {
             None
         };
