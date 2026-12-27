@@ -2127,7 +2127,7 @@ mod tests {
         );
     }
 
-    #[trace("FR-350-AC-48")]
+    #[trace("FR-350-AC-48", "FSpec-FR-336-AC-4")]
     #[test]
     fn published_tool010_fixture_authors_both_required_vector_classes() {
         let fspec = super::fspec_dir();
@@ -2135,6 +2135,8 @@ mod tests {
             .path()
             .join("proposals/conformance-corpus-v1/fixtures/complete-v1.json");
         let bytes = std::fs::read(corpus_path).expect("published complete-v1 fixture");
+        let schema = super::corpus_schema(fspec.path()).expect("published corpus schema");
+        super::admit_bytes(&schema, &bytes).expect("the published bytes pass corpus preflight");
         let corpus: super::Corpus =
             serde_json::from_slice(&bytes).expect("published corpus has the declared shape");
         assert!(
