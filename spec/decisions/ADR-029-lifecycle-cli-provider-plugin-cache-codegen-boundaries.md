@@ -149,7 +149,7 @@ reached through the registry.
 | Monitor | Check a supplied trace against temporal clauses | FSL library: layer A over the layer-5 trace evaluator (ADR-014 A-4) | `monitor` | `monitor` |
 | Prove | Negotiate, generate, run a backend, replay counterexamples, settle terminal records | Driver, with CG, IR and RT, and providers | `lower`, `generate`, `prove` | `prove` |
 | Replay | Re-execute a counterexample through S6a | FSL library: layer 6 `replay` | `replay` | `replay` |
-| Generate | Emit an AOT crate or a runtime monitor from S5 IR | Driver, with CG and RT | `lower`, `generate` | `generate` |
+| Generate | Emit a proof harness from S5 IR, an AOT crate from the FSL typed plan, or a runtime monitor from its checked clause | Driver, with CG and RT | `lower`, `generate` | `generate` |
 | Inspect | See a package, a node, an outcome, a counterexample, a trace or a state graph | FSL library: layer P (§9) | `inspect`, `render` | `inspect` (a handoff verification only; no view, FR-297) |
 
 **LC-2 One request and outcome shape.** Every library operation takes a
@@ -352,7 +352,7 @@ below takes its request, its limits and `&Cancel`.
 | `monitor` | Check a supplied trace offline | FSL layer A | `&CheckedPackage`, clause selections, a trace (§3 OP-3) | `Staged<MonitorOutcome>` |
 | `analyze` | Decide claims over every behaviour with an in-process engine | FSL layer A | `&CheckedPackage`, claim items, subject binding, engine limits | `Staged<AnalyzeOutcome>` |
 | `lower` | Read the emitted package into target-neutral IR | Driver, with the IR reader (E5) | `EmittedPackage` | IR nodes, or IR's typed refusal |
-| `generate` | Emit backend artifacts from IR | Driver, with CG and RT | IR nodes, the routed `BackendId` per item, the generation target (proof harness, AOT crate, runtime monitor) | FR-331 `artifacts` with source maps; an unsupported item emits nothing |
+| `generate` | Emit artifacts for a selected target | Driver, with CG and RT | Routed `BackendId` where applicable and the target input: S5 IR for a proof harness, FSL typed plan for an AOT crate, or a checked clause for a runtime monitor | FR-331 `artifacts` with source maps; an unsupported item emits nothing |
 | `prove` | Negotiate, generate, run, replay and settle | Driver | the `CheckedPackage` from the same run's `check` and, when `package` emits it, the `EmittedPackage`; claim items, subject binding, the registry value, provider limits | `Staged<ProveOutcome>`: one FR-331 terminal record per item |
 | `replay` | Re-execute a counterexample | FSL layer 6 | `ReplayRequest` with its byte provision (ADR-013 O-26) | `Staged<ReplayResult>` (ADR-013 O-27) |
 | `inspect` | Build a typed view | FSL layer P | a package, outcome or graph, and a view selector | `Staged<View>` (§9) |
@@ -466,8 +466,8 @@ A-4).
   states. A trace that fails admission refuses before any clause is
   evaluated.
 - **Generated monitors.** A runtime monitor is a `generate` target, owned by
-  the driver with CG and RT. It reads the same S5 IR and is held to the same
-  verdicts as `monitor` on a shared trace corpus.
+  the driver. It reads its checked clause under FSpec FR-834 and is held to
+  the same verdicts as `monitor` on a shared trace corpus.
 
 ### 4. Providers
 
@@ -913,23 +913,29 @@ qualification identity or the byte equality required by FR-295-AC-4.
 corpus and generated programs against the interpreter, and any difference
 fails the gate (FSpec FR-306-AC-1).
 
-**EB-6 The AOT boundary.** FSL's code-generation boundary is the v2 package
-(E5). CG generates Rust from S5 IR, negotiated per item before emission. An
-item that is not settled `supported` emits nothing (FSpec FR-331-AC-2). The
-generated artifact is FR-331 `artifacts` bytes with a source map keyed by
-occurrence key. No shipped FSL crate emits target-specific code; the fixture generator below is test-only and lives in `fsl-conformance`. A runtime monitor is
-another `generate` target behind the same boundary.
+**EB-6 The AOT boundary.** The v2 package (E5) supplies checked inputs and
+occurrence identity. For `aot-crate`, FSL lowers the selected entries into
+the backend-neutral typed plan used by the JIT. CG renders the plan's
+blocks, edges and calls into Rust that invokes FSL's shared executor. The
+executor owns operation, frame, continuation, limit and stop semantics
+for both consumers. S5 IR remains the proof-harness input. Per-item
+negotiation precedes emission and items that do not settle `supported`
+emit nothing (FSpec FR-331-AC-2). The crate is an FR-331 artifact with an
+occurrence-keyed source map. FR-1059 defines the crate, runtime and process
+contracts. The fixture generator in `fsl-conformance` is test-only. The
+runtime-monitor target uses its checked clause under FSpec FR-834.
 
 The AOT backend is the crate `fsl-aot`, owned by FSL: it implements the seam
 (FR-294), meets the parity rules (FR-295) and is gated by the parity runner
 (FR-563). It is constructed with two values from whoever builds it: a generator, a trait
 whose one method takes the checked package and entries and returns the FR-331
-`artifacts` for the AOT target (the driver's `lower` then `generate`, behind the
-trait), and the build toolchain the caller names. `prepare` keeps FR-294's signature: it calls the
+`artifacts` for the AOT target (the driver's composition of FSL typed-plan
+lowering and CG Rust rendering, behind the trait), and the build toolchain
+the caller names. `prepare` keeps FR-294's signature: it calls the
 generator, builds the artifact with the toolchain, and runs it as a child process
 in `call` and `evaluate`. `fsl-aot` depends on no driver, CG or IR crate
 (FR-280, ADR-011 FB-11); the generator trait is its own. FSL requires the driver to
-supply the real generator (`lower` then `generate` with the AOT target) and the toolchain for driver runs; `xtask parity` supplies
+supply the real typed-plan generator and the toolchain for driver runs; `xtask parity` supplies
 an FSL-side fixture generator from `fsl-conformance`, a test-only dependency,
 because an `xtask` edge to the driver's `generate` would be an FSL to CG test-time edge
 that FB-11 forbids (amendment 2026-11-14, QSL-1942; it replaces the 2026-11-08 amendment that gave
@@ -950,9 +956,8 @@ reopen it); EB-4 binds whichever generator `fsl-jit` uses. FR-560 fixes the JIT'
 FR-561 its kernel-call boundary and FR-562 its fast-path rule
 (amendment 2026-11-08).
 
-The checked-term translator is iterative and generic over
-cranelift_module::Module (FR-1058); this does not replace CG's AOT Rust
-artifact generator. Generated operations retain FR-561's per-operation
+The checked-term translator is iterative (FR-1058). The supported
+Cranelift module form is JITModule. Generated operations retain FR-561's per-operation
 fixed-symbol shims and immutable operand pools. An inline path is permitted
 only when it preserves the operation's value, typed outcome, caller-bound
 stop record and cancellation behavior (FR-1057); it exposes no kernel meter
