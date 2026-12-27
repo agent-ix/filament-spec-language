@@ -106,7 +106,7 @@ pub(crate) fn encode(
     let property_next = project(&grid, property, &[&x], &mut meter)?.require(Kind::Boolean)?;
     let coverage_edge =
         project(&grid, step, &[&previous, &x], &mut meter)?.require(Kind::Boolean)?;
-    let rank_next = project(&grid, rank, &[&x], &mut meter)?.require(Kind::Integer)?;
+    let rank_next = rank_expression(&grid, rank, &[&x], &mut meter)?;
     let original = grid.membership(&x, domain, &mut meter)?;
     let previous = grid.membership(&previous, domain, &mut meter)?;
     let base_property = Term::any([
@@ -132,8 +132,8 @@ pub(crate) fn encode(
 
     let earlier_property = project(&grid, property, &[&x], &mut meter)?.require(Kind::Boolean)?;
     let later_property = project(&grid, property, &[&y], &mut meter)?.require(Kind::Boolean)?;
-    let earlier_rank = project(&grid, rank, &[&x], &mut meter)?.require(Kind::Integer)?;
-    let later_rank = project(&grid, rank, &[&y], &mut meter)?.require(Kind::Integer)?;
+    let earlier_rank = rank_expression(&grid, rank, &[&x], &mut meter)?;
+    let later_rank = rank_expression(&grid, rank, &[&y], &mut meter)?;
     let left_domain = grid.membership(&x, domain, &mut meter)?;
     let right_domain = grid.membership(&y, domain, &mut meter)?;
     let preservation = Term::any([
@@ -170,6 +170,32 @@ pub(crate) fn encode(
         Term::any([preservation, descent]),
     ]);
     print([base_predicate, step_predicate], meter)
+}
+
+fn rank_expression(
+    grid: &Grid,
+    role: &ReaderProtocolProjection,
+    locals: &[&Term],
+    meter: &mut Meter<'_>,
+) -> Result<Expression> {
+    let rank = project(grid, role, locals, meter)?.require(Kind::Integer)?;
+    let mut branches = vec![&rank.value];
+    while let Some(branch) = branches.pop() {
+        meter.visit()?;
+        if let Term::If(_, yes, no) = branch {
+            branches.extend([no.as_ref(), yes.as_ref()]);
+            continue;
+        }
+        let mut arithmetic: Vec<_> = branch.operands().collect();
+        while let Some(operand) = arithmetic.pop() {
+            meter.visit()?;
+            if matches!(operand, Term::If(..)) {
+                return Err(Failure::Unencodable);
+            }
+            arithmetic.extend(operand.operands());
+        }
+    }
+    Ok(rank)
 }
 
 fn stage<T>(result: Result<T>, stage: &'static str) -> Result<T> {

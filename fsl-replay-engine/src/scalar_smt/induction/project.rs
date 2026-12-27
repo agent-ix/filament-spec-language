@@ -208,14 +208,33 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
                 role,
             ),
         }?;
-        result.expect(
+        let result = result.expect(
             if role == "order" {
                 Kind::Integer
             } else {
                 Kind::Boolean
             },
             role,
-        )
+        )?;
+        if role == "order" {
+            self.rank_shape(&result.value)?;
+        }
+        Ok(result)
+    }
+
+    fn rank_shape(&mut self, value: &Term) -> Encoding<()> {
+        let mut work = vec![(value, true)];
+        while let Some((term, outer)) = work.pop() {
+            self.encoder.visit()?;
+            match term {
+                Term::If(_, then, otherwise) if outer => {
+                    work.extend([(otherwise.as_ref(), true), (then.as_ref(), true)]);
+                }
+                Term::If(..) => return Err(Refusal::Expression("order")),
+                other => work.extend(other.operands().map(|part| (part, false))),
+            }
+        }
+        Ok(())
     }
 
     fn project<'n, C: Copy + 'n>(

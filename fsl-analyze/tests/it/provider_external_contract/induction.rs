@@ -48,6 +48,7 @@ fn induction_fixture_from_source(declaration: &str) -> Fixture {
 struct ExactInductionCandidate {
     holding: bool,
     unrelated_coverage_stop: bool,
+    nested_rank: bool,
     original_bytes: Vec<u8>,
     identities: fsl_package::ReadIdentityRows,
     equality: fsl_package::ReadEqualityRows,
@@ -82,8 +83,12 @@ impl ExternalProvider for ExactInductionCandidate {
                     &limits,
                     output,
                     &exec,
-                )
-                .expect("finite exact induction candidate encodes");
+                );
+                if self.nested_rank {
+                    assert!(matches!(candidate, Err(InductionEncodingRefusal::Expression("order"))));
+                    return Ok(selection.inconclusive_answer().expect("unadmitted rank proposes no verdict"));
+                }
+                let candidate = candidate.expect("finite exact induction candidate encodes");
                 let step = std::str::from_utf8(candidate.bytes(InductionQueryPart::Step)).unwrap();
                 assert!(step.starts_with("(set-logic QF_LIA)\n"));
                 assert!(!step.contains("(<= (ite") && !step.contains("(>= (ite"));
@@ -360,13 +365,18 @@ fn run_exact_candidate_solver(solver: &std::ffi::OsStr, query: &[u8], proof: boo
 #[trace("FR-1064-AC-14", "FSpec-FR-837-AC-5")]
 fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_types() {
     for holding in [false, true] {
-        exact_induction_fixture_controls(holding, false);
+        exact_induction_fixture_controls(holding, false, false);
     }
-    exact_induction_fixture_controls(false, true);
+    exact_induction_fixture_controls(false, true, false);
+    exact_induction_fixture_controls(false, false, true);
 }
 
 #[cfg(feature = "test-support")]
-fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool) {
+fn exact_induction_fixture_controls(
+    holding: bool,
+    unrelated_coverage_stop: bool,
+    nested_rank: bool,
+) {
     let descriptor = fsl_route::BackendDescriptor::new(
         Candidate::new(BackendId::new(EXTERNAL)),
         ProviderOrigin::Linked,
@@ -397,7 +407,13 @@ fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool
         if unrelated_coverage_stop && !domain.starts_with("Decimal") {
             continue;
         }
-        let (base, guard, rank) = if unrelated_coverage_stop {
+        let (base, guard, rank) = if nested_rank {
+            (
+                "true".to_owned(),
+                format!("x = {zero}"),
+                format!("1 + (if x = {zero} then 0 else 1)"),
+            )
+        } else if unrelated_coverage_stop {
             (
                 format!("x != {zero}"),
                 "x + x = x".to_owned(),
@@ -456,6 +472,7 @@ fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool
                     Box::new(ExactInductionCandidate {
                         holding,
                         unrelated_coverage_stop,
+                        nested_rank,
                         original_bytes,
                         identities,
                         equality,

@@ -183,7 +183,10 @@ substituted predecessor before reading the step's guards. The Step query
 SHALL constrain both arguments to that domain. It SHALL read the next
 property only after a true step and a true predecessor property, and read
 the integer ranks only on a true step. A role's reached undefinedness
-prevents proof. Distribute each conditional rank into guarded comparison
+prevents proof. Admit only an outer conditional rank tree with
+conditional-free integer arithmetic leaves. Refuse a conditional nested
+inside arithmetic at the order role, before solver dispatch. Distribute
+each admitted conditional rank into guarded comparison
 branches in declaration operand order, with the true branch before the
 false branch. Apply this to rank floor, Step descent and StepWitness
 descent without changing when the ranks are demanded. This leaves no
