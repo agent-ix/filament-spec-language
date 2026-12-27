@@ -140,6 +140,8 @@ impl<'g> IntegerSumKernel<'g> {
         // Padded lanes exit before touching storage. Each active block leader
         // reads only complete pairs inside its block's logical words, and
         // writes the first pair (or a single zero for a one-word block).
+        // CUDA places output immediately after input, so the stores use
+        // individual 32-bit words even for a complete pair.
         // The other active lanes write zero, except lane 1 which the leader
         // owns. Output is consumed only under the admitted even shape.
         let kernel = unsafe { device.prepare_u32_kernel(&self.ptx, ENTRY, cancel) }?;
@@ -306,7 +308,7 @@ fn emit(meter: &mut PrepareSteps<'_>) -> Result<CString, IntegerSumError> {
 .target sm_86
 .address_size 64
 .visible .entry {entry}(.param .u64 input, .param .u64 output, .param .u32 items, .param .u32 parameter) {{
-    .reg .b32 %block, %lane, %items, %zero;
+    .reg .b32 %block, %lane, %items, %zero, %low, %high;
     .reg .b64 %base, %lane64, %index, %count, %end, %next, %offset, %input, %output, %address, %value, %sum;
     .reg .pred %skip;
     mov.u32 %block, %ctaid.x;
@@ -341,7 +343,9 @@ PAIR:
     add.u64 %next, %index, 1;
     setp.lt.u64 %skip, %next, %end;
     @%skip bra PAIR;
-    st.global.b64 [%output], %sum;
+    mov.b64 {{%low, %high}}, %sum;
+    st.global.b32 [%output], %low;
+    st.global.b32 [%output+4], %high;
     ret;
 ZERO:
     mov.u32 %zero, 0;
