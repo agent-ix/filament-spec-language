@@ -215,7 +215,8 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
             CrossCheckRun::Absent { tool } => tool == "z3" && sat.is_none(),
             CrossCheckRun::Ran(run) if run.tool == "z3" => {
                 let expected = match sat {
-                    Some(position) if position + 1 == secondary.len() => CrossCheckVerdict::Refuted,
+                    Some(0) if secondary.len() == 1 => CrossCheckVerdict::Refuted,
+                    Some(1) if secondary.len() == 2 => CrossCheckVerdict::Inconclusive,
                     Some(_) => return Err(InductionEvidenceRefusal::Association),
                     None if secondary.len() == 2
                         && secondary

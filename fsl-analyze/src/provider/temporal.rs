@@ -752,6 +752,9 @@ pub(super) fn finish(
     let backend = engine.id().clone();
     let status = evidence.non_proof_status();
     let (proof, runs) = evidence.into_settlement_and_runs();
+    let checker = proof
+        .as_ref()
+        .and_then(fsl_replay::SmtProofSettlement::checker);
     let record = match (proof, status) {
         (Some(proof), _) => {
             match <TerminalRecord as TerminalRecordCrossCheck>::from_smt_settlement(
@@ -780,7 +783,7 @@ pub(super) fn finish(
         });
     let record = apply_cross_check(record, run);
     Ok(account_report(
-        admitted_owner_result(record, None),
+        super::admitted_smt_result(record, checker),
         answer.accounting,
     ))
 }

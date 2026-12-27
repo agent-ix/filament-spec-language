@@ -2314,6 +2314,7 @@ impl ItemDetail {
                 .or(record.stopped_exploration),
             checker: model
                 .and_then(|model| model.checker())
+                .or(record.provider_checker)
                 .or_else(|| refinement.and_then(|record| record.checker()))
                 .or_else(|| {
                     record
@@ -5189,6 +5190,7 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub item_diagnostics: Vec<OutcomeDiagnostic>,
     /// Item-associated provider diagnostic retained for the outcome document.
     pub provider_diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+    pub(crate) provider_checker: Option<fsl_replay::CertificateChecker>,
     pub(crate) authored_induction: Option<Box<crate::provider::RetainedAuthoredInduction>>,
     /// What the engine had explored when a stop left the item no native record
     /// to hold its counts (FR-621 `exploration`).
@@ -5602,6 +5604,7 @@ impl AnalyzeRecord {
             item_diagnostics: Vec::new(),
             provider_diagnostic: None,
             authored_induction: None,
+            provider_checker: None,
             stopped_exploration: None,
         }
     }
@@ -7496,6 +7499,7 @@ fn settle(
             let mut settled = record(terminal(provider.record), None);
             settled.provider_diagnostic = provider.diagnostic.map(Box::new);
             settled.authored_induction = provider.authored_induction;
+            settled.provider_checker = provider.checker;
             if let Some(accounting) = provider.accounting {
                 *settled.accounting = Ok(accounting);
             }

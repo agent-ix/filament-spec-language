@@ -11,7 +11,9 @@ pub(crate) use emission::{
     emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
 };
 pub(crate) use hyper::item as hyper_smt_item;
-pub use hyper::{BoundHyperSmt, HyperSmtFailure, HyperSmtSelection};
+pub use hyper::{
+    BoundHyperSmt, HyperSmtFailure, HyperSmtInvocationEvidence, HyperSmtQuery, HyperSmtSelection,
+};
 pub(crate) use induction::RetainedAuthoredInduction;
 pub use induction::{
     induction_check_limits, AuthoredInductionDocument, AuthoredInductionScope,
@@ -20,7 +22,10 @@ pub use induction::{
     InductionSelectionRefusal,
 };
 pub(crate) use refinement::item as refinement_smt_item;
-pub use refinement::{RefinementSmtFailure, RefinementSmtSelection};
+pub use refinement::{
+    RefinementSmtFailure, RefinementSmtInvocationEvidence, RefinementSmtQuery,
+    RefinementSmtSelection,
+};
 pub(crate) use temporal::item as temporal_smt_item;
 pub(crate) use temporal::unsupported as unsupported_temporal_smt_form;
 pub use temporal::{TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection};
@@ -37,7 +42,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::CertificationPolicy;
 use fsl_replay::ToolFailure;
-use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
+use fsl_replay::{DeclineCode, ProofRefusalCause, SolverStatus, TerminalRecord};
 pub use fsl_replay::{
     HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
     UnsupportedConstruct,
@@ -685,6 +690,36 @@ impl<'r> ProviderRequest<'r> {
         cause: SmtToolUnavailable,
         cross_check: Option<fsl_replay::CrossCheckRun>,
     ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        self.smt_tool_refusal(index, cause, None, cross_check)
+    }
+
+    /// Report launch-time loss after an earlier query of this item started
+    /// with the checked primary tool. The earlier tool remains in accounting.
+    #[implements("FSpec-FR-331-AC-102")]
+    pub fn smt_tool_lost_after_queries(
+        &self,
+        index: RequestIndex,
+        prior_tool: crate::analyze::BackendTool,
+        cross_check: Option<fsl_replay::CrossCheckRun>,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        if prior_tool.name() != "cvc5" {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        self.smt_tool_refusal(
+            index,
+            SmtToolUnavailable::ToolLost,
+            Some(prior_tool),
+            cross_check,
+        )
+    }
+
+    fn smt_tool_refusal(
+        &self,
+        index: RequestIndex,
+        cause: SmtToolUnavailable,
+        prior_tool: Option<crate::analyze::BackendTool>,
+        cross_check: Option<fsl_replay::CrossCheckRun>,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
         let Some(item) = self
             .items
             .get(index.get())
@@ -693,7 +728,14 @@ impl<'r> ProviderRequest<'r> {
             return Err(TemporalSmtAnswerRefusal::Association);
         };
         let mut answer = ProviderAnswer::new(index, item.kind(), ProviderVerdict::Unknown)?;
-        answer.smt_tool_unavailable = Some(cause);
+        if let Some(tool) = &prior_tool {
+            answer.set_tool(tool.clone())?;
+        }
+        answer.smt_tool_unavailable = Some(SmtToolRefusal {
+            index,
+            cause,
+            prior_tool,
+        });
         answer.cross_check = cross_check;
         Ok(answer)
     }
@@ -2371,7 +2413,7 @@ pub struct ProviderAnswer {
     temporal_smt: Option<Box<temporal::Contribution>>,
     refinement_smt: Option<Box<refinement::Contribution>>,
     hyper_smt: Option<Box<hyper::Contribution>>,
-    smt_tool_unavailable: Option<SmtToolUnavailable>,
+    smt_tool_unavailable: Option<SmtToolRefusal>,
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
@@ -2379,6 +2421,13 @@ pub struct ProviderAnswer {
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     _storage: Option<StorageLease>,
     _assignment_storage: Option<StorageLease>,
+}
+
+#[derive(Debug)]
+struct SmtToolRefusal {
+    index: RequestIndex,
+    cause: SmtToolUnavailable,
+    prior_tool: Option<crate::analyze::BackendTool>,
 }
 
 /// Why the linked primary SMT executable produced no query execution.
@@ -2669,6 +2718,8 @@ pub(crate) enum ProviderReport {
         record: Box<TerminalRecord>,
         /// The owner diagnostic associated with this item.
         diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+        /// The qualified-core certificate checker that actually accepted the proof.
+        checker: Option<fsl_replay::CertificateChecker>,
     },
     /// A provider outcome together with its admitted, provider-local accounting.
     Accounted {
@@ -2735,7 +2786,34 @@ pub(crate) fn admitted_owner_result(
     ProviderReport::Admitted {
         record: Box::new(record),
         diagnostic: diagnostic.map(Box::new),
+        checker: None,
     }
+}
+
+fn admitted_smt_result(
+    record: TerminalRecord,
+    checker: Option<fsl_replay::CertificateChecker>,
+) -> ProviderReport {
+    ProviderReport::Admitted {
+        record: Box::new(record),
+        diagnostic: None,
+        checker,
+    }
+}
+
+fn completed_smt_response(status: SolverStatus, stdout: Option<&[u8]>) -> bool {
+    let expected: &[u8] = match status {
+        SolverStatus::Sat => b"sat",
+        SolverStatus::Unsat => b"unsat",
+        _ => return true,
+    };
+    stdout.is_some_and(|stdout| {
+        stdout
+            .split(|byte| *byte == b'\n')
+            .map(<[u8]>::trim_ascii)
+            .find(|line| !line.is_empty())
+            == Some(expected)
+    })
 }
 
 /// Settle a refusal from the plugin result reader without translating its
@@ -2798,6 +2876,7 @@ pub(crate) struct SettledProviderItem {
     pub(crate) accounting:
         Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
     pub(crate) authored_induction: Option<Box<RetainedAuthoredInduction>>,
+    pub(crate) checker: Option<fsl_replay::CertificateChecker>,
 }
 
 pub(crate) fn settle_report(
@@ -2832,6 +2911,7 @@ pub(crate) fn settle_report(
             ProviderReport::Admitted {
                 record,
                 diagnostic: found,
+                checker,
             } => {
                 diagnostic = found.map(|diagnostic| *diagnostic).or(diagnostic);
                 return SettledProviderItem {
@@ -2841,6 +2921,7 @@ pub(crate) fn settle_report(
                     contract_refusal: None,
                     accounting,
                     authored_induction: None,
+                    checker,
                 };
             }
             ProviderReport::Contract(report) => {
@@ -2857,6 +2938,7 @@ pub(crate) fn settle_report(
                     accounting,
                     contract_refusal,
                     authored_induction: None,
+                    checker: None,
                 };
             }
             ProviderReport::AuthoredInduction(certificate) => {
@@ -2874,6 +2956,7 @@ pub(crate) fn settle_report(
                     contract_refusal: None,
                     accounting,
                     authored_induction: Some(certificate),
+                    checker: None,
                 };
             }
             base => {
@@ -2896,6 +2979,7 @@ pub(crate) fn settle_report(
                     contract_refusal: None,
                     accounting,
                     authored_induction: None,
+                    checker: None,
                 };
             }
         }
@@ -3159,9 +3243,26 @@ impl ProviderSelection<'_> {
                 (target.solver_obligation_form(), Capability::ValueValidity)
             }
             Self::Contract(_, _, _) => (None, Capability::OperationContract),
-            Self::Value(Err(_), _) | Self::Temporal(_) | Self::Refinement(_) | Self::Hyper(_) => {
-                return None;
+            Self::Temporal(target)
+                if matches!(
+                    target.proof_basis(),
+                    fsl_replay::SmtProofBasis::Inductive { .. }
+                ) =>
+            {
+                (
+                    Some(ObligationForm::Induction),
+                    Capability::TemporalSatisfaction,
+                )
             }
+            Self::Refinement(_) => (
+                Some(ObligationForm::Induction),
+                Capability::TemporalSatisfaction,
+            ),
+            Self::Hyper(target) if target.method() == fsl_replay::SmtMethod::KInduction => (
+                Some(ObligationForm::Induction),
+                Capability::TemporalSatisfaction,
+            ),
+            Self::Value(Err(_), _) | Self::Temporal(_) | Self::Hyper(_) => return None,
         };
         if form.is_some_and(|form| allowed.contains(&form)) {
             return None;
@@ -4017,9 +4118,15 @@ pub(crate) fn settle_items(
                     }
                     Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
                     Some(answer) if answer.smt_tool_unavailable.is_some() => {
-                        if request.linked_smt_target(local_index)
-                            && answer.accounting.tool().is_none()
-                        {
+                        let admitted =
+                            answer
+                                .smt_tool_unavailable
+                                .as_ref()
+                                .is_some_and(|evidence| {
+                                    evidence.index == local_index
+                                        && answer.accounting.tool() == evidence.prior_tool.as_ref()
+                                });
+                        if request.linked_smt_target(local_index) && admitted {
                             Ok(answer)
                         } else {
                             defect(ToolFailure::UnroutedItem)
@@ -4124,7 +4231,9 @@ pub(crate) fn finish(
                 ))));
             };
             let terminal = apply_optional_cross_check(
-                cause.terminal(RequestIndex::new(index), kind, engine.id().clone()),
+                cause
+                    .cause
+                    .terminal(RequestIndex::new(index), kind, engine.id().clone()),
                 cross_check,
             );
             return Ok(account_report(

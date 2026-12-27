@@ -3,11 +3,11 @@
 
 use super::temporal::{checked_projection, encoding_refusal, unsupported, TemporalProviderItem};
 use super::{
-    account_report, admitted_owner_result, replay_parity_record, solver_unavailable_record,
-    AnalyzeItem, BackendId, Capability, CheckedPackage, Engine, EngineReport, EvalContext,
-    InternalFault, ProviderAnswer, ProviderReport, ProviderRequest, ProviderSelection,
-    ProviderTarget, ProviderVerdict, Refusal, Registry, RequestIndex, Shared, SubjectBinding,
-    TerminalRecord, ToolFailure,
+    account_report, admitted_owner_result, apply_cross_check, scalar_smt_inconclusive_record,
+    solver_unavailable_record, AnalyzeItem, BackendId, Capability, CheckedPackage, Engine,
+    EngineReport, EvalContext, InternalFault, ProviderAnswer, ProviderReport, ProviderRequest,
+    ProviderSelection, ProviderTarget, ProviderVerdict, Refusal, Registry, RequestIndex,
+    ScalarQueryInconclusiveCause, Shared, SubjectBinding, TerminalRecord, ToolFailure,
 };
 use crate::analyze::{
     items, AnalyzeLimits, AnalyzeRefusal, ClaimItem, Engines, ItemForm, RunInput,
@@ -24,12 +24,14 @@ use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::{
     settle_hyper_smt, CheckedProductSubject, CrossCheckRun, HyperQueryRequest, HyperReplayRequest,
     HyperSettleRefusal, HyperSettlementRequest, HyperSmtOutcome, HyperSmtResult, MatchWitness,
-    SmtEncodingRefusal, SmtMethod,
+    SmtEncodingRefusal, SmtMethod, SmtQueryKind, SolverStatus,
 };
+use fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity;
 use fsl_route::request::{ExtentClassification, RequirementItem, RequirementItemParts};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 /// One HP-2 claim admitted for a linked solver.
@@ -127,6 +129,7 @@ impl HyperSmtSelection<'_> {
                 selected: self,
                 query,
                 systems: &systems,
+                binding: Arc::new(()),
             },
             exec,
         ))
@@ -216,6 +219,7 @@ pub struct BoundHyperSmt<'a> {
     selected: &'a HyperSmtSelection<'a>,
     query: HyperQueryRequest<'a>,
     systems: &'a [ModelSystem<'a>],
+    binding: Arc<()>,
 }
 
 impl<'a> BoundHyperSmt<'a> {
@@ -228,11 +232,52 @@ impl<'a> BoundHyperSmt<'a> {
     #[implements("FR-950-AC-6")]
     pub fn encode_query(
         &self,
-        role: fsl_replay::SmtQueryKind,
+        role: SmtQueryKind,
         exec: &mut EvalContext<'_>,
-    ) -> Result<fsl_replay::HyperQuery, SmtEncodingRefusal> {
-        fsl_replay::encode_hyper_query_in(self.query, role, exec)
+    ) -> Result<HyperSmtQuery, SmtEncodingRefusal> {
+        let query = fsl_replay::encode_hyper_query_in(self.query, role, exec)?;
+        Ok(HyperSmtQuery {
+            binding: Arc::clone(&self.binding),
+            query,
+        })
     }
+}
+
+/// The FR-315 product query as encoded for one native provider binding.
+pub struct HyperSmtQuery {
+    binding: Arc<()>,
+    query: fsl_replay::HyperQuery,
+}
+
+impl HyperSmtQuery {
+    /// The encoded role and horizon.
+    pub fn kind(&self) -> SmtQueryKind {
+        self.query.kind
+    }
+
+    /// The exact canonical bytes sent to the solver.
+    pub fn query_bytes(&self) -> &[u8] {
+        &self.query.script
+    }
+
+    /// The existing HP-2 identity of the encoded query.
+    pub fn product(&self) -> &HyperProductIdentity {
+        &self.query.product
+    }
+}
+
+/// The bounded process evidence for one selected HP-2 query.
+pub trait HyperSmtInvocationEvidence {
+    /// The query encoded by the checked product’s owner.
+    fn query(&self) -> &HyperSmtQuery;
+    /// The opaque attempt identity from the shared process runner.
+    fn attempt(&self) -> NonZeroU64;
+    /// The exact bytes retained by that attempt.
+    fn query_bytes(&self) -> &[u8];
+    /// Its typed process status.
+    fn status(&self) -> SolverStatus;
+    /// Standard output retained after normal successful completion.
+    fn stdout(&self) -> Option<&[u8]>;
 }
 
 /// Original product preparation, encoding or replay-data refusal.
@@ -254,6 +299,13 @@ pub enum HyperSmtFailure {
     MemoryEnforcementUnavailable,
     /// SAT arrived without an admissible FR-183 counterexample.
     SatWithoutReplay,
+    /// A physical or configured stop from the shared bounded process.
+    Solver {
+        /// The original process stop.
+        status: SolverStatus,
+        /// The existing independent comparison result.
+        cross_check: CrossCheckRun,
+    },
     /// The checked product binding was inconsistent.
     Selection,
 }
@@ -281,6 +333,7 @@ impl ProviderRequest<'_> {
         &self,
         index: RequestIndex,
         binding: &BoundHyperSmt<'_>,
+        runs: &[&dyn HyperSmtInvocationEvidence],
         outcome: HyperSmtOutcome,
         witness: Option<MatchWitness>,
         cross_check: CrossCheckRun,
@@ -288,6 +341,7 @@ impl ProviderRequest<'_> {
         if !matches!(self.targets().get(index.get()), Some(ProviderTarget::Hyper(target))
             if Arc::ptr_eq(&target.projection.binding, &binding.selected.projection.binding)
                 && target.answered_by(&outcome.result))
+            || !authentic_runs(binding, runs, &outcome)
         {
             return Err(super::TemporalSmtAnswerRefusal::Association);
         }
@@ -307,6 +361,15 @@ impl ProviderRequest<'_> {
         index: RequestIndex,
         failure: HyperSmtFailure,
     ) -> Result<ProviderAnswer, super::TemporalSmtAnswerRefusal> {
+        if matches!(
+            &failure,
+            HyperSmtFailure::Solver {
+                status: SolverStatus::Sat | SolverStatus::Unsat,
+                ..
+            }
+        ) {
+            return Err(super::TemporalSmtAnswerRefusal::Association);
+        }
         self.hyper_result(index, ProductResult::Failure(failure))
     }
 
@@ -338,6 +401,51 @@ impl ProviderRequest<'_> {
             (Some(ProviderTarget::Hyper(_)), None) | (_, Some(_)) => false,
             (_, None) => true,
         }
+    }
+}
+
+fn authentic_runs(
+    bound: &BoundHyperSmt<'_>,
+    runs: &[&dyn HyperSmtInvocationEvidence],
+    outcome: &HyperSmtOutcome,
+) -> bool {
+    let depth = bound.selected.depth;
+    let roles: &[SmtQueryKind] = match bound.selected.method {
+        SmtMethod::KInduction => &[
+            SmtQueryKind::InductionBase { depth },
+            SmtQueryKind::InductionStep { depth },
+        ],
+        SmtMethod::SmtUnrolling => &[SmtQueryKind::Unrolling { depth }],
+    };
+    if runs.len() > roles.len()
+        || !roles.iter().zip(runs).all(|(role, run)| {
+            let query = run.query();
+            Arc::ptr_eq(&bound.binding, &query.binding)
+                && query.kind() == *role
+                && outcome.product.as_ref().ok() == Some(query.product())
+                && query.query_bytes() == run.query_bytes()
+                && super::completed_smt_response(run.status(), run.stdout())
+        })
+    {
+        return false;
+    }
+    if let [first, second] = runs {
+        if first.attempt() == second.attempt() {
+            return false;
+        }
+    }
+    match &outcome.result {
+        HyperSmtResult::Inductive { .. } | HyperSmtResult::BoundReached { .. } => {
+            runs.len() == roles.len() && runs.iter().all(|run| run.status() == SolverStatus::Unsat)
+        }
+        HyperSmtResult::InductionNotClosed { .. } => {
+            matches!(runs, [base, step]
+                if base.status() == SolverStatus::Unsat && step.status() == SolverStatus::Sat)
+        }
+        HyperSmtResult::Violated { .. } => {
+            matches!(runs, [base] if base.status() == SolverStatus::Sat)
+        }
+        _ => true,
     }
 }
 
@@ -567,7 +675,26 @@ fn failure(index: RequestIndex, backend: &BackendId, cause: HyperSmtFailure) -> 
             return EngineReport::Provider(Box::new(admitted_owner_result(record, None)));
         }
         HyperSmtFailure::SatWithoutReplay => {
-            let record = replay_parity_record(index, backend.clone());
+            let record = TerminalRecord::inconclusive(
+                index,
+                backend.clone(),
+                fsl_replay::InconclusiveCause::SolverInconclusive {
+                    trace: None,
+                    replay: None,
+                },
+            );
+            return EngineReport::Provider(Box::new(admitted_owner_result(record, None)));
+        }
+        HyperSmtFailure::Solver {
+            status,
+            cross_check,
+        } => {
+            let record = scalar_smt_inconclusive_record(
+                index,
+                backend.clone(),
+                ScalarQueryInconclusiveCause::Solver(status),
+            );
+            let record = apply_cross_check(record, cross_check);
             return EngineReport::Provider(Box::new(admitted_owner_result(record, None)));
         }
         HyperSmtFailure::SeveralInstances => unsupported("hyper-multiple-instances"),

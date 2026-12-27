@@ -3,24 +3,27 @@
 
 use super::temporal::{checked_projection, encoding_refusal, unsupported, TemporalProviderItem};
 use super::{
-    account_engine_report, account_report, admitted_owner_result, apply_cross_check,
-    replay_parity_record, scalar_smt_inconclusive_record, solver_unavailable_record, AnalyzeItem,
-    BackendId, Capability, CheckedPackage, Engine, EngineReport, EvalContext, InternalFault,
-    ProviderAnswer, ProviderReport, ProviderRequest, ProviderSelection, ProviderTarget,
-    ProviderVerdict, Refusal, RequestIndex, ScalarQueryInconclusiveCause, Shared, SubjectBinding,
-    TerminalRecord, ToolFailure,
+    account_engine_report, account_report, admitted_smt_result, apply_cross_check,
+    scalar_smt_inconclusive_record, solver_unavailable_record, AnalyzeItem, BackendId, Capability,
+    CheckedPackage, Engine, EngineReport, EvalContext, InternalFault, ProviderAnswer,
+    ProviderReport, ProviderRequest, ProviderSelection, ProviderTarget, ProviderVerdict, Refusal,
+    RequestIndex, ScalarQueryInconclusiveCause, Shared, SubjectBinding, TerminalRecord,
+    ToolFailure,
 };
 use crate::analyze::{AnalyzeLimits, AnalyzeRefusal, ClaimItem, Engines, ItemForm, TemporalItem};
 use fsl_replay::settle::model_check::step_records::settle_linked_refinement_proof;
 use fsl_replay::{
-    CertificateCheckLimits, CrossCheckRun, InconclusiveCause, RefinementHandoffRefusal,
-    RefinementQueryKind, RefinementQueryRequest, RefinementQuerySubject, RefinementSmtCertificate,
-    RefinementUniverse, SmtEncodingRefusal, SolverStatus, StepCertificationError,
+    encode_refinement_query, CertificateCheckLimits, CrossCheckRun, InconclusiveCause,
+    RefinementHandoffRefusal, RefinementQueryKind, RefinementQueryRequest, RefinementQuerySubject,
+    RefinementSmtCertificate, RefinementUniverse, SmtEncodingRefusal, SolverStatus,
+    StepCertificationError,
 };
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::AbstractSide;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 /// The checked FR-315 refinement request, with the original analyze item.
@@ -36,6 +39,21 @@ impl RefinementSmtSelection<'_> {
         &self.request
     }
 
+    /// Encode an exact role of the selected refinement with the caller's owner.
+    #[implements("FR-950-AC-6")]
+    pub fn encode_query(
+        &self,
+        kind: RefinementQueryKind,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<RefinementSmtQuery, SmtEncodingRefusal> {
+        let bytes = encode_refinement_query(&self.request, kind, exec)?;
+        Ok(RefinementSmtQuery {
+            binding: Arc::clone(&self.projection.binding),
+            kind,
+            bytes,
+        })
+    }
+
     /// The caller's existing FR-314 checker and certificate assembly limits.
     pub fn certificate_limits(&self) -> &CertificateCheckLimits {
         &self.certificate_limits
@@ -46,6 +64,41 @@ impl RefinementSmtSelection<'_> {
     }
 }
 
+/// Canonical FR-315 query bytes bound to one checked item and one role.
+pub struct RefinementSmtQuery {
+    binding: Arc<()>,
+    kind: RefinementQueryKind,
+    bytes: Vec<u8>,
+}
+
+impl RefinementSmtQuery {
+    /// The role of the canonical query.
+    pub fn kind(&self) -> RefinementQueryKind {
+        self.kind
+    }
+
+    /// The original bytes sent to the linked solver.
+    pub fn query_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// The bounded process evidence for one selected refinement query.
+pub trait RefinementSmtInvocationEvidence {
+    /// The query encoded by the checked item's owner.
+    fn query(&self) -> &RefinementSmtQuery;
+    /// The opaque attempt identity from the shared process runner.
+    fn attempt(&self) -> NonZeroU64;
+    /// The bytes retained by that process attempt.
+    fn query_bytes(&self) -> &[u8];
+    /// The typed status of the attempt.
+    fn status(&self) -> SolverStatus;
+    /// Standard output retained after normal successful completion.
+    fn stdout(&self) -> Option<&[u8]>;
+    /// The proof bytes captured by that attempt, when supplied.
+    fn proof(&self) -> Option<&[u8]>;
+}
+
 /// An original FSL refusal while preparing a refinement solver result.
 #[derive(Debug)]
 pub enum RefinementSmtFailure {
@@ -53,6 +106,15 @@ pub enum RefinementSmtFailure {
     Encoding(SmtEncodingRefusal),
     /// The existing certificate assembly owner refused its handoff.
     Certificate(RefinementHandoffRefusal),
+    /// A stopped group with no complete process evidence.
+    Solver {
+        /// The stopped query, when a launch had selected it.
+        role: Option<RefinementQueryKind>,
+        /// Its typed nonconclusive process or caller status.
+        status: SolverStatus,
+        /// The existing independent comparison result.
+        cross_check: CrossCheckRun,
+    },
 }
 
 #[derive(Debug)]
@@ -62,7 +124,7 @@ pub(super) enum ResultGroup {
         cross_check: CrossCheckRun,
     },
     NonProof {
-        role: RefinementQueryKind,
+        role: Option<RefinementQueryKind>,
         status: SolverStatus,
         cross_check: CrossCheckRun,
     },
@@ -81,23 +143,28 @@ impl ProviderRequest<'_> {
     pub fn refinement_smt_answer(
         &self,
         index: RequestIndex,
-        non_proof: Option<(RefinementQueryKind, SolverStatus)>,
+        runs: &[&dyn RefinementSmtInvocationEvidence],
         certificate: Option<RefinementSmtCertificate>,
         cross_check: CrossCheckRun,
     ) -> Result<ProviderAnswer, super::TemporalSmtAnswerRefusal> {
+        let Some(ProviderTarget::Refinement(selected)) = self.targets().get(index.get()) else {
+            return Err(super::TemporalSmtAnswerRefusal::Association);
+        };
+        let step_count = selected
+            .request
+            .step_count()
+            .map_err(|_| super::TemporalSmtAnswerRefusal::Association)?;
+        let non_proof = authenticate_group(selected, step_count, runs, certificate.as_ref())?;
         let group = match non_proof {
             None => ResultGroup::Unsat {
                 certificate,
                 cross_check,
             },
-            Some((role, status)) if certificate.is_none() && status != SolverStatus::Unsat => {
-                ResultGroup::NonProof {
-                    role,
-                    status,
-                    cross_check,
-                }
-            }
-            _ => return Err(super::TemporalSmtAnswerRefusal::Association),
+            Some((role, status)) => ResultGroup::NonProof {
+                role: Some(role),
+                status,
+                cross_check,
+            },
         };
         self.refinement_result(index, group)
     }
@@ -108,7 +175,24 @@ impl ProviderRequest<'_> {
         index: RequestIndex,
         failure: RefinementSmtFailure,
     ) -> Result<ProviderAnswer, super::TemporalSmtAnswerRefusal> {
-        self.refinement_result(index, ResultGroup::Failure(failure))
+        let group = match failure {
+            RefinementSmtFailure::Solver {
+                role,
+                status,
+                cross_check,
+            } => {
+                if matches!(status, SolverStatus::Sat | SolverStatus::Unsat) {
+                    return Err(super::TemporalSmtAnswerRefusal::Association);
+                }
+                ResultGroup::NonProof {
+                    role,
+                    status,
+                    cross_check,
+                }
+            }
+            failure => ResultGroup::Failure(failure),
+        };
+        self.refinement_result(index, group)
     }
 
     fn refinement_result(
@@ -120,7 +204,7 @@ impl ProviderRequest<'_> {
             return Err(super::TemporalSmtAnswerRefusal::Association);
         };
         if let ResultGroup::NonProof {
-            role: RefinementQueryKind::Step { row },
+            role: Some(RefinementQueryKind::Step { row }),
             ..
         } = &group
         {
@@ -162,6 +246,60 @@ impl ProviderRequest<'_> {
     }
 }
 
+fn authenticate_group(
+    selected: &RefinementSmtSelection<'_>,
+    step_count: usize,
+    runs: &[&dyn RefinementSmtInvocationEvidence],
+    certificate: Option<&RefinementSmtCertificate>,
+) -> Result<Option<(RefinementQueryKind, SolverStatus)>, super::TemporalSmtAnswerRefusal> {
+    let refusal = super::TemporalSmtAnswerRefusal::Association;
+    if step_count.checked_add(1) != Some(runs.len())
+        || certificate.is_some_and(|certificate| certificate.steps.len() != step_count)
+    {
+        return Err(refusal);
+    }
+    let mut attempts = BTreeSet::new();
+    let mut non_proof = None;
+    for (position, run) in runs.iter().enumerate() {
+        let kind = match position.checked_sub(1) {
+            None => RefinementQueryKind::Initial,
+            Some(row) => RefinementQueryKind::Step {
+                row: u64::try_from(row)
+                    .map_err(|_| super::TemporalSmtAnswerRefusal::Association)?,
+            },
+        };
+        let query = run.query();
+        let bytes = query.query_bytes();
+        let status = run.status();
+        if query.kind() != kind
+            || !Arc::ptr_eq(&query.binding, &selected.projection.binding)
+            || !attempts.insert(run.attempt())
+            || run.query_bytes() != bytes
+        {
+            return Err(refusal);
+        }
+        if !super::completed_smt_response(status, run.stdout()) {
+            return Err(refusal);
+        }
+        if status != SolverStatus::Unsat && non_proof.is_none() {
+            non_proof = Some((kind, status));
+        }
+        if let Some(certificate) = certificate {
+            let part = match position.checked_sub(1) {
+                None => &certificate.base,
+                Some(row) => &certificate.steps[row],
+            };
+            if status != SolverStatus::Unsat
+                || part.query != bytes
+                || run.proof() != Some(part.proof.as_slice())
+            {
+                return Err(refusal);
+            }
+        }
+    }
+    Ok(non_proof)
+}
+
 #[implements("FR-950-AC-6")]
 pub(crate) fn item<'a>(
     (package, item, backend): (&'a CheckedPackage, &'a ClaimItem, &BackendId),
@@ -190,8 +328,20 @@ pub(crate) fn item<'a>(
     {
         return None;
     }
-    let concrete = subject(binding, binding.initial.clone(), form, limits);
-    let abstract_ = subject(binding, form.abstract_initial.clone()?, form, limits);
+    let concrete = subject(
+        binding,
+        binding.initial.clone(),
+        &facts.concrete_model_selection().identity,
+        form,
+        limits,
+    );
+    let abstract_ = subject(
+        binding,
+        form.abstract_initial.clone()?,
+        &facts.abstract_model_selection().identity,
+        form,
+        limits,
+    );
     let projection = checked_projection(item, backend, binding, limits);
     let smt_run = projection.smt_run;
     let selection = RefinementSmtSelection {
@@ -217,6 +367,7 @@ pub(crate) fn item<'a>(
 fn subject<'a>(
     binding: &SubjectBinding<'a>,
     initial: Vec<DocumentRef>,
+    identity: &str,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
 ) -> RefinementQuerySubject<'a> {
@@ -227,6 +378,7 @@ fn subject<'a>(
         binding
             .universes
             .iter()
+            .filter(|universe| universe.population.package == identity)
             .map(|universe| {
                 RefinementUniverse::new(universe.population.clone(), universe.keys.clone())
             })
@@ -262,7 +414,7 @@ pub(super) fn finish(
     };
     let index = selected.projection.item.request_index;
     let backend = engine.id().clone();
-    let (record, cross_check) = match contribution.group {
+    let (record, checker, cross_check) = match contribution.group {
         ResultGroup::Unsat {
             certificate,
             cross_check,
@@ -277,7 +429,7 @@ pub(super) fn finish(
                 &mut checker,
             );
             match record {
-                Ok(record) => (record, cross_check),
+                Ok((record, checker)) => (record, checker, cross_check),
                 Err(refusal) => return settlement_refusal(refusal).map(EngineReport::Refused),
             }
         }
@@ -287,14 +439,21 @@ pub(super) fn finish(
             cross_check,
         } => {
             let record = match (role, status) {
-                (RefinementQueryKind::Step { .. }, SolverStatus::Sat) => {
+                (Some(RefinementQueryKind::Step { .. }), SolverStatus::Sat) => {
                     TerminalRecord::inconclusive(
                         index,
                         backend,
                         InconclusiveCause::InductionNotClosed { depth: 1 },
                     )
                 }
-                (_, SolverStatus::Sat) => replay_parity_record(index, backend),
+                (_, SolverStatus::Sat) => TerminalRecord::inconclusive(
+                    index,
+                    backend,
+                    InconclusiveCause::SolverInconclusive {
+                        trace: None,
+                        replay: None,
+                    },
+                ),
                 (_, SolverStatus::MissingTool) => {
                     solver_unavailable_record(index, backend, "solver-unavailable")
                 }
@@ -304,7 +463,7 @@ pub(super) fn finish(
                     ScalarQueryInconclusiveCause::Solver(status),
                 ),
             };
-            (record, cross_check)
+            (record, None, cross_check)
         }
         ResultGroup::Failure(failure) => {
             let refusal = match failure {
@@ -316,6 +475,9 @@ pub(super) fn finish(
                     Refusal::Incomplete(cause)
                 }
                 RefinementSmtFailure::Certificate(_) => fault(),
+                RefinementSmtFailure::Solver { .. } => {
+                    unreachable!("solver stops settle as non-proofs")
+                }
             };
             return Ok(account_engine_report(
                 EngineReport::Refused(refusal),
@@ -325,7 +487,7 @@ pub(super) fn finish(
     };
     let record = apply_cross_check(record, cross_check);
     Ok(account_report(
-        admitted_owner_result(record, None),
+        admitted_smt_result(record, checker),
         answer.accounting,
     ))
 }

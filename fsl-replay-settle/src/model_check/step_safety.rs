@@ -255,7 +255,14 @@ pub fn settle_linked_refinement_proof(
     limits: &CertificateCheckLimits,
     (index, backend): (RequestIndex, BackendId),
     ctx: &mut EvalContext<'_>,
-) -> Result<crate::TerminalRecord, StepCertificationError> {
+) -> Result<
+    (
+        crate::TerminalRecord,
+        Option<fsl_replay_base::proof_result::CertificateChecker>,
+    ),
+    StepCertificationError,
+> {
+    use fsl_replay_base::proof_result::CertificateChecker;
     let entries = selected_entries(request)?;
     if !entries[0].record().hypotheses.is_empty() {
         return Err(StepCertificationError::Selection);
@@ -265,10 +272,11 @@ pub fn settle_linked_refinement_proof(
         Some((rule, at, _)) => BackendCertificate::Rejected { rule, at },
         None => standing,
     };
-    Ok(
-        settle_step_simulation(StepBackendOutcome::Holds { certificate })
-            .into_terminal(index, backend),
-    )
+    let checker =
+        matches!(certificate, BackendCertificate::Verified).then_some(CertificateChecker::SmtProof);
+    let record = settle_step_simulation(StepBackendOutcome::Holds { certificate })
+        .into_terminal(index, backend);
+    Ok((record, checker))
 }
 
 /// Retain the actual rejection only after its native query mapping is known.
