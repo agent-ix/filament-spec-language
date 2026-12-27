@@ -105,7 +105,14 @@ reads the printed script or the stated refusal.
     parity reader and evaluate each original checked tuple natively. Run both
     emitted probes through cvc5 when a solver is supplied, keep native
     undefinedness and typed refusal causes, and verify the verdict
-    correspondence. Mutate an emitted comparison and verify disagreement.
+    correspondence. Use the authored fixture label as the member key. Check
+    that the declared inventory and observed keys match and reject duplicates,
+    missing keys and unexpected keys before recording agreement. Preserve the
+    original native outcome and both solver statuses with any mismatch.
+    A missing or stopped solver run leaves the member incomplete. A malformed
+    or contradictory response fails evidence validation. A decisive solver
+    result paired with a native resource stop is a mismatch. Mutate an emitted
+    comparison and verify that both unchanged outcomes identify the mismatch.
 32. Check an unread exact numeric field with the parity and production
     encoders. Try the wrong package, an unsupported arithmetic mode and a
     state read. Repeat complete bounded tuple encoding at the exact candidate
@@ -113,6 +120,12 @@ reads the printed script or the stated refusal.
     deduplication and byte equality under sufficient limits.
 
 Tag the tests `#[trace("TC-900", "FR-315-AC-n")]`.
+
+The closed tuple inventory supplies same-domain comparison evidence only for
+existing Rational and Decimal arithmetic, typed results and named refusals
+within the FR-179 tuple boundary. It supplies no FR-314 proof certificate.
+Model and induction qualification each require evidence from their own
+symbolic query, native route and certificate disposition under FSpec FR-837.
 
 ## Fixtures
 
