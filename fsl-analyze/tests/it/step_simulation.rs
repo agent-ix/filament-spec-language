@@ -305,7 +305,6 @@ impl fsl_analyze::provider::ExternalProvider for RecordMixedSmt {
             .scalar_query_selection(RequestIndex::new(1))
             .is_err());
         Ok((0..self.claims.len())
-            .rev()
             .map(|position| {
                 request
                     .smt_tool_unavailable(

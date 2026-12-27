@@ -15,11 +15,10 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_eval::context::EvalContext;
 use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
-use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::{
-    Certification, CrossCheck, CrossCheckRun, CrossCheckVerdict, Operation, OutcomeDocumentRead,
-    ProofBasis, SmtCrossCheckTool, TerminalRecord, TerminalValue,
+    Certification, CrossCheck, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue,
 };
+use fsl_replay_base::proof_result::TerminalRecord as ObservedTerminalRecord;
 use fsl_route::{BackendDescriptor, ProviderOrigin, ProviderParty};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Value};
@@ -849,21 +848,14 @@ struct ReadItem {
 /// its own request binding and any required certificate check.
 #[implements("FR-621-AC-49", "FR-290-AC-16")]
 fn retain_cross_check(
-    record: TerminalRecord,
+    record: ObservedTerminalRecord,
     provider: &BackendDescriptor,
     wire: &Value,
-) -> Result<TerminalRecord, AnalyzeReadError> {
+) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
     const POINTER: &str = "/items/record/cross_check";
-    let Some((basis, certification)) = record.value().proof_view() else {
-        return Err(AnalyzeReadError::Unsupported(POINTER));
-    };
     if provider.origin() != ProviderOrigin::Linked
         || provider.party() != ProviderParty::FirstParty
         || provider.obligation_forms().is_empty()
-        || !matches!(
-            basis,
-            ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
-        )
     {
         return Err(AnalyzeReadError::Unsupported(POINTER));
     }
@@ -871,17 +863,9 @@ fn retain_cross_check(
         return Err(AnalyzeReadError::Context(POINTER));
     }
     let check = CrossCheck::deserialize(wire)?;
-    let compatible = match certification {
-        Certification::Certified => true,
-        Certification::Uncertified => check.verdict == CrossCheckVerdict::Proved,
-        Certification::Trusted => false,
-    };
-    if SmtCrossCheckTool::from_name(&check.tool).is_none() || !compatible {
-        return Err(AnalyzeReadError::Context(POINTER));
-    }
     record
-        .with_cross_check(CrossCheckRun::Ran(check))
-        .map_err(|_| AnalyzeReadError::Context(POINTER))
+        .with_observed_smt_cross_check(check)
+        .ok_or(AnalyzeReadError::Context(POINTER))
 }
 
 /// Finalize from actual retained engine owners before exposing a command failure.
@@ -2038,6 +2022,7 @@ mod cross_check_tests {
     use super::*;
     use filament_checked::model::capability::Capability;
     use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{CrossCheckVerdict, ProofBasis};
     use fsl_route::{Candidate, Mode, ObligationForm};
 
     #[test]
@@ -2056,7 +2041,9 @@ mod cross_check_tests {
         .with_obligation_forms([ObligationForm::Quantification]);
         let index = RequestIndex::new(4);
         let proved = || {
-            TerminalRecord::proved_by_provider(index, backend.clone(), Certification::Uncertified)
+            ObservedTerminalRecord::proved_by_provider(
+                index, backend.clone(), Certification::Uncertified,
+            )
         };
         let agreeing = serde_json::json!({"tool": "z3", "verdict": "proved"});
         let checked = retain_cross_check(proved(), &provider, &agreeing).unwrap();
@@ -2092,7 +2079,7 @@ mod cross_check_tests {
                 "{wire}",
             );
         }
-        let failed = TerminalRecord::failed(index, backend.clone());
+        let failed = ObservedTerminalRecord::failed(index, backend.clone());
         assert!(retain_cross_check(failed, &provider, &agreeing).is_err());
         assert!(
             retain_cross_check(proved(), &provider.with_obligation_forms([]), &agreeing).is_err(),

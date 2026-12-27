@@ -2360,6 +2360,30 @@ impl TerminalStorage<std::convert::Infallible> {
     ) -> Self {
         Self::with_backend(request_index, backend, value)
     }
+
+    /// Keep an independent comparison on a decoded proved observation.
+    /// The reader must already have bound the observation to the selected
+    /// provider and checked any required primary certificate. The comparison
+    /// leaves the observation's basis, certification and identity intact.
+    #[implements("FR-621-AC-49")]
+    pub fn with_observed_smt_cross_check(mut self, check: CrossCheck) -> Option<Self> {
+        let (basis, certification) = self.value().proof_view()?;
+        let compatible = match certification {
+            Certification::Certified => true,
+            Certification::Uncertified => check.verdict == CrossCheckVerdict::Proved,
+            Certification::Trusted => false,
+        };
+        if !matches!(
+            basis,
+            ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
+        ) || !compatible
+            || SmtCrossCheckTool::from_name(&check.tool).is_none()
+        {
+            return None;
+        }
+        self.cross_check = Some(CrossCheckRun::Ran(check));
+        Some(self)
+    }
 }
 
 impl<A> TerminalStorage<A> {
