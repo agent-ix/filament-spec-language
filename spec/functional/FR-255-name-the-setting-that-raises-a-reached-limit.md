@@ -105,7 +105,7 @@ caller raises or lowers it, and the value is used as given (a limit over a
 NFR-001 (`s1.*`; FR-762 for `s1.diagnostics`), NFR-011 (`s3.*`), FR-082 (`environment.*`), FR-260 (`intake.*`), FR-297 (`inspect.*`), FR-298 (`render.*`),
 NFR-012 and FR-506 (`model.*`, `admission.*`), FR-106 (`observation.*`), FR-523 (`temporal_evidence.*`), FR-111
 (`library.*`), FR-099 (`dependency.*`), FR-098 (`replay.*`), FR-264 (`i2.*`, `emit.*`), FR-1015 (`export.*`),
-FR-003 (`format.*`), FR-294 (`prepare.*`), FR-101 (`explore.*`), FSpec FR-834 and FSL FR-280 (`generate.*`), and NFR-130 (`evaluation.live_occurrences`). Analysis
+FR-003 (`format.*`), FR-294 (`prepare.*`), FR-101 (`explore.*`), FR-1070 (`model_check.native_prepare_*`), FSpec FR-834 and FSL FR-280 (`generate.*`), and NFR-130 (`evaluation.live_occurrences`). Analysis
 engine limits and the typed inspection operation's limit have their own table
 (Engine limit setting names).
 
@@ -406,6 +406,8 @@ its row (FR-315 "Size limits").
 | `model_check.max_store_buffer` | `max_store_buffer` | EN-1 weak memory | `ModelCheckRequest` max_store_buffer | 4 entries | FR-225 |
 | `model_check.max_messages` | `max_messages` | EN-1 weak memory and protocol channels: the live messages per location after garbage collection under `ra`, and each channel's occupancy, counted per channel | `ModelCheckRequest` max_messages | 4 messages | FR-225 |
 | `model_check.spill_memory_ceiling_bytes` | `spill_memory_bytes` | EN-1 resident frontier and seen-set memory ceiling | `ModelCheckRequest.spill_memory_ceiling_bytes` | unset (in-memory) | FR-126 |
+| `model_check.native_prepare_work_units` | `native_prepare_work_units` | EN-1 native kernel preparation node visits | `ModelCheckRequest.native_prepare_limits.compile_work_units` | 16777216 visits | FR-1070 |
+| `model_check.native_prepare_code_bytes` | `native_prepare_code_bytes` | EN-1 native kernel generated code and immutable-table bytes | `ModelCheckRequest.native_prepare_limits.code_bytes` | 67108864 bytes | FR-1070 |
 | `expansion.max_candidates` | `max_candidates` | model-subject expansion; independent local per-expansion ceiling | `ExpansionLimits.max_candidates`, including `AnalyzeLimits.expansion.max_candidates` | `AnalyzeLimits::published` publishes 200000 candidate units; a caller may set the value through the caller-limit interface; native analyze probability items retain their 1000000 default (FR-741, FR-641) | FR-120, FR-281 |
 | `expansion.max_trials` | `max_trials` | model-subject expansion trial count | owning expansion limits' trial count | `TBD(measurement)` trials | FR-120 |
 | `expansion.max_clause_invocations` | `max_clause_invocations` | model-subject clause invocation count | owning expansion limits' clause invocation count | `TBD(measurement)` invocations | FR-120 |
@@ -511,7 +513,7 @@ observation, identity, I2-read, value-size and storage settings:
 `replay.input_bytes`. It SHALL also accept the limits consumed by analysis
 items: `emit.output_bytes`, `expansion.max_candidates`,
 `expansion.max_trials`, `expansion.max_clause_invocations`,
-`simulation.max_steps`, all eleven `model_check.*` settings, all thirteen
+`simulation.max_steps`, all thirteen `model_check.*` settings, all thirteen
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
 `task_product.max_steps`,
@@ -560,7 +562,7 @@ effective value for that setting. Without a target, an explicit
 `monitor.max_activations` is operation-unavailable and is refused before
 work. The preparation settings are accepted but unused without a target; with
 a target they bound plan preparation. If `items` requests provider-routed analysis,
-monitor also accepts all eleven `model_check.*`, all thirteen `exact_prob.*`, all
+monitor also accepts all thirteen `model_check.*`, all thirteen `exact_prob.*`, all
 four `statistical.*`, all five `zone_check.*`, `analysis.retained_bytes`,
 `schedule.max_demand_points`,
 `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `hybrid.max_boxes`,
@@ -631,7 +633,7 @@ settings bound each retained-storage owner. The thirteen `temporal_evidence.*` n
 `temporal_evidence.evaluation_steps`, `temporal_evidence.lineage`,
 `temporal_evidence.visited`, `temporal_evidence.request_bytes`,
 `temporal_evidence.result_bytes`, and `temporal_evidence.member_bytes`. The
-eleven `model_check.*` settings are the eleven rows in the engine table. For every
+thirteen `model_check.*` settings are the thirteen rows in the engine table. For every
 accepted setting, the implementation SHALL map the name to exactly that
 bound and preserve all omitted bounds at their operation defaults. The
 setting lists for `analyze` and `monitor` include all three `expansion.*`
@@ -649,12 +651,14 @@ search that reaches the bound where the claim is not already held settles
 
 The operation lists' grouped names expand to these exact `--limit` spellings:
 
-- The eleven `model_check.*` names are `model_check.max_states`,
+- The thirteen `model_check.*` names are `model_check.max_states`,
   `model_check.max_transitions`, `model_check.max_automaton_states`,
   `model_check.witness_samples`, `model_check.max_walk_steps`,
   `model_check.max_witness_set`, `model_check.max_relation_tuples`,
-  `model_check.max_live_instances`, `model_check.max_store_buffer`, and
-  `model_check.max_messages` and `model_check.spill_memory_ceiling_bytes`.
+  `model_check.max_live_instances`, `model_check.max_store_buffer`,
+  `model_check.max_messages`, `model_check.spill_memory_ceiling_bytes`,
+  `model_check.native_prepare_work_units` and
+  `model_check.native_prepare_code_bytes`.
 - The thirteen `exact_prob.*` names are `exact_prob.max_states`,
   `exact_prob.max_transitions`, `exact_prob.max_automaton_states`,
   `exact_prob.max_iterations`, `exact_prob.precision_bits`,
