@@ -15,7 +15,7 @@ use crate::diagnostic::LoadBufferingWarning;
 const OWNER: &str = "memory.load-buffering-shape";
 
 impl<T: Serialize> Serialize for LoadBufferingWarning<T> {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-82")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut fields = serializer.serialize_struct("LoadBufferingWarning", 3)?;
         fields.serialize_field("code", OWNER)?;
@@ -30,7 +30,7 @@ impl<T: Serialize> Serialize for LoadBufferingWarning<T> {
 }
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for LoadBufferingWarning<T> {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-82")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -63,7 +63,7 @@ enum Status {
 }
 
 impl<T: Serialize, C: Serialize> Serialize for DiagnosticWarningStream<T, C> {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-331-AC-82")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.serialize_with_transition(serializer, |value| value)
     }
@@ -72,7 +72,7 @@ impl<T: Serialize, C: Serialize> Serialize for DiagnosticWarningStream<T, C> {
 impl<T, C> DiagnosticWarningStream<T, C> {
     /// Write the shared stream while borrowing each native endpoint through its
     /// existing identity adapter. No projected warning vector is allocated.
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-331-AC-82")]
     pub fn serialize_with_transition<'a, S, W>(
         &'a self,
         serializer: S,
@@ -129,7 +129,7 @@ where
     Map: Fn(&'a T) -> W,
     W: Serialize,
 {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-82")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut sequence = serializer.serialize_seq(Some(self.warnings.len()))?;
         for warning in self.warnings {
@@ -146,7 +146,7 @@ where
 impl<'de, T: Deserialize<'de>, C: Deserialize<'de>> Deserialize<'de>
     for DiagnosticWarningStream<T, C>
 {
-    #[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FSpec-FR-331-AC-81", "FSpec-FR-331-AC-82")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(field_identifier, rename_all = "snake_case")]
@@ -166,7 +166,7 @@ impl<'de, T: Deserialize<'de>, C: Deserialize<'de>> Deserialize<'de>
                 f.write_str("a closed load-buffering diagnostic completion stream")
             }
 
-            #[implements("FSpec-FR-331-AC-79")]
+            #[implements("FSpec-FR-331-AC-81")]
             fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Self::Value, A::Error> {
                 let (mut owner, mut status, mut warnings, mut usage, mut cause) =
                     (None, None, None, None, None);

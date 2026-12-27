@@ -10,7 +10,7 @@ description = "Replay execution, composite and source replay, and protocol analy
 [features]
 default = []
 filament-extraction = ["fsl-replay-spine/filament-extraction"]
-test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
+test-support = ["fsl-package/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 bench-counters = []
 
 [dependencies]

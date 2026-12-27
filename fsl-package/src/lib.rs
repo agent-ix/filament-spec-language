@@ -286,6 +286,7 @@ pub use fsl_package_write::checked_node_id_of;
 #[cfg(all(feature = "std", feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support {
+    pub use fsl_package_write::provide_package_with_fault_for_test;
     pub use fsl_package_read::internal::test_support::reader_fixtures::{
         admitted_fixture_bytes, admitted_guard_family_witness, apply_json_patch, fspec_directory,
     };

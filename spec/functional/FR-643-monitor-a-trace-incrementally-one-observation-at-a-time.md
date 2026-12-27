@@ -318,8 +318,11 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     or `finish` (it settled at
     `finish`);
   - `basis`: for `decided`, the FSpec FR-243 basis of the deciding reading:
-    the basis of FR-820's `decided` report for an event-position or
-    fixed-sample clause (`decisive-counterexample` or `decisive-witness`),
+    `closed-scope` from `B(s)` for a progressed event-position clause whose success or
+    violation is decided by the qualifying complete closure assertion ("Settling"),
+    the basis of FR-820's `decided`
+    report for an open-scope event-position or fixed-sample reading
+    (`decisive-counterexample` or `decisive-witness`),
     of FR-501's report for a finite-window clause, and of `B(s)` itself for
     an infinite-trace or timed clause; absent for `limit` and `finish`;
   - `horizon`: for `decided`, the one seen horizon of the deciding reading,
@@ -436,12 +439,21 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     timed clause settles only at `finish`, because a later timed position
     can open an activation the recording has not yet covered; an unbounded
     timed `always` stays `pending` even then (FR-642-AC-2).
-  An `on each` clause reports `success` only under FR-501 "A whole `on each`
-  clause". Under event-position and fixed-sample the reading a step takes keeps
-  the scope open, so such a success settles only at `finish`, over a trace whose
-  scope is closed; a timestamped one settles at the call whose progress closes
-  the scope and covers its windows; a timed finite recording never reports it
-  (FR-642).
+  An `on each` clause reports `success` only under
+  [FR-501](./FR-501-evaluate-a-temporal-clause-under-the-timestamped-event-finite-window-profile.md)
+  "A whole `on each` clause".
+- When an accepted progress assertion first establishes both closures and complete coverage through the newest actual position of a progressed event-position trace, the session SHALL settle a whole `on each` clause whose `B(k)` report is `success` under the closed scope.
+  This applies when an earlier assertion closed the scope. The settlement uses
+  the closed `B(k)` report with trigger `decided`, basis `closed-scope`, and
+  horizon at the newest actual position. Completeness may cover that position
+  while the retained watermark is lower. A later watermark supplies no event.
+  An open-scope decisive witness or counterexample still follows the carried
+  `Advance.decided` rule. Before the qualifying assertion, observations leave a
+  satisfied whole `on each` clause unsettled.
+  A finite event-position trace and a fixed-sample trace settle whole-clause
+  success only at `finish`. A timestamped clause settles at the call whose
+  progress closes the scope and covers its windows. A timed finite recording
+  never reports it (FR-642).
   Each of these is sound: a decided verdict holds for every extension of
   the trace, so settling never reports a verdict the batch run over a longer
   prefix contradicts. The rule is not complete: a clause whose verdict is
@@ -561,7 +573,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-13 | Feed FR-194-AC-17's timestamped observations one at a time, marking the aggregate atom absent with `{position: 18, atom: A}` on observation 18, then assert its closed progress complete through 300000. Each pending report equals the corresponding batch prefix with the same `missing` entries; the final report is `indeterminate` with `MissingValuation { position: 18, atom: A }`, never `invalid-value` or a quantile over the other values. A checkpoint immediately after observation 18, resumed before observation 19 and the progress assertion, gives the same reports and ledger as the uninterrupted session. With no missing entries, the same observations give FR-194-AC-13's violation. | Test |
 | FR-643-AC-14 | At next observation index 1, a missing entry whose position is 0 or 2, or whose atom is not a `holds` or aggregate node admitted by the selected clauses' batch run, refuses `invalid_runtime_input`/`invalid-value` naming `missing`. A nonempty missing slice on a `Finite`, `Progressed` or `Timed` session refuses likewise. Each refusal leaves checkpoint bytes and observation/count-call indices unchanged; the corrected observation is accepted at index 1. An empty slice is accepted wherever the same observation without absences is accepted. | Test |
 | FR-643-AC-15 | A finite deadline armed for `open` or `resume` that expires during admission or restoration returns `Cancelled{source: Deadline}` and produces no session. A finite deadline expiring during `step`, `assert_progress`, `assert_through` or `finish` returns the same cancellation cause, leaves any live session unchanged, and creates no clause verdict; settled reports remain unchanged. Each call uses the FR-255 finite default unless its caller supplies a shorter deadline, and no call accepts an unbounded deadline. | Test |
-| FR-643-AC-16 | An event-position `on each` clause `eventually[0,5]` whose activations are all satisfied reports `pending` at every observation step over a `Progressed` trace and settles at no step, the step for progress with scope `closed` included (that step reports the batch report over the records so far). `finish` reports `success` only where the scope is `closed` and the records are complete through the newest position plus 5 (FR-501 "A whole `on each` clause"); finished complete through one position less, or with scope `open`, it reports `pending`. | Test |
+| FR-643-AC-16 | For `eventually[0,20001]` guarded by a start record at position 0 that captures identity 1, an answer for identity 1 at position 1 leaves the whole event-position clause unsettled. A `native-monitor/1` progress record with watermark 1, completeness through 1, scope `closed` and execution `closed` settles `success` at step `3` with trigger `decided`, basis `closed-scope` and horizon `1`. With watermark 0 and the same completeness and closure, the progress record makes the same decision while the ledger retains watermark 0. The finish summary preserves that settlement with `settled: true`, `breaches: 0` and `breaches_complete: true`. An answer for identity 2 under identical progress gives `violation` with one complete breach. An assertion complete through 0 after the two observations refuses `invalid_runtime_input`/`invalid-value` naming `completeness`, preserves the prior admitted ledger and settles nothing. For a satisfied `eventually[0,5]` at position 0, completeness through 0 or 5 with both closures settles `success` at the first qualifying progress record with horizon `0`, including when an earlier progress record closed only scope. With scope open, execution open or incomplete input, the whole clause finishes `pending` even if the watermark reaches 5. | Test |
 | FR-643-AC-17 | A checkpoint of a clause that calls two helper functions resumes over the same source; after a helper's body changes, the two bodies are swapped, or the clause formula changes, each under unchanged names, resume refuses `monitor-state-mismatch`. A `filament.monitor-state/1` and a `filament.monitor-state/2` document refuse the same way. | Test |
 | FR-643-AC-18 | In a `Timed` session, `always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))` `on origin` over `req` at 0 and 300 and neither at 100, 250, 600 and 700 settles `violation` at stamp 250 with `position` 0 and `horizon` 250, and the step at stamp 600 names the clause as changed with one status, `position` 3 and `horizon` 600; `always holds(s.open_calls <= 5)` reports each violating position; `on each` with the same implication reports each activation that misses its deadline; two requests at 0 and 100 with the next record at 500 give two statuses in one step, positions 0 and 1 in that order. A breach at a position after one whose value is still unknown is reported at the call that finds it, and the earlier one when it is decided. `always[0 ms, 300 ms] holds(r.req = false)` reports the breaches at 100 and 200 and none after 300. An `on each` clause reading an undefined value at one position with several activations open reports one breach there and goes on to report the next violation. After each later breach the settled report, its settlement and the outcome of `finish` are those of the first. | Test |
 | FR-643-AC-19 | A session resumed from a checkpoint taken after a later breach, with an activation open, writes the same checkpoint bytes and reports the same later breaches as the uninterrupted one; a step refused, and a step cancelled, after a breach leaves the checkpoint unchanged and the next breach is still reported once. With `retained_identities` 4, a timed clause settled `violation` at the third observation reports a later breach at the sixth observation and retains the first `violation` at `finish`. | Test |

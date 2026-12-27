@@ -15,7 +15,7 @@ use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_checked::model::temporal::TemporalProfile;
+use filament_checked::model::temporal::{Activation, TemporalProfile};
 use filament_exact::{
     Cancel, CancelCause, LimitKind, Needed, PhysicalStop, Stop, Value, ValueType,
 };
@@ -1537,7 +1537,7 @@ impl<'a> MonitorSession<'a> {
     /// [`Self::advance`]'s pass over the slots, recording each slot's prior
     /// members in `priors` before it changes the slot.
     #[implements("FR-643-AC-10", "FR-643-AC-11", "FR-350-AC-35")]
-    #[implements("FR-255-AC-62")]
+    #[implements("FR-255-AC-62", "FR-643-AC-16")]
     fn advance_slots<F>(
         &mut self,
         (seen, assertion, retain_ledger): (u64, Option<ProgressAssertion>, bool),
@@ -1559,11 +1559,22 @@ impl<'a> MonitorSession<'a> {
         let step = self.calls.checked_add(1)
             .ok_or_else(|| state_fault("counted-calls-fit-in-u64"))?;
         let last = seen.saturating_sub(1);
+        let closed_event_positions = retain_ledger
+            && self.request.kind == MonitorTraceKind::Progressed
+            && matches!(assertion, Some(ProgressAssertion {
+                scope: ProgressClosure::Closed,
+                execution: ProgressClosure::Closed,
+                completeness: ProgressCompleteness::Complete { through },
+                ..
+            }) if through >= last);
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
             let name = self.request.clauses[index].name.as_str();
             let clause = self.node(name)?.clause();
             let profile = clause.profile();
+            let closed_event_clause = closed_event_positions
+                && profile == TemporalProfile::EventPositionFalseExtension
+                && matches!(clause.activation(), Activation::Each { .. });
             let observed_root = self.request.kind == MonitorTraceKind::Progressed
                 && fsl_eval::temporal::observed_root_atom(clause).is_some();
             let slot = &mut self.slots[index];
@@ -1761,9 +1772,27 @@ impl<'a> MonitorSession<'a> {
                 name,
                 Arc::clone(&advanced.report),
             )?;
+            // Explicit closure can decide a whole clause from its closed B(k)
+            // report. The carried evaluator also supplies open-scope decisions.
+            let decided = if closed_event_clause
+                && matches!(
+                    advanced.report.disposition,
+                    ClauseDisposition::Temporal(TemporalVerdict::Holds)
+                )
+                && advanced
+                    .report
+                    .finite_window
+                    .as_ref()
+                    .is_some_and(|window| {
+                        window.basis() == fsl_replay::SettlementBasis::ClosedScope
+                    }) {
+                Some(&advanced.report)
+            } else {
+                advanced.decided.as_ref()
+            };
             // Whether the settled clause is read on for its later breaches.
             let mut follows = false;
-            let settled = if let Some(decided) = &advanced.decided {
+            let settled = if let Some(decided) = decided {
                 slot.decided_state = Some(
                     state
                         .to_bytes(context)
