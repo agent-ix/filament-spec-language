@@ -774,7 +774,7 @@ mod relocation_tests {
     }
 
     #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn compiled_import_call_has_a_marker_matched_relocation_and_register_target() {
         let mut module = non_pic_module();
@@ -817,7 +817,7 @@ mod relocation_tests {
     }
 
     #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn abs8_relocation_survives_stack_argument_loads_before_the_call() {
         let bytes = [
@@ -831,7 +831,7 @@ mod relocation_tests {
     }
 
     #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn compiled_repeated_shim_operand_preserves_the_abs8_target_register() {
         let mut module = non_pic_module();
@@ -886,7 +886,7 @@ mod relocation_tests {
     }
 
     #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn abs8_relocation_must_feed_the_register_used_by_the_adjacent_call() {
         let call_rax = [
@@ -916,7 +916,7 @@ mod relocation_tests {
         assert!(!x86_abs8_call_matches(&overwritten_target, 2, 15));
     }
 
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn relocation_audit_matches_each_import_relocation_to_its_call_site() {
         let mut context = cranelift_codegen::Context::new();
@@ -1039,7 +1039,7 @@ mod relocation_tests {
         assert!(missing_callsite.to_string().contains("unpaired-relocation"));
     }
 
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn indirect_instruction_audit_rejects_a_frame_loaded_target() {
         let builder = cranelift_jit::JITBuilder::new(cranelift_module::default_libcall_names())
@@ -1102,7 +1102,7 @@ mod relocation_tests {
         assert!(diagnostic.contains("machine-call-site-without-direct-target"));
     }
 
-    #[trace("FR-561-AC-3")]
+    #[trace("TC-1383", "FR-561-AC-3")]
     #[test]
     fn relocation_audit_rejects_a_compiled_direct_call_outside_the_prepared_set() {
         let builder = cranelift_jit::JITBuilder::new(cranelift_module::default_libcall_names())
