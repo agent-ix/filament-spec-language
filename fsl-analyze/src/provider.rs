@@ -693,6 +693,10 @@ impl<'r> ProviderRequest<'r> {
                     self.checked,
                     item.occurrence(),
                     &target.function_name().render_dotted(),
+                    self.source_emission.map_or(
+                        fsl_package::ProofSource::Admitted(self.identities),
+                        fsl_package::ProofSource::Emitted,
+                    ),
                     bounds,
                     storage,
                 );

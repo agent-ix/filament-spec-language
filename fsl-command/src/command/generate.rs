@@ -2826,6 +2826,10 @@ impl<'p> GenerateClaimContext<'p> {
                 self.package,
                 &self.occurrence,
                 function,
+                self.source_emission.map_or(
+                    fsl_package::ProofSource::Admitted(self.identities),
+                    fsl_package::ProofSource::Emitted,
+                ),
                 bounds,
                 storage,
             );

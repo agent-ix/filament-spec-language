@@ -170,7 +170,7 @@ pub use fsl_package_read::evaluation_view::{
 pub use fsl_package_read::export::{
     export_bindings, export_invariant_operation_bindings, BoundItem, ExportRefusal,
     AdmittedProofScope, InvariantMembers, InvariantOperationBinding, OperationBinding, PreparedProof, ProofJob, ProofSelectionRefusal,
-    Target as ProofTarget, UnboundElement,
+    ProofSource, SelectedConstraint, Target as ProofTarget, UnboundElement,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::refusal_text;

@@ -46,9 +46,36 @@ pub enum Target<'p> {
         context: &'p CheckedNodeId,
         /// Every operation that the original census names, in its order.
         members: InvariantMembers<'p>,
+        /// The original selected unpointed constraint, if the request names one.
+        constraint: Option<SelectedConstraint<'p>>,
     },
     /// An original FSL model, protocol, temporal or theorem target.
     Model(&'p RequirementItemRow),
+}
+
+/// The checked source site and predicate of an invariant's entry constraint.
+#[derive(Debug)]
+pub struct SelectedConstraint<'p> {
+    node: &'p CheckedNodeId,
+    predicate: &'p CheckedTerm,
+    ordinal: u64,
+}
+
+impl<'p> SelectedConstraint<'p> {
+    /// The original checked claim site.
+    pub const fn node(&self) -> &'p CheckedNodeId {
+        self.node
+    }
+
+    /// The ordinal of the original claim occurrence.
+    pub const fn ordinal(&self) -> u64 {
+        self.ordinal
+    }
+
+    /// The exact entry predicate, owned by the admitted package.
+    pub const fn predicate(&self) -> &'p CheckedTerm {
+        self.predicate
+    }
 }
 
 /// The complete ordered preservation membership of an admitted invariant.
@@ -110,6 +137,45 @@ pub struct PreparedProof<'p> {
 
 /// A proof consumer borrows one projection from its preparation owner.
 pub struct ProofJob<'a>(&'a PreparedProof<'a>);
+
+/// The original identity authority of a checked proof input.
+pub enum ProofSource<'a> {
+    /// The strict read of the original source emission.
+    Emitted(&'a fsl_package_base::Emission),
+    /// The selected identity rows of a strict checked-package read.
+    Admitted(Option<&'a crate::ReadIdentityRows>),
+}
+
+impl<'a> ProofSource<'a> {
+    fn identity_rows(
+        self,
+        package: &CheckedPackageV2,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<std::borrow::Cow<'a, crate::ReadIdentityRows>>, ProofSelectionRefusal> {
+        match self {
+            Self::Admitted(rows) => Ok(rows.map(std::borrow::Cow::Borrowed)),
+            Self::Emitted(emission) => {
+                crate::source_read::identity_rows::identity_rows(emission, package, bounds, storage)
+                    .map(|rows| Some(std::borrow::Cow::Owned(rows)))
+                    .map_err(|refusal| match refusal {
+                        crate::IdentityFileRefusal::Stopped(stop) => {
+                            ProofSelectionRefusal::Stopped(stop)
+                        }
+                        crate::IdentityFileRefusal::Rows(error) => error.into_stop().map_or(
+                            ProofSelectionRefusal::SourceCensus,
+                            ProofSelectionRefusal::Stopped,
+                        ),
+                        crate::IdentityFileRefusal::Native(error) => error.stop.map_or(
+                            ProofSelectionRefusal::SourceCensus,
+                            ProofSelectionRefusal::Stopped,
+                        ),
+                        _ => ProofSelectionRefusal::SourceCensus,
+                    })
+            }
+        }
+    }
+}
 
 /// The package reader's receipt for the exact emitted restrictions of one obligation.
 #[derive(Debug)]
@@ -282,7 +348,7 @@ impl<'p> PreparedProof<'p> {
             package,
             occurrence,
             kind,
-            || Ok(identities.map(std::borrow::Cow::Borrowed)),
+            ProofSource::Admitted(identities),
             bounds,
             storage,
         )
@@ -302,37 +368,17 @@ impl<'p> PreparedProof<'p> {
             package,
             occurrence,
             kind,
-            || {
-                crate::source_read::identity_rows::identity_rows(emission, package, bounds, storage)
-                    .map(|rows| Some(std::borrow::Cow::Owned(rows)))
-                    .map_err(|refusal| match refusal {
-                        crate::IdentityFileRefusal::Stopped(stop) => {
-                            ProofSelectionRefusal::Stopped(stop)
-                        }
-                        crate::IdentityFileRefusal::Rows(error) => error.into_stop().map_or(
-                            ProofSelectionRefusal::SourceCensus,
-                            ProofSelectionRefusal::Stopped,
-                        ),
-                        crate::IdentityFileRefusal::Native(error) => error.stop.map_or(
-                            ProofSelectionRefusal::SourceCensus,
-                            ProofSelectionRefusal::Stopped,
-                        ),
-                        _ => ProofSelectionRefusal::SourceCensus,
-                    })
-            },
+            ProofSource::Emitted(emission),
             bounds,
             storage,
         )
     }
 
-    fn select_with_witnesses<'w>(
+    fn select_with_witnesses(
         package: &'p CheckedPackageV2,
         occurrence: &'p OccurrenceKey,
         kind: CapabilityKind,
-        identities: impl FnOnce() -> Result<
-            Option<std::borrow::Cow<'w, crate::ReadIdentityRows>>,
-            ProofSelectionRefusal,
-        >,
+        source: ProofSource<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, ProofSelectionRefusal> {
@@ -373,7 +419,7 @@ impl<'p> PreparedProof<'p> {
             }
         }
         let row = selected.ok_or(ProofSelectionRefusal::Requirement)?;
-        let identities = identities()?;
+        let identities = source.identity_rows(package, bounds, storage)?;
         let target = target(
             package,
             row,
@@ -386,18 +432,7 @@ impl<'p> PreparedProof<'p> {
             bounds,
             storage,
         )?;
-        let selected_types = identities
-            .as_deref()
-            .map(|rows| rows.selected(package, bounds, storage))
-            .transpose()
-            .map_err(|error| match error {
-                crate::bare::IdentityJoinFailure::Rows(error) => error.into_stop().map_or(
-                    ProofSelectionRefusal::SourceCensus,
-                    ProofSelectionRefusal::Stopped,
-                ),
-                crate::bare::IdentityJoinFailure::Witness(_) => ProofSelectionRefusal::SourceCensus,
-            })?
-            .unwrap_or_default();
+        let selected_types = selected_types(package, identities.as_deref(), bounds, storage)?;
         let obligation = ObligationIdentity::from_claim_occurrence(occurrence)?;
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
         Ok(Self {
@@ -416,6 +451,7 @@ impl<'p> PreparedProof<'p> {
         package: &'p CheckedPackageV2,
         occurrence: &'p OccurrenceKey,
         name: &str,
+        source: ProofSource<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, ProofSelectionRefusal> {
@@ -454,6 +490,8 @@ impl<'p> PreparedProof<'p> {
         {
             return Err(ProofSelectionRefusal::Form);
         }
+        let identities = source.identity_rows(package, bounds, storage)?;
+        let selected_types = selected_types(package, identities.as_deref(), bounds, storage)?;
         Ok(Self {
             package,
             node,
@@ -464,7 +502,7 @@ impl<'p> PreparedProof<'p> {
                 declaration: &declaration.node_id,
                 record: None,
             },
-            selected_types: SelectedExactIdentities::default(),
+            selected_types,
         })
     }
 
@@ -472,6 +510,107 @@ impl<'p> PreparedProof<'p> {
     pub fn job(&self) -> ProofJob<'_> {
         ProofJob(self)
     }
+
+    /// Join the admitted invariant to the exact selected current-state constraint.
+    pub fn with_state_constraint(
+        mut self,
+        occurrence: &OccurrenceKey,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofSelectionRefusal> {
+        let Target::Invariant {
+            context,
+            constraint,
+            ..
+        } = &mut self.target
+        else {
+            return Err(ProofSelectionRefusal::Form);
+        };
+        if constraint.is_some()
+            || occurrence.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire()
+        {
+            return Err(ProofSelectionRefusal::Requirement);
+        }
+        let node =
+            try_structural_id_bounded(occurrence.node(), bounds, storage).map_err(|error| {
+                match error {
+                    BoundedStructuralIdError::Stopped(stop) => ProofSelectionRefusal::Stopped(stop),
+                    BoundedStructuralIdError::Allocation(source) => {
+                        ProofSelectionRefusal::Allocation(source)
+                    }
+                }
+            })?;
+        let mut selected = None;
+        let mut funding = crate::input_preparation::InputPreparation::new(bounds, storage, LOCUS);
+        for row in self.package.source_map() {
+            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            if row.role != CheckedOccurrenceRole::Claim
+                || row.ordinal != occurrence.origin().ordinal()
+            {
+                continue;
+            }
+            let Some(structural) = self.package.structural_key(&row.node_id) else {
+                continue;
+            };
+            let order = compare_checked_node_ids(&node, structural, &mut funding, LOCUS).map_err(
+                |error| match error {
+                    CheckedNodeComparisonError::Budget(stop) => {
+                        ProofSelectionRefusal::Stopped(stop)
+                    }
+                    CheckedNodeComparisonError::Allocation { source, .. } => {
+                        ProofSelectionRefusal::Allocation(source)
+                    }
+                },
+            )?;
+            if order.is_eq() && selected.replace(&row.node_id).is_some() {
+                return Err(ProofSelectionRefusal::Requirement);
+            }
+        }
+        let selected = selected.ok_or(ProofSelectionRefusal::Requirement)?;
+        let Some(
+            predicate @ CheckedTerm::Application {
+                operation,
+                arguments,
+                ..
+            },
+        ) = self.package.term(selected)
+        else {
+            return Err(ProofSelectionRefusal::Form);
+        };
+        if !matches!(
+            operation.state_clause_kind(),
+            Ok(Some(StateClauseKind::Constraint))
+        ) || operation.execution_point().is_some()
+            || !matches!(arguments.as_slice(), [_, CheckedTerm::Reference { target }, _] if target == *context)
+        {
+            return Err(ProofSelectionRefusal::Form);
+        }
+        *constraint = Some(SelectedConstraint {
+            node: selected,
+            predicate,
+            ordinal: occurrence.origin().ordinal(),
+        });
+        Ok(self)
+    }
+}
+
+fn selected_types(
+    package: &CheckedPackageV2,
+    identities: Option<&crate::ReadIdentityRows>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SelectedExactIdentities, ProofSelectionRefusal> {
+    identities
+        .map(|rows| rows.selected(package, bounds, storage))
+        .transpose()
+        .map(|selected| selected.unwrap_or_default())
+        .map_err(|error| match error {
+            crate::bare::IdentityJoinFailure::Rows(error) => error.into_stop().map_or(
+                ProofSelectionRefusal::SourceCensus,
+                ProofSelectionRefusal::Stopped,
+            ),
+            crate::bare::IdentityJoinFailure::Witness(_) => ProofSelectionRefusal::SourceCensus,
+        })
 }
 
 fn target<'p, 'w>(
@@ -567,6 +706,7 @@ fn invariant_target<'p, 'w>(
             predicate,
             context,
             members: source_members(package, &identities, context, bounds, storage)?,
+            constraint: None,
         });
     }
     let census = package
@@ -589,6 +729,7 @@ fn invariant_target<'p, 'w>(
         predicate,
         context,
         members: retain_members(members, storage)?,
+        constraint: None,
     })
 }
 
