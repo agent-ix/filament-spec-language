@@ -278,7 +278,7 @@ fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool
         ProviderOrigin::Linked,
         ProviderParty::FirstParty,
         [(Capability::ValueValidity, Mode::Bounded)],
-        None,
+        Some([fsl_foundation::bound::DomainKind::Integer].into()),
         None,
     )
     .unwrap()
