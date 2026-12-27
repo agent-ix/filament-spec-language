@@ -243,6 +243,8 @@ normal = [
     "fsl-export",
     "fsl-forms",
     "fsl-foundation",
+    # FR-1076: optional post-settlement temporal proof comparison.
+    "fsl-gpu",
     "fsl-inspect",
     "fsl-jit",
     "fsl-package",

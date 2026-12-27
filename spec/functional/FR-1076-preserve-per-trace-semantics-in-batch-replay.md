@@ -49,6 +49,16 @@ its own trace revision. One trace's completion or stop does not establish
 another's completeness. This experiment covers offline replay of fixed trace
 revisions. Incremental monitoring remains outside qualification.
 
+An explicit temporal proof probe may compare the native definite result of a
+closed, exact timestamped finite window with a device reduction. The admitted
+fragment is an established `on origin` bounded unary `eventually` of `holds`,
+with an authoritative origin and at most 32 observed positions. Derive one
+word of true position bits from the native scan after classification. Open,
+uncertain, incomplete and corrected revisions are outside this comparison.
+Use a separately bounded and cancellable word dispatch. A comparison publishes
+only after every reply agrees with its native result. Native evidence and
+ledger publication remain under the replay owner.
+
 ## Dependencies
 
 [FR-522](./FR-522-bind-a-temporal-trace-to-the-checked-clause-s-profile-and-clock-and-report-the-authenticated-clock.md)
