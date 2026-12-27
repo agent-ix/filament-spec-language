@@ -13,11 +13,11 @@ use filament_eval::{FrameRecord, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
-    ArithmeticOperator, BooleanConnective, Bounds, CollectionKind, Decimal, DecimalOperation,
-    DecimalResult, FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger,
-    NativeIntegerOperands, Needed, NodeKey, ObjectReference, OrderedOperands, Outcome,
-    PhysicalStop, Presence, Rational, RationalArithmetic, Refusal, SemanticStop, Stop, StorageBox,
-    StorageLease, Undefined, UnionValue, Value, ValueType,
+    ArithmeticOperator, BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal,
+    DecimalOperation, DecimalResult, DecimalType, FieldValue, Integer, IntegerArithmetic,
+    LimitKind, NativeInteger, NativeIntegerOperands, Needed, NodeKey, ObjectReference,
+    OrderedOperands, Outcome, PhysicalStop, Presence, Rational, RationalArithmetic, RationalDomain,
+    Refusal, SemanticStop, Stop, StorageBox, StorageLease, Undefined, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
@@ -33,7 +33,7 @@ use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
     divide, DecimalOperationData, DivideOperationData, EqualityOperationData, FrameArgumentData,
     NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData, RationalOperationData,
-    ShimOp,
+    SequencePushData, ShimOp,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1144,6 +1144,116 @@ impl KernelState<'_, '_> {
         let formed = completed(form(
             &result_type,
             selected,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &formed)
+    }
+
+    pub(crate) fn run_sequence_bound(
+        &mut self,
+        operands: [Repr; 2],
+        value: i64,
+    ) -> Result<i64, Halt> {
+        let operand = integer_operand(operands, &self.values, value, 0)?;
+        let integer = operand.integer()?;
+        self.exec
+            .bounds()
+            .check(LimitKind::IntegerBits, integer.magnitude_bits())?;
+        Ok(value)
+    }
+
+    pub(crate) fn run_sequence_start(
+        &mut self,
+        operands: [Repr; 2],
+        low_word: i64,
+        high_word: i64,
+    ) -> Result<i64, Halt> {
+        let low = integer_operand(operands, &self.values, low_word, 0)?
+            .integer()?
+            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+        let high = integer_operand(operands, &self.values, high_word, 1)?
+            .integer()?
+            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+        let index = i64::try_from(self.sequences.len())
+            .map_err(|_| Halt::Fault("jit-sequence-handle-overflow"))?;
+        self.sequences.push(SequenceState {
+            next: low,
+            high,
+            results: Vec::new(),
+        });
+        Ok(index)
+    }
+
+    pub(crate) fn run_sequence_has_next(&mut self, handle: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.sequences.len())
+            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+        Ok(i64::from(
+            self.sequences[index].next <= self.sequences[index].high,
+        ))
+    }
+
+    pub(crate) fn run_sequence_advance(&mut self, handle: i64) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.sequences.len())
+            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+        let state = &mut self.sequences[index];
+        let needed = u64::try_from(state.results.len())
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        self.exec
+            .bounds()
+            .check(LimitKind::ValueOccurrences, needed)?;
+        let current = state
+            .next
+            .checked_copy(self.exec.bounds(), self.exec.builder())?;
+        state.next = completed(evaluate_integer_arithmetic(
+            IntegerArithmetic::Add(&state.next, &Integer::one()),
+            None,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &Value::Integer(current))
+    }
+
+    pub(crate) fn run_sequence_push(
+        &mut self,
+        data: &SequencePushData,
+        operands: [Repr; 2],
+        handle: i64,
+        value_word: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.sequences.len())
+            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+        let value = scalar_operand(
+            operands,
+            &self.values,
+            (value_word, 1),
+            (data.boolean, data.integer),
+        )?
+        .into_owned(self.exec)?;
+        self.sequences[index].results.push(value);
+        Ok(handle)
+    }
+
+    pub(crate) fn run_sequence_finish(
+        &mut self,
+        target: &CollectionType,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let index = usize::try_from(handle)
+            .ok()
+            .filter(|index| *index < self.sequences.len())
+            .ok_or(Halt::Fault("jit-sequence-handle-is-valid"))?;
+        let state = self.sequences.swap_remove(index);
+        let formed = completed(form(
+            target,
+            state.results,
             self.exec.bounds(),
             self.exec.builder(),
         ))?;

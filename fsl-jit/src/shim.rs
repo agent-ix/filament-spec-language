@@ -86,6 +86,11 @@ pub(crate) struct NamedAllInstancesData<'p> {
     pub(crate) bound: Option<filament_exact::CardinalityBound>,
 }
 
+pub(crate) struct SequencePushData {
+    pub(crate) boolean: bool,
+    pub(crate) integer: bool,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

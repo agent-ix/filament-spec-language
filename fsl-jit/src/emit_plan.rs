@@ -104,6 +104,12 @@ pub(crate) fn emit<'g>(
             size_shim: shim.size(),
             population_objects_shim: shim.population_objects(),
             named_all_instances_shim: shim.named_all_instances(),
+            sequence_bound_shim: shim.sequence_bound(),
+            sequence_start_shim: shim.sequence_start(),
+            sequence_has_next_shim: shim.sequence_has_next(),
+            sequence_advance_shim: shim.sequence_advance(),
+            sequence_push_shim: shim.sequence_push(),
+            sequence_finish_shim: shim.sequence_finish(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -234,6 +240,12 @@ struct Emit<'b, 'm, 'g> {
     size_shim: FuncId,
     population_objects_shim: FuncId,
     named_all_instances_shim: FuncId,
+    sequence_bound_shim: FuncId,
+    sequence_start_shim: FuncId,
+    sequence_has_next_shim: FuncId,
+    sequence_advance_shim: FuncId,
+    sequence_push_shim: FuncId,
+    sequence_finish_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -959,7 +971,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(
                 self.population_objects_shim,
                 crate::shim::PopulationObjectsData {
-                    population: *population,
+                    population: population.clone(),
                     value_type: *value_type,
                 },
                 operands,
@@ -984,12 +996,105 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             return self.typed_call(
                 self.named_all_instances_shim,
                 crate::shim::NamedAllInstancesData {
-                    population: *population,
+                    population: population.clone(),
                     members: *members,
                     kind: *kind,
                     target: *target,
                     bound: *bound,
                 },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequenceBound),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.sequence_bound_shim,
+                (),
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequenceStart),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.sequence_start_shim,
+                (),
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequenceHasNext),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.sequence_has_next_shim,
+                (),
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequenceAdvance),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.sequence_advance_shim,
+                (),
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequencePush { boolean, integer }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.sequence_push_shim,
+                crate::shim::SequencePushData {
+                    boolean: *boolean,
+                    integer: *integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::SequenceFinish { collection_type }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.sequence_finish_shim,
+                *collection_type,
                 operands,
                 location,
                 sites,

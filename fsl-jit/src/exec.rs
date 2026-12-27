@@ -560,6 +560,46 @@ typed_shim!(
      _,
      _| { state.run_named_all_instances(&record.data) }
 );
+typed_shim!(
+    sequence_bound_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, _| {
+        state.run_sequence_bound(record.meta.operands, a)
+    }
+);
+typed_shim!(
+    sequence_start_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+        state.run_sequence_start(record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    sequence_has_next_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_sequence_has_next(a)
+);
+typed_shim!(
+    sequence_advance_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_sequence_advance(a)
+);
+typed_shim!(
+    sequence_push_shim,
+    crate::shim::SequencePushData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::SequencePushData>,
+     a,
+     b| { state.run_sequence_push(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    sequence_finish_shim,
+    &'static filament_exact::CollectionType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::CollectionType>,
+     a,
+     _| { state.run_sequence_finish(record.data, a) }
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -584,6 +624,12 @@ pub(crate) struct Shim {
     size: FuncId,
     population_objects: FuncId,
     named_all_instances: FuncId,
+    sequence_bound: FuncId,
+    sequence_start: FuncId,
+    sequence_has_next: FuncId,
+    sequence_advance: FuncId,
+    sequence_push: FuncId,
+    sequence_finish: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -659,6 +705,24 @@ impl Shim {
     }
     pub(crate) fn named_all_instances(&self) -> FuncId {
         self.named_all_instances
+    }
+    pub(crate) fn sequence_bound(&self) -> FuncId {
+        self.sequence_bound
+    }
+    pub(crate) fn sequence_start(&self) -> FuncId {
+        self.sequence_start
+    }
+    pub(crate) fn sequence_has_next(&self) -> FuncId {
+        self.sequence_has_next
+    }
+    pub(crate) fn sequence_advance(&self) -> FuncId {
+        self.sequence_advance
+    }
+    pub(crate) fn sequence_push(&self) -> FuncId {
+        self.sequence_push
+    }
+    pub(crate) fn sequence_finish(&self) -> FuncId {
+        self.sequence_finish
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -759,6 +823,18 @@ impl Machine {
             "fsl_jit_named_all_instances",
             named_all_instances_shim as *const u8,
         );
+        builder.symbol("fsl_jit_sequence_bound", sequence_bound_shim as *const u8);
+        builder.symbol("fsl_jit_sequence_start", sequence_start_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_sequence_has_next",
+            sequence_has_next_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_sequence_advance",
+            sequence_advance_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_sequence_push", sequence_push_shim as *const u8);
+        builder.symbol("fsl_jit_sequence_finish", sequence_finish_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -880,6 +956,44 @@ impl Machine {
                 &literal_signature,
             )
             .map_err(|_| MachineError::Unavailable)?;
+        let sequence_bound = module
+            .declare_function(
+                "fsl_jit_sequence_bound",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_start = module
+            .declare_function(
+                "fsl_jit_sequence_start",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_has_next = module
+            .declare_function(
+                "fsl_jit_sequence_has_next",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_advance = module
+            .declare_function(
+                "fsl_jit_sequence_advance",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_push = module
+            .declare_function("fsl_jit_sequence_push", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_finish = module
+            .declare_function(
+                "fsl_jit_sequence_finish",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -952,6 +1066,12 @@ impl Machine {
                 size,
                 population_objects,
                 named_all_instances,
+                sequence_bound,
+                sequence_start,
+                sequence_has_next,
+                sequence_advance,
+                sequence_push,
+                sequence_finish,
                 frame_start,
                 frame_argument,
                 frame_enter,
