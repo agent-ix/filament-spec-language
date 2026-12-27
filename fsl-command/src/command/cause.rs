@@ -83,9 +83,7 @@ impl RunCause {
         use fsl_replay::spine::RunRefusal;
 
         match self {
-            Self::InputCancelled { cause, .. } | Self::NativeStop(Stop::Cancelled { cause })
-                if *cause == CancelCause::Deadline =>
-            {
+            Self::InputCancelled { cause, .. } if *cause == CancelCause::Deadline => {
                 *cause = first;
             }
             Self::SpineRun(refusal)
@@ -95,7 +93,10 @@ impl RunCause {
             {
                 **refusal = RunRefusal::Cancelled(first);
             }
-            Self::PackageReadStopped {
+            Self::NativeStop(Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            })
+            | Self::PackageReadStopped {
                 stop:
                     Stop::Cancelled {
                         cause: CancelCause::Deadline,

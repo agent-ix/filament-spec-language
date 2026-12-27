@@ -3731,6 +3731,7 @@ fn trusted_local_source(bytes: &[u8]) -> Result<Option<u64>> {
     Ok(request.deadline_ms)
 }
 
+#[implements("FR-296-AC-8", "FR-296-AC-9", "FR-961-AC-5")]
 fn run_with_deadline(
     request: &mut RunRequest<'_>,
     cancel: &filament_exact::Cancel,
