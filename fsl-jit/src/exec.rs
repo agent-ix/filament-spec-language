@@ -36,6 +36,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
+use crate::operand_pool::{OperandPool, OperandRecord};
 use crate::shim::Op;
 
 /// Why the backend stopped a run.
@@ -276,12 +277,92 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
     }
 }
 
+/// The immutable literal record read by `literal_shim`.
+type LiteralRecord = OperandRecord<&'static filament_exact::Value>;
+
+/// Store an exact literal through its operation-specific imported symbol.
+///
+/// # Safety
+/// `frame` is the exclusively borrowed `EntryFrame` for the current generated
+/// call, and `record` points into the immutable pool retained by its
+/// `PreparedJit` for the lifetime of this machine code.
+unsafe extern "C" fn literal_shim(
+    frame: *mut c_void,
+    record: *const LiteralRecord,
+    _a: i64,
+    _b: i64,
+) -> i64 {
+    // SAFETY: upheld by this shim's caller: the frame is unique for this call
+    // and the record address is embedded from the prepared value's pool.
+    let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
+    // SAFETY: the pool allocation outlives the generated code and is immutable.
+    let record = unsafe { &*record };
+    if let Err(stop) = frame.state.dispatch() {
+        let stop_record = frame.state.stop_record(Some(&stop));
+        frame.halt = Some(Halt::Stop(
+            stop,
+            record.meta.location.clone(),
+            stop_record,
+        ));
+        frame.failed = 1;
+        return 0;
+    }
+    match frame.state.run_literal(record.data) {
+        Ok(value) => value,
+        Err(KernelHalt::Stop(stop)) => {
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, record.meta.location.clone(), stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::LocatedStop(stop, location)) => {
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, stop_record));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyRefused(cause)) => {
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyRefused(
+                cause,
+                record.meta.location.clone(),
+                stop_record,
+            ));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::FamilyIncomplete(cause)) => {
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyIncomplete(
+                cause,
+                record.meta.location.clone(),
+                stop_record,
+            ));
+            frame.failed = 1;
+            0
+        }
+        Err(KernelHalt::Fault(invariant)) => {
+            frame.halt = Some(Halt::Fault(invariant));
+            frame.failed = 1;
+            0
+        }
+    }
+}
+
 /// The declared kernel shim of a module.
-pub(crate) struct Shim(FuncId);
+#[derive(Clone, Copy)]
+pub(crate) struct Shim {
+    dispatch: FuncId,
+    literal: FuncId,
+}
 
 impl Shim {
     pub(crate) fn id(&self) -> FuncId {
-        self.0
+        self.dispatch
+    }
+
+    pub(crate) fn literal(&self) -> FuncId {
+        self.literal
     }
 }
 
@@ -320,6 +401,7 @@ impl Machine {
             .map_err(|_| MachineError::Unavailable)?;
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         builder.symbol("fsl_jit_shim", KernelTable { shim }.shim() as *const u8);
+        builder.symbol("fsl_jit_literal", literal_shim as *const u8);
         let mut module = JITModule::new(builder);
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
@@ -330,11 +412,22 @@ impl Machine {
         let id = module
             .declare_function("fsl_jit_shim", Linkage::Import, &signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let mut literal_signature = module.make_signature();
+        for ty in [pointer, pointer, types::I64, types::I64] {
+            literal_signature.params.push(AbiParam::new(ty));
+        }
+        literal_signature.returns.push(AbiParam::new(types::I64));
+        let literal = module
+            .declare_function("fsl_jit_literal", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         Ok((
             Self {
                 module: Some(module),
             },
-            Shim(id),
+            Shim {
+                dispatch: id,
+                literal,
+            },
         ))
     }
 

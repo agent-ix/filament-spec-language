@@ -678,6 +678,11 @@ impl KernelState<'_, '_> {
         Ok(())
     }
 
+    /// Store an exact literal as a call-local register handle.
+    pub(crate) fn run_literal(&mut self, value: &Value) -> Result<i64, Halt> {
+        store(&mut self.values, self.exec, value)
+    }
+
     /// Run `op` on the operands `a` and `b`.
     #[implements(
         "FR-560-AC-2",

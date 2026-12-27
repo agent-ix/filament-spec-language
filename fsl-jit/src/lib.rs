@@ -22,6 +22,7 @@ mod exec;
 mod emit_plan;
 mod invariant;
 mod kernel;
+mod operand_pool;
 mod prepared;
 mod shim;
 

@@ -33,6 +33,7 @@ use ix_trace_rs::implements;
 
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
+use crate::operand_pool::OperandPool;
 use crate::shim::{register_kind, Op, RegisterKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
@@ -97,8 +98,10 @@ pub struct PreparedJit<'p> {
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     ops: Vec<Op<'p>>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
-    // Declared last: it is dropped last, after nothing can call an entry.
+    // The pool is last so executable memory is released before its embedded
+    // record addresses can become invalid.
     _machine: Option<Machine>,
+    pool: OperandPool<'p>,
 }
 
 /// A callable entry of a [`PreparedJit`], valid while the value is borrowed.
@@ -163,6 +166,7 @@ fn refused_prepared<'p>(
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
         ops: Vec::new(),
+        pool: OperandPool::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
         _machine: None,
     }
@@ -198,6 +202,7 @@ impl Jit {
             }
         };
         let mut ops = Vec::new();
+        let mut pool = OperandPool::new();
         let mut unsupported = Vec::new();
         let mut translated = Vec::new();
         let mut translated_clauses = Vec::new();
@@ -282,6 +287,7 @@ impl Jit {
             lowered.plan,
             &functions,
             &mut ops,
+            &mut pool,
             &mut meter,
         )?;
         for ((name, index), entry) in requested.into_iter().zip(emitted) {
@@ -361,6 +367,7 @@ impl Jit {
             compiled,
             compiled_clauses,
             ops,
+            pool,
             unsupported,
             _machine: Some(machine),
         })

@@ -17,6 +17,7 @@ use fsl_plan::{
 use ix_trace_rs::implements;
 
 use crate::exec::{Shim, Signature, ARGUMENTS_OFFSET, FAILED_OFFSET, RESULT_OFFSET};
+use crate::operand_pool::{OperandMeta, OperandPool, OperandRecord};
 use crate::prepared::fault;
 use crate::shim::{FrameOp, Op, ShimOp, Translated};
 
@@ -30,6 +31,7 @@ pub(crate) fn emit<'g>(
     plan: Plan<'g>,
     entries: &[FunctionId],
     ops: &mut Vec<Op<'g>>,
+    pool: &mut OperandPool<'g>,
     meter: &mut PrepareSteps<'_>,
 ) -> Result<Vec<Translated>, Failed> {
     let Plan {
@@ -83,6 +85,8 @@ pub(crate) fn emit<'g>(
             ids: &ids,
             targets,
             shim: shim.id(),
+            literal_shim: shim.literal(),
+            pool: &mut *pool,
             ctx,
             data,
             resume,
@@ -184,6 +188,8 @@ struct Emit<'b, 'm, 'g> {
     current: FuncId,
     targets: SigRef,
     shim: FuncId,
+    literal_shim: FuncId,
+    pool: &'m mut OperandPool<'g>,
     pointer: Type,
     ctx: Value,
     data: Value,
@@ -650,6 +656,33 @@ impl Emit<'_, '_, '_> {
     }
 
     fn shim(&mut self, id: usize, a: Value, b: Value) -> Result<Value, Failed> {
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Literal(value)),
+            operands,
+            location,
+            sites,
+        }) = self.ops.get(id)
+        {
+            let record = self.pool.retain(OperandRecord {
+                data: *value,
+                meta: OperandMeta {
+                    operands: *operands,
+                    location: location.clone(),
+                    sites: sites.clone(),
+                },
+            });
+            let record = self.builder.ins().iconst(self.pointer, record as i64);
+            let function = self
+                .module
+                .declare_func_in_func(self.literal_shim, self.builder.func);
+            let call = self
+                .builder
+                .ins()
+                .call(function, &[self.ctx, record, a, b]);
+            let value = self.builder.inst_results(call)[0];
+            self.leave_on_failure();
+            return Ok(value);
+        }
         let index = i64::try_from(id).map_err(|_| fault("jit-plan-op-index"))?;
         let function = self
             .module
