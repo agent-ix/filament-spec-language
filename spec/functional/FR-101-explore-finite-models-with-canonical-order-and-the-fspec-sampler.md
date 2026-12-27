@@ -439,6 +439,57 @@ whose checked types admit a layout. The probe changes no result: that is
 what FR-101-AC-20 to AC-22 assert. The seam is named here so a code ticket
 that implements a seen set has one documented hook to test through.
 
+**Typed product packing workspace.** For a typed model product in FR-126
+or FR-142, the engine SHALL bound the run's optional packing workspace
+by the shared limit resolver's `analysis.packing_workspace_bytes`
+(`Setting::AnalysisPackingWorkspaceBytes`), an optional `u64` byte
+capacity. An absent or zero value selects native retention. The
+workspace SHALL remain independent of the caller's builder, pending, spill, work,
+cache and deterministic retained-byte owners. Its capacity SHALL cover
+all simultaneously live layout data, packed payloads, ownership handles,
+restoration shells and temporary conversion storage.
+
+Before replacing a state's native directory in `Packing::Auto`, the
+engine SHALL validate the checked layout and obtain actual backing for
+the payload and every restoration the retained state may require. The
+packed record replaces the native directory and uses the checked layout
+and original population handles to restore it. The engine SHALL use the
+admitted backing for restoration-specific storage and hold the backing
+until its last required use. The engine SHALL preserve the original
+populations and objects, their shared ownership and leases, the state's
+provenance, origin indices, exact native origin writes and canonical key
+memo. The engine SHALL preserve the native clone and borrow boundaries
+where evaluator copy-on-write admission depends on sharing. The canonical
+state key and its existing admission point stay the same.
+
+If the layout excludes a state, a mixed product path lacks a funded
+restoration, or optional capacity or allocation is refused,
+then the engine SHALL keep the original native state and continue through
+ordinary retention. The engine SHALL reclaim abandoned conversion storage.
+The engine SHALL return abandoned capacity to the workspace for later
+states. The optional refusal adds no caller stop.
+When the mode is `Packing::Off`, the engine SHALL follow native retention
+and its ordinary resource plan.
+
+The engine SHALL keep caller cancellation checks and caller-visible
+observer effects at the ordinary route boundaries. During optional
+packing admission, conversion, restoration and cleanup,
+the engine SHALL perform no caller cancellation polls or observer
+effects. When cancellation is observed at the same ordinary boundary
+in both modes, the engine SHALL return the same stop and ordered prefix.
+
+When the logical inputs and interruption point are equal,
+the engine SHALL preserve the ordered caller resource charges and the
+first typed refusal in both modes. The modes SHALL return byte-equal
+verdicts, counts, ordered frontiers, findings, counterexamples and
+certificates or replay evidence, where the route produces them.
+The ordinary replay consumers SHALL accept evidence from either producer
+mode. The ordinary certificate checkers SHALL accept holding certificates
+from either producer mode.
+The engine SHALL keep the packing setting, its value and representation
+metadata out of state and evidence identities, stop records, public results
+and wire formats, including replay and certificate encodings.
+
 **Workers.** `explore_request_parallel` SHALL accept only a
 `CheckedParallelSubject`. The engine SHALL construct that type through
 `CheckedParallelSubject::admit`. A subject state is a `u32` in
@@ -725,7 +776,7 @@ repository (this repository's TC-210 is a witness-envelope case).
 | FR-101-AC-19 | With four workers and later slots outstanding, a caller-thread poll that cancels after `n` merges yields `Outcome::Cancelled` with the same stats, findings and frontier as the eager serial run stopped after `n` merges. No effect detail is returned, later slots contribute no logical effects, and all staging is reclaimed. The original handle's cause and tripped fields are unchanged and a subsequent operation succeeds in the same context. A `StopAtStep` at the canonical head's second dispatch yields a returned effect detail at that dispatch and discards a later resize denial and every later slot. | Test |
 | FR-101-AC-20 | For each explorer that keeps a seen set (`explore_request`, `explore_request_parallel` with an admitted scalar subject, and the product explorers of FR-126 and FR-142), a `SeenSetProbe` whose `hash` returns one constant for every key returns a result equal to the default probe's, over a system of 100 distinct states and over two initial states whose keys differ and whose hashes are equal (both admitted): the same `Stats.states` 100, frontier, findings and, for the model checker, verdict and counterexample. Two other hash functions give the same result. Equal full key bytes still coalesce into one state. No `StateKey`, trace, frontier, finding or certificate carries the hash. | Test (TC-1417) |
 | FR-101-AC-21 | For a system whose checked types admit a `PackedLayout`, `unpack(pack(s))` is `s` and its canonical key bytes equal those of `s`, for every reachable state of a 200-state system; two reachable states have equal packed forms exactly when their canonical key bytes are equal, checked over every pair, including `float64` zero against negative zero (two states) and an integer at each end of its declared range. A state that holds a value outside the layout's domain is explored, and coalesces with another exactly when their canonical key bytes are equal. | Test (TC-1417) |
-| FR-101-AC-22 | For each of the FR-126 and FR-142 typed product explorers, a run that retains and restores typed packed states with `Packing::Auto` and one with `Packing::Off` return byte-equal results. Every `StateKey` in the frontier, trace, findings and replay is the canonical key bytes, replay of a trace from one mode succeeds against the other, and no output holds a packed form. The opaque serial subject and the closed scalar parallel subject use the ordinary `Off` representation in both modes. | Test (TC-1417) |
+| FR-101-AC-22 | For each of the FR-126 and FR-142 typed product explorers, adequately backed Auto retains and restores a typed record and preserves original ownership and provenance through a native copy-on-write update. Off uses native retention. Both modes return byte-equal violating witnesses and holding certificates with canonical state keys, and the ordinary consumers replay both producers' evidence and check both certificates. Auto uses native retention when backing or restoration is unavailable and reuses capacity returned after a refused allocation. Tight caller allowances give the same ordered charges and first refusal. Cancellation at the same ordinary boundary gives the same stop and prefix, with equal caller poll and observer sequences. The opaque serial and closed scalar parallel subjects use native retention in both modes. | Test |
 | FR-101-AC-23 | For the same bounded system, sampler, seed, trace index and step ceiling, `sample_request_observed` with an observer that always returns `Continue` returns `Completed` byte-equal to `sample_request`, including findings and provenance, and makes the same draws. An observer that returns `Stop` at step `k` receives that state's expansion result (the complete canonical expansion and findings, or its stop cause) and returns `ObserverStopped` with the exact prefix through `k`, including incoming edges and available findings, and no `Trace` or `SampleProvenance`; no successor after `k` is selected and no further draw is made. | Test (TC-454) |
 | FR-101-AC-24 | The public constructor admits valid guarded scalar rules and refuses out-of-domain initials, invalid guard intervals, duplicate rule IDs, out-of-domain updates, unbalanced effects and unrepresentable staging size with the prescribed typed diagnostics. Public type controls reject an arbitrary `Sync` transition-system implementation, a callback with a captured owner, an owner supplied as rule data and an owner wrapped in a nested input. A fixture that reads the original evaluator budget remains usable through the serial entry. | Test |
 | FR-101-AC-25 | At the exact per-subject slot envelope, a wide subject runs with one slot, including a later head with the largest expansion, with the same results and logical charges as the eager serial reference. Peak reserved staging is within the supplied buffer. At one byte below the envelope no expansion starts or contributes a logical charge, and every positive worker count receives the same typed staging refusal with the exact available and needed byte fields and catalog data. | Test |

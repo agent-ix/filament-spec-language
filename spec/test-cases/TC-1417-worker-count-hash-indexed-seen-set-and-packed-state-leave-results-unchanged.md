@@ -7,6 +7,8 @@ relationships:
     type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-126
     type: verifies
+  - target: ix://agent-ix/filament-spec-language/FR-142
+    type: verifies
   - target: ix://agent-ix/filament-spec-language/FR-191
     type: verifies
 ---
@@ -66,11 +68,47 @@ results, except where it says otherwise.
 6. Pack and unpack every reachable state of a finite system and compare every pair
    of 200 states, including `float64` zero and negative zero and each end of
    a declared integer range; then a state with a value outside the layout.
-7. Run the typed products of FR-126 and FR-142 with `Packing::Auto` and
-   `Packing::Off`. Observe typed retention and restore on Auto and replay
-   each run's trace against the other. Run an opaque serial subject
-   and a closed scalar parallel subject in both modes to check that
-   they use the ordinary representation.
+7. Run the checked FR-126 temporal model product and FR-142 refinement
+   product through their normal entries with `Packing::Auto` and
+   `Packing::Off`. Include an anchored state and a successor with a
+   native origin write. Supply `analysis.packing_workspace_bytes`
+   through the shared limit resolver to back a typed layout, its
+   payload and restoration. Observe the retained
+   representation at insertion and at its actual use in expansion or
+   reconstruction. After an observed typed restore in Auto, execute a
+   native field update that takes the copy-on-write path for a shared
+   population and object. Observe identity and strong counts through
+   borrowed handles before retention and before the update. Compare
+   identity within each run and sharing across modes. The test observer
+   holds no additional strong references. Check provenance, origin
+   indices, origin writes and key memo at restoration, and include a
+   downstream evaluation that uses the original provenance.
+   - In each product run a violating case with a witness, and a holding
+     case with a certificate. Compare the witnesses and certificates
+     byte for byte across the producer modes. Cross-replay the canonical
+     trace or counterexample from each producer through the ordinary
+     replay path with the other mode's model inputs. Check both
+     producers' holding certificates with the ordinary checker.
+   - Repeat Auto with the setting absent, with an explicit zero, with
+     a positive capacity one byte below a required backing reservation,
+     and with an injected optional allocation refusal after a nonzero
+     workspace reservation.
+     Observe the original state retained after that refusal and the
+     abandoned reservation returned. Make a later eligible state
+     require the returned capacity and observe typed retention and
+     restore for that state. Exercise an out-of-layout state and a
+     mixed product branch with no admitted restoration.
+   - Independently set an ordinary caller budget to the first denied
+     operation in a fixture with admitted packing. Use a builder or
+     pending denial after a restore and a deterministic retained-byte
+     denial where the route charges it. Capture the ordered caller
+     charges through the first refusal in both modes.
+   - Trigger cancellation at the same named ordinary evaluation
+     boundary in paired Auto and Off runs. Use an eligible state that
+     Auto converts or restores before the boundary. Record the caller
+     poll and observer sequences, stop record and ordered prefix.
+   - Run the opaque serial and closed scalar parallel subjects in both
+     modes and observe their retained representation.
 8. `check_model` over the `Counter` subject with a violated claim, a holding
    claim with a certificate and a claim stopped by `max_states` 5; with
    `max_candidates` set so the one-worker run stops at its seventh expanded
@@ -122,9 +160,24 @@ Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
 - Step 6: `unpack(pack(s))` equals `s`, with equal canonical key bytes;
   equal packed forms exactly when key bytes are equal; zero and negative
   zero stay two states; the out-of-layout state coalesces by key bytes.
-- Step 7: byte-equal results, no packed form in any output, replay succeeds
-  both ways on both typed products. The opaque and scalar controls retain
-  the ordinary representation under both probe modes.
+- Step 7: both typed products release a native directory, retain a typed
+  record and restore it in Auto. Off uses native retention throughout.
+  Auto preserves the original custody, key memo and shared handles.
+  The next update takes the same copy-on-write path and gives the same
+  downstream provenance result. Both modes give byte-equal witnesses,
+  holding certificates and canonical key bytes. The ordinary replay
+  path accepts both producers' evidence and the ordinary certificate
+  checker accepts both certificates.
+  Insufficient backing, optional allocation refusal, out-of-layout
+  states and the mixed branch retain the native state without an
+  additional stop. A later state reuses the capacity released by the
+  failed conversion. Peak backing stays within the resolved capacity.
+  The tight-limit runs agree on the ordered charges, first refusal,
+  diagnostic and preceding ordered result. The paired cancellation runs
+  give the same caller poll and observer sequences, stop and ordered
+  prefix. The packing field, value and metadata stay out of stop records,
+  evidence and wire results. The opaque and scalar controls retain the
+  ordinary representation in both modes.
 - Step 8: equal verdict, counterexample, certificate bytes and stop for
   every count; the same `MaxCandidates` stop at the seventh state; `Stopped{Cancelled, None}`
   with counts and frontier of a one-worker prefix for the delayed cancel; the `workers` 0 refusal.
