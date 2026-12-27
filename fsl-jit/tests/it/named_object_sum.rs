@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use filament_eval::{FamilyOutcome, StopAtStep, StopRecord};
 use filament_exact::{
-    Bounds, Cancel, CancelCause, Integer, Outcome, Refusal, SemanticStop, Stop, ValueLimits,
-    ValueType,
+    Bounds, Cancel, CancelCause, Integer, LimitKind, Outcome, Refusal, SemanticStop, Stop,
+    ValueLimits, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::execution::{PrepareLimits, PrepareSteps};
@@ -725,19 +725,33 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
     assert!((1..4096).contains(&fields));
     assert_counter_field_reads(&column_reads, fields);
 
+    #[derive(Clone, Copy)]
+    enum Mode {
+        Native,
+        Declined,
+        Parallel,
+    }
+
     let site = named_sum_site(&assessment, &[0]);
-    let mut run = |probe: bool, deadline| {
+    let mut run = |mode: Mode, deadline| {
         let log = reset_read_log(&mut observations);
         let (evaluated, polls) = with_native_deadline(ROOMY, deadline, |bounds| {
-            with_ctx(bounds, None, |ctx| {
-                if probe {
+            with_ctx(bounds, None, |ctx| match mode {
+                Mode::Native => assessment
+                    .package
+                    .evaluate_clause(&clause, &observations, ctx),
+                Mode::Declined | Mode::Parallel => {
+                    let probe = Cancel::new();
+                    if matches!(mode, Mode::Declined) {
+                        probe.cancel(CancelCause::Requested);
+                    }
                     let report = evaluate_clause_with_population_columns(
                         &assessment.package,
                         &clause,
                         &observations,
                         ctx,
                         site,
-                        &Cancel::new(),
+                        &probe,
                     );
                     assert_eq!(
                         report.verified,
@@ -748,23 +762,26 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
                         }
                     );
                     report.native
-                } else {
-                    assessment
-                        .package
-                        .evaluate_clause(&clause, &observations, ctx)
                 }
             })
         });
         (evaluated.unwrap(), polls, log)
     };
-    let (reference, native_polls, reference_log) = run(false, None);
-    let (proof, proof_polls, proof_log) = run(true, None);
-    assert_eq!(proof_polls, native_polls);
+    let (reference, native_polls, reference_log) = run(Mode::Native, None);
+    let (_, declined_polls, _) = run(Mode::Declined, None);
+    let (proof, proof_polls, proof_log) = run(Mode::Parallel, None);
+    let (_, repeated_polls, _) = run(Mode::Native, None);
+    assert_eq!(
+        [declined_polls, proof_polls, repeated_polls],
+        [native_polls; 3],
+        "declined, projected and repeated native polls",
+    );
     assert_eq!(proof.completed_boolean(), reference.completed_boolean());
     assert_eq!(ordered_reads(&proof), ordered_reads(&reference));
     assert_eq!(proof_log.reads(), reference_log.reads());
-    let (reference, native_polls, reference_log) = run(false, Some(native_polls / 2));
-    let (proof, proof_polls, proof_log) = run(true, Some(proof_polls / 2));
+    let at = Some(native_polls / 2);
+    let (reference, native_polls, reference_log) = run(Mode::Native, at);
+    let (proof, proof_polls, proof_log) = run(Mode::Parallel, at);
     assert!(reference.evaluation.stop.is_some());
     assert_eq!(proof.evaluation.stop, reference.evaluation.stop);
     assert_eq!(proof.evaluation.location, reference.evaluation.location);
@@ -892,4 +909,48 @@ fn named_object_sum_preserves_admission_and_row_bounds() {
         crate::common::rendered(Ok(actual.evaluation)).result,
         crate::common::rendered(Ok(reference.evaluation)).result,
     );
+}
+
+#[trace("FR-1077-AC-3")]
+#[test]
+fn named_object_sum_observer_inherits_the_native_session_limit() {
+    let assessment = Assessment::new();
+    let clause = name(CLAUSE);
+    let site = named_sum_site(&assessment, &[0]);
+    let observations = assessment.admit(CLAUSE, 4, None, true).unwrap();
+    let bounds = crate::common::bounds(ROOMY);
+    let expected = with_ctx(&bounds, None, |ctx| {
+        ctx.under_live_occurrences(0, |ctx| {
+            assessment
+                .package
+                .evaluate_clause(&clause, &observations, ctx)
+        })
+    })
+    .unwrap();
+    let actual = with_ctx(&bounds, None, |ctx| {
+        ctx.under_live_occurrences(0, |ctx| {
+            evaluate_clause_with_population_columns(
+                &assessment.package,
+                &clause,
+                &observations,
+                ctx,
+                site,
+                &Cancel::new(),
+            )
+        })
+    });
+    assert_eq!(actual.projected, None);
+    assert_eq!(actual.verified, None);
+    let actual = actual.native.unwrap();
+    assert!(matches!(
+        expected.evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound: 0,
+            ..
+        }))
+    ));
+    assert_eq!(actual.evaluation.stop, expected.evaluation.stop);
+    assert_eq!(actual.evaluation.location, expected.evaluation.location);
+    assert_eq!(ordered_reads(&actual), ordered_reads(&expected));
 }

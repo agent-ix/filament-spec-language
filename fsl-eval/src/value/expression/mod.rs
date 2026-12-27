@@ -4151,7 +4151,7 @@ pub fn evaluate_clause_observing_named_sum(
         && observations.post.is_none() && observations.invocation.is_none())
         .then_some(evaluate::NamedSumObservation { site, observer });
     evaluate_source_clause(
-        package, clause, observations, None, SessionLimits::default(), ctx,
+        package, clause, observations, None, ctx.session_limits(), ctx,
         ClauseObservationOptions {
             consequents: None,
             named_sum_observation,
