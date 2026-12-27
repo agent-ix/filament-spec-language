@@ -228,11 +228,8 @@ fn visit_code(
     allowed_imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
-    audit_relocations(context, function, allowed_functions, allowed_imports).map_err(|failure| {
-        #[cfg(feature = "test-support")]
-        eprintln!("JIT relocation audit failure: {failure}");
-        fault(failure.reason)
-    })?;
+    audit_relocations(context, function, allowed_functions, allowed_imports)
+        .map_err(|failure| fault(failure.reason))?;
     let code = context
         .compiled_code()
         .ok_or_else(|| fault("jit-plan-code-present"))?;
@@ -424,22 +421,6 @@ fn audit_compiled_x86_call_associations(
             _ => false,
         };
         if !valid_encoding {
-            #[cfg(feature = "test-support")]
-            {
-                let start = usize::try_from(relocation.offset.saturating_sub(8)).unwrap_or(0);
-                let end = usize::try_from(site.saturating_add(8))
-                    .unwrap_or(bytes.len())
-                    .min(bytes.len());
-                eprintln!(
-                    "JIT relocation encoding failure: function={function} block={} target={} marker={marker} kind={:?} relocation={} site={} bytes={:02x?}",
-                    call.block,
-                    call.target,
-                    relocation.kind,
-                    relocation.offset,
-                    site,
-                    bytes.get(start..end).unwrap_or_default(),
-                );
-            }
             return Err(AuditFailure::new(
                 function,
                 Some(call.block),
@@ -502,14 +483,42 @@ fn x86_abs8_call_matches(bytes: &[u8], relocation: u32, site: u32) -> bool {
             return target_registers[usize::from(called_register)]
                 && u32::try_from(opcode_index + 2).ok() == Some(site);
         }
-        if !matches!(opcode, 0x89 | 0x8b) || rex & 0x08 == 0 || modrm >> 6 != 0b11 {
+        if !matches!(opcode, 0x89 | 0x8b) || rex & 0x08 == 0 {
             return false;
         }
+        let mode = modrm >> 6;
         let reg = ((modrm >> 3) & 0x07) | (((rex >> 2) & 0x01) << 3);
         let rm = (modrm & 0x07) | ((rex & 0x01) << 3);
-        let (source, destination) = if opcode == 0x89 { (reg, rm) } else { (rm, reg) };
-        target_registers[usize::from(destination)] = target_registers[usize::from(source)];
-        cursor = opcode_index + 2;
+        if mode == 0b11 {
+            let (source, destination) = if opcode == 0x89 { (reg, rm) } else { (rm, reg) };
+            target_registers[usize::from(destination)] = target_registers[usize::from(source)];
+            cursor = opcode_index + 2;
+        } else {
+            if opcode == 0x8b {
+                target_registers[usize::from(reg)] = false;
+            }
+            cursor = opcode_index + 2;
+            if modrm & 0x07 == 0b100 {
+                let Some(sib) = bytes.get(cursor).copied() else {
+                    return false;
+                };
+                cursor += 1;
+                if mode == 0 && sib & 0x07 == 0b101 {
+                    cursor += 4;
+                }
+            } else if mode == 0 && modrm & 0x07 == 0b101 {
+                cursor += 4;
+            }
+            cursor += match mode {
+                0 => 0,
+                1 => 1,
+                2 => 4,
+                _ => return false,
+            };
+            if cursor > bytes.len() {
+                return false;
+            }
+        }
     }
     false
 }
@@ -805,6 +814,20 @@ mod relocation_tests {
         assert_eq!(code.buffer.call_sites().count(), 1);
         audit_relocations(&context, "compiled-imported-shim", &[caller], &[shim])
             .expect("relocation and call instruction share their direct-call marker");
+    }
+
+    #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
+    #[trace("FR-561-AC-3")]
+    #[test]
+    fn abs8_relocation_survives_stack_argument_loads_before_the_call() {
+        let bytes = [
+            0x48, 0xb8, // movabs rax, target
+            0, 0, 0, 0, 0, 0, 0, 0, 0x48, 0x8b, 0x0c, 0x24, // mov rcx, [rsp]
+            0x4c, 0x89, 0xfa, // mov rdx, r15
+            0x48, 0x89, 0xdf, // mov rdi, rbx
+            0xff, 0xd0, // call rax
+        ];
+        assert!(x86_abs8_call_matches(&bytes, 2, 22));
     }
 
     #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
