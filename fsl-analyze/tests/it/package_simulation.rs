@@ -507,9 +507,9 @@ fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
             selections: &selections,
         }
     };
-    let execute = |mut backend: Option<&mut ObservedBackend>| {
+    let execute = |backend: Option<&mut ObservedBackend>| {
         with_admitted_analyze_for_test(run(), &registry, &mut Fr290, &cancel, |admitted| {
-            match backend.as_deref_mut() {
+            match backend {
                 Some(backend) => admitted.execute_with_sampled_walk(backend),
                 None => admitted.execute(),
             }

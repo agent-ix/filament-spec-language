@@ -914,7 +914,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ) -> (
         AnalyzeSelection<'a>,
         Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
-    ) {
+    )
+    where
+        E: 'a,
+    {
         let execute = self.execute;
         (self.selection, Box::new(move || execute(None)))
     }
