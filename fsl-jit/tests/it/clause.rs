@@ -1364,6 +1364,6 @@ fn a_selected_state_clause_with_navigation_and_attribute_reads_matches_the_inter
 #[trace("TC-1381", "FR-560-AC-5")]
 #[test]
 fn option_boolean_and_bounded_integer_reads_match_the_interpreter() {
-    compare_population_clause("value(some(true)) = true", true);
-    compare_population_clause("value(some(2)) = 2", true);
+    compare_population_clause("value(Some(true)) = true", true);
+    compare_population_clause("value(Some(2)) = 2", true);
 }
