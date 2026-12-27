@@ -1486,6 +1486,48 @@ unmatched native stop keeps the case incomplete. Neither script is a
 production or certificate query, and the production encoders retain their
 existing type-family admission.
 
+### Exact numeric bounded model qualification
+
+The exact model entry SHALL select a source-checked discrete TP-2 `on origin`
+event-position false-extension unrolling with one FR-125 instance. Exact
+Rational and Decimal fields SHALL be required and immutable under every
+effective operation frame. The ordinary transition fragment continues to
+govern the operation contracts, parameters, results and writes. The checked
+state predicate admits the exact arithmetic and nonstrict control above.
+Other shapes SHALL produce a typed refusal. Production settlement remains
+unavailable until the model route and families have their FSpec FR-837
+qualification disposition. The legacy encoding continues to use QF_LIA.
+
+The candidate SHALL use QF_NIRA, with genuine Int terms and explicit
+`to_real` promotion at checked integer division into Rational. Copy zero
+SHALL select one whole original initial row. Every Decimal field SHALL
+have a selector for its original coefficient and scale, constrained with
+its Real value and preserved through each operation and encoding stutter.
+The query SHALL charge these symbols and bounded arithmetic definitions
+against `max_constants`, and the raw candidates used to build exact
+definedness guards against a request-wide `max_candidates` cap, separately
+from the existing per-application counter. It SHALL preserve builder,
+script byte, cancellation and deadline stops and yield no partial query.
+
+The exact invocation SHALL bind its query and decoder to the same checked
+item, subject, proof basis, depth and limits, with no fallback to a legacy
+attempt on exact refusal. SAT recovery SHALL match live rows to actual native
+steps and apply rules 4a and 4b to the earliest live position. A short
+nonterminal trace supplies no candidate. Only an actual native undefined
+reading at the same first position, locus and cause can produce
+`UndefinedEvaluation`. Keep native semantic refusal and resource stop
+distinct. Any formula or undefined candidate goes through FR-128. A
+model-only invocation begins with model capture and no Alethe request. It
+retains any supplied certificate for the existing admission and rejection
+rules and preserves require-certified and cross-check policy.
+
+Qualification SHALL compare the same original model, initial rows, item
+and bounded inputs on the solver route and the independent native FR-126
+route. A native holds verdict requires complete coverage through the
+property cover or native terminal. A replayed solver path is additional
+evidence for refutations and native undefinedness. Retain native refusal,
+resource and solver failure evidence with their original causes.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -1556,6 +1598,8 @@ existing type-family admission.
 | FR-315-AC-64 | The exact tuple parity entry encodes the original checked relation with its admitted concrete arguments even when the model has an unread exact numeric field. The ordinary model encoder still gives `field-sort` for that field. A foreign checked relation, a state read or an unsupported operation returns neither parity query. | Test |
 | FR-315-AC-65 | Both probes execute over the same supplied tuple as native evaluation and distinguish true, false and reached semantic stops. The vectors cover every admitted exact numeric operation, canonical Rational membership, authored Decimal scales, Decimal representability, normalized coefficient bounds and guarded zero. Each no-value vector asserts its precise native cause independently. A wrong SMT encoding is detected. | Test |
 | FR-315-AC-66 | The exact request-wide candidate cap admits both probes, one fewer candidate refuses the pair, and higher successful limits produce byte-equal scripts. Canonical candidate ordering and equal Decimal value deduplication hold in the emitted predicates. | Test |
+| FR-315-AC-67 | A source-checked bounded exact model query emits mixed Int and Real terms, complete original initial rows and exact immutable frames. Two Decimal snapshots with equal magnitudes and different authored scales remain distinct. A later selector mutation to the other scale after a native transition is rejected. Exact-fit and one-short caps and legacy QF_LIA byte controls exercise the original caller limits. | Test |
+| FR-315-AC-68 | Native FR-126 independently covers bounded holds and no-value, and a later-step solver counterexample reproduces through FR-128. Earliest live undefinedness takes precedence over rejection at that position. Short nonterminal traces, semantic exact refusals and resource stops do not supply an undefined candidate. A supplied or rejected proof retains existing settlement policy, and absent qualification leaves production fenced. | Test |
 
 ## Dependencies
 
