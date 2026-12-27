@@ -399,7 +399,6 @@ its row (FR-315 "Size limits").
 | `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` discrete visit count | 10000000 visits for task-product search and certificate checking | FR-239 |
 | `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
 | `analysis.retained_bytes` | `retained_bytes` | analysis item retained exploration state | the item's retained-byte allowance, carried in `AnalyzeLimits.engines` | 4294967296 bytes | FR-255 |
-| `analysis.packing_workspace_bytes` | — | optional representation storage for the typed FR-126 and FR-142 products | shared resolver's optional `u64` byte capacity, `Setting::AnalysisPackingWorkspaceBytes` | unset (native retention) | FR-101 |
 | `storage.checker_bytes` | `checker_bytes` | certificate checker retained and working bytes, including an analysis item's counterexample readmission replay | the checker's storage owner, built at the item from `AnalyzeLimits.engines` | 1073741824 bytes | FR-255 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
 | `certificate_check.max_certificate_bytes` | `max_certificate_bytes` | certificate checkers | `CertificateCheckLimits` max_certificate_bytes; EN-5 `ExactProbLimits.document.bytes` | 1073741824 bytes | FR-245, FR-201 |
@@ -448,8 +447,11 @@ Existing request members for live occurrences select the same session
 bound. A route that consumes that bound uses its resolved value in the
 prepared call, including a call made through a borrowed JIT entry.
 
-The shared limit resolver SHALL register
-`analysis.packing_workspace_bytes` as the optional byte capacity for
+## Optional packing workspace setting
+
+The shared limit resolver SHALL register `analysis.packing_workspace_bytes`
+(`Setting::AnalysisPackingWorkspaceBytes`) as an optional `u64` byte
+capacity for
 [FR-101's typed product packing workspace](FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md).
 It SHALL supply that one resolved capacity to the typed model-product
 routes of FR-126 and FR-142. An absent or zero value selects native
@@ -458,6 +460,8 @@ capacity. On denial the engine SHALL retain the native state under
 FR-101. The capacity has no reached-limit name. The engine SHALL keep the
 setting and value out of stop records, persisted results and evidence,
 including replay and certificate encodings.
+FR-255-AC-82 verifies this workspace setting. FR-255-AC-1 and FR-255-AC-4
+exercise reached limits from the limit tables.
 
 ## Lifecycle caller-limit coverage
 

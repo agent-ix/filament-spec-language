@@ -22,11 +22,11 @@ Step 18 verifies FR-255-AC-82.
 
 ## Test Procedure
 
-1. For each row of FR-255's setting table, take TC-720 step 1's input at
-   the row's default bound and run it again with the row's setting raised
-   to fit it: through the limits type's builder method; through a replay
-   request whose `stage_limits` carries that entry, for each row whose stage
-   a replay runs; and through the settings operation given the operand
+1. For each stopping limit in FR-255's “Setting names” and “Engine limit
+   setting names” tables, take TC-720 step 1's input at the row's default
+   bound and run it again with the row's setting raised to fit it. Exercise
+   the limits type's builder method, the replay request's `stage_limits`
+   for each stage that replay runs, and the settings operation with
    `<name>=<value>`.
 2. Call the settings operation with `s9.nodes=1`, with `s3.nodes=ten`, with
    `s3.nodes=-1`, and with `s3.nodes=5` and `s3.nodes=6` together.
