@@ -21,7 +21,7 @@ use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use ix_trace_rs::implements;
 
-use super::{fault, Binder, Binders, Lowering};
+use super::{fault, Binder, Binders, Lowering, OccurrenceOrigin, SemanticGraph};
 use crate::check::claims::BinderSite;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
@@ -256,6 +256,59 @@ pub(crate) struct LoweredClause {
     pub(crate) boolean: NodeKey,
     /// The model object type node of each of `population_types`, in order.
     pub(crate) population_objects: Vec<NodeKey>,
+}
+
+#[derive(Debug)]
+struct OperationArgumentOccurrences {
+    declarations: Vec<(NodeKey, OccurrenceOrigin)>,
+    _storage: filament_exact::StorageLease,
+}
+
+type OperationArgumentRows = BTreeMap<String, std::sync::Arc<OperationArgumentOccurrences>>;
+
+/// Original checked operation arguments retained with an in-memory source emission.
+#[derive(Clone, Debug, Default)]
+pub struct OperationArgumentSites(std::sync::Arc<BTreeMap<NodeKey, OperationArgumentRows>>);
+
+impl OperationArgumentSites {
+    /// Whether this source check retained any bound operation argument sites.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The original argument declarations, in the checked operation signature order.
+    pub fn arguments(
+        &self,
+        declaring: &NodeKey,
+        operation: &str,
+    ) -> Option<&[(NodeKey, OccurrenceOrigin)]> {
+        self.0
+            .get(declaring)?
+            .get(operation)
+            .map(|arguments| arguments.declarations.as_slice())
+    }
+}
+
+impl SemanticGraph {
+    /// The selected model operation rows associated with lowered anchors.
+    pub fn selected_operation_members(
+        &self,
+    ) -> impl Iterator<Item = (&NodeKey, &super::model::SelectedOperationMember)> {
+        self.selected_operation_members.iter()
+    }
+
+    pub(crate) fn select_operation_member(
+        &mut self,
+        anchor: NodeKey,
+        member: super::model::SelectedOperationMember,
+    ) {
+        self.selected_operation_members.insert(anchor, member);
+    }
+
+    /// The binding operation and its original argument declarations in signature order.
+    pub const fn operation_argument_occurrences(&self) -> &OperationArgumentSites {
+        &self.operation_arguments
+    }
 }
 
 impl Lowering<'_> {
@@ -570,9 +623,7 @@ impl Lowering<'_> {
         })
     }
 
-    /// Lower an operation link supplied by a checked abstraction binding,
-    /// recording the anchor at that authored binding as state-clause and
-    /// protocol callers do at their own source sites.
+    /// Lower an operation link supplied by a checked abstraction binding.
     pub(crate) fn abstraction_operation_anchor(
         &mut self,
         anchor: &AnchorInput<'_>,
@@ -585,6 +636,75 @@ impl Lowering<'_> {
             location.clone(),
         )?;
         Ok(binding)
+    }
+
+    /// Keep original argument occurrences by the effective operation's
+    /// checked declaring type and member name, independent of its use point.
+    pub(crate) fn record_operation_arguments(
+        &mut self,
+        anchor: &AnchorInput<'_>,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let parameters = anchor.operation.parameters();
+        if parameters.is_empty() {
+            return Ok(());
+        }
+        let declaring = self.object_node(anchor.declaring.clone(), location)?;
+        let operation = anchor.operation.name();
+        if self
+            .graph
+            .operation_arguments
+            .arguments(&declaring, operation)
+            .is_some()
+        {
+            return Ok(());
+        }
+        let bytes = parameters
+            .len()
+            .saturating_mul(std::mem::size_of::<(NodeKey, OccurrenceOrigin)>())
+            .saturating_add(
+                std::mem::size_of::<OperationArgumentOccurrences>()
+                    + std::mem::size_of::<NodeKey>()
+                    + std::mem::size_of::<OperationArgumentRows>()
+                    + std::mem::size_of::<String>()
+                    + 6 * std::mem::size_of::<usize>(),
+            )
+            .saturating_add(operation.len());
+        let storage = self
+            .exec
+            .storage()
+            .reserve(filament_exact::length_amount(bytes))
+            .map_err(super::stopped(location))?;
+        let mut declarations = Vec::new();
+        declarations
+            .try_reserve_exact(parameters.len())
+            .map_err(|_| {
+                super::stopped(location)(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: bytes,
+                    },
+                ))
+            })?;
+        for (position, (name, value_type)) in parameters.iter().enumerate() {
+            self.poll(location)?;
+            let type_node = self.type_node(value_type, location)?;
+            let (parameter, origin) =
+                self.parameter_ref(name, position + 1, type_node.into(), location)?;
+            let parameter = super::require_admitted(parameter, location)?;
+            let origin = origin.expect("an admitted parameter records its occurrence immediately");
+            declarations.push((parameter, origin));
+        }
+        std::sync::Arc::make_mut(&mut self.graph.operation_arguments.0)
+            .entry(declaring)
+            .or_default()
+            .insert(
+                operation.to_owned(),
+                std::sync::Arc::new(OperationArgumentOccurrences {
+                    declarations,
+                    _storage: storage,
+                }),
+            );
+        Ok(())
     }
 
     /// `anchor`'s declaring object type node and its `frame` node: content-

@@ -20,6 +20,7 @@ pub mod result;
 pub mod settle;
 mod settling;
 pub use settling::hybrid_plugin_proof_record;
+pub use settling::tool_launch;
 /// A terminal record whose privileged writes belong to settlement.
 ///
 /// Callback-based relabeling cannot change a native record's standing,
@@ -184,29 +185,38 @@ pub use settling::hybrid_plugin_proof_record;
 ///     let _ = TerminalRecord::decoded_observation(RequestIndex::new(0), BackendId::new("reader"), TerminalValue::Refuted);
 /// }
 /// ```
-pub type TerminalRecord<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorage<settling::Authority, D>;
+pub type TerminalRecord<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> =
+    fsl_replay_base::proof_result::TerminalStorage<settling::Authority, D>;
 /// Non-value fields preserving the settlement authority.
-pub type TerminalRecordParts<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorageParts<settling::Authority, D>;
+pub type TerminalRecordParts<
+    D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream,
+> = fsl_replay_base::proof_result::TerminalStorageParts<settling::Authority, D>;
 /// A rejected solver report with its original record.
 pub type CrossCheckRefused = fsl_replay_base::proof_result::CrossCheckRefused<settling::Authority>;
 /// Settled records retained by a backend.
-pub type BackendProviderSource = fsl_replay_base::proof_result::BackendProviderSource<settling::Authority>;
+pub type BackendProviderSource =
+    fsl_replay_base::proof_result::BackendProviderSource<settling::Authority>;
 /// Envelope retaining the exact settled record owner.
-pub type ProofResultEnvelope<'a> = fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
+pub type ProofResultEnvelope<'a> =
+    fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
+pub use settling::{
+    settle_linked_proof, LinkedInvocation, LinkedMemberLaunch, LinkedMemberObservation,
+    LinkedMemberReport, LinkedRecheck,
+};
 pub mod statistical;
 
-#[cfg(test)]
-#[path = "../../tests/support/replay_packages.rs"]
-mod replay_packages;
-#[cfg(test)]
-#[path = "../../fsl-replay-certificate-check/src/request/stage_limit_fixture.rs"]
-mod request_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
 mod composition_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_config_version.rs"]
 mod config_version_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/replay_packages.rs"]
+mod replay_packages;
+#[cfg(test)]
+#[path = "../../fsl-replay-certificate-check/src/request/stage_limit_fixture.rs"]
+mod request_fixture;
 
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/counter.rs"]

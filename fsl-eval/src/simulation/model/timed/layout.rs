@@ -107,6 +107,35 @@ impl Layout {
 }
 
 impl TimedSystem<'_, '_> {
+    /// Prepare this timed subject's exact clock candidates under the proof's resource owners.
+    ///
+    /// # Errors
+    /// The native domain refusal or the original caller's resource stop.
+    pub fn prepare_clock_place_references(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<super::super::ProofClockPlaces, super::super::ClockDomainRefusal> {
+        self.system
+            .prepare_clock_references(Some(&self.clock_selectors), bounds, storage)
+    }
+
+    /// Share the original timed subject's prepared clock references for its admitted selectors.
+    /// An unprepared domain returns `None`.
+    ///
+    /// # Errors
+    /// An existing admission refusal or the caller's original stop.
+    pub fn retained_clock_place_references(
+        &self,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<
+        Option<std::sync::Arc<Vec<filament_exact::ClockPlaceReference>>>,
+        super::super::ClockDomainRefusal,
+    > {
+        self.system
+            .retained_clock_reference_candidates(Some(&self.clock_selectors), bounds)
+    }
+
     /// Original operation key and checked signature for each effective
     /// application. A declaration inherited by several types can occur again.
     #[implements("FR-244-AC-9")]

@@ -54,6 +54,12 @@ pub enum ModelCheckLimit {
     SolverSteps,
     /// FR-315: the maximum solver steps in one SMT query.
     SmtMaxSolverSteps,
+    /// FR-833: the product-fixed internal work limit for Verus.
+    VerusSolverResource,
+    /// FR-833: the live process memory ceiling for a linked Verus proof.
+    VerusMemory,
+    /// FR-833: the live process memory ceiling for a linked Kani proof.
+    KaniMemory,
     /// FR-315: the maximum solver time in one SMT query.
     SmtMaxSolverTime,
     /// FR-315: maximum constants in one SMT encoding.

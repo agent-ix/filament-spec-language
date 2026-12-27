@@ -130,7 +130,7 @@ pub use model::{
 };
 pub(crate) use model::{
     model_node_content, population_node_content, SelectedModelEnumDeclaration,
-    SelectedModelEnumMember, SelectedOperationMember,
+    SelectedModelEnumMember,
 };
 pub(crate) use protocol::{
     compensation_origin, declaration_origin, protocol_location, AdmittedProtocolMembers,
@@ -657,6 +657,8 @@ pub struct SemanticGraph {
     integer_intervals: HashMap<filament_exact::IntegerInterval, NodeKey>,
     /// Selected model operation identities keyed by their lowered anchor.
     selected_operation_members: BTreeMap<NodeKey, model::SelectedOperationMember>,
+    /// Original argument declarations, in checked signature order, keyed by their operation.
+    operation_arguments: OperationArgumentSites,
     /// Selected model enum declarations keyed by their lowered declaration.
     selected_model_enum_declarations: BTreeMap<NodeKey, SelectedModelEnumDeclaration>,
     /// Selected model enum members keyed by their lowered member node.
@@ -679,6 +681,8 @@ pub struct SemanticGraph {
     /// `nodes`' keys ascending, once ranked.
     order: Vec<NodeKey>,
 }
+
+pub use state::OperationArgumentSites;
 
 impl DebugWith for SemanticGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
@@ -779,6 +783,7 @@ impl SemanticGraph {
             nodes,
             integer_intervals,
             selected_operation_members: self.selected_operation_members.clone(),
+            operation_arguments: self.operation_arguments.clone(),
             selected_model_enum_declarations: self.selected_model_enum_declarations.clone(),
             selected_model_enum_members: self.selected_model_enum_members.clone(),
             selected_model_unions,
@@ -802,21 +807,6 @@ impl SemanticGraph {
     ) -> Option<NodeKey> {
         self.integer_intervals.get(interval).cloned()
     }
-    /// The selected model operation rows associated with lowered anchors.
-    pub fn selected_operation_members(
-        &self,
-    ) -> impl Iterator<Item = (&NodeKey, &SelectedOperationMember)> {
-        self.selected_operation_members.iter()
-    }
-
-    pub(crate) fn select_operation_member(
-        &mut self,
-        anchor: NodeKey,
-        member: SelectedOperationMember,
-    ) {
-        self.selected_operation_members.insert(anchor, member);
-    }
-
     /// The selected model enum declarations associated with lowered nodes.
     pub fn selected_model_enum_declarations(
         &self,
@@ -4541,19 +4531,19 @@ impl<'a> Lowering<'a> {
         semantic_type: NodeKey,
         location: &Location,
     ) -> Result<NodeKey, SemanticCheckRefusal> {
-        let node = self.parameter_ref(name, level, semantic_type.into(), location)?;
+        let (node, _) = self.parameter_ref(name, level, semantic_type.into(), location)?;
         require_admitted(node, location)
     }
 
     /// A binder's parameter node: `value`/`parameter`, typed at its binder's
-    /// type node `semantic_type`, its body binding its name and level.
+    /// type node `semantic_type`, and its original occurrence if already keyed.
     fn parameter_ref(
         &mut self,
         name: &str,
         level: usize,
         semantic_type: NodeRef,
         location: &Location,
-    ) -> Result<NodeRef, SemanticCheckRefusal> {
+    ) -> Result<(NodeRef, Option<OccurrenceOrigin>), SemanticCheckRefusal> {
         let name_literal = self.text_literal(name, location)?;
         let level_literal = self.integer_literal(Integer::from(level), location)?;
         let key = self.insert_ref(
@@ -4579,8 +4569,9 @@ impl<'a> Lowering<'a> {
                     require_admitted(semantic_type, location)?,
                 ));
         }
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
-        Ok(key)
+        let origin =
+            self.record_capture(key.clone(), OccurrenceRole::Expression, location.clone(), None)?;
+        Ok((key, origin))
     }
 
     /// Lower and key the functions of `group`, each with its index. The
@@ -5017,7 +5008,7 @@ impl<'a> Lowering<'a> {
         for (level, (name, value_type)) in function.parameters.iter().enumerate() {
             let target = function.population_targets.get(level).cloned().flatten();
             let type_key = self.binder_ref(value_type, target, function.location)?;
-            let key = self.parameter_ref(name, level, type_key.clone(), function.location)?;
+            let (key, _) = self.parameter_ref(name, level, type_key.clone(), function.location)?;
             if let Some(span) = function.parameter_spans.and_then(|spans| spans.get(level)) {
                 self.parameter_spans.insert(
                     BinderSite {
@@ -5220,7 +5211,7 @@ impl<'a> Lowering<'a> {
             )
         })?;
         let level = binders.scope.len();
-        let parameter = self.parameter_ref(&name, level, semantic_type.clone(), location)?;
+        let (parameter, _) = self.parameter_ref(&name, level, semantic_type.clone(), location)?;
         self.record_binder(
             BinderSite {
                 binder: location.clone(),

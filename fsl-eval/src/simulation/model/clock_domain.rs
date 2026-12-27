@@ -9,10 +9,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_exact::{
-    Bounds, ClockPlaceReference, NodeKey, ObjectReference, StorageBudget, Value, ValueType,
+    Bounds, ClockPlaceReference, NodeKey, ObjectReference, StorageBox, StorageBudget, Value,
+    ValueType,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::eval_storage::LeasedVec;
+use fsl_foundation::exec::StorageOwner;
 use fsl_semantics::model::clock_reference::encode_identity_text_with;
 use fsl_semantics::model::clock_reference::identity::{
     Decimal, PathEntry, PlaceIdentity, PopulationProjectionError,
@@ -187,13 +190,41 @@ pub enum ClockDomainRefusal {
     MissingAuthority,
     /// An admitted clock-place value cannot be represented as a model identity.
     InvalidAdmittedSeed,
+    /// Canonical construction of an admitted candidate hit an encoding limit or allocation refusal.
+    Encoding(EncodingRefusal),
     /// The construction stopped under the route's bounds or storage: a
     /// cancellation or deadline, a value or storage limit, or a refused
     /// allocation. It is never a property of the domain.
     Stopped(ExpansionFailure),
 }
 
-type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
+type Candidates = Result<(Vec<ClockPlaceReference>, bool), ClockDomainRefusal>;
+
+#[derive(Clone)]
+pub(super) struct CachedClockCandidates {
+    values: Arc<Vec<ClockPlaceReference>>,
+    complete: bool,
+}
+
+/// The original admitted clock-place candidates, shared with a prepared proof.
+#[derive(Clone, Debug)]
+pub struct ProofClockPlaces(ProofClockStorage);
+
+#[derive(Clone, Debug)]
+enum ProofClockStorage {
+    Retained(Arc<Vec<ClockPlaceReference>>),
+    Scoped(StorageBox<LeasedVec<ClockPlaceReference>>),
+}
+
+impl ProofClockPlaces {
+    /// Exact candidate identities in the native model's order, independent of state liveness.
+    pub fn as_slice(&self) -> &[ClockPlaceReference] {
+        match &self.0 {
+            ProofClockStorage::Retained(values) => values.as_slice(),
+            ProofClockStorage::Scoped(values) => values.as_slice(),
+        }
+    }
+}
 
 impl ModelSystem<'_> {
     /// The same native clock producer, retaining the population at the point
@@ -273,7 +304,7 @@ impl ModelSystem<'_> {
             },
             populations,
         ) {
-            Ok(values) => Ok(Some(values)),
+            Ok((values, _)) => Ok(Some(values)),
             Err(ClockChoiceFailure::Stopped(stop)) => Err(stop),
             Err(ClockChoiceFailure::Native(ClockDomainRefusal::TooMany { limit })) => {
                 if let Some(accounting) = &self.diagnostic_budget {
@@ -321,6 +352,92 @@ impl ModelSystem<'_> {
         Ok(Arc::new(objects_of(&candidates, ctx)?))
     }
 
+    /// Share the original model's admitted clock-place candidates under its declared bounds.
+    /// An unprepared domain returns `None` without constructing or funding candidates.
+    ///
+    /// # Errors
+    /// An existing admission refusal or the caller's original stop.
+    pub fn retained_clock_place_references(
+        &self,
+        bounds: &Bounds,
+    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ClockDomainRefusal> {
+        self.retained_clock_reference_candidates(None, bounds)
+    }
+
+    /// Admit or share the exact clock candidates under a prepared proof's resource owners.
+    ///
+    /// # Errors
+    /// The native domain refusal or the original caller's resource stop.
+    pub fn prepare_clock_place_references(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ProofClockPlaces, ClockDomainRefusal> {
+        self.prepare_clock_references(None, bounds, storage)
+    }
+
+    pub(super) fn prepare_clock_references(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ProofClockPlaces, ClockDomainRefusal> {
+        if let Some(retained) = self.retained_clock_reference_candidates(selectors, bounds)? {
+            return Ok(ProofClockPlaces(ProofClockStorage::Retained(retained)));
+        }
+        let stopped = |stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop));
+        let owner = StorageOwner::new(storage.clone(), "storage.workspace_bytes");
+        let mut values = LeasedVec::new(&owner).map_err(stopped)?;
+        self.collect_clock_reference_choices(
+            selectors,
+            &ClockChoiceFunding::Ordinary { bounds, storage },
+            None,
+            Some(self.identity_limits()),
+            &mut |candidate| {
+                values
+                    .push(candidate)
+                    .map_err(stopped)
+                    .map_err(ClockChoiceFailure::from)
+            },
+        )
+        .map_err(|error| match error {
+            ClockChoiceFailure::Native(refusal) => refusal,
+            ClockChoiceFailure::Stopped(stop) => ClockDomainRefusal::Stopped(stop),
+        })?;
+        let scoped = StorageBox::admitted(values, bounds, storage).map_err(stopped)?;
+        Ok(ProofClockPlaces(ProofClockStorage::Scoped(scoped)))
+    }
+
+    pub(super) fn retained_clock_reference_candidates(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        bounds: &Bounds,
+    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ClockDomainRefusal> {
+        let poll = || {
+            bounds
+                .poll()
+                .map_err(|stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop)))
+        };
+        poll()?;
+        if self.identity_limits() != IdentityLimits::default() {
+            return Ok(None);
+        }
+        let cache = self
+            .clock_candidates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (selection, candidates) in cache.iter() {
+            poll()?;
+            if selection.as_ref() == selectors {
+                return candidates
+                    .as_ref()
+                    .map(|cached| cached.complete.then(|| Arc::clone(&cached.values)))
+                    .map_err(Clone::clone);
+            }
+        }
+        Ok(None)
+    }
+
     /// [`Self::clock_reference_identities`] under the exploration-derived
     /// selector maxima `maxima` (one maximum per collection slot of each
     /// clock-place template), as a timed subject derives them from its
@@ -354,7 +471,7 @@ impl ModelSystem<'_> {
         if selectors.is_some_and(|s| !s.sparse.is_empty()) {
             return self
                 .build_clock_reference_candidates(selectors, ctx.bounds(), ctx.builder())
-                .map(Arc::new);
+                .map(|(values, _)| Arc::new(values));
         }
         ctx.bounds()
             .poll()
@@ -364,15 +481,21 @@ impl ModelSystem<'_> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = cache.get(&selectors.cloned()) {
-            return cached.clone();
+            return cached
+                .as_ref()
+                .map(|cached| Arc::clone(&cached.values))
+                .map_err(Clone::clone);
         }
         let result = self
             .build_clock_reference_candidates(selectors, ctx.bounds(), &self.cache)
-            .map(Arc::new);
+            .map(|(values, complete)| CachedClockCandidates {
+                values: Arc::new(values),
+                complete,
+            });
         if !matches!(&result, Err(ClockDomainRefusal::Stopped(_))) {
             cache.insert(selectors.cloned(), result.clone());
         }
-        result
+        result.map(|cached| cached.values)
     }
 
     /// The typed clock-place candidates when `value_type` contains one;
@@ -398,7 +521,8 @@ impl ModelSystem<'_> {
                 | ClockDomainRefusal::UnparseableMaximum { .. }
                 | ClockDomainRefusal::TooMany { .. }
                 | ClockDomainRefusal::MissingAuthority
-                | ClockDomainRefusal::InvalidAdmittedSeed,
+                | ClockDomainRefusal::InvalidAdmittedSeed
+                | ClockDomainRefusal::Encoding(_),
             ) => Ok(None),
         }
     }
@@ -596,15 +720,14 @@ impl ModelSystem<'_> {
         })
     }
 
-    /// Admit a new candidate into `found`, and its population into the
+    /// Admit a new candidate into the caller's value list and its population into the
     /// origin column when the caller keeps one.
     #[implements("FR-226-AC-13")]
     fn keep_candidate(
         &self,
-        found: &mut Vec<ClockPlaceReference>,
         reference: ClockPlaceReference,
         origin: Option<(&mut Vec<NodeKey>, NodeKey)>,
-        funding: &ClockChoiceFunding<'_, '_>,
+        push: &mut impl FnMut(ClockPlaceReference) -> Result<(), ClockChoiceFailure>,
     ) -> Result<(), ClockChoiceFailure> {
         if let Some((origins, population)) = origin {
             super::walk::fund_reference_origins(self, std::mem::size_of::<NodeKey>())
@@ -614,12 +737,7 @@ impl ModelSystem<'_> {
                 .map_err(|_| super::walk::stop(super::EXHAUSTED))?;
             origins.push(population);
         }
-        funding.prepare(self, &mut |admission| {
-            let result = admission.room(found, 1);
-            admission.required(result)
-        })?;
-        found.push(reference);
-        Ok(())
+        push(reference)
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
@@ -627,18 +745,45 @@ impl ModelSystem<'_> {
         &self,
         selectors: Option<&ClockSelectorMaxima>,
         funding: &ClockChoiceFunding<'_, '_>,
+        origins: Option<&mut Vec<NodeKey>>,
+    ) -> Result<(Vec<ClockPlaceReference>, bool), ClockChoiceFailure> {
+        let mut found = Vec::new();
+        let complete = self.collect_clock_reference_choices(
+            selectors,
+            funding,
+            origins,
+            None,
+            &mut |reference| {
+                funding.prepare(self, &mut |admission| {
+                    let result = admission.room(&mut found, 1);
+                    admission.required(result)
+                })?;
+                found.push(reference);
+                Ok(())
+            },
+        )?;
+        Ok((found, complete))
+    }
+
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-230-AC-78")]
+    fn collect_clock_reference_choices(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        funding: &ClockChoiceFunding<'_, '_>,
         mut origins: Option<&mut Vec<NodeKey>>,
-    ) -> Result<Vec<ClockPlaceReference>, ClockChoiceFailure> {
-        let identity_limits = match funding {
+        strict_identity: Option<IdentityLimits>,
+        push: &mut impl FnMut(ClockPlaceReference) -> Result<(), ClockChoiceFailure>,
+    ) -> Result<bool, ClockChoiceFailure> {
+        let identity_limits = strict_identity.unwrap_or_else(|| match funding {
             ClockChoiceFunding::Ordinary { .. } => IdentityLimits::default(),
             ClockChoiceFunding::Diagnostic { identity, .. } => *identity,
-        };
+        });
+        let mut complete = true;
         let Some(table) = self.input.clock_declarations else {
             return Err(ClockDomainRefusal::MissingAuthority.into());
         };
         let diagnostic = funding.diagnostic();
         let limit = self.limits.max_candidates;
-        let mut found = Vec::new();
         let mut seen = Vec::new();
         let mut charged: u128 = 0;
         let limits = filament_canonical::Limits::new(identity_limits.input_bytes);
@@ -652,6 +797,18 @@ impl ModelSystem<'_> {
                 )
             })?;
             let Some(keys) = keys else {
+                if strict_identity.is_some() {
+                    let (bounds, storage) = self.funding_bounds(funding)?;
+                    for (_, place) in table.run_places() {
+                        if self
+                            .overlaps(population, &place.owner, bounds, storage)
+                            .map_err(ExpansionFailure::from_stop)?
+                        {
+                            return Err(ClockDomainRefusal::MissingAuthority.into());
+                        }
+                    }
+                }
+                complete = false;
                 continue;
             };
             let node = match funding {
@@ -682,6 +839,10 @@ impl ModelSystem<'_> {
             // The inner original source-key fault remains separate from a
             // stopped construction, which `prepare` reported above.
             let Some(Ok(scope)) = scope else {
+                if strict_identity.is_some() {
+                    return Err(ClockDomainRefusal::MissingAuthority.into());
+                }
+                complete = false;
                 continue;
             };
             for key in keys {
@@ -703,7 +864,13 @@ impl ModelSystem<'_> {
                 })?;
                 let owner = match value {
                     Some(Value::Reference(owner)) => owner,
-                    None => continue,
+                    None => {
+                        if strict_identity.is_some() {
+                            return Err(ClockDomainRefusal::InvalidAdmittedSeed.into());
+                        }
+                        complete = false;
+                        continue;
+                    }
                     Some(_) => return Err(super::walk::stop(super::BROKEN).into()),
                 };
                 for (node, place) in table.run_places() {
@@ -778,7 +945,7 @@ impl ModelSystem<'_> {
                                 })?,
                             })
                         })?;
-                        let mut invalid_identity = false;
+                        let mut invalid_identity = None;
                         let value = funding.construct(self, &mut |admission| {
                             use fsl_semantics::model::clock_reference::identity::IdentityError;
                             let text = match encode_identity_text_with(
@@ -790,7 +957,8 @@ impl ModelSystem<'_> {
                             ) {
                                 Ok(text) => text,
                                 Err(IdentityError::Malformed) => {
-                                    invalid_identity = true;
+                                    invalid_identity =
+                                        Some(ClockDomainRefusal::InvalidAdmittedSeed);
                                     return Ok(None);
                                 }
                                 Err(IdentityError::Stopped(stop)) => {
@@ -801,7 +969,9 @@ impl ModelSystem<'_> {
                                     | filament_canonical::Error::Allocation { .. }),
                                 )) => {
                                     if !diagnostic {
-                                        invalid_identity = true;
+                                        invalid_identity = Some(ClockDomainRefusal::Encoding(
+                                            EncodingRefusal::of(&error, identity_limits),
+                                        ));
                                         return Ok(None);
                                     }
                                     return Err(ModelKeyError::Encoding(EncodingRefusal::of(
@@ -811,7 +981,8 @@ impl ModelSystem<'_> {
                                     .into());
                                 }
                                 Err(IdentityError::Canonical(_) | IdentityError::Read(_)) => {
-                                    invalid_identity = true;
+                                    invalid_identity =
+                                        Some(ClockDomainRefusal::InvalidAdmittedSeed);
                                     return Ok(None);
                                 }
                             };
@@ -819,17 +990,25 @@ impl ModelSystem<'_> {
                             match admission.required(reference)? {
                                 Some(reference) => Ok(Some(Value::ClockReference(reference))),
                                 None => {
-                                    invalid_identity = true;
+                                    invalid_identity =
+                                        Some(ClockDomainRefusal::InvalidAdmittedSeed);
                                     Ok(None)
                                 }
                             }
                         })?;
                         let reference = match value {
                             Some(Value::ClockReference(reference)) => reference,
-                            None if invalid_identity && diagnostic => {
-                                return Err(ClockDomainRefusal::InvalidAdmittedSeed.into());
+                            None => {
+                                if strict_identity.is_some()
+                                    || (invalid_identity.is_some() && diagnostic)
+                                {
+                                    return Err(invalid_identity
+                                        .unwrap_or(ClockDomainRefusal::InvalidAdmittedSeed)
+                                        .into());
+                                }
+                                complete = false;
+                                continue;
                             }
-                            None => continue,
                             Some(_) => return Err(super::walk::stop(super::BROKEN).into()),
                         };
                         let inserted = funding.prepare(self, &mut |admission| {
@@ -847,7 +1026,7 @@ impl ModelSystem<'_> {
                                 )),
                                 None => None,
                             };
-                            self.keep_candidate(&mut found, reference, origin, funding)?;
+                            self.keep_candidate(reference, origin, push)?;
                         }
                     }
                 }
@@ -889,10 +1068,10 @@ impl ModelSystem<'_> {
                     )),
                     None => None,
                 };
-                self.keep_candidate(&mut found, reference, origin, funding)?;
+                self.keep_candidate(reference, origin, push)?;
             }
         }
-        Ok(found)
+        Ok(complete)
     }
 }
 
@@ -967,15 +1146,20 @@ mod tests {
         let package = fsl_package_base::CheckedPackage::link(checked.graph);
         let snapshots = crate::test_native_clock::snapshots();
         let route_bounds = crate::simulation::test_route::bounds();
+        let mut request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        request.universes[0].keys.push("unused".to_owned());
+        let population = request.universes[0].population.clone();
         let system = super::super::ModelSystem::new(
-            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+            request,
             &mut crate::simulation::test_route::root(&route_bounds),
         )
         .expect("the original complete snapshot admits");
         let (bounds, storage) = crate::test_support::context();
-        let expected = system
+        let (expected, complete) = system
             .build_clock_reference_candidates(None, &bounds, &storage)
             .expect("the native Clock domain is available");
+        assert!(complete);
         assert!(
             !expected.is_empty(),
             "actual declared Clock places are produced"
@@ -1016,12 +1200,171 @@ mod tests {
         );
         assert!(system.clock_candidates.lock().expect("cache").is_empty());
 
+        let (selected, keys) = system
+            .population_slots(&population, &bounds)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected, &population);
+        assert_eq!(keys, ["c1", "unused"]);
+        let foreign = super::super::DeclarationKey {
+            package: "foreign-model".to_owned(),
+            node: population.node,
+        };
+        assert!(system
+            .population_slots(&foreign, &bounds)
+            .unwrap()
+            .is_none());
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        assert!(system.clock_candidates.lock().expect("cache").is_empty());
+        let proof_budget = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(matches!(
+            system.prepare_clock_place_references(&bounds, &proof_budget),
+            Err(ClockDomainRefusal::Stopped(ExpansionFailure::Stopped(record)))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.bound == Some(0)
+        ));
+        assert_eq!(proof_budget.live(), 0);
+        let live = storage.live();
+        let scoped = system
+            .prepare_clock_place_references(&bounds, &storage)
+            .unwrap();
+        assert_eq!(scoped.as_slice(), expected.as_slice());
+        assert!(storage.live() > live);
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        drop(scoped);
+        assert_eq!(storage.live(), live);
         let retry = crate::simulation::test_route::with_ctx(|ctx| {
             system
                 .clock_reference_candidates(None, ctx)
                 .expect("the live retry returns the complete original domain")
         });
+        let retained = system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .unwrap();
+        assert!(std::sync::Arc::ptr_eq(&retry, &retained));
         assert_eq!(retry.as_ref(), &expected);
+        let shared = system
+            .prepare_clock_place_references(&bounds, &proof_budget)
+            .unwrap();
+        assert!(std::ptr::eq(shared.as_slice(), retained.as_slice()));
+        assert_eq!(proof_budget.live(), 0);
+    }
+
+    #[trace("FR-1040-AC-13", "FR-106-AC-80")]
+    #[test]
+    fn prepared_empty_clock_domain_is_distinct_from_a_cold_read() {
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let mut request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        request.initial.clear();
+        let (bounds, storage) = crate::test_support::context();
+        let system = super::super::ModelSystem::new(
+            request,
+            &mut crate::simulation::test_route::root(&bounds),
+        )
+        .unwrap();
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        let prepared = system
+            .prepare_clock_place_references(&bounds, &storage)
+            .unwrap();
+        assert!(prepared.as_slice().is_empty());
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+    }
+
+    #[trace("FR-1040-AC-13", "FR-106-AC-80")]
+    #[test]
+    fn reached_clock_encoding_limit_does_not_publish_a_smaller_proof_domain() {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        let (bounds, storage) = crate::test_support::context();
+        let system = super::super::ModelSystem::new(
+            request,
+            &mut crate::simulation::test_route::root(&bounds),
+        )
+        .unwrap();
+        let ordinary = system
+            .clock_reference_candidates(None, &crate::simulation::test_route::root(&bounds))
+            .unwrap();
+        assert!(!ordinary.is_empty());
+        assert!(std::sync::Arc::ptr_eq(
+            &ordinary,
+            &system
+                .retained_clock_place_references(&bounds)
+                .unwrap()
+                .unwrap(),
+        ));
+        let mut identity = system.identity_limits();
+        identity.input_bytes = 32;
+        let system = system.with_identity_limits(identity);
+        let refusal = system.prepare_clock_place_references(&bounds, &storage);
+        assert!(
+            matches!(
+                refusal,
+                Err(ClockDomainRefusal::Encoding(EncodingRefusal::Limit(_)))
+            ),
+            "{refusal:?}"
+        );
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+    }
+
+    #[trace("FR-1040-AC-13", "FR-106-AC-80")]
+    #[test]
+    fn ordinary_omission_cannot_be_reused_as_a_complete_clock_domain() {
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        let population = request.universes[0].population.clone();
+        let (bounds, storage) = crate::test_support::context();
+        let context = crate::simulation::test_route::root(&bounds);
+        let mut system = super::super::ModelSystem::new(
+            request,
+            &mut crate::simulation::test_route::root(&bounds),
+        )
+        .unwrap();
+        assert!(!system
+            .build_clock_reference_candidates(None, &bounds, &storage)
+            .unwrap()
+            .0
+            .is_empty());
+        assert!(system.universes.remove(&population).is_some());
+
+        assert!(system
+            .clock_reference_candidates(None, &context)
+            .unwrap()
+            .is_empty());
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            system.prepare_clock_place_references(&bounds, &storage),
+            Err(ClockDomainRefusal::MissingAuthority)
+        ));
     }
 
     /// Repeated seed references are still charged during traversal, so a

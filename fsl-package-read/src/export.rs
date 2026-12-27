@@ -24,6 +24,16 @@ use ix_trace_rs::implements;
 use crate::wire_id::WireIdError;
 use crate::CheckedPackage;
 
+mod proof_job;
+
+pub use proof_job::{
+    function_helper_name, AdmittedKaniProperties, AdmittedProofScope, ContractArtifact,
+    ContractCallSite, ContractProof, ContractProofSelection, ContractSiteProperty,
+    EmittedKaniProperties, EmittedKaniProperty, EmittedMemberScope, InvariantMembers,
+    LinkedPropertyRole, OperationBinding, PreparedProof, ProofJob, ProofMember, ProofScope,
+    ProofSelectionRefusal, ProofSource, SelectedConstraint, Target,
+};
+
 /// An item with every binding it references, in ascending key order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoundItem {
@@ -185,11 +195,12 @@ fn invariant_operation_bindings(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<InvariantOperationBinding>, Failed> {
-    let context_key = fsl_package_base::wire_id::structural_key(context, bounds, storage)
-        .map_err(key_failure(|| ExportRefusal::ForeignOperation {
+    let context_key = fsl_package_base::wire_id::structural_key(context, bounds, storage).map_err(
+        key_failure(|| ExportRefusal::ForeignOperation {
             item: item.clone(),
             operation: "invariant context".into(),
-        }))?;
+        }),
+    )?;
     let checked = package.checker_record().checked();
     if !checked
         .object_nodes()
@@ -244,12 +255,13 @@ fn invariant_operation_bindings(
             }
             .into());
         }
-        let name = crate::exact::identifier(operation.name(), bounds, storage)?.ok_or_else(|| {
-            ExportRefusal::ForeignOperation {
-                item: item.clone(),
-                operation: identity.clone(),
-            }
-        })?;
+        let name =
+            crate::exact::identifier(operation.name(), bounds, storage)?.ok_or_else(|| {
+                ExportRefusal::ForeignOperation {
+                    item: item.clone(),
+                    operation: identity.clone(),
+                }
+            })?;
         let elements = package
             .checker_record()
             .operation_item_elements(item, &context_key, &declaring_key, &name)

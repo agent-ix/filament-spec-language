@@ -31,12 +31,15 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-route = { path = "../fsl-route" }
 fsl-package-base = { workspace = true, features = ["std"] }
 filament-contract-model = { workspace = true }
+filament-process-runner = { version = "0.1.0", git = "https://github.com/agent-ix/filament-contract-ir", rev = "94719a79638f45a28037975e3b179f153fd819f7" }
 filament-eval = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 thiserror = "2.0.20"
 sha2 = "0.10.9"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
+syn = { version = "2.0.119", features = ["full"] }
+toml = { version = "0.8.23", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 fsl-cst = { path = "../fsl-cst" }
@@ -49,6 +52,7 @@ fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-replay-engine = { workspace = true, features = ["test-support"] }
 fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
+tempfile = "3.27.0"
 
 [[test]]
 name = "it"

@@ -27,10 +27,11 @@
     reason = "reader refusals retain the original native cause without allocating on refusal"
 )]
 
-use filament_contract_model::Std001Code;
+use filament_contract_model::{CapabilityKind, Std001Code};
 use filament_exact::CancelCause;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, Code, RequestIndex};
+use fsl_package::AdmittedProofScope;
 use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use ix_trace_rs::implements;
 use serde::Deserialize;
@@ -490,8 +491,13 @@ impl ResultValue {
 
     /// The members this result requires, may carry, and the group of which
     /// exactly one is carried.
-    const fn shape(self) -> Shape {
+    const fn shape(self, scoped: bool) -> Shape {
         match self {
+            Self::Proved if scoped => Shape {
+                required: &["basis", "certification", "scope"],
+                optional: &["certificate", "cross_check", "evidence"],
+                one_of: &[],
+            },
             Self::Proved => Shape {
                 required: &["basis", "certification"],
                 optional: &["certificate", "cross_check", "evidence"],
@@ -509,6 +515,11 @@ impl ResultValue {
             },
             Self::Measured => Shape {
                 required: &["verdict"],
+                optional: &[],
+                one_of: &[],
+            },
+            Self::Inconclusive if scoped => Shape {
+                required: &["cause", "scope"],
                 optional: &[],
                 one_of: &[],
             },
@@ -567,7 +578,22 @@ pub fn read_result_entry(
     origin: ProviderParty,
     exec: &Exec<'_>,
 ) -> EntryRead {
-    match read_entry(entry, origin, exec) {
+    match read_entry(entry, origin, None, exec) {
+        Ok(entry) => Ok(Ok(entry)),
+        Err(defect) => defect.into_read(item_index),
+    }
+}
+
+/// Read the FR-331 result of an emitted proof using the host's checked receipt.
+/// The receipt supplies the original kind, request index, backend and proof scope.
+#[implements("FSpec-FR-331-AC-99")]
+pub fn read_linked_result_entry(
+    entry: &Value,
+    admitted: AdmittedProofScope<'_>,
+    exec: &Exec<'_>,
+) -> EntryRead {
+    let item_index = admitted.index().get();
+    match read_entry(entry, ProviderParty::FirstParty, Some(admitted), exec) {
         Ok(entry) => Ok(Ok(entry)),
         Err(defect) => defect.into_read(item_index),
     }
@@ -706,7 +732,7 @@ fn analyze_record(
     if counterexample {
         entry.insert("counterexample".to_owned(), 1.into());
     }
-    let result = read_entry(&Value::Object(entry), origin, exec).map_err(|mut defect| {
+    let result = read_entry(&Value::Object(entry), origin, None, exec).map_err(|mut defect| {
         if let Defect::Refused(refused) = &mut defect {
             if refused.pointer == "/cause/type" {
                 refused.pointer = "/cause/kind".to_owned();
@@ -714,9 +740,11 @@ fn analyze_record(
         }
         defect
     })?;
-    let limit_reached = record
-        .get("cause")
-        .filter(|cause| cause.get("kind").is_some_and(|kind| kind == "limit-reached"));
+    let limit_reached = record.get("cause").filter(|cause| {
+        cause
+            .get("kind")
+            .is_some_and(|kind| kind == "limit-reached")
+    });
     if let (Some(cause), Some(reached)) = (limit_reached, &result.stop) {
         if cause.get("required").is_some() {
             return Err(fault(
@@ -747,6 +775,7 @@ fn analyze_record(
 fn read_entry(
     entry: &Value,
     origin: ProviderParty,
+    admitted: Option<AdmittedProofScope<'_>>,
     exec: &Exec<'_>,
 ) -> Result<ResultEntry, Defect> {
     // Step 1.
@@ -769,11 +798,61 @@ fn read_entry(
             }
         }
     }
-    let shape = result.shape();
+    let linked_backend = admitted.as_ref().map(|receipt| receipt.backend().as_str());
+    let withheld = result == ResultValue::Inconclusive
+        && linked_backend.is_some()
+        && members
+            .get("cause")
+            .and_then(|cause| cause.get("type"))
+            .and_then(Value::as_str)
+            == Some("proof-not-certified");
+    let proof_basis = if withheld {
+        members.get("cause").and_then(|cause| cause.get("basis"))
+    } else {
+        members.get("basis")
+    };
+    let basis_kind = proof_basis
+        .and_then(|basis| basis.get("type"))
+        .and_then(Value::as_str);
+    let scoped = matches!(
+        (linked_backend, basis_kind),
+        (Some("kani"), Some("bounded-proof")) | (Some("verus"), Some("verus"))
+    ) && (result == ResultValue::Proved || withheld);
+    let shape = result.shape(scoped);
     // Step 4.
     check_required(members, &shape)?;
     // Step 5.
     check_defined(members, &shape)?;
+    if let Some(receipt) = &admitted {
+        check_linked_identity(members, receipt)?;
+    }
+    let verus_operation = linked_backend == Some("verus")
+        && members.get("kind").and_then(Value::as_str) == Some("operation-contract");
+    let kani_proof = linked_backend == Some("kani")
+        && matches!(
+            members.get("kind").and_then(Value::as_str),
+            Some("value-validity" | "operation-contract")
+        );
+    if result == ResultValue::Proved
+        && ((members.get("backend").and_then(Value::as_str) == Some("kani")
+            && basis_kind == Some("bounded-proof")
+            && !scoped)
+            || (linked_backend.is_some() && !scoped))
+    {
+        return Err(Defect::unknown_cause("/basis/type".to_owned()));
+    }
+    if !verus_operation {
+        for (member, spelling) in [("basis", "verus"), ("cause", "verus-obligation-unproved")] {
+            if members
+                .get(member)
+                .and_then(|value| value.get("type"))
+                .and_then(Value::as_str)
+                == Some(spelling)
+            {
+                return Err(Defect::unknown_cause(format!("/{member}/type")));
+            }
+        }
+    }
     if members.get("kind").and_then(Value::as_str) == Some("global-conformance") {
         read_recording_result_entry(entry).map_err(|error| match error {
             OutcomeReadError::Recording { cause, pointer, .. } => Defect::new(
@@ -798,16 +877,18 @@ fn read_entry(
     }
     // Step 6.
     let certification = if result == ResultValue::Proved {
-        Some(read_certification(members, origin)?)
+        Some(read_certification(members, origin, kani_proof)?)
     } else {
         None
     };
     // Step 7: the basis or cause, then each remaining member in name order.
     let mut main = Main::None;
-    if result == ResultValue::Proved {
+    if withheld {
+        main = Main::WithheldBasis(read_withheld_basis(member(members, "cause")?)?);
+    } else if result == ResultValue::Proved {
         main = Main::Basis(read_basis(member(members, "basis")?, origin)?);
     } else if let Some(cause) = members.get("cause") {
-        main = Main::Cause(read_cause(result, cause)?);
+        main = Main::Cause(read_cause(result, cause, kani_proof, verus_operation)?);
     }
     let mut names: Vec<&String> = members.keys().collect();
     names.sort_by(|left, right| name_order(left, right));
@@ -827,11 +908,92 @@ fn read_entry(
                 return Err(Defect::unsupported(pointer, name));
             }
             "task_search" => rest.task_search = Some(read_task_search(value, exec)?),
+            "scope" => {
+                let Some(receipt) = &admitted else {
+                    return Err(Defect::unknown(pointer));
+                };
+                check_linked_scope(value, receipt.scope(), exec)?;
+            }
             // `basis`, `cause`, `certification` and `result` are read above.
             _ => {}
         }
     }
+    if let (true, Some(receipt)) = (scoped, admitted) {
+        main = read_scoped_proof(main, receipt, exec)?;
+    }
     assemble(result, origin, certification, main, rest)
+}
+
+fn check_linked_identity(
+    members: &Map<String, Value>,
+    receipt: &AdmittedProofScope<'_>,
+) -> Result<(), Defect> {
+    if read_backend(member(members, "backend")?, "/backend")? != *receipt.backend() {
+        return Err(Defect::invalid("/backend".to_owned()));
+    }
+    let kind = read_kind(member(members, "kind")?, "/kind")?;
+    if !matches!(
+        (kind, receipt.kind()),
+        (ClaimKind::ValueValidity, CapabilityKind::ValueValidity)
+            | (
+                ClaimKind::OperationContract,
+                CapabilityKind::OperationContract
+            )
+    ) {
+        return Err(Defect::invalid("/kind".to_owned()));
+    }
+    let index = read_count(member(members, "request_index")?, "/request_index")?;
+    if usize::try_from(index).ok() != Some(receipt.index().get()) {
+        return Err(Defect::invalid("/request_index".to_owned()));
+    }
+    Ok(())
+}
+
+fn check_linked_scope(value: &Value, expected: &[Value], exec: &Exec<'_>) -> Result<(), Defect> {
+    let rows = value
+        .as_array()
+        .ok_or_else(|| Defect::wrong_kind("/scope".to_owned()))?;
+    for (position, (entry, expected)) in rows.iter().zip(expected).enumerate() {
+        exec.bounds().poll()?;
+        if entry != expected {
+            return Err(Defect::invalid(format!("/scope/{position}")));
+        }
+    }
+    if rows.len() != expected.len() {
+        return Err(Defect::invalid(format!(
+            "/scope/{}",
+            rows.len().min(expected.len())
+        )));
+    }
+    Ok(())
+}
+
+fn read_scoped_proof(
+    basis: Main,
+    receipt: AdmittedProofScope<'_>,
+    exec: &Exec<'_>,
+) -> Result<Main, Defect> {
+    let (basis, withheld) = match basis {
+        Main::Basis(basis) => (basis, false),
+        Main::WithheldBasis(basis) => (basis, true),
+        _ => return Err(Defect::invalid("/basis".to_owned())),
+    };
+    let pointer = if withheld { "/cause/basis" } else { "/basis" };
+    if let ProofBasis::Verus { function, .. } = &basis {
+        if !receipt.matches_verus_function(function) {
+            return Err(Defect::invalid(format!("{pointer}/function")));
+        }
+    }
+    let proof = TerminalRecord::observe_linked_proof(basis, receipt)
+        .map_err(|_| Defect::invalid(pointer.to_owned()))?;
+    if withheld {
+        let retained = Box::new(proof)
+            .require_certified(exec.bounds(), exec.storage().budget())
+            .map_err(|(_, stop)| stop)?;
+        Ok(Main::Linked(*retained))
+    } else {
+        Ok(Main::Linked(proof))
+    }
 }
 
 fn member<'a>(members: &'a Map<String, Value>, name: &str) -> Result<&'a Value, Defect> {
@@ -902,7 +1064,7 @@ fn expected_certification(origin: ProviderParty, basis: Option<&Value>) -> Optio
     match basis.get("type")?.as_str()? {
         "bounded-proof" | "exact-value" | "value-bounds" | "zone-certified" | "closed-form"
         | "witnessed" => Some(Certification::Certified),
-        "bounded-solver" | "inductive-solver" => Some(Certification::Uncertified),
+        "bounded-solver" | "inductive-solver" | "verus" => Some(Certification::Uncertified),
         "reduced" => {
             let reductions = basis.get("reductions")?.as_array()?;
             let mut copy_swap_only = true;
@@ -927,6 +1089,7 @@ fn expected_certification(origin: ProviderParty, basis: Option<&Value>) -> Optio
 fn read_certification(
     members: &Map<String, Value>,
     origin: ProviderParty,
+    linked_kani: bool,
 ) -> Result<Certification, Defect> {
     const POINTER: &str = "/certification";
     let value = member(members, "certification")?;
@@ -938,7 +1101,17 @@ fn read_certification(
         .as_str()
         .ok_or_else(|| Defect::wrong_kind(POINTER.to_owned()))?;
     let actual = parse_certification(text).ok_or_else(|| Defect::invalid(POINTER.to_owned()))?;
-    let expected = expected_certification(origin, members.get("basis"));
+    let expected = if linked_kani
+        && members
+            .get("basis")
+            .and_then(|basis| basis.get("type"))
+            .and_then(Value::as_str)
+            == Some("bounded-proof")
+    {
+        Some(Certification::Uncertified)
+    } else {
+        expected_certification(origin, members.get("basis"))
+    };
     let admitted = match expected {
         Some(expected) => actual == expected,
         None => actual != Certification::Trusted,
@@ -957,6 +1130,8 @@ fn read_certification(
 enum Main {
     None,
     Basis(ProofBasis),
+    WithheldBasis(ProofBasis),
+    Linked(TerminalRecord),
     Cause(CauseValue),
 }
 
@@ -979,6 +1154,7 @@ struct Diagnostic {
 /// A cause as the planner holds it.
 enum CauseValue {
     Spill(fsl_replay_base::proof_result::SpillStorageFailure),
+    ToolFailure(fsl_replay_base::proof_result::ToolFailure),
     Inconclusive(InconclusiveCause),
     Unsupported(UnavailabilityCause),
     Incomplete(IncompleteCause, Option<StopRecord>, bool),
@@ -1004,6 +1180,7 @@ fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect
                         _ => Err(Defect::invalid("/basis/checks".to_owned())),
                     };
                 }
+                "verus" => return verus_basis(value),
                 // A basis whose certificate or evidence the planner cannot
                 // hold.
                 "exact-value" | "value-bounds" | "zone-certified" | "closed-form" | "witnessed" => {
@@ -1016,6 +1193,24 @@ fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect
     Ok(read_plugin_basis(value)??)
 }
 
+fn read_withheld_basis(value: &Value) -> Result<ProofBasis, Defect> {
+    const WITHHELD: Table = &[("proof-not-certified", &["basis", "certification"], &[])];
+    let (cause, _) = typed_object(value, "cause", WITHHELD)?;
+    if member_of(cause, "certification", "/cause")?.as_str() != Some("uncertified") {
+        return Err(Defect::invalid("/cause/certification".to_owned()));
+    }
+    read_basis(
+        member_of(cause, "basis", "/cause")?,
+        ProviderParty::FirstParty,
+    )
+    .map_err(|mut defect| {
+        if let Defect::Refused(refused) = &mut defect {
+            refused.pointer.insert_str(0, "/cause");
+        }
+        defect
+    })
+}
+
 type Table = &'static [(
     &'static str,
     &'static [&'static str],
@@ -1023,6 +1218,54 @@ type Table = &'static [(
 )];
 
 const BOUNDED_PROOF: Table = &[("bounded-proof", &["checks"], &[])];
+
+#[implements("FSpec-FR-331-AC-91")]
+fn verus_basis(value: &Value) -> Result<ProofBasis, Defect> {
+    use fsl_replay_base::proof_result::VerusProofTool;
+
+    const BASIS: Table = &[("verus", &["function", "tool"], &[])];
+    let (basis, _) = typed_object(value, "basis", BASIS)?;
+    let strings = |value: &Value, pointer: &str| {
+        value
+            .as_array()
+            .ok_or_else(|| Defect::wrong_kind(pointer.to_owned()))?
+            .iter()
+            .enumerate()
+            .map(|(index, value)| read_text(value, &format!("{pointer}/{index}")))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let function = strings(member_of(basis, "function", "/basis")?, "/basis/function")?;
+    if function.is_empty() || function.iter().any(String::is_empty) {
+        return Err(Defect::invalid("/basis/function".to_owned()));
+    }
+    let tool = member_of(basis, "tool", "/basis")?
+        .as_object()
+        .ok_or_else(|| Defect::wrong_kind("/basis/tool".to_owned()))?;
+    check_task_members(tool, &["name", "version", "options"], "/basis/tool")?;
+    let name = read_text(member_of(tool, "name", "/basis/tool")?, "/basis/tool/name")?;
+    if name != "verus" {
+        return Err(Defect::invalid("/basis/tool/name".to_owned()));
+    }
+    let version = read_text(
+        member_of(tool, "version", "/basis/tool")?,
+        "/basis/tool/version",
+    )?;
+    if version.is_empty() {
+        return Err(Defect::invalid("/basis/tool/version".to_owned()));
+    }
+    let options = strings(
+        member_of(tool, "options", "/basis/tool")?,
+        "/basis/tool/options",
+    )?;
+    Ok(ProofBasis::Verus {
+        function,
+        tool: VerusProofTool {
+            name,
+            version,
+            options,
+        },
+    })
+}
 
 const INCOMPLETE: Table = &[
     ("stopped", &["stop"], &[]),
@@ -1148,10 +1391,17 @@ fn check_not_stochastic(members: &Map<String, Value>) -> Result<(), Defect> {
 
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-331-AC-77")]
-fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> {
+fn read_cause(
+    result: ResultValue,
+    value: &Value,
+    linked_kani: bool,
+    linked_verus: bool,
+) -> Result<CauseValue, Defect> {
     match result {
-        ResultValue::Inconclusive => read_inconclusive(value).map(CauseValue::Inconclusive),
-        ResultValue::Incomplete => read_incomplete(value),
+        ResultValue::Inconclusive => {
+            read_inconclusive(value, linked_kani).map(CauseValue::Inconclusive)
+        }
+        ResultValue::Incomplete => read_incomplete(value, linked_kani, linked_verus),
         ResultValue::Unsupported => {
             let (members, name) = typed_object(value, "cause", UNSUPPORTED)?;
             if name == "not-stochastic" {
@@ -1183,8 +1433,29 @@ fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> 
             {
                 return search::storage(value).map(CauseValue::Spill);
             }
-            typed_object(value, "cause", FAILED)?;
-            Ok(CauseValue::Plain)
+            let (members, _) = typed_object(value, "cause", FAILED)?;
+            if members.get("defect").and_then(Value::as_str) == Some("observed-memory-limit") {
+                let limit = read_count(member_of(members, "limit", "/cause")?, "/cause/limit")?;
+                let value = read_count(member_of(members, "value", "/cause")?, "/cause/value")?;
+                if value <= limit {
+                    return Err(Defect::invalid("/cause/value".to_owned()));
+                }
+                return Ok(CauseValue::ToolFailure(
+                    fsl_replay_base::proof_result::ToolFailure::ObservedMemoryLimit {
+                        limit,
+                        value,
+                    },
+                ));
+            }
+            let mut native = members.clone();
+            let kind = native
+                .remove("type")
+                .ok_or_else(|| Defect::missing("/cause/type".to_owned()))?;
+            native.insert("kind".to_owned(), kind);
+            let failure =
+                fsl_replay_base::proof_result::ToolFailure::read_cause(&Value::Object(native))
+                    .ok_or_else(|| Defect::invalid("/cause/defect".to_owned()))?;
+            Ok(CauseValue::ToolFailure(failure))
         }
         // `proved`, `tested` and `measured` define no `cause`.
         ResultValue::Proved | ResultValue::Tested | ResultValue::Measured => Ok(CauseValue::Plain),
@@ -1193,13 +1464,26 @@ fn read_cause(result: ResultValue, value: &Value) -> Result<CauseValue, Defect> 
 
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-331-AC-76")]
-fn read_inconclusive(value: &Value) -> Result<InconclusiveCause, Defect> {
+fn read_inconclusive(value: &Value, linked_kani: bool) -> Result<InconclusiveCause, Defect> {
     // A first-party cause the plugin reader's table leaves out. Every one is
     // read here, before the plugin reader, because that reader refuses the
     // core-only causes as a plugin may not send them.
     if let Some(kind) = value.get("type").and_then(Value::as_str) {
         match kind {
+            "unwind" if linked_kani => {
+                typed_object(value, "cause", &[("unwind", &[], &[])])?;
+                return Ok(InconclusiveCause::KaniUnwind);
+            }
+            "replay-refused" if linked_kani => {
+                typed_object(value, "cause", &[("replay-refused", &[], &[])])?;
+                return Ok(InconclusiveCause::ReplayRefused(Code::InvalidResult));
+            }
             "fingerprint-collision-bound" => return search::collision(value),
+            "verus-obligation-unproved" => {
+                const VERUS_CAUSE: Table = &[("verus-obligation-unproved", &[], &[])];
+                typed_object(value, "cause", VERUS_CAUSE)?;
+                return Ok(InconclusiveCause::VerusObligationUnproved);
+            }
             "kani_vacuous_proof" | "refuted-ignoring-constraints" => {
                 const NO_PAYLOAD: Table = &[
                     ("kani_vacuous_proof", &[], &[]),
@@ -1238,7 +1522,8 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
         } else if let Some(setting) = value.get("setting").and_then(Value::as_str).filter(|_| {
             matches!(
                 message.as_str(),
-                "stop.setting: unknown stop setting" | "stop.setting: stop cause disagrees with its setting"
+                "stop.setting: unknown stop setting"
+                    | "stop.setting: stop cause disagrees with its setting"
             )
         }) {
             Defect::unsupported(member, setting)
@@ -1251,10 +1536,39 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
 /// FSpec FR-331's `limit-reached` payload as the FR-286 record of the named
 /// limit; `required`, when written, is the count the run needed.
 #[ix_trace_rs::string_edge]
-fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRecord, Defect> {
+fn read_limit_reached(
+    members: &Map<String, Value>,
+    base: &str,
+    linked_kani: bool,
+    linked_verus: bool,
+) -> Result<StopRecord, Defect> {
     let limit = read_text(member_of(members, "limit", base)?, &child(base, "limit"))?;
-    let setting = read_text(member_of(members, "setting", base)?, &child(base, "setting"))?;
-    let value = read_count(member_of(members, "value", base)?, &child(base, "value"))?;
+    let setting = read_text(
+        member_of(members, "setting", base)?,
+        &child(base, "setting"),
+    )?;
+    let reached = ModelCheckLimit::from_wire(&limit, &setting)
+        .ok_or_else(|| Defect::unsupported(child(base, "limit"), &setting))?;
+    let admitted = match reached {
+        ModelCheckLimit::VerusMemory | ModelCheckLimit::VerusSolverResource => linked_verus,
+        ModelCheckLimit::KaniMemory => linked_kani,
+        _ => true,
+    };
+    if !admitted {
+        return Err(Defect::unsupported(child(base, "limit"), &setting));
+    }
+    let raw_value = member_of(members, "value", base)?;
+    let pointer = child(base, "value");
+    let value = if reached == ModelCheckLimit::VerusSolverResource {
+        let value = read_positive_decimal(raw_value, &pointer)?;
+        let fixed = fsl_replay_base::model_check::limits::VERUS_SOLVER_RLIMIT;
+        if value != fixed.to_string() {
+            return Err(Defect::invalid(pointer));
+        }
+        fixed
+    } else {
+        read_count(raw_value, &pointer)?
+    };
     let needed = match members.get("required") {
         None => None,
         Some(raw) => Some(StopNeeded {
@@ -1264,8 +1578,6 @@ fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRe
             unit: StopUnit::Count,
         }),
     };
-    let reached = ModelCheckLimit::from_wire(&limit, &setting)
-        .ok_or_else(|| Defect::unsupported(child(base, "limit"), &setting))?;
     Ok(reached.stop_record(value, needed))
 }
 
@@ -1294,11 +1606,15 @@ fn interrupted(source: CancelCause) -> CauseValue {
 }
 
 #[ix_trace_rs::string_edge]
-fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
+fn read_incomplete(
+    value: &Value,
+    linked_kani: bool,
+    linked_verus: bool,
+) -> Result<CauseValue, Defect> {
     let (members, name) = typed_object(value, "cause", INCOMPLETE)?;
     match name {
         "limit-reached" => {
-            let stop = read_limit_reached(members, "/cause")?;
+            let stop = read_limit_reached(members, "/cause", linked_kani, linked_verus)?;
             Ok(CauseValue::Incomplete(
                 IncompleteCause::Stopped {
                     stop: Box::new(stop.clone()),
@@ -1645,7 +1961,12 @@ fn read_task_search(value: &Value, exec: &Exec<'_>) -> Result<TaskSearchEvidence
         (Some(_), Some(_)) => return Err(Defect::unknown("/task_search/stop".to_owned())),
         (Some(raw), None) => {
             let (limit_members, _) = typed_object(raw, "limit", TASK_SEARCH_LIMIT)?;
-            Some(read_limit_reached(limit_members, "/task_search/limit")?)
+            Some(read_limit_reached(
+                limit_members,
+                "/task_search/limit",
+                false,
+                false,
+            )?)
         }
         (None, raw) => raw
             .map(|raw| read_stop_record(raw, "/task_search/stop"))
@@ -1843,6 +2164,7 @@ fn assemble(
         search::check_kind(cause, kind)?;
     }
     let record = match (result, main) {
+        (ResultValue::Proved | ResultValue::Inconclusive, Main::Linked(record)) => record,
         (ResultValue::Proved, Main::Basis(basis)) => match origin {
             ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_proof(index, backend.clone(), basis)?
@@ -1920,6 +2242,9 @@ fn assemble(
         (ResultValue::Failed, Main::Cause(CauseValue::Spill(failure))) => {
             TerminalRecord::spill_storage_failed(index, backend.clone(), failure)
         }
+        (ResultValue::Failed, Main::Cause(CauseValue::ToolFailure(failure))) => {
+            TerminalRecord::tool_failed(index, backend.clone(), failure)
+        }
         (ResultValue::Failed, _) => TerminalRecord::failed(index, backend.clone()),
         // A `measured` entry's `verdict` is refused unsupported above, so no
         // measured value reaches here; any other pairing is a reader defect.
@@ -1946,6 +2271,167 @@ fn assemble(
         stop,
         task_search: rest.task_search,
     })
+}
+
+#[cfg(test)]
+mod linked_results {
+    use super::*;
+    use fsl_replay_base::{
+        model_check::limits::VERUS_SOLVER_RLIMIT, test_support::prelude::FixtureContext,
+    };
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-68")]
+    fn verus_observed_memory_failure_retains_both_exact_byte_counts() {
+        let fixture = FixtureContext::new();
+        let entry = json!({
+            "request_index": 0, "kind": "operation-contract", "backend": "verus",
+            "result": "failed",
+            "cause": {"type": "tool-failure", "defect": "observed-memory-limit",
+                "limit": 1048576, "value": 1048577}
+        });
+        let observed = read_result_entry(&entry, 0, ProviderParty::FirstParty, &fixture.exec())
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            observed.record.value(),
+            TerminalValue::ToolFailed(
+                fsl_replay_base::proof_result::ToolFailure::ObservedMemoryLimit {
+                    limit: 1048576,
+                    value: 1048577
+                }
+            )
+        ));
+    }
+
+    fn receipt<'a>(
+        index: usize,
+        function: &'a [Box<str>],
+        rows: &[Value],
+        fixture: &FixtureContext,
+    ) -> AdmittedProofScope<'a> {
+        let node = filament_exact::NodeKey::construct(
+            "proof".to_owned(),
+            vec![filament_exact::PathSegment::Text("deposit".to_owned())],
+            0,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap();
+        AdmittedProofScope::for_reader_test(
+            fsl_package::ObligationIdentity::new(node, None, 0),
+            RequestIndex::new(index),
+            BackendId::new("verus"),
+            CapabilityKind::OperationContract,
+            Some(function),
+            vec!["proof.rs"],
+            rows.to_vec(),
+        )
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
+    fn verus_basis_requires_matching_admitted_origin_index_and_certificate_class() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let function = [Box::from("Account"), Box::from("deposit")];
+        let rows = [
+            json!({"kind":"effective-range", "locus":{"node":"fields","occurrence":{"role":"declaration","ordinal":0}}, "lower":"0","upper":"8"}),
+            json!({"kind":"authored-precondition", "locus":{"node":"pre","occurrence":{"role":"claim","ordinal":0}}}),
+        ];
+        let entry = json!({
+            "request_index": 1, "kind": "operation-contract", "backend": "verus", "result": "proved",
+            "basis": {"type": "verus", "function": ["Account", "deposit"],
+                "tool": {"name": "verus", "version": "verified-fixture", "options": []}},
+            "certification": "uncertified",
+            "scope": rows
+        });
+        let read = |value: &Value, index| {
+            read_linked_result_entry(value, receipt(index, &function, &rows, &fixture), &exec)
+                .unwrap()
+        };
+        let accepted = read(&entry, 1).unwrap();
+        assert!(matches!(
+            accepted.record.value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Linked { basis, scope },
+                certification: Certification::Uncertified,
+            } if matches!(basis.as_ref(), ProofBasis::Verus { .. }) && scope.as_slice() == rows
+        ));
+        assert_eq!(read(&entry, 0).unwrap_err().pointer, "/request_index");
+        assert!(
+            read_result_entry(&entry, 1, ProviderParty::ThirdParty, &exec)
+                .unwrap()
+                .is_err()
+        );
+        let mut missing = entry.clone();
+        missing.as_object_mut().unwrap().remove("scope");
+        assert_eq!(read(&missing, 1).unwrap_err().pointer, "/scope");
+        for (pointer, value, expected) in [
+            ("/certification", json!("certified"), "/certification"),
+            ("/backend", json!("kani"), "/backend"),
+            ("/kind", json!("value-validity"), "/kind"),
+            (
+                "/basis/function",
+                json!(["Account", "withdraw"]),
+                "/basis/function",
+            ),
+            ("/scope", json!([rows[0].clone()]), "/scope/1"),
+            (
+                "/scope",
+                json!([rows[1].clone(), rows[0].clone()]),
+                "/scope/0",
+            ),
+        ] {
+            let mut changed = entry.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            assert_eq!(read(&changed, 1).unwrap_err().pointer, expected);
+        }
+
+        let withheld = json!({
+            "request_index": 1, "kind": "operation-contract", "backend": "verus",
+            "result": "inconclusive", "scope": rows,
+            "cause": {"type": "proof-not-certified", "basis": entry["basis"], "certification": "uncertified"}
+        });
+        let accepted = read(&withheld, 1).unwrap();
+        assert!(
+            matches!(accepted.record.value(), TerminalValue::Inconclusive(
+            InconclusiveCause::RetainedProofNotCertified(proof)
+        ) if matches!(proof.basis(), ProofBasis::Linked { scope, .. } if scope.as_slice() == rows))
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-28", "FSpec-FR-331-AC-99")]
+    fn verus_work_exhaustion_requires_the_linked_origin_and_fixed_limit() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let function = [Box::from("Account"), Box::from("deposit")];
+        let mut entry = json!({
+            "request_index": 0, "kind": "operation-contract", "backend": "verus", "result": "incomplete",
+            "cause": {"type": "limit-reached", "limit": "solver_rlimit", "setting": "product.verus.solver_rlimit",
+                "value": VERUS_SOLVER_RLIMIT.to_string()}
+        });
+        let admitted =
+            read_linked_result_entry(&entry, receipt(0, &function, &[], &fixture), &exec)
+                .unwrap()
+                .unwrap();
+        let stop = admitted.stop.unwrap();
+        assert_eq!(stop.setting, Some("product.verus.solver_rlimit"));
+        assert_eq!(stop.bound, Some(VERUS_SOLVER_RLIMIT));
+        assert!(
+            read_result_entry(&entry, 0, ProviderParty::ThirdParty, &exec)
+                .unwrap()
+                .is_err()
+        );
+        entry["cause"]["value"] = json!((VERUS_SOLVER_RLIMIT * 2).to_string());
+        let refusal = read_linked_result_entry(&entry, receipt(0, &function, &[], &fixture), &exec)
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refusal.pointer, "/cause/value");
+    }
 }
 
 #[cfg(test)]
@@ -2048,9 +2534,15 @@ mod analyze_spill {
         stop["position"] = json!({"kind": "step", "index": "7"});
         stop["call_stack"] = json!([{"callee": "advance", "location": null}]);
         let stop = read(&valid).unwrap().stop.unwrap();
-        assert_eq!(serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(), valid["cause"]["stop"]);
+        assert_eq!(
+            serde_json::to_value(stop.wire(|_| Value::Null)).unwrap(),
+            valid["cause"]["stop"]
+        );
         let mut missing = valid;
-        missing["cause"]["stop"].as_object_mut().unwrap().remove("location");
+        missing["cause"]["stop"]
+            .as_object_mut()
+            .unwrap()
+            .remove("location");
         let refusal = read(&missing).expect_err("location is required even when null");
         assert_eq!(refusal.pointer, "/cause/stop/location");
         assert_eq!(refusal.cause, EntryCause::MissingMember);
@@ -2067,9 +2559,8 @@ mod analyze_spill {
         body.insert("request_index".into(), json!(7));
         body.insert("kind".into(), json!("temporal-satisfaction"));
         entry["cause"] = json!({"type": "stopped", "stop": entry["cause"]["stop"]});
-        let read = |entry: &Value| {
-            read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap()
-        };
+        let read =
+            |entry: &Value| read_result_entry(entry, 7, ProviderParty::FirstParty, &exec).unwrap();
         assert!(read(&entry).is_ok());
 
         entry["cause"]["stop"]["setting"] = json!("model_check.max_states");

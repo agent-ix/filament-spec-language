@@ -151,6 +151,20 @@ pub enum ProofBasis {
         /// Number of completed SUCCESS checks.
         success_checks: u32,
     },
+    /// Deductive verification of the resolved Rust operation by linked Verus.
+    Verus {
+        /// The checked Rust function path.
+        function: Vec<String>,
+        /// Actual executable version and effective argument vector.
+        tool: VerusProofTool,
+    },
+    /// The backend proof and authenticated FR-331 scope selected together.
+    Linked {
+        /// The actual Kani or Verus proof basis.
+        basis: Box<ProofBasis>,
+        /// The exact ordered restrictions the emitted proof used.
+        scope: std::sync::Arc<fsl_package_read::export::ProofScope>,
+    },
     /// Every reachable product state was explored.
     Exhaustive,
     /// Unrolling completed at or beyond the formula's horizon.
@@ -234,6 +248,17 @@ pub enum ProofBasis {
         /// Each applied reduction, in the order symmetry, partial-order.
         reductions: Vec<AppliedReduction>,
     },
+}
+
+/// The actual Verus verifier captured by the linked proof run.
+#[derive(Debug, Eq, PartialEq, Serialize)]
+pub struct VerusProofTool {
+    /// Verifier name, fixed to `verus` by the result reader.
+    pub name: String,
+    /// Version reported by the admitted executable.
+    pub version: String,
+    /// Effective options in argument order.
+    pub options: Vec<String>,
 }
 
 /// The extremum an exact probabilistic item computes over scheduler choices.
@@ -1135,6 +1160,10 @@ pub enum InconclusiveCause {
     /// (FSpec FR-483). This is an inconclusive terminal result, not a proof
     /// with zero Kani SUCCESS checks.
     KaniVacuousProof,
+    /// The admitted linked Kani run hit an unwinding assertion.
+    KaniUnwind,
+    /// Linked Verus completed with an undischarged obligation.
+    VerusObligationUnproved,
     /// The completed search horizon found no counterexample.
     BoundReached {
         /// Completed search depth.
@@ -1511,6 +1540,8 @@ impl InconclusiveCause {
             Self::CrossCheckDisagreement { .. } => "cross-check-disagreement",
             Self::OpenHistory => "open-history",
             Self::KaniVacuousProof => KANI_VACUOUS_PROOF_KIND,
+            Self::KaniUnwind => "unwind",
+            Self::VerusObligationUnproved => "verus-obligation-unproved",
             Self::BoundReached { .. } => "bound-reached",
             Self::InductionNotClosed { .. } => "induction-not-closed",
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
@@ -1563,6 +1594,8 @@ impl InconclusiveCause {
         match self {
             Self::CrossCheckDisagreement { tool, .. } => tool.len(),
             Self::KaniVacuousProof
+            | Self::KaniUnwind
+            | Self::VerusObligationUnproved
             | Self::OpenHistory
             | Self::BoundReached { .. }
             | Self::InductionNotClosed { .. }
@@ -1794,6 +1827,8 @@ impl TerminalValue {
             Self::Proved {
                 basis:
                     ProofBasis::Checks { .. }
+                    | ProofBasis::Verus { .. }
+                    | ProofBasis::Linked { .. }
                     | ProofBasis::Exhaustive
                     | ProofBasis::ZoneCertified
                     | ProofBasis::BoundedComplete { .. }
@@ -1892,6 +1927,11 @@ impl TerminalValue {
             Self::Shared(original) => original.measured_bytes(),
             Self::ProofView(view) => view.original_value().measured_bytes(),
             Self::Inconclusive(cause) => cause.measured_bytes(),
+            Self::Proved { basis: ProofBasis::Verus { function, tool }, .. } => function
+                .iter()
+                .chain(&tool.options)
+                .map(String::len)
+                .fold(tool.name.len().saturating_add(tool.version.len()), usize::saturating_add),
             Self::Proved { .. }
             | Self::Tested
             | Self::Refuted
@@ -2382,6 +2422,39 @@ impl TerminalStorage<std::convert::Infallible> {
         }
         self.cross_check = Some(CrossCheckRun::Ran(check));
         Some(self)
+    }
+    /// Retain a decoded linked proof and its authenticated restrictions as an observation.
+    /// The read has no settlement write authority.
+    #[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
+    pub fn observe_linked_proof(
+        basis: ProofBasis,
+        scope: fsl_package_read::export::AdmittedProofScope<'_>,
+    ) -> Result<Self, TerminalRecordRefusal> {
+        let authorized = match (scope.backend().as_str(), &basis) {
+            (
+                "kani",
+                ProofBasis::Checks {
+                    success_checks: 1..,
+                },
+            ) => true,
+            ("verus", ProofBasis::Verus { function, .. }) => scope.matches_verus_function(function),
+            _ => false,
+        };
+        if !authorized {
+            return Err(TerminalRecordRefusal::WrongLinkedBasis);
+        }
+        let (index, backend, scope) = scope.into_parts();
+        Ok(Self::with_backend(
+            index,
+            backend,
+            TerminalValue::Proved {
+                basis: ProofBasis::Linked {
+                    basis: Box::new(basis),
+                    scope,
+                },
+                certification: Certification::Uncertified,
+            },
+        ))
     }
 }
 
@@ -3085,6 +3158,15 @@ impl<A> TerminalStorage<A> {
         if matches!(value.native_value(), TerminalValue::Refuted) {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
+        if matches!(
+            value.native_value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Linked { .. } | ProofBasis::Verus { .. },
+                ..
+            }
+        ) {
+            return Err(TerminalRecordRefusal::WrongLinkedBasis);
+        }
         Ok(Self::with_backend(request_index, backend, value))
     }
 
@@ -3751,6 +3833,9 @@ impl<A> TerminalStorage<A> {
 /// Why a public terminal-record construction was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TerminalRecordRefusal {
+    /// The linked result did not carry a verified basis for its backend.
+    #[error("the basis does not describe a successful proof by the linked backend")]
+    WrongLinkedBasis,
     /// The value is not one of the admitted plugin-refusal terminal forms.
     #[error("the plugin value is not a refusal terminal (category {0:?})")]
     NotAPluginRefusal(Category),

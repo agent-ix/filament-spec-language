@@ -1294,7 +1294,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     pub fn claim_context(
         &self,
         name: &str,
-    ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
+    ) -> Result<GenerateClaimContext<'a>, GeneratePackageItemError> {
         let Some(Resolved::Tables(claim)) = self.resolve_claim(name, None)? else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
@@ -1306,15 +1306,18 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn context_of_occurrence(
         &self,
         claim: &fsl_package::ClaimOccurrence,
-    ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
+    ) -> Result<GenerateClaimContext<'a>, GeneratePackageItemError> {
         let node = fsl_package::BarePackage::new(self.package)
             .node_key(&claim.declaration, self.bounds, self.storage)?
             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
-        Ok(GenerateClaimContext::from_occurrence(self.occurrence(
-            node,
-            claim.occurrence.role.as_wire(),
-            claim.occurrence.ordinal,
-        )?))
+        Ok(GenerateClaimContext::from_occurrence(
+            self.package,
+            self.occurrence(
+                node,
+                claim.occurrence.role.as_wire(),
+                claim.occurrence.ordinal,
+            )?,
+        ))
     }
 
     /// All rows in the admitted package's original order, paired with their
@@ -1429,7 +1432,8 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         name: &str,
         kind: filament_checked::model::capability::Capability,
-    ) -> Result<(GenerateClaimContext, Option<UnsupportedClaim>), GeneratePackageItemError> {
+    ) -> Result<(GenerateClaimContext<'a>, Option<UnsupportedClaim>), GeneratePackageItemError>
+    {
         let Some(resolved) = self.resolve_claim(name, Some(kind))? else {
             return Err(GeneratePackageItemError::ClaimNameUnresolved {
                 claim: name.to_owned(),
@@ -1456,10 +1460,14 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         })
                     }
                 };
-                Ok((
-                    GenerateClaimContext::from_occurrence(occurrence),
-                    unsupported,
-                ))
+                let mut context = GenerateClaimContext::from_occurrence(self.package, occurrence);
+                if matches!(
+                    claim,
+                    fsl_analyze::analyze::document::ValueClaim::Clause { .. }
+                ) {
+                    context.function = Some(name.to_owned());
+                }
+                Ok((context, unsupported))
             }
         }
     }
@@ -2141,17 +2149,16 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     fn claim_context_for_row(
         &self,
         row_index: usize,
-    ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
+    ) -> Result<GenerateClaimContext<'a>, GeneratePackageItemError> {
         let row = self
             .rows
             .get(row_index)
             .ok_or(GeneratePackageItemError::MissingRow { row_index })?;
         let node = self.required_node_key(&row.claim)?;
-        Ok(GenerateClaimContext::from_occurrence(self.occurrence(
-            node,
-            row.occurrence.role.as_wire(),
-            row.occurrence.ordinal,
-        )?))
+        Ok(GenerateClaimContext::from_occurrence(
+            self.package,
+            self.occurrence(node, row.occurrence.role.as_wire(), row.occurrence.ordinal)?,
+        ))
     }
 
     #[implements("FR-280-AC-12")]
@@ -2788,22 +2795,8 @@ pub enum GenerateSelection {
     Settled(GenerateSettlement),
 }
 
-/// Authenticated source identity for one selected generate item.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct GenerateClaimContext {
-    occurrence: semantic_value::provenance::OccurrenceKey,
-}
-
-impl GenerateClaimContext {
-    /// The exact admitted occurrence selected by FR-290.
-    pub fn occurrence(&self) -> &semantic_value::provenance::OccurrenceKey {
-        &self.occurrence
-    }
-
-    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
-        Self { occurrence }
-    }
-}
+mod proof_context;
+pub use proof_context::{GenerateClaimContext, GeneratePrepared};
 
 impl GenerateSelection {
     /// Preserve the driver's FR-290 disposition without selecting or
@@ -3166,13 +3159,6 @@ pub struct GenerateExecution {
     pub artifacts: Vec<GenerateArtifact>,
 }
 
-/// Strict package produced by the driver's prepare phase. FSL uses this
-/// reader-owned view to resolve each requested claim before dispatch.
-pub trait GeneratePrepared {
-    /// The exact checked package returned by FSL's strict read in preparation.
-    fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
-}
-
 /// The executor's prepared subject, ordered selections and registered tools.
 pub type GeneratePreparation<P> =
     Result<(P, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement>;
@@ -3195,7 +3181,7 @@ pub trait GenerateExecutor {
     /// Invoke the selected backend for one item-target pair.
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
+        prepared: &Self::Prepared,
         request_index: usize,
         item: &GenerateRequestItem,
         backend: &str,
@@ -3369,7 +3355,7 @@ fn generate_admitted<E: GenerateExecutor>(
         }
     }
     let preparation = executor.prepare(&mut inputs, &request.items, cancel);
-    let (mut prepared, mut selections, registry) = match (preparation, poll()) {
+    let (prepared, mut selections, registry) = match (preparation, poll()) {
         (Ok(prepared), Ok(())) => prepared,
         (preparation, Err(failure)) => {
             if let Some(cause) = failure.cancel_cause() {
@@ -3391,7 +3377,18 @@ fn generate_admitted<E: GenerateExecutor>(
     if selections.len() != request.items.len() {
         return Err(GenerateRunFailure::SelectionPlan);
     }
-    let rows = GeneratePackageRequirementRows::new(prepared.checked_package(), bounds, storage);
+    let rows = match &inputs {
+        GenerateAdmittedInputs::Package(package) => GeneratePackageRequirementRows::with_supply(
+            prepared.checked_package(),
+            &package.identity_rows,
+            package.equality_rows.as_ref(),
+            bounds,
+            storage,
+        ),
+        GenerateAdmittedInputs::Source(_) => {
+            GeneratePackageRequirementRows::new(prepared.checked_package(), bounds, storage)
+        }
+    };
     let mut claim_contexts = Vec::with_capacity(request.items.len());
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());
@@ -3401,7 +3398,12 @@ fn generate_admitted<E: GenerateExecutor>(
             let kind = fsl_semantics::check::capability_from_wire(&item.kind)
                 .map_err(|_| GenerateRunFailure::SelectionPlan)?;
             match rows.claim_target(&item.claim, kind) {
-                Ok((context, unsupported)) => Ok((Some(context), unsupported)),
+                Ok((mut context, unsupported)) => {
+                    context.identities = rows.identity_rows;
+                    context.source_emission = prepared.source_emission();
+                    context.request_index = Some(fsl_foundation::RequestIndex::new(index));
+                    Ok((Some(context), unsupported))
+                }
                 Err(error) => {
                     selections[index] = GenerateSelection::Settled(
                         error.settlement_for_item(index, item, None, bounds, storage)?,
@@ -3463,8 +3465,7 @@ fn generate_admitted<E: GenerateExecutor>(
                         .to_identity_text(bounds, storage)?;
                     let source_occurrence = claim.occurrence().render(bounds, storage)?;
                     poll()?;
-                    let execution =
-                        executor.generate_item(&mut prepared, index, item, &backend, claim);
+                    let execution = executor.generate_item(&prepared, index, item, &backend, claim);
                     poll()?;
                     let successful = execution.settlement.result() == GenerateItemResult::Generated;
                     let invalid_source_map =
@@ -4498,7 +4499,7 @@ mod tests {
 
         fn generate_item(
             &mut self,
-            _prepared: &mut Self::Prepared,
+            _prepared: &Self::Prepared,
             _request_index: usize,
             item: &GenerateRequestItem,
             backend: &str,
@@ -4950,7 +4951,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
+            prepared: &Self::Prepared,
             index: usize,
             item: &GenerateRequestItem,
             backend: &str,
@@ -5145,7 +5146,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
+            prepared: &Self::Prepared,
             index: usize,
             item: &GenerateRequestItem,
             backend: &str,
@@ -5274,7 +5275,9 @@ mod tests {
             let original = package
                 .requirement_rows(&bounds, &storage)
                 .claim_context("Unused")
-                .unwrap();
+                .unwrap()
+                .occurrence()
+                .clone();
             let subject = package.subject().clone();
             for index in [7, 3] {
                 let (requirements, evidence, parts) = package
@@ -5284,7 +5287,7 @@ mod tests {
                 assert_eq!(evidence, None);
                 assert_eq!(parts.index, fsl_foundation::RequestIndex::new(index));
                 assert_eq!(parts.kind, kind);
-                assert_eq!(&parts.occurrence, original.occurrence());
+                assert_eq!(parts.occurrence, original);
                 assert!(parts.model_subject);
                 assert!(parts.path_condition.is_empty());
             }
@@ -5292,7 +5295,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
+            prepared: &Self::Prepared,
             index: usize,
             item: &GenerateRequestItem,
             backend: &str,
@@ -5392,7 +5395,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _prepared: &mut Self::Prepared,
+            _prepared: &Self::Prepared,
             _index: usize,
             _item: &GenerateRequestItem,
             _backend: &str,
@@ -5477,7 +5480,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _prepared: &mut Self::Prepared,
+            _prepared: &Self::Prepared,
             _index: usize,
             _item: &GenerateRequestItem,
             _backend: &str,
@@ -5542,7 +5545,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
+            _: &Self::Prepared,
             _: usize,
             _: &GenerateRequestItem,
             _: &str,
@@ -5651,7 +5654,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
+            prepared: &Self::Prepared,
             index: usize,
             item: &GenerateRequestItem,
             backend: &str,
@@ -5866,10 +5869,14 @@ mod tests {
                 .row_index_for_claim("Unused", kind)
                 .expect("the fixture claim lookup completes")
                 .expect("the fixture claim has a requirement row");
-            let claim = rows
+            let occurrence = rows
                 .claim_context("Unused")
-                .expect("the fixture has an admitted occurrence");
+                .expect("the fixture has an admitted occurrence")
+                .occurrence()
+                .clone();
             assert!(!rows.requires_hybrid_read(row).unwrap());
+            let checked = std::sync::Arc::clone(&package.package);
+            let claim = GenerateClaimContext::from_occurrence(&checked, occurrence);
             let subject = package.subject().clone();
             let _reserved = storage
                 .reserve(storage.bound() - storage.live())
@@ -5893,7 +5900,7 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
+            _: &Self::Prepared,
             _: usize,
             _: &GenerateRequestItem,
             _: &str,

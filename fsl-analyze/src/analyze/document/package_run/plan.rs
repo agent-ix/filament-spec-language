@@ -177,18 +177,12 @@ pub(crate) fn settle_plan_step(
         engines,
         exec: &exec,
         admitted: Some(std::sync::Arc::new(
-            crate::provider::AdmittedProviderPackage {
-                checked: input.package().package(),
-                bytes: bytes.to_vec(),
-                dependencies: supply
-                    .dependencies
-                    .iter()
-                    .map(|dependency| fsl_replay::HybridProcessDependency {
-                        identity: dependency.identity.clone(),
-                        package: dependency.bytes.to_vec(),
-                    })
-                    .collect(),
-            },
+            crate::provider::AdmittedProviderPackage::new(
+                input.package().package(),
+                input.package().supply().map(|supply| supply.identities),
+                bytes,
+                supply.dependencies,
+            ),
         )),
         input,
         package_bytes: bytes,

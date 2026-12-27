@@ -72,8 +72,20 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 
 /// The unit with `clauses` against the fixture package, checked and linked.
 fn package(clauses: &str) -> CheckedPackage {
+    package_with_document(clauses, &fixture::document())
+}
+
+fn package_with_document(clauses: &str, document: &serde_json::Value) -> CheckedPackage {
+    package_with_points(clauses, document, BTreeMap::new())
+}
+
+fn package_with_points(
+    clauses: &str,
+    document: &serde_json::Value,
+    execution_points: BTreeMap<String, fsl_semantics::value::AcceptedPoint>,
+) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let document = serde_json::to_vec(document).expect("the fixture serializes");
     let (bounds, storage) = limits();
     let packages =
         fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
@@ -102,14 +114,18 @@ fn package(clauses: &str) -> CheckedPackage {
         &storage,
     )
     .expect("the package admits");
-    let graph = PackageDeclarations::assemble(
+    let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
         raw,
         "pkg".to_owned(),
         built,
         models,
         Vec::new(),
-        &bounds,
-        &storage,
+        Default::default(),
+        fsl_semantics::check::AssemblyRun {
+            bounds: &bounds,
+            storage: &storage,
+            execution_points,
+        },
     )
     .expect("the unit assembles")
     .check(
@@ -450,6 +466,640 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
     assert_eq!(nodes.anchor(), checked.anchor());
 }
 
+fn bounded_operation_document() -> serde_json::Value {
+    use serde_json::json;
+
+    let mut document = fixture::document();
+    let mut digit = fixture::base::declaration("Digit", "bounded", json!({}));
+    digit["scalar"] = json!("integer");
+    let constraint = |keyword: &str, value: &str| {
+        json!({
+            "identity": fixture::id(&format!("Digit/{keyword}")), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"), "origin": fixture::base::origin("Digit"),
+        })
+    };
+    digit["constraints"] = json!([constraint("min", "0"), constraint("max", "9")]);
+    document["types"][0]["operations"][0]["params"][0]["typeRef"] = json!(fixture::id("Digit"));
+    document["types"].as_array_mut().unwrap().push(digit);
+    document["constructs"].as_array_mut().unwrap().push(json!({
+        "kind": {"module": fixture::base::BUSINESS, "name": "bounded"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.value-type/v1"},
+    }));
+    document
+}
+
+const VERSIONED_SCOPE: &str =
+    "invariant Versioned using v on M::ConfigVersion at current { true }\n";
+const UPDATE_SCOPE_BINDING: &str = "type M::ConfigVersion to \"store::Version\" { version to \"number\" means Integer; };\n\
+    operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);\n";
+
+fn emitted_operation_scope(
+    document: &serde_json::Value,
+    precondition: &str,
+    other_binding: &str,
+) -> (
+    CheckedPackage,
+    std::sync::Arc<fsl_package_base::Emission>,
+    Box<filament_contract_model::CheckedPackageV2>,
+) {
+    let source = format!("{VERSIONED_SCOPE}{precondition}\nabstraction A using v {{\n{UPDATE_SCOPE_BINDING}{other_binding}\n}}\n");
+    let package = package_with_document(&source, document);
+    let (emission, checked) = emit_operation_scope(&package, document);
+    (package, emission, checked)
+}
+
+fn emit_operation_scope(
+    package: &CheckedPackage,
+    document: &serde_json::Value,
+) -> (
+    std::sync::Arc<fsl_package_base::Emission>,
+    Box<filament_contract_model::CheckedPackageV2>,
+) {
+    let emission = fsl_package_write::emit(
+        package,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
+    )
+    .expect("the checked frame and its argument declarations emit");
+    let checked = read_operation_scope(emission.package().bytes(), &emission, document);
+    (emission, checked)
+}
+
+fn read_operation_scope(
+    bytes: &[u8],
+    emission: &fsl_package_base::Emission,
+    document: &serde_json::Value,
+) -> Box<filament_contract_model::CheckedPackageV2> {
+    let identity = document["package"]["identity"].as_str().unwrap().to_owned();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(identity, serde_json::to_vec(document).unwrap())
+        .unwrap();
+    match filament_contract_model::CheckedPackageV2::read(
+        bytes,
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the parameterized checked package must admit: {failure:?}"),
+    }
+}
+
+fn source_operation_arguments<'a>(
+    checked: &filament_contract_model::CheckedPackageV2,
+    emission: &'a fsl_package_base::Emission,
+    member: &super::OperationBinding<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> &'a [(filament_exact::NodeKey, filament_exact::Origin)] {
+    let bare = crate::BarePackage::new(checked);
+    let (context, operation) = bare
+        .operation_anchor_ref(member.anchor(), bounds, storage)
+        .unwrap()
+        .unwrap();
+    let declaring = bare.node_key(context, bounds, storage).unwrap().unwrap();
+    emission
+        .operation_argument_occurrences()
+        .arguments(&declaring, operation)
+        .unwrap()
+}
+
+fn assert_original_argument_range(
+    checked: &filament_contract_model::CheckedPackageV2,
+    row: &serde_json::Value,
+    source: &[(filament_exact::NodeKey, filament_exact::Origin)],
+) {
+    let [(key, site), _] = source else {
+        panic!("the checked operation retains both original argument occurrences");
+    };
+    assert_eq!(row["kind"], "effective-range");
+    assert_eq!(row["lower"], "0");
+    assert_eq!(row["upper"], "9");
+    let locus = &row["locus"];
+    assert!(locus.get("members").is_none());
+    assert_eq!(locus["occurrence"]["role"], "expression");
+    assert_eq!(
+        locus["occurrence"]["ordinal"].as_u64(),
+        Some(site.ordinal())
+    );
+    let parameter = serde_json::from_value(locus["node"].clone()).unwrap();
+    assert_eq!(
+        checked.structural_key(&parameter).unwrap(),
+        &fsl_package_base::wire_id::structural_id(key)
+    );
+    let binder = checked.parameter_declaration(&parameter).unwrap();
+    assert_eq!(binder.name.as_ref(), "n");
+    assert_eq!(binder.level.as_ref(), "1");
+}
+
+fn without_abstraction_arguments(
+    checked: &filament_contract_model::CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    arguments: &[(filament_exact::NodeKey, filament_exact::Origin)],
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Vec<u8> {
+    use serde_json::{json, Value};
+
+    // The historical producer had the clause's checked binder occurrences,
+    // but did not issue the abstraction binding's own argument occurrences.
+    let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+    for (argument, site) in arguments {
+        let position =
+            super::proof_job::source_node_position(checked, argument, bounds, storage).unwrap();
+        let key = json!(checked.document_held_id(position).unwrap());
+        let ordinal = site.ordinal();
+        let keep = |row: &mut Value| {
+            if row["role"] != "expression" {
+                return true;
+            }
+            let observed = row["ordinal"].as_u64().unwrap();
+            if observed > ordinal {
+                row["ordinal"] = json!(observed - 1);
+            }
+            observed != ordinal
+        };
+        let argument = &mut wire["semantic_graph"]["nodes"][position];
+        argument["occurrences"]
+            .as_array_mut()
+            .unwrap()
+            .retain_mut(keep);
+        wire["source_map"]
+            .as_array_mut()
+            .unwrap()
+            .retain_mut(|row| row["node_id"] != key || keep(row));
+    }
+    serde_json::to_vec(&wire).unwrap()
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95", "FSpec-FR-833-AC-27")]
+fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
+    let (bounds, storage) = limits();
+    let (package, emission, checked) =
+        emitted_operation_scope(&bounded_operation_document(), "", "");
+    let item = clause_item(&package, "Versioned");
+    let proof = super::PreparedProof::select_from_source(
+        &checked,
+        &emission,
+        &item,
+        filament_contract_model::CapabilityKind::OperationContract,
+        &bounds,
+        &storage,
+    )
+    .expect("retain the original operation census");
+    let job = proof.job();
+    let Some(super::ProofMember::Call(member)) = job.member(1) else {
+        panic!("the initial obligation and parameterized call must both be present");
+    };
+    let projected = job.member_scope(1, &bounds, &storage).unwrap();
+    let rows = projected.as_slice();
+    let [range] = rows else {
+        panic!("only the bounded argument contributes a range: {rows:?}");
+    };
+    assert_original_argument_range(
+        &checked,
+        range,
+        source_operation_arguments(&checked, &emission, member, &bounds, &storage),
+    );
+    let initial = job.member_scope(0, &bounds, &storage).unwrap();
+    assert!(initial.as_slice().is_empty());
+    let emitted = [
+        super::EmittedMemberScope {
+            anchor: None,
+            artifact: "initial.rs",
+            artifact_source: "fn initial() {}",
+            contracts: &[],
+            kani: None,
+            entries: initial.as_slice(),
+        },
+        super::EmittedMemberScope {
+            anchor: Some(member.anchor()),
+            artifact: "update.rs",
+            artifact_source: "fn update() {}",
+            contracts: &[],
+            kani: None,
+            entries: rows,
+        },
+    ];
+    let backend = fsl_foundation::BackendId::new("kani");
+    let index = fsl_foundation::RequestIndex::new(0);
+    let baseline = storage.live();
+    let scope = job
+        .admit_emitted_scope(index, &backend, &emitted, &bounds, &storage)
+        .expect("check scope from the operation declaration with no sibling clauses");
+    assert_eq!(scope.member_count(), 2);
+    assert!(storage.live() > baseline);
+    let (_, _, retained) = scope.into_parts();
+    assert_eq!(retained.as_slice(), rows);
+    assert!(storage.live() > baseline);
+    drop(retained);
+    assert_eq!(storage.live(), baseline);
+
+    let identities = crate::identity_rows(&emission, &checked, &bounds, &storage).unwrap();
+    let bare = super::PreparedProof::select(
+        &checked,
+        &item,
+        filament_contract_model::CapabilityKind::OperationContract,
+        Some(&identities),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    assert!(matches!(
+        bare.job()
+            .admit_emitted_scope(index, &backend, &emitted, &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ArgumentOccurrence)
+    ));
+
+    let tight = StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    assert!(matches!(
+        job.admit_emitted_scope(index, &backend, &emitted, &bounds, &tight),
+        Err(super::ProofSelectionRefusal::Stopped(_))
+    ));
+    assert_eq!(tight.live(), 0);
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations() {
+    use filament_contract_model::{CheckedOccurrenceRole, CheckedTerm, StateClauseKind};
+    use serde_json::json;
+
+    let (bounds, storage) = limits();
+    let mut document = bounded_operation_document();
+    let mut other_parameters = document["types"][0]["operations"][0]["params"].clone();
+    for parameter in other_parameters.as_array_mut().unwrap() {
+        let occurrence = format!("Base/op/{}", parameter["name"].as_str().unwrap());
+        parameter["identity"] = json!(fixture::id(&occurrence));
+        parameter["origin"] = fixture::base::origin(&occurrence);
+    }
+    document["types"][1]["operations"][0]["params"] = other_parameters;
+    let same_precondition = "pre Allowed using v on M::ConfigVersion::attemptUpdate { true }";
+    let other_precondition = "pre Allowed using v on M::Base::op { true }";
+    let other_binding = "type M::Base to \"store::Base\" { f to \"number\" means Integer; };\n\
+        operation M::Base::op to \"store::Base::op\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);";
+
+    for (precondition, other_binding, admitted) in [
+        (same_precondition, "", true),
+        (other_precondition, "", false),
+        (same_precondition, other_binding, false),
+    ] {
+        let (package, emission, source_checked) =
+            emitted_operation_scope(&document, precondition, other_binding);
+        let item = clause_item(&package, "Versioned");
+        let source = super::PreparedProof::select_from_source(
+            &source_checked,
+            &emission,
+            &item,
+            filament_contract_model::CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let Some(super::ProofMember::Call(source_member)) = source.job().member(1) else {
+            panic!("the source retains its original preservation member");
+        };
+        let source_scope = source.job().member_scope(1, &bounds, &storage).unwrap();
+        assert_eq!(
+            source_scope.as_slice().len(),
+            if precondition == same_precondition {
+                2
+            } else {
+                1
+            }
+        );
+        let mut range = source_scope.as_slice()[0].clone();
+        let arguments = source_operation_arguments(
+            &source_checked,
+            &emission,
+            source_member,
+            &bounds,
+            &storage,
+        );
+        assert_original_argument_range(&source_checked, &range, arguments);
+        let legacy_bytes =
+            without_abstraction_arguments(&source_checked, &emission, arguments, &bounds, &storage);
+        let checked = read_operation_scope(&legacy_bytes, &emission, &document);
+        range["locus"]["occurrence"]["ordinal"] = json!(0);
+        let bare = super::PreparedProof::select(
+            &checked,
+            &item,
+            filament_contract_model::CapabilityKind::OperationContract,
+            None,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let job = bare.job();
+        let Some(super::ProofMember::Call(member)) = job.member(1) else {
+            panic!("the original Update operation is the checked preservation member")
+        };
+        let authored = checked.requirement_items().iter().find(|row| {
+            row.occurrence.role == CheckedOccurrenceRole::Claim
+                && matches!(checked.term(&row.claim), Some(CheckedTerm::Application { operation, .. })
+                    if matches!(operation.state_clause_kind(), Ok(Some(StateClauseKind::Precondition))))
+        }).unwrap();
+        let entries = [
+            range,
+            json!({"kind": "authored-precondition", "locus": {"node": authored.claim, "occurrence": authored.occurrence}}),
+        ];
+        let projected = job.member_scope(1, &bounds, &storage);
+        let member_entries = match &projected {
+            Ok(scope) if admitted => {
+                assert_eq!(scope.as_slice(), entries);
+                scope.as_slice()
+            }
+            Err(super::ProofSelectionRefusal::ArgumentOccurrence) if !admitted => &entries,
+            unexpected => panic!("unexpected legacy argument projection: {unexpected:?}"),
+        };
+        let members = [
+            super::EmittedMemberScope {
+                anchor: None,
+                artifact: "initial.rs",
+                artifact_source: "fn initial() {}",
+                contracts: &[],
+                kani: None,
+                entries: &[],
+            },
+            super::EmittedMemberScope {
+                anchor: Some(member.anchor()),
+                artifact: "update.rs",
+                artifact_source: "fn update() {}",
+                contracts: &[],
+                kani: None,
+                entries: member_entries,
+            },
+        ];
+        let scope = job.admit_emitted_scope(
+            fsl_foundation::RequestIndex::new(0),
+            &fsl_foundation::BackendId::new("kani"),
+            &members,
+            &bounds,
+            &storage,
+        );
+        if admitted {
+            assert_eq!(scope.unwrap().scope(), entries);
+        } else {
+            assert!(
+                matches!(
+                    &scope,
+                    Err(super::ProofSelectionRefusal::ArgumentOccurrence)
+                ),
+                "{scope:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[trace("FR-105-AC-12", "FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn explicit_point_member_retains_the_original_argument_without_a_point_free_anchor() {
+    use filament_contract_model::{AnchorName, CapabilityKind, CheckedTerm, ExecutionPoint};
+    use fsl_foundation::{BackendId, RequestIndex};
+
+    let (bounds, storage) = limits();
+    let document = bounded_operation_document();
+    let source = format!(
+        "{VERSIONED_SCOPE}post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+         abstraction A using v {{\n{UPDATE_SCOPE_BINDING}}}\n"
+    );
+    let point = ExecutionPoint::Post {
+        operation: AnchorName::new("attemptUpdate").unwrap().into(),
+    };
+    let package = package_with_points(
+        &source,
+        &document,
+        BTreeMap::from([(
+            "Updated".to_owned(),
+            fsl_semantics::value::AcceptedPoint::new(point.clone()),
+        )]),
+    );
+    let (emission, checked) = emit_operation_scope(&package, &document);
+    let bare = crate::BarePackage::new(&checked);
+    let anchors: Vec<_> = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let CheckedTerm::OperationAnchorBody(body) = &node.body else {
+                return None;
+            };
+            let (_, operation) = bare
+                .operation_anchor_ref(&node.node_id, &bounds, &storage)
+                .unwrap()?;
+            (operation == "attemptUpdate").then_some((&node.node_id, body.execution_point.as_ref()))
+        })
+        .collect();
+    let [(original_anchor, Some(observed_point))] = anchors.as_slice() else {
+        panic!("only the original explicit-point anchor can be emitted: {anchors:?}");
+    };
+    assert_eq!(*observed_point, &point);
+    let updated = clause_item(&package, "Updated");
+    let versioned = clause_item(&package, "Versioned");
+    let select = |item| {
+        super::PreparedProof::select_from_source(
+            &checked,
+            &emission,
+            item,
+            CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let proof = select(&updated);
+    let job = proof.job();
+    let Some(super::ProofMember::Call(member)) = job.member(0) else {
+        panic!("the explicit-point postcondition must select its original operation member");
+    };
+    assert_eq!(member.anchor(), *original_anchor);
+    let projected = job.member_scope(0, &bounds, &storage).unwrap();
+    let rows = projected.as_slice();
+    let [range] = rows else {
+        panic!("only the bounded argument contributes a range: {rows:?}");
+    };
+    assert_original_argument_range(
+        &checked,
+        range,
+        source_operation_arguments(&checked, &emission, member, &bounds, &storage),
+    );
+    let scope = job
+        .admit_emitted_scope(
+            RequestIndex::new(0),
+            &BackendId::new("kani"),
+            &[super::EmittedMemberScope {
+                anchor: Some(member.anchor()),
+                artifact: "update.rs",
+                artifact_source: "fn update() {}",
+                contracts: &[],
+                kani: None,
+                entries: rows,
+            }],
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    assert_eq!(scope.scope(), rows);
+
+    let invariant = select(&versioned);
+    let job = invariant.job();
+    let Some(super::ProofMember::Call(member)) = job.member(1) else {
+        panic!("the invariant retains the checked operation for preservation");
+    };
+    assert_eq!(member.anchor(), *original_anchor);
+    assert_eq!(
+        job.member_scope(1, &bounds, &storage).unwrap().as_slice(),
+        rows
+    );
+}
+
+#[test]
+#[trace("FR-105-AC-12", "FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn explicit_pre_and_post_use_the_same_checked_operation_frame() {
+    use filament_contract_model::{
+        AnchorName, CapabilityKind, CheckedOccurrenceRole, CheckedTerm, ExecutionPoint,
+        RequirementRecord, StateClauseKind,
+    };
+    use fsl_semantics::value::AcceptedPoint;
+    use serde_json::json;
+
+    let (bounds, storage) = limits();
+    let document = bounded_operation_document();
+    let source = format!(
+        "{VERSIONED_SCOPE}pre Allowed using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+         post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+         abstraction A using v {{\n{UPDATE_SCOPE_BINDING}}}\n"
+    );
+    let operation = AnchorName::new("attemptUpdate").unwrap();
+    let pre = ExecutionPoint::Pre {
+        operation: operation.clone().into(),
+    };
+    let post = ExecutionPoint::Post {
+        operation: operation.into(),
+    };
+    let package = package_with_points(
+        &source,
+        &document,
+        BTreeMap::from([
+            ("Allowed".to_owned(), AcceptedPoint::new(pre.clone())),
+            ("Updated".to_owned(), AcceptedPoint::new(post.clone())),
+        ]),
+    );
+    let (emission, checked) = emit_operation_scope(&package, &document);
+    let mut points = checked.resolved_graph().nodes.iter().filter_map(|node| {
+        let CheckedTerm::OperationAnchorBody(body) = &node.body else {
+            return None;
+        };
+        Some((&node.node_id, body.execution_point.as_ref()))
+    });
+    let (pre_anchor, post_anchor) = match (points.next(), points.next(), points.next()) {
+        (Some((a, Some(first))), Some((b, Some(second))), None)
+            if first == &pre && second == &post =>
+        {
+            (a, b)
+        }
+        (Some((a, Some(first))), Some((b, Some(second))), None)
+            if first == &post && second == &pre =>
+        {
+            (b, a)
+        }
+        other => panic!("the two original phase anchors must both be retained: {other:?}"),
+    };
+    let updated = clause_item(&package, "Updated");
+    let invariant = clause_item(&package, "Versioned");
+    let frame = frame_item(&package);
+    let select = |item| {
+        super::PreparedProof::select_from_source(
+            &checked,
+            &emission,
+            item,
+            CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let selected = select(&updated);
+    let Some(super::ProofMember::Call(post_binding)) = selected.job().member(0) else {
+        panic!("the postcondition must retain the original call");
+    };
+    assert_eq!(post_binding.anchor(), post_anchor);
+    let projected = selected.job().member_scope(0, &bounds, &storage).unwrap();
+    let [_, premise] = projected.as_slice() else {
+        panic!("the postcondition retains the range and its authored precondition");
+    };
+    let entry = checked
+        .requirement_items()
+        .iter()
+        .find(|row| {
+            row.occurrence.role == CheckedOccurrenceRole::Claim
+                && matches!(checked.term(&row.claim), Some(CheckedTerm::Application { operation, .. })
+                    if matches!(operation.state_clause_kind(), Ok(Some(StateClauseKind::Precondition))))
+        })
+        .unwrap();
+    assert_eq!(
+        premise,
+        &json!({"kind": "authored-precondition", "locus": {"node": entry.claim, "occurrence": entry.occurrence}})
+    );
+    let Some(RequirementRecord::OperationContract(record)) = &entry.record else {
+        panic!("the entry premise has its canonical operation record");
+    };
+    assert_eq!(record.operation.as_ref(), Some(pre_anchor));
+    for (proof, position) in [(select(&invariant), 1), (select(&frame), 0)] {
+        let job = proof.job();
+        let Some(super::ProofMember::Call(member)) = job.member(position) else {
+            panic!("the frame and preservation each retain the checked operation");
+        };
+        assert_eq!(member.anchor(), pre_anchor);
+        assert_eq!(member.frame_node(), post_binding.frame_node());
+        assert_eq!(
+            job.member_scope(position, &bounds, &storage)
+                .unwrap()
+                .as_slice(),
+            projected.as_slice()
+        );
+    }
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn invariant_excludes_an_entry_predicate_for_a_different_receiver() {
+    use filament_contract_model::CapabilityKind;
+
+    let (bounds, storage) = limits();
+    let document = fixture::document();
+    let source = "invariant SubInvariant using v on M::Sub at current { true }\n\
+        invariant BaseInvariant using v on M::Base at current { true }\n\
+        pre Allowed using v on M::Base::op { true }\n\
+        abstraction A using v {\n\
+            type M::Sub to \"store::Sub\";\n\
+            type M::Base to \"store::Base\" { f to \"f\"; };\n\
+            operation M::Base::op to \"store::Base::op\" receiver \"store\" ();\n\
+        }";
+    let package = package_with_document(source, &document);
+    let (emission, checked) = emit_operation_scope(&package, &document);
+    for (name, expected) in [("SubInvariant", 0), ("BaseInvariant", 1)] {
+        let item = clause_item(&package, name);
+        let proof = super::PreparedProof::select_from_source(
+            &checked,
+            &emission,
+            &item,
+            CapabilityKind::OperationContract,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let scope = proof.job().member_scope(1, &bounds, &storage).unwrap();
+        let premises = scope
+            .as_slice()
+            .iter()
+            .filter(|row| row["kind"] == "authored-precondition");
+        assert_eq!(premises.count(), expected);
+    }
+}
+
 #[test]
 #[trace("FR-105-AC-8", "FR-305-AC-1", "FR-307-AC-7")]
 fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
@@ -577,9 +1227,7 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         .as_array()
         .expect("the package has a source map")
         .iter()
-        .find(|entry| {
-            entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated"
-        })
+        .find(|entry| entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated")
         .expect("the operation frame has a generated source entry");
     let frame_region = &frame_source["regions"][0];
     assert_eq!(frame_region["start"], binding_start);
@@ -593,6 +1241,178 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         source_region["end"],
         binding_start + binding_text.len() as u64
     );
+}
+
+#[test]
+#[trace("FSpec-FR-196-AC-12")]
+fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contract() {
+    use crate::AnalysisView;
+    use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2, CheckedTerm};
+
+    let (bounds, storage) = limits();
+    let package = package(
+        "function Eligible using v(balance: Integer): Boolean pure { balance >= 0 }\n\
+         function Submit using v(amount: Integer): Boolean pure { Eligible(amount) and Eligible(amount) }\n",
+    );
+    let emission = fsl_package_write::emit(
+        &package,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
+    )
+    .unwrap();
+    let document = fixture::document();
+    let identity = document["package"]["identity"].as_str().unwrap().to_owned();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(identity, serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    let checked = match CheckedPackageV2::read(
+        emission.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the checked function call must admit: {failure:?}"),
+    };
+    let view = crate::BarePackage::new(&checked);
+    let body = |name| {
+        let function = view.value_function(name).unwrap();
+        view.value_function_clause(&function, &bounds, &storage)
+            .unwrap()
+            .unwrap()
+    };
+    let caller_body = body("Submit");
+    let callee_body = body("Eligible");
+    let prepare = |name, occurrence| {
+        super::PreparedProof::select_boolean_function(
+            &checked,
+            occurrence,
+            name,
+            super::ProofSource::Emitted(&emission),
+            &bounds,
+            &storage,
+        )
+        .unwrap()
+    };
+    let caller = || prepare("Submit", &caller_body.occurrences[0]);
+    let callee = prepare("Eligible", &callee_body.occurrences[0]);
+    let mut sites: Vec<_> = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.body {
+            CheckedTerm::Application { operation, .. }
+                if operation.identity() == Some("filament.op.function.call") =>
+            {
+                Some(node)
+            }
+            _ => None,
+        })
+        .flat_map(|node| {
+            node.occurrences
+                .iter()
+                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression)
+                .map(|occurrence| super::ContractCallSite {
+                    node: &node.node_id,
+                    occurrence,
+                })
+        })
+        .collect();
+    sites.sort_unstable_by_key(|site| {
+        checked
+            .source_map()
+            .iter()
+            .find(|row| {
+                &row.node_id == site.node
+                    && row.role == site.occurrence.role
+                    && row.ordinal == site.occurrence.ordinal
+            })
+            .unwrap()
+            .regions[0]
+            .start
+    });
+    assert_eq!(sites.len(), 2);
+    let artifact = super::ContractArtifact {
+        path: "eligible_contract.rs",
+        bytes: b"checked contract bytes",
+    };
+    let artifacts = [artifact];
+    let other = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == callee.job().node())
+        .unwrap();
+    let wrong_use = [super::ContractCallSite {
+        node: &other.node_id,
+        occurrence: &other.occurrences[0],
+    }];
+    let selected = |sites| {
+        vec![super::ContractProofSelection {
+            caller_position: 0,
+            sites,
+            callee: &callee,
+            caller_harness: "submit.rs",
+            proof_harness: "eligible.rs",
+            contract: artifact,
+        }]
+    };
+    let proof = caller()
+        .with_contract_proofs(selected(&sites), &bounds, &storage)
+        .unwrap();
+    let job = proof.job();
+    assert_eq!(job.member_count(), 2);
+    let Some(super::ProofMember::Contract(contract)) = job.member(1) else {
+        panic!("the original caller owes its exact callee proof");
+    };
+    assert_eq!(contract.call_sites()[0].node, sites[0].node);
+    assert_eq!(contract.parameters().len(), 1);
+    assert_eq!(contract.contract(), artifact);
+
+    let index = fsl_foundation::RequestIndex::new(0);
+    let backend = fsl_foundation::BackendId::new("kani");
+    let read = |members: &[super::EmittedMemberScope<'_>]| {
+        job.admit_emitted_scope(index, &backend, members, &bounds, &storage)
+            .map(|admitted| admitted.member_count())
+    };
+    let altered = [super::ContractArtifact {
+        bytes: b"different contract bytes",
+        ..artifact
+    }];
+    let mut scope = [
+        super::EmittedMemberScope {
+            anchor: None,
+            artifact: "submit.rs",
+            artifact_source: "fn submit() {}",
+            contracts: &artifacts,
+            kani: None,
+            entries: &[],
+        },
+        super::EmittedMemberScope {
+            anchor: None,
+            artifact: "eligible.rs",
+            artifact_source: "fn eligible() {}",
+            contracts: &artifacts,
+            kani: None,
+            entries: &[],
+        },
+    ];
+    assert_eq!(read(&scope).unwrap(), 2);
+    assert!(read(&scope[..1]).is_err());
+    scope[1].contracts = &altered;
+    assert!(read(&scope).is_err());
+    assert!(matches!(
+        caller().with_contract_proofs(selected(&wrong_use), &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ContractInvocation)
+    ));
+    assert!(matches!(
+        caller().with_contract_proofs(selected(&sites[..1]), &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ContractInvocation)
+    ));
+    let reversed = [sites[1], sites[0]];
+    assert!(matches!(
+        caller().with_contract_proofs(selected(&reversed), &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ContractInvocation)
+    ));
 }
 
 #[test]

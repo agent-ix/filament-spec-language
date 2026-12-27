@@ -25,7 +25,7 @@ pub use claim_expansions::{take_expansion_counts, ExpansionCounts};
 pub use claim_expansions::{CheckerExpansions, ExpansionReader};
 mod clock_domain;
 mod clock_size;
-pub use clock_domain::ClockDomainRefusal;
+pub use clock_domain::{ClockDomainRefusal, ProofClockPlaces};
 mod cells;
 mod constraint;
 mod contract;
@@ -211,7 +211,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
-    Bounds, ClockPlaceReference, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey,
+    Bounds, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey,
     ObjectReference, Refusal, Stop, StorageBox, StorageBudget, Undefined, UniverseId, Value,
     ValueType,
 };
@@ -1663,7 +1663,7 @@ impl From<AdmissionFailure> for ProbabilityAdmissionFailure {
 type ClockCandidateCache = std::sync::Mutex<
     BTreeMap<
         Option<domain::ClockSelectorMaxima>,
-        Result<std::sync::Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal>,
+        Result<clock_domain::CachedClockCandidates, ClockDomainRefusal>,
     >,
 >;
 

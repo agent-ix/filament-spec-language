@@ -191,7 +191,7 @@ impl GenerateExecutor for Driver {
 
     fn generate_item(
         &mut self,
-        _prepared: &mut Self::Prepared,
+        _prepared: &Self::Prepared,
         request_index: usize,
         item: &GenerateRequestItem,
         backend: &str,

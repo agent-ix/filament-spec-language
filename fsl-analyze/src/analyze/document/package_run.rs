@@ -1461,18 +1461,12 @@ fn with_package_settlement<R>(
                     })
             };
             let admitted = negotiated.iter().any(provider_decides).then(|| {
-                std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
-                    checked: input.package().package(),
-                    bytes: package_bytes.to_vec(),
-                    dependencies: supply
-                        .dependencies
-                        .iter()
-                        .map(|dependency| fsl_replay::HybridProcessDependency {
-                            identity: dependency.identity.clone(),
-                            package: dependency.bytes.to_vec(),
-                        })
-                        .collect(),
-                })
+                std::sync::Arc::new(crate::provider::AdmittedProviderPackage::new(
+                    input.package().package(),
+                    input.package().supply().map(|supply| supply.identities),
+                    package_bytes,
+                    supply.dependencies,
+                ))
             });
             let work = WorkInputs {
                 engines,

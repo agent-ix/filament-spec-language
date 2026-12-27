@@ -9549,7 +9549,10 @@ fn emit_package_nodes_with(
     .equality_rows(equality_producer_identity_rows, equality_fact_witness_rows)
     .retained_nodes(retained_nodes)
     .temporal_rows(temporal_binding_rows, temporal_rows);
-    let emission = fsl_package_base::internal::emission(parts);
+    let emission = fsl_package_base::internal::with_operation_arguments(
+        fsl_package_base::internal::emission(parts),
+        graph.semantic_graph(),
+    );
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));

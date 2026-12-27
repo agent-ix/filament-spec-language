@@ -4,6 +4,7 @@
 mod emission;
 mod hyper;
 mod induction;
+mod linked;
 mod refinement;
 mod temporal;
 mod value;
@@ -563,6 +564,8 @@ impl<'r> PackageBytes<'r> {
 pub(crate) struct AdmittedProviderPackage<'p> {
     /// The package authenticated by the original strict reader.
     pub(crate) checked: &'p filament_contract_model::CheckedPackageV2,
+    /// Original selected source identity rows attached to that read.
+    pub(crate) identities: Option<&'p fsl_package::ReadIdentityRows>,
     /// The admitted v2 bytes.
     pub(crate) bytes: Vec<u8>,
     /// The dependency closure by identity, each after its own dependencies.
@@ -606,6 +609,8 @@ pub struct ProviderRequest<'r> {
     batch: std::sync::Arc<()>,
     package: PackageBytes<'r>,
     checked: &'r filament_contract_model::CheckedPackageV2,
+    identities: Option<&'r fsl_package::ReadIdentityRows>,
+    source_emission: Option<&'r fsl_package_base::Emission>,
     graph: &'r WireGraph,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
@@ -649,18 +654,6 @@ impl<'r> ProviderRequest<'r> {
     /// strict reader admitted back (FR-331 `request.package`).
     pub fn package(&self) -> PackageBytes<'r> {
         self.package
-    }
-
-    /// The routed request items, in request order (FR-331 `request.items`),
-    /// each at its position in this request; [`Self::targets`] keeps their
-    /// order, and `analyze` joins each verdict back to its own item by it.
-    pub fn items(&self) -> &[RequirementItem] {
-        &self.items
-    }
-
-    /// The claim target of each item, in [`Self::items`] order.
-    pub fn targets(&self) -> &[ProviderTarget<'r>] {
-        &self.targets
     }
 
     /// The registry snapshot the items were negotiated against: every
@@ -3826,7 +3819,7 @@ pub(crate) struct Shared<'r> {
     /// from and under.
     pub(crate) read: fsl_package::SourceRead<'r>,
     /// The bytes that were read.
-    pub(crate) emitted: &'r EmittedPackage,
+    pub(crate) emitted: &'r fsl_package_base::Emission,
 }
 
 impl<'r> Shared<'r> {
@@ -3839,7 +3832,7 @@ impl<'r> Shared<'r> {
     ) -> Self {
         Self {
             read: fsl_package::SourceRead::new(read, domain_packages, selections),
-            emitted: read.emission().package(),
+            emitted: read.emission(),
         }
     }
 }
@@ -3949,7 +3942,8 @@ pub(crate) fn settle_items(
             continue;
         };
         let owned;
-        let (bytes, dependencies, checked, source_read) = match package {
+        let (bytes, dependencies, checked, source_read, identities, source_emission) = match package
+        {
             WorkPackage::Admitted(admitted) => (
                 PackageBytes {
                     bytes: &admitted.bytes,
@@ -3958,19 +3952,18 @@ pub(crate) fn settle_items(
                 Some(admitted.dependencies.clone()),
                 admitted.checked,
                 None,
+                admitted.identities,
+                None,
             ),
             WorkPackage::Checked(package) => {
-                let (bytes, read) = match first.shared {
-                    Some(shared) => (PackageBytes::of(shared.emitted), shared.read.admitted()),
+                let (emitted, read) = match first.shared {
+                    Some(shared) => (shared.emitted, shared.read.admitted()),
                     None => {
                         match read_package(package, first.packages, first.emit, first.read, cancel)
                         {
                             Ok(read) => {
                                 owned = read;
-                                (
-                                    PackageBytes::of(owned.emission().package()),
-                                    owned.admitted(),
-                                )
+                                (owned.emission(), owned.admitted())
                             }
                             Err(failure) => {
                                 // A read or an emission the caller's bounds,
@@ -4006,10 +3999,12 @@ pub(crate) fn settle_items(
                     }
                 };
                 (
-                    bytes,
+                    PackageBytes::of(emitted.package()),
                     crate::analyze::dependency_packages(package, first.emit),
                     read,
                     Some(fsl_package::BarePackage::new(read)),
+                    None,
+                    Some(emitted),
                 )
             }
         };
@@ -4146,6 +4141,8 @@ pub(crate) fn settle_items(
             dependencies,
             package: bytes,
             checked,
+            identities,
+            source_emission,
             graph: &graph,
             items: routed,
             targets,

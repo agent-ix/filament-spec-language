@@ -6,6 +6,9 @@ use crate::result::terminal_data::ModelCheckLimit;
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord};
 use ix_trace_rs::implements;
 
+/// Product fixed Verus `--rlimit` value, recorded in linked evidence.
+pub const VERUS_SOLVER_RLIMIT: u64 = 10;
+
 use crate::limits::model_check_limits::ModelCheckLimits;
 
 /// FR-166's published default seed, which a request that names none runs
@@ -56,6 +59,8 @@ impl ModelCheckLimit {
             Self::MaxCandidates => "max_candidates",
             Self::SolverSteps => "max_solver_steps",
             Self::SmtMaxSolverSteps => "max_solver_steps",
+            Self::VerusSolverResource => "solver_rlimit",
+            Self::VerusMemory | Self::KaniMemory => "memory_bytes",
             Self::SmtMaxSolverTime => "max_solver_time",
             Self::SmtEncodingMaxConstants => "max_constants",
             Self::SmtEncodingMaxApplications => "max_applications",
@@ -150,6 +155,9 @@ impl ModelCheckLimit {
             Self::MaxCandidates => "expansion.max_candidates",
             Self::SolverSteps => "hybrid.max_solver_steps",
             Self::SmtMaxSolverSteps => "smt.max_solver_steps",
+            Self::VerusSolverResource => "product.verus.solver_rlimit",
+            Self::VerusMemory => "verus.memory_bytes",
+            Self::KaniMemory => "kani.memory_bytes",
             Self::SmtMaxSolverTime => "smt.max_solver_time",
             Self::SmtEncodingMaxConstants => "smt_encoding.max_constants",
             Self::SmtEncodingMaxApplications => "smt_encoding.max_applications",
@@ -203,6 +211,8 @@ impl ModelCheckLimit {
     pub fn stop_record(self, bound: u64, needed: Option<StopNeeded>) -> StopRecord {
         let cause = match self {
             Self::SpillMemoryBytes
+            | Self::VerusMemory
+            | Self::KaniMemory
             | Self::CertificateMaxBytes
             | Self::CertificateMaxWorkingBytes
             | Self::AnalysisRetainedBytes => StopCause::StorageLimit,
@@ -267,6 +277,9 @@ impl ModelCheckLimit {
             ModelCheckLimit::MaxCandidates,
             ModelCheckLimit::SolverSteps,
             ModelCheckLimit::SmtMaxSolverSteps,
+            ModelCheckLimit::VerusSolverResource,
+            ModelCheckLimit::VerusMemory,
+            ModelCheckLimit::KaniMemory,
             ModelCheckLimit::SmtMaxSolverTime,
             ModelCheckLimit::SmtEncodingMaxConstants,
             ModelCheckLimit::SmtEncodingMaxApplications,

@@ -3,9 +3,424 @@
 
 use crate::TerminalRecord;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_package::LinkedPropertyRole;
 use fsl_replay_base::proof_result::settling::SettlementWrite;
 use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
+
+pub mod tool_launch;
+
+/// A successful verdict already classified by the linked runtime.
+enum LinkedMemberSuccess {
+    /// Kani completed the member with positive goal evidence.
+    Kani(std::num::NonZeroU32),
+    /// Verus verified the member with the selected executable and arguments.
+    Verus {
+        /// The ordered checked Rust function path verified by the run.
+        function: Vec<String>,
+        /// The captured executable version and effective options.
+        tool: fsl_replay_base::proof_result::VerusProofTool,
+    },
+}
+
+/// A result owner for the one launch of the original checked proof.
+pub struct LinkedInvocation<'a> {
+    scope: fsl_package::AdmittedProofScope<'a>,
+    identity: std::sync::Arc<()>,
+    next: usize,
+    storage: filament_exact::StorageBudget,
+    _storage: filament_exact::StorageLease,
+}
+
+impl<'a> LinkedInvocation<'a> {
+    /// Start the invocation before giving the tools their exact member selectors.
+    pub fn start(
+        scope: fsl_package::AdmittedProofScope<'a>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        bounds.poll()?;
+        let held = storage.reserve((2 * std::mem::size_of::<usize>()) as u64)?;
+        Ok(Self {
+            scope,
+            identity: std::sync::Arc::new(()),
+            next: 0,
+            storage: storage.clone(),
+            _storage: held,
+        })
+    }
+
+    /// Issue this invocation's next member selector to the runtime.
+    pub fn next_member(&mut self) -> Option<LinkedMemberLaunch<'a>> {
+        let position = self.next;
+        let artifact = self.scope.member_artifact(position)?;
+        let source = self.scope.member_source(position)?;
+        let contracts = self.scope.member_contracts(position)?;
+        let contract_proofs = self.scope.contract_proofs();
+        let obligation = contract_proofs
+            .iter()
+            .find(|proof| proof.proof_harness() == artifact)
+            .map_or_else(
+                || self.scope.obligation().clone(),
+                |proof| proof.callee().obligation().clone(),
+            );
+        self.next += 1;
+        Some(LinkedMemberLaunch {
+            identity: self.identity.clone(),
+            position,
+            member_count: self.scope.member_count(),
+            obligation,
+            artifact,
+            source,
+            contracts,
+            contract_proofs,
+            kani: self.scope.member_kani(position),
+            verus_function: self.scope.verus_function(),
+            storage: self.storage.clone(),
+        })
+    }
+
+    /// Borrow the original scope while classifying reports or confirming a refutation.
+    pub const fn scope(&self) -> &fsl_package::AdmittedProofScope<'a> {
+        &self.scope
+    }
+
+    /// Check that an actual monitor observation is for this member of this invocation.
+    pub fn observed_member(&self, position: usize, observation: &LinkedMemberObservation) -> bool {
+        position < self.scope.member_count()
+            && position == observation.position
+            && std::sync::Arc::ptr_eq(&self.identity, &observation.identity)
+    }
+
+    /// Check that this exact member has a completed replay-eligible observation.
+    pub fn candidate_member(&self, position: usize, observation: &LinkedMemberObservation) -> bool {
+        self.observed_member(position, observation)
+            && matches!(
+                observation.kind,
+                ObservationKind::KaniWitness | ObservationKind::Verus
+            )
+    }
+
+    /// Consume this invocation and its report seal before rechecking one member.
+    pub fn begin_recheck(
+        self,
+        position: usize,
+        observation: LinkedMemberObservation,
+    ) -> Result<LinkedRecheck<'a>, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+        if !self.candidate_member(position, &observation) {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        }
+        Ok(LinkedRecheck {
+            invocation: self,
+            position,
+        })
+    }
+}
+
+/// Single-use authority for the concrete recheck of an original observed member.
+pub struct LinkedRecheck<'a> {
+    invocation: LinkedInvocation<'a>,
+    position: usize,
+}
+
+impl<'a> LinkedRecheck<'a> {
+    /// Borrow the original claim, backend, and admitted proof restrictions.
+    pub const fn scope(&self) -> &fsl_package::AdmittedProofScope<'a> {
+        self.invocation.scope()
+    }
+
+    /// The original member authorized for the recheck.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
+}
+
+/// The single-use member selector captured with the actual tool run.
+///
+/// ```compile_fail,E0624
+/// use fsl_replay_settle::LinkedMemberLaunch;
+/// fn forge(member: LinkedMemberLaunch<'_>) {
+///     let _ = member.complete_kani(&[]);
+/// }
+/// ```
+pub struct LinkedMemberLaunch<'a> {
+    identity: std::sync::Arc<()>,
+    position: usize,
+    member_count: usize,
+    obligation: fsl_package::ObligationIdentity,
+    artifact: &'a str,
+    source: &'a str,
+    contracts: &'a [fsl_package::ContractArtifact<'a>],
+    contract_proofs: &'a [fsl_package::ContractProof<'a>],
+    kani: Option<std::sync::Arc<fsl_package::AdmittedKaniProperties<'a>>>,
+    verus_function: Option<&'a [Box<str>]>,
+    storage: filament_exact::StorageBudget,
+}
+
+/// Actual classified status of a tool property.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum LinkedPropertyStatus {
+    /// The asserted property held.
+    Held,
+    /// The cover was reached.
+    Reached,
+    /// The property did not establish its goal.
+    Unproved,
+}
+
+/// A verifier property joined to its emitted role by the launch adapter.
+struct LinkedProperty<'a> {
+    /// The tool's identity for this reported property within the member.
+    pub report_id: u64,
+    /// Role of the property at its actual emitted source site.
+    pub role: LinkedPropertyRole<'a>,
+    /// Actual status from the classified report.
+    pub status: LinkedPropertyStatus,
+}
+
+impl<'a> LinkedMemberLaunch<'a> {
+    fn observed(&self, kind: ObservationKind) -> LinkedMemberObservation {
+        LinkedMemberObservation {
+            identity: self.identity.clone(),
+            position: self.position,
+            kind,
+        }
+    }
+
+    fn uses_original_budget(&self, actual: &filament_exact::StorageBudget) -> bool {
+        let mut original = self
+            .storage
+            .reserve(0)
+            .expect("an empty reservation uses no bytes");
+        let actual = actual
+            .reserve(0)
+            .expect("an empty reservation uses no bytes");
+        original.merge(actual).is_ok()
+    }
+
+    /// Read this member's position in the checked invocation.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
+
+    /// Borrow this member's authorized Kani selector when it has emitted properties.
+    pub fn kani_selector(&self) -> Option<&'a str> {
+        self.kani.as_ref().map(|properties| properties.selector())
+    }
+
+    /// Match the admitted member goal and cover to the original renderer output.
+    pub fn matches_kani_member_statements(&self, goal: &str, cover: &str) -> bool {
+        self.kani
+            .as_ref()
+            .is_some_and(|properties| properties.matches_member_statements(goal, cover))
+    }
+
+    /// Compare a retained call site statement with its renderer-owned source statement.
+    pub fn matches_kani_property(&self, emitted: fsl_package::EmittedKaniProperty<'_>) -> bool {
+        self.kani
+            .as_ref()
+            .is_some_and(|properties| properties.matches_property(emitted))
+    }
+
+    /// Whether the generator's exact obligation belongs to the selected member.
+    pub fn matches_obligation(&self, emitted: &fsl_package::ObligationIdentity) -> bool {
+        &self.obligation == emitted
+    }
+
+    /// The primary emitted Rust artifact carried into this launch.
+    pub const fn artifact(&self) -> &str {
+        self.artifact
+    }
+
+    /// Match the artifact being launched to the source admitted for this member.
+    pub fn matches_artifact(&self, path: &str, source: &str) -> bool {
+        self.artifact == path && self.source == source
+    }
+
+    /// Match the verifier's actual target before launching the selected Verus member.
+    pub fn matches_verus_function(&self, reported: &[String]) -> bool {
+        self.verus_function.is_some_and(|function| {
+            function
+                .iter()
+                .map(Box::as_ref)
+                .eq(reported.iter().map(String::as_str))
+        })
+    }
+
+    /// The shared contract artifacts the launch must actually use.
+    pub const fn contracts(&self) -> &'a [fsl_package::ContractArtifact<'a>] {
+        self.contracts
+    }
+
+    /// The original contracts of the ordered verified stubs used by this member.
+    pub fn stub_contracts(&self) -> impl Iterator<Item = &fsl_package::ContractProof<'a>> {
+        self.contract_proofs
+            .iter()
+            .filter(|proof| proof.caller_position() == self.position)
+    }
+
+    /// The checked contract this member discharges.
+    pub fn contract(&self) -> Option<&fsl_package::ContractProof<'a>> {
+        self.contract_proofs
+            .iter()
+            .find(|proof| proof.proof_harness() == self.artifact)
+    }
+
+    /// Consume the launch selector with the attributed properties of its Kani report.
+    fn complete_kani(
+        &self,
+        properties: &[LinkedProperty<'_>],
+    ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+        let mut goals = 0u32;
+        let mut covers = 0u32;
+        for (index, property) in properties.iter().enumerate() {
+            if property.report_id == 0
+                || properties[..index]
+                    .iter()
+                    .any(|prior| prior.report_id == property.report_id)
+            {
+                return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+            }
+            match (property.role, property.status) {
+                (LinkedPropertyRole::Goal, LinkedPropertyStatus::Held) => {
+                    goals = goals.checked_add(1).ok_or(
+                        fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis,
+                    )?;
+                }
+                (LinkedPropertyRole::Cover, LinkedPropertyStatus::Reached) => covers = 1,
+                (LinkedPropertyRole::CallReachability(_), LinkedPropertyStatus::Reached) => {}
+                (
+                    LinkedPropertyRole::CallerDomain(_)
+                    | LinkedPropertyRole::CalleePreconditions(_),
+                    LinkedPropertyStatus::Held,
+                ) => {}
+                _ => {
+                    return Err(
+                        fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis,
+                    )
+                }
+            }
+        }
+        let Some(goals) = std::num::NonZeroU32::new(goals).filter(|_| covers != 0) else {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        };
+        Ok(self.record(LinkedMemberSuccess::Kani(goals)))
+    }
+
+    /// Consume the launch selector with the actual Verus function and tool record.
+    fn complete_verus(
+        self,
+        function: Vec<String>,
+        tool: fsl_replay_base::proof_result::VerusProofTool,
+    ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+        if !self.contracts.is_empty()
+            || !self.matches_verus_function(&function)
+            || tool.name != "verus"
+            || tool.version.is_empty()
+        {
+            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
+        }
+        Ok(self.record(LinkedMemberSuccess::Verus { function, tool }))
+    }
+
+    fn record(&self, success: LinkedMemberSuccess) -> LinkedMemberReport {
+        LinkedMemberReport {
+            identity: self.identity.clone(),
+            position: self.position,
+            success,
+        }
+    }
+}
+
+/// Successful report sealed with the actual invocation and member selector.
+pub struct LinkedMemberReport {
+    identity: std::sync::Arc<()>,
+    position: usize,
+    success: LinkedMemberSuccess,
+}
+
+/// Custody of a report captured from one issued member, including an unproved outcome.
+///
+/// Only the monitored launch can issue this evidence. The tool adapters retain
+/// it alongside the exact report they classify.
+pub struct LinkedMemberObservation {
+    identity: std::sync::Arc<()>,
+    position: usize,
+    kind: ObservationKind,
+}
+
+impl LinkedMemberObservation {
+    /// The position issued with this report, before any caller-side classification.
+    pub const fn position(&self) -> usize {
+        self.position
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ObservationKind {
+    KaniProof,
+    KaniWitness,
+    Verus,
+}
+
+/// Consume all successful reports from the linked execution and settle once.
+#[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
+pub fn settle_linked_proof(
+    invocation: LinkedInvocation<'_>,
+    reports: Vec<LinkedMemberReport>,
+) -> Result<TerminalRecord, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+    use fsl_replay_base::proof_result::{
+        Certification, ProofBasis, TerminalRecordRefusal::WrongLinkedBasis,
+    };
+
+    let LinkedInvocation {
+        scope,
+        identity,
+        next,
+        storage: _,
+        _storage,
+    } = invocation;
+    if reports.is_empty() || reports.len() != scope.member_count() || next != scope.member_count() {
+        return Err(WrongLinkedBasis);
+    }
+    let mut checks = 0u32;
+    let mut verus = None;
+    for (position, report) in reports.into_iter().enumerate() {
+        if !std::sync::Arc::ptr_eq(&identity, &report.identity) || position != report.position {
+            return Err(WrongLinkedBasis);
+        }
+        match (scope.backend().as_str(), report.success) {
+            ("kani", LinkedMemberSuccess::Kani(goals)) => {
+                checks = checks.checked_add(goals.get()).ok_or(WrongLinkedBasis)?;
+            }
+            ("verus", LinkedMemberSuccess::Verus { function, tool })
+                if scope.member_count() == 1
+                    && scope.matches_verus_function(&function)
+                    && tool.name == "verus"
+                    && !tool.version.is_empty() =>
+            {
+                verus = Some(ProofBasis::Verus { function, tool });
+            }
+            _ => return Err(WrongLinkedBasis),
+        }
+    }
+    let basis = verus.unwrap_or(ProofBasis::Checks {
+        success_checks: checks,
+    });
+    let (index, backend, scope) = scope.into_parts();
+    Ok(settled_record(
+        index,
+        backend,
+        TerminalValue::Proved {
+            basis: ProofBasis::Linked {
+                basis: Box::new(basis),
+                scope,
+            },
+            certification: Certification::Uncertified,
+        },
+        SettledEvidence::default(),
+    ))
+}
 
 /// Preserve deadline and caller cancellation in the common stop shape.
 pub(crate) fn cancellation_stop(

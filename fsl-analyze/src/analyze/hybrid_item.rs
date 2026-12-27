@@ -613,7 +613,7 @@ fn emitted_bytes(
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<u8>, crate::provider::NotAdmitted> {
     match spelling.shared {
-        Some(shared) => Ok(shared.emitted.bytes().to_vec()),
+        Some(shared) => Ok(shared.emitted.package().bytes().to_vec()),
         None => crate::provider::admitted_bytes(
             package,
             spelling.packages,
