@@ -32,3 +32,9 @@ the faster tuned serial or admitted multicore baseline on the same host.
 If warm GPU batches save time, divide the added cold setup cost by the
 warm time saved per batch and round up to a whole batch. Report no attainable
 break-even for a GPU route with nonpositive warm savings.
+
+For a finite model with virtual delay and fault choices, report canonical
+sample provenance and required trace output volume against the same CPU
+schedule semantics. Measure packed endpoint screening, native trace
+reconstruction and output separately. An enumeration claim requires its own
+benchmark including exact visited state, frontier order and coverage output.
