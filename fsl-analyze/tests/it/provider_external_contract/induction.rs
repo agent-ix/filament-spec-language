@@ -90,10 +90,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     .induction_selection(item.index())
                     .expect("bounded induction");
                 let encoding_limits = SmtEncodingLimits::default();
-                assert!(matches!(
-                    selection.encode(&encoding_limits, output, &exec),
-                    Err(InductionEncodingRefusal::Domain),
-                ));
+                let production = selection.encode(&encoding_limits, output, &exec);
                 let candidate = fsl_replay::encode_exact_induction_candidate(
                     selection.target(),
                     &encoding_limits,
@@ -130,6 +127,7 @@ impl ExternalProvider for ExactInductionCandidate {
                     Some(RankConditionalControl::Arithmetic | RankConditionalControl::Guard)
                 ) {
                     assert!(matches!(candidate, Err(InductionEncodingRefusal::Expression("order"))));
+                    assert!(matches!(production, Err(InductionEncodingRefusal::Expression("order"))));
                     let empty = || fsl_replay::RefutedQuery {
                         query: Vec::new(),
                         proof: Vec::new(),
@@ -147,8 +145,14 @@ impl ExternalProvider for ExactInductionCandidate {
                     return Ok(selection.inconclusive_answer().expect("unadmitted rank proposes no verdict"));
                 }
                 let candidate = candidate.expect("finite exact induction candidate encodes");
+                let production = production.expect("production exact induction query encodes");
+                for part in [InductionQueryPart::Base, InductionQueryPart::Step] {
+                    assert_eq!(production.bytes(part), candidate.bytes(part));
+                }
                 let step = std::str::from_utf8(candidate.bytes(InductionQueryPart::Step)).unwrap();
-                assert!(step.starts_with("(set-logic QF_LIA)\n"));
+                assert!(step.starts_with("(set-logic QF_NIA)\n"));
+                assert!(step.contains("(div "));
+                assert!(step.contains("(* "));
                 assert!(!step.contains("(<= (ite") && !step.contains("(>= (ite"));
                 let base_query = std::str::from_utf8(candidate.bytes(InductionQueryPart::Base)).unwrap();
                 assert!(!base_query.contains("(< (ite") && !base_query.contains("(<= (ite"));
@@ -417,8 +421,8 @@ fn run_exact_candidate_solver(solver: &std::ffi::OsStr, query: &[u8], proof: boo
 
 #[cfg(feature = "test-support")]
 #[test]
-#[trace("FR-1064-AC-14", "FSpec-FR-837-AC-5")]
-fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_types() {
+#[trace("FR-1064-AC-14", "FSpec-FR-837-AC-1", "FSpec-FR-837-AC-5")]
+fn exact_induction_production_path_matches_qualification_and_decodes_original_types() {
     for holding in [false, true] {
         exact_induction_fixture_controls(holding, false, None);
     }
@@ -430,6 +434,159 @@ fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_t
         RankConditionalControl::PartialBranch,
     ] {
         exact_induction_fixture_controls(false, false, Some(nesting));
+    }
+}
+
+#[trace("FR-1064-AC-13", "FSpec-FR-837-AC-1", "FSpec-FR-837-AC-5")]
+#[test]
+fn structural_induction_decodes_exact_record_witnesses_and_native_replay_controls_them() {
+    for (property, should_refute) in [("x = x", false), ("false", true)] {
+        let fixture = induction_fixture_from_source(&format!(
+            "record Rec {{ bit: Boolean; amount: Rational[0, 1; 1, 2]; }}
+             predicate P using v(x: Rec): Boolean {{ {property} }}
+             predicate B using v(x: Rec): Boolean {{ true }}
+             predicate S using v(x: Rec, y: Rec): Boolean {{ false }}
+             function O using v(x: Rec): Integer pure {{ 0 }}
+             induction I of P {{ base B; step S; order O; }}"
+        ));
+        let descriptor = fsl_route::BackendDescriptor::new(
+            Candidate::new(BackendId::new(EXTERNAL)),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [
+                (Capability::ValueValidity, Mode::Unbounded),
+                (Capability::ValueValidity, Mode::Bounded),
+            ],
+            None,
+            None,
+        )
+        .unwrap()
+        .with_induction();
+        let mut engines = Engines::fsl().unwrap();
+        engines
+            .with(
+                Engine::external(
+                    descriptor,
+                    fsl_analyze::analyze::BackendTool::new("structural-induction-test", "1")
+                        .unwrap(),
+                    Box::new(StructuralWitnessProvider),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let extent = ExtentClassification::Bounded;
+        let (outcome, _) = both_entries_with_items(
+            &fixture,
+            &engines,
+            extent,
+            false,
+            vec![fixture.item(&engines, extent)],
+        );
+        if should_refute {
+            assert!(matches!(
+                outcome.records[0].value(),
+                TerminalValue::Refuted(_)
+            ));
+        } else {
+            // A deliberately mutated SAT response for the tautological model
+            // must not survive the ordinary native replay route.
+            assert!(matches!(
+                outcome.records[0].value(),
+                TerminalValue::Inconclusive(_)
+            ));
+        }
+    }
+}
+
+struct StructuralWitnessProvider;
+
+impl ExternalProvider for StructuralWitnessProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        use fsl_replay::{InductionQueryPart, SmtEncodingLimits, SolverStatus};
+        use std::num::NonZeroU64;
+
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                let selection = request
+                    .induction_selection(item.index())
+                    .expect("the selected item has induction roles");
+                let root = crate::route::TestRoot::with_cancel(cancel);
+                let mut exec = root.exec();
+                let queries = selection
+                    .encode(&SmtEncodingLimits::default(), output, &exec)
+                    .expect("the bounded record shape has an exact induction layout");
+                assert!(queries.has_structural_bindings());
+                let base = std::str::from_utf8(queries.bytes(InductionQueryPart::Base))
+                    .expect("canonical query is UTF-8");
+                assert!(base.contains("(forall ((p1.f0 Bool) (p1.f1 Real))"));
+                assert!(base.contains("p0.f0"));
+                assert!(base.contains("p0.f1"));
+                let witness = selection
+                    .invocation(
+                        &queries,
+                        InductionQueryPart::BaseWitness,
+                        NonZeroU64::new(1).expect("nonzero attempt"),
+                    )
+                    .expect("the selected query is bound to this target");
+                let wrong_sort = StructuralModelRun {
+                    invocation: selection
+                        .invocation(
+                            &queries,
+                            InductionQueryPart::BaseWitness,
+                            NonZeroU64::new(2).expect("nonzero attempt"),
+                        )
+                        .expect("the second model attempt is bound to this target"),
+                    model: b"(model (define-fun p0.f0 () Bool false) (define-fun p0.f1 () Int 1))",
+                };
+                assert!(matches!(
+                    selection.witness_answer(&queries, &wrong_sort, &mut exec),
+                    Err(fsl_analyze::provider::InductionEvidenceRefusal::Model(
+                        provider::ScalarSmtModelFailure::WrongSort
+                    ))
+                ));
+                let run = StructuralModelRun {
+                    invocation: witness,
+                    model: b"(model (define-fun p0.f0 () Bool false) (define-fun p0.f1 () Real (/ 1 2)))",
+                };
+                Ok(selection
+                    .witness_answer(&queries, &run, &mut exec)
+                    .expect("the shared layout decodes the checked record model"))
+            })
+            .collect()
+    }
+}
+
+struct StructuralModelRun<'s, 'r> {
+    invocation: fsl_analyze::provider::InductionInvocation<'s, 'r>,
+    model: &'static [u8],
+}
+
+impl fsl_analyze::provider::InductionInvocationEvidence for StructuralModelRun<'_, '_> {
+    fn invocation(&self) -> &fsl_analyze::provider::InductionInvocation<'_, '_> {
+        &self.invocation
+    }
+
+    fn status(&self) -> fsl_replay::SolverStatus {
+        fsl_replay::SolverStatus::Sat
+    }
+
+    fn stdout(&self) -> Option<&[u8]> {
+        None
+    }
+
+    fn model(&self) -> Option<&[u8]> {
+        Some(self.model)
+    }
+
+    fn proof(&self) -> Option<&[u8]> {
+        None
     }
 }
 
@@ -506,7 +663,7 @@ fn exact_induction_fixture_controls(
         let fixture = induction_fixture_from_source(&format!(
             "predicate P using v(x: {domain}): Boolean {{ x = x }}
              predicate B using v(x: {domain}): Boolean {{ {base} }}
-             predicate S using v(x: {domain}, y: {domain}): Boolean {{ {guard} and y = x + {offset} }}
+             predicate S using v(x: {domain}, y: {domain}): Boolean {{ {guard} and y = x + {offset} and x * x = x * x and x / x = x / x }}
              function O using v(x: {domain}): Integer pure {{ {rank} }}
              induction I of P {{ base B; step S; order O; }}"
         ));

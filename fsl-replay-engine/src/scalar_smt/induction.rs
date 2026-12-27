@@ -1,10 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Checked Integer induction queries. These expressions are reconstructed
+//! Checked authored-induction queries. These expressions are reconstructed
 //! from the admitted roles for both live checking and persisted readback.
+//!
+//! The shared recursive layout admits Boolean, bounded Integer, enum,
+//! Rational, Decimal, Text, option, product, tagged union, and bounded
+//! collection/map values, including nesting. A mathematical Integer nested in
+//! a structural shape, String, unbounded collections/maps, and recursive
+//! composites need an authored bound; a root mathematical Integer uses its
+//! existing specialized route. Float, Quantity, Bytes, JSON, UUID, timestamp, references, clock
+//! references, and populations have no exact layout in this route. Structural
+//! queries use quantified NIA/NIRA and therefore remain inconclusive for proof
+//! certification until FR-314 supports the emitted binder and arithmetic
+//! combination. Dedicated witness models still use checked reconstruction and
+//! ordinary native replay.
 
 use super::script::{Comparison, IntLiteral, Script, Sort, Term};
 use super::QueryBytes;
 use crate::exact_numbers::completed;
+use crate::execute::ReplayRefusal;
 use crate::value_check::{InductionBody, ValueTarget};
 use filament_checked::node::{Arithmetic, CheckedLiteral, Connective, NodeKind, OrderedKind};
 use filament_exact::{
@@ -14,17 +27,15 @@ use filament_exact::{
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_eval::context::EvalContext;
 use fsl_eval::smt::SmtEncodingLimits;
+use fsl_eval::smt::{InductionValueLayout, InductionValueLeaf, InductionValueSort};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-#[cfg(feature = "test-support")]
 #[path = "induction/exact.rs"]
 mod exact;
-#[cfg(feature = "test-support")]
 #[path = "induction/grid.rs"]
 mod grid;
-#[cfg(feature = "test-support")]
 #[path = "induction/project.rs"]
 mod project;
 
@@ -45,9 +56,12 @@ pub enum InductionQueryPart {
 /// Why an authored induction did not produce an executable query.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum InductionEncodingRefusal {
-    /// Only mathematical Integer has this projection.
-    #[error("induction-domain: mathematical Integer required")]
+    /// The shared exact FR-837 layout has no meaning for this type.
+    #[error("induction-domain: no exact layout for this value shape")]
     Domain,
+    /// A truly unbounded member of the checked value needs an authored user bound.
+    #[error("induction-domain: a user bound is required for an unbounded member")]
+    UserBound,
     /// The selected roles could not be read together.
     #[error("induction-role: missing or mismatched checked function")]
     Role,
@@ -81,6 +95,7 @@ pub struct InductionQueries {
     target: Arc<()>,
     encoding: Arc<()>,
     exact_members: Option<Arc<ExactMembers>>,
+    structural: Option<Arc<StructuralBinding>>,
 }
 
 struct ExactMembers {
@@ -88,10 +103,46 @@ struct ExactMembers {
     _lease: StorageLease,
 }
 
+struct StructuralBinding {
+    layout: Arc<InductionValueLayout>,
+    leaves: [Vec<InductionValueLeaf>; 2],
+}
+
 impl InductionQueries {
     /// Whether the candidate uses exact finite-domain coordinates for witnesses.
     pub fn has_exact_coordinates(&self) -> bool {
         self.exact_members.is_some()
+    }
+
+    /// Whether the selected query binds a recursive FR-837 value schema.
+    pub fn has_structural_bindings(&self) -> bool {
+        self.structural.is_some()
+    }
+
+    /// The parameter leaves for one recursively encoded value.
+    pub fn structural_leaves(&self, parameter: usize) -> Option<&[InductionValueLeaf]> {
+        self.structural
+            .as_ref()
+            .and_then(|binding| binding.leaves.get(parameter).map(Vec::as_slice))
+    }
+
+    /// Reconstruct one original checked value from its exact solver model
+    /// leaves through the same shared recursive layout used to encode it.
+    pub fn decode_structural_value(
+        &self,
+        parameter: usize,
+        lookup: &impl Fn(&str) -> Option<fsl_eval::smt::InductionValueModel<'_>>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Value>, Stop> {
+        let Some(binding) = &self.structural else {
+            return Ok(None);
+        };
+        let Some(leaves) = binding.leaves.get(parameter) else {
+            return Ok(None);
+        };
+        let prefix = format!("p{parameter}");
+        binding.layout.recover(&prefix, lookup, bounds, storage)
     }
 
     /// Recover an original domain value from an exact candidate model coordinate.
@@ -159,8 +210,36 @@ pub fn encode_induction_queries(
 ) -> Encoding<InductionQueries> {
     use InductionEncodingRefusal as Refusal;
     ctx.bounds().poll()?;
-    if target.induction().ok_or(Refusal::Role)?.domain() != &ValueType::Integer {
-        return Err(Refusal::Domain);
+    let domain = target.induction().ok_or(Refusal::Role)?.domain();
+    if matches!(domain, ValueType::Rational(_) | ValueType::Decimal(_)) {
+        return encode_bounded_numeric_induction_queries(target, limits, owner, ctx);
+    }
+    if domain != &ValueType::Integer {
+        return match target.with_induction_types(ctx, |types, _| {
+            let needs_bound =
+                InductionValueLayout::needs_user_bound(domain, types, ctx.bounds(), ctx.builder())
+                    .map_err(ReplayRefusal::ValueMaterialization)?;
+            if needs_bound {
+                return Ok(Err(Refusal::UserBound));
+            }
+            let Some(layout) =
+                InductionValueLayout::checked(domain, types, ctx.bounds(), ctx.builder())
+                    .map_err(ReplayRefusal::ValueMaterialization)?
+            else {
+                return Ok(Err(Refusal::Domain));
+            };
+            Ok(encode_structural_induction_queries(
+                target,
+                Arc::new(layout),
+                limits,
+                owner,
+                ctx,
+            ))
+        }) {
+            Ok(result) => result,
+            Err(ReplayRefusal::ValueMaterialization(stop)) => Err(Refusal::Stopped(stop)),
+            Err(_) => Err(Refusal::Role),
+        };
     }
     if limits.max_constants < 2 {
         return Err(Refusal::Size);
@@ -172,6 +251,7 @@ pub fn encode_induction_queries(
         ctx,
         remaining: limits.max_applications,
         lease: ctx.builder().reserve(0)?,
+        structural: None,
     };
     let x = Term::constant("p0");
     let y = Term::constant("p1");
@@ -235,6 +315,7 @@ pub fn encode_induction_queries(
         ctx,
         [unary, binary, base_failure, step_witness],
         None,
+        None,
     )
 }
 
@@ -245,15 +326,46 @@ fn finish_queries(
     ctx: &EvalContext<'_>,
     [unary, binary, base_failure, step_witness]: [Term; 4],
     exact_members: Option<Arc<ExactMembers>>,
+    structural: Option<Arc<StructuralBinding>>,
 ) -> Encoding<InductionQueries> {
     use InductionEncodingRefusal as Refusal;
     // Keep one budget for all scripts, including diagnostic searches.
     let mut remaining = limits.max_script_bytes;
+    let nonlinear_integer = exact_members.is_some();
+    let quantified = structural.is_some();
+    let real = structural.as_ref().is_some_and(|binding| {
+        binding
+            .leaves
+            .iter()
+            .flatten()
+            .any(|leaf| leaf.sort() == InductionValueSort::Real)
+    });
     let mut print = |term: &Term, arity| -> Encoding<StorageBox<QueryBytes>> {
         ctx.bounds().poll()?;
-        let mut script = Script::with_max_bytes(remaining);
-        for position in 0..arity {
-            script.declare(&format!("p{position}"), Sort::Int);
+        let mut script = if quantified {
+            Script::with_quantified_arithmetic(real, remaining)
+        } else if nonlinear_integer {
+            Script::with_nonlinear_integer_arithmetic(remaining)
+        } else {
+            Script::with_max_bytes(remaining)
+        };
+        if let Some(binding) = &structural {
+            for leaves in binding.leaves.iter().take(arity) {
+                for leaf in leaves {
+                    script.declare(
+                        leaf.symbol(),
+                        match leaf.sort() {
+                            InductionValueSort::Boolean => Sort::Bool,
+                            InductionValueSort::Integer => Sort::Int,
+                            InductionValueSort::Real => Sort::Real,
+                        },
+                    );
+                }
+            }
+        } else {
+            for position in 0..arity {
+                script.declare(&format!("p{position}"), Sort::Int);
+            }
         }
         script.assert(term);
         if script.closing_command_exceeded() {
@@ -285,7 +397,146 @@ fn finish_queries(
         target: target.scalar_smt_identity(),
         encoding: Arc::new(()),
         exact_members,
+        structural,
     })
+}
+
+fn encode_structural_induction_queries(
+    target: &ValueTarget<'_>,
+    layout: Arc<InductionValueLayout>,
+    limits: &SmtEncodingLimits,
+    owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+) -> Encoding<InductionQueries> {
+    use InductionEncodingRefusal as Refusal;
+
+    let domain = target.induction().ok_or(Refusal::Role)?.domain();
+    let [property, base, step, rank] = target
+        .induction_bodies(ctx.bounds(), ctx.builder())?
+        .ok_or(Refusal::Role)?;
+    let leaves = [
+        layout.leaves("p0", ctx.bounds(), ctx.builder())?,
+        layout.leaves("p1", ctx.bounds(), ctx.builder())?,
+    ];
+    let constants = leaves.iter().map(Vec::len).sum::<usize>() as u64;
+    if constants > limits.max_constants {
+        return Err(Refusal::Size);
+    }
+    let mut encoder = Encoder {
+        ctx,
+        remaining: limits.max_applications,
+        lease: ctx.builder().reserve(0)?,
+        structural: Some(Arc::clone(&layout)),
+    };
+    let x = Term::constant("p0");
+    let y = Term::constant("p1");
+    let domain_x = Term::all(
+        layout
+            .constraints("p0", ctx.bounds(), ctx.builder())?
+            .into_iter()
+            .map(Term::shared_expr)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Refusal::Expression("shared domain constraint"))?,
+    );
+    let domain_y = Term::all(
+        layout
+            .constraints("p1", ctx.bounds(), ctx.builder())?
+            .into_iter()
+            .map(Term::shared_expr)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| Refusal::Expression("shared domain constraint"))?,
+    );
+    encoder.admit_copies([&domain_x, &domain_y])?;
+
+    let property_x = encoder
+        .body(&property, &[x.clone()], "property")?
+        .boolean("property")?;
+    let property_y = encoder
+        .body(&property, &[y.clone()], "property")?
+        .boolean("property")?;
+    let base_x = encoder.body(&base, &[x.clone()], "base")?.boolean("base")?;
+    let edge = encoder
+        .body(&step, &[x.clone(), y.clone()], "step")?
+        .boolean("step")?;
+    let predecessor_edge = encoder
+        .body(&step, &[y.clone(), x.clone()], "step")?
+        .boolean("step")?;
+    let rank_x = encoder
+        .body(&rank, &[x.clone()], "order")?
+        .integer("order")?;
+    let rank_y = encoder
+        .body(&rank, &[y.clone()], "order")?
+        .integer("order")?;
+
+    let binder_text = leaves[1]
+        .iter()
+        .map(|leaf| {
+            format!(
+                "({} {})",
+                leaf.symbol(),
+                match leaf.sort() {
+                    InductionValueSort::Boolean => "Bool",
+                    InductionValueSort::Integer => "Int",
+                    InductionValueSort::Real => "Real",
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let missing_predecessor = Term::shared_expr(format!(
+        "(forall ({binder_text}) (=> {} (not {})))",
+        domain_y.text(),
+        predecessor_edge.text(),
+    ))
+    .map_err(|_| Refusal::Expression("shared quantified predecessor"))?;
+    encoder.admit_copies([&missing_predecessor])?;
+    let base_failure = Term::all([base_x.clone(), !property_x.clone()]);
+    let floor = Term::any(encoder.rank_cases(
+        rank_x.clone(),
+        Term::Int(IntLiteral::zero()),
+        RankRelation::Strict,
+    )?);
+    let unary = Term::all([
+        domain_x.clone(),
+        Term::any([
+            base_failure.clone(),
+            Term::all([!base_x, missing_predecessor]),
+            floor,
+        ]),
+    ]);
+    let base_witness = Term::all([domain_x.clone(), base_failure]);
+
+    let step_failure = Term::all([edge.clone(), property_x.clone(), !property_y.clone()]);
+    let nondecrease = Term::any(encoder.rank_cases(
+        rank_x.clone(),
+        rank_y.clone(),
+        RankRelation::Nondecreasing,
+    )?);
+    let binary = Term::all([
+        domain_x.clone(),
+        domain_y.clone(),
+        Term::any([step_failure.clone(), Term::all([edge.clone(), nondecrease])]),
+    ]);
+    let strict_descent = Term::any(encoder.rank_cases(rank_x, rank_y, RankRelation::Strict)?);
+    let step_witness = Term::all([
+        domain_x,
+        domain_y,
+        edge,
+        property_x,
+        !property_y,
+        strict_descent,
+    ]);
+
+    let binding = Arc::new(StructuralBinding { layout, leaves });
+    finish_queries(
+        target,
+        limits,
+        owner,
+        ctx,
+        [unary, binary, base_witness, step_witness],
+        None,
+        Some(binding),
+    )
 }
 
 /// Exercise the production candidate projection without changing provider
@@ -295,6 +546,15 @@ fn finish_queries(
 /// Returns the typed refusal or original budget stop of exact encoding.
 #[cfg(feature = "test-support")]
 pub fn encode_exact_induction_candidate(
+    target: &ValueTarget<'_>,
+    limits: &SmtEncodingLimits,
+    owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+) -> Encoding<InductionQueries> {
+    encode_bounded_numeric_induction_queries(target, limits, owner, ctx)
+}
+
+fn encode_bounded_numeric_induction_queries(
     target: &ValueTarget<'_>,
     limits: &SmtEncodingLimits,
     owner: &mut OutputAdmission,
@@ -320,6 +580,7 @@ pub fn encode_exact_induction_candidate(
         ctx,
         remaining: limits.max_applications,
         lease: ctx.builder().reserve(0)?,
+        structural: None,
     };
     let mut projection = project::Projection::new(family, &mut encoder, limits.max_candidates);
     projection.include_domain(domain)?;
@@ -372,7 +633,7 @@ pub fn encode_exact_induction_candidate(
         coordinates,
         _lease: ctx.builder().reserve(bytes)?,
     }));
-    finish_queries(target, limits, owner, ctx, terms, exact_members)
+    finish_queries(target, limits, owner, ctx, terms, exact_members, None)
 }
 
 fn predecessor<'a>(term: &'a Term, x: &Term, y: &Term) -> Option<&'a IntLiteral> {
@@ -408,6 +669,8 @@ fn predecessor<'a>(term: &'a Term, x: &Term, y: &Term) -> Option<&'a IntLiteral>
 enum Expression {
     Boolean(Term),
     Integer(Term),
+    Structured(String),
+    Literal(Value),
 }
 
 #[derive(Clone, Copy)]
@@ -421,6 +684,9 @@ impl Expression {
         match self {
             Self::Boolean(term) => Ok(term),
             Self::Integer(_) => Err(InductionEncodingRefusal::Expression(role)),
+            Self::Structured(_) | Self::Literal(_) => {
+                Err(InductionEncodingRefusal::Expression(role))
+            }
         }
     }
 
@@ -428,6 +694,9 @@ impl Expression {
         match self {
             Self::Integer(term) => Ok(term),
             Self::Boolean(_) => Err(InductionEncodingRefusal::Expression(role)),
+            Self::Structured(_) | Self::Literal(_) => {
+                Err(InductionEncodingRefusal::Expression(role))
+            }
         }
     }
 }
@@ -436,6 +705,7 @@ struct Encoder<'a, 'e> {
     ctx: &'a EvalContext<'e>,
     remaining: u64,
     lease: StorageLease,
+    structural: Option<Arc<InductionValueLayout>>,
 }
 
 impl Encoder<'_, '_> {
@@ -462,6 +732,12 @@ impl Encoder<'_, '_> {
                 Term::Int(literal) | Term::Scale(literal, _) | Term::Modulo(_, literal) => {
                     self.grow_storage(filament_exact::length_amount(literal.as_str().len()))?;
                 }
+                Term::Const(symbol) => {
+                    self.grow_storage(filament_exact::length_amount(symbol.len()))?;
+                }
+                Term::SharedExpr(expression) => {
+                    self.grow_storage(filament_exact::length_amount(expression.len()))?;
+                }
                 _ => {}
             }
             pending.extend(term.operands());
@@ -475,7 +751,7 @@ impl Encoder<'_, '_> {
         locals: &[Term],
         role: &'static str,
     ) -> Encoding<Expression> {
-        match body {
+        let expression = match body {
             InductionBody::Source(root) => {
                 self.term(root.id(), |node| Some(root.at(node).kind()), locals, role)
             }
@@ -485,7 +761,21 @@ impl Encoder<'_, '_> {
                 locals,
                 role,
             ),
+        }?;
+        let Some(layout) = &self.structural else {
+            return Ok(expression);
+        };
+        let Expression::Structured(prefix) = expression else {
+            return Ok(expression);
+        };
+        if role == "order" {
+            if let Some(symbol) = layout.integer_symbol(&prefix) {
+                return Ok(Expression::Integer(Term::constant(symbol)));
+            }
+        } else if let Some(symbol) = layout.boolean_symbol(&prefix) {
+            return Ok(Expression::Boolean(Term::constant(symbol)));
         }
+        Ok(Expression::Structured(prefix))
     }
 
     fn term<'a, C: Copy + 'a>(
@@ -515,10 +805,23 @@ impl Encoder<'_, '_> {
                     values.push(Expression::Integer(self.int(value)?));
                     continue;
                 }
+                NodeKind::Literal(CheckedLiteral(value)) if self.structural.is_some() => {
+                    values.push(Expression::Literal(
+                        value.checked_copy(self.ctx.bounds(), self.ctx.builder())?,
+                    ));
+                    continue;
+                }
                 NodeKind::Local(slot) => {
                     let local = locals.get(*slot).ok_or_else(fail)?;
                     self.admit_copies([local])?;
-                    values.push(Expression::Integer(local.clone()));
+                    if self.structural.is_some() {
+                        let Term::Const(prefix) = local else {
+                            return Err(fail());
+                        };
+                        values.push(Expression::Structured(prefix.clone()));
+                    } else {
+                        values.push(Expression::Integer(local.clone()));
+                    }
                     continue;
                 }
                 NodeKind::Negate(x) => {
@@ -562,7 +865,7 @@ impl Encoder<'_, '_> {
         values: &mut Vec<Expression>,
         role: &'static str,
     ) -> Encoding<Expression> {
-        use Expression::{Boolean, Integer};
+        use Expression::{Boolean, Integer, Literal, Structured};
         let fail = || InductionEncodingRefusal::Expression(role);
         let mut operand = || values.pop().ok_or_else(fail);
         Ok(match node {
@@ -583,6 +886,78 @@ impl Encoder<'_, '_> {
                 let equality = match (left, right) {
                     (Integer(left), Integer(right)) => self.equal(left, right)?,
                     (Boolean(left), Boolean(right)) => left.equal(right),
+                    (Structured(left), Structured(right)) => {
+                        let layout = self.structural.as_ref().ok_or_else(fail)?;
+                        Term::shared_expr(layout.equality(
+                            &left,
+                            &right,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?)
+                        .map_err(|_| fail())?
+                    }
+                    (Structured(prefix), Literal(value)) | (Literal(value), Structured(prefix)) => {
+                        let layout = self.structural.as_ref().ok_or_else(fail)?;
+                        let Some(equality) = layout.equality_value(
+                            &prefix,
+                            &value,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?
+                        else {
+                            return Err(fail());
+                        };
+                        Term::shared_expr(equality).map_err(|_| fail())?
+                    }
+                    (Structured(prefix), Boolean(term)) | (Boolean(term), Structured(prefix)) => {
+                        let value = match term {
+                            Term::Bool(value) | Term::Cond(value) => Value::Boolean(value),
+                            _ => return Err(fail()),
+                        };
+                        let layout = self.structural.as_ref().ok_or_else(fail)?;
+                        let Some(equality) = layout.equality_value(
+                            &prefix,
+                            &value,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?
+                        else {
+                            return Err(fail());
+                        };
+                        Term::shared_expr(equality).map_err(|_| fail())?
+                    }
+                    (Structured(prefix), Integer(term)) | (Integer(term), Structured(prefix)) => {
+                        let Term::Int(literal) = term else {
+                            return Err(fail());
+                        };
+                        let value = Value::Integer(Integer::parse_canonical(
+                            literal.as_str(),
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?);
+                        let layout = self.structural.as_ref().ok_or_else(fail)?;
+                        let Some(equality) = layout.equality_value(
+                            &prefix,
+                            &value,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        )?
+                        else {
+                            return Err(fail());
+                        };
+                        Term::shared_expr(equality).map_err(|_| fail())?
+                    }
+                    (Literal(left), Literal(right)) => {
+                        match completed(filament_exact::planned_equality(
+                            &left,
+                            &right,
+                            self.ctx.bounds(),
+                            self.ctx.builder(),
+                        ))? {
+                            true => Term::truth(true),
+                            false => Term::truth(false),
+                        }
+                    }
                     _ => return Err(fail()),
                 };
                 Boolean(match operator {

@@ -434,21 +434,34 @@ fn copy_bindings(
 }
 
 /// The terms a mapping row's value gives a field of `optional` presence.
-fn field_terms(mut sym: Sym, optional: bool) -> Option<FieldTerms> {
-    match &mut sym {
+fn field_terms(sym: Sym, optional: bool) -> Option<FieldTerms> {
+    match sym {
         Sym::Option { present, value } => {
-            let (Sym::Bool(value) | Sym::Int(value)) = &mut **value else {
+            if !optional {
                 return None;
+            }
+            let value = match *value {
+                Sym::Bool(value) | Sym::Int(value) => value,
+                _ => return None,
             };
-            optional.then(|| FieldTerms {
-                value: value.take(),
-                present: Some(present.take()),
+            Some(FieldTerms {
+                value,
+                present: Some(present),
+                representation: None,
+                parts: Vec::new(),
             })
         }
         Sym::Bool(value) | Sym::Int(value) => Some(FieldTerms {
-            value: value.take(),
+            value,
             present: optional.then(|| Term::literal(true)),
+            representation: None,
+            parts: Vec::new(),
         }),
+        Sym::Structured(_, terms) if !optional => Some(terms),
+        Sym::Structured(_, mut terms) => {
+            terms.present = optional.then(|| Term::literal(true));
+            Some(terms)
+        }
         Sym::Object(_) | Sym::Exact(_, _) => None,
     }
 }

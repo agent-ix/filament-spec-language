@@ -9,6 +9,7 @@ use ix_trace_rs::implements;
 use crate::context::EvalContext;
 use crate::smt::exact_domain::{ExactDomain, ExactValue};
 use crate::smt::expression::{ExactKind, Reader, Sym};
+use crate::smt::layout::{exact_sort_of, value_terms, FieldSort};
 use crate::smt::query::{script_bytes, too_large};
 use crate::smt::script::{Script, Term};
 use crate::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal};
@@ -74,6 +75,7 @@ pub fn encode_exact_relation_tuple(
         return Err(refused("incorrect argument count for the checked relation tuple").into());
     }
     let mut slots = Vec::new();
+    let types = package.checked().scope().types();
     for (value, (_, value_type)) in arguments.iter().zip(relation.parameters()) {
         let admits = match (value, value_type) {
             (Value::Reference(reference), ValueType::Reference(declared)) => package
@@ -89,7 +91,7 @@ pub fn encode_exact_relation_tuple(
         if matches!(value_type, ValueType::Reference(_)) {
             slots.push(None);
         } else {
-            let sym = ExactBindings::tuple_value(value, bounds, storage)?
+            let sym = ExactBindings::tuple_value(value, value_type, types, bounds, storage)?
                 .ok_or_else(|| refused("argument sort outside the exact numeric tuple fragment"))?;
             slots.push(Some(sym));
         }
@@ -99,7 +101,8 @@ pub fn encode_exact_relation_tuple(
         *limits,
     );
     let (predicate, defined) =
-        Reader::exact_tuple(relation.name(), slots, &mut exact, (bounds, storage)).boolean(root)?;
+        Reader::exact_tuple(relation.name(), slots, &mut exact, types, (bounds, storage))
+            .boolean(root)?;
     exact.finish(predicate, defined, bounds, storage)
 }
 
@@ -133,15 +136,40 @@ impl ExactBindings {
 
     pub(super) fn tuple_value(
         value: &Value,
+        value_type: &ValueType,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Option<Sym>, Stop> {
-        Ok(Some(match value {
-            Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
-            Value::Integer(value) => Sym::Int(Term::Real(value.checked_copy(bounds, storage)?)),
-            Value::Enum(member) => Sym::Int(Term::Real(Integer::from(u64::from(member.rank())))),
-            _ => return Self::exact_value(value, bounds, storage),
-        }))
+        let scalar = match value {
+            Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
+            Value::Integer(value) => {
+                Some(Sym::Int(Term::Real(value.checked_copy(bounds, storage)?)))
+            }
+            Value::Enum(member) => Some(Sym::Int(Term::Real(Integer::from(u64::from(
+                member.rank(),
+            ))))),
+            Value::Rational(_) | Value::Decimal(_) => {
+                return Self::exact_value(value, bounds, storage)
+            }
+            _ => None,
+        };
+        if let Some(scalar) = scalar {
+            return Ok(Some(scalar));
+        }
+        let Some(sort) = exact_sort_of(value_type, types, bounds, storage)? else {
+            return Ok(None);
+        };
+        if matches!(
+            sort,
+            FieldSort::Bool | FieldSort::Int(_) | FieldSort::Exact(_)
+        ) {
+            return Ok(None);
+        }
+        let Some(terms) = value_terms(&sort, value, bounds, storage)? else {
+            return Ok(None);
+        };
+        Ok(Some(Sym::Structured(sort, terms)))
     }
 
     pub(super) fn exact_value(

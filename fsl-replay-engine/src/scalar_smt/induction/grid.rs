@@ -108,6 +108,12 @@ impl Grid {
         let units = quotient(&self.denominator, value.denominator(), encoder)?;
         encoder.arithmetic(IntegerArithmetic::Multiply(value.numerator(), &units))
     }
+
+    /// The exact grid denominator as an SMT integer term.
+    pub(super) fn denominator(&self, encoder: &mut Encoder<'_, '_>) -> Encoding<Term> {
+        encoder.visit()?;
+        encoder.int(&self.denominator)
+    }
 }
 
 fn quotient(

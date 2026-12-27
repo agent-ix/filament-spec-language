@@ -26,7 +26,7 @@ use ix_trace_rs::implements;
 
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
-use crate::smt::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
+use crate::smt::layout::{dummy_terms, value_terms, FieldTerms, StateCopy, StateLayout, StateRef};
 use crate::smt::script::Term;
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
@@ -776,13 +776,7 @@ impl<'a> Application<'_, 'a> {
     ) -> Result<Vec<StateRef>, SmtEncodingRefusal> {
         for (index, object) in subject.objects.iter().enumerate() {
             for (field, symbolic) in object.fields.iter().enumerate() {
-                if self.writes(subject, index, field)
-                    && (symbolic.domain_len.is_none()
-                        || matches!(
-                            layout.objects()[index].fields()[field].sort(),
-                            FieldSort::Exact(_)
-                        ))
-                {
+                if self.writes(subject, index, field) && symbolic.domain_len.is_none() {
                     return Err(Refusal::FieldDomain {
                         object: object.key.clone(),
                         field: symbolic.name.clone(),
@@ -817,28 +811,17 @@ impl<'a> Application<'_, 'a> {
                     .into());
                 }
                 let sort = layout.objects()[index].fields()[field].sort();
-                let zero = match sort {
-                    FieldSort::Bool => Term::literal(false),
-                    FieldSort::Int(_) => Term::int(0),
-                    FieldSort::Exact(_) => {
-                        return Err(SmtEncodingRefusal::fault(
-                            "a candidate writes an exact field",
-                        ))
-                    }
-                };
                 let mut options = Vec::new();
                 if symbolic.optional {
-                    options.push(FieldTerms {
-                        value: zero,
-                        present: Some(Term::literal(false)),
-                    });
+                    let mut absent = dummy_terms(sort);
+                    absent.present = Some(Term::literal(false));
+                    options.push(absent);
                 }
                 for value in &symbolic.values {
-                    options.push(FieldTerms {
-                        value: value_term(value, bounds, storage)?
-                            .ok_or_else(|| SmtEncodingRefusal::fault("candidate-value-sort"))?,
-                        present: symbolic.optional.then(|| Term::literal(true)),
-                    });
+                    let mut terms = value_terms(sort, value, bounds, storage)?
+                        .ok_or_else(|| SmtEncodingRefusal::fault("candidate-value-sort"))?;
+                    terms.present = symbolic.optional.then(|| Term::literal(true));
+                    options.push(terms);
                 }
                 dimensions.push(((index, field), options));
             }

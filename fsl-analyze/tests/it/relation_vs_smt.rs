@@ -595,6 +595,317 @@ fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
     }
 }
 
+#[trace("TC-900", "FR-315-AC-64", "FR-315-AC-65", "FSpec-FR-837-AC-1")]
+#[test]
+fn exact_tuple_recursive_shape_matrix_matches_native_positive_and_complementary_claims() {
+    // The source rows share the existing concrete-tuple route and native
+    // evaluator. Each positive row is paired with its complement so a
+    // shape-specific equality route cannot silently return one fixed result.
+    let cases = [
+        (
+            "record holds",
+            "record Rec { n: Int[0, 9]; }\n",
+            "let r: Rec = Rec { n: 3 } in r.n = 3",
+            NativeResult::Holds,
+        ),
+        (
+            "record complement",
+            "record Rec { n: Int[0, 9]; }\n",
+            "let r: Rec = Rec { n: 3 } in r.n != 3",
+            NativeResult::False,
+        ),
+        (
+            "tuple holds",
+            "tuple Pair(Int[0, 9], Int[0, 9]);\n",
+            "let p: Pair = Pair(3, 4) in p[0] = 3",
+            NativeResult::Holds,
+        ),
+        (
+            "tuple complement",
+            "tuple Pair(Int[0, 9], Int[0, 9]);\n",
+            "let p: Pair = Pair(3, 4) in p[1] != 4",
+            NativeResult::False,
+        ),
+        (
+            "union holds",
+            "union Choice { Empty, Circle(Int[0, 9]) }\n",
+            "let c: Choice = Choice::Circle(3) in c = Choice::Circle(3)",
+            NativeResult::Holds,
+        ),
+        (
+            "union complement",
+            "union Choice { Empty, Circle(Int[0, 9]) }\n",
+            "let c: Choice = Choice::Circle(3) in c = Choice::Empty",
+            NativeResult::False,
+        ),
+        (
+            "sequence holds",
+            "",
+            "let s: Sequence<Int[0, 9]>[0, 3] = sequence[1, 2] in s = sequence[1, 2]",
+            NativeResult::Holds,
+        ),
+        (
+            "sequence complement",
+            "",
+            "let s: Sequence<Int[0, 9]>[0, 3] = sequence[1, 2] in s = sequence[2, 1]",
+            NativeResult::False,
+        ),
+        (
+            "empty sequence",
+            "",
+            "let s: Sequence<Int[0, 9]>[0, 3] = sequence[] in s = sequence[]",
+            NativeResult::Holds,
+        ),
+        (
+            "full sequence prefix",
+            "",
+            "let s: Sequence<Int[0, 9]>[0, 3] = sequence[1, 2, 3] in s = sequence[1, 2, 3]",
+            NativeResult::Holds,
+        ),
+        (
+            "set duplicate members coalesce",
+            "",
+            "let s: Set<Int[0, 9]>[0, 2] = set[1, 1] in s = set[1]",
+            NativeResult::Holds,
+        ),
+        (
+            "set complement",
+            "",
+            "let s: Set<Int[0, 9]>[0, 2] = set[1, 2] in s = set[1]",
+            NativeResult::False,
+        ),
+        (
+            "ordered-set duplicate members coalesce",
+            "",
+            "let s: OrderedSet<Int[0, 9]>[0, 2] = orderedSet[1, 1] in s = orderedSet[1]",
+            NativeResult::Holds,
+        ),
+        (
+            "bag holds",
+            "",
+            "let b: Bag<Int[0, 9]>[0, 3] = bag[1, 2] in b = bag[2, 1]",
+            NativeResult::Holds,
+        ),
+        (
+            "bag complement",
+            "",
+            "let b: Bag<Int[0, 9]>[0, 3] = bag[1, 2, 2] in b = bag[2, 1]",
+            NativeResult::False,
+        ),
+        (
+            "map entries match by key independent of source order",
+            "",
+            "let m: Map<Int[0, 3], Int[0, 20]>[0, 2] = map[1 -> 10, 2 -> 20] in m = map[2 -> 20, 1 -> 10]",
+            NativeResult::Holds,
+        ),
+        (
+            "map value complement",
+            "",
+            "let m: Map<Int[0, 3], Int[0, 20]>[0, 2] = map[1 -> 10, 2 -> 20] in m = map[1 -> 10, 2 -> 19]",
+            NativeResult::False,
+        ),
+        (
+            "Unicode scalar text holds",
+            "",
+            "let t: Text[0, 2; unicode-scalars] = Text(\"x\") in t = Text(\"x\")",
+            NativeResult::Holds,
+        ),
+        (
+            "Unicode scalar text complement",
+            "",
+            "let t: Text[0, 2; unicode-scalars] = Text(\"x\") in t = Text(\"y\")",
+            NativeResult::False,
+        ),
+        (
+            "binary UTF-8 text holds",
+            "",
+            "let t: Text[0, 2; binary-utf8] = Text(\"é\") in t = Text(\"é\")",
+            NativeResult::Holds,
+        ),
+        (
+            "binary UTF-8 text complement",
+            "",
+            "let t: Text[0, 2; binary-utf8] = Text(\"é\") in t = Text(\"e\")",
+            NativeResult::False,
+        ),
+        (
+            "NFC text normalizes concrete terms",
+            "",
+            "let t: Text[0, 2; nfc] = Text(\"é\") in t = Text(\"é\")",
+            NativeResult::Holds,
+        ),
+        (
+            "NFC text complement",
+            "",
+            "let t: Text[0, 2; nfc] = Text(\"é\") in t = Text(\"a\")",
+            NativeResult::False,
+        ),
+        (
+            "NFD text normalizes concrete terms",
+            "",
+            "let t: Text[0, 2; nfd] = Text(\"é\") in t = Text(\"é\")",
+            NativeResult::Holds,
+        ),
+        (
+            "NFD text complement",
+            "",
+            "let t: Text[0, 2; nfd] = Text(\"é\") in t = Text(\"a\")",
+            NativeResult::False,
+        ),
+        (
+            "NFKC text normalizes compatibility scalar",
+            "",
+            "let t: Text[0, 2; nfkc] = Text(\"①\") in t = Text(\"1\")",
+            NativeResult::Holds,
+        ),
+        (
+            "NFKC text complement",
+            "",
+            "let t: Text[0, 2; nfkc] = Text(\"①\") in t = Text(\"2\")",
+            NativeResult::False,
+        ),
+        (
+            "NFKD text normalizes compatibility scalar",
+            "",
+            "let t: Text[0, 2; nfkd] = Text(\"①\") in t = Text(\"1\")",
+            NativeResult::Holds,
+        ),
+        (
+            "NFKD text complement",
+            "",
+            "let t: Text[0, 2; nfkd] = Text(\"①\") in t = Text(\"2\")",
+            NativeResult::False,
+        ),
+    ];
+    let cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
+    let executable = std::env::var_os("FILAMENT_CVC5_BIN");
+    let mut observed = Vec::new();
+    for (case, declarations, body, expected) in cases {
+        let source = format!(
+            "{declarations}relation Exact using v over \
+             (x: V::Vault::step, y: V::Vault::step) {{ {body} }}"
+        );
+        let (package, (relation, _), _) =
+            relation_claims::package_and_relation(Vault::Secure, &source);
+        let mut ctx = root.exec();
+        let arguments = integer_arguments(&relation);
+        let native = run_native(&package, &relation, arguments.to_vec(), &mut ctx);
+        let queries = encode_exact_relation_tuple(
+            &package,
+            &relation,
+            &arguments,
+            &SmtEncodingLimits::default(),
+            &ctx,
+        );
+        let probes = queries.as_ref().map(|queries| {
+            run_tuple_probes(
+                [queries.undefined(), queries.false_value()],
+                executable.as_deref().map(Path::new),
+            )
+        });
+        observed.push((case, expected, native, probes));
+    }
+    account_members(
+        cases.iter().map(|(case, _, _, _)| *case),
+        observed.iter().map(|(case, _, _, _)| *case),
+    )
+    .expect("each declared recursive shape and complement has one observation");
+    let failures = observed
+        .iter()
+        .filter(|(_, expected, native, probes)| {
+            let replayed = native.as_ref() == Ok(expected);
+            let matched = probes.as_ref().is_ok_and(|probes| {
+                probes.as_ref().is_ok_and(|probes| match probes {
+                    Some(probes) => match native {
+                        Ok(value) => probes
+                            .iter()
+                            .map(Result::as_deref)
+                            .collect::<Result<Vec<_>, _>>()
+                            .is_ok_and(|statuses| statuses == value.solver_pair()),
+                        Err(_) => false,
+                    },
+                    None => true,
+                })
+            });
+            !replayed || !matched
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        failures.is_empty(),
+        "recursive-shape parity failures: {failures:#?}"
+    );
+
+    // X9: deliberately weaken the emitted record equality law. The native
+    // predicate is true, while the mutated false-value query must become SAT.
+    if let Some(executable) = executable.as_deref().map(Path::new) {
+        let (package, (relation, _), _) = relation_claims::package_and_relation(
+            Vault::Secure,
+            "record Rec { n: Int[0, 9]; }\nrelation Exact using v over \
+             (x: V::Vault::step, y: V::Vault::step) { \
+             let r: Rec = Rec { n: 3 } in r.n = 3 }",
+        );
+        let mut ctx = root.exec();
+        let arguments = integer_arguments(&relation);
+        let queries = encode_exact_relation_tuple(
+            &package,
+            &relation,
+            &arguments,
+            &SmtEncodingLimits::default(),
+            &ctx,
+        )
+        .expect("the exact record law encodes");
+        assert_native(
+            &package,
+            &relation,
+            arguments.to_vec(),
+            NativeResult::Holds,
+            &mut ctx,
+        );
+        let canonical = std::str::from_utf8(queries.false_value()).expect("SMT-LIB UTF-8");
+        assert!(
+            canonical.contains("(= 3 3)"),
+            "record equality law: {canonical}"
+        );
+        let mutated = canonical.replacen("(= 3 3)", "false", 1);
+        let output = run_cvc5(executable, mutated.as_bytes());
+        assert_eq!(
+            output.split(|byte| *byte == b'\n').next(),
+            Some(b"sat".as_slice()),
+            "weakening the emitted structural law must expose a countermodel: {}",
+            String::from_utf8_lossy(&output)
+        );
+    }
+
+    let (duplicate_map, (relation, _), _) = relation_claims::package_and_relation(
+        Vault::Secure,
+        "relation Exact using v over (x: V::Vault::step, y: V::Vault::step) { \
+         let m: Map<Int[0, 3], Int[0, 20]>[0, 2] = map[1 -> 10, 1 -> 20] in m = m }",
+    );
+    let mut ctx = root.exec();
+    let arguments = integer_arguments(&relation);
+    let native = run_native(&duplicate_map, &relation, arguments.to_vec(), &mut ctx);
+    assert!(matches!(
+        native,
+        Err(NativeFailure::Unexpected(message)) if message.contains("DuplicateMapKeyRefusal")
+    ));
+    assert!(matches!(
+        encode_exact_relation_tuple(
+            &duplicate_map,
+            &relation,
+            &arguments,
+            &SmtEncodingLimits::default(),
+            &ctx,
+        ),
+        Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
+            fsl_eval::smt::Refusal::OutOfFragment {
+                form: "map keys are not statically distinct under native key equality",
+                ..
+            }
+        ))
+    ));
+}
+
 #[trace("TC-900", "FR-315-AC-66", "FSpec-FR-837-AC-1")]
 #[test]
 fn exact_tuple_request_wide_limits_and_canonical_members() {

@@ -64,7 +64,87 @@ fn exact_refusal(case: &str, outcome: &ClauseOutcome) -> bool {
     )
 }
 
-#[trace("FR-315-AC-68", "FSpec-FR-322-AC-385", "FSpec-FR-837-AC-2")]
+const STRUCTURED_CASES: &[(&str, &str)] = &[
+    (
+        "record-holds",
+        "always[0,2] holds(let r: Rec = Rec { n: c.value } in r.n >= 0)",
+    ),
+    (
+        "record-false",
+        "always[0,2] holds(let r: Rec = Rec { n: c.value } in r.n = 1)",
+    ),
+    (
+        "tuple-holds",
+        "always[0,2] holds(let p: Pair = Pair(c.value, 1) in p[0] = c.value)",
+    ),
+    (
+        "tuple-false",
+        "always[0,2] holds(let p: Pair = Pair(c.value, 1) in p[1] = 0)",
+    ),
+    (
+        "union-holds",
+        "always[0,2] holds(let u: Choice = Choice::Item(c.value) in u = Choice::Item(c.value))",
+    ),
+    (
+        "union-false",
+        "always[0,2] holds(let u: Choice = Choice::Item(c.value) in u = Choice::Empty)",
+    ),
+    (
+        "text-holds",
+        "always[0,2] holds(let t: Text[0, 2; nfc] = Text(\"é\") in t = Text(\"é\"))",
+    ),
+    (
+        "text-false",
+        "always[0,2] holds(let t: Text[0, 2; nfc] = Text(\"é\") in t = Text(\"a\"))",
+    ),
+    (
+        "sequence-holds",
+        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[c.value, 1] in s = sequence[c.value, 1])",
+    ),
+    (
+        "sequence-false",
+        "always[0,2] holds(let s: Sequence<Int[0, 1]>[0, 2] = sequence[c.value, 1] in s = sequence[1, c.value])",
+    ),
+    (
+        "map-holds",
+        "always[0,2] holds(let m: Map<Int[0, 1], Int[0, 1]>[0, 2] = map[0 -> c.value, 1 -> 1] in m = map[1 -> 1, 0 -> c.value])",
+    ),
+    (
+        "map-false",
+        "always[0,2] holds(let m: Map<Int[0, 1], Int[0, 1]>[0, 2] = map[0 -> c.value, 1 -> 1] in m = map[0 -> c.value, 1 -> 0])",
+    ),
+    (
+        "set-false",
+        "always[0,2] holds(let s: Set<Int[0, 1]>[0, 2] = set[0, 1] in s = set[0])",
+    ),
+    (
+        "ordered-set-false",
+        "always[0,2] holds(let s: OrderedSet<Int[0, 1]>[0, 2] = orderedSet[0, 1] in s = orderedSet[1, 0])",
+    ),
+    (
+        "bag-false",
+        "always[0,2] holds(let b: Bag<Int[0, 1]>[0, 2] = bag[0, 1, 1] in b = bag[0, 1])",
+    ),
+    (
+        "nested-map-false",
+        "always[0,2] holds(let m: Map<Int[0, 1], Set<Int[0, 1]>[0, 2]>[0, 2] = map[0 -> set[0], 1 -> set[1]] in m = map[0 -> set[0], 1 -> set[0]])",
+    ),
+    (
+        "record-rational-false",
+        "always[0,2] holds(let r: ExactRec = ExactRec { q: rational(1, 2) } in r = ExactRec { q: rational(1, 3) })",
+    ),
+    (
+        "record-decimal-false",
+        "always[0,2] holds(let r: DecimalRec = DecimalRec { d: decimal(15, 1) } in r = DecimalRec { d: decimal(14, 1) })",
+    ),
+];
+
+#[trace(
+    "FR-315-AC-68",
+    "FSpec-FR-322-AC-385",
+    "FSpec-FR-837-AC-1",
+    "FSpec-FR-837-AC-2"
+)]
 #[test]
 fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
     let executable = std::env::var_os("FILAMENT_CVC5_BIN");
@@ -73,11 +153,22 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             "FILAMENT_CVC5_BIN is unset; running only the independent EN-1 and encoding checks"
         );
     }
-    for (case, formula) in CASES {
+    for (case, formula) in CASES.into_iter().chain(STRUCTURED_CASES.iter().copied()) {
         let repeated_denominator = case == "rational-repeated-denominator";
         let rational_state = case.starts_with("rational-");
         let decimal_state = case.starts_with("decimal-");
-        let holds = matches!(case, "holds" | "rational-holds" | "rational-quotient");
+        let holds = matches!(
+            case,
+            "holds"
+                | "rational-holds"
+                | "rational-quotient"
+                | "record-holds"
+                | "tuple-holds"
+                | "union-holds"
+                | "text-holds"
+                | "sequence-holds"
+                | "map-holds"
+        );
         let (documents, starts) = if rational_state {
             rational_state_inputs(if repeated_denominator { 2 } else { 4 })
         } else if decimal_state {
@@ -90,10 +181,29 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             }
             (documents, starts)
         };
-        let unit = crate::counter::unit_text(CONTRACT).replace(
+        let mut unit = crate::counter::unit_text(CONTRACT).replace(
             "filament.temporal.infinite-trace/v1",
             "filament.temporal.event-position.false-extension/v1",
-        ) + &crate::counter::clause_text("ExactCase", "", formula);
+        );
+        match case {
+            "record-holds" | "record-false" => {
+                unit.push_str("record Rec { n: Int[0, 1]; }\n");
+            }
+            "tuple-holds" | "tuple-false" => {
+                unit.push_str("tuple Pair(Int[0, 1], Int[0, 1]);\n");
+            }
+            "union-holds" | "union-false" => {
+                unit.push_str("union Choice { Empty, Item(Int[0, 1]) }\n");
+            }
+            "record-rational-false" => {
+                unit.push_str("record ExactRec { q: Rational[0, 1; 1, 3]; }\n");
+            }
+            "record-decimal-false" => {
+                unit.push_str("record DecimalRec { d: Decimal[0, 20; 1, 1; exact]; }\n");
+            }
+            _ => {}
+        }
+        unit.push_str(&crate::counter::clause_text("ExactCase", "", formula));
         let package = crate::counter::package_from_text(&documents.document, &unit);
         let clocks = crate::fill::tcb_01_event_position_selection(&package);
         let node = &package.checked().temporal_clauses()[0];
@@ -381,12 +491,29 @@ fn check_native<'a>(
     native: &'a Result<ModelCheckOutcome, ModelCheckRefusal>,
 ) -> Option<&'a CounterexampleKind> {
     match (native, case) {
-        (Ok(ModelCheckOutcome::Holds { .. }), "holds" | "rational-holds" | "rational-quotient") => {
-            None
-        }
+        (
+            Ok(ModelCheckOutcome::Holds { .. }),
+            "holds" | "rational-holds" | "rational-quotient" | "record-holds" | "tuple-holds"
+            | "union-holds" | "text-holds" | "sequence-holds" | "map-holds",
+        ) => None,
         (
             Ok(ModelCheckOutcome::Violated { counterexample, .. }),
-            "false" | "rational-false" | "rational-repeated-denominator" | "decimal-field",
+            "false"
+            | "rational-false"
+            | "rational-repeated-denominator"
+            | "decimal-field"
+            | "record-false"
+            | "tuple-false"
+            | "union-false"
+            | "text-false"
+            | "sequence-false"
+            | "map-false"
+            | "set-false"
+            | "ordered-set-false"
+            | "bag-false"
+            | "nested-map-false"
+            | "record-rational-false"
+            | "record-decimal-false",
         ) if counterexample.kind == CounterexampleKind::Formula => Some(&counterexample.kind),
         (Err(ModelCheckRefusal::AtomRefused(outcome)), _) if exact_refusal(case, outcome) => None,
         _ => panic!("{case}: unexpected independent native result {native:?}"),
