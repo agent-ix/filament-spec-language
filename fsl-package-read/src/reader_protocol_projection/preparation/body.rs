@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! One native body-location pairing policy for ordinary and paid readers.
 
-use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
     CheckedBodyLocationsWithBudget, CheckedBodySemanticLocation, CheckedKeyOrdinal, CheckedNodeId,
@@ -15,6 +14,7 @@ use super::caller::ReaderProvision;
 use super::id_order::IdOrder;
 use super::map_funding::MapFunding;
 use super::{LocationAdmission, LocationError};
+use crate::wire_id::{NativeIdRanks, NativeWireGraphError, WireGraphPreparationError};
 
 /// Lend the reader's bounds and storage owner to a checked-package traversal.
 /// A stop returns unchanged; the caller records it before unwinding.
@@ -70,14 +70,6 @@ impl Admission<'_> {
         Ok(counters)
     }
     #[implements("FR-226-AC-13")]
-    fn same(&self, left: &CheckedNodeId, right: &CheckedNodeId) -> Result<bool, BuildError> {
-        self.work(1)?;
-        match self.caller {
-            Some(caller) => caller.compare(left, right).map(|order| order.is_eq()),
-            None => Ok(left == right),
-        }
-    }
-    #[implements("FR-226-AC-13")]
     fn text(&self, original: &str) -> Result<String, BuildError> {
         self.work(original.len())?;
         if let Some(caller) = self.caller {
@@ -92,6 +84,30 @@ impl Admission<'_> {
             Some(caller) => caller.copy_id(original),
             None => Ok(original.clone()),
         }
+    }
+
+    #[implements("FR-752-AC-26")]
+    fn rank_ids(&self, ids: &[&CheckedNodeId]) -> Result<NativeIdRanks, BuildError> {
+        if let Some(caller) = self.caller {
+            return caller.rank_ids(ids);
+        }
+        let mut budget =
+            filament_contract_model::CheckedNativeTraversalBudget::new(self.bounds, self.storage);
+        crate::wire_id::rank_node_ids_native(ids, &mut budget).map_err(|original| {
+            let original = match original {
+                NativeWireGraphError::Funding(stop) => WireGraphPreparationError::from(stop),
+                NativeWireGraphError::NativeAllocation { requested, source } => {
+                    WireGraphPreparationError::NativeAllocation { requested, source }
+                }
+                NativeWireGraphError::SizeOverflow => WireGraphPreparationError::SizeOverflow,
+                NativeWireGraphError::Allocation(original) => {
+                    WireGraphPreparationError::Allocation(original)
+                }
+                NativeWireGraphError::Wire(original) => WireGraphPreparationError::Wire(original),
+                NativeWireGraphError::Preparation(original) => original,
+            };
+            self.wire(original)
+        })
     }
     #[implements("FR-226-AC-13")]
     fn location_copy(&self, original: &Location) -> Result<Location, BuildError> {
@@ -309,25 +325,108 @@ pub(in crate::reader_protocol_projection) fn locate(
                 },
             )?;
         }
-        let mut funding = caller;
-        let application_at = |row: usize| &captured[row].application;
-        let by_application = IdOrder::new(captured.len(), application_at, &mut funding)?;
-        // The visits of each captured application so far, at the first place
-        // of its rows in `by_application`.
-        let mut visits = admission.counters(captured.len())?;
         let order = super::super::walk_following_using(
             &projection.nodes,
             function.body,
             |node| node.body_walk_node,
             caller,
         )?;
+        let mut identity_count = captured.len();
+        for position in &order {
+            if let Some(node) = projection.nodes.get(*position) {
+                identity_count = identity_count
+                    .checked_add(usize::from(node.term.is_some()))
+                    .and_then(|count| count.checked_add(node.terms().count()))
+                    .ok_or_else(|| fault("body-location-identities-fit"))?;
+            }
+        }
+        let mut identities = Vec::new();
+        let _identities_held = if caller.is_none() {
+            let bytes = identity_count
+                .checked_mul(std::mem::size_of::<&CheckedNodeId>())
+                .ok_or_else(|| fault("body-location-identities-fit"))?;
+            let bytes = u64::try_from(bytes).map_err(|_| fault("body-location-identities-fit"))?;
+            let held = storage
+                .reserve(bytes)
+                .map_err(|stop| admission.wire(stop.into()))?;
+            identities
+                .try_reserve_exact(identity_count)
+                .map_err(|original| {
+                    admission.wire(WireGraphPreparationError::Allocation(original))
+                })?;
+            Some(held)
+        } else {
+            None
+        };
+        for row in &captured {
+            if caller.is_some() {
+                admission.push(&mut identities, &row.application)?;
+            } else {
+                identities.push(&row.application);
+            }
+        }
+        for position in &order {
+            let Some(node) = projection.nodes.get(*position) else {
+                continue;
+            };
+            if let Some(term) = node.term.as_ref() {
+                if caller.is_some() {
+                    admission.push(&mut identities, term)?;
+                } else {
+                    identities.push(term);
+                }
+            }
+            for application in node.terms() {
+                if caller.is_some() {
+                    admission.push(&mut identities, application)?;
+                } else {
+                    identities.push(application);
+                }
+            }
+        }
+        let native_ranks = admission.rank_ids(&identities)?;
+        let mut funding = caller;
+        let by_application = IdOrder::new_by_rank(
+            captured.len(),
+            |row| {
+                native_ranks
+                    .rank_at(row)
+                    .expect("captured application has a native rank")
+            },
+            &mut funding,
+        )?;
+        // The visits of each captured application so far, at the first place
+        // of its rows in `by_application`.
+        let mut visits = admission.counters(captured.len())?;
+        let mut identity_position = captured.len();
         for position in order {
             admission.work(1)?;
             let Some(node) = projection.nodes.get(position) else {
                 continue;
             };
-            for application in node.terms() {
-                let places = by_application.group(application, application_at, &mut funding)?;
+            let term_rank = if node.term.is_some() {
+                let rank = native_ranks
+                    .rank_at(identity_position)
+                    .ok_or_else(|| fault("projected-body-term-has-native-rank"))?;
+                identity_position += 1;
+                Some(rank)
+            } else {
+                None
+            };
+            for _application in node.terms() {
+                let application_rank = native_ranks
+                    .rank_at(identity_position)
+                    .ok_or_else(|| fault("projected-body-application-has-native-rank"))?;
+                identity_position += 1;
+                let places = by_application.group_rank(
+                    application_rank,
+                    |row| {
+                        native_ranks
+                            .rank_at(row)
+                            .expect("captured application has a native rank")
+                    },
+                    || admission.work(1),
+                )?;
                 let selected = match visits.get_mut(places.start) {
                     Some(visit) if !places.is_empty() => {
                         let place = places.start.saturating_add(*visit);
@@ -337,7 +436,10 @@ pub(in crate::reader_protocol_projection) fn locate(
                     _ => None,
                 };
                 if match node.term.as_ref() {
-                    Some(term) => admission.same(term, application)?,
+                    Some(_term) => {
+                        admission.work(1)?;
+                        term_rank == Some(application_rank)
+                    }
                     None => false,
                 } {
                     let row = selected

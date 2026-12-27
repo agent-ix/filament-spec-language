@@ -10,6 +10,10 @@ struct Counted(u64);
 
 impl OrderFunding for Counted {
     type Error = Infallible;
+    fn work(&mut self) -> Result<(), Infallible> {
+        self.0 += 1;
+        Ok(())
+    }
     fn compare(
         &mut self,
         left: &CheckedNodeId,
@@ -24,6 +28,24 @@ impl OrderFunding for Counted {
             _held: None,
         })
     }
+}
+
+#[trace("NFR-011-AC-5", "FR-752-AC-26")]
+#[test]
+fn ranked_order_is_stable_and_charges_each_sort_comparison() {
+    let ranks = [3, 1, 2, 1, 3, 0];
+    let expected = [5, 1, 3, 2, 0, 4];
+    let mut funding = Counted::default();
+    let order = IdOrder::new_by_rank(ranks.len(), |row| ranks[row], &mut funding)
+        .expect("the local rank order is admitted");
+
+    assert_eq!(
+        (0..ranks.len())
+            .map(|place| order.row(place))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(funding.0 > 0, "rank comparisons are charged to the caller");
 }
 
 fn id(ordinal: u64) -> CheckedNodeId {
