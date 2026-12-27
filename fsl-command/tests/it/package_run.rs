@@ -874,6 +874,57 @@ fn a_prepared_package_call_runs_through_its_executor() {
     );
 }
 
+#[test]
+#[trace("TC-721", "FR-255-AC-81")]
+fn source_and_package_runs_resolve_the_same_live_occurrence_setting() {
+    use fsl_command::command::{self, RequestOverrides, RunRequest};
+    use fsl_foundation::Setting;
+    use std::collections::BTreeMap;
+
+    let directory = tempfile::tempdir().unwrap();
+    let seven = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function seven using v(): Integer pure { 7 }\n";
+    compile(directory.path(), seven);
+    std::fs::write(directory.path().join("unit.native"), seven).unwrap();
+    let path = directory.path().join("run.json");
+    for selection in [
+        ("program", json!({"source": source("unit.native")})),
+        ("package", json!({"file": "package.json"})),
+    ] {
+        let mut request = json!({"format":"native-run/1","request":{
+            "models": [], "call":{"function":"seven","arguments":[]}
+        }});
+        request["request"][selection.0] = selection.1;
+        std::fs::write(&path, request.to_string()).unwrap();
+        for bound in [None, Some(1), Some(0)] {
+            let limits = BTreeMap::from_iter(bound.map(|bound| (Setting::EvaluationLiveOccurrences, bound)));
+            let result = command::run(&mut RunRequest {
+                overrides: RequestOverrides { limits: Some(&limits), ..Default::default() },
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
+            }).expect("the supported setting reaches the selected evaluator");
+            let outcome = &result.value.as_value()["outcome"];
+            if bound == Some(0) {
+                assert_eq!(result.exit_code, 22);
+                assert_eq!(outcome, &json!({
+                    "kind":"incomplete","limit":"live-frames","value":"0",
+                    "setting":"evaluation.live_occurrences"
+                }));
+                let document = fsl_command::outcome_format::outcome_document_value(
+                    result.outcome.as_ref().expect("the evaluator preserves its lifecycle outcome"),
+                ).unwrap();
+                assert_eq!(document["result"]["limit"], json!({
+                    "kind":"live-frames","bound":"0","counter":"1",
+                    "field":"evaluation.live_occurrences","setting":"evaluation.live_occurrences"
+                }));
+            } else {
+                assert_eq!(result.exit_code, 0);
+                assert_eq!(outcome["value"], json!({"type":"integer","value":"7"}));
+            }
+        }
+    }
+}
+
 /// FR-531-AC-65/66/67: the production package-run route propagates its
 /// already-charged native ledger into the package model input before exact
 /// temporal source attribution reads the admitted use-location graph.

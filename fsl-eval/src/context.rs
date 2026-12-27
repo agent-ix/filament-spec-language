@@ -179,6 +179,16 @@ impl<'b> EvalContext<'b> {
         self.live_occurrences
     }
 
+    /// Session limits for an independent entry started under this context.
+    #[must_use]
+    pub const fn session_limits(&self) -> filament_eval::SessionLimits {
+        filament_eval::SessionLimits {
+            live_occurrences: self.live_occurrences,
+            held: 0,
+            held_frames: 0,
+        }
+    }
+
     /// Configure an evaluation route without replacing its storage or cancellation owner.
     #[must_use]
     #[implements("FR-255-AC-81")]

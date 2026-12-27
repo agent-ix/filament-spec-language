@@ -87,6 +87,8 @@ pub(crate) struct EntryFrame<'a, 'e> {
     state: KernelState<'a, 'e>,
     ops: &'a [Op<'a>],
     halt: Option<Halt>,
+    #[cfg(feature = "test-support")]
+    checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
 }
 
 /// The `repr(C)` offset of `EntryFrame::failed`.
@@ -123,6 +125,24 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
             ),
             ops,
             halt: None,
+            #[cfg(feature = "test-support")]
+            checkpoint: None,
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_checkpoint(
+        mut self,
+        checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
+    ) -> Self {
+        self.checkpoint = checkpoint;
+        self
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn observe(&self, checkpoint: crate::CallCheckpoint) {
+        if let Some(observe) = self.checkpoint {
+            observe(checkpoint);
         }
     }
 
@@ -185,12 +205,9 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         self.state.store_admitted_reference(value)
     }
 
-    /// Poll the original execution handle at the result-copy boundary.
-    pub(crate) fn poll_result(&self) -> Result<(), Stop> {
-        match self.state.exec().bounds().cancel().cause() {
-            Some(cause) => Err(Stop::Cancelled { cause }),
-            None => Ok(()),
-        }
+    /// The original execution handle at the result-copy boundary.
+    pub(crate) fn cancel(&self) -> &filament_exact::Cancel {
+        self.state.exec().bounds().cancel()
     }
 
     /// Copy the exact value returned in the result register under the
@@ -251,7 +268,11 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
         return 0;
     }
     match frame.state.run(op, a, b) {
-        Ok(value) => value,
+        Ok(value) => {
+            #[cfg(feature = "test-support")]
+            frame.observe(crate::CallCheckpoint::KernelOperation);
+            value
+        }
         Err(KernelHalt::Stop(stop)) => {
             let record = frame.state.stop_record(Some(&stop));
             frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));

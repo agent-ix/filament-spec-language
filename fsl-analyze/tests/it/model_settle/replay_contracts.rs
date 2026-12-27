@@ -174,7 +174,7 @@ fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mism
     ));
 }
 
-#[trace("FR-127-AC-1", "FR-128-AC-6")]
+#[trace("FR-127-AC-1", "FR-128-AC-6", "TC-721", "FR-255-AC-81")]
 #[test]
 fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcomes() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -242,12 +242,18 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
         &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
-    assert!(matches!(
-        settled.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
-                && stop.bound == Some(1)
-    ));
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = settled.value().native_value() else {
+        panic!("the reached state limit keeps the original typed stop");
+    };
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(1));
+    assert!(stop.needed.is_none());
+    let wire = serde_json::to_value(stop.wire::<(), _>(|_| ())).unwrap();
+    assert!(wire["needed"].is_null());
+    let decoded = fsl_replay_spine::spine::native_result::read_result_entry_stop(&wire).unwrap();
+    assert_eq!(decoded.setting, stop.setting);
+    assert_eq!(decoded.bound, stop.bound);
+    assert_eq!(decoded.needed, stop.needed);
     assert_eq!(settled.label(), ResultLabel::Failed);
     assert_eq!(settled.execution(), Execution::ResourceIncomplete);
     assert_eq!(settled.truth(), Truth::Unavailable);

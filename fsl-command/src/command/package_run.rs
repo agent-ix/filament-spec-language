@@ -1822,6 +1822,7 @@ fn selected_identities(
 pub(super) fn execute(mut prepared: PreparedPackageRun) -> Result<RunResult> {
     let deadline = prepared.deadline.take().expect("the split route owns its intake deadline");
     deadline.run(|deadline| {
+        super::poll_cancel(deadline.cancel())?;
         super::publish_run_result(execute_inner(prepared, None, deadline.cancel()), deadline)
     })
 }
@@ -1862,10 +1863,7 @@ fn execute_inner(
         sources,
         ..
     } = prepared;
-    let bounds = route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        execution_cancel,
-    );
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), execution_cancel);
     let mut route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(

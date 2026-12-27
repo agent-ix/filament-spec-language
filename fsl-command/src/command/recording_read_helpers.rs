@@ -211,7 +211,9 @@ pub(super) fn kernel_record(
     StopRecord::from_kernel(stop.clone(), storage_setting(class))
 }
 
-pub(super) fn kernel_stop_details(stop: &filament_exact::Stop) -> serde_json::Map<String, serde_json::Value> {
+pub(super) fn kernel_stop_details(
+    stop: &filament_exact::Stop,
+) -> serde_json::Map<String, serde_json::Value> {
     use filament_exact::{Needed, PhysicalStop, Stop};
     use serde_json::{json, Map};
 
@@ -244,7 +246,9 @@ pub(super) fn kernel_stop_details(stop: &filament_exact::Stop) -> serde_json::Ma
 
 // Recording headers keep their existing fields while naming the same
 // configured owner and quantity as the portable stop.
-fn configured_kernel_stop(stop: &filament_exact::Stop) -> Option<(&'static str, u64, filament_exact::Needed)> {
+fn configured_kernel_stop(
+    stop: &filament_exact::Stop,
+) -> Option<(&'static str, u64, filament_exact::Needed)> {
     let record = kernel_record(stop).ok()?;
     Some((record.setting?, record.bound?, record.needed?.amount))
 }

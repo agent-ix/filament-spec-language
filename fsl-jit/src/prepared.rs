@@ -97,6 +97,8 @@ struct Compiled {
 /// ```
 pub struct PreparedJit<'p> {
     package: &'p CheckedPackage,
+    #[cfg(feature = "test-support")]
+    call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     ops: Vec<Op<'p>>,
@@ -104,6 +106,16 @@ pub struct PreparedJit<'p> {
     // The Send-only Cranelift module keeps executable memory mapped. Calls
     // use finalized entries directly, without taking this mutex. Drop last.
     _machine: Option<Mutex<Machine>>,
+}
+
+/// Reached boundaries of one prepared invocation.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum CallCheckpoint {
+    /// One native kernel operation succeeded.
+    KernelOperation,
+    /// The actual native result was copied.
+    ResultCopied,
 }
 
 /// A callable entry of a [`PreparedJit`], valid while the value is borrowed.
@@ -164,6 +176,8 @@ fn refused_prepared<'p>(
 ) -> PreparedJit<'p> {
     PreparedJit {
         package,
+        #[cfg(feature = "test-support")]
+        call_checkpoint: None,
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
         ops: Vec::new(),
@@ -187,6 +201,9 @@ impl Jit {
         }
         if !executable_memory_permitted() {
             return Ok(refused_prepared(package, entries));
+        }
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
         }
         let mut meter = PrepareSteps::new(limits, cancel);
         // Executable-memory refusal applies to every selected entry: the JIT
@@ -373,6 +390,8 @@ impl Jit {
         }
         Ok(PreparedJit {
             package,
+            #[cfg(feature = "test-support")]
+            call_checkpoint: None,
             compiled,
             compiled_clauses,
             ops,
@@ -800,6 +819,8 @@ impl<'p> PreparedJit<'p> {
             live,
             live_limit,
         );
+        #[cfg(feature = "test-support")]
+        let frame = frame.with_checkpoint(self.call_checkpoint.as_deref());
         let evaluation = drive(
             compiled,
             arguments,
@@ -1001,16 +1022,40 @@ fn registers(
 
 #[implements("FR-560-AC-2", "FR-294-AC-9")]
 fn result_value(compiled: &Compiled, frame: &EntryFrame<'_, '_>) -> Result<Option<Value>, Stop> {
-    frame.poll_result()?;
-    let value = if compiled.result_is_boolean {
-        Some(Value::Boolean(frame.result() != 0))
-    } else if compiled.result_is_integer {
-        Some(Value::Integer(Integer::from(frame.result())))
-    } else {
-        frame.result_value()?
-    };
-    frame.poll_result()?;
+    copy_result(frame.cancel(), || {
+        let value = if compiled.result_is_boolean {
+            Some(Value::Boolean(frame.result() != 0))
+        } else if compiled.result_is_integer {
+            Some(Value::Integer(Integer::from(frame.result())))
+        } else {
+            frame.result_value()?
+        };
+        #[cfg(feature = "test-support")]
+        frame.observe(CallCheckpoint::ResultCopied);
+        Ok(value)
+    })
+}
+
+fn copy_result<T>(cancel: &Cancel, copy: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
+    let poll = || cancel.cause().map_or(Ok(()), |cause| Err(Stop::Cancelled { cause }));
+    poll()?;
+    let value = copy()?;
+    poll()?;
     Ok(value)
+}
+
+#[cfg(feature = "test-support")]
+impl PreparedJit<'_> {
+    /// Observe reached work on this prepared value. The observer must not panic
+    /// because native kernel checkpoints execute through the generated ABI.
+    #[doc(hidden)]
+    pub fn with_call_checkpoint(
+        mut self,
+        observe: impl Fn(CallCheckpoint) + Send + Sync + 'static,
+    ) -> Self {
+        self.call_checkpoint = Some(Box::new(observe));
+        self
+    }
 }
 
 /// Builds the fault returned while preparing executable entries.

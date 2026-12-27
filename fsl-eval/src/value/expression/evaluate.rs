@@ -233,13 +233,14 @@ pub(super) fn short_circuit(connective: &Connective, left: bool) -> Option<bool>
     }
 }
 
-/// The original independent protocol-expression invocation policy. Ordinary
-/// source and prepared-reader calls already use this native Session default;
-/// factoring it makes that SAME policy available to the explicit diagnostic
-/// caller. It is not a scalar-derived limit or an accounting allowance.
+/// The independent protocol-expression diagnostic budget starts at the
+/// registry's default. Ordinary evaluator calls use their resolved context.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(crate) fn native_protocol_session_policy() -> SessionLimits {
-    SessionLimits::default()
+    SessionLimits {
+        live_occurrences: fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES,
+        ..SessionLimits::default()
+    }
 }
 
 /// Find an admitted object without invoking recursive ordering of its

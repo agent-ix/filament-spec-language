@@ -23,7 +23,8 @@ const SOURCE: &str = "function seq using v(xs: Sequence<Boolean>[0, 64]): Boolea
      function big using v(xs: Sequence<Boolean>[0, 100000]): Boolean pure { false }\n\
      function digit using v(x: Int[0, 9]): Boolean pure { false }\n\
      function ratio using v(x: Rational[-3, 7; 1, 12]): Boolean pure { false }\n\
-     function money using v(d: Decimal[0, 100; 0, 2; exact]): Boolean pure { false }\n";
+     function money using v(d: Decimal[0, 100; 0, 2; exact]): Boolean pure { false }\n\
+     function nullary using v(): Boolean pure { false }\n";
 
 struct Unit {
     source: String,
@@ -252,6 +253,7 @@ fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     let stop = pre_call(&result);
     assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueOccurrence));
+    assert!(result.as_ref().unwrap().stop().is_none(), "no evaluator stop");
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, occurrences - 1);
@@ -259,6 +261,36 @@ fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     let mut at_bound = unit.request("seq", vec![booleans(count)]);
     at_bound.value_limits.value_occurrences = occurrences;
     assert_reproduced(&run(at_bound));
+}
+
+#[test]
+#[trace("FR-255-AC-81")]
+fn a_replayed_call_resolves_and_round_trips_its_live_occurrence_stop() {
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+
+    let unit = unit();
+    for bound in [0, 1] {
+        let mut wire = unit.request("nullary", vec![]);
+        wire.stage_limits.insert("evaluation.live_occurrences".to_owned(), bound);
+        let outcome = run(wire).expect("the live-occurrence override admits");
+        if bound == 0 {
+            assert_eq!(outcome.category(), Category::Incomplete);
+            assert!(outcome.pre_call_limit().is_none());
+            let record = outcome.stop().expect("an evaluation stop");
+            let json = serde_json::to_value(record.wire::<(), _>(|_| ())).unwrap();
+            let decoded = fsl_replay_spine::spine::native_result::read_result_entry_stop(&json)
+                .expect("the production strict reader accepts the projected stop");
+            assert_eq!(decoded.cause, StopCause::LiveFrames);
+            assert_eq!(decoded.setting, Some("evaluation.live_occurrences"));
+            assert_eq!(decoded.bound, Some(0));
+            assert_eq!(decoded.needed, Some(StopNeeded {
+                amount: filament_exact::Needed::Exact(1),
+                unit: StopUnit::Frames,
+            }));
+        } else {
+            assert_reproduced(&Ok(outcome));
+        }
+    }
 }
 
 fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {

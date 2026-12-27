@@ -3,7 +3,7 @@
 
 use std::num::NonZeroU64;
 
-use filament_eval::{CallFailure, FamilyOutcome, StopAtStep};
+use filament_eval::{CallFailure, StopAtStep};
 use filament_exact::{Bounds, Cancel, CancelCause, Outcome, Stop};
 use ix_trace_rs::trace;
 
@@ -296,7 +296,7 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
         .expect("non-tail recursion completes on the limited native stack");
 }
 
-#[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20")]
+#[trace("FR-1056-AC-3", "FR-098-AC-27", "FR-100-AC-20", "FR-294-AC-9")]
 #[test]
 fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellation() {
     let package = package_of(
@@ -307,28 +307,31 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
     let prepared = prepare(&package, &["recursive_total"]);
     let arguments = [int(32)];
 
-    // A stop injected inside the recursion is a cancellation that keeps the
-    // open frames of the recursion when it arose, and the next call is clean.
-    let at = Some(StopAtStep {
-        step: NonZeroU64::new(40).expect("a step"),
-        cause: CancelCause::Requested,
-    });
-    let stopped = jitted_stopping(
-        &prepared,
-        &package,
-        "recursive_total",
-        &arguments,
-        ROOMY,
-        filament_eval::SessionLimits::default(),
-        at,
-    );
-    assert!(stopped.cancelled, "{}", stopped.result);
-    let record = stopped.stop.expect("a stop carries its record");
-    assert_eq!(record.steps, 40);
-    assert!(
-        record.frames.len() > 1,
-        "a recursive stop retains its open frames: {record:?}"
-    );
+    // A reached dispatch boundary retains the cause and open native frames.
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let at = Some(StopAtStep {
+            step: NonZeroU64::new(40).expect("a step"),
+            cause,
+        });
+        let stopped = jitted_stopping(
+            &prepared,
+            &package,
+            "recursive_total",
+            &arguments,
+            ROOMY,
+            filament_eval::SessionLimits::default(),
+            at,
+        );
+        assert!(stopped.cancelled, "{}", stopped.result);
+        let record = stopped.stop.expect("a stop carries its record");
+        assert_eq!(record.steps, 40);
+        assert!(matches!(record.canonical.as_ref().map(|common| common.cause),
+            Some(found) if found == filament_exact::StopCause::from(cause)));
+        assert!(
+            record.frames.len() > 1,
+            "a recursive stop retains its open frames: {record:?}"
+        );
+    }
     let expected = interpreted(&package, "recursive_total", &arguments, ROOMY);
     let again = jitted(&prepared, &package, "recursive_total", &arguments, ROOMY);
     assert_eq!(again.result, expected.result);
@@ -342,29 +345,6 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
         Err(CallFailure::Cancelled(CancelCause::Requested))
     ));
 
-    // A cancellation requested from another thread while the recursion runs
-    // stops it with a cancellation, never a verdict.
-    let cancel = Cancel::new();
-    let cancel_for_thread = cancel.clone();
-    let canceller = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        cancel_for_thread.cancel(CancelCause::Requested);
-    });
-    let stopped = call_under(&prepared, &cancel, 1_000_000);
-    canceller
-        .join()
-        .expect("the cancellation request completes");
-    let cancelled = match &stopped {
-        Err(CallFailure::Cancelled(CancelCause::Requested)) => true,
-        Ok(evaluation) => matches!(
-            evaluation.outcome,
-            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        ),
-        Err(error) => panic!("unexpected refusal while checking cancellation: {error:?}"),
-    };
-    assert!(cancelled, "{stopped:?}");
     assert!(
         jitted(&prepared, &package, "recursive_total", &[int(4)], ROOMY)
             .result

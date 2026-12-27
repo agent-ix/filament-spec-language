@@ -8171,6 +8171,7 @@ pub fn execute_tl_lowering(
     let sources = prepared.sources.clone();
     let deadline = prepared.deadline.take().expect("the split route owns its intake deadline");
     deadline.run(|deadline| {
+        poll_cancel(deadline.cancel())?;
         publish_run_result(execute_lowering(prepared, deadline.cancel()), deadline)
     })
     .map_err(|cause| {
