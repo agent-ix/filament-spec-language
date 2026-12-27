@@ -762,6 +762,7 @@ enum Rule {
     AciSimp,
     AndSimplify,
     ImpliesSimplify,
+    CompSimplify,
     Bind,
     Subproof,
 }
@@ -831,6 +832,7 @@ const CHECKED: &[(&str, Rule)] = &[
     ("aci_simp", Rule::AciSimp),
     ("and_simplify", Rule::AndSimplify),
     ("implies_simplify", Rule::ImpliesSimplify),
+    ("comp_simplify", Rule::CompSimplify),
 ];
 
 /// The checked rule `name` names, or `None` for an unchecked rule
@@ -1648,6 +1650,8 @@ impl AtomRelation {
 enum RareRewrite {
     BoolDoubleNotElim,
     BoolEqFalse,
+    BoolEqTrue,
+    BoolImplFalse,
     EqSymm,
     ArithElimLt,
     ArithElimLeq,
@@ -1663,6 +1667,8 @@ impl RareRewrite {
         match text.strip_prefix('"')?.strip_suffix('"')? {
             "bool-double-not-elim" => Some(Self::BoolDoubleNotElim),
             "bool-eq-false" => Some(Self::BoolEqFalse),
+            "bool-eq-true" => Some(Self::BoolEqTrue),
+            "bool-impl-false1" => Some(Self::BoolImplFalse),
             "eq-symm" => Some(Self::EqSymm),
             "arith-elim-lt" => Some(Self::ArithElimLt),
             "arith-elim-leq" => Some(Self::ArithElimLeq),
@@ -1680,7 +1686,13 @@ fn counts_expanded_edges(rule: &str, args: &[Rc<Term>]) -> bool {
             args.first().map(Rc::as_ref),
             Some(Term::Symbol(name)) if RareRewrite::from_quoted(name).is_some()
         ),
-        Some(Rule::Evaluate | Rule::AciSimp | Rule::AndSimplify | Rule::ImpliesSimplify) => true,
+        Some(
+            Rule::Evaluate
+            | Rule::AciSimp
+            | Rule::AndSimplify
+            | Rule::ImpliesSimplify
+            | Rule::CompSimplify,
+        ) => true,
         _ => false,
     }
 }
@@ -1908,7 +1920,8 @@ impl Step {
             | Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
-            | Rule::ImpliesSimplify => {
+            | Rule::ImpliesSimplify
+            | Rule::CompSimplify => {
                 if self.closes.is_some() {
                     return Ok(Check::Fails);
                 }
@@ -1916,6 +1929,7 @@ impl Step {
                     Rule::RareRewrite => self.rare_rewrite(context, query, ctx),
                     Rule::Evaluate => self.evaluate(ctx),
                     Rule::AciSimp => self.aci_simp(query, ctx),
+                    Rule::CompSimplify if context.is_empty() => self.comp_simplify(ctx),
                     Rule::AndSimplify | Rule::ImpliesSimplify if context.is_empty() => {
                         self.simplify_false_operand(rule, ctx)
                     }
@@ -2017,7 +2031,11 @@ impl Step {
         // These rules rely on global sorts, which anchor arguments can shadow.
         if matches!(
             name,
-            RareRewrite::BoolEqFalse | RareRewrite::EqSymm | RareRewrite::ArithLeqNorm
+            RareRewrite::BoolEqFalse
+                | RareRewrite::BoolEqTrue
+                | RareRewrite::BoolImplFalse
+                | RareRewrite::EqSymm
+                | RareRewrite::ArithLeqNorm
         ) && !context.is_empty()
         {
             return Ok(Check::Undecided);
@@ -2039,7 +2057,10 @@ impl Step {
         }
         if matches!(
             name,
-            RareRewrite::BoolDoubleNotElim | RareRewrite::BoolEqFalse
+            RareRewrite::BoolDoubleNotElim
+                | RareRewrite::BoolEqFalse
+                | RareRewrite::BoolEqTrue
+                | RareRewrite::BoolImplFalse
         ) && matches!(arguments, [operand] if sort_of(operand, query, &mut Vec::new()) != Ok(Sort::Bool))
         {
             return Ok(Check::Undecided);
@@ -2053,6 +2074,16 @@ impl Step {
                 let falsity = Rc::new(Term::Symbol("false".into()));
                 let equality = Term::app("=", vec![operand.clone(), falsity]);
                 self.equality_is(&equality, &Term::not(operand))
+            }
+            (RareRewrite::BoolEqTrue, [operand]) => {
+                let truth = Rc::new(Term::Symbol("true".into()));
+                let equality = Term::app("=", vec![operand.clone(), truth]);
+                self.equality_is(&equality, operand)
+            }
+            (RareRewrite::BoolImplFalse, [operand]) => {
+                let falsity = Rc::new(Term::Symbol("false".into()));
+                let implication = Term::app("=>", vec![operand.clone(), falsity]);
+                self.equality_is(&implication, &Term::not(operand))
             }
             (RareRewrite::EqSymm, [left, right]) => {
                 let left_sort = sort_of(left, query, &mut Vec::new());
@@ -2172,6 +2203,26 @@ impl Step {
                 (left_result.as_ref() == Some(right) || right_result.as_ref() == Some(left)).into()
             }
         })
+    }
+
+    #[implements("FR-314-AC-21")]
+    fn comp_simplify(&self, ctx: &EvalContext<'_>) -> Result<Check, Interrupt> {
+        if !self.premises.is_empty() || !self.args.is_empty() {
+            return Ok(Check::Fails);
+        }
+        self.admit_work(ctx)?;
+        let Some((left, right)) = self.equality() else {
+            return Ok(Check::Fails);
+        };
+        let (Some((left_op, [a, b])), Some((right_op, [c, d]))) =
+            (comparison(left), comparison(right))
+        else {
+            return Ok(Check::Undecided);
+        };
+        if !matches!((left_op, right_op), (Op::Ge, Op::Le) | (Op::Le, Op::Ge)) {
+            return Ok(Check::Undecided);
+        }
+        Ok((a == d && b == c).into())
     }
 
     fn aci_simp(&self, query: &Query, ctx: &EvalContext<'_>) -> Result<Check, Interrupt> {
@@ -2585,8 +2636,14 @@ impl Step {
             // the route.
             Rule::LaGeneric | Rule::LaTautology => false,
             Rule::LaDisequality => {
+                // cvc5 can emit the arithmetic tautology as one disjunction,
+                // then split it with an explicit `or` step.
+                let disjuncts = match clause {
+                    [literal] => literal.args_of("or").unwrap_or(clause),
+                    _ => clause,
+                };
                 no_premises
-                    && match clause {
+                    && match disjuncts {
                         [eq, first, second] => {
                             eq.args_of("=").and_then(two).is_some_and(|[a, b]| {
                                 let le = |x: &Rc<Term>, y: &Rc<Term>| {
@@ -2620,7 +2677,8 @@ impl Step {
             | Rule::Evaluate
             | Rule::AciSimp
             | Rule::AndSimplify
-            | Rule::ImpliesSimplify => false,
+            | Rule::ImpliesSimplify
+            | Rule::CompSimplify => false,
         }
     }
 
@@ -3271,7 +3329,6 @@ mod tests {
         proof.outcome(query, &root.ctx()).map_err(|_| ())
     }
 
-
     const A: &str = "(> x 0)";
 
     fn query() -> Query {
@@ -3559,7 +3616,10 @@ mod tests {
           (step t69 (cl (= @p_62 @p_40)) :rule aci_simp)\n\
           (step t96 (cl (= @p_1 @p_25)) :rule rare_rewrite :args (\"arith-leq-norm\" x 2))\n\
           (step t97 (cl (= @p_23 3)) :rule evaluate)\n\
-          (step t104 (cl @p_29) :rule rare_rewrite :args (\"arith-elim-leq\" 0 x))\n";
+          (step t104 (cl @p_29) :rule rare_rewrite :args (\"arith-elim-leq\" 0 x))\n\
+          (step t105 (cl (= (= b true) b)) :rule rare_rewrite :args (\"bool-eq-true\" b))\n\
+          (step t106 (cl (= (=> b false) (not b))) :rule rare_rewrite :args (\"bool-impl-false1\" b))\n\
+          (step t107 (cl @p_29) :rule comp_simplify)\n";
         let Reading::Read(proof) = read_proof(proof.as_bytes(), &query) else {
             panic!("target named rewrite proof reads");
         };
@@ -3582,6 +3642,10 @@ mod tests {
             "(step t0 (cl (= (<= 0 x) (>= y 0))) :rule rare_rewrite :args (\"arith-elim-leq\" 0 x))",
             "(step t0 (cl (= (<= x 1) (not (>= x 3)))) :rule rare_rewrite :args (\"arith-leq-norm\" x 1))",
             "(step t0 (cl (= (= x y) true)) :rule rare_rewrite :args (\"eq-refl\" x))",
+            "(step t0 (cl (= (= b true) (not b))) :rule rare_rewrite :args (\"bool-eq-true\" b))",
+            "(step t0 (cl (= (=> b false) b)) :rule rare_rewrite :args (\"bool-impl-false1\" b))",
+            "(step t0 (cl (= (>= x 0) (<= 0 y))) :rule comp_simplify)",
+            "(step t0 (cl @p_29) :rule comp_simplify :args (0))",
             "(step t0 (cl (= (+ 1 1) 3)) :rule evaluate)",
             "(step t0 (cl (= (and b true) (or b true))) :rule aci_simp)",
         ] {
@@ -3637,6 +3701,41 @@ mod tests {
             panic!("non-Boolean double-not vector reads");
         };
         assert_eq!(invalid_step(&proof, &query), Ok(Some(0)));
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    fn la_disequality_checks_the_exact_flat_or_wrapped_clause() {
+        let query = read_query(
+            b"(set-logic QF_LIA) (declare-const x Int) (declare-const y Int)
+              (declare-const p Bool) (declare-const q Bool)
+              (assert (<= x y)) (check-sat)",
+        )
+        .unwrap();
+        for clause in [
+            "(= x y) (not (<= x y)) (not (<= y x))",
+            "(or (= x y) (not (<= x y)) (not (<= y x)))",
+            "(or (= x y) (not (<= y x)) (not (<= x y)))",
+        ] {
+            let input = format!("(step t (cl {clause}) :rule la_disequality)");
+            let Reading::Read(proof) = read_proof(input.as_bytes(), &query) else {
+                panic!("{input}");
+            };
+            assert_eq!(invalid_step(&proof, &query), Ok(None), "{input}");
+            assert_eq!(proof.not_refutation(), Some(0), "{input}");
+        }
+        for (input, invalid) in [
+            ("(step t (cl (or (= x y) (<= x y) (not (<= y x)))) :rule la_disequality)", 0),
+            ("(step t (cl (or (= x y) (not (<= x y)) (not (<= y 0)))) :rule la_disequality)", 0),
+            ("(step t (cl (or (= x y) (not (<= x y)))) :rule la_disequality)", 0),
+            ("(step t (cl (or (= p q) (not (<= p q)) (not (<= q p)))) :rule la_disequality)", 0),
+            ("(assume a (<= x y)) (step t (cl (or (= x y) (not (<= x y)) (not (<= y x)))) :rule la_disequality :premises (a))", 1),
+        ] {
+            let Reading::Read(proof) = read_proof(input.as_bytes(), &query) else {
+                panic!("{input}");
+            };
+            assert_eq!(invalid_step(&proof, &query), Ok(Some(invalid)), "{input}");
+        }
     }
 
     #[trace("TC-893", "FR-314-AC-21")]
