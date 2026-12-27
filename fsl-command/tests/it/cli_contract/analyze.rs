@@ -923,15 +923,23 @@ fn typed_product_retained_byte_stop(path: &std::path::Path) {
         })
         .sum();
 
-    let ((off, off_events), off_charges) = run(Packing::Off, Some(needed - 1));
-    let ((auto, auto_events), auto_charges) = run(Packing::Auto, Some(needed - 1));
+    let bound = needed - 1;
+    let ((off, off_events), off_charges) = run(Packing::Off, Some(bound));
+    let ((auto, auto_events), auto_charges) = run(Packing::Auto, Some(bound));
     assert_eq!(off_events, ProductPackingEvents::default());
     assert_eq!(auto_events.charges_before_first_restore, Some(restored));
     assert_eq!(auto_charges, prefix);
     assert_eq!(off_charges, prefix);
+    let auto = auto.expect("analyze", "incomplete", 22);
+    assert_eq!(auto, off.expect("analyze", "incomplete", 22));
     assert_eq!(
-        auto.expect("analyze", "incomplete", 22),
-        off.expect("analyze", "incomplete", 22),
+        item_named(auto, "WithinCapacity")["record"]["cause"],
+        json!({
+            "kind": "limit-reached",
+            "limit": "retained_bytes",
+            "setting": "analysis.retained_bytes",
+            "value": bound,
+        }),
     );
 }
 
