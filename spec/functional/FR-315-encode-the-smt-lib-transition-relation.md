@@ -1500,11 +1500,13 @@ qualification disposition. The legacy encoding continues to use QF_LIA.
 
 The exact model entry reads atoms that passed the ordinary S3 checks,
 including the temporal definedness check. Direct Rational division requires
-proved nonzero and result-domain obligations at S3. Decimal division by an
-admitted nonzero literal can still encounter native `InexactDecimal`. That
-semantic refusal exercises the refusal case of qualification. Evidence for
-an actual `UndefinedEvaluation` must come from a separate admitted native
-undefined reading with its original locus and cause.
+proved nonzero and result-domain obligations at S3. The initial exact model
+fragment SHALL refuse function calls, including checked calls to potentially
+partial helpers. Decimal division by an admitted nonzero literal can still
+encounter native `InexactDecimal` and exercises the semantic refusal case.
+Before admitting helpers, qualification SHALL demonstrate an actual
+`UndefinedEvaluation` from an admitted helper on the model route and through
+FR-128, preserving its first native position, locus and cause.
 
 The candidate SHALL use QF_NIRA, with genuine Int terms and explicit
 `to_real` promotion at checked integer division into Rational. Copy zero
@@ -1533,8 +1535,9 @@ Qualification SHALL compare the same original model, initial rows, item
 and bounded inputs on the solver route and the independent native FR-126
 route. A native holds verdict requires complete coverage through the
 property cover or native terminal. A replayed solver path is additional
-evidence for refutations and native undefinedness. Retain native refusal,
-resource and solver failure evidence with their original causes.
+evidence for refutations. Retain native refusal, resource and solver failure
+evidence with their original causes. A source-checked model whose original
+package the native route refuses supplies no qualification evidence.
 
 ## Acceptance Criteria
 
@@ -1607,7 +1610,7 @@ resource and solver failure evidence with their original causes.
 | FR-315-AC-65 | Both probes execute over the same supplied tuple as native evaluation and distinguish true, false and reached semantic stops. The vectors cover every admitted exact numeric operation, canonical Rational membership, authored Decimal scales, Decimal representability, normalized coefficient bounds and guarded zero. Each no-value vector asserts its precise native cause independently. A wrong SMT encoding is detected. | Test |
 | FR-315-AC-66 | The exact request-wide candidate cap admits both probes, one fewer candidate refuses the pair, and higher successful limits produce byte-equal scripts. Canonical candidate ordering and equal Decimal value deduplication hold in the emitted predicates. | Test |
 | FR-315-AC-67 | A source-checked bounded exact model query emits mixed Int and Real terms, complete original initial rows and exact immutable frames. Two Decimal snapshots with equal magnitudes and different authored scales remain distinct. A later selector mutation to the other scale after a native transition is rejected. Exact-fit and one-short caps and legacy QF_LIA byte controls exercise the original caller limits. | Test |
-| FR-315-AC-68 | Native FR-126 independently covers bounded holds and no-value, and a later-step solver counterexample reproduces through FR-128. Earliest live undefinedness takes precedence over rejection at that position. Short nonterminal traces, semantic exact refusals and resource stops do not supply an undefined candidate. A supplied or rejected proof retains existing settlement policy, and absent qualification leaves production fenced. | Test |
+| FR-315-AC-68 | For the initial no-call fragment, native FR-126 independently covers bounded holds and refutation over the original admitted inputs, and a later-step solver counterexample reproduces through FR-128. S3 rejects a direct Rational divisor without a nonzero proof. The exact encoder refuses a checked partial helper call and nonlinear Int multiplication. Short nonterminal traces, semantic exact refusals and resource stops supply no undefined candidate. A supplied or rejected proof retains existing settlement policy, and absent qualification leaves production fenced. | Test |
 
 ## Dependencies
 
