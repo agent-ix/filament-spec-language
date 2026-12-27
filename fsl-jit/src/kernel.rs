@@ -31,7 +31,8 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
-    divide, DecimalOperationData, FrameArgumentData, Op, RationalOperationData, ShimOp,
+    divide, DecimalOperationData, DivideOperationData, EqualityOperationData, FrameArgumentData,
+    Op, OrderOperationData, RationalOperationData, ShimOp,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -856,6 +857,184 @@ impl KernelState<'_, '_> {
             self.exec.builder(),
         ))?;
         store(&mut self.values, self.exec, &Value::Integer(result))
+    }
+
+    pub(crate) fn run_divide(
+        &mut self,
+        data: &DivideOperationData,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let left = integer_operand(operands, &self.values, a, 0)?;
+        let right = integer_operand(operands, &self.values, b, 1)?;
+        let outcome = divide(
+            data.operator,
+            data.selection.as_ref(),
+            left.integer()?,
+            right.integer()?,
+            self.exec,
+        )
+        .ok_or(Halt::Fault("jit-division-selection-missing"))?;
+        store(
+            &mut self.values,
+            self.exec,
+            &Value::Integer(completed(outcome)?),
+        )
+    }
+
+    pub(crate) fn run_exact_divide(
+        &mut self,
+        domain: &RationalDomain,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let left = integer_operand(operands, &self.values, a, 0)?;
+        let right = integer_operand(operands, &self.values, b, 1)?;
+        let left = Rational::from_parts(
+            left.integer()?,
+            &Integer::one(),
+            self.exec.bounds(),
+            self.exec.builder(),
+        )?;
+        let right = Rational::from_parts(
+            right.integer()?,
+            &Integer::one(),
+            self.exec.bounds(),
+            self.exec.builder(),
+        )?;
+        let result = completed(evaluate_rational_arithmetic(
+            RationalArithmetic::Divide(&left, &right),
+            Some(domain),
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        store(&mut self.values, self.exec, &Value::Rational(result))
+    }
+
+    pub(crate) fn run_order(
+        &mut self,
+        data: &OrderOperationData,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let storage = self.exec.builder();
+        let outcome = match data.kind {
+            OrderedKind::Integers => {
+                let left = integer_operand(operands, &self.values, a, 0)?;
+                let right = integer_operand(operands, &self.values, b, 1)?;
+                order_numbers(
+                    data.operator,
+                    OrderedOperands::Integers(left.integer()?, right.integer()?),
+                    self.exec.bounds(),
+                    storage,
+                )
+            }
+            OrderedKind::Rationals => {
+                let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
+                order_numbers(
+                    data.operator,
+                    OrderedOperands::Rationals(rational(&left)?, rational(&right)?),
+                    self.exec.bounds(),
+                    storage,
+                )
+            }
+            OrderedKind::Decimals => {
+                let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
+                order_numbers(
+                    data.operator,
+                    OrderedOperands::Decimals(decimal(&left)?, decimal(&right)?),
+                    self.exec.bounds(),
+                    storage,
+                )
+            }
+            OrderedKind::Texts => {
+                let (left, right) = (held(&self.values, a)?, held(&self.values, b)?);
+                let Value::Text(left) = &*left else {
+                    return Err(Halt::Fault("jit-left-text-handle-is-valid"));
+                };
+                let Value::Text(right) = &*right else {
+                    return Err(Halt::Fault("jit-right-text-handle-is-valid"));
+                };
+                let operator = match data.operator {
+                    filament_exact::OrderingOperator::Less => {
+                        filament_exact::ComparisonOperator::Less
+                    }
+                    filament_exact::OrderingOperator::LessOrEqual => {
+                        filament_exact::ComparisonOperator::LessOrEqual
+                    }
+                    filament_exact::OrderingOperator::Greater => {
+                        filament_exact::ComparisonOperator::Greater
+                    }
+                    filament_exact::OrderingOperator::GreaterOrEqual => {
+                        filament_exact::ComparisonOperator::GreaterOrEqual
+                    }
+                };
+                filament_exact::compare_text(operator, left, right, self.exec.bounds(), storage)
+                    .map_err(|_| Halt::Fault("jit-text-order-types-are-compatible"))?
+            }
+            _ => return Err(Halt::Fault("jit-order-kind-is-supported")),
+        };
+        Ok(i64::from(completed(outcome)?))
+    }
+
+    pub(crate) fn run_equality(
+        &mut self,
+        data: &EqualityOperationData<'_>,
+        operands: [Repr; 2],
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let left = scalar_operand(
+            operands,
+            &self.values,
+            (a, 0),
+            (data.left_boolean, data.left_integer),
+        )
+        .map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?;
+        let right = scalar_operand(
+            operands,
+            &self.values,
+            (b, 1),
+            (data.right_boolean, data.right_integer),
+        )
+        .map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?;
+        let holds = completed(data.checked.evaluate(
+            self.types,
+            left.get(),
+            right.get(),
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        Ok(i64::from(holds))
+    }
+
+    pub(crate) fn run_not(&mut self, value: i64) -> Result<i64, Halt> {
+        let result = completed(evaluate_boolean(
+            BooleanConnective::Not(value != 0),
+            self.exec.bounds(),
+        ))?;
+        Ok(i64::from(result))
+    }
+
+    pub(crate) fn run_connective(
+        &mut self,
+        connective: Connective,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let (left, right) = (a != 0, b != 0);
+        let decided = match connective {
+            Connective::And => BooleanConnective::And(left, right),
+            Connective::Or => BooleanConnective::Or(left, right),
+            Connective::Implies => BooleanConnective::Implies(left, right),
+        };
+        Ok(i64::from(completed(evaluate_boolean(
+            decided,
+            self.exec.bounds(),
+        ))?))
     }
 
     pub(crate) fn run_frame_start(&mut self, callee: &NodeKey) -> Result<i64, Halt> {

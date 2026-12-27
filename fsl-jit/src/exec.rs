@@ -487,6 +487,49 @@ typed_shim!(negate_shim, (), |state: &mut KernelState<'_, '_>,
                               _| {
     state.run_negate(record.meta.operands, a)
 });
+typed_shim!(
+    divide_shim,
+    crate::shim::DivideOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::DivideOperationData>,
+     a,
+     b| { state.run_divide(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    exact_divide_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_exact_divide(record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    order_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| { state.run_order(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    equality_shim,
+    crate::shim::EqualityOperationData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::EqualityOperationData<'static>>,
+     a,
+     b| { state.run_equality(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
+    state.run_not(a)
+});
+typed_shim!(
+    connective_shim,
+    filament_checked::node::Connective,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<filament_checked::node::Connective>,
+     a,
+     b| { state.run_connective(record.data, a, b) }
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -500,6 +543,12 @@ pub(crate) struct Shim {
     decimal_arithmetic: FuncId,
     decimal_negate: FuncId,
     negate: FuncId,
+    divide: FuncId,
+    exact_divide: FuncId,
+    order: FuncId,
+    equality: FuncId,
+    not: FuncId,
+    connective: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -542,6 +591,24 @@ impl Shim {
     }
     pub(crate) fn negate(&self) -> FuncId {
         self.negate
+    }
+    pub(crate) fn divide(&self) -> FuncId {
+        self.divide
+    }
+    pub(crate) fn exact_divide(&self) -> FuncId {
+        self.exact_divide
+    }
+    pub(crate) fn order(&self) -> FuncId {
+        self.order
+    }
+    pub(crate) fn equality(&self) -> FuncId {
+        self.equality
+    }
+    pub(crate) fn not(&self) -> FuncId {
+        self.not
+    }
+    pub(crate) fn connective(&self) -> FuncId {
+        self.connective
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -625,6 +692,12 @@ impl Machine {
         );
         builder.symbol("fsl_jit_decimal_negate", decimal_negate_shim as *const u8);
         builder.symbol("fsl_jit_negate", negate_shim as *const u8);
+        builder.symbol("fsl_jit_divide", divide_shim as *const u8);
+        builder.symbol("fsl_jit_exact_divide", exact_divide_shim as *const u8);
+        builder.symbol("fsl_jit_order", order_shim as *const u8);
+        builder.symbol("fsl_jit_equality", equality_shim as *const u8);
+        builder.symbol("fsl_jit_not", not_shim as *const u8);
+        builder.symbol("fsl_jit_connective", connective_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -705,6 +778,24 @@ impl Machine {
         let negate = module
             .declare_function("fsl_jit_negate", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let divide = module
+            .declare_function("fsl_jit_divide", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let exact_divide = module
+            .declare_function("fsl_jit_exact_divide", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let order = module
+            .declare_function("fsl_jit_order", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let equality = module
+            .declare_function("fsl_jit_equality", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let not = module
+            .declare_function("fsl_jit_not", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let connective = module
+            .declare_function("fsl_jit_connective", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -766,6 +857,12 @@ impl Machine {
                 decimal_arithmetic,
                 decimal_negate,
                 negate,
+                divide,
+                exact_divide,
+                order,
+                equality,
+                not,
+                connective,
                 frame_start,
                 frame_argument,
                 frame_enter,

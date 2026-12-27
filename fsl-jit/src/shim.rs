@@ -55,6 +55,24 @@ pub(crate) struct DecimalOperationData<'p> {
     pub(crate) target: &'p filament_exact::DecimalType,
 }
 
+pub(crate) struct DivideOperationData {
+    pub(crate) operator: filament_checked::node::IntegerDivisionOperator,
+    pub(crate) selection: Option<filament_checked::integer_division::AdmittedIntegerDivision>,
+}
+
+pub(crate) struct OrderOperationData {
+    pub(crate) operator: filament_exact::OrderingOperator,
+    pub(crate) kind: filament_checked::node::OrderedKind,
+}
+
+pub(crate) struct EqualityOperationData<'p> {
+    pub(crate) checked: &'p filament_semantic_value::declaration::CheckedEquality,
+    pub(crate) left_boolean: bool,
+    pub(crate) left_integer: bool,
+    pub(crate) right_boolean: bool,
+    pub(crate) right_integer: bool,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

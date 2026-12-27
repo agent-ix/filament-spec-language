@@ -93,6 +93,12 @@ pub(crate) fn emit<'g>(
             decimal_arithmetic_shim: shim.decimal_arithmetic(),
             decimal_negate_shim: shim.decimal_negate(),
             negate_shim: shim.negate(),
+            divide_shim: shim.divide(),
+            exact_divide_shim: shim.exact_divide(),
+            order_shim: shim.order(),
+            equality_shim: shim.equality(),
+            not_shim: shim.not(),
+            connective_shim: shim.connective(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -212,6 +218,12 @@ struct Emit<'b, 'm, 'g> {
     decimal_arithmetic_shim: FuncId,
     decimal_negate_shim: FuncId,
     negate_shim: FuncId,
+    divide_shim: FuncId,
+    exact_divide_shim: FuncId,
+    order_shim: FuncId,
+    equality_shim: FuncId,
+    not_shim: FuncId,
+    connective_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -802,6 +814,110 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
             Some(ShimOp::Kernel(fsl_plan::KernelOp::Negate))
         ) {
             return self.typed_call(self.negate_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::Divide {
+                    operator,
+                    selection,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.divide_shim,
+                crate::shim::DivideOperationData {
+                    operator: *operator,
+                    selection: selection.clone(),
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::ExactDivide(domain)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.exact_divide_shim,
+                *domain,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Order { operator, kind }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.order_shim,
+                crate::shim::OrderOperationData {
+                    operator: *operator,
+                    kind: *kind,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if let Some(Operation {
+            kind:
+                ShimOp::Kernel(fsl_plan::KernelOp::Equality {
+                    checked,
+                    left_boolean,
+                    left_integer,
+                    right_boolean,
+                    right_integer,
+                }),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.equality_shim,
+                crate::shim::EqualityOperationData {
+                    checked: *checked,
+                    left_boolean: *left_boolean,
+                    left_integer: *left_integer,
+                    right_boolean: *right_boolean,
+                    right_integer: *right_integer,
+                },
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
+        }
+        if matches!(
+            self.ops.get(id).map(|op| &op.kind),
+            Some(ShimOp::Kernel(fsl_plan::KernelOp::Not))
+        ) {
+            return self.typed_call(self.not_shim, (), operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::Connective(connective)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.connective_shim,
+                *connective,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
         }
         if let Some(Operation {
             kind: ShimOp::Frame(kind),
