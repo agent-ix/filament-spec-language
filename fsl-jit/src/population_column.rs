@@ -4,15 +4,13 @@
 use std::sync::LazyLock;
 
 use filament_exact::{
-    length_amount, Bounds, EffectiveId, Integer, ObjectReference, Stop, StorageBudget, Value,
-    ValueType,
+    length_amount, Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
+use fsl_eval::value::{IntegerColumn, IntegerSubtotal};
 use ix_trace_rs::implements;
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
-
-use fsl_plan::analysis::analysis;
 
 const MIN_PARALLEL_ROWS: usize = 4096;
 const SUM_CHUNK_ROWS: usize = 1024;
@@ -157,84 +155,44 @@ pub(super) fn direct_integer_sum(
     value_type: &ValueType,
     bounds: &Bounds,
 ) -> Option<i64> {
-    prepare_integer_sum(
-        elements,
-        value_type,
-        bounds,
-        population_pool(elements.len())?,
-    )
+    let column = IntegerColumn::scalars(elements);
+    column.exact_total(reduce_integer_column(column, bounds)?, value_type, bounds)
 }
 
-#[derive(Default)]
-struct SignedSubtotals {
-    negative: i128,
-    positive: i128,
-}
-
-impl SignedSubtotals {
-    fn merge(self, other: Self) -> Option<Self> {
-        Some(Self {
-            negative: self.negative.checked_add(other.negative)?,
-            positive: self.positive.checked_add(other.positive)?,
-        })
-    }
-}
-
-#[implements("FR-1077-AC-2")]
-fn prepare_integer_sum(
-    elements: &[Value],
-    value_type: &ValueType,
+pub(super) fn reduce_integer_column<'a>(
+    column: IntegerColumn<'a>,
     bounds: &Bounds,
-    pool: &ThreadPool,
-) -> Option<i64> {
-    if elements.is_empty()
-        || bounds.limits().value_occurrences == 0
-        || !matches!(value_type, ValueType::Integer | ValueType::Int(_))
-    {
+) -> Option<IntegerSubtotal<'a>> {
+    population_pool(column.len())?.install(|| reduce_range(column, bounds, 0, column.len()))
+}
+
+fn reduce_range<'a>(
+    column: IntegerColumn<'a>,
+    bounds: &Bounds,
+    start: usize,
+    end: usize,
+) -> Option<IntegerSubtotal<'a>> {
+    if bounds.cancel().cause().is_some() {
         return None;
     }
-    let subtotals = pool.install(|| {
-        elements
-            .par_chunks(SUM_CHUNK_ROWS)
-            .map(|chunk| {
-                // The canonical shim reports cancellation at its own dispatch.
-                if bounds.cancel().cause().is_some() {
-                    return None;
-                }
-                chunk
-                    .iter()
-                    .try_fold(SignedSubtotals::default(), |subtotal, value| {
-                        let Value::Integer(integer) = value else {
-                            return None;
-                        };
-                        let word = i128::from(analysis().to_i64(integer)?);
-                        subtotal.merge(SignedSubtotals {
-                            negative: word.min(0),
-                            positive: word.max(0),
-                        })
-                    })
-            })
-            .try_reduce(SignedSubtotals::default, SignedSubtotals::merge)
-    })?;
-    let low = Integer::from(i64::try_from(subtotals.negative).ok()?);
-    let high = Integer::from(i64::try_from(subtotals.positive).ok()?);
-    if low.magnitude_bits().max(high.magnitude_bits()) > bounds.limits().integer_bits {
-        return None;
+    let rows = end - start;
+    if rows <= SUM_CHUNK_ROWS {
+        return column.subtotal(start..end);
     }
-    if let ValueType::Int(interval) = value_type {
-        if interval.lower() > &low || &high > interval.upper() {
-            return None;
-        }
-    }
-    i64::try_from(subtotals.negative.checked_add(subtotals.positive)?).ok()
+    let middle = start + rows / 2;
+    let (left, right) = rayon::join(
+        || reduce_range(column, bounds, start, middle),
+        || reduce_range(column, bounds, middle, end),
+    );
+    left?.join(right?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use filament_exact::{
-        Cancel, CancelCause, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, StorageClass,
-        UniverseId,
+        Cancel, CancelCause, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
+        StorageClass, UniverseId,
     };
     use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
@@ -274,7 +232,11 @@ mod tests {
         for lanes in [2, 4] {
             let pool = ThreadPoolBuilder::new().num_threads(lanes).build().unwrap();
             for (words, value_type, expected) in cases {
-                let actual = prepare_integer_sum(&integers(words), value_type, &bounds, &pool);
+                let values = integers(words);
+                let column = IntegerColumn::scalars(&values);
+                let actual = pool
+                    .install(|| reduce_range(column, &bounds, 0, column.len()))
+                    .and_then(|proof| column.exact_total(proof, value_type, &bounds));
                 assert_eq!(actual, expected);
             }
         }

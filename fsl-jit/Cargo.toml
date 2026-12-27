@@ -36,6 +36,7 @@ test-support = []
 fsl-jit = { path = ".", features = ["test-support"] }
 fsl-qualification = { path = "../fsl-qualification", features = ["test-support"] }
 tempfile = "3.27.0"
+serde_json = "1.0.151"
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

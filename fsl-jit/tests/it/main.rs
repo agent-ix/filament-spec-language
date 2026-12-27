@@ -8,6 +8,7 @@ mod common;
 mod coverage;
 mod differential;
 mod lifecycle;
+mod named_object_sum;
 mod parallel_sum;
 mod parity;
 mod public_execution;
@@ -15,3 +16,5 @@ mod recursion;
 mod result_type;
 mod unsupported_calls;
 mod wide_integer_argument;
+
+const TEST_PACKAGE_NAME: &str = "population_columns";

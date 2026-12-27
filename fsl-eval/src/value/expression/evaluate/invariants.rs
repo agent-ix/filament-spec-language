@@ -152,6 +152,7 @@ fn collection(elements: Vec<Value>) -> ValueArc<CollectionValue> {
 fn iteration<'a>(node: CheckedNode<'a>) -> Box<Iteration<CheckedNode<'a>>> {
     Box::new(Iteration {
         node,
+        exact_total: None,
         state: IterationState {
             source: collection(vec![Value::Boolean(true)]),
             next: 0,

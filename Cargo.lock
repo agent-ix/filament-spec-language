@@ -1907,6 +1907,7 @@ dependencies = [
  "fsl-semantics",
  "ix-trace-rs",
  "rayon",
+ "serde_json",
  "tempfile",
 ]
 

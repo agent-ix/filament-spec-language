@@ -4117,8 +4117,56 @@ pub(crate) fn evaluate_source_clause_with_observation(
     ctx: &mut EvalContext<'_>,
     limits: Option<ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_source_clause(
+        package, clause, observations, types, session, ctx,
+        ClauseObservationOptions { consequents: limits, named_integer_sum: None },
+    )
+}
+
+struct ClauseObservationOptions {
+    consequents: Option<ConsequentObservationLimits>,
+    named_integer_sum: Option<super::IntegerColumnReducer>,
+}
+
+/// Evaluate a checked clause on its native route with an optional exact
+/// column reducer. Admission, reads, stops and evidence stay with the native
+/// clause evaluator.
+///
+/// # Errors
+/// The native clause evaluation's original failure.
+#[implements("FR-1077-AC-1", "FR-1077-AC-2")]
+pub fn evaluate_clause_with_named_integer_sum(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    ctx: &mut EvalContext<'_>,
+    reducer: super::IntegerColumnReducer,
+) -> Result<ClauseEvaluation, CallFailure> {
+    let named_integer_sum = observations
+        .current
+        .is_some()
+        .then_some(reducer)
+        .filter(|_| observations.pre.is_none() && observations.post.is_none());
+    evaluate_source_clause(
+        package, clause, observations, None, SessionLimits::default(), ctx,
+        ClauseObservationOptions { consequents: None, named_integer_sum },
+    )
+}
+
+fn evaluate_source_clause(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: Option<&TypeEnvironment>,
+    session: SessionLimits,
+    ctx: &mut EvalContext<'_>,
+    options: ClauseObservationOptions,
+) -> Result<ClauseEvaluation, CallFailure> {
     let mut setup = ClauseSetup::of(package, clause, observations, ctx)?;
-    setup.trail.consequents = limits.map(ConsequentObservation::new);
+    setup.trail.consequents = options.consequents.map(ConsequentObservation::new);
+    let named_integer_sum = options.named_integer_sum.filter(|_| {
+        setup.declaration.observation() == filament_checked::model::observation::Observation::Current
+    });
     let identity = setup.declaration.identity();
     // FR-380-AC-7: an observation listing more objects of a bounded
     // population the clause ranges over than its maximum refuses before
@@ -4147,6 +4195,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
     )
     .with_type_environment(types)
     .with_checked_population_bounds(bounds)
+    .with_named_integer_sum(named_integer_sum)
     .with_reference_origins(setup.reference_origins);
     let evaluation = evaluate_declaration(
         S6aFamilyKind::ProtocolClause,

@@ -29,6 +29,26 @@ mod shim;
 pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
 
+/// Evaluate a checked state clause with optional CPU column reduction. All
+/// field reads and clause evidence are produced by the native evaluator.
+///
+/// # Errors
+/// The native clause route's original evaluation failure.
+pub fn evaluate_clause_with_population_columns(
+    package: &fsl_package::CheckedPackage,
+    clause: &fsl_foundation::QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
+) -> Result<fsl_eval::value::ClauseEvaluation, filament_eval::CallFailure> {
+    fsl_eval::value::evaluate_clause_with_named_integer_sum(
+        package,
+        clause,
+        observations,
+        ctx,
+        population_column::reduce_integer_column,
+    )
+}
+
 #[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;
 #[cfg(feature = "test-support")]

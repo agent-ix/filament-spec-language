@@ -1144,6 +1144,7 @@ enum Anchor {
 struct Iteration<N> {
     node: N,
     state: IterationState,
+    exact_total: Option<i64>,
     source_origins: ReferenceOrigins,
     population_origin: Option<ReferenceOrigins>,
     stable_sequence: bool,
@@ -1170,6 +1171,7 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     world: World<'a>,
     objects: &'a ObjectEnvironment,
     checked_population_bounds: Option<CheckedBounds<'a>>,
+    named_integer_sum: Option<crate::value::IntegerColumnReducer>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1472,6 +1474,14 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self
     }
 
+    pub(crate) fn with_named_integer_sum(
+        mut self,
+        reducer: Option<crate::value::IntegerColumnReducer>,
+    ) -> Self {
+        self.named_integer_sum = reducer;
+        self
+    }
+
     /// Register the formed `unit` in this evaluation's scope.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn form_unit(
@@ -1605,6 +1615,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             world,
             objects,
             checked_population_bounds: None,
+            named_integer_sum: None,
             clock_declarations: clocks.cloned(),
             pre_objects,
             diagnostic_points: None,
@@ -7112,6 +7123,51 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         Ok(Spec::new(shape, node.value_type()))
     }
 
+    #[implements("FR-1077-AC-1", "FR-1077-AC-2")]
+    fn named_field_total(&self, node: N, elements: &[Value]) -> Option<i64> {
+        use filament_checked::model::observation::Observation;
+
+        let reduce = self.named_integer_sum?;
+        // Only the ordinary current observation uses its own immutable object
+        // closure without receiver substitution or a metered location lookup.
+        if self.anchor != Anchor::Post
+            || self.pre_objects.is_some()
+            || self.components.is_some()
+            || self.prepared_pre_reads.is_some()
+            || self.diagnostic_work.is_some()
+            || self.objects.references_are_unresolved()
+        {
+            return None;
+        }
+        let NodeKind::Query { visit: Visit::Sum, slot, source, body, .. } = node.kind() else {
+            return None;
+        };
+        let source = node.at(*source);
+        let population = match source.kind() {
+            NodeKind::NamedPopulation { population, .. } => population.node.as_str(),
+            NodeKind::AllInstances { .. } => declared_population(source)?,
+            _ => return None,
+        };
+        if !self.objects.population_complete(&PopulationKey::decode(population.to_owned())) {
+            return None;
+        }
+        let body = node.at(*body);
+        let NodeKind::Attribute { reference, field, optional: false, .. } = body.kind() else {
+            return None;
+        };
+        if !matches!(body.at(*reference).kind(), NodeKind::Local(binder) if binder == slot)
+            || !matches!(body.value_type(), ValueType::Integer | ValueType::Int(_))
+            || self.reads?.get(body.location()?) == Some(&Observation::Pre)
+        {
+            return None;
+        }
+        let column = crate::value::IntegerColumn::named_field(
+            elements, self.objects, self.world.types(), field,
+        );
+        let bounds = self.ctx.bounds();
+        column.exact_total(reduce(column, bounds)?, node.value_type(), bounds)
+    }
+
     fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
         self.iterations = self.iterations.saturating_add(1);
         let (identity, reduce) = match node.kind() {
@@ -7183,6 +7239,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         };
         self.iterate(Box::new(Iteration {
             node,
+            exact_total: self.named_field_total(node, state.source.elements()),
             state,
             source_origins,
             population_origin,
@@ -7214,9 +7271,20 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 NodeKind::Query { body, .. } => node.at(*body),
                 _ => node,
             };
-            let absorbed = iteration.state.absorb(&spec, result, |total, summand| {
-                self.sum_step(node, body, total, summand)
-            })?;
+            let absorbed = if iteration.exact_total.is_some() {
+                // The normal body already read and accounted for this field.
+                // Only the proven inline arithmetic is replaced.
+                self.ctx.bounds().poll()?;
+                if !matches!(result, Value::Integer(_)) {
+                    return Err(invariant("named-integer-sum-summand"));
+                }
+                iteration.state.awaiting = false;
+                Absorbed::Continue
+            } else {
+                iteration.state.absorb(&spec, result, |total, summand| {
+                    self.sum_step(node, body, total, summand)
+                })?
+            };
             match absorbed {
                 Absorbed::Continue => {}
                 Absorbed::Exit { found } => {
@@ -7941,6 +8009,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let node = iteration.node;
         let spec = Self::iteration_spec(node)?;
         let mut state = iteration.state;
+        if let Some(total) = iteration.exact_total {
+            state.accumulator = Some(Value::Integer(Integer::from(total)));
+        }
         // The empty sum of a family the shared iteration does not run (a
         // float or a quantity) takes this evaluator's zero (FR-145).
         if spec.shape() == Shape::Query(Visit::Sum)
