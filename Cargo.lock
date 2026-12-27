@@ -1891,6 +1891,7 @@ dependencies = [
  "ix-trace-rs",
  "proptest",
  "rayon",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror",
