@@ -484,6 +484,17 @@ fn exact_model_requires_a_required_immutable_decimal_field() {
         }
         let mut documents = ModelDocuments::new(serde_json::to_vec(&document).unwrap());
         documents.snapshots = original.snapshots;
+        if matches!(shape, FieldShape::Optional) {
+            for bytes in documents.snapshots.values_mut() {
+                let mut snapshot: Value = serde_json::from_slice(bytes).expect("Counter snapshot");
+                let rate = snapshot["populations"][0]["objects"][0]["fields"]["rate"]
+                    .as_object_mut()
+                    .expect("the original Decimal snapshot value");
+                let original = std::mem::take(rate);
+                rate.insert("present".to_owned(), Value::Object(original));
+                *bytes = serde_json::to_vec(&snapshot).expect("optional Counter snapshot");
+            }
+        }
         let package = crate::counter::package_from_text(&documents.document, &unit);
         let [node] = package.checked().temporal_clauses() else {
             panic!("one checked clause with an Integer predicate");
@@ -508,16 +519,24 @@ fn exact_model_requires_a_required_immutable_decimal_field() {
                     .first_exact_predicate_node(ExactModelFamily::Decimal)
                     .is_none());
             }
-            FieldShape::Optional => assert!(matches!(
-                result,
-                Err(SmtEncodingRefusal::Refused(Refusal::FieldSort { object, field, sort: "a Decimal" }))
-                    if object == "c" && field == "rate"
-            )),
-            FieldShape::Writable => assert!(matches!(
-                result,
-                Err(SmtEncodingRefusal::Refused(Refusal::FieldDomain { object, field }))
-                    if object == "c" && field == "rate"
-            )),
+            FieldShape::Optional => assert!(
+                matches!(
+                    &result,
+                    Err(SmtEncodingRefusal::Refused(Refusal::FieldSort { object, field, sort: "a Decimal" }))
+                        if object == "c" && field == "rate"
+                ),
+                "optional c.rate must refuse at field sort: {:?}",
+                result.as_ref().map(|_| "query admitted")
+            ),
+            FieldShape::Writable => assert!(
+                matches!(
+                    &result,
+                    Err(SmtEncodingRefusal::Refused(Refusal::FieldDomain { object, field }))
+                        if object == "c" && field == "rate"
+                ),
+                "writable c.rate must refuse at field domain: {:?}",
+                result.as_ref().map(|_| "query admitted")
+            ),
         }
     }
 }
