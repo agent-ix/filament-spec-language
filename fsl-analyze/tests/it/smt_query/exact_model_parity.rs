@@ -186,10 +186,13 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             documents.snapshot_bytes(),
             unit.as_bytes(),
         );
-        let replay = crate::model_intake_support::replay_model_trace_with_temporal_selections(
+        let replay = fsl_replay::replay_model_trace_with_temporal_selections(
             wire,
-            &subject,
-            &witness,
+            &documents.packages,
+            fsl_replay::ModelTraceEvidence {
+                subject: &subject,
+                envelope: &witness,
+            },
             None,
             &clocks,
             Default::default(),
