@@ -2,23 +2,30 @@
 //! Reader-owned proof selections and authenticated local protocol targets.
 
 use filament_contract_model::{
-    CapabilityKind, CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    ProtocolForm, RequirementItemRow,
+    CapabilityKind, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm, RequirementItemRow,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
-use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
 
 pub use fsl_proof_ir::term::Occurrence;
+mod protocol_targets;
 
-/// The original checked requirement row and execution scope for a selected request position.
+/// The authenticated checked subject of a proof. The request owner lends
+/// the request position and limits in its dispatch.
 #[derive(Debug)]
 pub struct ProofJob<'a> {
     original: Occurrence<'a>,
-    requirement: &'a RequirementItemRow,
-    request: RequestIndex,
-    bounds: &'a Bounds,
-    storage: &'a StorageBudget,
+    source: ProofSource<'a>,
+}
+
+/// The checked requirement or generated body that supplies the proof's terms.
+#[derive(Clone, Copy, Debug)]
+pub enum ProofSource<'a> {
+    /// A checked package requirement in its original requirement table.
+    Requirement(&'a RequirementItemRow),
+    /// The function whose retained Boolean body carries the original clause.
+    Function(&'a CheckedSemanticNodeV2),
 }
 
 impl<'a> ProofJob<'a> {
@@ -30,10 +37,8 @@ impl<'a> ProofJob<'a> {
         original: Occurrence<'a>,
         row: usize,
         capability: CapabilityKind,
-        request: RequestIndex,
-        owner: (&'a Bounds, &'a StorageBudget),
+        bounds: &Bounds,
     ) -> Result<Self, ProofSelectionRefusal> {
-        let (bounds, storage) = owner;
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
         if !core::ptr::eq(package, original.package()) {
             return Err(ProofSelectionRefusal::ForeignPackage);
@@ -53,37 +58,101 @@ impl<'a> ProofJob<'a> {
         }
         Ok(Self {
             original,
-            requirement,
-            request,
-            bounds,
-            storage,
+            source: ProofSource::Requirement(requirement),
         })
     }
 
-    /// The exact original claim occurrence and its owner.
+    /// Join the checked Boolean function clause to the function whose
+    /// admitted body supplies it.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn for_function(
+        original: Occurrence<'a>,
+        function: &crate::ValueFunction,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofSelectionRefusal> {
+        use crate::AnalysisView as _;
+        let package = original.package();
+        let declaration = local_node(package, &function.node, bounds)?
+            .ok_or(ProofSelectionRefusal::WrongRequirement)?;
+        let name = declaration
+            .declaration
+            .as_ref()
+            .and_then(|declaration| declaration.qualified_name.last());
+        if !matches!(
+            package.node_kind(&declaration.node_id),
+            Some(CheckedNodeKind::Function(
+                FunctionForm::PureFunction | FunctionForm::Predicate
+            ))
+        ) || name.is_none_or(|name| name.as_ref() != function.name)
+            || function.declaration.role != CheckedOccurrenceRole::Declaration
+            || Occurrence::from_checked(package, &function.node, &function.declaration).is_none()
+        {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        }
+        let bare = crate::BarePackage::new(package);
+        let body = bare
+            .value_function_clause(function, bounds, storage)
+            .map_err(ProofSelectionRefusal::Stopped)?
+            .ok_or(ProofSelectionRefusal::WrongRequirement)?;
+        let original_node = bare
+            .node_key(original.node(), bounds, storage)
+            .map_err(ProofSelectionRefusal::Stopped)?
+            .ok_or(ProofSelectionRefusal::WrongRequirement)?;
+        if body.node != original_node
+            || !body.occurrences.iter().any(|occurrence| {
+                occurrence.origin().role().as_str() == original.site().role.as_wire()
+                    && occurrence.origin().ordinal() == original.site().ordinal
+            })
+        {
+            return Err(ProofSelectionRefusal::WrongRequirement);
+        }
+        if package.node_kind(original.node())
+            == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
+        {
+            let function_site =
+                Occurrence::from_checked(package, &function.node, &function.declaration)
+                    .ok_or(ProofSelectionRefusal::WrongRequirement)?;
+            if !protocol_targets::within_source(original, function_site, bounds)? {
+                return Err(ProofSelectionRefusal::WrongProtocolOccurrence);
+            }
+        }
+        Ok(Self {
+            original,
+            source: ProofSource::Function(declaration),
+        })
+    }
+
+    /// The exact original claim or generated body occurrence.
     pub const fn original(&self) -> Occurrence<'a> {
         self.original
     }
 
-    /// The reader-owned record, including the declared extent and checked facts.
-    pub const fn requirement(&self) -> &'a RequirementItemRow {
-        self.requirement
+    /// The checked requirement or generated function declaration.
+    pub const fn source(&self) -> ProofSource<'a> {
+        self.source
     }
+}
 
-    /// The original request's position.
-    pub const fn request(&self) -> RequestIndex {
-        self.request
+fn local_node<'a>(
+    package: &'a CheckedPackageV2,
+    key: &filament_contract_model::CheckedNodeId,
+    bounds: &Bounds,
+) -> Result<Option<&'a CheckedSemanticNodeV2>, ProofSelectionRefusal> {
+    let Some(key) = package.structural_key(key) else {
+        return Ok(None);
+    };
+    for (candidate, node) in package
+        .structural_keys()
+        .iter()
+        .zip(&package.resolved_graph().nodes)
+    {
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        if core::ptr::eq(candidate.as_ref(), key) {
+            return Ok(Some(node));
+        }
     }
-
-    /// The original caller's live execution and storage owners.
-    pub const fn owner(&self) -> (&'a Bounds, &'a StorageBudget) {
-        (self.bounds, self.storage)
-    }
-
-    /// Resolve this job's original occurrence as a protocol-reference carrier.
-    pub fn protocol_target(&self) -> Result<ProtocolTarget<'a>, ProofSelectionRefusal> {
-        ProtocolTarget::select(self.original.package(), self.original, self.bounds)
-    }
+    Ok(None)
 }
 
 /// A local protocol carrier and the exact node its admitted body selects.
@@ -105,8 +174,9 @@ impl<'a> ProtocolTarget<'a> {
         if !core::ptr::eq(package, carrier.package()) {
             return Err(ProofSelectionRefusal::ForeignPackage);
         }
-        if package.node_kind(carrier.node())
-            != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
+        if carrier.site().role != CheckedOccurrenceRole::Expression
+            || package.node_kind(carrier.node())
+                != Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
         {
             return Err(ProofSelectionRefusal::WrongProtocolOccurrence);
         }
@@ -165,7 +235,13 @@ pub enum ProofSelectionRefusal {
     /// The local target does not have the carrier's checked protocol type.
     #[error("the checked local protocol target is ineligible at /body/target")]
     IneligibleProtocolTarget,
+    /// The reached carrier has no unique checked source occurrence for this proof.
+    #[error("the reached protocol reference lacks an exact source occurrence")]
+    AmbiguousProtocolOccurrence,
     /// The caller's original owner stopped the selection.
     #[error("proof selection stopped: {0:?}")]
     Stopped(Stop),
+    /// An admitted temporary identity allocation failed.
+    #[error(transparent)]
+    Allocation(std::collections::TryReserveError),
 }

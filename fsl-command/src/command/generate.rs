@@ -28,10 +28,11 @@ use super::analyze::deadline::{
 use super::RunLimits;
 use std::time::Duration;
 
+mod proof;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
-mod proof;
+pub use proof::GenerateDispatch;
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
@@ -1440,8 +1441,12 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             Resolved::Tables(claim) => Ok((self.context_of_occurrence(&claim)?, None)),
             Resolved::Function(claim) => {
                 let occurrence = self.function_claim_occurrence(&claim)?;
+                let mut context = GenerateClaimContext::from_occurrence(occurrence.clone());
                 let unsupported = match &claim {
-                    fsl_analyze::analyze::document::ValueClaim::Clause { .. } => None,
+                    fsl_analyze::analyze::document::ValueClaim::Clause { function, .. } => {
+                        context.function = Some(function.clone());
+                        None
+                    }
                     fsl_analyze::analyze::document::ValueClaim::NotAForm { function, .. } => {
                         Some(UnsupportedClaim {
                             reason: UnsupportedClaimReason::NotAForm,
@@ -1457,10 +1462,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         })
                     }
                 };
-                Ok((
-                    GenerateClaimContext::from_occurrence(occurrence),
-                    unsupported,
-                ))
+                Ok((context, unsupported))
             }
         }
     }
@@ -2793,6 +2795,7 @@ pub enum GenerateSelection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
+    function: Option<fsl_package::ValueFunction>,
 }
 
 impl GenerateClaimContext {
@@ -2802,7 +2805,10 @@ impl GenerateClaimContext {
     }
 
     fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
-        Self { occurrence }
+        Self {
+            occurrence,
+            function: None,
+        }
     }
 }
 
@@ -3196,11 +3202,8 @@ pub trait GenerateExecutor {
     /// Invoke the selected backend for one item-target pair.
     fn generate_item(
         &mut self,
-        prepared: &mut Self::Prepared,
-        request_index: usize,
-        item: &GenerateRequestItem,
-        backend: &str,
-        claim: &GenerateClaimContext,
+        prepared: &Self::Prepared,
+        dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution;
 }
 
@@ -3244,6 +3247,9 @@ pub enum GenerateRunFailure {
     /// The executor returned a malformed selection plan.
     #[error("the driver returned an invalid FR-290 selection plan")]
     SelectionPlan,
+    /// The selected proof's checked source could not be borrowed.
+    #[error(transparent)]
+    ProofSelection(#[from] fsl_package::proof::ProofSelectionRefusal),
     /// The caller's bounded execution stopped; preserve the original stop.
     #[error("native-generate bounded execution stopped: {0:?}")]
     Stopped(filament_exact::Stop),
@@ -3296,6 +3302,9 @@ impl GenerateRunFailure {
                     ..
                 },
             ) => failure.stop(),
+            Self::ProofSelection(fsl_package::proof::ProofSelectionRefusal::Stopped(stop)) => {
+                Some(stop)
+            }
             _ => None,
         };
         stop.and_then(|stop| match stop {
@@ -3327,6 +3336,7 @@ pub fn generate<E: GenerateExecutor>(
             let storage = inputs.storage().clone();
             generate_admitted(
                 request, inputs, executor, limits, output, cancel, deadline, &bounds, &storage,
+                None,
             )
         },
     )
@@ -3350,6 +3360,7 @@ fn generate_admitted<E: GenerateExecutor>(
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
+    caller_limits: Option<&super::limits::CommandLimits>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     let poll = || {
         deadline.poll();
@@ -3370,7 +3381,7 @@ fn generate_admitted<E: GenerateExecutor>(
         }
     }
     let preparation = executor.prepare(&mut inputs, &request.items, cancel);
-    let (mut prepared, mut selections, registry) = match (preparation, poll()) {
+    let (prepared, mut selections, registry) = match (preparation, poll()) {
         (Ok(prepared), Ok(())) => prepared,
         (preparation, Err(failure)) => {
             if let Some(cause) = failure.cancel_cause() {
@@ -3464,8 +3475,24 @@ fn generate_admitted<E: GenerateExecutor>(
                         .to_identity_text(bounds, storage)?;
                     let source_occurrence = claim.occurrence().render(bounds, storage)?;
                     poll()?;
-                    let execution =
-                        executor.generate_item(&mut prepared, index, item, &backend, claim);
+                    let proof = if item.target == GenerateTarget::ProofHarness {
+                        let kind = fsl_semantics::check::capability_from_wire(&item.kind)
+                            .map_err(|_| GenerateRunFailure::SelectionPlan)?;
+                        Some(rows.proof_job(claim, kind)?)
+                    } else {
+                        None
+                    };
+                    let dispatch = GenerateDispatch {
+                        request: fsl_foundation::RequestIndex::new(index),
+                        item,
+                        backend: &backend,
+                        claim,
+                        proof,
+                        bounds,
+                        storage,
+                        limits: caller_limits,
+                    };
+                    let execution = executor.generate_item(&prepared, &dispatch);
                     poll()?;
                     let successful = execution.settlement.result() == GenerateItemResult::Generated;
                     let invalid_source_map =
@@ -3744,6 +3771,7 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
         deadline,
         &bounds,
         exec.storage().budget(),
+        Some(caller_limits),
     )
 }
 
@@ -4499,12 +4527,12 @@ mod tests {
 
         fn generate_item(
             &mut self,
-            _prepared: &mut Self::Prepared,
-            _request_index: usize,
-            item: &GenerateRequestItem,
-            backend: &str,
-            claim: &GenerateClaimContext,
+            _prepared: &Self::Prepared,
+            dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
+            let item = dispatch.item();
+            let backend = dispatch.backend();
+            let claim = dispatch.claim();
             self.calls += 1;
             if let Some(cancel) = self.cancel_in_callback {
                 cancel.cancel(CancelCause::Requested);
@@ -4951,14 +4979,10 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
-            index: usize,
-            item: &GenerateRequestItem,
-            backend: &str,
-            claim: &GenerateClaimContext,
+            prepared: &Self::Prepared,
+            dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
-            self.inner
-                .generate_item(prepared, index, item, backend, claim)
+            self.inner.generate_item(prepared, dispatch)
         }
     }
 
@@ -5146,14 +5170,10 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
-            index: usize,
-            item: &GenerateRequestItem,
-            backend: &str,
-            claim: &GenerateClaimContext,
+            prepared: &Self::Prepared,
+            dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
-            self.inner
-                .generate_item(prepared, index, item, backend, claim)
+            self.inner.generate_item(prepared, dispatch)
         }
     }
 
@@ -5293,13 +5313,10 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
-            index: usize,
-            item: &GenerateRequestItem,
-            backend: &str,
-            claim: &GenerateClaimContext,
+            prepared: &Self::Prepared,
+            dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
-            self.0.generate_item(prepared, index, item, backend, claim)
+            self.0.generate_item(prepared, dispatch)
         }
     }
 
@@ -5393,11 +5410,8 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _prepared: &mut Self::Prepared,
-            _index: usize,
-            _item: &GenerateRequestItem,
-            _backend: &str,
-            _claim: &GenerateClaimContext,
+            _prepared: &Self::Prepared,
+            _dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             panic!("a preparation stop must not dispatch generation")
         }
@@ -5478,11 +5492,8 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _prepared: &mut Self::Prepared,
-            _index: usize,
-            _item: &GenerateRequestItem,
-            _backend: &str,
-            _claim: &GenerateClaimContext,
+            _prepared: &Self::Prepared,
+            _dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             panic!("a recorded preparation stop must not dispatch generation")
         }
@@ -5543,11 +5554,8 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
-            _: usize,
-            _: &GenerateRequestItem,
-            _: &str,
-            _: &GenerateClaimContext,
+            _: &Self::Prepared,
+            _dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             panic!("admission stop")
         }
@@ -5652,12 +5660,10 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            prepared: &mut Self::Prepared,
-            index: usize,
-            item: &GenerateRequestItem,
-            backend: &str,
-            claim: &GenerateClaimContext,
+            prepared: &Self::Prepared,
+            dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
+            let index = dispatch.request().get();
             if self.callback_stop == Some(index) {
                 self.inner.calls += 1;
                 return GenerateExecution {
@@ -5673,8 +5679,7 @@ mod tests {
                     artifacts: Vec::new(),
                 };
             }
-            self.inner
-                .generate_item(prepared, index, item, backend, claim)
+            self.inner.generate_item(prepared, dispatch)
         }
     }
 
@@ -5894,11 +5899,8 @@ mod tests {
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
-            _: usize,
-            _: &GenerateRequestItem,
-            _: &str,
-            _: &GenerateClaimContext,
+            _: &Self::Prepared,
+            _dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             unreachable!("the storage probe ends before target dispatch")
         }

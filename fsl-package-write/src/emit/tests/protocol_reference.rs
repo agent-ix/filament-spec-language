@@ -371,7 +371,7 @@ pub(super) fn reference_unit() -> String {
 #[test]
 fn prepared_protocol_target_keeps_the_exact_local_binding() {
     use filament_contract_model::{CheckedNodeKind, ProtocolForm};
-    use fsl_package_read::proof::{ProofJob, ProofSelectionRefusal, ProtocolTarget};
+    use fsl_package_read::proof::{ProofJob, ProofSelectionRefusal, ProofSource, ProtocolTarget};
     use fsl_proof_ir::term::Occurrence;
 
     let read = |text: &str| {
@@ -418,7 +418,7 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
         Err(ProofSelectionRefusal::WrongProtocolOccurrence)
     ));
 
-    let (bounds, storage) = crate::emit::tests::execution();
+    let (bounds, _) = crate::emit::tests::execution();
     let (row_index, row) = original
         .requirement_items()
         .iter()
@@ -426,29 +426,113 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
         .find(|(_, row)| Occurrence::from_checked(&original, &row.claim, &row.occurrence).is_some())
         .expect("the spine model also emits a genuine checked requirement");
     let claim = Occurrence::from_checked(&original, &row.claim, &row.occurrence).unwrap();
-    let request = fsl_foundation::RequestIndex::new(2);
-    let job = ProofJob::select(
-        &original,
-        claim,
-        row_index,
-        row.kind,
-        request,
-        (&bounds, &storage),
-    )
-    .expect("the already checked requirement joins its original occurrence");
-    assert!(std::ptr::eq(job.requirement(), row));
-    assert_eq!(job.request(), request);
+    let job = ProofJob::select(&original, claim, row_index, row.kind, &bounds)
+        .expect("the already checked requirement joins its original occurrence");
+    assert!(matches!(job.source(), ProofSource::Requirement(held) if std::ptr::eq(held, row)));
     assert!(matches!(
-        ProofJob::select(
-            &original,
-            actual.carrier(),
-            row_index,
-            row.kind,
-            request,
-            (&bounds, &storage),
-        ),
+        ProofJob::select(&original, actual.carrier(), row_index, row.kind, &bounds,),
         Err(ProofSelectionRefusal::WrongRequirement)
     ));
+}
+
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4", "FSpec-FR-840-AC-6")]
+#[test]
+fn prepared_protocol_job_rejects_the_other_occurrence_of_the_same_carrier() {
+    use fsl_package_read::proof::{Occurrence, ProofJob, ProofSelectionRefusal};
+    use fsl_package_read::{AnalysisView, BarePackage};
+
+    let text = selecting(&format!(
+        "{REFERS_TO_FILL}function later using v(): Boolean pure {{ protocol Fill }}\n{}",
+        protocol("Fill")
+    ));
+    let (_, _, read) = emit_model_unit(&text, None);
+    let Read::Verified { admitted, .. } = read else {
+        panic!("the two original uses admit in I2: {read:?}");
+    };
+    let (bounds, storage) = crate::emit::tests::execution();
+    let view = BarePackage::new(&admitted);
+    let first = view
+        .value_function("refers")
+        .expect("first checked function");
+    let second = view
+        .value_function("later")
+        .expect("second checked function");
+    let carrier = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.semantic_form.as_ref() == "protocol_reference")
+        .expect("both checked functions share the carrier");
+    let [first_site, second_site] = carrier.occurrences.as_slice() else {
+        panic!("each use retains its own source occurrence");
+    };
+    let first_use = Occurrence::from_checked(&admitted, &carrier.node_id, first_site).unwrap();
+    let second_use = Occurrence::from_checked(&admitted, &carrier.node_id, second_site).unwrap();
+    for (function, original, swapped) in [
+        (&first, first_use, second_use),
+        (&second, second_use, first_use),
+    ] {
+        let job = ProofJob::for_function(original, function, &bounds, &storage)
+            .expect("the checked function's exact original body");
+        let targets = job.protocol_targets(&bounds, &storage).unwrap();
+        let [target] = targets.as_slice() else {
+            panic!("one reached protocol binding");
+        };
+        assert_eq!(target.carrier().site(), original.site());
+        assert_eq!(target.carrier().node(), swapped.node());
+        assert!(matches!(
+            ProofJob::for_function(swapped, function, &bounds, &storage),
+            Err(ProofSelectionRefusal::WrongProtocolOccurrence)
+        ));
+    }
+}
+
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4")]
+#[test]
+fn prepared_protocol_job_projects_the_reference_reached_in_its_checked_body() {
+    use filament_contract_model::CheckedOccurrenceRole;
+    use fsl_package_read::proof::{Occurrence, ProofJob};
+    use fsl_package_read::{AnalysisView, BarePackage};
+
+    let text = reference_unit().replace("{ protocol Fill }", "{ not (protocol Fill) }");
+    let (_, _, read) = emit_model_unit(&text, None);
+    let Read::Verified { admitted, .. } = read else {
+        panic!("the original checked Boolean body admits in I2: {read:?}");
+    };
+    let (bounds, storage) = crate::emit::tests::execution();
+    let view = BarePackage::new(&admitted);
+    let function = view.value_function("refers").expect("checked function");
+    let body = view
+        .value_function_clause(&function, &bounds, &storage)
+        .expect("body lookup completes")
+        .expect("checked function body");
+    let key = fsl_package_base::wire_id::try_structural_id_bounded(&body.node, &bounds, &storage)
+        .expect("original body key");
+    let site = body
+        .occurrences
+        .first()
+        .expect("body source occurrence")
+        .origin();
+    let occurrence = Occurrence::from_checked(
+        &admitted,
+        &key,
+        &filament_contract_model::CheckedOccurrence {
+            role: CheckedOccurrenceRole::from_wire(site.role().as_str()).unwrap(),
+            ordinal: site.ordinal(),
+        },
+    )
+    .expect("the original Boolean body occurrence");
+    let job = ProofJob::for_function(occurrence, &function, &bounds, &storage).unwrap();
+    let targets = job.protocol_targets(&bounds, &storage).unwrap();
+    let [target] = targets.as_slice() else {
+        panic!("the body reaches one exact reference edge");
+    };
+    assert_ne!(target.carrier().node(), occurrence.node());
+    assert_eq!(target.target().semantic_form.as_ref(), "protocol_clause");
+    assert_eq!(
+        target.target().declaration.as_ref().unwrap().qualified_name[0].as_ref(),
+        "Fill"
+    );
 }
 
 /// FR-092-AC-16, FR-092-AC-18 (TC-1021 step 3): the unit emits the target

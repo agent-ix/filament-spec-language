@@ -45,6 +45,7 @@ struct Recorder {
     parts: Vec<fsl_route::request::RequirementItemParts>,
     clocks: Option<Option<bool>>,
     settle_all: bool,
+    caller_limits: Option<*const crate::command::CommandLimits>,
 }
 
 impl GenerateExecutor for Recorder {
@@ -129,12 +130,36 @@ impl GenerateExecutor for Recorder {
 
     fn generate_item(
         &mut self,
-        _prepared: &mut Self::Prepared,
-        request_index: usize,
-        _item: &GenerateRequestItem,
-        backend: &str,
-        claim: &GenerateClaimContext,
+        prepared: &Self::Prepared,
+        dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution {
+        let request_index = dispatch.request().get();
+        let backend = dispatch.backend();
+        let claim = dispatch.claim();
+        if dispatch.item().target == GenerateTarget::ProofHarness {
+            let job = dispatch
+                .proof()
+                .expect("a selected proof harness lends its job");
+            assert!(std::ptr::eq(
+                job.original().package(),
+                prepared.checked_package()
+            ));
+            assert_eq!(
+                job.original().site().ordinal,
+                claim.occurrence().origin().ordinal()
+            );
+            assert_eq!(
+                job.original().site().role.as_wire(),
+                claim.occurrence().origin().role().as_str()
+            );
+            if dispatch.item().claim == "Small" {
+                assert!(matches!(
+                    job.source(),
+                    fsl_package::proof::ProofSource::Function(_)
+                ));
+            }
+        }
+        self.caller_limits = dispatch.limits().map(std::ptr::from_ref);
         let context = FixtureContext::new();
         self.claims
             .push((request_index, claim.occurrence().clone()));
@@ -194,15 +219,24 @@ fn write_request(directory: &Path, request: Value) -> PathBuf {
 }
 
 fn run(path: &Path, executor: &mut Recorder) -> GenerateResult {
-    generate_from_path(
+    let limits = crate::command::limits::CommandLimits::generate();
+    executor.caller_limits = None;
+    let result = generate_from_path(
         path,
         None,
         executor,
-        &crate::command::limits::CommandLimits::generate(),
+        &limits,
         crate::command::RunLimits::default(),
         &Cancel::new(),
     )
-    .expect("a typed outcome")
+    .expect("a typed outcome");
+    if let Some(held) = executor.caller_limits {
+        assert!(
+            std::ptr::eq(held, &limits),
+            "retain the provided settings owner"
+        );
+    }
+    result
 }
 
 /// The request refuses at admission, naming the missing `file` member.
@@ -263,11 +297,8 @@ fn with_inputs<R>(
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
-            _: usize,
-            _: &GenerateRequestItem,
-            _: &str,
-            _: &GenerateClaimContext,
+            _: &Self::Prepared,
+            _dispatch: &GenerateDispatch<'_>,
         ) -> GenerateExecution {
             unreachable!()
         }
