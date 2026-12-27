@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-2238: shared concrete tuples agree between EN-1 and FR-315's SMT form.
 
-use filament_exact::Value;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use filament_eval::FamilyOutcome;
+use filament_exact::{Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
+use fsl_eval::smt::{encode_exact_relation_tuple, ExactRelationTupleQueries, SmtEncodingLimits};
 use fsl_replay::ModelCheckLimits;
 use fsl_replay_base::test_support::{fixture_integer_value, fixture_object_reference};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::trace;
 
@@ -114,4 +121,394 @@ fn explicit_relation_refutation_matches_the_smt_query_for_its_tuple() {
         query.contains("(assert (not (= 0 1)))"),
         "the false tuple has a satisfiable refutation query: {query}"
     );
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NativeResult {
+    Holds,
+    False,
+    DivisionByZero,
+    RationalOutOfDomain,
+    InexactDecimal,
+    DecimalOutOfDomain,
+}
+
+impl NativeResult {
+    fn solver_pair(self) -> [&'static str; 2] {
+        match self {
+            Self::Holds => ["unsat", "unsat"],
+            Self::False => ["unsat", "sat"],
+            Self::DivisionByZero
+            | Self::RationalOutOfDomain
+            | Self::InexactDecimal
+            | Self::DecimalOutOfDomain => ["sat", "unsat"],
+        }
+    }
+}
+
+fn declaration(body: &str) -> String {
+    format!("relation Exact using v over (x: V::Vault::step, y: V::Vault::step) {{ {body} }}")
+}
+
+fn bound_arguments(
+    relation: &filament_checked::model::hyper::CheckedModelRelation,
+    left: Value,
+    right: Value,
+) -> [Value; 4] {
+    let filament_exact::ValueType::Reference(receiver_type) = &relation.parameters()[0].1 else {
+        panic!("the relation's receiver parameter is a reference");
+    };
+    let receiver = fixture_object_reference(
+        crate::fixture_ids::universe_id("relation-smt"),
+        receiver_type.clone(),
+        "v",
+    );
+    [
+        Value::Reference(receiver.clone()),
+        left,
+        Value::Reference(receiver),
+        right,
+    ]
+}
+
+fn integer_arguments(
+    relation: &filament_checked::model::hyper::CheckedModelRelation,
+) -> [Value; 4] {
+    bound_arguments(
+        relation,
+        Value::Integer(fixture_integer_value(0_i128)),
+        Value::Integer(fixture_integer_value(1_i128)),
+    )
+}
+
+fn assert_native(
+    package: &fsl_package::CheckedPackage,
+    relation: &filament_checked::model::hyper::CheckedModelRelation,
+    arguments: Vec<Value>,
+    expected: NativeResult,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
+) {
+    let environment = ObjectEnvironment::default();
+    let native = fsl_eval::value::evaluate_model_relation(
+        package,
+        relation,
+        arguments,
+        &[&environment; 2],
+        &[&environment; 2],
+        ctx,
+    )
+    .expect("evaluate the original checked tuple");
+    use filament_exact::Refusal;
+    let actual = match native.outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => NativeResult::Holds,
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => NativeResult::False,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero,
+        )))) => NativeResult::DivisionByZero,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::RationalOutOfDomain { .. },
+        )))) => NativeResult::RationalOutOfDomain,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::InexactDecimal { .. },
+        )))) => NativeResult::InexactDecimal,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. },
+        )))) => NativeResult::DecimalOutOfDomain,
+        other => panic!("unexpected native tuple disposition: {other:?}"),
+    };
+    assert_eq!(actual, expected);
+}
+
+fn invoke_cvc5(executable: &Path, query: &[u8]) -> String {
+    let mut process = Command::new(executable)
+        .args(["--lang=smt2", "--tlimit-per=10000"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start selected cvc5");
+    process
+        .stdin
+        .take()
+        .expect("cvc5 stdin")
+        .write_all(query)
+        .expect("send exact FSL bytes");
+    let output = process
+        .wait_with_output()
+        .expect("collect bounded-duration cvc5 result");
+    assert!(
+        output.status.success(),
+        "cvc5 failed: {}\n{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(query)
+    );
+    String::from_utf8(output.stdout)
+        .expect("a UTF-8 solver status")
+        .trim()
+        .to_owned()
+}
+
+fn assert_probes(queries: &ExactRelationTupleQueries, expected: NativeResult) {
+    for query in [queries.undefined(), queries.false_value()] {
+        assert!(query.starts_with(b"(set-logic QF_NRA)\n"));
+        assert!(query.ends_with(b"(check-sat)\n"));
+    }
+    if let Some(executable) = std::env::var_os("FILAMENT_CVC5_BIN") {
+        let actual = [
+            invoke_cvc5(Path::new(&executable), queries.undefined()),
+            invoke_cvc5(Path::new(&executable), queries.false_value()),
+        ];
+        assert_eq!(actual, expected.solver_pair());
+    } else {
+        eprintln!("cvc5 not configured; the SMT probes were not run");
+    }
+}
+
+#[trace("TC-900", "FR-315-AC-65", "FSpec-FR-837-AC-2")]
+#[test]
+fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
+    use NativeResult::*;
+    let cases = [
+        (
+            "let a: Rational[-4, 4; 1, 4] = 1 / (1 + y.i) in \
+             let b: Rational[-4, 4; 1, 4] = a + a in \
+             let c: Rational[-4, 4; 1, 4] = b - a in \
+             let d: Rational[-4, 4; 1, 4] = a * c in \
+             let e: Rational[-4, 4; 1, 4] = d / a in \
+             let f: Rational[-4, 4; 1, 4] = -e in \
+             a = rational(1, 2) and b = rational(1, 1) and c = a and d < e and f < d",
+            Holds,
+        ),
+        (
+            "let a: Decimal[-30, 30; 0, 2] = decimal(5, 1) in \
+             let b: Decimal[-30, 30; 0, 2] = decimal(50, 2) in \
+             let c = a + b in let d = c - a in let e = a * b in \
+             let f = e / d in let g = -f in \
+             a = b and c = decimal(1, 0) and d = b and e < f and g < e",
+            Holds,
+        ),
+        ("rational(1, 2) = rational(1, 3)", False),
+        ("if x.i = 0 then true else (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
+        ("x.i = 0 or (let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1))", Holds),
+        ("let q: Rational[-2, 2; 1, 2] = 1 / x.i in q = rational(1, 1)", DivisionByZero),
+        ("let q: Rational[1, 2; 2, 2] = (1 + x.i) / (1 + x.i) in q = rational(1, 2)", RationalOutOfDomain),
+        ("let one: Decimal[0, 20; 0, 2] = decimal(1, 0) in let three: Decimal[0, 20; 0, 2] = decimal(3, 0) in one / three = one", InexactDecimal),
+        ("let d: Decimal[0, 20; 1, 2] = decimal(15, 1) in d + d = d", DecimalOutOfDomain),
+    ];
+    let cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
+    for (body, expected) in cases {
+        let (package, (relation, _), _) =
+            relation_claims::package_and_relation(Vault::Secure, &declaration(body));
+        let mut ctx = root.exec();
+        let queries = encode_exact_relation_tuple(
+            &package,
+            &relation,
+            &integer_arguments(&relation),
+            &SmtEncodingLimits::default(),
+            &ctx,
+        )
+        .unwrap_or_else(|error| panic!("{body}: {error:?}"));
+        assert_native(
+            &package,
+            &relation,
+            integer_arguments(&relation).into(),
+            expected,
+            &mut ctx,
+        );
+        assert_probes(&queries, expected);
+    }
+}
+
+#[trace("TC-900", "FR-315-AC-66", "FSpec-FR-837-AC-1")]
+#[test]
+fn exact_tuple_request_wide_limits_and_canonical_members() {
+    use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
+
+    let body = "let q: Rational[1, 2; 1, 2] = 2 / (1 + y.i) in \
+                let d: Decimal[-2, 2; 0, 1] = decimal(1, 1) in \
+                q = rational(1, 1) and d + d = decimal(2, 1)";
+    let (package, (relation, _), _) =
+        relation_claims::package_and_relation(Vault::Secure, &declaration(body));
+    let cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
+    let mut ctx = root.exec();
+    let encode = |max_candidates| {
+        encode_exact_relation_tuple(
+            &package,
+            &relation,
+            &integer_arguments(&relation),
+            &SmtEncodingLimits {
+                max_candidates,
+                ..SmtEncodingLimits::default()
+            },
+            &ctx,
+        )
+    };
+    // Four Rational pairs and ten Decimal pairs, counted before filtering.
+    let exact = encode(14).expect("both queries fit the exact combined allowance");
+    assert_eq!(
+        exact,
+        encode(20).expect("roomier allowance admits the same bytes")
+    );
+    assert!(matches!(
+        encode(13),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Candidates,
+            value: 14,
+            limit: 13,
+            setting: "smt_encoding.max_candidates"
+        }))
+    ));
+    let script = String::from_utf8(exact.undefined().to_vec()).expect("SMT-LIB is UTF-8");
+    assert!(
+        script.contains("(or (= v0 1.0) (= v0 (/ 1.0 2.0)) (= v0 2.0))"),
+        "{script}"
+    );
+    assert_eq!(script.matches("(= v1 0.0)").count(), 1, "{script}");
+    assert_native(
+        &package,
+        &relation,
+        integer_arguments(&relation).into(),
+        NativeResult::Holds,
+        &mut ctx,
+    );
+    assert_probes(&exact, NativeResult::Holds);
+
+    if let Some(executable) = std::env::var_os("FILAMENT_CVC5_BIN") {
+        let query = std::str::from_utf8(exact.false_value()).expect("SMT-LIB is UTF-8");
+        let position = query
+            .rfind("(= v0 1.0)")
+            .expect("the claim compares q to 1");
+        let mut claim_mutant = query.to_owned();
+        claim_mutant.replace_range(position..position + "(= v0 1.0)".len(), "(= v0 2.0)");
+        assert_eq!(
+            invoke_cvc5(Path::new(&executable), claim_mutant.as_bytes()),
+            "sat"
+        );
+    }
+}
+
+fn rational_model_document() -> Vec<u8> {
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&hyper_world::document(false, false)).expect("vault model JSON");
+    let identity = hyper_world::ident("Ratio");
+    let origin = serde_json::json!({"generated": {"generatorIdentity": identity, "generatorVersion": "1.0.0", "inputIdentities": [identity]}});
+    let constraint = |keyword, value| {
+        serde_json::json!({
+            "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": identity,
+            "diagnosticCode": format!("rational.{keyword}"), "origin": origin,
+        })
+    };
+    doc["types"][1]["fields"][0]["typeRef"] = serde_json::json!(identity);
+    doc["types"][1]["operations"][0]["params"][0]["typeRef"] = serde_json::json!(identity);
+    doc["types"].as_array_mut().expect("type array").push(serde_json::json!({
+        "identity": identity, "displayName": identity,
+        "kind": {"module": hyper_world::PACKAGE, "name": "value_type"}, "roles": [],
+        "origin": origin, "extensions": [], "unknownPolicy": "reject", "scalar": "rational",
+        "constraints": [constraint("minNumerator", -2), constraint("maxNumerator", 2), constraint("minDenominator", 1), constraint("maxDenominator", 2)],
+    }));
+    serde_json::to_vec(&doc).expect("emit Rational model fixture")
+}
+
+#[trace("TC-900", "FR-315-AC-64", "FSpec-FR-837-AC-5")]
+#[test]
+fn exact_tuple_ignores_unread_rational_fields_preserving_production_refusal() {
+    use fsl_eval::smt::{encode_smt_query, Refusal, SmtEncodingRefusal, SmtItem, SmtQueryKind};
+    use fsl_replay_base::test_support::fixture_rational;
+    use serde_json::json;
+
+    let document = rational_model_document();
+    let vault = || Vault::Custom("post Step using v on V::Vault::step { self.l = 0 }\n");
+    let body = "let sum: Rational[-2, 2; 1, 2] = x.i + y.i in sum = rational(1, 1)";
+    let (package, (relation, _), document) = relation_claims::package_and_relation_with_document(
+        document.clone(),
+        vault(),
+        &declaration(body),
+    );
+    let input = || {
+        bound_arguments(
+            &relation,
+            Value::Rational(fixture_rational(1, 2)),
+            Value::Rational(fixture_rational(1, 2)),
+        )
+    };
+    let cancel = filament_exact::Cancel::new();
+    let root = crate::route::TestRoot::with_limits(UNLIMITED, &cancel);
+    let mut ctx = root.exec();
+    let limits = SmtEncodingLimits::default();
+    let pair = encode_exact_relation_tuple(&package, &relation, &input(), &limits, &ctx)
+        .expect("the exact tuple has no state reads");
+    assert_native(
+        &package,
+        &relation,
+        input().into(),
+        NativeResult::Holds,
+        &mut ctx,
+    );
+    assert_probes(&pair, NativeResult::Holds);
+
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], ctx.bounds(), ctx.builder())
+            .expect("Rational model package");
+    let mut snapshots = DocumentProvision::default();
+    let snapshot = crate::shared_world::write_snapshot(
+        &mut snapshots,
+        "exact",
+        hyper_world::PACKAGE,
+        vec![json!({
+            "population": hyper_world::ident("vaults"), "complete": true,
+            "objects": [{"key": "v", "type": hyper_world::ident("Vault"), "fields": {
+                "h": {"kind": "rational", "numerator": "1", "denominator": "2"}, "l": {"integer": "0"}
+            }}]
+        })],
+    );
+    let subjects = relation_claims::subjects(&package, &packages, &snapshots, &[snapshot]);
+    assert!(
+        matches!(encode_smt_query(&subjects[0], SmtItem::DeadlockFreedom, SmtQueryKind::Unrolling { depth: 1 }, &limits, &mut ctx), Err(SmtEncodingRefusal::Refused(Refusal::FieldSort { field, sort: "a Rational", .. })) if field == "h")
+    );
+
+    let (different, (state_relation, _), _) = relation_claims::package_and_relation_with_document(
+        document,
+        vault(),
+        &declaration("x.self.h = y.self.h"),
+    );
+    assert!(matches!(
+        encode_exact_relation_tuple(&different, &relation, &input(), &limits, &ctx),
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
+            form: "relation outside the selected checked package",
+            ..
+        }))
+    ));
+    let read_arguments = bound_arguments(
+        &state_relation,
+        Value::Rational(fixture_rational(1, 2)),
+        Value::Rational(fixture_rational(1, 2)),
+    );
+    assert!(matches!(
+        encode_exact_relation_tuple(&different, &state_relation, &read_arguments, &limits, &ctx),
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
+            form: "model-state read in an exact numeric tuple",
+            ..
+        }))
+    ));
+
+    let body = "let d: Decimal[0, 10; 0, 1; nearest-even] = decimal(1, 1) in d + d = d";
+    let (rounded, (rounded_relation, _), _) =
+        relation_claims::package_and_relation(Vault::Secure, &declaration(body));
+    assert!(matches!(
+        encode_exact_relation_tuple(
+            &rounded,
+            &rounded_relation,
+            &integer_arguments(&rounded_relation),
+            &limits,
+            &ctx
+        ),
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
+            form: "decimal arithmetic with non-exact rounding",
+            ..
+        }))
+    ));
 }
