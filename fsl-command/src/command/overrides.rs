@@ -209,9 +209,6 @@ enum StageSettings {
 impl Reads {
     #[implements("FR-255-AC-24", "FR-255-AC-37", "FR-255-AC-59")]
     fn accepts(self, setting: Setting) -> bool {
-        if setting == Setting::S1WorkUnits {
-            return false;
-        }
         if VALUE_SETTINGS.contains(&setting) {
             return self.value_limits;
         }

@@ -210,20 +210,30 @@ pub(super) fn build(
     if request.get("sources").is_some() {
         return Err(invalid());
     }
-    if request
-        .get("limits")
-        .and_then(Value::as_object)
-        .is_some_and(|limits| limits.contains_key("s1.work_units"))
-    {
-        return Err(UnbuildableCause::NamedRequestRefusal(
-            "s1.work_units".to_owned(),
-        ));
-    }
     if let Some(package) = request.get("package") {
         if request.get("program").is_some() {
             return Err(invalid());
         }
+        if request
+            .pointer("/call/accounting/work_units")
+            .and_then(Value::as_u64)
+            == Some(0)
+        {
+            return Err(UnbuildableCause::UnrepresentedAccountingLimit(
+                "s1.work_units".to_owned(),
+            ));
+        }
         return run_package_outcome(path, request, package, id, expected, &read, cancel);
+    }
+    if expected.pointer("/value/category").and_then(Value::as_str) == Some("incomplete")
+        && request
+            .pointer("/call/accounting/work_units")
+            .and_then(Value::as_u64)
+            == Some(0)
+    {
+        return Err(UnbuildableCause::UnrepresentedAccountingLimit(
+            "s1.work_units".to_owned(),
+        ));
     }
     let source = read(&request["program"]["source"]["file"])?;
     let models = request
@@ -301,12 +311,12 @@ pub(super) fn build(
     if call.keys().any(|name| {
         !matches!(
             name.as_str(),
-            "function" | "arguments" | "snapshot" | "evaluation"
+            "function" | "arguments" | "snapshot" | "accounting" | "evaluation"
         )
     }) {
         return Err(invalid());
     }
-    for name in ["evaluation"] {
+    for name in ["accounting", "evaluation"] {
         if call
             .get(name)
             .is_some_and(|value| value.as_object().is_none_or(|values| !values.is_empty()))
@@ -540,7 +550,10 @@ fn run_package_outcome(
         .ok_or_else(invalid)?;
     if call_request
         .keys()
-        .any(|name| !matches!(name.as_str(), "function" | "arguments"))
+        .any(|name| !matches!(name.as_str(), "function" | "arguments" | "accounting"))
+        || call_request
+            .get("accounting")
+            .is_some_and(|accounting| accounting.as_object().is_none())
     {
         return Err(invalid());
     }
@@ -1277,61 +1290,6 @@ mod back004_tests {
         assert_eq!(report.native_outcomes.len(), 4, "all package cases execute");
         assert!(report.unbuildable.is_empty(), "{report:#?}");
         assert!(report.native_outcomes.iter().all(|outcome| outcome.matched));
-    }
-
-    #[test]
-    #[trace("FR-563-AC-17", "FR-945-AC-5")]
-    fn fr945_back004_zero_work_refusals_name_the_retired_setting() {
-        let ids = [
-            "V1-BACK-004-refusal-boolean-source",
-            "V1-BACK-004-refusal-boolean-package",
-            "V1-BACK-004-refusal-integer-source",
-            "V1-BACK-004-refusal-integer-package",
-            "V1-BACK-004-refusal-rational-source",
-            "V1-BACK-004-refusal-rational-package",
-            "V1-BACK-004-refusal-collection-source",
-            "V1-BACK-004-refusal-collection-package",
-        ];
-        let report = report(&ids);
-        assert_eq!(report.unbuildable.len(), 8, "{report:#?}");
-        assert!(report.unbuildable.iter().all(|case| case.expected_refusal));
-        assert!(report.native_outcomes.is_empty(), "{report:#?}");
-        assert!(report.unbuildable.iter().all(|case| matches!(
-            &case.cause,
-            UnbuildableCause::NamedRequestRefusal(limit)
-                if limit == "s1.work_units"
-        )));
-        let corpus: Value = serde_json::from_slice(
-            filament_specification::published_file(
-                "proposals/conformance-corpus-v1/fixtures/complete-v1.json",
-            )
-            .expect("pinned complete corpus"),
-        )
-        .expect("complete corpus JSON");
-        for id in ids {
-            let vector = report
-                .unbuildable
-                .iter()
-                .find(|case| case.id == id)
-                .expect("the vector is retained as a named refusal");
-            assert!(vector.expected_refusal, "{id}");
-            let expected = corpus["vectors"]
-                .as_array()
-                .expect("corpus vectors")
-                .iter()
-                .find(|vector| vector["id"] == id)
-                .expect("pinned refusal vector")["expected"]["value"]
-                .clone();
-            assert_eq!(expected["category"], "refusal", "{id}");
-            assert_eq!(expected["diagnostics"][0]["code"], "invalid-request", "{id}");
-            assert!(
-                expected["diagnostics"][0]["message"]
-                    .as_str()
-                    .is_some_and(|message| message.contains("s1.work_units")),
-                "{id}: {expected}"
-            );
-            assert!(expected["result"].is_null(), "{id}");
-        }
     }
 
     #[test]

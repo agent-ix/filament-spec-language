@@ -9349,14 +9349,9 @@ mod tests {
             r#"{"supplied":{"numeric_magnitude_bits":1,"depth":1}}"#,
             r#"{"supplied":null}"#,
             r#"{"supplied":[1,2]}"#,
-            r#"{"s1.work_units":0}"#,
         ] {
             assert!(read(malformed).is_err(), "{malformed} must refuse");
         }
-        let retired = read(r#"{"s1.work_units":0}"#)
-            .expect_err("the retired setting is not a request limit")
-            .to_string();
-        assert!(retired.contains("s1.work_units"), "{retired}");
     }
 }
 

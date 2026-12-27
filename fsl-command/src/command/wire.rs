@@ -810,7 +810,7 @@ impl Identity {
     }
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CommandWireLimits {
     /// FSpec FR-323 `limits.supplied`: the supplied-value helper ceilings.

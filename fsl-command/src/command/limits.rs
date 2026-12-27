@@ -211,6 +211,7 @@ const COMMON: &[Setting] = &[
     Setting::S1InputBytes,
     Setting::S1Tokens,
     Setting::S1Nodes,
+    Setting::S1WorkUnits,
     Setting::S1Diagnostics,
     Setting::S3Nodes,
     Setting::S3InputBytes,
@@ -280,10 +281,9 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxAutomatonStates,
 ];
 
-/// The retired work-budget settings. Their internal stage defaults may remain,
-/// but no caller can list or override these names through a command.
+/// The step counters of the removed work-budget interface. The replay wire
+/// still names them, but no command lists or accepts them.
 const REMOVED_COUNTERS: &[Setting] = &[
-    Setting::S1WorkUnits,
     Setting::S3Steps,
     Setting::EnvironmentSteps,
     Setting::ModelSteps,
@@ -759,6 +759,7 @@ mod tests {
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
+        "s1.work_units",
         "s1.diagnostics",
         "s3.nodes",
         "s3.input_bytes",
@@ -878,20 +879,6 @@ mod tests {
                 "model_check.max_automaton_states",
             ])
         );
-        for route in [
-            crate::command::RunRoute::Compile,
-            crate::command::RunRoute::Check,
-            crate::command::RunRoute::CheckArgv,
-            crate::command::RunRoute::Analyze,
-            crate::command::RunRoute::Monitor,
-            crate::command::RunRoute::Replay,
-        ] {
-            assert!(
-                !crate::command::accepted_settings(route).contains(&Setting::S1WorkUnits),
-                "{} remains a caller setting for {route:?}",
-                Setting::S1WorkUnits.name()
-            );
-        }
     }
 
     #[test]
@@ -1124,11 +1111,6 @@ mod tests {
                 CommandLimits::analyze(),
                 Setting::MonitorPreparationStorage,
                 "setting `monitor.preparation_storage` is unavailable for the `analyze` operation",
-            ),
-            (
-                CommandLimits::analyze(),
-                Setting::S1WorkUnits,
-                "setting `s1.work_units` is unavailable for the `analyze` operation",
             ),
             (
                 monitor(),
