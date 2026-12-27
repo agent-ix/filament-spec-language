@@ -19,13 +19,13 @@ use serde_json::json;
 
 const HELPER: &str = "function q using v(x: Integer): Rational[-4,4;1,4] pure { 1 / x }";
 const BOUNDED: &str = r#"
-profile bounded = "filament.temporal.event-position.false-extension/v1";
+profile t0 = "filament.temporal.event-position.false-extension/v1";
 pre CanInc using v on M::Counter::inc { self.value < 3 }
 post Inc using v on M::Counter::inc { self.value - pre(self.value) = 1 }
-temporal Reached using bounded over (c: M::Counter) clock "model-steps" on origin {
+temporal Reached using t0 over (c: M::Counter) clock "model-steps" on origin {
     always[0,1] holds(q(1 - c.value) >= rational(0,1))
 }
-temporal Guarded using bounded over (c: M::Counter) clock "model-steps" on origin {
+temporal Guarded using t0 over (c: M::Counter) clock "model-steps" on origin {
     always[0,1] holds(c.value = 1 or q(1 - c.value) >= rational(0,1))
 }
 "#;
@@ -154,6 +154,7 @@ fn original_kernel_helper_is_undefined_in_bounded_package_analysis_and_cold_repl
         counterexample.initial_state
     );
     assert_eq!(written.counterexample().prefix, counterexample.prefix);
+    assert_eq!(written.counterexample().kind, counterexample.kind);
 
     // Cold FR-128 recompiles the original source using the function modes in
     // the actual command-emitted package and re-evaluates the original atom.
