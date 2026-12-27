@@ -1738,6 +1738,21 @@ impl Machine {
         let field = module
             .declare_function("fsl_jit_field", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let present = module
+            .declare_function("fsl_jit_present", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let option_value = module
+            .declare_function("fsl_jit_option_value", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let option_some = module
+            .declare_function("fsl_jit_option_some", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let attribute = module
+            .declare_function("fsl_jit_attribute", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let navigate = module
+            .declare_function("fsl_jit_navigate", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         let contains = module
             .declare_function("fsl_jit_contains", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
