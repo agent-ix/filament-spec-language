@@ -181,7 +181,15 @@ fn run_package_resolving(
             fsl_foundation::QualifiedNameError::Stopped(stop) => stopped(stop),
             fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
         })?;
-    let projection = match package.project_function(segment, &bounds, &storage) {
+    let mut identity_free_projection = false;
+    let selected_projection = match package.project_function(segment, &bounds, &storage) {
+        Err(BareSelectionFailure::Identity(fsl_package_read::IdentityWitnessRefusal::Missing)) => {
+            identity_free_projection = true;
+            package.project_identity_free_function(segment, &bounds, &storage)
+        }
+        result => result,
+    };
+    let projection = match selected_projection {
         Ok(Some(projection)) => projection,
         Ok(None) => return Err(missing()),
         Err(BareSelectionFailure::FunctionParameterType { position, .. }) => {
@@ -232,18 +240,19 @@ fn run_package_resolving(
         })
         .collect::<Result<_, filament_exact::Stop>>()
         .map_err(stopped)?;
-    let world = match package.world(&bounds, &storage) {
-        Ok(world) => world,
-        Err(BareSelectionFailure::Identity(fsl_package_read::IdentityWitnessRefusal::Missing)) => {
-            match package.identity_free_call_world(&selected) {
-                Some(world) => world,
-                None => return Err(call_failure(package, &name, objects, &mut ctx)),
-            }
+    let world = if identity_free_projection {
+        match package.identity_free_call_world(&selected) {
+            Some(world) => world,
+            None => return Err(call_failure(package, &name, objects, &mut ctx)),
         }
-        Err(failure) => match failure.into_stop() {
-            Ok(stop) => return Err(stopped(stop)),
-            Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
-        },
+    } else {
+        match package.world(&bounds, &storage) {
+            Ok(world) => world,
+            Err(failure) => match failure.into_stop() {
+                Ok(stop) => return Err(stopped(stop)),
+                Err(_) => return Err(call_failure(package, &name, objects, &mut ctx)),
+            },
+        }
     };
     let bound_objects;
     let objects = match (call.snapshot.as_ref(), views) {
@@ -377,15 +386,21 @@ fn run_package_resolving(
     // One run for the whole invocation: both helper budgets and the caller's
     // original handle (FR-277).
     let mut ctx = call_ctx.borrow_mut();
-    let evaluation = package.call_supplied(
-        &name,
-        arguments,
-        objects,
-        &mut ctx,
-        &mut supplied_run
-            .lock()
-            .expect("conversion and execution do not unwind"),
-    );
+    let mut supplied_run = supplied_run
+        .lock()
+        .expect("conversion and execution do not unwind");
+    let evaluation = if identity_free_projection {
+        fsl_eval::value::call_prepared_package_function_with_run(
+            &world,
+            &projection,
+            arguments,
+            objects,
+            &mut ctx,
+            &mut supplied_run,
+        )
+    } else {
+        package.call_supplied(&name, arguments, objects, &mut ctx, &mut supplied_run)
+    };
     drop(ctx);
     if let Some(cause) = cancel.tripped() {
         return Err(Box::new(RunRefusal::Cancelled(cause)));
@@ -639,7 +654,7 @@ mod tests {
         let unwitnessed = fsl_package_read::BarePackage::new(&admitted).with_canonical_bytes(bytes);
         let unwitnessed_result = package_run(&unwitnessed);
         assert!(
-            matches!(&unwitnessed_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::PackageProjection(view) if view.reason() == &fsl_package_read::reader_protocol_projection::UnsupportedReason::MissingIdentityWitness)),
+            matches!(&unwitnessed_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnsupportedParameter { position: 0 })),
             "identity-bearing parameters keep requiring a handoff witness: {unwitnessed_result:?}"
         );
         let package_result = package_run(&bare);

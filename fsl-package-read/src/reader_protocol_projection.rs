@@ -93,6 +93,28 @@ pub struct ReaderProtocolProjection {
 }
 
 impl ReaderProtocolProjection {
+    /// Whether every signature and every projected node in the reachable
+    /// local function closure has an identity-free call type and operation.
+    /// Imported calls and operations carrying declaration identities refuse.
+    #[implements("FR-945-AC-4")]
+    pub(crate) fn identity_free_call_closure(&self) -> bool {
+        use crate::bare_world::identity_free_call_type;
+
+        self.functions.iter().all(|function| {
+            function
+                .parameters
+                .iter()
+                .all(|parameter| identity_free_call_type(&parameter.value_type))
+                && function
+                    .result_type
+                    .as_ref()
+                    .is_some_and(identity_free_call_type)
+        }) && self.nodes.iter().all(|node| {
+            identity_free_call_type(&node.value_type)
+                && identity_free_call_node_kind(&node.kind)
+        })
+    }
+
     /// Pair original consuming applications in wire visit order. Function
     /// bodies keep the locations selected by their own admitted body owner.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-71")]
@@ -943,6 +965,41 @@ impl ReaderProtocolProjection {
             .map(|node| node.location.as_ref())
             .collect()
     }
+}
+
+#[implements("FR-945-AC-4")]
+fn identity_free_call_node_kind(kind: &NodeKind<usize, CheckedLiteral>) -> bool {
+    matches!(
+        kind,
+        NodeKind::Literal(_)
+            | NodeKind::Coerce(..)
+            | NodeKind::Local(..)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(..)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Order(..)
+            | NodeKind::Connective(..)
+            | NodeKind::Not(..)
+            | NodeKind::Index { .. }
+            | NodeKind::Present(..)
+            | NodeKind::Value(..)
+            | NodeKind::OptionSome(..)
+            | NodeKind::Call { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::Flatten(..)
+            | NodeKind::Fold { .. }
+            | NodeKind::Size(..)
+            | NodeKind::Contains(..)
+            | NodeKind::DropFirst(..)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Seq { .. }
+    )
 }
 
 /// One admitted pure function available to a projected protocol expression.

@@ -2364,6 +2364,24 @@ fn fr945_package_identity_bearing_parameter_without_handoff_refuses() {
     assert_eq!(exit, 21, "{value}");
     assert_eq!(value["stage"], "call", "{value}");
     assert_eq!(value["code"], "unknown_required_feature", "{value}");
-    let message = value.to_string();
-    assert!(message.contains("`echo`"), "{message}");
+}
+
+#[test]
+#[trace("FR-945-AC-4")]
+fn fr945_package_scalar_signature_with_record_body_closure_refuses() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        record Point { x: Int[0, 9]; }\n\
+        function make using v(): Point pure { Point { x: 1 } }\n\
+        function scalar using v(): Integer pure { make().x }\n";
+    compile_named(directory.path(), unit, "scalar-record-closure");
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [], "package": {"file": "package.json"},
+            "call": {"function": "scalar", "arguments": []}}),
+    );
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(value["stage"], "call", "{value}");
+    assert_eq!(value["code"], "unknown_required_feature", "{value}");
 }

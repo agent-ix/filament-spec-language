@@ -856,7 +856,8 @@ impl BarePackage<'_> {
     }
 }
 
-fn identity_free_call_type(value_type: &ValueType) -> bool {
+#[implements("FR-945-AC-4")]
+pub(crate) fn identity_free_call_type(value_type: &ValueType) -> bool {
     match value_type {
         ValueType::Boolean | ValueType::Integer | ValueType::Rational(_) => true,
         ValueType::Collection(collection)
