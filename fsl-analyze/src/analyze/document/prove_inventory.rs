@@ -3,7 +3,7 @@
 
 use std::{cell::Ref, mem::size_of};
 
-use filament_exact::{length_amount, Needed, Origin, PhysicalStop, Role, StorageLease};
+use filament_exact::{length_amount, Needed, PhysicalStop, StorageLease};
 use fsl_package_base::obligation_identity::ModelIdentity;
 
 use super::{
@@ -90,7 +90,6 @@ impl SettledLedger {
                     .checked_add(open.claim_name.as_ref().map_or(0, String::len))
                     .and_then(|bytes| match member_claim(item, &owning_model) {
                         Some(claim) => bytes
-                            .checked_add(claim.item.claim.origin().role().as_str().len())?
                             .checked_add(claim.model.map_or(0, str::len))?
                             .checked_add(claim.component.map_or(0, str::len)),
                         None => Some(bytes),
@@ -127,13 +126,8 @@ impl SettledLedger {
                     if claim.item.request_index != request_index {
                         return Err(AnalyzeDocumentError::Fault);
                     }
-                    let origin = claim.item.claim.origin();
-                    let occurrence = OccurrenceKey::new(
-                        claim.item.claim.node().clone(),
-                        Origin::new(Role::new(copy(origin.role().as_str())?), origin.ordinal()),
-                    );
                     (
-                        Some(occurrence),
+                        Some(claim.item.claim.clone()),
                         Some(claim.item.kind),
                         claim.model.map(copy).transpose()?.map(ModelIdentity::new),
                         claim.component.map(copy).transpose()?,
