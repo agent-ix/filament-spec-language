@@ -767,7 +767,13 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
         });
         (evaluated.unwrap(), polls, log)
     };
+    // Use an ordinary warm-up so every measured arm reuses the admitted view
+    // under the same conditions.
+    let (warm, _, warm_log) = run(Mode::Native, None);
     let (reference, native_polls, reference_log) = run(Mode::Native, None);
+    assert_eq!(warm.completed_boolean(), reference.completed_boolean());
+    assert_eq!(ordered_reads(&warm), ordered_reads(&reference));
+    assert_eq!(warm_log.reads(), reference_log.reads());
     let (_, declined_polls, _) = run(Mode::Declined, None);
     let (proof, proof_polls, proof_log) = run(Mode::Parallel, None);
     let (_, repeated_polls, _) = run(Mode::Native, None);
