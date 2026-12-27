@@ -136,7 +136,19 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
             {"claim":"Missing","kind":"value-validity","backend":"opaque"}
         ]);
         let path = case.json(&format!("observed-{package}.json"), &request);
-        for (accept, interrupt) in [(true, false), (false, false), (true, true)] {
+        let mut pre_engine_item = None;
+        for (accept, interrupt) in [
+            (true, None),
+            (false, None),
+            (
+                true,
+                Some((filament_exact::CancelCause::Requested, "requested")),
+            ),
+            (
+                true,
+                Some((filament_exact::CancelCause::Deadline, "deadline")),
+            ),
+        ] {
             let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
             let mut observations = 0;
             let cancel = Cancel::new();
@@ -160,9 +172,16 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
                     assert_eq!(checked.request_index.get(), 0);
                     assert_eq!(checked.claim_name.as_deref(), Some("Positive"));
                     assert!(checked.occurrence.is_some());
+                    assert_eq!(
+                        checked.owning_model.as_ref().map(|model| model.as_str()),
+                        Some("test/counter")
+                    );
+                    assert!(checked.component_package.is_none());
                     assert_eq!(unresolved.request_index.get(), 1);
                     assert_eq!(unresolved.claim_name.as_deref(), Some("Missing"));
                     assert!(unresolved.occurrence.is_none());
+                    assert!(unresolved.owning_model.is_none());
+                    assert!(unresolved.component_package.is_none());
                     let mut selected = admission.selection.indexed_providers();
                     let (index, backend) = selected
                         .next()
@@ -170,37 +189,100 @@ fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
                     assert_eq!(index, checked.request_index);
                     assert_eq!(backend.id().as_str(), "opaque");
                     assert!(selected.next().is_none());
-                    if interrupt {
-                        cancel.cancel(filament_exact::CancelCause::Requested);
+                    if let Some((cause, _)) = interrupt {
+                        cancel.cancel(cause);
                     }
                     accept
                 },
             );
             assert_eq!(observations, 1);
-            if accept && !interrupt {
-                assert_eq!(
-                    settled
-                        .expect("the acknowledged proof settles")
-                        .outcome
-                        .items()
-                        .len(),
-                    2
-                );
+            if let Some((_, expected_source)) = interrupt {
+                let result = settled.expect("the acknowledged interruption settles");
+                let [stopped, sibling] = result.outcome.items() else {
+                    panic!("the interrupted result retains both original rows");
+                };
+                assert_eq!(stopped["request_index"], 0);
+                assert_eq!(stopped["claim_name"], "Positive");
+                assert_eq!(stopped["result"], "incomplete");
+                assert_eq!(stopped["record"]["cause"]["kind"], "cancelled");
+                assert_eq!(stopped["record"]["cause"]["source"], expected_source);
+                assert_eq!(Some(sibling), pre_engine_item.as_ref());
+                assert!(recorded.lock().unwrap().is_empty());
+            } else if accept {
+                let result = settled.expect("the acknowledged proof settles");
+                let [_, sibling] = result.outcome.items() else {
+                    panic!("the complete result retains both original rows");
+                };
+                pre_engine_item = Some(sibling.clone());
                 assert_eq!(recorded.lock().unwrap().len(), 1);
             } else {
-                let error = settled.expect_err("no unacknowledged or interrupted launch");
-                if interrupt {
-                    assert!(matches!(
-                        error.cause,
-                        command::RunCause::NativeStop(filament_exact::Stop::Cancelled {
-                            cause: filament_exact::CancelCause::Requested
-                        })
-                    ));
-                }
+                let error = settled.expect_err("observer refusal cannot settle a proof");
+                assert!(matches!(error.cause, command::RunCause::AnalyzeFault));
                 assert!(recorded.lock().unwrap().is_empty());
             }
         }
     }
+}
+
+#[test]
+#[trace("FSpec-FR-833-AC-2", "FR-1044-AC-1")]
+fn prove_observer_retains_the_component_owners_of_composition_members() {
+    let (case, _) = prepare_source_case();
+    case.write("part-a.fsl", SOURCE.as_bytes());
+    case.write("part-b.fsl", SOURCE.as_bytes());
+    let program = SOURCE.replace(
+        "model Queue",
+        "import \"test/part-a\" as A;\nimport \"test/part-b\" as B;\nmodel Queue",
+    ) + "\ncompose Combined rule interface {
+        component PA from A using Queue; component PB from B using Queue;
+        guarantee PA::WithinCapacity; guarantee PB::WithinCapacity;
+    }\n";
+    case.write("workflow.fsl", program.as_bytes());
+    let mut request = prove_request(false);
+    request["request"]["items"] = json!([{"claim":"Combined", "kind":"composition"}]);
+    request["request"]["libraries"] = json!([
+        {"identity":"test/part-a", "source":{"file":"part-a.fsl", "authority":"contracts",
+            "identity":"part-a", "document":"PartA", "formal_revision":1}},
+        {"identity":"test/part-b", "source":{"file":"part-b.fsl", "authority":"contracts",
+            "identity":"part-b", "document":"PartB", "formal_revision":1}}
+    ]);
+    let path = case.json("prove-composition-observed.json", &request);
+    let mut observed = false;
+    let refused = command::prove_with_admission_observer(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &mut crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        command::ProveRunControls {
+            require_certified: None,
+            cancel: &Cancel::new(),
+        },
+        &mut |admission| {
+            let [composition, first, second] = admission.members else {
+                panic!("the composition and both guarantees must be admitted together");
+            };
+            assert_eq!(composition.claim_name.as_deref(), Some("Combined"));
+            assert!(composition.component_package.is_none());
+            for (member, identity) in [(first, "test/part-a"), (second, "test/part-b")] {
+                assert_eq!(member.claim_name.as_deref(), Some("WithinCapacity"));
+                assert_eq!(member.component_package.as_deref(), Some(identity));
+                assert_eq!(
+                    member.owning_model.as_ref().map(|model| model.as_str()),
+                    Some("test/counter")
+                );
+                assert!(member.occurrence.is_some());
+            }
+            observed = true;
+            false
+        },
+    );
+    assert!(
+        observed,
+        "the native composition must reach admission: {refused:?}"
+    );
+    assert!(refused.is_err());
 }
 
 #[derive(Debug)]

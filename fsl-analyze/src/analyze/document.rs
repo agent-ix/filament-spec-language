@@ -5322,7 +5322,10 @@ impl OpenItem {
                     ResolvedItem::Settled {
                         claim_name, scoped, ..
                     } => (claim_name.clone(), *scoped),
-                    ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => (None, false),
+                    ResolvedItem::Composition(composition) => {
+                        (Some(composition.claim.claim_name.clone()), false)
+                    }
+                    ResolvedItem::Simulation(_) => (None, false),
                 };
                 Some(Self {
                     request_index: RequestIndex::new(position),
@@ -5480,13 +5483,38 @@ pub fn settle_open_items(
     operation: fsl_replay::Operation,
     ledger: &SettledLedger,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_open_items_after_interruption(
+        items,
+        super::interrupted_record(cause),
+        engines,
+        limits,
+        operation,
+        ledger,
+    )
+}
+
+/// Settle an interrupted native run from its live ledger and original stop.
+/// A stop whose locations need a checked graph cannot use this open-item writer.
+#[doc(hidden)]
+#[implements("FR-276-AC-1", "FR-276-AC-4")]
+pub fn settle_open_items_after_interruption(
+    items: Vec<OpenItem>,
+    stop: fsl_foundation::stop_record::StopRecord,
+    engines: &Engines,
+    limits: &AnalyzeLimits,
+    operation: fsl_replay::Operation,
+    ledger: &SettledLedger,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    if fsl_foundation::stop_record::interruption(&stop).is_none() {
+        return Err(AnalyzeDocumentError::Fault);
+    }
     // The interruption is in the records. Writing them is bounded by the
     // run's value limits, not by the handle that already tripped.
     let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
     let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     settle_open_items_with_stop(
         items,
-        super::interrupted_record(cause),
+        stop,
         registry_entries(engines),
         limits,
         operation,
@@ -6235,7 +6263,9 @@ fn with_settlement<'a, R>(
     } = run;
     ledger.clear();
     ledger.set_open(&items);
-    ledger.retain_prove_inventory(&items, owner)?;
+    ledger.retain_prove_inventory(&items, owner, |claim| {
+        package.checker_record().owning_model(claim.node())
+    })?;
     let items = Held::new(ledger, items);
     owner.poll().map_err(stopped_record)?;
     limits

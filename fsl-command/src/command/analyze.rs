@@ -750,6 +750,7 @@ fn run_package_with<R>(
             }),
             sources: crate::Sources::default(),
             cancel,
+            open: &open,
             inputs: execution::AnalyzeInputs {
                 package: execution::Package::Admitted(
                     &admitted,
@@ -1248,17 +1249,36 @@ impl OpenRequest {
     /// A record `ledger` already holds for an item is kept.
     #[implements("FR-276-AC-1", "FR-276-AC-4", "FR-276-AC-7", "FR-620-AC-21")]
     fn settle(
-        self,
+        &self,
         cancel: &Cancel,
         cause: RunCause,
         ledger: &SettledLedger,
     ) -> Result<SettledRun> {
-        let open = !self.items.is_empty() || ledger.holds_open_items();
+        let resolved = ledger.holds_open_items();
+        let open = !self.items.is_empty() || resolved;
         match cancel.cause() {
             Some(source) if open && is_interruption(&cause) => {
-                fsl_analyze::analyze::document::settle_open_items(
-                    self.items,
-                    source,
+                use fsl_foundation::stop_record::StopRecord;
+
+                let stop = match cause {
+                    RunCause::SpineRun(refusal) => match *refusal {
+                        fsl_replay::spine::RunRefusal::Stopped(record)
+                            if record.location.is_none() && record.call_stack.is_empty() =>
+                        {
+                            *record
+                        }
+                        refusal => return Err(RunCause::SpineRun(Box::new(refusal))),
+                    },
+                    _ => StopRecord::interruption(source),
+                };
+                let items = if resolved {
+                    Vec::new()
+                } else {
+                    self.items.clone()
+                };
+                fsl_analyze::analyze::document::settle_open_items_after_interruption(
+                    items,
+                    stop,
                     &self.engines,
                     &self.limits,
                     self.operation,
@@ -1274,7 +1294,11 @@ impl OpenRequest {
 /// Whether `cause` is a cancellation or a deadline, as the refusal of that
 /// code or as the portable stop record a settled run carries.
 fn is_interruption(cause: &RunCause) -> bool {
-    if cause.code() == fsl_foundation::Code::Cancelled {
+    if matches!(
+        cause,
+        RunCause::NativeStop(filament_exact::Stop::Cancelled { .. })
+    ) || cause.code() == fsl_foundation::Code::Cancelled
+    {
         return true;
     }
     let RunCause::SpineRun(refusal) = cause else {
@@ -2056,6 +2080,7 @@ pub struct AnalyzeExecution<'a> {
     admitted: AdmittedAnalyze<'a, RunCause>,
     sources: crate::Sources,
     cancel: &'a Cancel,
+    open: &'a OpenRequest,
     inputs: execution::AnalyzeInputs<'a>,
 }
 
@@ -2104,9 +2129,17 @@ impl<'a> AnalyzeExecution<'a> {
                 members: &members,
                 selection: self.selection(),
             });
-            check_stop()?;
+            let stopped = check_stop();
             if !accepted {
-                return Err(RunCause::AnalyzeFault);
+                return stopped.and(Err(RunCause::AnalyzeFault));
+            }
+            if let Err(cause) = stopped {
+                drop(members);
+                drop(self.admitted);
+                return self
+                    .open
+                    .settle(self.cancel, cause, ledger)
+                    .map(|run| (run, self.sources));
             }
         }
         self.settle_prove()
@@ -2582,6 +2615,7 @@ fn run_admitted_input_with<R>(
                             settled.or_else(|cause| open.settle(cancel, cause, ledger))
                         }),
                         cancel,
+                        open: &open,
                         sources: admitted_sources.with_counterexample_operations(checked.package()),
                         inputs: execution::AnalyzeInputs::source(
                             checked.package(),

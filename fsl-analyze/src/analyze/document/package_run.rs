@@ -1204,7 +1204,6 @@ fn with_package_settlement<R>(
     )
     .map_err(input_refusal)?;
     ledger.set_open(&resolved);
-    ledger.retain_prove_inventory(&resolved, &exec)?;
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)
@@ -1285,12 +1284,15 @@ fn with_package_settlement<R>(
     };
     // As the source route's owning model: a clause's `over` object type's
     // package, else the package's one model selection.
-    let owner = |claim: &OccurrenceKey| {
-        owners
-            .get(claim)
-            .cloned()
-            .unwrap_or_else(|| sole_model(package))
+    let mut selected_models = package.package().selected_model_packages();
+    let first_model = selected_models.next();
+    let sole_model = if selected_models.next().is_none() {
+        first_model
+    } else {
+        None
     };
+    let owner = |claim: &OccurrenceKey| owners.get(claim).map_or(sole_model, Option::as_deref);
+    ledger.retain_prove_inventory(&resolved, &exec, owner)?;
     let Negotiation {
         components: _,
         gates,
@@ -1362,7 +1364,7 @@ fn with_package_settlement<R>(
                 .map(Some)
                 .map_err(|_| AnalyzeDocumentError::Fault)
             },
-            owner: &owner,
+            owner: &|claim| owner(claim).map(str::to_owned),
             family: &family,
             engines: limits.engines,
             operation,

@@ -4,6 +4,7 @@
 use std::{cell::Ref, mem::size_of};
 
 use filament_exact::{length_amount, Needed, Origin, PhysicalStop, Role, StorageLease};
+use fsl_package_base::obligation_identity::ModelIdentity;
 
 use super::{
     stopped, AnalyzeDocumentError, Capability, EvalContext, OccurrenceKey, RequestIndex,
@@ -19,6 +20,10 @@ pub struct ProveMember {
     pub claim_name: Option<String>,
     /// The original checked occurrence, when one resolved.
     pub occurrence: Option<OccurrenceKey>,
+    /// The admitted domain model that owns the claim, when it has one.
+    pub owning_model: Option<ModelIdentity>,
+    /// The checked dependency package whose graph owns a component claim.
+    pub component_package: Option<String>,
     /// The resolved capability of a checked claim.
     pub kind: Option<Capability>,
 }
@@ -48,10 +53,11 @@ impl SettledLedger {
         .ok()
     }
 
-    pub(super) fn retain_prove_inventory(
+    pub(super) fn retain_prove_inventory<'a>(
         &self,
-        items: &[ResolvedItem],
+        items: &'a [ResolvedItem],
         exec: &EvalContext<'_>,
+        owning_model: impl Fn(&'a OccurrenceKey) -> Option<&'a str>,
     ) -> Result<(), AnalyzeDocumentError> {
         if !self.observe_prove {
             return Ok(());
@@ -82,11 +88,12 @@ impl SettledLedger {
                 exec.poll().map_err(super::stopped_record)?;
                 bytes
                     .checked_add(open.claim_name.as_ref().map_or(0, String::len))
-                    .and_then(|bytes| {
-                        bytes.checked_add(
-                            member_claim(item)
-                                .map_or(0, |claim| claim.claim.origin().role().as_str().len()),
-                        )
+                    .and_then(|bytes| match member_claim(item, &owning_model) {
+                        Some(claim) => bytes
+                            .checked_add(claim.item.claim.origin().role().as_str().len())?
+                            .checked_add(claim.model.map_or(0, str::len))?
+                            .checked_add(claim.component.map_or(0, str::len)),
+                        None => Some(bytes),
                     })
                     .ok_or_else(capacity)
             })?;
@@ -115,23 +122,31 @@ impl SettledLedger {
         for (item, open) in items.iter().zip(open) {
             exec.poll().map_err(super::stopped_record)?;
             let request_index = open.request_index;
-            let (occurrence, kind) = if let Some(claim) = member_claim(item) {
-                if claim.request_index != request_index {
-                    return Err(AnalyzeDocumentError::Fault);
-                }
-                let origin = claim.claim.origin();
-                let occurrence = OccurrenceKey::new(
-                    claim.claim.node().clone(),
-                    Origin::new(Role::new(copy(origin.role().as_str())?), origin.ordinal()),
-                );
-                (Some(occurrence), Some(claim.kind))
-            } else {
-                (None, None)
-            };
+            let (occurrence, kind, owning_model, component_package) =
+                if let Some(claim) = member_claim(item, &owning_model) {
+                    if claim.item.request_index != request_index {
+                        return Err(AnalyzeDocumentError::Fault);
+                    }
+                    let origin = claim.item.claim.origin();
+                    let occurrence = OccurrenceKey::new(
+                        claim.item.claim.node().clone(),
+                        Origin::new(Role::new(copy(origin.role().as_str())?), origin.ordinal()),
+                    );
+                    (
+                        Some(occurrence),
+                        Some(claim.item.kind),
+                        claim.model.map(copy).transpose()?.map(ModelIdentity::new),
+                        claim.component.map(copy).transpose()?,
+                    )
+                } else {
+                    (None, None, None, None)
+                };
             members.push(ProveMember {
                 request_index,
                 claim_name: open.claim_name.as_deref().map(copy).transpose()?,
                 occurrence,
+                owning_model,
+                component_package,
                 kind,
             });
         }
@@ -143,13 +158,31 @@ impl SettledLedger {
     }
 }
 
-fn member_claim(item: &ResolvedItem) -> Option<&super::ClaimItem> {
-    let claim = match item {
-        ResolvedItem::Claim(claim) | ResolvedItem::SettledClaim { claim, .. } => claim.as_ref(),
-        ResolvedItem::Composition(composition) => &composition.claim,
+struct MemberClaim<'a> {
+    item: &'a super::ClaimItem,
+    model: Option<&'a str>,
+    component: Option<&'a str>,
+}
+
+fn member_claim<'a>(
+    item: &'a ResolvedItem,
+    owning_model: &impl Fn(&'a OccurrenceKey) -> Option<&'a str>,
+) -> Option<MemberClaim<'a>> {
+    let (claim, owner) = match item {
+        ResolvedItem::Claim(claim) | ResolvedItem::SettledClaim { claim, .. } => {
+            (claim.as_ref(), None)
+        }
+        ResolvedItem::Composition(composition) => (&composition.claim, composition.owner.as_ref()),
         _ => return None,
     };
-    Some(&claim.item)
+    Some(MemberClaim {
+        item: &claim.item,
+        model: owner.map_or_else(
+            || owning_model(&claim.item.claim),
+            |owner| owner.owning_model.as_deref(),
+        ),
+        component: owner.map(|owner| owner.identity.as_str()),
+    })
 }
 
 #[cfg(test)]
