@@ -68,7 +68,7 @@ fn parity_smoke_over_the_first_200_generated_units() {
 
 /// The generated program exercises exact integers larger than the machine
 /// register width through nested calls and arithmetic.
-#[trace("FR-295-AC-1")]
+#[trace("TC-1383", "FR-295-AC-1", "FR-561-AC-3")]
 #[test]
 fn the_jit_passes_the_parity_gate_over_ten_thousand_generated_units() {
     let _ = fsl_jit::take_integer_arithmetic_calls_for_test();
