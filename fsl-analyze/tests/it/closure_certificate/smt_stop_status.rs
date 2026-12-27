@@ -23,6 +23,648 @@ use ix_trace_rs::trace;
 /// (FR-276), where a handle expired before the call stops the whole run.
 struct DeadlineAtNegotiation(bool);
 
+#[derive(Debug)]
+enum LinkedTemporal {
+    Stop,
+    ComparisonStop { caller_deadline: bool },
+    UnsealedComparison,
+    Model(&'static [u8]),
+    ProbeMismatch,
+    ToolLost,
+}
+
+impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        cancel: &filament_exact::Cancel,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        let [item] = request.items() else {
+            panic!("one routed item")
+        };
+        let [fsl_analyze::provider::ProviderTarget::Temporal(selected)] = request.targets() else {
+            panic!("one checked temporal selection");
+        };
+        assert_eq!(item.occurrence(), selected.claim());
+        assert_eq!(
+            selected.proof_basis(),
+            fsl_replay::SmtProofBasis::BoundedComplete { depth: 3 }
+        );
+        let limits = request.smt_run_limits(item.index()).unwrap();
+        assert_eq!(limits.max_solver_steps, 1);
+        assert_eq!(limits.max_solver_time, 5);
+        assert_eq!(selected.certificate_limits().max_certificate_bytes, 4096);
+        let wire = serde_json::to_value(request).unwrap();
+        crate::provider_schema_support::assert_valid(
+            &crate::provider_schema_support::provider_definition("RequestItem"),
+            &wire["items"][0],
+            "linked SMT request item",
+        );
+        assert_eq!(
+            wire["items"][0]["temporal"]["limits"]["max_solver_steps"],
+            1
+        );
+        assert_eq!(wire["items"][0]["temporal"]["limits"]["max_solver_time"], 5);
+
+        let root = TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let bound = selected
+            .bind(&exec)
+            .unwrap()
+            .expect("the selected model subject binds");
+        use fsl_analyze::provider::SmtToolUnavailable;
+        let tool_failure = match self {
+            Self::ProbeMismatch => Some(SmtToolUnavailable::VersionMismatch {
+                expected_version: "1.4.2".into(),
+                observed_version: "1.4.3".into(),
+            }),
+            Self::ToolLost => Some(SmtToolUnavailable::ToolLost),
+            _ => None,
+        };
+        if let Some(failure) = tool_failure {
+            return Ok(vec![request
+                .smt_tool_unavailable(item.index(), failure, None)
+                .unwrap()]);
+        }
+        let status = match self {
+            Self::ComparisonStop { .. } => SolverStatus::StoppedAtWallClockLimit,
+            Self::Model(model) => {
+                if let Some(candidate) = bound
+                    .initial_model_counterexample(model, &mut exec)
+                    .unwrap()
+                {
+                    return Ok(vec![request
+                        .temporal_smt_counterexample(
+                            item.index(),
+                            &bound,
+                            fsl_replay::SmtQueryKind::Unrolling { depth: 3 },
+                            candidate,
+                            fsl_replay::CrossCheckRun::Absent { tool: "z3".into() },
+                        )
+                        .unwrap()]);
+                }
+                SolverStatus::Sat
+            }
+            _ => SolverStatus::StoppedAtStepLimit {
+                bound: 1,
+                needed: None,
+            },
+        };
+        let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound,
+            Err(status),
+            Vec::new(),
+            selected.certificate_limits(),
+            owner,
+            &mut exec,
+        )
+        .unwrap();
+        let mut answer = request.temporal_smt_answer(item.index(), evidence).unwrap();
+        let z3 = || fsl_analyze::analyze::BackendTool::new("z3", "4.16.0").unwrap();
+        match self {
+            Self::ComparisonStop { caller_deadline } => {
+                assert!(request
+                    .attach_smt_cross_check_tool(RequestIndex::new(7), &mut answer, z3())
+                    .is_err());
+                request
+                    .attach_smt_cross_check_tool(item.index(), &mut answer, z3())
+                    .unwrap();
+                if *caller_deadline {
+                    cancel.cancel(filament_exact::CancelCause::Deadline);
+                }
+            }
+            Self::UnsealedComparison => {
+                use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+                let mut accounting =
+                    ItemAccounting::new(item.index(), AccountingSettlement::Result).unwrap();
+                accounting.set_cross_check_tool(z3()).unwrap();
+                answer = answer.with_accounting(accounting);
+            }
+            _ => {}
+        }
+        Ok(vec![answer])
+    }
+}
+
+fn linked_temporal_result(
+    property: &str,
+    reply: LinkedTemporal,
+) -> fsl_analyze::analyze::AnalyzeOutcome {
+    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
+
+    let world = world(CONTRACT, &[("c", 0)]);
+    let package = crate::counter::bounded_package_with_clauses(
+        &world.documents.document,
+        &[("Bounded", "", property)],
+    );
+    let source = (crate::counter::unit_text("")
+        + &crate::counter::clause_text("Bounded", "", property))
+        .replace(
+            "filament.temporal.infinite-trace/v1",
+            "filament.temporal.event-position.false-extension/v1",
+        );
+    let clause = &package.checked().temporal_clauses()[0];
+    let claim = fsl_replay::node_occurrence(clause);
+    let backend = BackendId::new("smt-fixture");
+    let candidate = Candidate::new(backend.clone());
+    let descriptor = BackendDescriptor::new(
+        candidate.clone(),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::TemporalSatisfaction, Mode::Bounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
+        ],
+        Some(
+            [fsl_foundation::bound::DomainKind::Population]
+                .into_iter()
+                .collect(),
+        ),
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::MathematicalInteger]);
+    let mut engines = Engines::fsl().unwrap();
+    let tool = BackendTool::new("linked-smt-fixture", "1").unwrap();
+    engines
+        .with(Engine::external(descriptor, tool, Box::new(reply)).unwrap())
+        .unwrap();
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let mut item = ClaimItem::new(
+        &package,
+        RequestIndex::new(7),
+        claim,
+        Capability::TemporalSatisfaction,
+        ExtentClassification::Bounded,
+        exec.bounds(),
+        exec.builder(),
+    )
+    .unwrap();
+    item.backend = Some(backend);
+    item.candidates = vec![candidate.clone()];
+    item.form = Some(ItemForm::Temporal(TemporalItem {
+        max_depth: Some(3),
+        smt_max_solver_steps: std::num::NonZeroU64::new(1),
+        smt_max_solver_time: std::num::NonZeroU64::new(5),
+        ..TemporalItem::default()
+    }));
+    let letters = crate::counter::Letters {
+        atom: |value| Some(value <= 3),
+    };
+    let subject = world
+        .request_in(
+            &package,
+            ModelCheckItem::Clause {
+                clause: clause.clause(),
+                letters: &letters,
+            },
+            Some(&item.claim),
+        )
+        .subject;
+    let request = AnalyzeRequest {
+        binding: SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &world.documents.packages,
+            snapshots: &world.documents.snapshots,
+            initial: world.initial.clone(),
+            universes: subject.binding.universes,
+        },
+        provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
+        items: vec![NegotiatedItem {
+            item,
+            disposition: fsl_route::routing::RouteDisposition::Supported(candidate),
+            diagnostic: None,
+        }],
+        certification: Default::default(),
+        invocation: None,
+    };
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    assert!(limits.engines.set(
+        fsl_foundation::Setting::CertificateCheckMaxCertificateBytes,
+        4096
+    ));
+    let result = analyze(
+        &package,
+        &request,
+        &engines,
+        &limits,
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap()
+    .into_value();
+    assert_eq!(result.records[0].request_index(), RequestIndex::new(7));
+    result
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-315-AC-41")]
+fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
+    let result = linked_temporal_result("always[0,3] holds(c.value <= 3)", LinkedTemporal::Stop);
+    assert!(
+        matches!(result.records[0].value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+        if stop.setting == Some("smt.max_solver_steps") && stop.bound == Some(1) && stop.needed.is_none())
+    );
+}
+
+#[test]
+#[trace("FR-950-AC-7", "FR-621-AC-50")]
+fn linked_temporal_alternate_tool_survives_actual_result_and_late_deadline() {
+    let property = "always[0,3] holds(c.value <= 3)";
+    for caller_deadline in [false, true] {
+        let mut result =
+            linked_temporal_result(property, LinkedTemporal::ComparisonStop { caller_deadline });
+        let terminal = result.records[0].value();
+        assert!(
+            if caller_deadline {
+                matches!(
+                    terminal,
+                    TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                        if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+                )
+            } else {
+                matches!(
+                    terminal,
+                    TerminalValue::Incomplete(IncompleteCause::TimedOut)
+                )
+            },
+            "{terminal:?}"
+        );
+        let tool = result.details[0]
+            .accounting
+            .as_ref()
+            .unwrap()
+            .cross_check_tool()
+            .unwrap();
+        assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+        if !caller_deadline {
+            result.details[0]
+                .accounting
+                .as_mut()
+                .unwrap()
+                .set_cross_check_tool(
+                    fsl_analyze::analyze::BackendTool::new("z3", "edited-version").unwrap(),
+                )
+                .unwrap();
+            let document = result.document().unwrap();
+            let original = document.items()[0].accounting().unwrap().unwrap();
+            assert_eq!(original.request_index(), 7);
+            assert_eq!(original.cross_check_tool().unwrap().version(), "4.16.0");
+
+            result.records[0] = fsl_replay::TerminalRecord::incomplete(
+                RequestIndex::new(7),
+                BackendId::new("foreign-provider"),
+                IncompleteCause::TimedOut,
+            );
+            let document = result.document().unwrap();
+            let foreign = document.items()[0].accounting().unwrap().unwrap();
+            assert!(foreign.cross_check_tool().is_none());
+        }
+    }
+    for reply in [
+        LinkedTemporal::ProbeMismatch,
+        LinkedTemporal::UnsealedComparison,
+    ] {
+        let unsealed = matches!(reply, LinkedTemporal::UnsealedComparison);
+        let result = linked_temporal_result(property, reply);
+        assert!(result.details[0]
+            .accounting
+            .as_ref()
+            .unwrap()
+            .cross_check_tool()
+            .is_none());
+        if unsealed {
+            assert!(matches!(
+                result.records[0].value(),
+                TerminalValue::ToolFailed(_) | TerminalValue::Failed
+            ));
+        }
+    }
+}
+
+#[test]
+#[trace("FR-950-AC-7", "FR-621-AC-50")]
+fn native_document_ignores_alternate_tool_in_edited_details() {
+    let mut result =
+        linked_temporal_result("always[0,3] holds(c.value <= 3)", LinkedTemporal::Stop);
+    let accounting = result.details[0].accounting.as_mut().unwrap();
+    assert!(accounting.cross_check_tool().is_none());
+    accounting
+        .set_cross_check_tool(fsl_analyze::analyze::BackendTool::new("z3", "4.16.0").unwrap())
+        .unwrap();
+
+    let document = result.document().unwrap();
+    let written = document.items()[0].accounting().unwrap().unwrap();
+    assert_eq!(written.request_index(), 7);
+    assert!(written.cross_check_tool().is_none());
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-128-AC-20")]
+fn linked_temporal_model_refutation_requires_native_replay() {
+    let captured = LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 0))\n");
+    let result = linked_temporal_result("always[0,3] holds(c.value < 0)", captured);
+    assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
+    assert!(matches!(
+        &result.counterexamples[0].counterexample,
+        fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. }
+            if counterexample.initial_state == 0 && counterexample.prefix.is_empty()
+    ));
+    let foreign_state = linked_temporal_result(
+        "always[0,3] holds(c.value < 0)",
+        LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 2))\n"),
+    );
+    assert!(
+        matches!(
+            foreign_state.records[0].value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayParity(_))
+        ),
+        "{:?}",
+        foreign_state.records[0].value()
+    );
+    assert!(foreign_state.counterexamples.is_empty());
+
+    // The genuine initial state gives a prefix too short to refute the
+    // holding bounded property. The native replay owner refuses that prefix.
+    let short_prefix = linked_temporal_result(
+        "always[0,3] holds(c.value <= 3)",
+        LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 0))\n"),
+    );
+    assert!(
+        matches!(
+            short_prefix.records[0].value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ReplayRefused(
+                fsl_foundation::Code::InvalidRuntimeInput
+            ))
+        ),
+        "{:?}",
+        short_prefix.records[0].value()
+    );
+    assert!(short_prefix.counterexamples.is_empty());
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-102")]
+fn linked_temporal_tool_refusals_keep_exact_probe_and_loss_diagnostics() {
+    let property = "always[0,3] holds(c.value <= 3)";
+    let mismatch = linked_temporal_result(property, LinkedTemporal::ProbeMismatch);
+    let record = &mismatch.records[0];
+    assert!(matches!(record.value(), TerminalValue::Unsupported(_)));
+    assert!(!record.settled_by_disposition());
+    assert_eq!(record.diagnostic().unwrap().cause(), "tool-unavailable");
+    let detail = record.diagnostic_detail().unwrap();
+    assert_eq!(detail["expected_version"], "1.4.2");
+    assert_eq!(detail["observed_version"], "1.4.3");
+    let loss = linked_temporal_result(property, LinkedTemporal::ToolLost);
+    let record = &loss.records[0];
+    assert!(matches!(record.value(), TerminalValue::Failed));
+    assert_eq!(record.diagnostic().unwrap().cause(), "tool-unavailable");
+    assert_eq!(record.diagnostic_detail().unwrap()["absent"], "cvc5");
+}
+
+#[derive(Debug)]
+struct MixedLinked {
+    induction: bool,
+}
+
+impl fsl_analyze::provider::ExternalProvider for MixedLinked {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        cancel: &filament_exact::Cancel,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        use fsl_analyze::provider::ProviderTarget;
+
+        let wire = serde_json::to_value(request).unwrap();
+        let local = RequestIndex::new(0);
+        let second = RequestIndex::new(1);
+        assert_eq!(request.targets().len(), if self.induction { 2 } else { 1 });
+        for (position, row) in wire["items"].as_array().unwrap().iter().enumerate() {
+            crate::provider_schema_support::assert_valid(
+                &crate::provider_schema_support::provider_definition("RequestItem"),
+                row,
+                "mixed linked request item",
+            );
+            let steps = u64::try_from(position + 1).unwrap();
+            let index = RequestIndex::new(position);
+            assert_eq!(request.items()[position].index(), index);
+            assert_eq!(
+                request.smt_run_limits(index).unwrap().max_solver_steps,
+                steps
+            );
+            assert_eq!(row["temporal"]["limits"]["max_solver_steps"], steps);
+        }
+        let ProviderTarget::Temporal(bounded) = &request.targets()[0] else {
+            panic!("the bounded item stays in the selected batch")
+        };
+        let root = TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let bound = bounded.bind(&exec).unwrap().unwrap();
+        let prior = fsl_analyze::analyze::BackendTool::new("cvc5", "1.4.2").unwrap();
+        let loss = request
+            .smt_tool_lost_after_queries(local, prior, None)
+            .unwrap();
+        let mut results = vec![loss];
+        if self.induction {
+            let ProviderTarget::Temporal(inductive) = &request.targets()[1] else {
+                panic!("the inductive item shares the selected batch")
+            };
+            let evidence = |bound,
+                            exec: &mut fsl_eval::context::EvalContext<'_>,
+                            owner: &mut fsl_foundation::budget::OutputAdmission| {
+                fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+                    bound,
+                    Err(SolverStatus::Unknown),
+                    Vec::new(),
+                    inductive.certificate_limits(),
+                    owner,
+                    exec,
+                )
+                .unwrap()
+            };
+            assert!(request
+                .temporal_smt_answer(second, evidence(&bound, &mut exec, owner))
+                .is_err());
+            let bound = inductive.bind(&exec).unwrap().unwrap();
+            results.push(
+                request
+                    .temporal_smt_answer(second, evidence(&bound, &mut exec, owner))
+                    .unwrap(),
+            );
+        }
+        Ok(results)
+    }
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FSpec-FR-349-AC-2", "FSpec-FR-331-AC-102")]
+fn mixed_linked_provider_retains_indices_limits_and_post_probe_loss() {
+    use fsl_analyze::analyze::{analyze, AnalyzeRequest, BackendTool, Engine, NegotiatedItem};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
+
+    let world = world(CONTRACT, &[("c", 0)]);
+    let bounded = ("Bounded", "", "always[0,3] holds(c.value <= 3)");
+    let inductive = ("Inductive", "", "always holds(c.value <= 3)");
+    let (package, _) = crate::counter::mixed_package_with_clauses(
+        &world.documents.document,
+        &[bounded],
+        &[inductive],
+    );
+    let text = crate::counter::unit_text("").replace(
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";",
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";\nprofile t1 = \"filament.temporal.event-position.false-extension/v1\";",
+    ) + &crate::counter::clause_text(inductive.0, inductive.1, inductive.2)
+        + &crate::counter::clause_text(bounded.0, bounded.1, bounded.2).replace(" using t0 ", " using t1 ");
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let backend = BackendId::new("mixed-smt-fixture");
+    let candidate = Candidate::new(backend.clone());
+    let items = || {
+        [(7, 1), (19, 0)]
+            .into_iter()
+            .map(|(index, position)| {
+                let claim =
+                    fsl_replay::node_occurrence(&package.checked().temporal_clauses()[position]);
+                let mut item = ClaimItem::new(
+                    &package,
+                    RequestIndex::new(index),
+                    claim,
+                    Capability::TemporalSatisfaction,
+                    ExtentClassification::Bounded,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .unwrap();
+                item.backend = Some(backend.clone());
+                item.candidates = vec![candidate.clone()];
+                item.form = Some(ItemForm::Temporal(TemporalItem {
+                    max_depth: Some(3),
+                    smt_max_solver_steps: std::num::NonZeroU64::new(if index == 7 { 1 } else { 2 }),
+                    ..TemporalItem::default()
+                }));
+                NegotiatedItem {
+                    item,
+                    disposition: fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+                    diagnostic: None,
+                }
+            })
+            .collect()
+    };
+    let clause = &package.checked().temporal_clauses()[1];
+    let claim = fsl_replay::node_occurrence(clause);
+    let letters = crate::counter::Letters {
+        atom: |_| Some(true),
+    };
+    let subject = world
+        .request_in(
+            &package,
+            ModelCheckItem::Clause {
+                clause: clause.clause(),
+                letters: &letters,
+            },
+            Some(&claim),
+        )
+        .subject;
+    for induction in [true, false] {
+        let forms = if induction {
+            ObligationForm::Induction
+        } else {
+            ObligationForm::MathematicalInteger
+        };
+        let descriptor = BackendDescriptor::new(
+            candidate.clone(),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [
+                (Capability::TemporalSatisfaction, Mode::Unbounded),
+                (Capability::TemporalSatisfaction, Mode::Bounded),
+            ],
+            Some(
+                [fsl_foundation::bound::DomainKind::Population]
+                    .into_iter()
+                    .collect(),
+            ),
+            None,
+        )
+        .unwrap()
+        .with_obligation_forms([forms]);
+        let mut engines = Engines::fsl().unwrap();
+        engines
+            .with(
+                Engine::external(
+                    descriptor,
+                    BackendTool::new("mixed-smt-fixture", "1").unwrap(),
+                    Box::new(MixedLinked { induction }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        let request = AnalyzeRequest {
+            binding: SubjectBinding {
+                universe_selectors: Vec::new(),
+                packages: &world.documents.packages,
+                snapshots: &world.documents.snapshots,
+                initial: world.initial.clone(),
+                universes: subject.binding.universes.clone(),
+            },
+            provision: SourceProvision::single(package.checker_record().source(), text.as_bytes()),
+            items: items(),
+            certification: Default::default(),
+            invocation: None,
+        };
+        let result = analyze(
+            &package,
+            &request,
+            &engines,
+            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap()
+        .into_value();
+        let [loss, other] = result.records.as_slice() else {
+            panic!("both original items settle")
+        };
+        assert_eq!(loss.request_index(), RequestIndex::new(7));
+        assert!(matches!(loss.value(), TerminalValue::Failed));
+        assert_eq!(loss.diagnostic().unwrap().cause(), "tool-unavailable");
+        assert_eq!(
+            result.details[0]
+                .accounting
+                .as_ref()
+                .unwrap()
+                .tool()
+                .unwrap()
+                .version(),
+            "1.4.2"
+        );
+        assert_eq!(other.request_index(), RequestIndex::new(19));
+        if induction {
+            assert!(matches!(
+                other.value(),
+                TerminalValue::Inconclusive(
+                    fsl_replay::InconclusiveCause::SolverInconclusive { .. }
+                )
+            ));
+        } else {
+            assert!(matches!(other.value(), TerminalValue::Unsupported(_)));
+            assert_eq!(other.disposition_detail().unwrap()["form"], "induction");
+        }
+    }
+}
+
 impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
     fn negotiate(
         &mut self,
@@ -39,8 +681,8 @@ impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
         filament_exact::Stop,
     > {
         use fsl_analyze::analyze::document::Negotiate as _;
-        let answer = crate::analyze_cli_support::Fr290
-            .negotiate(item, candidates, bounds, storage, cancel);
+        let answer =
+            crate::analyze_cli_support::Fr290.negotiate(item, candidates, bounds, storage, cancel);
         if self.0 {
             cancel.cancel(filament_exact::CancelCause::Deadline);
         }

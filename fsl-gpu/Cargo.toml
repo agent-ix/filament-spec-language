@@ -1,0 +1,28 @@
+[package]
+name = "fsl-gpu"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "Optional CUDA dispatch for bounded FSL kernels."
+
+[dependencies]
+filament-exact = { workspace = true }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
+thiserror = "2.0.20"
+
+[dev-dependencies]
+rayon = "1.12.0"
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+libloading = "0.8.9"
+
+[lints.rust]
+# The CUDA ABI and trusted PTX boundary need unsafe code, isolated in the
+# driver module and the public kernel preparation entry point.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

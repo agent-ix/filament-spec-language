@@ -718,9 +718,8 @@ pub enum UnavailabilityCause {
     /// No backend satisfying the request's capability negotiation is
     /// present.
     BackendAbsent,
-    /// Marks an `unsupported` record the request's disposition settled
-    /// (FR-281, FR-286): it carries the FR-272 diagnostic and no cause, so
-    /// this value is never written as a cause.
+    /// Marks a diagnostic-only `unsupported` record (FR-281, FR-286,
+    /// FR-331). The FR-272 diagnostic is written in place of a cause.
     Disposition,
     /// A clause with a fairness constraint was evaluated over a supplied
     /// trace, which carries no enabledness (FR-132, ADR-019 SV-2): the
@@ -2360,6 +2359,30 @@ impl TerminalStorage<std::convert::Infallible> {
     ) -> Self {
         Self::with_backend(request_index, backend, value)
     }
+
+    /// Keep an independent comparison on a decoded proved observation.
+    /// The reader must already have bound the observation to the selected
+    /// provider and checked any required primary certificate. The comparison
+    /// leaves the observation's basis, certification and identity intact.
+    #[implements("FR-621-AC-49")]
+    pub fn with_observed_smt_cross_check(mut self, check: CrossCheck) -> Option<Self> {
+        let (basis, certification) = self.value().proof_view()?;
+        let compatible = match certification {
+            Certification::Certified => true,
+            Certification::Uncertified => check.verdict == CrossCheckVerdict::Proved,
+            Certification::Trusted => false,
+        };
+        if !matches!(
+            basis,
+            ProofBasis::BoundedComplete { .. } | ProofBasis::Inductive { .. }
+        ) || !compatible
+            || SmtCrossCheckTool::from_name(&check.tool).is_none()
+        {
+            return None;
+        }
+        self.cross_check = Some(CrossCheckRun::Ran(check));
+        Some(self)
+    }
 }
 
 impl<A> TerminalStorage<A> {
@@ -3176,6 +3199,27 @@ impl<A> TerminalStorage<A> {
             load_buffering_diagnostics: None,
             verdict_cancellation: None,
         }
+    }
+
+    /// A tool refused after the provider was selected. The item keeps its
+    /// supported disposition and the result carries the existing diagnostic.
+    #[implements("FSpec-FR-331-AC-102")]
+    pub fn linked_tool_unavailable(
+        request_index: RequestIndex,
+        backend: BackendId,
+        detail: serde_json::Map<String, serde_json::Value>,
+        lost_after_probes: bool,
+    ) -> Self {
+        let code = CatalogCode::new("unsupported_projection", "tool-unavailable");
+        let mut record = if lost_after_probes {
+            Self::failed_with(request_index, backend, code)
+        } else {
+            Self::unsupported(request_index, backend, UnavailabilityCause::Disposition)
+                .with_diagnostic(Some(code))
+        };
+        record.disposed = false;
+        record.disposition_detail = None;
+        record.with_diagnostic_detail(detail)
     }
 
     pub(crate) fn with_backend(

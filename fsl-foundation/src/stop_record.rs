@@ -46,6 +46,7 @@ pub fn engine_position(kind: &str) -> Option<&'static str> {
 
 /// Validate a portable stop's registered setting and its measured dimension.
 #[doc(hidden)]
+#[implements("FR-255-AC-82")]
 pub fn portable_setting(
     cause: StopCause,
     setting: Option<&str>,
@@ -77,6 +78,9 @@ pub fn portable_setting(
     } else if let Some(known) = Setting::from_name(name) {
         let (cause, unit) = match known {
             Setting::EvaluationDeadlineMs => return Err("deadline setting requires a deadline"),
+            Setting::AnalysisPackingWorkspaceBytes => {
+                return Err("optional packing workspace does not produce a stop");
+            }
             Setting::EvaluationLiveOccurrences => (StopCause::LiveFrames, StopUnit::Frames),
             Setting::ExactProbMaxRationalBits => (StopCause::ValueLimit, StopUnit::Bits),
             Setting::ModelCheckSpillMemoryCeilingBytes

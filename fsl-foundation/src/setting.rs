@@ -241,6 +241,7 @@ settings! {
     ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker", StepBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
     TaskProductMaxWork => "task_product.max_steps", "EN-6 timed task-product search", StepBudget, Some(DEFAULT_TASK_PRODUCT_MAX_WORK);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
+    AnalysisPackingWorkspaceBytes => "analysis.packing_workspace_bytes", "typed model product packing workspace", LogicalStorage, None;
     StorageCheckerBytes => "storage.checker_bytes", "certificate checking", LogicalStorage, Some(1_073_741_824);
     StorageCacheBytes => "storage.cache_bytes", "evaluation caches", LogicalStorage, Some(268_435_456);
     StorageSessionBytes => "storage.session_bytes", "S6a suspended evaluation", LogicalStorage, Some(268_435_456);
@@ -313,17 +314,17 @@ impl Setting {
         }
     }
 
-    /// Whether the setting is an engine-table row whose value is a positive
-    /// count (FR-255 "Engine limit setting names"): every engine row except
-    /// `model_check.witness_samples` and `exact_prob.max_witness_paths`, whose
-    /// owners give 0 a meaning. The settings operation refuses 0 for it.
+    /// Whether the settings operation requires a positive count for this
+    /// setting. Zero is an explicit choice for optional packing capacity.
     #[must_use]
     #[implements("FR-255-AC-12")]
+    #[implements("FR-255-AC-82")]
     pub const fn is_positive_count(self) -> bool {
         match self {
             Self::ModelCheckWitnessSamples
             | Self::ExactProbMaxWitnessPaths
-            | Self::ExactProbMaxStateEdgeVisits => false,
+            | Self::ExactProbMaxStateEdgeVisits
+            | Self::AnalysisPackingWorkspaceBytes => false,
             Self::ModelCheckMaxStates
             | Self::ModelCheckMaxTransitions
             | Self::ModelCheckMaxAutomatonStates
@@ -346,6 +347,7 @@ impl Setting {
     /// caller-limit coverage").
     #[must_use]
     #[implements("FR-255-AC-24")]
+    #[implements("FR-255-AC-82")]
     pub const fn is_item_engine_setting(self) -> bool {
         matches!(
             self,
@@ -373,6 +375,7 @@ impl Setting {
                 | Self::ZoneCheckMaxCheckWork
                 | Self::TaskProductMaxWork
                 | Self::AnalysisRetainedBytes
+                | Self::AnalysisPackingWorkspaceBytes
                 | Self::CertificateCheckMaxCertificateEdges
                 | Self::CertificateCheckMaxCertificateBytes
                 | Self::CertificateCheckMaxWorkingBytes
@@ -766,6 +769,7 @@ mod tests {
             ("zone_check.max_check_work", Some(10000000)),
             ("task_product.max_steps", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
+            ("analysis.packing_workspace_bytes", None),
             ("storage.checker_bytes", Some(1073741824)),
             ("storage.cache_bytes", Some(268435456)),
             ("storage.session_bytes", Some(268435456)),

@@ -6,7 +6,9 @@ use fsl_analyze::analyze::BackendTool;
 use fsl_analyze::provider::{ExternalProvider, ProviderAnswer, ProviderRequest};
 use fsl_command::command::{self, AnalyzeReadContext, AnalyzeReadLimits, CommandLimits};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
-use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+use fsl_route::{
+    BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+};
 use std::sync::{Arc, OnceLock};
 
 const BACKEND: &str = "inductive-values";
@@ -59,13 +61,19 @@ function Ordinary using values(n: Int[0,3]): Boolean pure {{ n <= 3 }}
 
 fn paths_for_source(source: &str, items: Value) -> (Case, [Value; 2]) {
     let source = format!("{SOURCE}{source}");
-    let source_input = request(items);
+    checked_source_and_package(&source, request(items))
+}
+
+fn checked_source_and_package(source: &str, source_input: Value) -> (Case, [Value; 2]) {
     let (case, _) = counter(source.as_bytes(), &source_input);
-    let compile = json!({"format":"native-compile/1","request":{
-        "program":source_input["request"]["program"], "models":source_input["request"]["models"],
+    let mut compile = json!({"format":"native-compile/1","request":{
+        "program":source_input["request"]["program"],
         "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
         "package_name":"inductive-values", "native_join":{"storage":16777216_u64}}
     }});
+    if let Some(models) = source_input["request"].get("models") {
+        compile["request"]["models"] = models.clone();
+    }
     command::compile(&command::CompileRequest::new(
         &case.json("compile.json", &compile),
     ))
@@ -163,7 +171,7 @@ fn induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
         None,
     )
     .unwrap()
-    .with_induction();
+    .with_obligation_forms([ObligationForm::Induction]);
     Engine::external(
         descriptor,
         BackendTool::new(BACKEND, "1").unwrap(),

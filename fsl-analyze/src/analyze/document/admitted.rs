@@ -111,7 +111,7 @@ mod retained_authority_tests {
         let admitted = AdmittedAnalyze::<()>::new(
             AnalyzeSelection {
                 registry: &registry,
-                emission: None,
+                source_read: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),
@@ -123,7 +123,7 @@ mod retained_authority_tests {
                 admitted_owner: None,
                 certification: CertificationPolicy::RequireCertified,
             },
-            Box::new(|| {
+            Box::new(|_| {
                 calls.set(calls.get() + 1);
                 Err(())
             }),
@@ -146,7 +146,7 @@ mod retained_authority_tests {
 /// The original admitted registry and the request items selected for execution.
 pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
-    pub(super) emission: Option<&'a fsl_package_base::Emission>,
+    pub(super) source_read: Option<&'a fsl_package::AdmittedPackageRead<'a>>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
@@ -352,7 +352,14 @@ impl<'a> AnalyzeSelection<'a> {
     /// The original source emission admitted by native preparation, when available.
     #[implements("FR-620-AC-19")]
     pub fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
-        self.emission
+        self.source_read
+            .map(fsl_package::AdmittedPackageRead::emission)
+    }
+
+    /// The checked package from the source route's original strict read.
+    pub fn source_admitted_package(&self) -> Option<&filament_contract_model::CheckedPackageV2> {
+        self.source_read
+            .map(fsl_package::AdmittedPackageRead::admitted)
     }
 
     /// The selected descriptors, in negotiated item order, preserving origins.
@@ -417,8 +424,15 @@ impl<'a> AnalyzeSelection<'a> {
 /// A caller's callback can return any type, including its own operational error.
 pub struct AdmittedAnalyze<'a, E> {
     selection: AnalyzeSelection<'a>,
-    execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
+    execute: ExecuteAnalyze<'a, E>,
 }
+
+pub(super) type ExecuteAnalyze<'a, E> = Box<
+    dyn FnOnce(
+            Option<&mut super::super::simulation_item::WalkProvider<'_>>,
+        ) -> Result<SettledRun, E>
+        + 'a,
+>;
 
 impl<'a, E> AdmittedAnalyze<'a, E> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -835,10 +849,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     }
 
     #[implements("FR-620-AC-18")]
-    pub(super) fn new(
-        selection: AnalyzeSelection<'a>,
-        execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
-    ) -> Self {
+    pub(super) fn new(selection: AnalyzeSelection<'a>, execute: ExecuteAnalyze<'a, E>) -> Self {
         Self { selection, execute }
     }
 
@@ -854,7 +865,29 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Returns the existing settlement error unchanged.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<(AnalyzeSelection<'a>, SettledRun), E> {
-        let result = (self.execute)()?;
+        let result = (self.execute)(None)?;
+        Ok((self.selection, result))
+    }
+
+    /// Execute this operation with an explicitly supplied sampled-walk backend.
+    /// The backend can propose paths for in-process simulation samples.
+    /// Ordinary admission, native settlement, and the result writer apply.
+    ///
+    /// # Errors
+    ///
+    /// The ordinary settlement error, including an internal failure if an
+    /// admitted backend returns a faulty candidate without a native stop.
+    #[implements("FR-1072-AC-3")]
+    pub fn execute_with_sampled_walk<B>(
+        self,
+        backend: &mut B,
+    ) -> Result<(AnalyzeSelection<'a>, SettledRun), E>
+    where
+        B: fsl_eval::execution::walk::SampledWalkBackend + ?Sized,
+        B::Error: 'static,
+    {
+        let mut backend = super::super::simulation_item::ErasedWalkBackend(backend);
+        let result = (self.execute)(Some(&mut backend))?;
         Ok((self.selection, result))
     }
 
@@ -865,7 +898,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Self::new(
             AnalyzeSelection {
                 registry,
-                emission: None,
+                source_read: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),
@@ -877,7 +910,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
                 admitted_owner: None,
                 certification: fsl_replay::CertificationPolicy::AdmitAny,
             },
-            Box::new(move || Ok(result)),
+            Box::new(move |_| Ok(result)),
         )
     }
 
@@ -888,8 +921,12 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ) -> (
         AnalyzeSelection<'a>,
         Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
-    ) {
-        (self.selection, self.execute)
+    )
+    where
+        E: 'a,
+    {
+        let execute = self.execute;
+        (self.selection, Box::new(move || execute(None)))
     }
 
     /// Adapt the settlement at a downstream ownership boundary.
@@ -908,7 +945,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     {
         AdmittedAnalyze {
             selection: self.selection,
-            execute: Box::new(move || finish((self.execute)())),
+            execute: Box::new(move |walk| finish((self.execute)(walk))),
         }
     }
 }

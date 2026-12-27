@@ -56,6 +56,12 @@ impl ModelSimState {
     pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<StorageBox<Value>>) {
         self.write_field(&cell.population, &cell.key, &cell.field, value);
     }
+
+    /// Exercise the native in-place write and its origin mask in product tests.
+    #[cfg(feature = "test-support")]
+    pub fn set_product_test_cell(&mut self, cell: &Cell, value: StorageBox<Value>) {
+        self.set_cell(cell, Some(value));
+    }
 }
 
 impl ModelSystem<'_> {

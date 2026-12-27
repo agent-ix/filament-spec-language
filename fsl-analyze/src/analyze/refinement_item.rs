@@ -256,6 +256,7 @@ fn run(
                 limits: form.limits,
                 retained: Some(&retained),
             },
+            limits.engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,
         );

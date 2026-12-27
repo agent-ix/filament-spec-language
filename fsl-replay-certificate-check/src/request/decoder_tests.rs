@@ -341,7 +341,13 @@ fn tc_185_carries_exactly_o26_members_and_round_trips() {
 }
 
 /// Trace: TC-721, FR-255-AC-4
-#[trace("TC-721", "FR-255-AC-4", "FR-255-AC-24", "FR-255-AC-60")]
+#[trace(
+    "TC-721",
+    "FR-255-AC-4",
+    "FR-255-AC-24",
+    "FR-255-AC-60",
+    "FR-255-AC-82"
+)]
 #[test]
 fn replay_wire_refuses_every_setting_for_an_operation_it_does_not_run() {
     for name in REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES {

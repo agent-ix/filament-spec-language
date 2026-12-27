@@ -179,12 +179,11 @@ pub(super) fn assemble(
         budget.limits.max_certificate_bytes,
         ModelCheckLimit::CertificateMaxBytes,
     )?;
-    let rows = refinement_step_rows(request.closure.checked_package(), &request.refinement)
-        .ok_or_else(|| {
-            RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
-                "the request names a refinement of its package",
-            ))
-        })?;
+    let rows = refinement_step_rows(request.package, &request.refinement).ok_or_else(|| {
+        RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
+            "the request names a refinement of its package",
+        ))
+    })?;
     let count = rows.checked_add(1).ok_or_else(|| {
         RefinementHandoffRefusal::Fault(fault::refinement_handoff_fault(
             "the selected row count fits a certificate",

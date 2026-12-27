@@ -6,6 +6,7 @@
 //! not claim an SMT solver cross-check or genuine CG negotiation coverage.
 
 mod induction;
+mod universal;
 
 use fsl_semantics::check::capability_wire;
 use std::sync::atomic::{AtomicUsize, Ordering};

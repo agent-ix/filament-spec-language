@@ -372,11 +372,15 @@ pub trait BehaviourSampler {
         traces: &[u64],
     ) -> Vec<(u64, Result<Drawn, SampleHalt>)>;
 
-    /// Stream a bounded batch to the ordered merger. Return `false` from
-    /// `receive` to stop admission before the next logical trace. Model
-    /// samplers use this acknowledgement to prevent discarded samples from
-    /// consuming cumulative model work.
-    #[implements("FR-191-AC-8")]
+    /// Stream a bounded batch to the ordered merger. The default validates
+    /// the complete buffered reply before sending any observation. Return
+    /// `false` from `receive` to stop admission before the next logical
+    /// trace. Streaming model samplers use this acknowledgement to prevent
+    /// discarded samples from consuming cumulative model work.
+    ///
+    /// A malformed buffered reply delivers no observations. The merger
+    /// reports the omitted traces when it still needs a result.
+    #[implements("FR-191-AC-8", "FR-1073-AC-3")]
     fn sample_batch_with(
         &mut self,
         test: &TestSubject,
@@ -386,15 +390,20 @@ pub trait BehaviourSampler {
         receive: &mut dyn FnMut(u64, Result<Drawn, SampleHalt>) -> bool,
     ) {
         let mut batch = self.sample_batch(test, seed, traces);
-        if cancelled(cancel).is_some() {
+        if cancelled(cancel).is_some() || batch.len() != traces.len() {
             return;
         }
-        batch.sort_by_key(|(trace, _)| {
+        batch.sort_unstable_by_key(|(trace, _)| {
             traces
                 .iter()
                 .position(|requested| requested == trace)
                 .unwrap_or(usize::MAX)
         });
+        if batch.iter().map(|(trace, _)| trace).ne(traces)
+            || batch.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        {
+            return;
+        }
         for (trace, result) in batch {
             if !receive(trace, result) {
                 break;

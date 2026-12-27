@@ -1,15 +1,15 @@
 ---
-id: ADR-046
+id: ADR-047
 org: agent-ix
 title: "Accelerate packed finite workloads on the GPU"
 type: ADR
 relationships:
   - { target: ix://agent-ix/filament-spec-language/ADR-029, type: relates_to }
   - { target: ix://agent-ix/filament-spec-language/ADR-021, type: relates_to }
-  - { target: ix://agent-ix/filament-spec-language/FR-1070, type: realizes_requirement }
+  - { target: ix://agent-ix/filament-spec-language/FR-1095, type: realizes_requirement }
   - { target: ix://agent-ix/filament-spec-language/FR-1072, type: realizes_requirement }
 ---
-# ADR-046: Accelerate packed finite workloads on the GPU
+# ADR-047: Accelerate packed finite workloads on the GPU
 
 ## Status
 
@@ -45,6 +45,11 @@ optional and outside evaluator and analyzer dependencies. Re-evaluate a
 Rust-to-device toolchain once it demonstrates the same qualification fixtures
 and an acceptable build and support burden. Limit deployment claims to tested
 driver and hardware configurations.
+
+`fsl-gpu` owns device detection, driver loading, bounded allocation and
+dispatch at layer X. Its foundation depends on `filament-exact` for request
+cancellation. The checked lowering and the device interface remain separate,
+so core evaluators and reference execution have no CUDA dependency.
 
 ## Consequences
 

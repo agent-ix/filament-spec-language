@@ -3,13 +3,20 @@
 
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+#[cfg(feature = "test-support")]
+use fsl_analyze::provider::InductionQueries;
 use fsl_analyze::provider::{
     InductionEncodingRefusal, InductionEvidenceRefusal, InductionInvocation,
     InductionInvocationEvidence, InductionQueryPart,
 };
 use fsl_eval::context::EvalContext;
 use fsl_foundation::Setting;
-use fsl_replay::{IncompleteCause, SmtEncodingLimits, SmtProofCheck, SolverStatus};
+use fsl_package::{AnalysisView, BarePackage};
+use fsl_replay::{
+    check_authored_induction_smt_proof, AuthoredInductionSmtCertificate, CertificateRule,
+    CrossCheck, CrossCheckRun, CrossCheckVerdict, IncompleteCause, RefutedQuery, SmtEncodingLimits,
+    SmtProofCheck, SolverStatus,
+};
 use std::io::Write;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -23,6 +30,16 @@ function O using values(x: Integer): Integer pure { if 0 <= x then x else 0 }
 induction Nontrivial of P { base B; step S; order O; }
 ";
 
+const NEGATIVE_STEP: &str = "
+predicate Q using values(n: Integer): Boolean { n <= 0 or 1 <= n }
+predicate QB using values(b: Integer): Boolean { 0 <= b }
+predicate QS using values(x: Integer, y: Integer): Boolean { x <= 0 and y = x + -1 }
+function QR using values(x: Integer): Integer pure { if x <= 0 then 0 - x else 0 }
+induction Reversed of Q { base QB; step QS; order QR; }
+predicate FalseProperty using values(n: Integer): Boolean { 0 < n }
+induction FalseBase of FalseProperty { base B; step S; order O; }
+";
+
 struct ProofRun<'s, 'r> {
     invocation: InductionInvocation<'s, 'r>,
     response: Vec<u8>,
@@ -34,6 +51,9 @@ impl InductionInvocationEvidence for ProofRun<'_, '_> {
     }
 
     fn status(&self) -> SolverStatus {
+        if self.response == b"sat\n" {
+            return SolverStatus::Sat;
+        }
         assert!(self.response.starts_with(b"unsat\n"));
         SolverStatus::Unsat
     }
@@ -101,6 +121,9 @@ impl ExternalProvider for Certified {
             StorageBudget::new(StorageClass::Workspace, 67_108_864),
         );
         let mut answers = Vec::new();
+        let mut proof_parts = Vec::new();
+        #[cfg(feature = "test-support")]
+        let mut encodings = Vec::new();
         for item in request.items() {
             let selected = request.induction_selection(item.index()).unwrap();
             let limits = SmtEncodingLimits::default();
@@ -121,7 +144,7 @@ impl ExternalProvider for Certified {
                 .certified_answer(&queries, &step, &base, output, &mut exec)
                 .is_err());
             let checked = selected.certified_answer(&queries, &base, &step, output, &mut exec);
-            let answer = if let Some((setting, bound)) = self.limit {
+            let mut answer = if let Some((setting, bound)) = self.limit {
                 let refusal = checked.expect_err("the caller bound must deny proof credit");
                 let InductionEvidenceRefusal::Unverified(SmtProofCheck::Stopped(
                     IncompleteCause::Stopped { stop },
@@ -141,9 +164,162 @@ impl ExternalProvider for Certified {
                     )
                 })
             };
+            if self.limit.is_none() {
+                let part = |run: &ProofRun<'_, '_>| RefutedQuery {
+                    query: run.invocation.query_bytes().to_vec(),
+                    proof: run.proof().unwrap().to_vec(),
+                };
+                proof_parts.push(AuthoredInductionSmtCertificate {
+                    base: part(&base),
+                    step: part(&step),
+                });
+                #[cfg(feature = "test-support")]
+                encodings.push((
+                    queries.clone(),
+                    [base.response.clone(), step.response.clone()],
+                ));
+                let second = |part, attempt| ProofRun {
+                    invocation: selected
+                        .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
+                        .unwrap(),
+                    response: b"unsat\n".to_vec(),
+                };
+                let z3_base = second(InductionQueryPart::Base, 3);
+                let mut z3_step = second(InductionQueryPart::Step, 4);
+                let primary = [base.invocation.attempt(), step.invocation.attempt()];
+                let run = CrossCheckRun::Ran(CrossCheck {
+                    tool: "z3".into(),
+                    verdict: CrossCheckVerdict::Proved,
+                });
+                for invalid in [
+                    [&z3_step as &dyn InductionInvocationEvidence, &z3_base],
+                    [&base as &dyn InductionInvocationEvidence, &z3_step],
+                ] {
+                    assert!(selected
+                        .attach_cross_check(&queries, &mut answer, &primary, &invalid, run.clone(),)
+                        .is_err());
+                }
+                z3_step.response = b"sat\n".to_vec();
+                let refuted = CrossCheckRun::Ran(CrossCheck {
+                    tool: "z3".into(),
+                    verdict: CrossCheckVerdict::Refuted,
+                });
+                assert!(selected
+                    .attach_cross_check(
+                        &queries,
+                        &mut answer,
+                        &primary,
+                        &[&z3_base, &z3_step],
+                        refuted
+                    )
+                    .is_err());
+                selected
+                    .attach_cross_check(
+                        &queries,
+                        &mut answer,
+                        &primary,
+                        &[&z3_base, &z3_step],
+                        CrossCheckRun::Ran(CrossCheck {
+                            tool: "z3".into(),
+                            verdict: CrossCheckVerdict::Inconclusive,
+                        }),
+                    )
+                    .unwrap();
+                request
+                    .attach_smt_cross_check_tool(
+                        item.index(),
+                        &mut answer,
+                        BackendTool::new("z3", "4.16.0").unwrap(),
+                    )
+                    .unwrap();
+            }
             answers.push(answer);
         }
+        #[cfg(feature = "test-support")]
+        if let [(first, _), (sibling, responses)] = encodings.as_slice() {
+            check_foreign_live_handoff(request, first, sibling, responses, output, &mut exec);
+        }
+        if let [_, sibling] = proof_parts.as_slice() {
+            check_false_obligation(request, sibling, &mut exec);
+        }
         Ok(answers)
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn check_foreign_live_handoff(
+    request: &ProviderRequest<'_>,
+    first: &InductionQueries,
+    sibling: &InductionQueries,
+    responses: &[Vec<u8>; 2],
+    output: &mut OutputAdmission,
+    exec: &mut EvalContext<'_>,
+) {
+    let selected = request
+        .induction_selection(request.items()[0].index())
+        .unwrap();
+    let candidate = first.with_sibling_proof_parts_for_test(sibling);
+    let evidence = |part, attempt, response: &Vec<u8>| ProofRun {
+        invocation: selected
+            .invocation(&candidate, part, NonZeroU64::new(attempt).unwrap())
+            .unwrap(),
+        response: response.clone(),
+    };
+    let base = evidence(InductionQueryPart::Base, 5, &responses[0]);
+    let step = evidence(InductionQueryPart::Step, 6, &responses[1]);
+    assert!(
+        matches!(selected.certified_answer(&candidate, &base, &step, output, exec),
+        Err(InductionEvidenceRefusal::Rejected(rejection))
+            if rejection.rule == CertificateRule::QueryMismatch)
+    );
+}
+
+fn check_false_obligation(
+    request: &ProviderRequest<'_>,
+    sibling: &AuthoredInductionSmtCertificate,
+    exec: &mut EvalContext<'_>,
+) {
+    let evidence = fsl_package::checked_package_evidence(&Default::default(), &Default::default())
+        .expect("model-free package evidence");
+    let checked = fsl_package::admit_checked_package_with_catalog(
+        request.package().bytes(),
+        &evidence,
+        &Default::default(),
+        fsl_package::V2ReadLimits::fixture(),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .unwrap();
+    // R-65 corpus control. At n = 0, B is true and FalseProperty is
+    // false, so the checked Base violation formula is satisfiable.
+    let view = BarePackage::new(&checked);
+    let declaration = view.value_function("FalseProperty").unwrap();
+    let clause = view
+        .value_function_clause(&declaration, exec.bounds(), exec.builder())
+        .unwrap()
+        .unwrap();
+    let occurrence = clause
+        .occurrences
+        .iter()
+        .find(|key| matches!(key.origin().role().as_str(), "claim" | "declaration"))
+        .unwrap();
+    let limits = fsl_replay::CertificateCheckLimits::default();
+    let refused = check_authored_induction_smt_proof(&checked, occurrence, sibling, &limits, exec)
+        .expect_err("a valid sibling refutation must fail for the false claim");
+    assert_eq!(refused.rule, CertificateRule::QueryMismatch);
+}
+
+#[derive(Debug)]
+struct ColdOnly;
+
+impl ExternalProvider for ColdOnly {
+    fn settle(
+        &self,
+        _: &ProviderRequest<'_>,
+        _: &Cancel,
+        _: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        panic!("cold readback must not run the provider")
     }
 }
 
@@ -254,6 +430,14 @@ fn check_certificate(item: &Value) {
         json!({"type":"inductive","depth":0}),
     );
     assert_eq!(
+        item["record"]["cross_check"],
+        json!({"tool":"z3","verdict":"inconclusive"}),
+    );
+    assert_eq!(
+        item["accounting"]["cross_check_tool"],
+        json!({"name":"z3","version":"4.16.0"}),
+    );
+    assert_eq!(
         item["certificate"]["document"]["format"],
         "authored-induction-smt/1",
     );
@@ -319,7 +503,14 @@ fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path
 
 #[test]
 #[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
-#[trace("FR-1064-AC-12", "FR-621-AC-48")]
+#[trace(
+    "FR-1051-AC-16",
+    "FR-1051-AC-20",
+    "FR-1064-AC-12",
+    "FR-621-AC-48",
+    "FR-621-AC-49",
+    "FR-621-AC-50"
+)]
 fn checked_induction_round_trips_from_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
     let engine = || {
@@ -328,14 +519,20 @@ fn checked_induction_round_trips_from_source_and_package() {
             limit: None,
         }))
     };
-    let (case, inputs) = paths_for_source(
-        POSITIVE,
-        json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]),
-    );
+    let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile values = \"filament.value.complete/v1\";\n{POSITIVE}\n{NEGATIVE_STEP}");
+    let mut input = request(json!([
+        {"claim":"P","kind":"value-validity","backend":BACKEND},
+        {"claim":"Q","kind":"value-validity","backend":BACKEND},
+    ]));
+    let provision = input["request"].as_object_mut().unwrap();
+    provision.insert("models".to_owned(), json!([]));
+    provision.remove("documents");
+    let (case, inputs) = checked_source_and_package(&source, input);
     let mut exact_queries = None;
     for input in inputs {
         let document = prove(&case, &input, vec![engine()]);
         check_certificate(&document["items"][0]);
+        check_certificate(&document["items"][1]);
         let stored = command::with_analyze_execution(
             &case.json("analyze.json", &input),
             RunLimits::default(),
@@ -348,10 +545,53 @@ fn checked_induction_round_trips_from_source_and_package() {
                 let (reader, compute) = execution.into_parts();
                 let result = compute.execute().unwrap();
                 let bytes = reader.encode(&result, LIMITS).unwrap();
-                reader.read(&bytes, LIMITS).unwrap();
+                let replayed = reader.read(&bytes, LIMITS).unwrap();
+                let tool = replayed
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .unwrap();
+                assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+                let record = &replayed.facts().records[0];
+                assert_eq!(
+                    record.value().certification(),
+                    Some(fsl_replay::Certification::Certified),
+                );
+                assert_eq!(
+                    record.cross_check(),
+                    Some(&CrossCheck {
+                        tool: "z3".to_owned(),
+                        verdict: CrossCheckVerdict::Inconclusive,
+                    }),
+                );
                 let stored: Value = serde_json::from_slice(&bytes).unwrap();
                 let item = &stored["outcome"]["items"][0];
                 check_certificate(item);
+                let mut positional = stored.clone();
+                positional["outcome"]["items"][0]["record"]["cross_check"] =
+                    json!(["z3", "inconclusive"]);
+                assert!(reader
+                    .read(&serde_json::to_vec(&positional).unwrap(), LIMITS)
+                    .is_err());
+                let mut older = stored.clone();
+                older["outcome"]["items"][0]["accounting"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cross_check_tool");
+                assert!(reader
+                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
+                    .unwrap()
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .is_none());
+                older["outcome"]["items"][0]["accounting"]["cross_check_tool"] =
+                    json!(["z3", "4.16.0"]);
+                assert!(reader
+                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
+                    .is_err());
                 let certificate = &item["certificate"]["document"];
                 let queries = [
                     certificate["base"]["query"].clone(),
@@ -386,6 +626,13 @@ fn checked_induction_round_trips_from_source_and_package() {
                 });
                 reject(&|certificate| certificate["document"]["step"]["proof"] = "aG9sZQ".into());
 
+                let mut wrong_request = stored.clone();
+                wrong_request["outcome"]["items"][0]["request"]["claim"]["occurrence"]["ordinal"] =
+                    1.into();
+                assert!(reader
+                    .read(&serde_json::to_vec(&wrong_request).unwrap(), LIMITS)
+                    .is_err());
+
                 let mut altered = stored.clone();
                 let proof =
                     &mut altered["outcome"]["items"][0]["certificate"]["document"]["step"]["proof"];
@@ -409,6 +656,44 @@ fn checked_induction_round_trips_from_source_and_package() {
             },
         )
         .unwrap();
+        check_cold_readback(&case, &input, &stored);
         check_caller_limits(&case, &input, &stored, &solver);
     }
+}
+
+fn check_cold_readback(case: &Case, input: &Value, original: &Value) {
+    command::with_analyze_execution(
+        &case.json("analyze.json", input),
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        vec![induction_engine(Box::new(ColdOnly))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, _) = execution.into_parts();
+            let bytes = serde_json::to_vec(original).unwrap();
+            let accepted = reader.read(&bytes, LIMITS).unwrap();
+            for record in &accepted.facts().records {
+                assert_eq!(
+                    record.value().certification(),
+                    Some(fsl_replay::Certification::Certified)
+                );
+            }
+
+            let mut foreign = original.clone();
+            let sibling = &original["outcome"]["items"][1]["certificate"]["document"];
+            let selected = &mut foreign["outcome"]["items"][0]["certificate"]["document"];
+            for role in ["base", "step"] {
+                assert_ne!(selected[role]["query"], sibling[role]["query"]);
+                selected[role] = sibling[role].clone();
+            }
+            let bytes = serde_json::to_vec(&foreign).unwrap();
+            assert!(matches!(reader.read(&bytes, LIMITS),
+                Err(command::AnalyzeReadError::InductionCertificate(refusal))
+                    if matches!(refusal.as_ref(), InductionEvidenceRefusal::Rejected(rejection)
+                        if rejection.rule == CertificateRule::QueryMismatch)));
+        },
+    )
+    .unwrap();
 }

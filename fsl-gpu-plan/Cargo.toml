@@ -1,0 +1,38 @@
+[package]
+name = "fsl-gpu-plan"
+version = "0.1.0"
+publish = false
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+description = "CUDA emission for admitted FSL plan functions."
+
+[dependencies]
+filament-eval = { workspace = true }
+filament-exact = { workspace = true }
+fsl-eval = { path = "../fsl-eval" }
+fsl-foundation = { path = "../fsl-foundation" }
+fsl-gpu = { path = "../fsl-gpu" }
+fsl-package-base = { workspace = true, features = ["std"] }
+fsl-plan = { path = "../fsl-plan" }
+fsl-semantics = { path = "../fsl-semantics" }
+ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
+rayon = "1.12.0"
+thiserror = "2.0.20"
+
+[dev-dependencies]
+filament-semantic-value = { workspace = true }
+fsl-bench = { path = "../fsl-bench" }
+fsl-cst = { path = "../fsl-cst" }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[lints.rust]
+# Only loading PTX emitted by the validated plan requires an unsafe boundary.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = "deny"

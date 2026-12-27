@@ -22,7 +22,6 @@ pub(super) fn verify_certificate(
     index: fsl_foundation::RequestIndex,
     certificate: &Value,
     graph: &fsl_package_base::wire_id::WireGraph,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<(), AnalyzeReadError> {
     use fsl_analyze::provider::{
@@ -94,13 +93,20 @@ pub(super) fn verify_certificate(
     if certificate.identity != scope.certificate_identity(target).map_err(evidence_error)? {
         return Err(AnalyzeReadError::Context("/items/certificate/identity"));
     }
+    let admitted = match &inputs.package {
+        super::Package::Source(_) => selection.source_admitted_package(),
+        super::Package::Admitted(admitted, _, _, _) => Some(*admitted),
+    }
+    .ok_or(AnalyzeReadError::Context(
+        "/items/certificate/document/scope",
+    ))?;
     certificate
         .document
         .verify(
             &scope,
-            target,
+            admitted,
+            target.claim(),
             &induction_check_limits(&inputs.limits.engines),
-            owner,
             ctx,
         )
         .map_err(evidence_error)

@@ -22,22 +22,27 @@
 //!    `Unencodable` at a refused part that precedes it.
 //!
 //! Every byte of a carried query and proof and of an expected query is
-//! counted against `max_certificate_bytes`, and every command and premise or
-//! discharge entry to `max_certificate_edges`, before the work it pays for;
+//! counted against `max_certificate_bytes`, and every command, premise or
+//! discharge entry and metered local-rule term node against
+//! `max_certificate_edges` before the check it pays for;
 //! the route's cancellation is polled at every count.
 
 use std::cell::Cell;
 
 #[path = "../smt/independent_query/mod.rs"]
 mod independent_query;
-use independent_query::{encode_refinement_query, encode_smt_query};
+use independent_query::{
+    encode_authored_queries, encode_refinement_query, encode_smt_query, AuthoredQueryFailure,
+};
 
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::BoundedKind;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
@@ -125,16 +130,16 @@ pub struct AuthoredInductionSmtCertificate {
     pub step: RefutedQuery,
 }
 
-/// Check both refutations against bytes independently rebuilt from the
-/// admitted authored induction. This entry does not infer a temporal query
-/// from a depth or accept a provider's claim about what a query represents.
+/// Check the refutations against the independently rebuilt FR-1064 obligations
+/// at the requested occurrence in the original strictly admitted package.
 ///
 /// # Errors
-/// A carried query differs or its proof is not a checked refutation.
-#[implements("FR-621-AC-48")]
+/// Selection is missing or ambiguous, a carried query differs, or a proof
+/// fails the checker rules.
+#[implements("FR-1051-AC-20", "FR-621-AC-48")]
 pub fn check_authored_induction_smt_proof(
-    expected_base: &[u8],
-    expected_step: &[u8],
+    package: &CheckedPackageV2,
+    occurrence: &OccurrenceKey,
     certificate: &AuthoredInductionSmtCertificate,
     limits: &CertificateCheckLimits,
     exec: &mut EvalContext<'_>,
@@ -146,12 +151,26 @@ pub fn check_authored_induction_smt_proof(
         exec: LentRoute::new(exec),
     };
     let check = || {
+        let base = QueryPart::Base;
+        let expected =
+            encode_authored_queries(package, occurrence, &budget.exec).map_err(|failure| {
+                match failure {
+                    AuthoredQueryFailure::Selection => reject(
+                        CertificateRule::ShapeMismatch,
+                        CertificateLocus::Query { part: base },
+                    ),
+                    AuthoredQueryFailure::Unencodable => {
+                        Halt::Check(SmtProofCheck::Unencodable { part: base })
+                    }
+                    AuthoredQueryFailure::Stopped(stop) => budget.kernel(stop),
+                }
+            })?;
         let mut parts = Vec::with_capacity(2);
         for (part, expected, carried) in [
-            (QueryPart::Base, expected_base, &certificate.base),
+            (base, expected.parts[0].as_slice(), &certificate.base),
             (
                 QueryPart::Step { row: None },
-                expected_step,
+                expected.parts[1].as_slice(),
                 &certificate.step,
             ),
         ] {
@@ -301,24 +320,24 @@ impl Budget<'_, '_> {
         counter: &Cell<u64>,
         limit: ModelCheckLimit,
         value: u64,
-        count: u64,
+        count: u128,
     ) -> Result<(), Halt> {
         self.poll()?;
-        let total = counter.get().saturating_add(count);
-        if total > value {
+        let total = u128::from(counter.get()).saturating_add(count);
+        if total > u128::from(value) {
             return Err(Halt::Check(SmtProofCheck::Stopped(
                 IncompleteCause::Stopped {
                     stop: Box::new(limit.stop_record(
                         value,
                         Some(fsl_foundation::stop_record::StopNeeded {
-                            amount: filament_exact::Needed::Exact(total),
+                            amount: filament_exact::Needed::from_size(total),
                             unit: fsl_foundation::stop_record::StopUnit::Count,
                         }),
                     )),
                 },
             )));
         }
-        counter.set(total);
+        counter.set(total as u64);
         Ok(())
     }
 
@@ -327,11 +346,11 @@ impl Budget<'_, '_> {
             &self.bytes,
             ModelCheckLimit::CertificateMaxBytes,
             self.limits.max_certificate_bytes,
-            u64::try_from(count).unwrap_or(u64::MAX),
+            count as u128,
         )
     }
 
-    fn edges(&self, count: u64) -> Result<(), Halt> {
+    fn edges(&self, count: u128) -> Result<(), Halt> {
         self.admit(
             &self.edges,
             ModelCheckLimit::CertificateMaxEdges,
@@ -872,4 +891,147 @@ fn proof_fault(invariant: &'static str) -> Halt {
         "smt-proof-check",
         invariant,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn check_unrolling(
+        query: Vec<u8>,
+        proof: Vec<u8>,
+        limits: CertificateCheckLimits,
+    ) -> Result<SmtProofCheck, CertificateRejection> {
+        let root = crate::exec_fixture::Root::new();
+        let mut exec = root.ctx();
+        let parsed = read_query(&query, &exec).unwrap().unwrap();
+        let carried = RefutedQuery { query, proof };
+        let budget = Budget {
+            limits,
+            bytes: Cell::new(0),
+            edges: Cell::new(0),
+            exec: LentRoute::new(&mut exec),
+        };
+        let part = Part {
+            part: QueryPart::Unrolling,
+            carried: &carried,
+            query: Some(parsed),
+        };
+        match check_proofs(&[part], &budget) {
+            Ok(check) | Err(Halt::Check(check)) => Ok(check),
+            Err(Halt::Rejected(rejection)) => Err(rejection),
+        }
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    fn compound_rewrite_consumes_expanded_edges_before_checking() {
+        let query = b"(set-logic QF_LIA) (declare-const x Int) (declare-const b Bool)
+                     (assert (= (! (+ x 1) :named @k) x))
+                     (assert b) (assert (not b)) (check-sat)";
+        let check = |increment, max_certificate_edges| {
+            let proof = format!(
+                r#"(step s (cl (= (<= x @k) (not (>= x (+ @k {increment})))))
+                            :rule rare_rewrite :args ("arith-leq-norm" x @k))
+                    (assume a b) (assume n (not b))
+                    (step r (cl) :rule resolution :premises (a n))"#,
+            );
+            check_unrolling(
+                query.to_vec(),
+                proof.into_bytes(),
+                CertificateCheckLimits {
+                    max_certificate_edges,
+                    ..CertificateCheckLimits::default()
+                },
+            )
+        };
+        // Four commands and two premise edges. The expanded conclusion
+        // has 14 nodes, and the rewrite's three arguments have five.
+        let exact = 25;
+        assert!(matches!(check(1, exact), Ok(SmtProofCheck::Verified)));
+        for increment in [1, 2] {
+            assert!(matches!(
+                check(increment, exact - 1),
+                Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                    if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                        && stop.bound == Some(exact - 1)
+                        && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Exact(exact))
+            ));
+        }
+        assert!(matches!(
+            check(2, exact),
+            Err(CertificateRejection {
+                rule: CertificateRule::ProofStepInvalid,
+                at: CertificateLocus::ProofStep {
+                    part: QueryPart::Unrolling,
+                    index: 0
+                }
+            })
+        ));
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    fn shared_aliases_charge_expanded_edges_without_expanding_the_walk() {
+        use std::fmt::Write;
+
+        let query = b"(set-logic QF_LIA) (declare-const x Int) (declare-const b Bool)
+                     (assert b) (assert (not b)) (check-sat)";
+        let check = |rule, depth, max_certificate_edges| {
+            let mut definitions = String::from("(define-fun t0 () Int 1)\n");
+            for index in 1..=depth {
+                let child = index - 1;
+                writeln!(definitions, "(define-fun t{index} () Int (+ t{child} t{child}))").unwrap();
+            }
+            let proof = format!(
+                r#"{definitions}
+                   (step s (cl (= b false)) :rule rare_rewrite :args ("{rule}" x t{depth}))
+                   (assume a b) (assume n (not b))
+                   (step r (cl) :rule resolution :premises (a n))"#,
+            );
+            check_unrolling(
+                query.to_vec(),
+                proof.into_bytes(),
+                CertificateCheckLimits {
+                    max_certificate_edges,
+                    ..CertificateCheckLimits::default()
+                },
+            )
+        };
+        // The shared term has only 46 allocations but 2^46 - 1 expanded nodes.
+        let needed = (1_u64 << 46) + 56;
+        assert!(matches!(
+            check("arith-leq-norm", 45, 64),
+            Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                    && stop.bound == Some(64)
+                    && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Exact(needed))
+        ));
+        assert!(matches!(
+            check("arith-leq-norm", 64, u64::MAX),
+            Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                    && stop.bound == Some(u64::MAX)
+                    && stop.needed.as_ref().is_some_and(|need| need.amount == filament_exact::Needed::Unrepresentable)
+        ));
+        assert!(matches!(
+            check("unknown-rewrite", 45, 64),
+            Ok(SmtProofCheck::Unverifiable {
+                part: QueryPart::Unrolling,
+                step: 46,
+            })
+        ));
+    }
+
+    #[trace("TC-893", "FR-314-AC-21")]
+    #[test]
+    #[ignore = "requires the captured bounded.smt2 and bounded.alethe files in FSL_BOUNDED_CAPTURE"]
+    fn captured_bounded_cvc5_refutation_checks_without_rewriting() {
+        let root = std::path::PathBuf::from(std::env::var_os("FSL_BOUNDED_CAPTURE").unwrap());
+        let query = std::fs::read(root.join("bounded.smt2")).unwrap();
+        let proof = std::fs::read(root.join("bounded.alethe")).unwrap();
+        let result = check_unrolling(query, proof, CertificateCheckLimits::default());
+        assert!(matches!(result, Ok(SmtProofCheck::Verified)), "{result:?}");
+    }
 }

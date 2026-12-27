@@ -44,6 +44,7 @@ pub mod native_allocation;
 pub mod node_identity;
 pub mod node_wire;
 pub mod nonempty;
+mod obligation_form;
 pub mod progress;
 pub mod qualified_name;
 pub mod reduction;
@@ -101,6 +102,7 @@ pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
     diagnostic::CatalogCode::new("wrong_snapshot", "wrong-anchor"),
 ];
 pub use intake_limits::{IntakeLimits, DEFAULT_INTAKE_INPUT_BYTES, DEFAULT_SEQUENCE_MAXIMUM};
+pub use obligation_form::ObligationForm;
 pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use runtime_subject::{WorkflowInstanceKey, WorkflowKeyCode, WorkflowKeyReadError};

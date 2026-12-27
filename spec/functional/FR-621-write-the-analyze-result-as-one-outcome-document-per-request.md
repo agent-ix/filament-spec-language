@@ -462,6 +462,44 @@ The command library SHALL read a persisted analyze document through the authorit
 
 Fresh completion SHALL expose the original native terminal records, the owner's typed category and each record's admitted provider origin before persistence admission. A record without an admitted producer SHALL retain an absent origin. Unsupported persistence SHALL leave that fresh completion and its typed cancellation, time-limit, internal-failure and evidence facts available without executing again or reconstructing facts from diagnostic text.
 
+For a `proved` result with a `bounded-complete` or `inductive` basis that is
+already supported by the persisted reader, the reader SHALL retain the optional
+FSpec FR-331 `cross_check` when the request selects an admitted first-party
+linked SMT provider. It SHALL read the existing closed object with exactly
+`tool` and `verdict`. The tool SHALL be `z3`, and the verdict SHALL be
+`proved`, `refuted` or `inconclusive`. An `uncertified` proved result
+can carry only an agreeing `proved` comparison. A `certified` result can
+retain a disagreeing comparison once the reader accepts its independently
+checked primary certificate. The comparison SHALL neither establish
+certification nor replace any primary check or request binding. A comparison
+on a result or provider outside this scope SHALL refuse through the same
+reader.
+
+The writer SHALL retain FR-950's admitted alternate tool in the result-settled
+item's existing FSpec FR-331 `accounting.cross_check_tool`. This member uses
+the closed `ToolRecord` object. The recorded name SHALL be `z3`, with the
+actual checked version. The member SHALL remain on an eligible result when
+the comparison disagrees, a solver stops or fails after launch, or a later
+caller cancellation, caller deadline or backend expiry replaces the
+terminal result after that execution. An item with no admitted alternate
+query start or a disposition SHALL omit the member. Its presence neither
+establishes a comparison verdict nor changes the primary tool, terminal
+category, certification or evidence checks.
+
+The strict reader SHALL retain a present `cross_check_tool` value after
+admitting the existing accounting identity and the closed object with
+`name: "z3"`. The persisted reader SHALL bind the original operation and
+item to the freshly admitted selection of its first-party linked SMT
+provider. It SHALL retain the typed tool as an optional historical
+observation and SHALL perform the same independent primary checks,
+including any required certificate verification, that apply without the
+member. The observation SHALL confer neither historical query-start
+authority nor proof authority. Readback SHALL use its existing context
+without requiring an additional launch receipt or starting a solver. It
+SHALL accept an otherwise supported older document that omits the member.
+A null, array, malformed object, foreign provider or attribution on
+disposition accounting SHALL refuse.
+
 ### Authored integer induction
 
 A certified proof of the mathematical integer induction in FR-1064 SHALL
@@ -494,9 +532,11 @@ identities as specified in "Node ids in an item". Its `model` is the input
 `name`, and its `ordinal` is the selected occurrence's ordinal.
 
 On readback the opted-in induction route SHALL select the original item from
-its checked input, compare the scope and reconstruct both expected queries
-independently. It SHALL compare each carried query byte for byte and check
-both Alethe proofs under the caller's bounds before accepting certification.
+its checked input and compare the scope. Live settlement and readback SHALL
+use the FR-1051 R-65 entry to reconstruct both expected queries from the
+original admitted package and requested occurrence. The entry SHALL compare
+each carried query byte for byte and check both Alethe proofs under the
+caller's bounds before accepting certification.
 The effective `certificate_check.max_certificate_bytes` and
 `certificate_check.max_certificate_edges` SHALL apply cumulatively to the
 two proof parts during live settlement and readback. Exceeding a limit SHALL
@@ -671,7 +711,9 @@ The Counter fixture is FR-620's.
 | FR-621-AC-45 | Original projection funding and cancellation apply before encoding, hashing and owning names. The first denial preserves the originating counter and locus or cancellation cause. A successful artifact identity equals the SHA-256 of the original canonical outcome. | Test |
 | FR-621-AC-46 | A graph name without a supplied admitted original and a relation without a same-original association report the distinct local causes and exact pointers. FSpec FR-310 graph violations take precedence over these local custody faults. A graph allowance denial retains the original document identity, and ownership of a dynamic member pointer requires the originating graph allowance. | Test |
 | FR-621-AC-47 | An explicit-state item that its deadline cuts off gives record `incomplete` with cause `cancelled` and source `deadline`, and `exploration` with the states and transitions its engine had reached. A candidate-limited item keeps its typed limit and its own counts, including when another claim shares its model expansions. An item whose engine returned no counts has no `exploration`. | Test (TC-1581) |
-| FR-621-AC-48 | An accepted authored induction certificate round-trips from checked source and compiled package with basis `inductive` depth zero. Removing either part or substituting the scope, another query, a malformed proof, extra fields, or an unchecked rule does not authorize a certified result. | Test |
+| FR-621-AC-48 | An accepted authored induction certificate round-trips from checked source and compiled package with basis `inductive` depth zero. Cold readback opens each original input in a fresh checker context with no provider execution or fresh producer result. A valid proof of another obligation's query, carried with the selected occurrence's scope, gives `QueryMismatch` in live settlement and cold readback. Removing either part or substituting the scope, another query, a malformed proof, extra fields, or an unchecked rule does not authorize a certified result. | Test |
+| FR-621-AC-49 | A supported first-party linked SMT proof round-trips with its exact `cross_check` and primary proof basis and certification. Cover an uncertified proof with Z3 agreement and a certified authored induction from checked source and compiled package with a Z3 `inconclusive` comparison. An extra or missing member, another tool, an unknown verdict, an uncertified proved result with a disagreeing verdict, a comparison on a non-proved result, or a foreign provider refuses. A changed request or rejected primary certificate continues to refuse with the comparison present. | Test |
+| FR-621-AC-50 | Native result accounting exposes the exact alternate tool name and version when the selected linked SMT item starts a Z3 query. A checked proof, a disagreement, caller cancellation, caller deadline and backend expiry retain it when the alternate query started. A pre-launch refusal omits it. An otherwise supported stored result reads back with the same typed observation through the freshly admitted linked route with both executables unavailable, with the original basis, certification and primary evidence checks intact. Omitted older values remain absent. A null, positional array, extra or missing member, empty version, another tool, wrong request, process provider, or disposition attribution refuses. An invalid required primary certificate still refuses with the member present. | Test |
 
 ## Dependencies
 

@@ -36,7 +36,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
-use crate::shim::Op;
+use crate::operand_pool::{OperandMeta, OperandRecord};
 
 /// Why the backend stopped a run.
 pub(crate) enum Halt {
@@ -59,33 +59,16 @@ pub(crate) enum Halt {
     Fault(&'static str),
 }
 
-/// FR-561: the fixed set of kernel entry points generated code may call.
-/// This backend's table has one entry, the shim, which dispatches on the
-/// operation table by index.
-#[derive(Clone, Copy)]
-pub(crate) struct KernelTable {
-    shim: unsafe extern "C" fn(*mut c_void, i64, i64, i64) -> i64,
-}
-
-impl KernelTable {
-    /// The shim this table lists.
-    pub(crate) fn shim(self) -> unsafe extern "C" fn(*mut c_void, i64, i64, i64) -> i64 {
-        self.shim
-    }
-}
-
 /// FR-568: the frame generated code runs over. Generated code reads
 /// `failed`, `arguments` and `result` at the offsets [`FAILED_OFFSET`],
 /// [`ARGUMENTS_OFFSET`] and [`RESULT_OFFSET`]; every other field is read only
-/// by `exec`. The kernel table is the module's imported shim symbol
-/// (registered in [`Machine::new`]), so the frame does not carry it.
+/// by `exec`.
 #[repr(C)]
 pub(crate) struct EntryFrame<'a, 'e> {
     failed: u64,
     arguments: *const i64,
     result: i64,
     state: KernelState<'a, 'e>,
-    ops: &'a [Op<'a>],
     halt: Option<Halt>,
     #[cfg(feature = "test-support")]
     checkpoint: Option<&'a (dyn Fn(crate::CallCheckpoint) + Send + Sync)>,
@@ -106,7 +89,6 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     #[implements("NFR-130-AC-5")]
     pub(crate) fn new(
         exec: &'a mut EvalContext<'e>,
-        ops: &'a [Op<'a>],
         graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
@@ -123,7 +105,6 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
                 initial_live_occurrences,
                 live_occurrence_limit,
             ),
-            ops,
             halt: None,
             #[cfg(feature = "test-support")]
             checkpoint: None,
@@ -231,69 +212,53 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
     }
 }
 
-/// The kernel shim every generated operation calls: `(frame, op index,
-/// left, right) -> value`. It takes one step of the execution's counter and
-/// polls cancellation before the operation runs. On a stop it records the
-/// stop, the node's location and the frame stack in the frame, sets `failed`,
-/// and returns 0; the generated code then returns without another call.
-///
-/// # Safety
-/// `frame` is the `*mut EntryFrame` that [`Entry::call`] passed to the
-/// generated function: valid, exclusively borrowed for the call, and not
-/// aliased while the generated function runs.
-unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 {
-    // SAFETY: `frame` is the `&mut EntryFrame` that `Entry::call` passed to
-    // the generated function, which passes it back unchanged to every shim
-    // call; the frame outlives the call and nothing else aliases it while the
-    // generated function runs.
-    let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
-    let Some(op) = usize::try_from(node)
-        .ok()
-        .and_then(|index| frame.ops.get(index))
-    else {
-        frame.halt = Some(Halt::Fault("jit-shim-operation-index"));
-        frame.failed = 1;
-        return 0;
-    };
+/// Adapt a typed kernel result into the generated caller's status frame.
+fn invoke_operation(
+    frame: &mut EntryFrame<'_, '_>,
+    meta: &OperandMeta,
+    (a, b): (i64, i64),
+    operation: impl FnOnce(&mut KernelState<'_, '_>) -> Result<i64, KernelHalt>,
+) -> i64 {
+    let location = meta.location.clone();
     if let Err(stop) = frame.state.dispatch() {
-        let record = frame.state.stop_record(Some(&stop));
-        frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
+        let stop_record = frame.state.stop_record(Some(&stop));
+        frame.halt = Some(Halt::Stop(stop, location, stop_record));
         frame.failed = 1;
         return 0;
     }
-    if let Some((stop, site)) = frame.state.operand_refusal(op, (a, b)) {
-        let record = frame.state.stop_record(Some(&stop));
-        frame.halt = Some(Halt::Stop(stop, site, record));
+    if let Some((stop, location)) = frame.state.operand_refusal_meta(meta, (a, b)) {
+        let stop_record = frame.state.stop_record(Some(&stop));
+        frame.halt = Some(Halt::Stop(stop, location, stop_record));
         frame.failed = 1;
         return 0;
     }
-    match frame.state.run(op, a, b) {
+    match operation(&mut frame.state) {
         Ok(value) => {
             #[cfg(feature = "test-support")]
             frame.observe(crate::CallCheckpoint::KernelOperation);
             value
         }
         Err(KernelHalt::Stop(stop)) => {
-            let record = frame.state.stop_record(Some(&stop));
-            frame.halt = Some(Halt::Stop(stop, op.location.clone(), record));
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, stop_record));
             frame.failed = 1;
             0
         }
         Err(KernelHalt::LocatedStop(stop, location)) => {
-            let record = frame.state.stop_record(Some(&stop));
-            frame.halt = Some(Halt::Stop(stop, location, record));
+            let stop_record = frame.state.stop_record(Some(&stop));
+            frame.halt = Some(Halt::Stop(stop, location, stop_record));
             frame.failed = 1;
             0
         }
         Err(KernelHalt::FamilyRefused(cause)) => {
-            let record = frame.state.stop_record(None);
-            frame.halt = Some(Halt::FamilyRefused(cause, op.location.clone(), record));
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyRefused(cause, location, stop_record));
             frame.failed = 1;
             0
         }
         Err(KernelHalt::FamilyIncomplete(cause)) => {
-            let record = frame.state.stop_record(None);
-            frame.halt = Some(Halt::FamilyIncomplete(cause, op.location.clone(), record));
+            let stop_record = frame.state.stop_record(None);
+            frame.halt = Some(Halt::FamilyIncomplete(cause, location, stop_record));
             frame.failed = 1;
             0
         }
@@ -305,12 +270,1006 @@ unsafe extern "C" fn shim(frame: *mut c_void, node: i64, a: i64, b: i64) -> i64 
     }
 }
 
+/// The immutable literal record read by `literal_shim`.
+type LiteralRecord = OperandRecord<&'static filament_exact::Value>;
+
+/// Store an exact literal through its operation-specific imported symbol.
+///
+/// # Safety
+/// `frame` is the exclusively borrowed `EntryFrame` for the current generated
+/// call, and `record` points into the immutable pool retained by its
+/// `PreparedJit` for the lifetime of this machine code.
+unsafe extern "C" fn literal_shim(
+    frame: *mut c_void,
+    record: *const LiteralRecord,
+    a: i64,
+    b: i64,
+) -> i64 {
+    // SAFETY: upheld by this shim's caller: the frame is unique for this call
+    // and the record address is embedded from the prepared value's pool.
+    let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
+    // SAFETY: the pool allocation outlives the generated code and is immutable.
+    let record = unsafe { &*record };
+    invoke_operation(frame, &record.meta, (a, b), |state| {
+        state.run_literal(record.data)
+    })
+}
+
+macro_rules! typed_shim {
+    ($name:ident, $data:ty, $operation:expr) => {
+        #[implements("FR-561-AC-1")]
+        unsafe extern "C" fn $name(
+            frame: *mut c_void,
+            record: *const OperandRecord<$data>,
+            a: i64,
+            b: i64,
+        ) -> i64 {
+            // SAFETY: generated code passes the unique active frame and the
+            // stable record address embedded during translation.
+            let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
+            // SAFETY: the record is retained by PreparedJit after Machine.
+            let record = unsafe { &*record };
+            invoke_operation(frame, &record.meta, (a, b), |state| {
+                ($operation)(state, record, a, b)
+            })
+        }
+    };
+}
+
+typed_shim!(
+    frame_start_shim,
+    filament_exact::NodeKey,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<filament_exact::NodeKey>, _, _| {
+        state.run_frame_start(&record.data)
+    }
+);
+typed_shim!(
+    frame_argument_shim,
+    crate::shim::FrameArgumentData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::FrameArgumentData>,
+     a,
+     b| { state.run_frame_argument(record, a, b) }
+);
+typed_shim!(frame_enter_shim, (), |state: &mut KernelState<'_, '_>,
+                                   _,
+                                   a,
+                                   _| {
+    state.enter_frame(a)
+});
+typed_shim!(
+    frame_address_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_frame_address(a)
+);
+typed_shim!(
+    continuation_start_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_continuation_start(a)
+);
+typed_shim!(
+    continuation_store_shim,
+    usize,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<usize>, a, b| {
+        state.run_continuation_store(record.data, a, b)
+    }
+);
+typed_shim!(
+    continuation_load_shim,
+    usize,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<usize>, a, _| {
+        state.run_continuation_load(record.data, a)
+    }
+);
+typed_shim!(
+    continuation_release_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.release_continuation(a)
+);
+typed_shim!(frame_leave_shim, (), |state: &mut KernelState<'_, '_>,
+                                   _,
+                                   a,
+                                   _| {
+    state.leave_frame(a)
+});
+typed_shim!(
+    check_native_shim,
+    fsl_plan::NativeArithmetic,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<fsl_plan::NativeArithmetic>, a, b| {
+        state.run_check_native(&record.data, a, b)
+    }
+);
+typed_shim!(integer_add_shim, (), |state: &mut KernelState<'_, '_>,
+                                   record: &OperandRecord<()>,
+                                   a,
+                                   b| {
+    state.run_integer_add(record.meta.operands, a, b)
+});
+typed_shim!(
+    integer_subtract_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+        state.run_integer_subtract(record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    integer_multiply_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+        state.run_integer_multiply(record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    rational_add_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_add(record.data, a, b) }
+);
+typed_shim!(
+    rational_subtract_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_subtract(record.data, a, b) }
+);
+typed_shim!(
+    rational_multiply_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_multiply(record.data, a, b) }
+);
+typed_shim!(
+    rational_divide_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_rational_divide(record.data, a, b) }
+);
+typed_shim!(
+    rational_negate_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     _| { state.run_rational_negate(record.data, a) }
+);
+typed_shim!(
+    decimal_add_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_add(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_subtract_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_subtract(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_multiply_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_multiply(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_divide_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     b| { state.run_decimal_divide(record.data, &record.meta.location, a, b) }
+);
+typed_shim!(
+    decimal_negate_shim,
+    &'static filament_exact::DecimalType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::DecimalType>,
+     a,
+     _| { state.run_decimal_negate(record.data, &record.meta.location, a) }
+);
+typed_shim!(negate_shim, (), |state: &mut KernelState<'_, '_>,
+                              record: &OperandRecord<()>,
+                              a,
+                              _| {
+    state.run_negate(record.meta.operands, a)
+});
+typed_shim!(
+    divide_quotient_shim,
+    crate::shim::DivideOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::DivideOperationData>,
+     a,
+     b| { state.run_divide_quotient(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    divide_remainder_shim,
+    crate::shim::DivideOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::DivideOperationData>,
+     a,
+     b| { state.run_divide_remainder(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(modulo_shim, (), |state: &mut KernelState<'_, '_>,
+                              record: &OperandRecord<()>,
+                              a,
+                              b| {
+    state.run_modulo(record.meta.operands, a, b)
+});
+typed_shim!(
+    exact_divide_shim,
+    &'static filament_exact::RationalDomain,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::RationalDomain>,
+     a,
+     b| { state.run_exact_divide(record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    order_less_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::Less,
+            filament_exact::ComparisonOperator::Less,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    order_less_equal_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::LessOrEqual,
+            filament_exact::ComparisonOperator::LessOrEqual,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    order_greater_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::Greater,
+            filament_exact::ComparisonOperator::Greater,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    order_greater_equal_shim,
+    crate::shim::OrderOperationData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::OrderOperationData>,
+     a,
+     b| {
+        state.run_order(
+            filament_exact::OrderingOperator::GreaterOrEqual,
+            filament_exact::ComparisonOperator::GreaterOrEqual,
+            record.data.kind,
+            record.meta.operands,
+            a,
+            b,
+        )
+    }
+);
+typed_shim!(
+    equality_shim,
+    crate::shim::EqualityOperationData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::EqualityOperationData<'static>>,
+     a,
+     b| { state.run_equality(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(not_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
+    state.run_not(a)
+});
+typed_shim!(and_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
+    state.run_and(a, b)
+});
+typed_shim!(or_shim, (), |state: &mut KernelState<'_, '_>, _, a, b| {
+    state.run_or(a, b)
+});
+typed_shim!(implies_shim, (), |state: &mut KernelState<'_, '_>,
+                               _,
+                               a,
+                               b| state
+    .run_implies(a, b));
+typed_shim!(materialize_shim, (), |state: &mut KernelState<'_, '_>,
+                                   record: &OperandRecord<()>,
+                                   a,
+                                   _| {
+    state.run_materialize(record.meta.operands, a)
+});
+typed_shim!(unbox_shim, (), |state: &mut KernelState<'_, '_>,
+                             _,
+                             a,
+                             _| state
+    .run_unbox(a));
+typed_shim!(size_shim, (), |state: &mut KernelState<'_, '_>, _, a, _| {
+    state.run_size(a)
+});
+typed_shim!(
+    population_objects_shim,
+    crate::shim::PopulationObjectsData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::PopulationObjectsData<'static>>,
+     _,
+     _| { state.run_population_objects(&record.data) }
+);
+typed_shim!(
+    named_all_instances_shim,
+    crate::shim::NamedAllInstancesData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::NamedAllInstancesData<'static>>,
+     _,
+     _| { state.run_named_all_instances(&record.data) }
+);
+typed_shim!(
+    sequence_bound_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, _| {
+        state.run_sequence_bound(record.meta.operands, a)
+    }
+);
+typed_shim!(
+    sequence_start_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<()>, a, b| {
+        state.run_sequence_start(record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    sequence_has_next_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_sequence_has_next(a)
+);
+typed_shim!(
+    sequence_advance_shim,
+    (),
+    |state: &mut KernelState<'_, '_>, _, a, _| state.run_sequence_advance(a)
+);
+typed_shim!(
+    sequence_push_shim,
+    crate::shim::SequencePushData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::SequencePushData>,
+     a,
+     b| { state.run_sequence_push(&record.data, record.meta.operands, a, b) }
+);
+typed_shim!(
+    sequence_finish_shim,
+    &'static filament_exact::CollectionType,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<&'static filament_exact::CollectionType>,
+     a,
+     _| { state.run_sequence_finish(record.data, a) }
+);
+typed_shim!(build_start_shim, (), |state: &mut KernelState<'_, '_>,
+                                   _,
+                                   _,
+                                   _| {
+    state.run_build_start()
+});
+typed_shim!(
+    build_value_shim,
+    crate::shim::BuildValueData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::BuildValueData>, a, b| {
+        state.run_build_value(&record.data, record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    build_record_shim,
+    crate::shim::BuildRecordData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::BuildRecordData>,
+     a,
+     _| state.run_build_record(&record.data, a)
+);
+typed_shim!(
+    build_tuple_shim,
+    crate::shim::BuildTupleData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::BuildTupleData>, a, _| {
+        state.run_build_tuple(&record.data, a)
+    }
+);
+typed_shim!(
+    build_union_shim,
+    crate::shim::BuildUnionData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::BuildUnionData>, a, _| {
+        state.run_build_union(&record.data, a)
+    }
+);
+typed_shim!(
+    build_collection_shim,
+    crate::shim::BuildCollectionData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::BuildCollectionData<'static>>,
+     a,
+     _| state.run_build_collection(&record.data, a)
+);
+typed_shim!(
+    union_is_member_shim,
+    crate::shim::UnionMemberData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::UnionMemberData<'static>>,
+     a,
+     _| { state.run_union_is_member(&record.data, a) }
+);
+typed_shim!(
+    union_payload_shim,
+    crate::shim::UnionPayloadData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::UnionPayloadData<'static>>,
+     a,
+     _| { state.run_union_payload(&record.data, a) }
+);
+typed_shim!(
+    field_shim,
+    crate::shim::FieldData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::FieldData<'static>>,
+     a,
+     _| state.run_field(&record.data, a)
+);
+typed_shim!(
+    contains_shim,
+    crate::shim::ContainsData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::ContainsData>, a, b| {
+        state.run_contains(&record.data, record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    tuple_project_shim,
+    crate::shim::TupleProjectData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::TupleProjectData>,
+     a,
+     _| state.run_tuple_project(&record.data, a)
+);
+typed_shim!(index_shim, (), |state: &mut KernelState<'_, '_>,
+                             record: &OperandRecord<()>,
+                             a,
+                             b| {
+    state.run_index(record.meta.operands, a, b)
+});
+typed_shim!(drop_first_shim, (), |state: &mut KernelState<'_, '_>,
+                                  _,
+                                  a,
+                                  _| {
+    state.run_drop_first(a)
+});
+typed_shim!(
+    remove_one_shim,
+    crate::shim::RemoveOneData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::RemoveOneData>, a, b| {
+        state.run_remove_one(&record.data, record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    flatten_shim,
+    crate::shim::FlattenData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::FlattenData<'static>>,
+     a,
+     _| state.run_flatten(&record.data, a)
+);
+typed_shim!(
+    convert_collection_shim,
+    crate::shim::ConvertCollectionData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertCollectionData<'static>>,
+     a,
+     _| state.run_convert_collection(&record.data, a)
+);
+typed_shim!(
+    convert_decimal_shim,
+    crate::shim::ConvertDecimalData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertDecimalData<'static>>,
+     a,
+     _| state.run_convert_decimal(&record.data, &record.meta.location, a)
+);
+typed_shim!(
+    convert_text_shim,
+    crate::shim::ConvertTextData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertTextData<'static>>,
+     a,
+     _| state.run_convert_text(&record.data, &record.meta.location, record.meta.operands, a)
+);
+typed_shim!(
+    convert_scalar_shim,
+    crate::shim::ConvertScalarData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ConvertScalarData<'static>>,
+     a,
+     _| state.run_convert_scalar(&record.data, record.meta.operands, a)
+);
+typed_shim!(
+    reaches_shim,
+    crate::shim::ReachesData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::ReachesData<'static>>,
+     a,
+     b| state.run_reaches(&record.data, a, b)
+);
+typed_shim!(
+    coerce_shim,
+    crate::shim::CoerceData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::CoerceData<'static>>,
+     a,
+     _| state.run_coerce(&record.data, record.meta.operands, a)
+);
+typed_shim!(
+    iteration_start_shim,
+    crate::shim::IterationStartData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationStartData<'static>>,
+     a,
+     b| state.run_iteration_start(&record.data, record.meta.operands, a, b)
+);
+typed_shim!(
+    iteration_next_shim,
+    crate::shim::IterationNextData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationNextData>,
+     a,
+     _| state.run_iteration_next(&record.data, a)
+);
+typed_shim!(
+    iteration_accumulator_shim,
+    crate::shim::IterationAccumulatorData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationAccumulatorData>,
+     a,
+     _| state.run_iteration_accumulator(&record.data, a)
+);
+typed_shim!(
+    iteration_absorb_shim,
+    crate::shim::IterationAbsorbData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationAbsorbData<'static>>,
+     a,
+     b| state.run_iteration_absorb(
+        &record.data,
+        record.meta.operands,
+        a,
+        b,
+        &record.meta.location
+    )
+);
+typed_shim!(
+    iteration_finish_shim,
+    crate::shim::IterationFinishData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::IterationFinishData<'static>>,
+     a,
+     _| state.run_iteration_finish(&record.data, a)
+);
+
 /// The declared kernel shim of a module.
-pub(crate) struct Shim(FuncId);
+#[derive(Clone, Copy)]
+pub(crate) struct Shim {
+    literal: FuncId,
+    check_native: FuncId,
+    integer_add: FuncId,
+    integer_subtract: FuncId,
+    integer_multiply: FuncId,
+    rational_add: FuncId,
+    rational_subtract: FuncId,
+    rational_multiply: FuncId,
+    rational_divide: FuncId,
+    rational_negate: FuncId,
+    decimal_add: FuncId,
+    decimal_subtract: FuncId,
+    decimal_multiply: FuncId,
+    decimal_divide: FuncId,
+    decimal_negate: FuncId,
+    negate: FuncId,
+    divide_quotient: FuncId,
+    divide_remainder: FuncId,
+    modulo: FuncId,
+    exact_divide: FuncId,
+    order_less: FuncId,
+    order_less_equal: FuncId,
+    order_greater: FuncId,
+    order_greater_equal: FuncId,
+    equality: FuncId,
+    not: FuncId,
+    and: FuncId,
+    or: FuncId,
+    implies: FuncId,
+    materialize: FuncId,
+    unbox: FuncId,
+    size: FuncId,
+    population_objects: FuncId,
+    named_all_instances: FuncId,
+    sequence_bound: FuncId,
+    sequence_start: FuncId,
+    sequence_has_next: FuncId,
+    sequence_advance: FuncId,
+    sequence_push: FuncId,
+    sequence_finish: FuncId,
+    build_start: FuncId,
+    build_value: FuncId,
+    union_is_member: FuncId,
+    union_payload: FuncId,
+    field: FuncId,
+    contains: FuncId,
+    tuple_project: FuncId,
+    build_record: FuncId,
+    build_tuple: FuncId,
+    build_union: FuncId,
+    build_collection: FuncId,
+    index: FuncId,
+    drop_first: FuncId,
+    remove_one: FuncId,
+    flatten: FuncId,
+    convert_collection: FuncId,
+    convert_decimal: FuncId,
+    convert_text: FuncId,
+    convert_scalar: FuncId,
+    reaches: FuncId,
+    coerce: FuncId,
+    iteration_start: FuncId,
+    iteration_next: FuncId,
+    iteration_accumulator: FuncId,
+    iteration_absorb: FuncId,
+    iteration_finish: FuncId,
+    frame_start: FuncId,
+    frame_argument: FuncId,
+    frame_enter: FuncId,
+    frame_address: FuncId,
+    continuation_start: FuncId,
+    continuation_store: FuncId,
+    continuation_load: FuncId,
+    continuation_release: FuncId,
+    frame_leave: FuncId,
+}
 
 impl Shim {
-    pub(crate) fn id(&self) -> FuncId {
-        self.0
+    pub(crate) fn function_ids(&self) -> Vec<FuncId> {
+        vec![
+            self.literal,
+            self.check_native,
+            self.integer_add,
+            self.integer_subtract,
+            self.integer_multiply,
+            self.rational_add,
+            self.rational_subtract,
+            self.rational_multiply,
+            self.rational_divide,
+            self.rational_negate,
+            self.decimal_add,
+            self.decimal_subtract,
+            self.decimal_multiply,
+            self.decimal_divide,
+            self.decimal_negate,
+            self.negate,
+            self.divide_quotient,
+            self.divide_remainder,
+            self.modulo,
+            self.exact_divide,
+            self.order_less,
+            self.order_less_equal,
+            self.order_greater,
+            self.order_greater_equal,
+            self.equality,
+            self.not,
+            self.and,
+            self.or,
+            self.implies,
+            self.materialize,
+            self.unbox,
+            self.size,
+            self.population_objects,
+            self.named_all_instances,
+            self.sequence_bound,
+            self.sequence_start,
+            self.sequence_has_next,
+            self.sequence_advance,
+            self.sequence_push,
+            self.sequence_finish,
+            self.build_start,
+            self.build_value,
+            self.union_is_member,
+            self.union_payload,
+            self.field,
+            self.contains,
+            self.tuple_project,
+            self.build_record,
+            self.build_tuple,
+            self.build_union,
+            self.build_collection,
+            self.index,
+            self.drop_first,
+            self.remove_one,
+            self.flatten,
+            self.convert_collection,
+            self.convert_decimal,
+            self.convert_text,
+            self.convert_scalar,
+            self.reaches,
+            self.coerce,
+            self.iteration_start,
+            self.iteration_next,
+            self.iteration_accumulator,
+            self.iteration_absorb,
+            self.iteration_finish,
+            self.frame_start,
+            self.frame_argument,
+            self.frame_enter,
+            self.frame_address,
+            self.continuation_start,
+            self.continuation_store,
+            self.continuation_load,
+            self.continuation_release,
+            self.frame_leave,
+        ]
+    }
+
+    pub(crate) fn literal(&self) -> FuncId {
+        self.literal
+    }
+
+    pub(crate) fn check_native(&self) -> FuncId {
+        self.check_native
+    }
+
+    pub(crate) fn integer_add(&self) -> FuncId {
+        self.integer_add
+    }
+
+    pub(crate) fn integer_subtract(&self) -> FuncId {
+        self.integer_subtract
+    }
+
+    pub(crate) fn integer_multiply(&self) -> FuncId {
+        self.integer_multiply
+    }
+
+    pub(crate) fn rational_add(&self) -> FuncId {
+        self.rational_add
+    }
+    pub(crate) fn rational_subtract(&self) -> FuncId {
+        self.rational_subtract
+    }
+    pub(crate) fn rational_multiply(&self) -> FuncId {
+        self.rational_multiply
+    }
+    pub(crate) fn rational_divide(&self) -> FuncId {
+        self.rational_divide
+    }
+    pub(crate) fn rational_negate(&self) -> FuncId {
+        self.rational_negate
+    }
+    pub(crate) fn decimal_add(&self) -> FuncId {
+        self.decimal_add
+    }
+    pub(crate) fn decimal_subtract(&self) -> FuncId {
+        self.decimal_subtract
+    }
+    pub(crate) fn decimal_multiply(&self) -> FuncId {
+        self.decimal_multiply
+    }
+    pub(crate) fn decimal_divide(&self) -> FuncId {
+        self.decimal_divide
+    }
+    pub(crate) fn decimal_negate(&self) -> FuncId {
+        self.decimal_negate
+    }
+    pub(crate) fn negate(&self) -> FuncId {
+        self.negate
+    }
+    pub(crate) fn divide_quotient(&self) -> FuncId {
+        self.divide_quotient
+    }
+    pub(crate) fn divide_remainder(&self) -> FuncId {
+        self.divide_remainder
+    }
+    pub(crate) fn modulo(&self) -> FuncId {
+        self.modulo
+    }
+    pub(crate) fn exact_divide(&self) -> FuncId {
+        self.exact_divide
+    }
+    pub(crate) fn order_less(&self) -> FuncId {
+        self.order_less
+    }
+    pub(crate) fn order_less_equal(&self) -> FuncId {
+        self.order_less_equal
+    }
+    pub(crate) fn order_greater(&self) -> FuncId {
+        self.order_greater
+    }
+    pub(crate) fn order_greater_equal(&self) -> FuncId {
+        self.order_greater_equal
+    }
+    pub(crate) fn equality(&self) -> FuncId {
+        self.equality
+    }
+    pub(crate) fn not(&self) -> FuncId {
+        self.not
+    }
+    pub(crate) fn and(&self) -> FuncId {
+        self.and
+    }
+    pub(crate) fn or(&self) -> FuncId {
+        self.or
+    }
+    pub(crate) fn implies(&self) -> FuncId {
+        self.implies
+    }
+    pub(crate) fn materialize(&self) -> FuncId {
+        self.materialize
+    }
+    pub(crate) fn unbox(&self) -> FuncId {
+        self.unbox
+    }
+    pub(crate) fn size(&self) -> FuncId {
+        self.size
+    }
+    pub(crate) fn population_objects(&self) -> FuncId {
+        self.population_objects
+    }
+    pub(crate) fn named_all_instances(&self) -> FuncId {
+        self.named_all_instances
+    }
+    pub(crate) fn sequence_bound(&self) -> FuncId {
+        self.sequence_bound
+    }
+    pub(crate) fn sequence_start(&self) -> FuncId {
+        self.sequence_start
+    }
+    pub(crate) fn sequence_has_next(&self) -> FuncId {
+        self.sequence_has_next
+    }
+    pub(crate) fn sequence_advance(&self) -> FuncId {
+        self.sequence_advance
+    }
+    pub(crate) fn sequence_push(&self) -> FuncId {
+        self.sequence_push
+    }
+    pub(crate) fn sequence_finish(&self) -> FuncId {
+        self.sequence_finish
+    }
+    pub(crate) fn build_start(&self) -> FuncId {
+        self.build_start
+    }
+    pub(crate) fn build_value(&self) -> FuncId {
+        self.build_value
+    }
+    pub(crate) fn union_is_member(&self) -> FuncId {
+        self.union_is_member
+    }
+    pub(crate) fn union_payload(&self) -> FuncId {
+        self.union_payload
+    }
+    pub(crate) fn field(&self) -> FuncId {
+        self.field
+    }
+    pub(crate) fn contains(&self) -> FuncId {
+        self.contains
+    }
+    pub(crate) fn tuple_project(&self) -> FuncId {
+        self.tuple_project
+    }
+    pub(crate) fn build_record(&self) -> FuncId {
+        self.build_record
+    }
+    pub(crate) fn build_tuple(&self) -> FuncId {
+        self.build_tuple
+    }
+    pub(crate) fn build_union(&self) -> FuncId {
+        self.build_union
+    }
+    pub(crate) fn build_collection(&self) -> FuncId {
+        self.build_collection
+    }
+    pub(crate) fn index(&self) -> FuncId {
+        self.index
+    }
+    pub(crate) fn drop_first(&self) -> FuncId {
+        self.drop_first
+    }
+    pub(crate) fn remove_one(&self) -> FuncId {
+        self.remove_one
+    }
+    pub(crate) fn flatten(&self) -> FuncId {
+        self.flatten
+    }
+    pub(crate) fn convert_collection(&self) -> FuncId {
+        self.convert_collection
+    }
+    pub(crate) fn convert_decimal(&self) -> FuncId {
+        self.convert_decimal
+    }
+    pub(crate) fn convert_text(&self) -> FuncId {
+        self.convert_text
+    }
+    pub(crate) fn convert_scalar(&self) -> FuncId {
+        self.convert_scalar
+    }
+    pub(crate) fn reaches(&self) -> FuncId {
+        self.reaches
+    }
+    pub(crate) fn coerce(&self) -> FuncId {
+        self.coerce
+    }
+    pub(crate) fn iteration_start(&self) -> FuncId {
+        self.iteration_start
+    }
+    pub(crate) fn iteration_next(&self) -> FuncId {
+        self.iteration_next
+    }
+    pub(crate) fn iteration_accumulator(&self) -> FuncId {
+        self.iteration_accumulator
+    }
+    pub(crate) fn iteration_absorb(&self) -> FuncId {
+        self.iteration_absorb
+    }
+    pub(crate) fn iteration_finish(&self) -> FuncId {
+        self.iteration_finish
+    }
+
+    pub(crate) fn frame_start(&self) -> FuncId {
+        self.frame_start
+    }
+    pub(crate) fn frame_argument(&self) -> FuncId {
+        self.frame_argument
+    }
+    pub(crate) fn frame_enter(&self) -> FuncId {
+        self.frame_enter
+    }
+    pub(crate) fn frame_address(&self) -> FuncId {
+        self.frame_address
+    }
+    pub(crate) fn continuation_start(&self) -> FuncId {
+        self.continuation_start
+    }
+    pub(crate) fn continuation_store(&self) -> FuncId {
+        self.continuation_store
+    }
+    pub(crate) fn continuation_load(&self) -> FuncId {
+        self.continuation_load
+    }
+    pub(crate) fn continuation_release(&self) -> FuncId {
+        self.continuation_release
+    }
+    pub(crate) fn frame_leave(&self) -> FuncId {
+        self.frame_leave
     }
 }
 
@@ -348,22 +1307,604 @@ impl Machine {
             .finish(settings::Flags::new(flags))
             .map_err(|_| MachineError::Unavailable)?;
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
-        builder.symbol("fsl_jit_shim", KernelTable { shim }.shim() as *const u8);
+        builder.symbol("fsl_jit_literal", literal_shim as *const u8);
+        builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
+        builder.symbol("fsl_jit_integer_add", integer_add_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_integer_subtract",
+            integer_subtract_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_integer_multiply",
+            integer_multiply_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_rational_add", rational_add_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_rational_subtract",
+            rational_subtract_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_rational_multiply",
+            rational_multiply_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_rational_divide", rational_divide_shim as *const u8);
+        builder.symbol("fsl_jit_rational_negate", rational_negate_shim as *const u8);
+        builder.symbol("fsl_jit_decimal_add", decimal_add_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_decimal_subtract",
+            decimal_subtract_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_decimal_multiply",
+            decimal_multiply_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_decimal_divide", decimal_divide_shim as *const u8);
+        builder.symbol("fsl_jit_decimal_negate", decimal_negate_shim as *const u8);
+        builder.symbol("fsl_jit_negate", negate_shim as *const u8);
+        builder.symbol("fsl_jit_divide_quotient", divide_quotient_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_divide_remainder",
+            divide_remainder_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_modulo", modulo_shim as *const u8);
+        builder.symbol("fsl_jit_exact_divide", exact_divide_shim as *const u8);
+        builder.symbol("fsl_jit_order_less", order_less_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_order_less_equal",
+            order_less_equal_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_order_greater", order_greater_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_order_greater_equal",
+            order_greater_equal_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_equality", equality_shim as *const u8);
+        builder.symbol("fsl_jit_not", not_shim as *const u8);
+        builder.symbol("fsl_jit_and", and_shim as *const u8);
+        builder.symbol("fsl_jit_or", or_shim as *const u8);
+        builder.symbol("fsl_jit_implies", implies_shim as *const u8);
+        builder.symbol("fsl_jit_materialize", materialize_shim as *const u8);
+        builder.symbol("fsl_jit_unbox", unbox_shim as *const u8);
+        builder.symbol("fsl_jit_size", size_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_population_objects",
+            population_objects_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_named_all_instances",
+            named_all_instances_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_sequence_bound", sequence_bound_shim as *const u8);
+        builder.symbol("fsl_jit_sequence_start", sequence_start_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_sequence_has_next",
+            sequence_has_next_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_sequence_advance",
+            sequence_advance_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_sequence_push", sequence_push_shim as *const u8);
+        builder.symbol("fsl_jit_sequence_finish", sequence_finish_shim as *const u8);
+        builder.symbol("fsl_jit_build_start", build_start_shim as *const u8);
+        builder.symbol("fsl_jit_build_value", build_value_shim as *const u8);
+        builder.symbol("fsl_jit_union_is_member", union_is_member_shim as *const u8);
+        builder.symbol("fsl_jit_union_payload", union_payload_shim as *const u8);
+        builder.symbol("fsl_jit_field", field_shim as *const u8);
+        builder.symbol("fsl_jit_contains", contains_shim as *const u8);
+        builder.symbol("fsl_jit_tuple_project", tuple_project_shim as *const u8);
+        builder.symbol("fsl_jit_build_record", build_record_shim as *const u8);
+        builder.symbol("fsl_jit_build_tuple", build_tuple_shim as *const u8);
+        builder.symbol("fsl_jit_build_union", build_union_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_build_collection",
+            build_collection_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_index", index_shim as *const u8);
+        builder.symbol("fsl_jit_drop_first", drop_first_shim as *const u8);
+        builder.symbol("fsl_jit_remove_one", remove_one_shim as *const u8);
+        builder.symbol("fsl_jit_flatten", flatten_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_convert_collection",
+            convert_collection_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_convert_decimal", convert_decimal_shim as *const u8);
+        builder.symbol("fsl_jit_convert_text", convert_text_shim as *const u8);
+        builder.symbol("fsl_jit_convert_scalar", convert_scalar_shim as *const u8);
+        builder.symbol("fsl_jit_reaches", reaches_shim as *const u8);
+        builder.symbol("fsl_jit_coerce", coerce_shim as *const u8);
+        builder.symbol("fsl_jit_iteration_start", iteration_start_shim as *const u8);
+        builder.symbol("fsl_jit_iteration_next", iteration_next_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_iteration_accumulator",
+            iteration_accumulator_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_iteration_absorb",
+            iteration_absorb_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_iteration_finish",
+            iteration_finish_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
+        builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
+        builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
+        builder.symbol("fsl_jit_frame_address", frame_address_shim as *const u8);
+        builder.symbol(
+            "fsl_jit_continuation_start",
+            continuation_start_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_continuation_store",
+            continuation_store_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_continuation_load",
+            continuation_load_shim as *const u8,
+        );
+        builder.symbol(
+            "fsl_jit_continuation_release",
+            continuation_release_shim as *const u8,
+        );
+        builder.symbol("fsl_jit_frame_leave", frame_leave_shim as *const u8);
         let mut module = JITModule::new(builder);
         let pointer = module.target_config().pointer_type();
-        let mut signature = module.make_signature();
-        for ty in [pointer, types::I64, types::I64, types::I64] {
-            signature.params.push(AbiParam::new(ty));
+        let mut literal_signature = module.make_signature();
+        for ty in [pointer, pointer, types::I64, types::I64] {
+            literal_signature.params.push(AbiParam::new(ty));
         }
-        signature.returns.push(AbiParam::new(types::I64));
-        let id = module
-            .declare_function("fsl_jit_shim", Linkage::Import, &signature)
+        literal_signature.returns.push(AbiParam::new(types::I64));
+        let literal = module
+            .declare_function("fsl_jit_literal", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let check_native = module
+            .declare_function("fsl_jit_check_native", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let integer_add = module
+            .declare_function("fsl_jit_integer_add", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let integer_subtract = module
+            .declare_function(
+                "fsl_jit_integer_subtract",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let integer_multiply = module
+            .declare_function(
+                "fsl_jit_integer_multiply",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_add = module
+            .declare_function("fsl_jit_rational_add", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_subtract = module
+            .declare_function(
+                "fsl_jit_rational_subtract",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_multiply = module
+            .declare_function(
+                "fsl_jit_rational_multiply",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_divide = module
+            .declare_function(
+                "fsl_jit_rational_divide",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let rational_negate = module
+            .declare_function(
+                "fsl_jit_rational_negate",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_add = module
+            .declare_function("fsl_jit_decimal_add", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_subtract = module
+            .declare_function(
+                "fsl_jit_decimal_subtract",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_multiply = module
+            .declare_function(
+                "fsl_jit_decimal_multiply",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_divide = module
+            .declare_function(
+                "fsl_jit_decimal_divide",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let decimal_negate = module
+            .declare_function(
+                "fsl_jit_decimal_negate",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let negate = module
+            .declare_function("fsl_jit_negate", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let divide_quotient = module
+            .declare_function(
+                "fsl_jit_divide_quotient",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let divide_remainder = module
+            .declare_function(
+                "fsl_jit_divide_remainder",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let modulo = module
+            .declare_function("fsl_jit_modulo", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let exact_divide = module
+            .declare_function("fsl_jit_exact_divide", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_less = module
+            .declare_function("fsl_jit_order_less", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_less_equal = module
+            .declare_function(
+                "fsl_jit_order_less_equal",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_greater = module
+            .declare_function("fsl_jit_order_greater", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let order_greater_equal = module
+            .declare_function(
+                "fsl_jit_order_greater_equal",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let equality = module
+            .declare_function("fsl_jit_equality", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let not = module
+            .declare_function("fsl_jit_not", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let and = module
+            .declare_function("fsl_jit_and", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let or = module
+            .declare_function("fsl_jit_or", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let implies = module
+            .declare_function("fsl_jit_implies", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let materialize = module
+            .declare_function("fsl_jit_materialize", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let unbox = module
+            .declare_function("fsl_jit_unbox", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let size = module
+            .declare_function("fsl_jit_size", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let population_objects = module
+            .declare_function(
+                "fsl_jit_population_objects",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let named_all_instances = module
+            .declare_function(
+                "fsl_jit_named_all_instances",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_bound = module
+            .declare_function(
+                "fsl_jit_sequence_bound",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_start = module
+            .declare_function(
+                "fsl_jit_sequence_start",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_has_next = module
+            .declare_function(
+                "fsl_jit_sequence_has_next",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_advance = module
+            .declare_function(
+                "fsl_jit_sequence_advance",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_push = module
+            .declare_function("fsl_jit_sequence_push", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let sequence_finish = module
+            .declare_function(
+                "fsl_jit_sequence_finish",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_start = module
+            .declare_function("fsl_jit_build_start", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_value = module
+            .declare_function("fsl_jit_build_value", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let union_is_member = module
+            .declare_function(
+                "fsl_jit_union_is_member",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let union_payload = module
+            .declare_function("fsl_jit_union_payload", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let field = module
+            .declare_function("fsl_jit_field", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let contains = module
+            .declare_function("fsl_jit_contains", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let tuple_project = module
+            .declare_function("fsl_jit_tuple_project", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_record = module
+            .declare_function("fsl_jit_build_record", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_tuple = module
+            .declare_function("fsl_jit_build_tuple", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_union = module
+            .declare_function("fsl_jit_build_union", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let build_collection = module
+            .declare_function(
+                "fsl_jit_build_collection",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let index = module
+            .declare_function("fsl_jit_index", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let drop_first = module
+            .declare_function("fsl_jit_drop_first", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let remove_one = module
+            .declare_function("fsl_jit_remove_one", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let flatten = module
+            .declare_function("fsl_jit_flatten", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_collection = module
+            .declare_function(
+                "fsl_jit_convert_collection",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_decimal = module
+            .declare_function(
+                "fsl_jit_convert_decimal",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_text = module
+            .declare_function("fsl_jit_convert_text", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let convert_scalar = module
+            .declare_function(
+                "fsl_jit_convert_scalar",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let reaches = module
+            .declare_function("fsl_jit_reaches", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let coerce = module
+            .declare_function("fsl_jit_coerce", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_start = module
+            .declare_function(
+                "fsl_jit_iteration_start",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_next = module
+            .declare_function(
+                "fsl_jit_iteration_next",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_accumulator = module
+            .declare_function(
+                "fsl_jit_iteration_accumulator",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_absorb = module
+            .declare_function(
+                "fsl_jit_iteration_absorb",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let iteration_finish = module
+            .declare_function(
+                "fsl_jit_iteration_finish",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_start = module
+            .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_argument = module
+            .declare_function(
+                "fsl_jit_frame_argument",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_enter = module
+            .declare_function("fsl_jit_frame_enter", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_address = module
+            .declare_function("fsl_jit_frame_address", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_start = module
+            .declare_function(
+                "fsl_jit_continuation_start",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_store = module
+            .declare_function(
+                "fsl_jit_continuation_store",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_load = module
+            .declare_function(
+                "fsl_jit_continuation_load",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let continuation_release = module
+            .declare_function(
+                "fsl_jit_continuation_release",
+                Linkage::Import,
+                &literal_signature,
+            )
+            .map_err(|_| MachineError::Unavailable)?;
+        let frame_leave = module
+            .declare_function("fsl_jit_frame_leave", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
         Ok((
             Self {
                 module: Some(module),
             },
-            Shim(id),
+            Shim {
+                literal,
+                check_native,
+                integer_add,
+                integer_subtract,
+                integer_multiply,
+                rational_add,
+                rational_subtract,
+                rational_multiply,
+                rational_divide,
+                rational_negate,
+                decimal_add,
+                decimal_subtract,
+                decimal_multiply,
+                decimal_divide,
+                decimal_negate,
+                negate,
+                divide_quotient,
+                divide_remainder,
+                modulo,
+                exact_divide,
+                order_less,
+                order_less_equal,
+                order_greater,
+                order_greater_equal,
+                equality,
+                not,
+                and,
+                or,
+                implies,
+                materialize,
+                unbox,
+                size,
+                population_objects,
+                named_all_instances,
+                sequence_bound,
+                sequence_start,
+                sequence_has_next,
+                sequence_advance,
+                sequence_push,
+                sequence_finish,
+                build_start,
+                build_value,
+                union_is_member,
+                union_payload,
+                field,
+                contains,
+                tuple_project,
+                build_record,
+                build_tuple,
+                build_union,
+                build_collection,
+                index,
+                drop_first,
+                remove_one,
+                flatten,
+                convert_collection,
+                convert_decimal,
+                convert_text,
+                convert_scalar,
+                reaches,
+                coerce,
+                iteration_start,
+                iteration_next,
+                iteration_accumulator,
+                iteration_absorb,
+                iteration_finish,
+                frame_start,
+                frame_argument,
+                frame_enter,
+                frame_address,
+                continuation_start,
+                continuation_store,
+                continuation_load,
+                continuation_release,
+                frame_leave,
+            },
         ))
     }
 
@@ -552,8 +2093,6 @@ impl Entry {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
-    use crate::shim::{FrameOp, ShimOp};
-    use fsl_plan::Repr;
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
@@ -639,25 +2178,13 @@ mod exit_tests {
                     pending: "storage.session_bytes",
                 },
             );
-            let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);
+            let mut frame = EntryFrame::new(&mut exec, graph, None, 0, 16);
             let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
-            let op = |kind| Op {
-                kind: ShimOp::Frame(kind),
-                operands: [Repr::Register; 2],
-                location: location.clone(),
-                sites: [None, None],
-            };
-            let index = match frame.state.run(
-                &op(FrameOp::FrameStart {
-                    callee: callee.clone(),
-                }),
-                0,
-                0,
-            ) {
+            let index = match frame.state.run_frame_start(&callee) {
                 Ok(index) => index,
                 Err(_) => panic!("real frame start succeeds"),
             };
-            assert!(frame.state.run(&op(FrameOp::FrameEnter), index, 0).is_ok());
+            assert!(frame.state.enter_frame(index).is_ok());
             assert_eq!(
                 frame.stop_record(None).frames.len(),
                 1,

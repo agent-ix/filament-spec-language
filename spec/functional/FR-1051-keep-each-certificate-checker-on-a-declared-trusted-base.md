@@ -1201,6 +1201,18 @@ route; a route it does not yet cover is tracked by QSL-3500.
 | R-62 | Operation-contract counterexample | not yet (contract claims) |
 | R-63 | EN-5 `on-each-timed-window/v1` (kind `timed-windows`): per-instance time-window documents of an `on each` time-window claim under a workload, digital route | covered |
 | R-64 | FR-650 plan certificate checker: potential certificates for optimal plans and closure certificates for infeasible plans over checked syntheses | `fsl_replay_certificate_check::certificate::plan` reads the checked package and validates the producer's data-only plan-certificate transport |
+| R-65 | FR-1064 authored mathematical integer induction SMT proof | not yet (authored induction) |
+
+The R-65 entry
+`fsl_replay_certificate_check::certificate::smt::check_authored_induction_smt_proof`
+SHALL take the strictly admitted v2 package with its checked dependency
+closure, the original requested property occurrence, the carried certificate
+and the caller's existing check limits and execution owner. The source route
+passes its own admitted emission. The checker SHALL identify the declaration
+and read all four authored function roles from that package. Its own query
+reconstruction SHALL derive the two expected FR-1064 proof queries before
+comparison. The producer's encoding, invocation and recorded scope do not
+provide the checker with expected queries, role links or derived expressions.
 
 The R-13 check entries
 `fsl_replay_certificate_check::probability_certificate::ExactProbabilityAcceptance::is_claim_bound`

@@ -345,10 +345,7 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
         .as_array()
         .expect("the serialized package retains equality decisions");
     assert_eq!(decisions.len(), identity_rows.len());
-    let producer_data = graph.equality_producer_data();
     let mut serialized_occurrences = Vec::new();
-    let mut serialized_targets = Vec::new();
-    let mut converted_type = None;
     for identity in identity_rows {
         let application = serde_json::to_value(identity.checked_node())
             .expect("the emitted application id serializes");
@@ -363,47 +360,17 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
         assert_eq!(matching.len(), 1, "each application occurrence has one row");
         serialized_occurrences.push(occurrence);
 
-        let facts = producer_data
-            .get(&(
-                identity.application().clone(),
-                identity.producer_identity().location().clone(),
-            ))
-            .expect("the exact application/location pair retains producer facts");
         let decision = matching[0];
         assert_eq!(decision["left"]["operand"], json!(0));
         assert_eq!(decision["right"]["operand"], json!(1));
-        serialized_targets.push(decision["left"]["conversion_target"].clone());
-        if facts.authored_operands()[0].target().is_some() {
-            assert_ne!(decision["left"]["conversion_target"], Value::Null);
-            assert_eq!(
-                decision["left"]["conversion_target"], decision["right"]["source_type"],
-                "the converted occurrence targets the exact emitted ms type"
-            );
-            assert!(converted_type
-                .replace(decision["right"]["source_type"].clone())
-                .is_none());
-        } else {
-            assert_eq!(decision["left"]["conversion_target"], Value::Null);
-        }
+        assert_eq!(decision["left"]["conversion_target"], Value::Null);
+        assert_eq!(
+            decision["left"]["source_type"], decision["right"]["source_type"]
+        );
     }
     assert_ne!(serialized_occurrences[0], serialized_occurrences[1]);
-    assert_eq!(
-        serialized_targets
-            .iter()
-            .filter(|target| target.is_null())
-            .count(),
-        1,
-        "the unconverted occurrence has a null target"
-    );
-    let converted_type = converted_type.expect("one occurrence has an exact conversion target");
-    assert_eq!(
-        serialized_targets
-            .iter()
-            .filter(|target| **target == converted_type)
-            .count(),
-        1,
-        "the converted occurrence retains the emitted ms type"
-    );
+    let read = read_back(&emission);
+    assert!(matches!(read, Read::Verified { .. }), "{read:?}");
 }
 
 /// IR FR-353 AC-1 and FSpec FR-322 AC-288: exact witness joins are emitted.
@@ -1339,6 +1306,36 @@ fn a_converted_decimal_equality_converts_the_int_operand() {
         "eq",
         0,
     );
+}
+
+#[trace("FR-093-AC-31", "FSpec-FR-322-AC-288")]
+#[test]
+fn an_elided_decimal_conversion_leaves_the_emitted_equality_operand_unconverted() {
+    let emission = emitted(
+        "type Wide = Decimal[-170141183460469231731687303715884105728,\
+         170141183460469231731687303715884105727;0,0;exact];\n\
+         function Growth using v(left: Wide, right: Wide): Boolean pure {\n\
+             (convert<Wide>(left * right) = 0.0) implies ((left = 0.0) or (right = 0.0))\n\
+         }",
+    );
+    let emitted_wire = wire(&emission);
+    assert!(applications(&emitted_wire, "filament.op.numeric.convert").is_empty());
+    let product_equality = applications(&emitted_wire, "filament.op.decimal.eq")
+        .into_iter()
+        .find(|equality| {
+            let left = referenced(&emitted_wire, &equality["body"]["arguments"][0]);
+            left["body"]["operation"]["identity"] == "filament.op.decimal.mul"
+        })
+        .expect("the equality compares the product directly");
+    let decisions = emitted_wire["checked_term_data"]["equality_decisions"]
+        .as_array()
+        .expect("the equality decisions are emitted");
+    let decision = decisions
+        .iter()
+        .find(|decision| decision["application"] == product_equality["node_id"])
+        .expect("the product equality has a decision");
+    assert_eq!(decision["left"]["conversion_target"], Value::Null);
+    assert_reader_outcome_for_equality_sidecar(&emission);
 }
 
 /// FR-093-AC-31: the same for `!=`.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1065's source-authenticated scalar definedness query.
+//! FR-1065's source-authenticated scalar queries.
 
 use std::sync::Arc;
 
@@ -7,6 +7,8 @@ use std::sync::Arc;
 mod induction;
 #[path = "scalar_smt/script.rs"]
 mod script;
+#[path = "scalar_smt/universal.rs"]
+mod universal;
 pub use induction::{
     encode_induction_queries, InductionEncodingRefusal, InductionQueries, InductionQueryPart,
 };
@@ -59,6 +61,8 @@ pub enum ScalarSmtOperation {
     Rem,
     /// The Euclidean modulus (`mod`).
     Mod,
+    /// A universal value-validity clause over an admitted integer set.
+    IntegerSetUniversal,
 }
 
 impl ScalarSmtQuery {
@@ -93,7 +97,12 @@ impl ScalarSmtQuery {
                     .iter()
                     .map(|parameter| parameter.node())
                     .collect::<Vec<_>>()
-            && target.form() == ClaimForm::ScalarOperation
+            && target.form()
+                == if self.operation == ScalarSmtOperation::IntegerSetUniversal {
+                    ClaimForm::Clause
+                } else {
+                    ClaimForm::ScalarOperation
+                }
     }
 
     /// Whether two opaque query handles came from the same encoding event.
@@ -143,8 +152,7 @@ enum ScalarTerm {
     Integer(Term),
 }
 
-/// Encode the selected authentic `div`, `rem` or `mod` occurrence as a
-/// canonical zero-divisor reachability query.
+/// Encode the selected definedness or integer-set universal obligation.
 ///
 /// The current encoder reads the source-checked function body directly; the
 /// admitted target and claim are never reconstructed from display names.
@@ -164,6 +172,9 @@ pub fn encode_scalar_smt_query(
     ctx.bounds()
         .poll()
         .map_err(ScalarSmtEncodingRefusal::Stopped)?;
+    if target.form() == ClaimForm::Clause {
+        return universal::encode(target, limits, owner, ctx);
+    }
     if target.form() != ClaimForm::ScalarOperation {
         return Err(unsupported("non-scalar claim", target, 0));
     }
@@ -442,11 +453,36 @@ pub fn encode_scalar_smt_query(
     assertion.extend(path_terms);
     assertion.push(divisor.equal(Term::Int(IntLiteral::zero())));
     script.assert(&Term::all(assertion));
+    let operation = match operator {
+        IntegerDivisionOperator::Div => ScalarSmtOperation::Div,
+        IntegerDivisionOperator::Rem => ScalarSmtOperation::Rem,
+        IntegerDivisionOperator::Mod => ScalarSmtOperation::Mod,
+    };
+    finish_query(
+        script,
+        target,
+        division.id(),
+        operation,
+        demand_boundaries,
+        owner,
+        ctx,
+    )
+}
+
+fn finish_query(
+    script: Script,
+    target: &ValueTarget<'_>,
+    locus: NodeId,
+    operation: ScalarSmtOperation,
+    demand_boundaries: [Option<NodeId>; DEMAND_BOUNDARIES],
+    owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+) -> Result<ScalarSmtQuery, ScalarSmtEncodingRefusal> {
     if script.closing_command_exceeded() {
         return Err(unsupported(
             "scalar query exceeds script byte bound",
             target,
-            division.id().index(),
+            locus.index(),
         ));
     }
     owner
@@ -468,7 +504,8 @@ pub fn encode_scalar_smt_query(
         ctx.builder(),
     )
     .map_err(ScalarSmtEncodingRefusal::Stopped)?;
-    let parameter_nodes: Arc<[NodeKey]> = parameters
+    let parameter_nodes: Arc<[NodeKey]> = target
+        .parameters()
         .iter()
         .map(|parameter| parameter.node())
         .collect();
@@ -477,11 +514,7 @@ pub fn encode_scalar_smt_query(
         bytes,
         claim: target.claim().clone(),
         parameters: parameter_nodes,
-        operation: match operator {
-            IntegerDivisionOperator::Div => ScalarSmtOperation::Div,
-            IntegerDivisionOperator::Rem => ScalarSmtOperation::Rem,
-            IntegerDivisionOperator::Mod => ScalarSmtOperation::Mod,
-        },
+        operation,
         demand_boundaries,
         binding: Arc::new(()),
         target_binding: target.scalar_smt_identity(),
