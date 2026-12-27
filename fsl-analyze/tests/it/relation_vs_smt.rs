@@ -192,12 +192,19 @@ fn assert_native(
     assert_eq!(run_native(package, relation, arguments, ctx), Ok(expected));
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum NativeFailure {
+    Dispatch(String),
+    Resource(Stop),
+    Unexpected(String),
+}
+
 fn run_native(
     package: &fsl_package::CheckedPackage,
     relation: &filament_checked::model::hyper::CheckedModelRelation,
     arguments: Vec<Value>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
-) -> Result<NativeResult, String> {
+) -> Result<NativeResult, NativeFailure> {
     let environment = ObjectEnvironment::default();
     let native = fsl_eval::value::evaluate_model_relation(
         package,
@@ -207,7 +214,7 @@ fn run_native(
         &[&environment; 2],
         ctx,
     )
-    .map_err(|failure| format!("native evaluation dispatch: {failure:?}"))?;
+    .map_err(|failure| NativeFailure::Dispatch(format!("{failure:?}")))?;
     use filament_exact::Refusal;
     let actual = match native.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => NativeResult::Holds,
@@ -224,14 +231,12 @@ fn run_native(
         FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             Refusal::DecimalOutOfDomain { .. },
         )))) => NativeResult::DecimalOutOfDomain,
-        other => return Err(format!("{other:?}")),
+        FamilyOutcome::Evaluated(Outcome::Stopped(
+            stop @ (Stop::ValueLimit { .. } | Stop::Cancelled { .. } | Stop::Physical(_)),
+        )) => return Err(NativeFailure::Resource(stop)),
+        other => return Err(NativeFailure::Unexpected(format!("{other:?}"))),
     };
     Ok(actual)
-}
-
-fn invoke_cvc5(executable: &Path, query: &[u8]) -> String {
-    run_cvc5(executable, query)
-        .unwrap_or_else(|failure| panic!("{failure}; script: {}", String::from_utf8_lossy(query)))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -240,6 +245,14 @@ enum ProbeFailure {
     Process(String),
     #[error("{0}")]
     Decode(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{member} probe lacks {boundary}; emitted bytes: {bytes:?}")]
+struct FramingFailure {
+    member: &'static str,
+    boundary: &'static str,
+    bytes: Vec<u8>,
 }
 
 fn run_cvc5(executable: &Path, query: &[u8]) -> Result<String, ProbeFailure> {
@@ -280,9 +293,15 @@ enum Comparison {
 }
 
 fn compare_tuple(
-    native: &Result<NativeResult, String>,
+    native: &Result<NativeResult, NativeFailure>,
     probes: Option<&SolverProbes>,
 ) -> Comparison {
+    if matches!(
+        native,
+        Err(NativeFailure::Dispatch(_) | NativeFailure::Unexpected(_))
+    ) {
+        return Comparison::FailedEvidence;
+    }
     let Some([undefined, false_value]) = probes else {
         return Comparison::Incomplete;
     };
@@ -298,6 +317,9 @@ fn compare_tuple(
     }
     match (undefined.as_deref(), false_value.as_deref()) {
         (Ok("sat"), Ok("sat")) => Comparison::FailedEvidence,
+        (Ok("sat"), Ok("unsat")) if matches!(native, Err(NativeFailure::Resource(_))) => {
+            Comparison::Incomplete
+        }
         (Ok(undefined @ ("sat" | "unsat")), Ok(false_value @ ("sat" | "unsat"))) => match native {
             Ok(value) if [undefined, false_value] == value.solver_pair() => Comparison::Agreement,
             _ => Comparison::Mismatch,
@@ -307,6 +329,16 @@ fn compare_tuple(
         | (Err(ProbeFailure::Process(_)), _)
         | (_, Err(ProbeFailure::Process(_))) => Comparison::Incomplete,
         _ => Comparison::FailedEvidence,
+    }
+}
+
+fn compare_evidence(
+    native: &Result<NativeResult, NativeFailure>,
+    probes: &Result<Option<SolverProbes>, FramingFailure>,
+) -> Comparison {
+    match probes {
+        Ok(probes) => compare_tuple(native, probes.as_ref()),
+        Err(_) => Comparison::FailedEvidence,
     }
 }
 
@@ -368,13 +400,55 @@ fn exact_tuple_qualification_distinguishes_missing_and_failed_evidence() {
         compare_tuple(&holds, Some(&pair("sat", "sat"))),
         Comparison::FailedEvidence
     );
+    let stopped = Err(NativeFailure::Resource(Stop::ValueLimit {
+        limit: filament_exact::LimitKind::IntegerBits,
+        bound: 4,
+        needed: filament_exact::Needed::Exact(5),
+    }));
     assert_eq!(
-        compare_tuple(
-            &Err("native resource stop".to_owned()),
-            Some(&pair("unsat", "unsat"))
-        ),
-        Comparison::Mismatch
+        compare_tuple(&stopped, Some(&pair("sat", "unsat"))),
+        Comparison::Incomplete
     );
+    for decisive in [pair("unsat", "unsat"), pair("unsat", "sat")] {
+        assert_eq!(
+            compare_tuple(&stopped, Some(&decisive)),
+            Comparison::Mismatch
+        );
+    }
+    let dispatch = Err(NativeFailure::Dispatch(
+        "invalid relation dispatch".to_owned(),
+    ));
+    assert_eq!(
+        compare_tuple(&dispatch, Some(&pair("sat", "unsat"))),
+        Comparison::FailedEvidence
+    );
+    assert_eq!(compare_tuple(&dispatch, None), Comparison::FailedEvidence);
+
+    let well_formed = b"(set-logic QF_NRA)\n(check-sat)\n".as_slice();
+    for (scripts, member, boundary, bytes) in [
+        (
+            [b"(check-sat)\n".as_slice(), well_formed],
+            "undefined",
+            "the canonical logic header",
+            b"(check-sat)\n".as_slice(),
+        ),
+        (
+            [well_formed, b"(set-logic QF_NRA)\n".as_slice()],
+            "false",
+            "the closing check-sat command",
+            b"(set-logic QF_NRA)\n".as_slice(),
+        ),
+    ] {
+        let evidence = run_tuple_probes(scripts, None);
+        assert_eq!(
+            compare_evidence(&holds, &evidence),
+            Comparison::FailedEvidence
+        );
+        let failure = evidence.expect_err("retain malformed framing");
+        assert_eq!(failure.member, member);
+        assert_eq!(failure.boundary, boundary);
+        assert_eq!(failure.bytes, bytes);
+    }
 }
 
 fn member_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> Result<BTreeSet<&'a str>, String> {
@@ -404,22 +478,39 @@ fn account_members<'a>(
 }
 
 fn assert_probes(queries: &ExactRelationTupleQueries, expected: NativeResult) {
-    let queries = tuple_scripts(queries);
-    if let Some(executable) = std::env::var_os("FILAMENT_CVC5_BIN") {
-        let actual = queries.map(|query| invoke_cvc5(Path::new(&executable), query));
+    let executable = std::env::var_os("FILAMENT_CVC5_BIN");
+    let probes = run_tuple_probes(
+        [queries.undefined(), queries.false_value()],
+        executable.as_deref().map(Path::new),
+    )
+    .expect("canonical tuple scripts");
+    if let Some(probes) = probes {
+        let actual = probes.map(|probe| probe.expect("live solver outcome"));
         assert_eq!(actual, expected.solver_pair());
     } else {
         eprintln!("cvc5 not configured; the SMT probes were not run");
     }
 }
 
-fn tuple_scripts(queries: &ExactRelationTupleQueries) -> [&[u8]; 2] {
-    let probes = [queries.undefined(), queries.false_value()];
-    for probe in probes {
-        assert!(probe.starts_with(b"(set-logic QF_NRA)\n"));
-        assert!(probe.ends_with(b"(check-sat)\n"));
+fn run_tuple_probes(
+    probes: [&[u8]; 2],
+    executable: Option<&Path>,
+) -> Result<Option<SolverProbes>, FramingFailure> {
+    for (member, probe) in ["undefined", "false"].into_iter().zip(probes) {
+        let boundary = if !probe.starts_with(b"(set-logic QF_NRA)\n") {
+            "the canonical logic header"
+        } else if !probe.ends_with(b"(check-sat)\n") {
+            "the closing check-sat command"
+        } else {
+            continue;
+        };
+        return Err(FramingFailure {
+            member,
+            boundary,
+            bytes: probe.to_vec(),
+        });
     }
-    probes
+    Ok(executable.map(|path| probes.map(|probe| run_cvc5(path, probe))))
 }
 
 #[trace("TC-900", "FR-315-AC-65", "FSpec-FR-837-AC-2")]
@@ -458,20 +549,20 @@ fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
             relation_claims::package_and_relation(Vault::Secure, &declaration(body));
         let mut ctx = root.exec();
         let arguments = integer_arguments(&relation);
-        let probes = encode_exact_relation_tuple(
+        let queries = encode_exact_relation_tuple(
             &package,
             &relation,
             &arguments,
             &SmtEncodingLimits::default(),
             &ctx,
-        )
-        .map(|queries| {
-            let scripts = tuple_scripts(&queries);
-            executable
-                .as_deref()
-                .map(|path| scripts.map(|script| run_cvc5(Path::new(path), script)))
-        });
+        );
         let native = run_native(&package, &relation, arguments.into(), &mut ctx);
+        let probes = queries.map(|queries| {
+            run_tuple_probes(
+                [queries.undefined(), queries.false_value()],
+                executable.as_deref().map(Path::new),
+            )
+        });
         observations.push((case, expected, native, probes));
     }
     account_members(
@@ -483,7 +574,7 @@ fn exact_tuple_numeric_operations_and_native_stop_boundaries() {
         .iter()
         .filter(|(case, expected, native, probes)| {
             let disposition = match probes {
-                Ok(probes) => compare_tuple(native, probes.as_ref()),
+                Ok(probes) => compare_evidence(native, probes),
                 Err(_) => Comparison::FailedEvidence,
             };
             eprintln!("{case}: {disposition:?}; native {native:?}; SMT {probes:?}");
