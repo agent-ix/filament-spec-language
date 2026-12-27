@@ -3401,6 +3401,7 @@ fn generate_admitted<E: GenerateExecutor>(
                 Ok((mut context, unsupported)) => {
                     context.identities = rows.identity_rows;
                     context.source_emission = prepared.source_emission();
+                    context.request_index = Some(fsl_foundation::RequestIndex::new(index));
                     Ok((Some(context), unsupported))
                 }
                 Err(error) => {

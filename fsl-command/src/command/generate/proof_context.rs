@@ -8,6 +8,7 @@ use super::semantic_value;
 pub struct GenerateClaimContext<'p> {
     package: &'p filament_contract_model::CheckedPackageV2,
     occurrence: semantic_value::provenance::OccurrenceKey,
+    pub(super) request_index: Option<fsl_foundation::RequestIndex>,
     pub(super) function: Option<String>,
     pub(super) identities: Option<&'p fsl_package::ReadIdentityRows>,
     pub(super) source_emission: Option<&'p fsl_package_base::Emission>,
@@ -17,6 +18,11 @@ impl<'p> GenerateClaimContext<'p> {
     /// The exact admitted occurrence selected by FR-290.
     pub fn occurrence(&self) -> &semantic_value::provenance::OccurrenceKey {
         &self.occurrence
+    }
+
+    /// The original item index when this context is passed to the selected callback.
+    pub fn request_index(&self) -> Option<fsl_foundation::RequestIndex> {
+        self.request_index
     }
 
     /// Prepare the checked proof of this exact selected generate occurrence.
@@ -69,6 +75,7 @@ impl<'p> GenerateClaimContext<'p> {
         Self {
             package,
             occurrence,
+            request_index: None,
             function: None,
             identities: None,
             source_emission: None,
