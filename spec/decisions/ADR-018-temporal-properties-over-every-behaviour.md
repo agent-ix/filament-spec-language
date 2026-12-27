@@ -285,11 +285,13 @@ select a per-rule transition generator or replay route. For Layer E temporal
 claims, the profile mapping is TP-1 event-position false-extension, TP-2
 fixed-sample, TP-3 timestamped-event and TP-4 infinite-trace. This is the
 admitted code profile mapping and does not change the model-subject table
-above. These profiles retain their own position and clock semantics; TP-4 adds the lasso and
-fairness condition. SG-1 through SG-3 observe their FSL-defined state
-predicates and paths. Multi-step code-bound two-run or step relations carry
-the independent execution coordinates required by ADR-023 XC-2. KG-1 through
-KG-3 retain their FR-252 `TimingObligation` meanings; a multi-event KG check
+above. These profiles retain their own position and clock semantics; TP-4 adds
+the lasso and fairness condition. SG-1 through SG-3 observe their FSL-defined state
+predicates and paths. ADR-023 XC-2's finite two-run step relation carries its
+independent execution coordinates as a one-call-per-execution
+operation-contract obligation; it is not a temporal sequence and keeps its
+existing C-09 positive `Checks` semantics. KG-1 through KG-3 retain their
+FR-252 `TimingObligation` meanings; a multi-event KG check
 uses this product, while a finite one-step obligation remains the existing
 operation-contract claim. This is the Codegen code path, not a replacement for
 FSL's model engine: FSL retains `TemporalTrace` as temporal semantic
@@ -299,8 +301,8 @@ and FSL ownership of model graph and fairness meanings through `fsl-eval`,
 A completed multi-step Kani product has only `Falsified` or `BoundReached` at
 this boundary, never `Proved`; finite one-step and one-call-per-execution
 operation-contract obligations keep their existing C-09 result semantics,
-including a positive `Checks` proof (FR-838-AC-11). A failed product property
-is only a candidate until its existing form-specific replay reproduces it.
+including a positive `Checks` proof (FSpec FR-838-AC-11). A failed product
+property is only a candidate until its existing form-specific replay reproduces it.
 `BoundReached` settles inconclusive at the existing bound, a tool stop retains
 its typed resource or cancellation cause, and replay disagreement remains
 `ReplayParity`. These product results do not become model `proved`, witness or
