@@ -509,12 +509,12 @@ the verdicts of the temporal model-check engines (ADR-018 V-1 to V-8):
 `TerminalValue::Proved` carries a `ProofBasis` (`Checks{success_checks}` for
 Kani, `Exhaustive`, `BoundedComplete{depth}`, `Inductive{depth}`) and a
 `certification: Certification`, exactly one value on every `Proved`
-(`Certified` when the qualified core produced or checked the proof: a core
-checker accepted its certificate, an EN-1 closure or component certificate
-or an SMT certificate FR-314 verified, or it is a Kani proof, whose prove
-path is in the qualified core; `Uncertified` from a first-party engine or
-solver whose proof no core checker re-checked; `Trusted` from a third-party
-plugin; ADR-018 PC-1, PC-6),
+(`Certified` when the qualified core checked the proof: a core checker
+accepted its certificate, an EN-1 closure or component certificate, or an
+SMT certificate FR-314 verified; `Uncertified` from a first-party engine or
+solver whose proof no core checker re-checked, including Kani, whose prove
+path being in the qualified core does not independently check its proof;
+`Trusted` from a third-party plugin; ADR-018 PC-1, PC-6),
 and every positive-check basis maps to success. Kani's positive-check
 `Checks{n}` basis has wire spelling `bounded-proof` and `Uncertified`
 certification; zero-check, cover-unsatisfied and vacuous Kani outcomes map to
