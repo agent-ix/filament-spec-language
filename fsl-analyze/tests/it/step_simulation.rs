@@ -160,8 +160,6 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         .requirement_occurrence()
         .unwrap()
         .clone();
-    let root = crate::route::TestRoot::new();
-    let exec = root.exec();
     let backend = BackendId::new("smt-refinement-fixture");
     let candidate = Candidate::new(backend.clone());
     let descriptor = BackendDescriptor::new(
@@ -190,27 +188,24 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         )
         .unwrap();
     let index = RequestIndex::new(7);
-    let mut item = ClaimItem::new(
-        package,
-        index,
-        claim,
-        Capability::TemporalSatisfaction,
-        ExtentClassification::Unbounded {
-            finite_bound_available: true,
-        },
-        exec.bounds(),
-        exec.builder(),
-    )
-    .unwrap();
-    item.backend = Some(backend);
-    item.candidates = vec![candidate.clone()];
     let concrete = world.concrete_request();
     let abstract_ = world.request(SPEC, vec![world.abstract_initial()]);
-    item.form = Some(ItemForm::Temporal(TemporalItem {
-        item_kind: ItemKind::Refinement,
-        abstract_initial: Some(abstract_.initial),
-        ..TemporalItem::default()
-    }));
+    let item = ClaimItem {
+        request_index: index,
+        claim,
+        kind: Capability::TemporalSatisfaction,
+        extent: ExtentClassification::Unbounded {
+            finite_bound_available: true,
+        },
+        backend: Some(backend),
+        candidates: vec![candidate.clone()],
+        options: Default::default(),
+        form: Some(ItemForm::Temporal(TemporalItem {
+            item_kind: ItemKind::Refinement,
+            abstract_initial: Some(abstract_.initial),
+            ..TemporalItem::default()
+        })),
+    };
     let source = unit_text(world.package_provision(), &refinement, Variant::CAS);
     let result = analyze(
         package,

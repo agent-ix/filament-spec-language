@@ -1934,7 +1934,9 @@ fn selected_linked_hyper_rejects_a_foreign_product_attempt() {
         index,
         claim,
         Capability::TemporalSatisfaction,
-        ExtentClassification::Bounded,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
         exec.bounds(),
         exec.builder(),
     )
@@ -1976,7 +1978,9 @@ fn selected_linked_hyper_rejects_a_foreign_product_attempt() {
     assert_eq!(result.records[0].request_index(), index);
     assert_eq!(
         result.records[0].value().certification(),
-        Some(fsl_replay::Certification::Uncertified)
+        Some(fsl_replay::Certification::Uncertified),
+        "{:?}",
+        result.records[0].value()
     );
 }
 
