@@ -566,7 +566,7 @@ fn compare_canonical(
     }
 }
 
-/// The leased destination type for a native result emission callback.
+/// The leased destination type for a native frame emission callback.
 /// The framing layer owns the buffer and publishes it only after validation.
 pub struct NativeResultBuffer<'a> {
     wire: WireLimits<'a>,
@@ -630,6 +630,72 @@ pub fn write_native_response<'a, E>(
     outcome: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
     state_delta: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
 ) -> Result<Result<(), E>, FrameError> {
+    write_native_frame(
+        writer,
+        budget,
+        request_id,
+        Kind::Result,
+        binding,
+        wire,
+        |body| {
+            body.name("outcome")?;
+            if let Err(error) = outcome(body) {
+                return Ok(Err(error));
+            }
+            body.name("state_delta")?;
+            Ok(state_delta(body))
+        },
+    )
+}
+
+/// Write a native call or evaluation request. Each emitter writes one value
+/// directly into its request body member. An emitter refusal is returned as
+/// the inner error. A refusal before transport publishes no bytes and leaves
+/// the frame budget available.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "three separate request member emitters"
+)]
+#[implements("FR-1059-AC-3", "FR-1059-AC-6")]
+pub fn write_native_request<'a, E>(
+    writer: &mut impl Write,
+    budget: &mut FrameBudget,
+    request_id: u64,
+    kind: Kind,
+    binding: &Binding,
+    wire: &WireLimits<'a>,
+    inputs: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+    limits: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+    state: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+) -> Result<Result<(), E>, FrameError> {
+    if !matches!(kind, Kind::Call | Kind::Evaluate) {
+        return Err(FrameError::Identity);
+    }
+    write_native_frame(writer, budget, request_id, kind, binding, wire, |body| {
+        body.name("inputs")?;
+        if let Err(error) = inputs(body) {
+            return Ok(Err(error));
+        }
+        body.name("limits")?;
+        if let Err(error) = limits(body) {
+            return Ok(Err(error));
+        }
+        body.name("state")?;
+        Ok(state(body))
+    })
+}
+
+fn write_native_frame<'a, E>(
+    writer: &mut impl Write,
+    budget: &mut FrameBudget,
+    request_id: u64,
+    kind: Kind,
+    binding: &Binding,
+    wire: &WireLimits<'a>,
+    body: impl FnOnce(
+        &mut Writer<'_, NativeResultBuffer<'a>>,
+    ) -> Result<Result<(), E>, filament_canonical::Error>,
+) -> Result<Result<(), E>, FrameError> {
     let limit = budget.maximum_frame.min(
         budget
             .remaining
@@ -646,7 +712,7 @@ pub fn write_native_response<'a, E>(
     let encoded = {
         let mut canonical =
             Writer::with_reservation(&mut output, Limits::new(limit), &mut reservation);
-        match write_native_envelope(&mut canonical, request_id, binding, outcome, state_delta) {
+        match write_native_envelope(&mut canonical, request_id, kind, binding, body) {
             Ok(Ok(())) => canonical.finish().map(|_| Ok(())),
             other => other,
         }
@@ -669,13 +735,39 @@ pub fn write_native_response<'a, E>(
 fn write_native_envelope<'a, E>(
     writer: &mut Writer<'_, NativeResultBuffer<'a>>,
     request_id: u64,
+    kind: Kind,
     binding: &Binding,
-    outcome: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
-    state_delta: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+    body: impl FnOnce(
+        &mut Writer<'_, NativeResultBuffer<'a>>,
+    ) -> Result<Result<(), E>, filament_canonical::Error>,
 ) -> Result<Result<(), E>, filament_canonical::Error> {
     writer.begin_object()?;
     writer.name("body")?;
     writer.begin_object()?;
+    write_native_binding(writer, binding)?;
+    if let Err(error) = body(writer)? {
+        return Ok(Err(error));
+    }
+    writer.end_object()?;
+    writer.name("kind")?;
+    writer.string(match kind {
+        Kind::Call => "call",
+        Kind::Evaluate => "evaluate",
+        Kind::Result => "result",
+        Kind::Cancel => "cancel",
+    })?;
+    writer.name("protocol")?;
+    writer.string(PROTOCOL)?;
+    writer.name("request_id")?;
+    write_index(writer, request_id)?;
+    writer.end_object()?;
+    Ok(Ok(()))
+}
+
+fn write_native_binding(
+    writer: &mut Writer<'_, NativeResultBuffer<'_>>,
+    binding: &Binding,
+) -> Result<(), filament_canonical::Error> {
     writer.name("occurrence")?;
     writer.begin_object()?;
     writer.name("node_id")?;
@@ -685,27 +777,10 @@ fn write_native_envelope<'a, E>(
     writer.name("role")?;
     writer.string(&binding.occurrence.role)?;
     writer.end_object()?;
-    writer.name("outcome")?;
-    if let Err(error) = outcome(writer) {
-        return Ok(Err(error));
-    }
     writer.name("package_digest")?;
     writer.string(&binding.package_digest)?;
     writer.name("plan_digest")?;
-    writer.string(&binding.plan_digest)?;
-    writer.name("state_delta")?;
-    if let Err(error) = state_delta(writer) {
-        return Ok(Err(error));
-    }
-    writer.end_object()?;
-    writer.name("kind")?;
-    writer.string("result")?;
-    writer.name("protocol")?;
-    writer.string(PROTOCOL)?;
-    writer.name("request_id")?;
-    write_index(writer, request_id)?;
-    writer.end_object()?;
-    Ok(Ok(()))
+    writer.string(&binding.plan_digest)
 }
 
 fn write_index(
@@ -873,6 +948,108 @@ mod tests {
                 role: "result".into(),
                 ordinal: u64::MAX,
             },
+        }
+    }
+
+    #[test]
+    fn native_request_writes_the_existing_canonical_bytes() {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let wire = WireLimits::new(&bounds, &storage);
+        let binding = binding();
+        for (kind, id) in [(Kind::Call, 7), (Kind::Evaluate, u64::MAX)] {
+            let mut legacy = Vec::new();
+            write_request(
+                &mut legacy,
+                &mut FrameBudget::new(8192, 8192),
+                id,
+                kind,
+                &Request::new(binding.clone(), [true, false], 12_u64, "state"),
+            )
+            .unwrap();
+            let mut native = Vec::new();
+            let size = length_amount(legacy.len());
+            let mut budget = FrameBudget::new(size - HEADER_BYTES, size);
+            write_native_request(
+                &mut native,
+                &mut budget,
+                id,
+                kind,
+                &binding,
+                &wire,
+                |writer| {
+                    writer.begin_array()?;
+                    writer.bool(true)?;
+                    writer.bool(false)?;
+                    writer.end_array()
+                },
+                |writer| writer.integer(12),
+                |writer| writer.string("state"),
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(native, legacy);
+            assert_eq!(budget.remaining, 0);
+        }
+    }
+
+    #[test]
+    fn refused_native_request_keeps_destination_and_budget() {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let wire = WireLimits::new(&bounds, &storage);
+        let binding = binding();
+        let mut sent = vec![42];
+        let mut available = FrameBudget::new(8192, 8192);
+        let result = write_native_request(
+            &mut sent,
+            &mut available,
+            7,
+            Kind::Call,
+            &binding,
+            &wire,
+            |writer| {
+                writer.null().unwrap();
+                Ok(())
+            },
+            |writer| {
+                writer.null().unwrap();
+                Ok(())
+            },
+            |writer| {
+                writer.null().unwrap();
+                Err("native state refused")
+            },
+        )
+        .unwrap();
+        assert_eq!(result, Err("native state refused"));
+        assert_eq!(sent, [42]);
+        assert_eq!(available.remaining, 8192);
+
+        let mut header_only = FrameBudget::new(8192, HEADER_BYTES);
+        for (kind, budget, expected) in [
+            (Kind::Evaluate, &mut header_only, FrameError::Limit),
+            (Kind::Result, &mut available, FrameError::Identity),
+        ] {
+            let before = budget.remaining;
+            let refused = write_native_request::<()>(
+                &mut sent,
+                budget,
+                7,
+                kind,
+                &binding,
+                &wire,
+                |_| panic!("refused frame reached inputs"),
+                |_| panic!("refused frame reached limits"),
+                |_| panic!("refused frame reached state"),
+            );
+            assert!(matches!(
+                (refused, expected),
+                (Err(FrameError::Limit), FrameError::Limit)
+                    | (Err(FrameError::Identity), FrameError::Identity)
+            ));
+            assert_eq!(sent, [42]);
+            assert_eq!(budget.remaining, before);
         }
     }
 
