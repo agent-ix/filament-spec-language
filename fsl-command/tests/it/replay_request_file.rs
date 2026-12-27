@@ -1145,18 +1145,31 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
 }
 
 /// `replay_with_limits` reads the request, replays it, and applies the caller's
-/// stage settings: the in-process result is reproduced, `replay.input_bytes`
-/// bounds the reader, and stage limits reach recompilation and emission.
+/// settings. The path reproduces the in-process result, `replay.input_bytes`
+/// bounds the exact package member, and stage limits reach recompilation
+/// and emission.
 #[test]
 #[trace("TC-721", "FR-121-AC-12", "FR-255-AC-24", "FR-255-AC-81")]
 fn replay_with_limits_applies_the_callers_settings() {
-    use fsl_command::command::{CommandLimits, RunLimits};
+    use filament_semantic_value::catalog::Category;
+    use fsl_command::command::{CommandLimits, RunCause, RunLimits};
     use fsl_foundation::Setting;
+    use serde_json::value::RawValue;
+
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
     let path = fixture.request_file(
         &fixture.package,
         fsl_replay_base::limits::default_value_limits(),
     );
+    let request_bytes = std::fs::read(&path).unwrap();
+    let envelope: BTreeMap<String, &RawValue> = serde_json::from_slice(&request_bytes).unwrap();
+    let members: BTreeMap<String, &RawValue> =
+        serde_json::from_str(envelope["request"].get()).unwrap();
+    let compact_package = serde_json::to_vec(&fixture.package).unwrap();
+    assert_eq!(members["package"].get().as_bytes(), compact_package.as_slice());
+    let package_bytes = u64::try_from(compact_package.len()).unwrap();
+    assert_eq!(package_bytes, 4140);
+
     let settled = fsl_command::command::replay_with_limits(
         &path,
         RunLimits::default(),
@@ -1179,6 +1192,26 @@ fn replay_with_limits_applies_the_callers_settings() {
     assert_eq!(settled.value.as_value(), &json!({"results": [expected]}));
 
     let mut reader = CommandLimits::replay();
+    reader.set(Setting::ReplayInputBytes, package_bytes).unwrap();
+    let exact = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
+        .expect("the measured package bytes fit at the exact bound");
+    assert_eq!(exact.exit_code, settled.exit_code);
+    assert_eq!(exact.value.as_value(), settled.value.as_value());
+
+    let one_under = package_bytes - 1;
+    reader.set(Setting::ReplayInputBytes, one_under).unwrap();
+    let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
+        .expect_err("one byte below the measured package size refuses the request");
+    assert_eq!(error.category(), Category::Refusal);
+    let RunCause::ReplayRequest(defect) = &error.cause else {
+        panic!("expected a replay request defect, got {}", error.cause);
+    };
+    assert_eq!(defect.pointer(), "/package");
+    assert_eq!(
+        defect.message(),
+        format!("input bytes limit exceeded: required {package_bytes}, bound {one_under}")
+    );
+
     reader.set(Setting::ReplayInputBytes, 1).unwrap();
     let error = fsl_command::command::replay_with_limits(&path, RunLimits::default(), &reader)
         .expect_err("a one-byte reader bound refuses the request");
