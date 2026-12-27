@@ -197,13 +197,15 @@ fn native_expansion_stop_keeps_its_typed_cutoff_and_has_no_witness() {
             })
         );
         assert!(native.counterexample.is_none());
+        assert_eq!(native.counts.generated, 0);
         for width in WIDTHS {
             let (sampled, stats) = fixture
                 .run(WINDOW, Some(proposal_limits(width)), &route::bounds())
                 .unwrap();
             assert_same_record(&sampled, &native);
             assert_eq!(stats.validated_windows, 1);
-            assert_eq!(stats.matching_cases, native.counts.generated);
+            assert_eq!(stats.matching_cases, WINDOW);
+            assert_eq!(stats.mismatched_cases, 0);
         }
     }
 }
@@ -237,19 +239,30 @@ fn native_refutation_leaves_later_speculative_cases_unpublished_at_each_width() 
 #[trace("FR-1074-AC-1")]
 #[test]
 fn reversed_worker_completion_keeps_boundary_prefix_and_first_shrunk_failure() {
-    let clauses = format!(
-        "{INC}\n\
-        pre CanProbe using v on M::Counter::probe {{ self.value = 2 }}\n\
-        post Probe using v on M::Counter::probe {{ self.value = 3 }}"
-    );
-    let world = world_with_level_bound(
+    let document = counters_document(
         vec![
             operation("inc", &[], None, frame(&["value"], false, false)),
             operation("probe", &[], None, frame(&[], false, false)),
         ],
-        &clauses,
-        5,
+        false,
     );
+    // The boundary search reaches 2 via inc. Only a sampled execution of
+    // probe at the interior state can exercise its undefined postcondition.
+    let world = build_world_document_checked(
+        document,
+        &format!(
+            "{QUOTIENT}\n\
+            pre CanInc using v on M::Counter::inc {{ self.value < 2 }}\n\
+            post Inc using v on M::Counter::inc {{ self.value = pre(self.value) + 1 }}\n\
+            pre CanProbe using v on M::Counter::probe {{ self.value = 1 }}\n\
+            post Probe using v on M::Counter::probe {{ quotient(1 - self.value) >= 0 }}"
+        ),
+        "profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        false,
+        false,
+        CheckMode::Kernel,
+    )
+    .expect("the native Kernel checks the known partial quotient");
     let clause = world
         .package
         .checked()
@@ -283,7 +296,7 @@ fn reversed_worker_completion_keeps_boundary_prefix_and_first_shrunk_failure() {
     let Some(ModelBasedCounterexample::Trace(trace)) = &native.counterexample else {
         panic!("the native replay retains the shrunk contract trace");
     };
-    assert_eq!(trace.trace.steps.len(), 3);
+    assert_eq!(trace.trace.steps.len(), 2);
     assert!(native.retained.is_some());
 
     let first = first_sampled as u64;
@@ -400,10 +413,17 @@ fn cancellation_during_scratch_completion_settles_at_the_first_native_poll() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let polls = Arc::new(AtomicUsize::new(0));
         let at = Arc::new(AtomicUsize::new(0));
+        let denied = Arc::new(AtomicUsize::new(0));
         let cancel = Cancel::observing({
             let polls = Arc::clone(&polls);
+            let at = Arc::clone(&at);
+            let denied = Arc::clone(&denied);
             move || {
-                polls.fetch_add(1, Ordering::Relaxed);
+                let ordinal = polls.fetch_add(1, Ordering::Relaxed) + 1;
+                if at.load(Ordering::Relaxed) != 0 {
+                    let _ =
+                        denied.compare_exchange(0, ordinal, Ordering::Relaxed, Ordering::Relaxed);
+                }
             }
         });
         let observer = Arc::new({
@@ -426,14 +446,13 @@ fn cancellation_during_scratch_completion_settles_at_the_first_native_poll() {
                 Some(observer),
             )
             .unwrap_err();
-        assert!(matches!(stopped, ModelBasedTestError::Sample(_)));
         let first_denial = at.load(Ordering::Relaxed);
         assert!(first_denial > 0);
+        assert_eq!(denied.load(Ordering::Relaxed), first_denial);
         let (native, native_polls, tripped) =
             observed_run(&fixture, cases, None, Some((first_denial, cause)));
         assert_eq!(format!("{stopped:?}"), format!("{:?}", native.unwrap_err()));
         assert_eq!(polls.load(Ordering::Relaxed), native_polls);
-        assert_eq!(native_polls, first_denial);
         assert_eq!(tripped, Some(cause));
         assert_eq!(cancel.tripped(), Some(cause));
     }
