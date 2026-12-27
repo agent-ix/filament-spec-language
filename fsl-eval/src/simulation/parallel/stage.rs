@@ -5,7 +5,8 @@ use ix_trace_rs::implements;
 
 use super::subject::{CheckedParallelSubject, ParallelAction, ParallelRule};
 
-const HEADER_BYTES: usize = size_of::<u32>();
+const JOB_BYTES: usize = size_of::<u32>();
+const HEADER_BYTES: usize = JOB_BYTES + size_of::<u32>();
 const RECORD_BYTES: usize = 2 * size_of::<u32>();
 
 pub(super) fn slot_bytes(rules: usize) -> Option<usize> {
@@ -30,11 +31,13 @@ fn word(input: &[u8]) -> u32 {
     u32::from_le_bytes(input.try_into().expect("a staging word has four bytes"))
 }
 
-/// The fixed record format is a match count and then rule index/target pairs.
+/// The slot starts with its job state, then a match count and rule/target pairs.
 /// A rule index references its checked effect list, in effect order. The worker
 /// computes the target and the coordinator never reevaluates the rule or guard.
-fn write_slot(subject: &CheckedParallelSubject, state: u32, slot: &mut [u8]) {
-    let (header, records) = slot.split_at_mut(HEADER_BYTES);
+fn write_slot(subject: &CheckedParallelSubject, slot: &mut [u8]) {
+    let (job, result) = slot.split_at_mut(JOB_BYTES);
+    let state = word(job);
+    let (count_bytes, records) = result.split_at_mut(HEADER_BYTES - JOB_BYTES);
     let mut records = records.chunks_exact_mut(RECORD_BYTES);
     let mut count = 0u32;
     for (index, rule) in subject.rules.iter().enumerate() {
@@ -42,7 +45,7 @@ fn write_slot(subject: &CheckedParallelSubject, state: u32, slot: &mut [u8]) {
             continue;
         }
         let record = records.next().expect("the slot covers every rule once");
-        let (number, target) = record.split_at_mut(HEADER_BYTES);
+        let (number, target) = record.split_at_mut(JOB_BYTES);
         let index = u32::try_from(index).expect("the admitted rule count fits a staging word");
         number.copy_from_slice(&index.to_le_bytes());
         let value = rule
@@ -56,7 +59,11 @@ fn write_slot(subject: &CheckedParallelSubject, state: u32, slot: &mut [u8]) {
             break;
         }
     }
-    header.copy_from_slice(&count.to_le_bytes());
+    count_bytes.copy_from_slice(&count.to_le_bytes());
+}
+
+pub(super) fn recorded_state(slot: &[u8]) -> u32 {
+    word(&slot[..JOB_BYTES])
 }
 
 pub(super) fn recorded_rules<'a>(
@@ -66,9 +73,9 @@ pub(super) fn recorded_rules<'a>(
     let (header, records) = slot.split_at(HEADER_BYTES);
     records
         .chunks_exact(RECORD_BYTES)
-        .take(word(header) as usize)
+        .take(word(&header[JOB_BYTES..]) as usize)
         .map(move |record| {
-            let (index, target) = record.split_at(HEADER_BYTES);
+            let (index, target) = record.split_at(JOB_BYTES);
             (&subject.rules[word(index) as usize], word(target))
         })
 }
@@ -83,47 +90,70 @@ pub(super) fn stage_batch(
 ) -> usize {
     #[cfg(test)]
     let observer = tests::OBSERVER.with(|value| value.borrow().clone());
-    let started = stage_with(
+    stage_with(
         states.zip(bytes.chunks_exact_mut(subject.slot_bytes)),
-        |state, slot| {
+        |slot| {
             #[cfg(test)]
             if let Some(observer) = &observer {
-                observer.start(state);
+                observer.start(recorded_state(slot));
             }
-            write_slot(subject, state, slot);
+            write_slot(subject, slot);
             #[cfg(test)]
             if let Some(observer) = &observer {
-                observer.complete(state);
+                observer.complete(recorded_state(slot));
             }
         },
-    );
-    #[cfg(test)]
-    if let Some(observer) = &observer {
-        observer.reserve(started * subject.slot_bytes);
-    }
-    started
+        #[cfg(test)]
+        observer.as_deref(),
+    )
 }
 
 fn stage_with<'a>(
-    mut jobs: impl Iterator<Item = (u32, &'a mut [u8])>,
-    stage: impl Fn(u32, &mut [u8]) + Sync,
+    jobs: impl Iterator<Item = (u32, &'a mut [u8])>,
+    stage: impl Fn(&mut [u8]) + Sync,
+    #[cfg(test)] observer: Option<&tests::Observer>,
 ) -> usize {
+    let mut jobs = jobs.peekable();
     let Some((head, first)) = jobs.next() else {
         return 0;
     };
+    first[..JOB_BYTES].copy_from_slice(&head.to_le_bytes());
+    #[cfg(test)]
+    if let Some(observer) = observer {
+        observer.reserve(first.len());
+    }
+    if jobs.peek().is_none() {
+        stage(first);
+        return 1;
+    }
     std::thread::scope(|scope| {
         let mut started = 1;
+        #[cfg(test)]
+        let mut reserved = first.len();
         for (state, slot) in jobs {
+            slot[..JOB_BYTES].copy_from_slice(&state.to_le_bytes());
+            #[cfg(test)]
+            if let Some(observer) = observer {
+                observer.reserve(reserved + slot.len());
+                if observer.decline_optional_launch(started - 1) {
+                    break;
+                }
+                reserved += slot.len();
+            }
             let stage = &stage;
             if std::thread::Builder::new()
-                .spawn_scoped(scope, move || stage(state, slot))
+                .spawn_scoped(scope, move || stage(slot))
                 .is_err()
             {
                 break;
             }
             started += 1;
         }
-        stage(head, first);
+        #[cfg(test)]
+        if let Some(observer) = observer {
+            observer.launched(started - 1);
+        }
+        stage(first);
         started
     })
 }
@@ -150,6 +180,9 @@ mod tests {
         completed: Mutex<Vec<u32>>,
         progress: Condvar,
         peak_bytes: AtomicUsize,
+        peak_workers: AtomicUsize,
+        force_completion_order: bool,
+        max_optional_launches: Option<usize>,
     }
 
     thread_local! {
@@ -159,7 +192,7 @@ mod tests {
     impl Observer {
         pub(super) fn start(&self, state: u32) {
             self.starts.lock().expect("test starts").push(state);
-            if state == 1 {
+            if self.force_completion_order && state == 1 {
                 let completed = self.completed.lock().expect("test completions");
                 let (_completed, timeout) = self
                     .progress
@@ -179,12 +212,24 @@ mod tests {
         pub(super) fn reserve(&self, bytes: usize) {
             self.peak_bytes.fetch_max(bytes, Ordering::Relaxed);
         }
+
+        pub(super) fn launched(&self, workers: usize) {
+            self.peak_workers.fetch_max(workers, Ordering::Relaxed);
+        }
+
+        pub(super) fn decline_optional_launch(&self, launched: usize) -> bool {
+            self.max_optional_launches
+                .is_some_and(|limit| launched >= limit)
+        }
     }
 
     #[test]
     #[trace("TC-1417", "FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-25")]
     fn bounded_public_route_settles_in_order_when_the_later_slot_finishes_first() {
-        let observer = Arc::new(Observer::default());
+        let observer = Arc::new(Observer {
+            force_completion_order: true,
+            ..Observer::default()
+        });
         let mut rules: Vec<_> = (1..=4)
             .map(|id| ParallelRule {
                 id,
@@ -233,6 +278,7 @@ mod tests {
             observer.peak_bytes.load(Ordering::Relaxed),
             subject.workspace_bytes_per_slot() * 4
         );
+        assert_eq!(observer.peak_workers.load(Ordering::Relaxed), 3);
         let completed = observer.completed.lock().expect("test completion order");
         assert_eq!(completed.first(), Some(&0));
         let position = |state| {
@@ -272,5 +318,70 @@ mod tests {
     fn checked_slot_sizing_refuses_unrepresentable_rule_counts() {
         assert_eq!(slot_bytes(usize::MAX), None);
         assert_eq!(slot_bytes(0), Some(HEADER_BYTES));
+    }
+
+    #[test]
+    #[trace("TC-1417", "FR-101-AC-25")]
+    fn optional_launch_decline_keeps_the_single_slot_result_and_charges() {
+        use crate::simulation::ParallelEffect;
+
+        let subject = CheckedParallelSubject::admit(ParallelDescription {
+            last_state: 2,
+            initial: vec![0, 1, 2],
+            rules: vec![ParallelRule {
+                id: 1,
+                from: 0..=2,
+                effects: vec![ParallelEffect::Dispatch],
+                action: ParallelAction::Add {
+                    delta: 0,
+                    finding: Some(1),
+                },
+            }],
+        })
+        .expect("checked finite rules");
+        let slot_bytes = subject.workspace_bytes_per_slot();
+        let run = |slots| {
+            let mut buffer = vec![0; slot_bytes * slots];
+            let bounds = test_route::bounds();
+            let mut ctx = test_route::root(&bounds);
+            let result = explore_request_parallel(
+                &subject,
+                &[] as &[(NodeKey, &ValueType)],
+                &TypeEnvironment::default(),
+                100,
+                ExplorationLimits::default(),
+                None,
+                4,
+                &mut ParallelWorkspace::from_buffer(&mut buffer),
+                || false,
+                &mut ctx,
+            )
+            .expect("the caller slot always runs");
+            assert!(result.stop.is_none());
+            assert_eq!(
+                ctx.begin_dispatch()
+                    .expect("three canonical dispatches settled"),
+                4
+            );
+            result.exploration
+        };
+        let reference = run(1);
+        let observer = Arc::new(Observer {
+            max_optional_launches: Some(0),
+            ..Observer::default()
+        });
+        let _ = OBSERVER.with(|slot| slot.replace(Some(observer.clone())));
+        let declined = run(4);
+        let _ = OBSERVER.with(|slot| slot.replace(None));
+        assert_eq!(declined.outcome, reference.outcome);
+        assert_eq!(declined.findings.len(), 3);
+        for (actual, expected) in declined.findings.iter().zip(&reference.findings) {
+            assert_eq!(actual.state, expected.state);
+            assert_eq!(actual.depth, expected.depth);
+            assert_eq!(&*actual.findings, &*expected.findings);
+        }
+        assert_eq!(observer.peak_workers.load(Ordering::Relaxed), 0);
+        assert_eq!(observer.peak_bytes.load(Ordering::Relaxed), 2 * slot_bytes);
+        assert_eq!(*observer.starts.lock().expect("started states"), [0, 1, 2]);
     }
 }

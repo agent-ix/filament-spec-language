@@ -117,11 +117,16 @@ impl ModelSystem<'_> {
             }
             Some(())
         })?;
-        Some(PreparedProductDirectory(PackedProductDirectory {
+        let prepared = PreparedProductDirectory(PackedProductDirectory {
             record,
             populations: std::array::from_fn(|_| None),
             population_count: populations.len(),
-        }))
+        });
+        #[cfg(feature = "test-support")]
+        if test_support::decline_backed(state) {
+            return None;
+        }
+        Some(prepared)
     }
 
     /// Lend a product node through the native evaluator interface. The donor
@@ -293,16 +298,11 @@ impl Drop for Loan<'_> {
 #[cfg(feature = "test-support")]
 pub(super) mod test_support {
     use std::cell::{Cell, RefCell};
+    use std::sync::Arc;
 
-    /// Typed product storage mode for a scoped test run.
-    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-    pub enum Packing {
-        /// Use the normal optional packing admission.
-        #[default]
-        Auto,
-        /// Keep native retention even with sufficient packing capacity.
-        Off,
-    }
+    use crate::simulation::test_probe::{probe, with_seen_set_probe, Packing, SeenSetProbe};
+
+    use super::ModelSimState;
 
     /// Observed checked product directory storage operations.
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -314,6 +314,10 @@ pub(super) mod test_support {
         /// Number of ordinary charge attempts before the first restoration
         /// when a charge observer is active in the same execution.
         pub charges_before_first_restore: Option<usize>,
+        /// Inline conversion attempts refused after backing and layout checks.
+        pub declined_after_backing: usize,
+        /// Native uses of the declined row under its original population owner.
+        pub declined_row_native_uses: usize,
     }
 
     /// A charge attempted by the ordinary typed model product route.
@@ -325,8 +329,15 @@ pub(super) mod test_support {
         Transition(usize),
     }
 
+    #[derive(Clone, Copy, Default)]
+    struct Observation {
+        events: ProductPackingEvents,
+        decline_next_backed: bool,
+        declined_population: Option<usize>,
+    }
+
     thread_local! {
-        static OBSERVED: Cell<Option<(Packing, ProductPackingEvents)>> = const { Cell::new(None) };
+        static OBSERVED: Cell<Option<Observation>> = const { Cell::new(None) };
         static CHARGES: RefCell<Option<Vec<ProductRouteCharge>>> = const { RefCell::new(None) };
     }
 
@@ -336,14 +347,35 @@ pub(super) mod test_support {
         packing: Packing,
         run: impl FnOnce() -> R,
     ) -> (R, ProductPackingEvents) {
-        struct Restore(Option<(Packing, ProductPackingEvents)>);
+        with_seen_set_probe(SeenSetProbe { packing, ..probe() }, || observe(false, run))
+    }
+
+    /// Decline the first fully backed inline conversion before releasing its
+    /// native directory. A subsequent candidate gets the same workspace.
+    pub fn observe_first_backed_product_decline<R>(
+        run: impl FnOnce() -> R,
+    ) -> (R, ProductPackingEvents) {
+        with_seen_set_probe(
+            SeenSetProbe {
+                packing: Packing::Auto,
+                ..probe()
+            },
+            || observe(true, run),
+        )
+    }
+
+    fn observe<R>(decline_next_backed: bool, run: impl FnOnce() -> R) -> (R, ProductPackingEvents) {
+        struct Restore(Option<Observation>);
         impl Drop for Restore {
             fn drop(&mut self) {
                 OBSERVED.set(self.0);
             }
         }
 
-        let _restore = Restore(OBSERVED.replace(Some((packing, ProductPackingEvents::default()))));
+        let _restore = Restore(OBSERVED.replace(Some(Observation {
+            decline_next_backed,
+            ..Observation::default()
+        })));
         let result = run();
         (result, product_packing_events().unwrap_or_default())
     }
@@ -351,7 +383,7 @@ pub(super) mod test_support {
     /// Read the active observer from an ordinary caller poll callback.
     #[must_use]
     pub fn product_packing_events() -> Option<ProductPackingEvents> {
-        OBSERVED.get().map(|(_, events)| events)
+        OBSERVED.get().map(|observation| observation.events)
     }
 
     /// Observe the ordinary route's ordered product charges and first attempt
@@ -380,26 +412,60 @@ pub(super) mod test_support {
     }
 
     pub(super) fn packing_is_off() -> bool {
-        OBSERVED
-            .get()
-            .is_some_and(|(packing, _)| packing == Packing::Off)
+        probe().packing == Packing::Off
+    }
+
+    fn population_identity(state: &ModelSimState) -> Option<usize> {
+        state
+            .state()
+            .populations
+            .values()
+            .next()
+            .map(|handle| Arc::as_ptr(handle) as usize)
+    }
+
+    pub(super) fn decline_backed(state: &ModelSimState) -> bool {
+        let Some(mut test) = OBSERVED.get() else {
+            return false;
+        };
+        if !test.decline_next_backed {
+            return false;
+        }
+        test.decline_next_backed = false;
+        test.events.declined_after_backing += 1;
+        test.declined_population = population_identity(state);
+        OBSERVED.set(Some(test));
+        true
+    }
+
+    /// Observe the original owner at the native evaluation boundary.
+    #[doc(hidden)]
+    pub fn record_native_product_state(state: &ModelSimState) {
+        if let Some(mut test) = OBSERVED.get() {
+            if test.declined_population.is_some()
+                && test.declined_population == population_identity(state)
+            {
+                test.events.declined_row_native_uses += 1;
+                OBSERVED.set(Some(test));
+            }
+        }
     }
 
     pub(super) fn retained() {
-        if let Some((packing, mut events)) = OBSERVED.get() {
-            events.retained += 1;
-            OBSERVED.set(Some((packing, events)));
+        if let Some(mut test) = OBSERVED.get() {
+            test.events.retained += 1;
+            OBSERVED.set(Some(test));
         }
     }
 
     pub(super) fn restored() {
-        if let Some((packing, mut events)) = OBSERVED.get() {
-            if events.restored == 0 {
-                events.charges_before_first_restore =
+        if let Some(mut test) = OBSERVED.get() {
+            if test.events.restored == 0 {
+                test.events.charges_before_first_restore =
                     CHARGES.with_borrow(|charges| charges.as_ref().map(Vec::len));
             }
-            events.restored += 1;
-            OBSERVED.set(Some((packing, events)));
+            test.events.restored += 1;
+            OBSERVED.set(Some(test));
         }
     }
 }

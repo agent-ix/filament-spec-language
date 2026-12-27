@@ -313,6 +313,132 @@ fn parallel_rules_match_the_eager_route_over_201_reachable_states() {
 }
 
 #[test]
+#[trace("TC-1417", "FR-101-AC-20")]
+fn parallel_hash_probe_preserves_collisions_and_full_key_coalescence() {
+    use fsl_eval::simulation::{with_seen_set_probe, SeenSetProbe};
+
+    thread_local! {
+        static HASH_CALLS: Cell<usize> = const { Cell::new(0) };
+    }
+    fn observed_hash(value: u64) -> u64 {
+        HASH_CALLS.set(HASH_CALLS.get() + 1);
+        value
+    }
+
+    let data = ParallelDescription {
+        last_state: 99,
+        initial: vec![0, 1, 1],
+        rules: vec![
+            ParallelRule {
+                id: 1,
+                from: 0..=98,
+                effects: Vec::new(),
+                action: ParallelAction::Add {
+                    delta: 1,
+                    finding: Some(1),
+                },
+            },
+            assign(2, 0, 1),
+        ],
+    };
+    let subject = CheckedParallelSubject::admit(data.clone()).expect("checked finite rules");
+    let bounds = route::bounds();
+    let limits = ExplorationLimits::default();
+    let run = || {
+        parallel(
+            &subject,
+            limits,
+            4,
+            &mut vec![0; 4 * subject.workspace_bytes_per_slot()],
+            || false,
+            &mut route::root(&bounds),
+        )
+        .expect("the checked scalar route")
+        .exploration
+    };
+    let reference = run();
+    assert!(
+        matches!(&reference.outcome, Outcome::Exhaustive(stats) if stats.states == 100 && stats.transitions == 100)
+    );
+    assert_eq!(reference.findings[0].state, key("0"));
+    assert_eq!(reference.findings[1].state, key("1"));
+    assert_eq!(reference.findings[0].depth, 0);
+    assert_eq!(reference.findings[1].depth, 0);
+    let hashes: [fn(&[u8]) -> u64; 3] = [
+        |_| observed_hash(0),
+        |bytes| observed_hash(bytes.len() as u64),
+        |bytes| observed_hash(bytes.iter().map(|byte| u64::from(*byte)).sum()),
+    ];
+    for hash in hashes {
+        HASH_CALLS.set(0);
+        let actual = with_seen_set_probe(
+            SeenSetProbe {
+                hash: Some(hash),
+                ..SeenSetProbe::default()
+            },
+            run,
+        );
+        assert!(HASH_CALLS.get() >= 100);
+        assert_same(&actual, &reference);
+    }
+}
+
+#[test]
+#[trace("TC-1417", "FR-101-AC-22")]
+fn parallel_and_opaque_explorers_retain_native_states_in_both_modes() {
+    use fsl_eval::simulation::{
+        observe_explorer_retention, with_seen_set_probe, Packing, RetentionCounts, SeenSetProbe,
+    };
+
+    let data = wide();
+    let subject = CheckedParallelSubject::admit(data.clone()).expect("checked finite rules");
+    let limits = ExplorationLimits::default();
+    let bounds = route::bounds();
+    let run = |packing| {
+        with_seen_set_probe(
+            SeenSetProbe {
+                hash: None,
+                packing,
+            },
+            || {
+                let (native, serial_counts) = observe_explorer_retention(|| {
+                    eager(&data, limits, || false, &mut route::root(&bounds)).0
+                });
+                let (checked, scalar_counts) = observe_explorer_retention(|| {
+                    parallel(
+                        &subject,
+                        limits,
+                        4,
+                        &mut vec![0; 4 * subject.workspace_bytes_per_slot()],
+                        || false,
+                        &mut route::root(&bounds),
+                    )
+                    .expect("the checked scalar route")
+                    .exploration
+                });
+                assert_eq!(
+                    serial_counts,
+                    RetentionCounts {
+                        serial_native: 7,
+                        ..RetentionCounts::default()
+                    }
+                );
+                assert_eq!(
+                    scalar_counts,
+                    RetentionCounts {
+                        scalar_native: 7,
+                        ..RetentionCounts::default()
+                    }
+                );
+                assert_same(&checked, &native);
+                checked
+            },
+        )
+    };
+    assert_same(&run(Packing::Auto), &run(Packing::Off));
+}
+
+#[test]
 #[trace("TC-1417", "FR-101-AC-17", "FR-101-AC-18")]
 fn parallel_zero_worker_refusal_and_stopped_frontiers() {
     let data = wide();

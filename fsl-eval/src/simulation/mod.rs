@@ -40,6 +40,12 @@ mod sampled;
 #[cfg(test)]
 pub(crate) use sampled::world as test_world;
 mod subject;
+#[cfg(feature = "test-support")]
+mod test_probe;
+#[cfg(feature = "test-support")]
+pub use test_probe::{
+    observe_explorer_retention, with_seen_set_probe, Packing, RetentionCounts, SeenSetProbe,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_route;
 mod trace;

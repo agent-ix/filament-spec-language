@@ -733,8 +733,8 @@ fn typed_product_analysis_accepts_packing_capacity_without_recording_it() {
 #[trace("TC-1417", "FR-101-AC-22")]
 fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
     use fsl_eval::simulation::model::{
-        observe_product_charges, observe_product_packing, Packing, ProductPackingEvents,
-        ProductRouteCharge,
+        observe_first_backed_product_decline, observe_product_charges, observe_product_packing,
+        Packing, ProductPackingEvents, ProductRouteCharge,
     };
     use fsl_foundation::Setting::{
         AnalysisPackingWorkspaceBytes, ModelCheckMaxTransitions, ModelCheckSpillMemoryCeilingBytes,
@@ -789,6 +789,17 @@ fn typed_products_retain_restore_and_fall_back_on_the_checked_routes() {
         assert!(events.retained > 0, "{claim}: {events:?}");
         assert!(events.restored > 0, "{claim}: {events:?}");
         assert_eq!(packed.expect("analyze", "success", 0), expected);
+
+        let (reused, events) = observe_first_backed_product_decline(|| {
+            analyze_with_limit(path, AnalysisPackingWorkspaceBytes, 4096)
+        });
+        assert_eq!(events.declined_after_backing, 1, "{claim}: {events:?}");
+        assert!(events.declined_row_native_uses > 0, "{claim}: {events:?}");
+        assert!(
+            events.retained > 0 && events.restored > 0,
+            "{claim}: {events:?}"
+        );
+        assert_eq!(reused.expect("analyze", "success", 0), expected);
 
         let spill = |packing| {
             observe_product_packing(packing, || {

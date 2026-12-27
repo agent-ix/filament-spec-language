@@ -882,6 +882,8 @@ impl Run<'_, '_> {
                 );
             }
         }
+        #[cfg(feature = "test-support")]
+        fsl_eval::simulation::model::record_native_product_state(&self.nodes[at].state);
         use_state(&self.nodes[at].state)
     }
 

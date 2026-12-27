@@ -559,10 +559,16 @@ impl<S> QueuedState<S> {
     where
         System: TransitionSystem<State = S>,
     {
-        Ok(match system.packed_state(&state, ctx)? {
+        let queued = match system.packed_state(&state, ctx)? {
             Some(payload) => Self::Packed(payload),
             None => Self::Original(state),
-        })
+        };
+        #[cfg(feature = "test-support")]
+        super::test_probe::record_retention(|counts| match &queued {
+            Self::Original(_) => counts.serial_native += 1,
+            Self::Packed(_) => counts.serial_packed += 1,
+        });
+        Ok(queued)
     }
 
     #[implements("FR-101-AC-21")]

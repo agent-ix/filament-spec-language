@@ -4162,6 +4162,8 @@ struct FrontierPacking<S, T> {
     bytes: usize,
     retain: RetainDirectory<S, T>,
     clone_restored: CloneRestored<S, T>,
+    #[cfg(feature = "test-support")]
+    observe_native: fn(&T),
     slot: std::cell::RefCell<Option<PackedFrontierPair<T>>>,
 }
 
@@ -4191,6 +4193,8 @@ impl<'a> FrontierPacking<ModelSystem<'a>, ModelSimState> {
             clone_restored: |system, borrower, donor, directory| {
                 system.with_restored_product_state(borrower, donor, directory, ModelSimState::clone)
             },
+            #[cfg(feature = "test-support")]
+            observe_native: fsl_eval::simulation::model::record_native_product_state,
             slot: std::cell::RefCell::new(None),
         })
     }
@@ -4437,6 +4441,10 @@ where
                 .map_err(|error| -> Halt { error.model_refusal(self.limits.identity).into() });
         }
         if let Some(state) = &node.state {
+            #[cfg(feature = "test-support")]
+            if let Some(packing) = &self.packing {
+                (packing.observe_native)(state);
+            }
             return Ok(state.as_ref().clone());
         }
         if let Some(state) = self.packed_frontier_state(index) {

@@ -168,7 +168,7 @@ impl Search {
         initial.dedup_by(|(left, _), (right, _)| left == right);
         let mut search = Self {
             queue: VecDeque::new(),
-            seen: StateKeySet::default(),
+            seen: Self::new_seen_set(),
             stats: Stats {
                 states: initial.len().min(limits.max_states),
                 transitions: 0,
@@ -187,7 +187,7 @@ impl Search {
         }
         for (index, (key, state)) in initial.into_iter().enumerate() {
             search.seen.insert(key.clone());
-            search.queue.push_back(Node {
+            search.retain_node(Node {
                 state,
                 key,
                 depth: 0,
@@ -195,6 +195,21 @@ impl Search {
             });
         }
         Ok((search, None))
+    }
+
+    #[implements("FR-101-AC-20")]
+    fn new_seen_set() -> StateKeySet {
+        #[cfg(feature = "test-support")]
+        if let Some(hash) = super::test_probe::probe().hash {
+            return StateKeySet::with_hash(hash);
+        }
+        StateKeySet::default()
+    }
+
+    fn retain_node(&mut self, node: Node) {
+        self.queue.push_back(node);
+        #[cfg(feature = "test-support")]
+        super::test_probe::record_retention(|counts| counts.scalar_native += 1);
     }
 
     fn finish(self, outcome: Outcome, stop: Option<ParallelStopDetail>) -> ParallelExploration {
@@ -267,6 +282,7 @@ impl Search {
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<End>, NotSimulated> {
         let head = self.queue.pop_front().expect("every staged job has a head");
+        debug_assert_eq!(stage::recorded_state(slot), head.state);
         let mut successors = Vec::new();
         let mut findings = Vec::new();
         for (rule, target) in stage::recorded_rules(subject, slot) {
@@ -360,7 +376,7 @@ impl Search {
             self.stats.states += 1;
             let depth = head.depth + 1;
             self.stats.depth = self.stats.depth.max(depth);
-            self.queue.push_back(Node {
+            self.retain_node(Node {
                 state,
                 key,
                 depth,

@@ -80,6 +80,8 @@ pub use outcome::{
 mod operation_coverage;
 mod packed;
 mod product_packed;
+#[cfg(feature = "test-support")]
+pub use super::test_probe::Packing;
 pub use operation_coverage::{
     model_operation_coverage, ModelCancelSource, ModelEnabledAt, ModelOperation,
     ModelOperationCase, ModelOperationCoverage, ModelOperationCoverageEntry,
@@ -91,8 +93,9 @@ use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 #[cfg(feature = "test-support")]
 pub use product_packed::test_support::{
-    observe_product_charges, observe_product_packing, product_packing_events,
-    record_product_charge, Packing, ProductPackingEvents, ProductRouteCharge,
+    observe_first_backed_product_decline, observe_product_charges, observe_product_packing,
+    product_packing_events, record_native_product_state, record_product_charge,
+    ProductPackingEvents, ProductRouteCharge,
 };
 pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;
