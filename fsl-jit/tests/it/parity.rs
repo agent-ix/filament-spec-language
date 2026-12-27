@@ -68,9 +68,31 @@ fn parity_smoke_over_the_first_200_generated_units() {
 
 /// The generated program exercises exact integers larger than the machine
 /// register width through nested calls and arithmetic.
+#[trace("FR-295-AC-1")]
 #[test]
-fn the_jit_passes_the_parity_gate_over_300_generated_units() {
-    let report = gate(300);
+fn the_jit_passes_the_parity_gate_over_ten_thousand_generated_units() {
+    let _ = fsl_jit::take_integer_arithmetic_calls_for_test();
+    #[cfg(target_arch = "x86_64")]
+    let _ = fsl_jit::take_call_audit_counts_for_test();
+    let report = gate(10_000);
+    let shim_calls = fsl_jit::take_integer_arithmetic_calls_for_test();
+    #[cfg(target_arch = "x86_64")]
+    let (audited_functions, audited_shim_calls) = fsl_jit::take_call_audit_counts_for_test();
+    assert!(
+        !shim_calls.is_empty(),
+        "default-seed generated corpus must exercise a typed integer shim"
+    );
+    #[cfg(target_arch = "x86_64")]
+    {
+        assert!(
+            audited_functions > 0,
+            "default-seed generated corpus must compile functions through the relocation audit"
+        );
+        assert!(
+            audited_shim_calls > 0,
+            "default-seed generated corpus must exercise a compiled imported shim call"
+        );
+    }
     assert_eq!(
         report.exit_code(),
         0,

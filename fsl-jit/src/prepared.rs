@@ -34,7 +34,8 @@ use ix_trace_rs::implements;
 
 use crate::exec::{Entry, EntryFrame, EntryRefusal, Halt, Machine, Status};
 use crate::kernel::frame_occurrences;
-use crate::shim::{register_kind, Op, RegisterKind};
+use crate::operand_pool::OperandPool;
+use crate::shim::{register_kind, RegisterKind};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::coverage::OutsideCoverage as Outside;
 use fsl_plan::analysis::analysis;
@@ -101,11 +102,11 @@ pub struct PreparedJit<'p> {
     call_checkpoint: Option<Box<dyn Fn(CallCheckpoint) + Send + Sync>>,
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
-    ops: Vec<Op<'p>>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
-    // The Send-only Cranelift module keeps executable memory mapped. Calls
-    // use finalized entries directly, without taking this mutex. Drop last.
+    // Keep executable memory before the operand pool in declaration order so
+    // the machine is freed before embedded record addresses can be invalidated.
     _machine: Option<Mutex<Machine>>,
+    pool: OperandPool<'p>,
 }
 
 /// Reached boundaries of one prepared invocation.
@@ -180,7 +181,7 @@ fn refused_prepared<'p>(
         call_checkpoint: None,
         compiled: BTreeMap::new(),
         compiled_clauses: BTreeMap::new(),
-        ops: Vec::new(),
+        pool: OperandPool::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
         _machine: None,
     }
@@ -219,6 +220,7 @@ impl Jit {
             }
         };
         let mut ops = Vec::new();
+        let mut pool = OperandPool::new();
         let mut unsupported = Vec::new();
         let mut translated = Vec::new();
         let mut translated_clauses = Vec::new();
@@ -308,6 +310,7 @@ impl Jit {
             lowered.plan,
             &functions,
             &mut ops,
+            &mut pool,
             &mut meter,
         )?;
         for ((name, index), entry) in requested.into_iter().zip(emitted) {
@@ -394,7 +397,7 @@ impl Jit {
             call_checkpoint: None,
             compiled,
             compiled_clauses,
-            ops,
+            pool,
             unsupported,
             _machine: Some(Mutex::new(machine)),
         })
@@ -813,7 +816,6 @@ impl<'p> PreparedJit<'p> {
         });
         let frame = EntryFrame::new(
             &mut *exec,
-            &self.ops,
             self.package.checker_record(),
             environment,
             live,
@@ -1001,10 +1003,12 @@ fn registers(
             (Some(RegisterKind::ExactValue), Value::Reference(reference))
                 if clause_receiver_is_admitted && parameter == 0 =>
             {
-                frame.store_admitted_reference(reference).map_err(|stop| match stop {
-                    Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-                    stop => CallFailure::Storage { parameter, stop },
-                })
+                frame
+                    .store_admitted_reference(reference)
+                    .map_err(|stop| match stop {
+                        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+                        stop => CallFailure::Storage { parameter, stop },
+                    })
             }
             (Some(RegisterKind::ExactValue), value) => {
                 frame.store_value(value).map_err(|stop| match stop {
