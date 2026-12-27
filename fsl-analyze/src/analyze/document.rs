@@ -60,6 +60,8 @@ use super::{
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 
 mod admitted;
+mod prove_inventory;
+pub use prove_inventory::ProveMember;
 pub(crate) mod induction;
 mod resolve_item;
 use self::resolve_item::{
@@ -5352,6 +5354,8 @@ pub struct SettledLedger {
     open: RefCell<Option<Vec<OpenItem>>>,
     /// The records settled without running.
     records: RefCell<BTreeMap<RequestIndex, SettledItem>>,
+    observe_prove: bool,
+    prove_inventory: RefCell<Option<prove_inventory::ProveInventory>>,
 }
 
 impl SettledLedger {
@@ -5368,6 +5372,7 @@ impl SettledLedger {
     pub fn clear(&self) {
         self.open.take();
         self.records.take();
+        self.prove_inventory.take();
     }
 
     fn set_open(&self, items: &[ResolvedItem]) {
@@ -6199,6 +6204,7 @@ fn with_settlement<'a, R>(
     } = run;
     ledger.clear();
     ledger.set_open(&items);
+    ledger.retain_prove_inventory(&items, owner)?;
     let items = Held::new(ledger, items);
     owner.poll().map_err(stopped_record)?;
     limits

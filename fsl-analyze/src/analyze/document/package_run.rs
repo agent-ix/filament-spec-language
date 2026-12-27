@@ -1204,6 +1204,7 @@ fn with_package_settlement<R>(
     )
     .map_err(input_refusal)?;
     ledger.set_open(&resolved);
+    ledger.retain_prove_inventory(&resolved, &exec)?;
     let family = |kind: ItemKind, claim: &OccurrenceKey| match kind {
         ItemKind::Formula if composition_claims.contains(claim) => {
             Some(DeclarationFamily::Protocol)

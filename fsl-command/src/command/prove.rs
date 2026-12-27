@@ -5,7 +5,8 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
-use fsl_analyze::analyze::document::{Negotiate, SettledRun};
+pub use fsl_analyze::analyze::document::ProveMember;
+use fsl_analyze::analyze::document::{AnalyzeSelection, Negotiate, SettledRun};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_replay::OutcomeDocumentRead;
@@ -30,6 +31,13 @@ pub struct ProveRunControls<'a> {
     pub require_certified: Option<bool>,
     /// Cancellation shared with the underlying analyze settlement.
     pub cancel: &'a Cancel,
+}
+
+/// The resolved members and original selection presented for approval before
+/// a supervised prove execution.
+pub struct ProveAdmission<'a, 'run> {
+    pub members: &'a [ProveMember],
+    pub selection: &'a AnalyzeSelection<'run>,
 }
 
 /// Read and settle a `native-prove/1` request with the linked FSL engines.
@@ -128,6 +136,47 @@ pub fn prove_with_providers_and_limits_and_certification(
     options: &ProviderOptions,
     controls: ProveRunControls<'_>,
 ) -> Result<ProveResult, Box<RunError>> {
+    prove_with_admission(
+        path, limits, caller, negotiate, providers, options, controls, None,
+    )
+}
+
+/// Run native prove after a supervisor accepts the whole admitted inventory.
+/// The observer is called once on successful admission, before proof execution.
+/// Returning false refuses execution.
+#[implements("FSpec-FR-833-AC-2")]
+pub fn prove_with_admission_observer(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    controls: ProveRunControls<'_>,
+    observer: &mut dyn FnMut(ProveAdmission<'_, '_>) -> bool,
+) -> Result<ProveResult, Box<RunError>> {
+    prove_with_admission(
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        controls,
+        Some(observer),
+    )
+}
+
+fn prove_with_admission(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    controls: ProveRunControls<'_>,
+    observer: Option<&mut dyn FnMut(ProveAdmission<'_, '_>) -> bool>,
+) -> Result<ProveResult, Box<RunError>> {
     let certification = controls.require_certified.map(|required| {
         if required {
             fsl_replay::CertificationPolicy::RequireCertified
@@ -144,6 +193,7 @@ pub fn prove_with_providers_and_limits_and_certification(
         options,
         controls.cancel,
         certification,
+        observer,
     )
     .map_err(prove_request_refusal)?;
     let bytes = crate::outcome_format::settled_run_bytes(&run).map_err(|_| {

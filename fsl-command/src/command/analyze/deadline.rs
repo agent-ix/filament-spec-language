@@ -908,6 +908,7 @@ mod tests {
                                 &ProviderOptions::default(),
                                 &cancel,
                                 None,
+                                None,
                             )
                             .unwrap();
                             (result.items, result.exit_code)

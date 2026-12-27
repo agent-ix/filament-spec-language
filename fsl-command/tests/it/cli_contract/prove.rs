@@ -110,6 +110,99 @@ fn assert_prove_result(result: &command::ProveResult) {
     assert_eq!(bytes, canonical);
 }
 
+#[test]
+#[trace("FSpec-FR-833-AC-2", "FR-620-AC-19")]
+fn prove_observer_acknowledges_the_complete_native_inventory_before_launch() {
+    let (case, _) = prepare_source_case();
+    case.write("workflow.fsl", proof_eligible_source().as_bytes());
+    let compile = case.json(
+        "compile-observed.json",
+        &json!({
+            "format":"native-compile/1",
+            "request":{
+                "models":[model_selection()], "program":{"source":source_selection()},
+                "output":{"package":"package.json"},
+                "handoff":{"directory":"handoff","package_name":"prove-observer",
+                    "native_join":{"storage":16777216_u64}}
+            }
+        }),
+    );
+    command::compile(&command::CompileRequest::new(&compile)).expect("checked handoff");
+
+    for package in [false, true] {
+        let mut request = prove_request(package);
+        request["request"]["items"] = json!([
+            {"claim":"Positive","kind":"value-validity","backend":"opaque"},
+            {"claim":"Missing","kind":"value-validity","backend":"opaque"}
+        ]);
+        let path = case.json(&format!("observed-{package}.json"), &request);
+        for (accept, interrupt) in [(true, false), (false, false), (true, true)] {
+            let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut observations = 0;
+            let cancel = Cancel::new();
+            let settled = command::prove_with_admission_observer(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &mut crate::negotiation::Fr290,
+                vec![proof_backend("opaque", Arc::clone(&recorded))],
+                &ProviderOptions::default(),
+                command::ProveRunControls {
+                    require_certified: None,
+                    cancel: &cancel,
+                },
+                &mut |admission| {
+                    observations += 1;
+                    assert!(recorded.lock().unwrap().is_empty());
+                    let [checked, unresolved] = admission.members else {
+                        panic!("both resolved request rows must reach the observer");
+                    };
+                    assert_eq!(checked.request_index.get(), 0);
+                    assert_eq!(checked.claim_name.as_deref(), Some("Positive"));
+                    assert!(checked.occurrence.is_some());
+                    assert_eq!(unresolved.request_index.get(), 1);
+                    assert_eq!(unresolved.claim_name.as_deref(), Some("Missing"));
+                    assert!(unresolved.occurrence.is_none());
+                    let mut selected = admission.selection.indexed_providers();
+                    let (index, backend) = selected
+                        .next()
+                        .expect("the checked item selects a provider");
+                    assert_eq!(index, checked.request_index);
+                    assert_eq!(backend.id().as_str(), "opaque");
+                    assert!(selected.next().is_none());
+                    if interrupt {
+                        cancel.cancel(filament_exact::CancelCause::Requested);
+                    }
+                    accept
+                },
+            );
+            assert_eq!(observations, 1);
+            if accept && !interrupt {
+                assert_eq!(
+                    settled
+                        .expect("the acknowledged proof settles")
+                        .outcome
+                        .items()
+                        .len(),
+                    2
+                );
+                assert_eq!(recorded.lock().unwrap().len(), 1);
+            } else {
+                let error = settled.expect_err("no unacknowledged or interrupted launch");
+                if interrupt {
+                    assert!(matches!(
+                        error.cause,
+                        command::RunCause::NativeStop(filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Requested
+                        })
+                    ));
+                }
+                assert!(recorded.lock().unwrap().is_empty());
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 struct OptionsRecorder(Arc<std::sync::Mutex<Vec<Value>>>);
 

@@ -2082,6 +2082,36 @@ impl<'a> AnalyzeExecution<'a> {
         self.admitted.selection()
     }
 
+    fn settle_prove_observed(
+        self,
+        ledger: &SettledLedger,
+        deadline: &deadline::RouteDeadline<'_>,
+        observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
+    ) -> Result<(SettledRun, crate::Sources)> {
+        if let Some(observer) = observer {
+            let members = ledger.prove_members().ok_or(RunCause::AnalyzeFault)?;
+            let check_stop = || {
+                deadline.poll();
+                match self.cancel.cause() {
+                    Some(cause) => Err(RunCause::NativeStop(filament_exact::Stop::Cancelled {
+                        cause,
+                    })),
+                    None => Ok(()),
+                }
+            };
+            check_stop()?;
+            let accepted = observer(super::ProveAdmission {
+                members: &members,
+                selection: self.selection(),
+            });
+            check_stop()?;
+            if !accepted {
+                return Err(RunCause::AnalyzeFault);
+            }
+        }
+        self.settle_prove()
+    }
+
     /// Execute the existing owner settlement once and finish its command result.
     ///
     /// # Errors
@@ -2194,6 +2224,7 @@ pub(super) fn run_prove(
     options: &ProviderOptions,
     cancel: &Cancel,
     certification_override: Option<fsl_replay::CertificationPolicy>,
+    observer: Option<&mut dyn FnMut(super::ProveAdmission<'_, '_>) -> bool>,
 ) -> std::result::Result<(SettledRun, crate::Sources), Box<RunError>> {
     caller
         .require(super::limits::LimitedOperation::Prove)
@@ -2217,7 +2248,12 @@ pub(super) fn run_prove(
                 limits.request_bytes,
                 cancel,
                 |directory, bytes| {
-                    let ledger = SettledLedger::default();
+                    let observed = observer.is_some();
+                    let ledger = if observed {
+                        SettledLedger::observing_prove()
+                    } else {
+                        SettledLedger::default()
+                    };
                     let run = || -> Result<(SettledRun, crate::Sources)> {
                         deadline.shorten(deadline::request_milliseconds(bytes)?);
                         let bounds =
@@ -2253,7 +2289,9 @@ pub(super) fn run_prove(
                                     deadline,
                                     operation,
                                     &ledger,
-                                    |execution| execution.settle_prove(),
+                                    |execution| {
+                                        execution.settle_prove_observed(&ledger, deadline, observer)
+                                    },
                                 )?;
                             }
                         };
@@ -2268,10 +2306,15 @@ pub(super) fn run_prove(
                             deadline,
                             operation,
                             &ledger,
-                            |execution| execution.settle_prove(),
+                            |execution| {
+                                execution.settle_prove_observed(&ledger, deadline, observer)
+                            },
                         )?
                     };
                     run().or_else(|cause| {
+                        if observed {
+                            return Err(cause);
+                        }
                         let family = super::request_shape::Family::Prove;
                         match OpenRequest::of_bytes(
                             bytes, family, registered, options, caller, operation,
