@@ -66,6 +66,9 @@ struct UnpreparedLegacyProvider {
 struct ExactUnrollingProof {
     proof: Option<&'static [u8]>,
     stdout: &'static [u8],
+    expect_refusal: bool,
+    stale_primary: bool,
+    erased_alternate: bool,
 }
 
 impl ExternalProvider for ExactUnrollingProof {
@@ -76,11 +79,12 @@ impl ExternalProvider for ExactUnrollingProof {
         owner: &mut OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
         let tool = BackendTool::new("cvc5", "1.4.2").unwrap();
+        let z3 = BackendTool::new("z3", "4.16.0").unwrap();
         Ok(request
             .items()
             .iter()
             .enumerate()
-            .map(|(position, item)| {
+            .filter_map(|(position, item)| {
                 let PreparedLinkedTemporalQueries::Exact(attempt) = request
                     .prepare_linked_temporal_queries(item.index())
                     .expect("the host opt-in admits the bounded exact attempt")
@@ -92,7 +96,9 @@ impl ExternalProvider for ExactUnrollingProof {
                     .is_err());
                 let role = attempt.role();
                 let query = attempt.query().to_vec();
-                attempt
+                let identity = u64::try_from(position).unwrap() + 1;
+                let answer = attempt
+                    .bind_primary_attempt(std::num::NonZeroU64::new(identity).unwrap())
                     .settle(
                         request,
                         ExactTemporalSolverResult {
@@ -100,24 +106,46 @@ impl ExternalProvider for ExactUnrollingProof {
                             primary: Some(ExactTemporalSolverObservation {
                                 role,
                                 query: &query,
-                                attempt: std::num::NonZeroU64::new(
-                                    u64::try_from(position).unwrap() + 1,
-                                )
+                                attempt: std::num::NonZeroU64::new(if self.stale_primary {
+                                    3 - identity
+                                } else {
+                                    identity
+                                })
                                 .unwrap(),
                                 tool: Some(&tool),
                                 status: SolverStatus::Unsat,
                                 started: true,
+                                version_refused: false,
                                 stdout: Some(self.stdout),
                             }),
-                            alternate: None,
+                            alternate: self.erased_alternate.then(|| {
+                                ExactTemporalSolverObservation {
+                                    role,
+                                    query: &query,
+                                    attempt: std::num::NonZeroU64::new(identity + 2).unwrap(),
+                                    tool: Some(&z3),
+                                    status: SolverStatus::Sat,
+                                    started: true,
+                                    version_refused: false,
+                                    stdout: Some(b"sat\n"),
+                                }
+                            }),
                             cross_check: CrossCheckRun::Absent {
                                 tool: "z3".to_owned(),
                             },
                             proof: self.proof,
                         },
                         owner,
-                    )
-                    .expect("the original attempt is consumed at settlement")
+                    );
+                if self.expect_refusal {
+                    assert!(matches!(
+                        answer,
+                        Err(fsl_analyze::provider::TemporalSmtAnswerRefusal::Association)
+                    ));
+                    None
+                } else {
+                    Some(answer.expect("the original attempt is consumed at settlement"))
+                }
             })
             .collect())
     }
@@ -536,6 +564,21 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     ));
     assert!(rejected.counterexamples.is_empty());
 
+    let exact_proof_engine = |proof, stdout, expect_refusal, stale_primary, erased_alternate| {
+        Engine::trusted_linked_smt(
+            descriptor.clone(),
+            tool.clone(),
+            Box::new(ExactUnrollingProof {
+                proof,
+                stdout,
+                expect_refusal,
+                stale_primary,
+                erased_alternate,
+            }),
+        )
+        .unwrap()
+        .qualify_linked_exact_model_for_test()
+    };
     for (proof, stdout) in [
         (None, b"unsat\n".as_slice()),
         (Some(b"".as_slice()), b"unsat\n()"),
@@ -544,14 +587,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             b"unsat\n((assume a0 false))",
         ),
     ] {
-        let engine = Engine::trusted_linked_smt(
-            descriptor.clone(),
-            tool.clone(),
-            Box::new(ExactUnrollingProof { proof, stdout }),
-        )
-        .unwrap()
-        .qualify_linked_exact_model_for_test();
-        let outcomes = run(engine);
+        let outcomes = run(exact_proof_engine(proof, stdout, false, false, false));
         assert_eq!(outcomes.records.len(), 2);
         for record in outcomes.records {
             let value = record.value().native_value();
@@ -577,6 +613,35 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             }
         }
     }
+    for (proof, stdout, stale, erased) in [
+        (None, b"unsat\n()".as_slice(), false, false),
+        (
+            Some(b"(assume a0 true)".as_slice()),
+            b"unsat\n((assume a0 false))",
+            false,
+            false,
+        ),
+        (None, b"unsat\n", true, false),
+        (None, b"unsat\n", false, true),
+    ] {
+        let outcome = run(exact_proof_engine(proof, stdout, true, stale, erased));
+        assert!(outcome.counterexamples.is_empty());
+        assert!(outcome
+            .records
+            .iter()
+            .all(|record| !matches!(record.value().native_value(), TerminalValue::Proved { .. })));
+    }
+    let malformed = run(exact_proof_engine(
+        None,
+        b"unsat\n() junk",
+        false,
+        false,
+        false,
+    ));
+    assert!(malformed.records.iter().all(|record| matches!(
+        record.value().native_value(),
+        TerminalValue::Inconclusive(_)
+    )));
 
     let result = run(trusted);
     assert_eq!(result.records.len(), 2);
@@ -598,6 +663,72 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         assert_eq!(counterexample.prefix.len(), 1);
         assert_eq!(counterexample.kind, native.kind);
         assert_eq!(replayed.backend, backend);
+    }
+}
+
+#[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
+#[test]
+fn integer_state_temporal_order_distinguishes_exact_and_other_operands() {
+    use fsl_eval::smt::{ExactModelFamily, Refusal};
+    use fsl_replay::{SmtEncodingLimits, SmtEncodingRefusal};
+
+    let mut documents = ModelDocuments::new(crate::counter::document(false));
+    let initial = vec![documents.start("integer", &[("c", 0)])];
+    let unit = crate::counter::unit_text(CONTRACT).replace(
+        "filament.temporal.infinite-trace/v1",
+        "filament.temporal.event-position.false-extension/v1",
+    ) + &crate::counter::clause_text(
+        "RationalOrder",
+        "",
+        "always[0,1] holds(rational(1,2) < rational(1,1) and c.value <= 3)",
+    ) + &crate::counter::clause_text(
+        "DecimalOrder",
+        "",
+        "always[0,1] holds(decimal(5,1) < decimal(1,0) and c.value <= 3)",
+    ) + &crate::counter::clause_text(
+        "TextOrder",
+        "",
+        "always[0,1] holds(Text(\"a\") < Text(\"b\") and c.value <= 3)",
+    );
+    let package = crate::counter::package_from_text(&documents.document, &unit);
+    let original = super::subject(&package, &documents, initial, &["c"]);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let limits = SmtEncodingLimits::default();
+    let clauses = package.checked().temporal_clauses();
+    assert_eq!(clauses.len(), 3);
+    for (node, family) in clauses.iter().zip([
+        Some(ExactModelFamily::Rational),
+        Some(ExactModelFamily::Decimal),
+        None,
+    ]) {
+        let legacy = fsl_replay::encode_temporal_smt_query(
+            &original,
+            node.clause(),
+            SmtQueryKind::Unrolling { depth: 1 },
+            &limits,
+            &mut exec,
+        );
+        if let Some(family) = family {
+            assert!(
+                matches!(legacy, Err(SmtEncodingRefusal::Refused(Refusal::ExactScalar {
+                family: actual, operation: "order", ..
+            })) if actual == family)
+            );
+            let exact =
+                encode_exact_model_candidate(&original, node.clause(), 1, &limits, &mut exec)
+                    .expect("the Integer state and rendered exact order admit");
+            assert!(exact.first_exact_field(family).is_none());
+            assert!(exact.first_exact_predicate_node(family).is_some());
+        } else {
+            assert!(matches!(
+                legacy,
+                Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
+                    form: "ordering of non-integers",
+                    ..
+                }))
+            ));
+        }
     }
 }
 

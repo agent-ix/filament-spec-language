@@ -34,10 +34,12 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod exact_model;
+mod exact_proof;
 pub use exact_model::{
     ExactTemporalModelAttempt, ExactTemporalModelFailure, ExactTemporalModelInvocation,
     ExactTemporalSolverObservation, ExactTemporalSolverResult,
 };
+pub use exact_proof::capture_exact_temporal_proof;
 
 /// The existing temporal clause subject paired with its checked analyze item.
 pub struct TemporalSmtSelection<'a> {
@@ -338,7 +340,7 @@ impl ProviderRequest<'_> {
                 TemporalSmtFailure::Encoding(refusal) => TemporalSmtFailure::ExactEncoding(refusal),
                 original => original,
             })?;
-        if !invocation.uses_exact_family()
+        if !invocation.uses_exact_family(&refusal)
             || selected
                 .exact_model_claimed
                 .swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -1041,6 +1043,20 @@ pub(super) fn encoding_refusal(refusal: SmtEncodingRefusal) -> Refusal {
         }) if matches!(sort, "a Rational" | "a Decimal") => exact_encoding_refusal(
             "field-sort",
             json!({ "object": object, "field": field, "sort": sort }),
+        ),
+        SmtEncodingRefusal::Refused(SmtRefusal::ExactScalar {
+            family,
+            operation,
+            locus,
+        }) => exact_encoding_refusal(
+            "out-of-fragment",
+            json!({
+                "operation": operation,
+                "family": format!("{family:?}"),
+                "clause": locus.clause,
+                "node": locus.node,
+                "component": locus.component,
+            }),
         ),
         SmtEncodingRefusal::Refused(refusal) => unsupported(refusal.code()),
     }

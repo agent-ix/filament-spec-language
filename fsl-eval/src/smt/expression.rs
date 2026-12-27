@@ -375,18 +375,22 @@ impl<'r, 'a> Reader<'r, 'a> {
         self.encode(node)
     }
 
-    fn refuse(&self, node: CheckedNode<'_>, form: &'static str) -> SmtEncodingRefusal {
+    fn expression_locus(&self, node: CheckedNode<'_>) -> ExpressionLocus {
         let component = self.components.as_ref().and_then(|components| {
             let at = components.component_of(node.location())?;
             components.variables.get(at).cloned()
         });
+        ExpressionLocus {
+            clause: self.clause.to_owned(),
+            node: node.id().index(),
+            component,
+        }
+    }
+
+    fn refuse(&self, node: CheckedNode<'_>, form: &'static str) -> SmtEncodingRefusal {
         Refusal::OutOfFragment {
             form,
-            locus: ExpressionLocus {
-                clause: self.clause.to_owned(),
-                node: node.id().index(),
-                component,
-            },
+            locus: self.expression_locus(node),
         }
         .into()
     }
@@ -522,6 +526,21 @@ impl<'r, 'a> Reader<'r, 'a> {
                 Sym::Object(found.ok_or_else(|| {
                     SmtEncodingRefusal::fault("a reference literal has a subject")
                 })?)
+            }
+            Value::Rational(_) | Value::Decimal(_)
+                if self.state.is_some() && self.components.is_none() =>
+            {
+                let family = if matches!(value, Value::Rational(_)) {
+                    super::ExactModelFamily::Rational
+                } else {
+                    super::ExactModelFamily::Decimal
+                };
+                return Err(Refusal::ExactScalar {
+                    family,
+                    operation: "literal",
+                    locus: self.expression_locus(node),
+                }
+                .into());
             }
             _ => return Err(self.refuse(node, "literal of an unsupported sort")),
         };
@@ -734,6 +753,21 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                     }
                     OrderedKind::Decimals if reader.exact.is_some() => {
                         Wanted::Exact(ExactKind::Decimal)
+                    }
+                    OrderedKind::Rationals | OrderedKind::Decimals
+                        if reader.state.is_some() && reader.components.is_none() =>
+                    {
+                        let family = if matches!(kind, OrderedKind::Rationals) {
+                            super::ExactModelFamily::Rational
+                        } else {
+                            super::ExactModelFamily::Decimal
+                        };
+                        return Err(Refusal::ExactScalar {
+                            family,
+                            operation: "order",
+                            locus: reader.expression_locus(node),
+                        }
+                        .into());
                     }
                     _ => return Err(reader.refuse(node, "ordering of non-integers")),
                 };

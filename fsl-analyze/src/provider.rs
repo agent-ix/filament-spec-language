@@ -29,9 +29,10 @@ pub use refinement::{
 pub(crate) use temporal::item as temporal_smt_item;
 pub(crate) use temporal::unsupported as unsupported_temporal_smt_form;
 pub use temporal::{
-    ExactTemporalModelAttempt, ExactTemporalModelFailure, ExactTemporalModelInvocation,
-    ExactTemporalSolverObservation, ExactTemporalSolverResult, PreparedLinkedTemporalQueries,
-    TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection,
+    capture_exact_temporal_proof, ExactTemporalModelAttempt, ExactTemporalModelFailure,
+    ExactTemporalModelInvocation, ExactTemporalSolverObservation, ExactTemporalSolverResult,
+    PreparedLinkedTemporalQueries, TemporalSmtAnswerRefusal, TemporalSmtFailure,
+    TemporalSmtSelection,
 };
 
 use crate::analyze::{
