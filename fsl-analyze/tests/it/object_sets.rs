@@ -1779,6 +1779,211 @@ fn hyper_smt_takes_the_admitted_keys() {
     check_hyper_admitted_keys(&[UNADMITTED_KEY, SUBTYPE_ONLY, CREATED]);
 }
 
+struct HyperAttempt {
+    query: fsl_analyze::provider::HyperSmtQuery,
+    attempt: std::num::NonZeroU64,
+}
+
+impl fsl_analyze::provider::HyperSmtInvocationEvidence for HyperAttempt {
+    fn query(&self) -> &fsl_analyze::provider::HyperSmtQuery {
+        &self.query
+    }
+
+    fn attempt(&self) -> std::num::NonZeroU64 {
+        self.attempt
+    }
+
+    fn query_bytes(&self) -> &[u8] {
+        self.query.query_bytes()
+    }
+
+    fn status(&self) -> fsl_replay::SolverStatus {
+        fsl_replay::SolverStatus::Unsat
+    }
+
+    fn stdout(&self) -> Option<&[u8]> {
+        Some(b"unsat\n")
+    }
+}
+
+#[derive(Debug)]
+struct LinkedHyper;
+
+impl fsl_analyze::provider::ExternalProvider for LinkedHyper {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        cancel: &filament_exact::Cancel,
+        _: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        use fsl_analyze::provider::{HyperSmtInvocationEvidence, ProviderTarget};
+        use fsl_replay::{CrossCheckRun, HyperSmtOutcome, HyperSmtResult};
+        use fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity;
+
+        let [ProviderTarget::Hyper(selected)] = request.targets() else {
+            panic!("one checked HP-2 provider target");
+        };
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let depth = selected.depth();
+        let step = SmtQueryKind::InductionStep { depth };
+        let foreign = selected
+            .with_query(&mut exec, |bound, exec| bound.encode_query(step, exec))
+            .unwrap()
+            .unwrap();
+        selected
+            .with_query(&mut exec, |bound, exec| {
+                let base = HyperAttempt {
+                    query: bound
+                        .encode_query(SmtQueryKind::InductionBase { depth }, exec)
+                        .unwrap(),
+                    attempt: std::num::NonZeroU64::MIN,
+                };
+                let mut step = HyperAttempt {
+                    query: bound.encode_query(step, exec).unwrap(),
+                    attempt: std::num::NonZeroU64::new(2).unwrap(),
+                };
+                let foreign = HyperAttempt {
+                    query: foreign,
+                    attempt: step.attempt,
+                };
+                let try_answer =
+                    |runs: &[&dyn HyperSmtInvocationEvidence],
+                     exec: &mut fsl_eval::context::EvalContext<'_>| {
+                        let outcome = HyperSmtOutcome {
+                            product: Ok(
+                                HyperProductIdentity::of(&bound.query_request(), exec).unwrap()
+                            ),
+                            result: HyperSmtResult::Inductive { depth },
+                        };
+                        request.hyper_smt_answer(
+                            request.items()[0].index(),
+                            &bound,
+                            runs,
+                            outcome,
+                            None,
+                            CrossCheckRun::Absent { tool: "z3".into() },
+                        )
+                    };
+                assert!(try_answer(&[], exec).is_err());
+                assert!(try_answer(&[&base, &foreign], exec).is_err());
+                step.attempt = base.attempt;
+                assert!(try_answer(&[&base, &step], exec).is_err());
+                step.attempt = foreign.attempt;
+                Ok(vec![try_answer(&[&base, &step], exec).unwrap()])
+            })
+            .unwrap()
+    }
+}
+
+#[test]
+#[trace("FR-950-AC-6")]
+fn selected_linked_hyper_rejects_a_foreign_product_attempt() {
+    use filament_checked::model::capability::Capability;
+    use fsl_analyze::analyze::{
+        analyze, AnalyzeLimits, AnalyzeRequest, BackendTool, ClaimItem, DeadlineSupply, Engine,
+        Engines, ItemForm, NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
+    };
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_route::request::ExtentClassification;
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
+
+    let (library, _) = BASE.hyper();
+    let package = &library.package;
+    let claim = package.checked().hyper_clauses()[0]
+        .occurrence()
+        .unwrap()
+        .clone();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let backend = BackendId::new("smt-hyper-fixture");
+    let candidate = Candidate::new(backend.clone());
+    let descriptor = BackendDescriptor::new(
+        candidate.clone(),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::TemporalSatisfaction, Mode::Unbounded)],
+        Some(
+            [fsl_foundation::bound::DomainKind::Population]
+                .into_iter()
+                .collect(),
+        ),
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::Induction]);
+    let mut engines = Engines::fsl().unwrap();
+    engines
+        .with(
+            Engine::external(
+                descriptor,
+                BackendTool::new("smt-hyper-fixture", "1").unwrap(),
+                Box::new(LinkedHyper),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let index = RequestIndex::new(7);
+    let mut item = ClaimItem::new(
+        package,
+        index,
+        claim,
+        Capability::TemporalSatisfaction,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        exec.bounds(),
+        exec.builder(),
+    )
+    .unwrap();
+    item.backend = Some(backend);
+    item.candidates = vec![candidate.clone()];
+    item.form = Some(ItemForm::Temporal(TemporalItem::default()));
+    let subject = library.subject().simulation;
+    let body = format!(
+        "terminal Done using v on M when {{ true }};\n{}",
+        Route::ForallForall.claim("C", BASE.over, "x.age <= 9"),
+    );
+    let text = crate::counter::unit_text_in(PACKAGE, &body);
+    let result = analyze(
+        package,
+        &AnalyzeRequest {
+            binding: SubjectBinding {
+                universe_selectors: Vec::new(),
+                packages: subject.packages,
+                snapshots: subject.snapshots,
+                initial: subject.initial,
+                universes: subject.universes,
+            },
+            provision: SourceProvision::single(package.checker_record().source(), text.as_bytes()),
+            items: vec![NegotiatedItem {
+                item,
+                disposition: fsl_route::routing::RouteDisposition::Supported(candidate),
+                diagnostic: None,
+            }],
+            certification: Default::default(),
+            invocation: None,
+        },
+        &engines,
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap()
+    .into_value();
+    assert_eq!(result.records[0].request_index(), index);
+    assert_eq!(
+        result.records[0].value().certification(),
+        Some(fsl_replay::Certification::Uncertified),
+        "{:?}",
+        result.records[0].value()
+    );
+}
+
 #[trace("TC-3219", "FR-125-AC-19", "FR-125-AC-20", "FR-315-AC-59")]
 #[test]
 fn hyper_smt_refuses_excluded_keys() {

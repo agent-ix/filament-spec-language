@@ -37,7 +37,14 @@ profile with integer ticks of a monotonic hardware counter, converts each
 dense constant to ticks with sound rounding, sizes each buffer from a
 caller-set maximum event rate, and fixes how overflow and counter faults
 settle. FSL's reference evaluator gives the same three-valued decision over
-a tick-stamped trace as the plan specifies.
+a tick-stamped trace as the plan specifies. The plan's closed state and
+transitions SHALL be executable by a Rust runtime on the target without a
+`std` dependency or host operating-system service; all event buffers and
+activation storage SHALL have the capacities this requirement derives. The
+runtime SHALL report a bounded-window decision only when the admitted events
+or explicit watermark establish that the interval is complete; it SHALL keep
+an uncertain boundary pending or indeterminate and SHALL never infer
+completeness from silence.
 
 ## Use case
 
@@ -45,7 +52,9 @@ An embedded engineer deploys "every request is answered within 3 ms" to a
 microcontroller with a 1 MHz counter and a stated clock uncertainty. The
 monitor never turns an uncertain boundary into a verdict, never drops an
 event, and uses a buffer computed in advance from the event rate the
-engineer states.
+engineer states. A plant may instead deliver PLC events through the same
+admitted event interface; the counter binding, event order, explicit progress
+and typed monitor result remain the same.
 
 ## Inputs
 
@@ -769,6 +778,7 @@ may repair such a disagreement by inventing another evaluation rule.
 | FR-251-AC-53 | The clause of AC-52 under the fixed-sample profile with `clock "model-steps"` is planned with the same interval and capacity. Under the infinite-trace profile, `on each (q: M::ConfigVersion) { holds(c.versionNumber = 2) implies eventually holds(c.versionNumber = 3) }` is planned with one unbounded `eventually` instance per activation counted against the activation capacity, and `on origin { always (holds(c.versionNumber = 2) implies eventually holds(c.versionNumber = 3)) }` is planned as FR-251-AC-35 plans an unbounded operator, keeping no history buffer; each is never refused `NotTimedClause`. | Test (TC-2386) |
 | FR-251-AC-54 | A position-counted reading is exact: under the infinite-trace profile with `p` true at position 0, the generated monitor entries for `once[3,*] holds(p)` give `indeterminate` at position 2 and `true` at position 3, and `eventually[2,*] holds(p)` from an origin at position 0 is discharged `true` by `p` at position 2; under the event-position profile, AC-52's `eventually[0, 3]` with `c.versionNumber = 3` first at step 3 after an activation at step 0 settles `true` at step 3, not `indeterminate`; in each case the monitor verdict equals the batch evaluator's at the same position, and the plan's retention and capacity are those of AC-52 and FR-943-AC-3. | Test (TC-2968) |
 | FR-251-AC-55 | A monitor plan over a checked package whose owner has guarded value-validity records yields an `Emission` retaining the requirement rows and shared frame table. The plan-root writer renames the owner and a guard node, remaps the changed guard node id and any reordered frame ids/parents, and writes each record's body and identity path with the remapped terminal id. The admitted package's independently derived path views equal the original chains and contain no expanded per-record vectors. | Test (TC-1081) |
+| FR-251-AC-56 | For one plan containing `eventually[0 ms, 200 ms] holds(r.ack)` on a 1 MHz target, the generated monitor builds for an embedded `no_std` Rust target with no host I/O dependency and uses only the plan's declared bounded storage. A request at tick 0 remains pending before the interval is complete; an acknowledgement at tick 200 settles true, while an explicit watermark past tick 200 with no acknowledgement settles false. A quiet interval without an event or watermark remains pending, and an uncertain tick boundary remains indeterminate. The same admitted event sequence and explicit progress delivered from a PLC source adapter yields the same verdicts as direct input. | Test |
 
 ## Dependencies
 

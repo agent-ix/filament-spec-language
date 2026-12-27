@@ -30,6 +30,7 @@ const CONTRACT_VERSION: &str = "filament.checked-package/v2";
 /// A prepared call over a selected checked package: the admitted package,
 /// its handoff witness rows when the selection is a directory, and the call.
 pub struct PreparedPackageRun {
+    pub(super) deadline: Option<super::analyze::deadline::PreparedDeadline>,
     dependencies: Vec<fsl_package::DependencyArtifact>,
     package: filament_contract_model::CheckedPackageV2,
     package_bytes: Vec<u8>,
@@ -529,6 +530,7 @@ pub(super) fn prepare(
         &admitted.package.lock().profile_selections,
     );
     Ok(PreparedPackageRun {
+        deadline: None,
         package: admitted.package,
         package_bytes: admitted.package_bytes,
         dependencies: admitted.dependencies,
@@ -760,6 +762,7 @@ fn prepare_clause(
             value_limits,
         };
         return Ok(PreparedPackageRun {
+            deadline: None,
             package: admitted.package,
             package_bytes: admitted.package_bytes,
             dependencies: admitted.dependencies,
@@ -796,6 +799,7 @@ fn prepare_clause(
         progress_capacity: stage.progress.covered_positions,
     };
     Ok(PreparedPackageRun {
+        deadline: None,
         package: admitted.package,
         package_bytes: admitted.package_bytes,
         dependencies: admitted.dependencies,
@@ -1158,6 +1162,7 @@ fn prepare_lowering(
         cancel,
     )?;
     Ok(PreparedPackageRun {
+        deadline: None,
         package: admitted.package,
         package_bytes: admitted.package_bytes,
         dependencies: admitted.dependencies,
@@ -1814,13 +1819,12 @@ fn selected_identities(
 /// Run a prepared package call (FR-945): build the bare package over the
 /// admitted bytes and its witness rows, call the function and render the
 /// result as the source route renders it.
-pub(super) fn execute(prepared: PreparedPackageRun) -> Result<RunResult> {
-    let cancel = filament_exact::Cancel::new();
-    super::analyze::deadline::with_route_deadline(
-        &cancel,
-        std::time::Duration::from_millis(super::analyze::deadline::DEFAULT_DEADLINE_MS),
-        |deadline| super::publish_run_result(execute_inner(prepared, None, &cancel), deadline),
-    )
+pub(super) fn execute(mut prepared: PreparedPackageRun) -> Result<RunResult> {
+    let deadline = prepared.deadline.take().expect("the split route owns its intake deadline");
+    deadline.run(|deadline| {
+        super::poll_cancel(deadline.cancel())?;
+        super::publish_run_result(execute_inner(prepared, None, deadline.cancel()), deadline)
+    })
 }
 
 pub(super) fn execute_with_settle(
@@ -1857,11 +1861,9 @@ fn execute_inner(
         selection,
         models,
         sources,
+        ..
     } = prepared;
-    let bounds = route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        execution_cancel,
-    );
+    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), execution_cancel);
     let mut route_ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let identities = selected_identities(
@@ -2881,6 +2883,7 @@ fn prepare_claim(
         relationship_navigation: None,
     });
     Ok(PreparedPackageRun {
+        deadline: None,
         package: admitted.package,
         package_bytes: admitted.package_bytes,
         dependencies: admitted.dependencies,

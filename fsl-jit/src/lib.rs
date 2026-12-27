@@ -28,6 +28,8 @@ mod shim;
 
 pub use fsl_plan::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
+#[cfg(feature = "test-support")]
+pub use prepared::CallCheckpoint;
 
 /// Evaluate a checked state clause with optional CPU column reduction. All
 /// field reads and clause evidence are produced by the native evaluator.

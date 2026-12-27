@@ -63,7 +63,7 @@ pub use backend_refusal::{function_parameter_location_json, untranslatable_const
 
 /// NFR-130, FR-255: the default `evaluation.live_occurrences` limit when a
 /// request omits it.
-pub const DEFAULT_LIVE_OCCURRENCES: u64 = 1_048_576;
+pub use fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES;
 
 /// One `{parameter, value}` argument of a [`Call`], keyed by the parameter's
 /// declared name. File request adapters lower their canonical integer
@@ -1267,7 +1267,7 @@ fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
             (&owned_bounds, cancel)
         }
     };
-    let mut ctx = match caller {
+    let ctx = match caller {
         Some(caller) => {
             let ctx = crate::route::route_ctx_with_owner(
                 bounds,
@@ -1281,6 +1281,7 @@ fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
         }
         None => crate::route::route_ctx(bounds, call.storage),
     };
+    let mut ctx = ctx.with_live_occurrences(call.live_occurrences);
     let refusal = |failure| match failure {
         StageFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         StageFailure::Stopped(stop) => Box::new(RunRefusal::KernelStop(stop)),

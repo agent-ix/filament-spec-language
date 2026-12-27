@@ -170,7 +170,7 @@ impl RefinementQuerySubject<'_> {
 /// declares the refinement, the refinement's node key and the concrete and
 /// abstract subjects (FR-314's request of a refinement item).
 pub struct RefinementQueryRequest<'a> {
-    closure: &'a CheckedClosureHandle,
+    package: &'a CheckedPackage,
     refinement: NodeKey,
     concrete: RefinementQuerySubject<'a>,
     abstract_: RefinementQuerySubject<'a>,
@@ -184,8 +184,19 @@ impl<'a> RefinementQueryRequest<'a> {
         concrete: RefinementQuerySubject<'a>,
         abstract_: RefinementQuerySubject<'a>,
     ) -> Self {
+        Self::for_checked_package(closure.checked_package(), refinement, concrete, abstract_)
+    }
+
+    /// Bind the same request to an already checked source package whose
+    /// analysis retains the complete checked dependency closure.
+    pub fn for_checked_package(
+        package: &'a CheckedPackage,
+        refinement: NodeKey,
+        concrete: RefinementQuerySubject<'a>,
+        abstract_: RefinementQuerySubject<'a>,
+    ) -> Self {
         Self {
-            closure,
+            package,
             refinement,
             concrete,
             abstract_,
@@ -204,7 +215,7 @@ impl<'a> RefinementQueryRequest<'a> {
     /// An existing encoding invariant fault if this request does not name a
     /// refinement of its retained package, or its count cannot fit the host.
     pub fn step_count(&self) -> Result<usize, SmtEncodingRefusal> {
-        refinement_step_rows(self.closure.checked_package(), &self.refinement)
+        refinement_step_rows(self.package, &self.refinement)
             .and_then(|count| usize::try_from(count).ok())
             .ok_or_else(|| {
                 SmtEncodingRefusal::fault("the request names a refinement of its package")
@@ -260,12 +271,13 @@ impl<'a> RefinementQueryRequest<'a> {
         )
     }
 
-    /// The check entry's request: the retained package, the refinement and
-    /// both subjects' bindings and limits.
-    fn smt_request(
+    /// The native check and settlement request for the same selected package,
+    /// refinement and subjects. It carries checked data, never a checker
+    /// verdict or proof standing.
+    pub fn smt_request(
         &self,
     ) -> fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_> {
-        let package = self.closure.checked_package();
+        let package = self.package;
         let (concrete, concrete_limits) = self.concrete.checked();
         let (abstract_, abstract_limits) = self.abstract_.checked();
         fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest {
@@ -315,7 +327,7 @@ pub fn encode_refinement_query(
     kind: RefinementQueryKind,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    let package = request.closure.checked_package();
+    let package = request.package;
     let concrete = query_subject(package, &request.concrete);
     let abstract_ = query_subject(package, &request.abstract_);
     smt::encode_refinement_query(

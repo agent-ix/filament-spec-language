@@ -101,7 +101,7 @@ impl ClauseHost for CheckedPackage {
             name,
             observations,
             Some(types),
-            filament_eval::SessionLimits::default(),
+            ctx.session_limits(),
             ctx,
             None,
         )

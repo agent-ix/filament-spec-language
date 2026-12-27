@@ -54,6 +54,8 @@ use filament_exact::{
 };
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
+use fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES;
+use ix_trace_rs::implements;
 use fsl_foundation::stop_record::{CallFrame, NotAStop, RoutePosition, StopRecord};
 
 /// The `storage.*` settings a storage stop of each owner names.
@@ -101,6 +103,7 @@ pub struct EvalContext<'b> {
     eval: Exec<'b>,
     route: RouteExec<'b>,
     settings: StorageSettings,
+    live_occurrences: u64,
 }
 
 impl<'b> EvalContext<'b> {
@@ -119,6 +122,7 @@ impl<'b> EvalContext<'b> {
             route: RouteExec::route_root(bounds, owner),
             eval,
             settings,
+            live_occurrences: DEFAULT_LIVE_OCCURRENCES,
         }
     }
 
@@ -139,6 +143,7 @@ impl<'b> EvalContext<'b> {
             route: RouteExec::route_root(bounds, owner),
             eval,
             settings: ROUTE_STORAGE_SETTINGS,
+            live_occurrences: DEFAULT_LIVE_OCCURRENCES,
         }
     }
 
@@ -150,6 +155,7 @@ impl<'b> EvalContext<'b> {
     pub fn lend<R>(
         exec: &mut Exec<'b>,
         settings: StorageSettings,
+        live_occurrences: u64,
         body: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let bounds = exec.bounds();
@@ -160,9 +166,43 @@ impl<'b> EvalContext<'b> {
             route: RouteExec::route_root(bounds, owner),
             eval,
             settings,
+            live_occurrences,
         };
         let result = body(&mut ctx);
         *exec = ctx.eval;
+        result
+    }
+
+    /// The resolved bound for independent sessions started by this route.
+    #[must_use]
+    pub const fn live_occurrences(&self) -> u64 {
+        self.live_occurrences
+    }
+
+    /// Session limits for an independent entry started under this context.
+    #[must_use]
+    pub const fn session_limits(&self) -> filament_eval::SessionLimits {
+        filament_eval::SessionLimits {
+            live_occurrences: self.live_occurrences,
+            held: 0,
+            held_frames: 0,
+        }
+    }
+
+    /// Configure an evaluation route without replacing its storage or cancellation owner.
+    #[must_use]
+    #[implements("FR-255-AC-81")]
+    pub fn with_live_occurrences(mut self, bound: u64) -> Self {
+        self.live_occurrences = bound;
+        self
+    }
+
+    /// Run one operation under a resolved session ceiling, restoring the caller's ceiling on return.
+    #[implements("FR-255-AC-81")]
+    pub fn under_live_occurrences<T>(&mut self, bound: u64, run: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = core::mem::replace(&mut self.live_occurrences, bound);
+        let result = run(self);
+        self.live_occurrences = previous;
         result
     }
 

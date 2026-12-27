@@ -207,6 +207,7 @@ impl std::error::Error for PreparationRefusal {}
 /// observation settings `analyze`, `monitor` and `replay` all consume
 /// (FR-255 "Lifecycle caller-limit coverage").
 const COMMON: &[Setting] = &[
+    Setting::EvaluationLiveOccurrences,
     Setting::S1InputBytes,
     Setting::S1Tokens,
     Setting::S1Nodes,
@@ -401,6 +402,12 @@ impl CommandLimits {
         if REMOVED_COUNTERS.contains(&setting) {
             return false;
         }
+        if matches!(
+            setting,
+            Setting::SmtMaxSolverSteps | Setting::SmtMaxSolverTime
+        ) {
+            return operation == LimitedOperation::Analyze;
+        }
         setting == Setting::EvaluationDeadlineMs
             || COMMON.contains(&setting)
             || match operation {
@@ -554,6 +561,7 @@ impl CommandLimits {
         }
         let mut caller = CallerLimits {
             value: limits.value,
+            live_occurrences: limits.evaluation.live_occurrences,
             observation: limits.subject.observation,
             replay: limits.replay,
             ..CallerLimits::default()
@@ -562,6 +570,7 @@ impl CommandLimits {
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
         limits.value = caller.value;
+        limits.evaluation.live_occurrences = caller.live_occurrences;
         limits.subject.observation = caller.observation;
         limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;

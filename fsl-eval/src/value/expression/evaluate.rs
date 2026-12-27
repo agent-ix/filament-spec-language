@@ -233,13 +233,14 @@ pub(super) fn short_circuit(connective: &Connective, left: bool) -> Option<bool>
     }
 }
 
-/// The original independent protocol-expression invocation policy. Ordinary
-/// source and prepared-reader calls already use this native Session default;
-/// factoring it makes that SAME policy available to the explicit diagnostic
-/// caller. It is not a scalar-derived limit or an accounting allowance.
+/// The independent protocol-expression diagnostic budget starts at the
+/// registry's default. Ordinary evaluator calls use their resolved context.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(crate) fn native_protocol_session_policy() -> SessionLimits {
-    SessionLimits::default()
+    SessionLimits {
+        live_occurrences: fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES,
+        ..SessionLimits::default()
+    }
 }
 
 /// Find an admitted object without invoking recursive ordering of its
@@ -1611,6 +1612,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let PreObservation { pre_objects, reads } = observation;
         let enum_members = world.enum_member_index();
         let base_frame_height = ctx.frame_height();
+        let live_occurrences_limit = ctx.live_occurrences();
         Self {
             world,
             objects,
@@ -1646,7 +1648,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             frame_reference_origins: Vec::new(),
             frame_live_occurrences: Vec::new(),
             frame_leases: Vec::new(),
-            live_occurrences_limit: native_protocol_session_policy().live_occurrences,
+            live_occurrences_limit,
             live_occurrences: 0,
             peak_live_occurrences: 0,
             live_context: None,
@@ -2169,8 +2171,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self.run_with_root_frame(root, slots, arguments, false, false)
     }
 
-    /// Evaluate a call frame the caller already admitted against the live
-    /// occurrence bound.
+    /// Evaluate a call, admitting its root frame unless the live session
+    /// already opened it.
     pub(crate) fn run_call(
         self,
         root: N,

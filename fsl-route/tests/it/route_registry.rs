@@ -21,8 +21,8 @@ use fsl_foundation::BackendId;
 use fsl_route::{
     descriptor_from_manifest, descriptor_from_manifest_with_dynamics, BackendDescriptor, Candidate,
     CandidateOutcome, DynamicsDefect, DynamicsKind, DynamicsMember, EvidenceKind,
-    FairnessKindsMember, FairnessLabel, ItemEvidence, ManifestMembers, Mode, ProviderOrigin,
-    RegistrationCause, RegistrationRefusal, Registry, SolverBounds,
+    FairnessKindsMember, FairnessLabel, ItemEvidence, ManifestMembers, Mode, ObligationForm,
+    ProviderOrigin, RegistrationCause, RegistrationRefusal, Registry, SolverBounds,
 };
 use ix_trace_rs::trace;
 
@@ -40,6 +40,34 @@ fn backend(
         Some(BTreeSet::from([EvidenceKind::Statistical])),
     )
     .expect("a well-formed descriptor")
+}
+
+#[test]
+#[trace("FSpec-FR-349-AC-2")]
+fn obligation_forms_use_the_exact_manifest_vocabulary() {
+    let descriptor = backend("smt", [(Capability::ValueValidity, Mode::Unbounded)]);
+    assert!(descriptor.obligation_forms().is_empty());
+    let forms = [
+        (ObligationForm::Composition, "compositional-discharge"),
+        (ObligationForm::Induction, "induction"),
+        (ObligationForm::MathematicalInteger, "mathematical-integers"),
+        (ObligationForm::Quantification, "unbounded-quantification"),
+    ];
+    for (form, spelling) in forms {
+        assert_eq!(ObligationForm::from_wire(spelling), Some(form));
+        assert_eq!(serde_json::to_value(form).unwrap(), spelling);
+    }
+    assert_eq!(ObligationForm::from_wire("quantification"), None);
+    let registered = descriptor
+        .clone()
+        .with_obligation_forms(forms.map(|(form, _)| form));
+    assert_eq!(registered.obligation_forms().len(), forms.len());
+    assert!(registered.supports_induction());
+    assert_eq!(
+        descriptor.advertises().next(),
+        registered.advertises().next()
+    );
+    assert_ne!(descriptor, registered);
 }
 
 /// A candidate outcome's backend ids, in the order the registry returns

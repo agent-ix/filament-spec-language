@@ -446,6 +446,7 @@ fn check_statistical_inner<'b>(
     if let Some(group) = group {
         tests = orbit_representatives(&system, &group, &shared.initial, tests, ctx)?;
     }
+    let worker_count = resolve_model_worker_count(workers, model_worker_ceiling);
     let request = SampledRequest {
         claim: &statistical,
         tests: &tests,
@@ -470,7 +471,6 @@ fn check_statistical_inner<'b>(
         std::thread::scope(|thread_scope| {
             let mut worker_senders = Vec::new();
             let mut worker_results = Vec::new();
-            let worker_count = workers.min(model_worker_ceiling());
             let initial = shared.initial.clone();
             let bindings = shared.bindings.clone();
             let sample_truths = Arc::clone(&shared.sample_truths);
@@ -564,7 +564,7 @@ fn check_statistical_inner<'b>(
             let mut model = ModelSampler {
                 shared: Rc::new(RefCell::new(shared)),
                 worker_observer,
-                workers,
+                workers: worker_count,
                 worker_factory,
                 worker_pool: Some(WorkerPool {
                     senders: worker_senders,
@@ -1538,6 +1538,14 @@ fn model_worker_ceiling() -> usize {
     std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
 }
 
+fn resolve_model_worker_count(requested: usize, available: impl FnOnce() -> usize) -> usize {
+    if requested <= 1 {
+        requested
+    } else {
+        requested.min(available())
+    }
+}
+
 struct WorkerFactory<'a, 'c> {
     simulation: ModelSimulationRequest<'a>,
     claim: fsl_semantics::source::ClaimRef<'c>,
@@ -2236,7 +2244,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
 
     #[implements("FR-191-AC-8")]
     fn sample_batch_width(&self) -> usize {
-        self.workers.min(model_worker_ceiling())
+        self.workers
     }
 
     #[implements("FR-191-AC-8")]
@@ -2288,7 +2296,7 @@ impl<'s, 'a, 'c> BehaviourSampler for ModelSampler<'s, 'a, 'c> {
         if traces.is_empty() {
             return;
         }
-        let workers = self.sample_batch_width().min(traces.len());
+        let workers = self.workers.min(traces.len());
         if workers == 1 {
             for trace in traces.iter().copied() {
                 if cancel.tripped().is_some() || self.worker_factory.cancel.tripped().is_some() {
@@ -3039,36 +3047,7 @@ impl WitnessReader for ModelWitnessReader<'_, '_, '_> {
 }
 
 #[cfg(test)]
-mod worker_pool_tests {
-    use super::*;
-    use ix_trace_rs::trace;
-
-    #[trace("FR-191-AC-6", "FR-191-AC-8")]
-    #[test]
-    fn failed_send_preserves_the_earlier_in_flight_sample() {
-        let (first_sender, first_worker) = std::sync::mpsc::sync_channel(1);
-        let (failed_sender, failed_worker) = std::sync::mpsc::sync_channel(1);
-        drop(failed_worker);
-        let pool = WorkerPool {
-            senders: vec![first_sender, failed_sender],
-            results: Vec::new(),
-        };
-        let test = TestSubject {
-            initial: 0,
-            binding: None,
-            reference: None,
-        };
-
-        let sent = pool.send_chunk(&test, 7, 0, &[0, 1]);
-        assert_eq!(sent, 1, "the second worker has disconnected");
-        let WorkerCommand::Sample { index, trace, .. } = first_worker.recv().expect("sent sample");
-        assert_eq!(
-            (index, trace),
-            (0, 0),
-            "the earlier in-flight trace is still delivered after the second worker disconnects"
-        );
-    }
-}
+mod worker_pool_tests;
 
 #[cfg(test)]
 mod cache_tests {

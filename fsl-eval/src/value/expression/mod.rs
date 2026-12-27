@@ -4016,7 +4016,7 @@ pub(crate) fn evaluate_over_admitted_environment(
         expression,
         arguments,
         objects,
-        SessionLimits::default(),
+        ctx.session_limits(),
         ctx,
         Entry {
             admit_environment: false,
@@ -4414,6 +4414,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
+        let session = ctx.session_limits();
         call_checked_package_with_session_limits(
             self,
             function,
@@ -4421,7 +4422,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             objects,
             ctx,
             run,
-            SessionLimits::default(),
+            session,
         )
     }
 
@@ -4436,7 +4437,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             expression,
             arguments,
             objects,
-            SessionLimits::default(),
+            ctx.session_limits(),
             ctx,
         )
     }
@@ -5030,7 +5031,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             clause,
             observations,
             None,
-            SessionLimits::default(),
+            ctx.session_limits(),
             ctx,
             limits,
         )

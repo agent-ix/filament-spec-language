@@ -92,7 +92,7 @@ where
             package,
             pre_admitted: false,
             session_limits: SessionLimits {
-                live_occurrences: filament_eval::DEFAULT_LIVE_OCCURRENCES,
+                live_occurrences: fsl_foundation::setting::DEFAULT_LIVE_OCCURRENCES,
                 held: 0,
                 held_frames: 0,
             },
@@ -347,7 +347,7 @@ where
             .into());
         }
         // The session's own step counter and frame stack are the context's.
-        EvalContext::lend(exec, SESSION_SETTINGS, |ctx| {
+        EvalContext::lend(exec, SESSION_SETTINGS, self.session_limits.live_occurrences, |ctx| {
             match std::mem::replace(&mut task.0, Frame::Finished) {
                 Frame::Call {
                     callable,
