@@ -277,7 +277,10 @@ fn exact_induction_fixture_controls(holding: bool, unrelated_coverage_stop: bool
         Candidate::new(BackendId::new(EXTERNAL)),
         ProviderOrigin::Linked,
         ProviderParty::FirstParty,
-        [(Capability::ValueValidity, Mode::Bounded)],
+        [
+            (Capability::ValueValidity, Mode::Unbounded),
+            (Capability::ValueValidity, Mode::Bounded),
+        ],
         Some([fsl_foundation::bound::DomainKind::Integer].into()),
         None,
     )
