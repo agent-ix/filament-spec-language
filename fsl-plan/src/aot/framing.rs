@@ -3,7 +3,13 @@
 
 use std::io::{self, Read, Write};
 
-use filament_exact::{CancelCause, DecodedStopRecord, StopRecord};
+use filament_canonical::{
+    Limits, Node, NodeRef, Reservation, ReservationDenied, ReservationRequest, Sink, Writer,
+};
+use filament_exact::{
+    length_amount, CancelCause, DecodedStopRecord, Needed, PhysicalStop, Stop, StopRecord,
+    StorageLease,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::canonical_json;
 use fsl_foundation::identity_text::WireLimits;
@@ -18,6 +24,18 @@ use super::ContentDigest;
 
 const PROTOCOL: &str = "filament.aot-call/v1";
 const HEADER_BYTES: u64 = 8;
+const MAX_SAFE_INDEX: u64 = 9_007_199_254_740_991;
+
+// The same closed occurrence spelling as OccurrenceWire. The framing reader
+// compares these already-prepared fields directly against borrowed nodes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FrameOccurrence {
+    node_id: String,
+    role: String,
+    #[serde(with = "fsl_foundation::scalar_wire::runtime_index")]
+    ordinal: u64,
+}
 
 /// The operation performed by one AOT frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -39,7 +57,7 @@ pub enum Kind {
 pub struct Binding {
     package_digest: String,
     plan_digest: String,
-    occurrence: OccurrenceWire,
+    occurrence: FrameOccurrence,
 }
 
 impl Binding {
@@ -53,7 +71,11 @@ impl Binding {
         Ok(Self {
             package_digest: package.to_string(),
             plan_digest: plan.to_string(),
-            occurrence: OccurrenceWire::of(occurrence, limits)?,
+            occurrence: FrameOccurrence {
+                node_id: fsl_foundation::identity_text::node_text(occurrence.node(), limits)?,
+                role: occurrence.origin().role().as_str().to_owned(),
+                ordinal: occurrence.origin().ordinal(),
+            },
         })
     }
 }
@@ -64,7 +86,7 @@ impl Binding {
 pub struct Request<Inputs, Limits, State> {
     package_digest: String,
     plan_digest: String,
-    occurrence: OccurrenceWire,
+    occurrence: FrameOccurrence,
     /// The admitted argument data or admitted observations.
     pub inputs: Inputs,
     /// Per-call evaluator bounds.
@@ -99,7 +121,7 @@ impl<Inputs, Limits, State> Request<Inputs, Limits, State> {
 pub struct Response<Outcome, Diagnostics> {
     package_digest: String,
     plan_digest: String,
-    occurrence: OccurrenceWire,
+    occurrence: FrameOccurrence,
     /// The shared evaluation outcome or typed failure.
     pub outcome: Outcome,
     /// Child-local usage diagnostics that do not change the parent's owner.
@@ -175,6 +197,15 @@ pub enum FrameError {
     /// RFC 8785 rejected the frame.
     #[error("AOT frame encoding failed: {0}")]
     Encode(#[from] canonical_json::CanonicalJsonError),
+    /// The native canonical reader refused the frame.
+    #[error("malformed native AOT frame: {0}")]
+    NativeRead(#[from] filament_canonical::ReadError),
+    /// The native canonical writer refused the frame.
+    #[error("native AOT frame encoding failed: {0}")]
+    NativeWrite(#[from] filament_canonical::Error),
+    /// The supplied Exact owner refused storage or observed cancellation.
+    #[error("native AOT frame stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// One exchange's framing allowance, shared by request and response.
@@ -217,6 +248,25 @@ pub fn write_request<I: Serialize, L: Serialize, S: Serialize>(
     write(writer, budget, request_id, kind, body)
 }
 
+/// Read one canonical call or evaluation request for the prepared child binding.
+#[implements("FR-1059-AC-3", "FR-1059-AC-6")]
+pub fn read_request<I, L, S>(
+    reader: &mut impl Read,
+    budget: &mut FrameBudget,
+    expected: &Binding,
+) -> Result<(u64, Kind, Request<I, L, S>), FrameError>
+where
+    I: DeserializeOwned + Serialize,
+    L: DeserializeOwned + Serialize,
+    S: DeserializeOwned + Serialize,
+{
+    let frame: Frame<Request<I, L, S>> = read(reader, budget)?;
+    if !frame.body.matches(expected) || !matches!(frame.kind, Kind::Call | Kind::Evaluate) {
+        return Err(FrameError::Identity);
+    }
+    Ok((frame.request_id, frame.kind, frame.body))
+}
+
 /// Read one request, run its generated body, and write its correlated result.
 ///
 /// The caller supplies the admitted leaf decoder, executor, and typed outcome
@@ -237,15 +287,12 @@ where
     O: Serialize,
     D: Serialize,
 {
-    let frame: Frame<Request<I, L, S>> = read(reader, budget)?;
-    if !frame.body.matches(expected) || !matches!(frame.kind, Kind::Call | Kind::Evaluate) {
-        return Err(FrameError::Identity);
-    }
-    let (outcome, state_delta) = execute(frame.kind, frame.body)?;
+    let (request_id, kind, request) = read_request(reader, budget, expected)?;
+    let (outcome, state_delta) = execute(kind, request)?;
     write(
         writer,
         budget,
-        frame.request_id,
+        request_id,
         Kind::Result,
         Response::new(expected.clone(), outcome, state_delta),
     )
@@ -268,12 +315,355 @@ where
     {
         return Err(FrameError::Identity);
     }
-    match reader.read_exact(&mut [0]) {
-        Ok(()) => return Err(FrameError::Trailing),
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {}
-        Err(error) => return Err(FrameError::Transport(error)),
-    }
+    require_eof(reader)?;
     Ok(frame.body)
+}
+
+/// Admit the child's native result and pass only its `outcome` member to the
+/// caller's guard after canonical validation, correlation and EOF.
+/// The callback result is returned unchanged. The child state delta is not
+/// applied to the caller's owner.
+#[implements("FR-1059-AC-4", "FR-1059-AC-6")]
+pub fn read_native_response<T>(
+    reader: &mut impl Read,
+    budget: &mut FrameBudget,
+    request_id: u64,
+    expected: &Binding,
+    wire: &WireLimits<'_>,
+    guard: impl for<'d> FnOnce(NodeRef<'d>) -> T,
+) -> Result<T, FrameError> {
+    wire.bounds.poll().map_err(FrameError::Stopped)?;
+    let (size, payload) = read_size(reader, budget)?;
+    let bytes_lease = wire.storage.reserve(payload).map_err(FrameError::Stopped)?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(size)
+        .map_err(|_| allocation(size))?;
+    bytes.resize(size, 0);
+    reader.read_exact(&mut bytes)?;
+
+    let mut admitted = NativeAdmission::new(wire)?;
+    let document = filament_canonical::read_exact_with_reservation(&bytes, payload, &mut admitted);
+    admitted.stopped()?;
+    let document = document?;
+    admitted
+        .held
+        .resize(length_amount(document.retained_bytes()))
+        .map_err(FrameError::Stopped)?;
+    compare_canonical(&bytes, payload, &document, wire)?;
+    drop(bytes);
+    drop(bytes_lease);
+
+    let frame = document.root();
+    let body = frame.get("body").ok_or(FrameError::Identity)?;
+    let occurrence = body.get("occurrence").ok_or(FrameError::Identity)?;
+    if !object_len(frame, 4)
+        || text(frame, "protocol") != Some(PROTOCOL)
+        || text(frame, "kind") != Some("result")
+        || index(frame.get("request_id")) != Some(request_id)
+        || !object_len(body, 5)
+        || text(body, "package_digest") != Some(expected.package_digest.as_str())
+        || text(body, "plan_digest") != Some(expected.plan_digest.as_str())
+        || body.get("state_delta").is_none()
+        || !object_len(occurrence, 3)
+        || text(occurrence, "node_id") != Some(expected.occurrence.node_id.as_str())
+        || text(occurrence, "role") != Some(expected.occurrence.role.as_str())
+        || index(occurrence.get("ordinal")) != Some(expected.occurrence.ordinal)
+    {
+        return Err(FrameError::Identity);
+    }
+    let outcome = body.get("outcome").ok_or(FrameError::Identity)?;
+    require_eof(reader)?;
+    wire.bounds.poll().map_err(FrameError::Stopped)?;
+    Ok(guard(outcome))
+}
+
+fn object_len(node: NodeRef<'_>, expected: usize) -> bool {
+    matches!(node.node(), Node::Object(members) if members.len() == expected)
+}
+
+fn text<'d>(node: NodeRef<'d>, name: &str) -> Option<&'d str> {
+    match node.get(name)?.node() {
+        Node::String(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn index(node: Option<NodeRef<'_>>) -> Option<u64> {
+    match node?.node() {
+        Node::Number(number) => number
+            .text()
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n <= MAX_SAFE_INDEX),
+        Node::String(value)
+            if !value.starts_with('0') && value.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            value.parse::<u64>().ok().filter(|n| *n > MAX_SAFE_INDEX)
+        }
+        _ => None,
+    }
+}
+
+fn require_eof(reader: &mut impl Read) -> Result<(), FrameError> {
+    match reader.read_exact(&mut [0]) {
+        Ok(()) => Err(FrameError::Trailing),
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(()),
+        Err(error) => Err(FrameError::Transport(error)),
+    }
+}
+
+fn read_size(reader: &mut impl Read, budget: &mut FrameBudget) -> Result<(usize, u64), FrameError> {
+    let mut header = [0; HEADER_BYTES as usize];
+    if budget.remaining < HEADER_BYTES {
+        return Err(FrameError::Limit);
+    }
+    reader.read_exact(&mut header)?;
+    let payload = u64::from_be_bytes(header);
+    Ok((budget.reserve(payload)?, payload))
+}
+
+fn allocation(requested_bytes: usize) -> FrameError {
+    FrameError::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))
+}
+
+struct NativeAdmission<'a> {
+    wire: WireLimits<'a>,
+    held: StorageLease,
+    first: Option<Stop>,
+}
+
+impl<'a> NativeAdmission<'a> {
+    fn new(wire: &WireLimits<'a>) -> Result<Self, FrameError> {
+        Ok(Self {
+            wire: *wire,
+            held: wire.storage.reserve(0).map_err(FrameError::Stopped)?,
+            first: None,
+        })
+    }
+
+    fn stopped(&mut self) -> Result<(), FrameError> {
+        self.first
+            .take()
+            .map_or(Ok(()), |stop| Err(FrameError::Stopped(stop)))
+    }
+}
+
+impl Reservation for NativeAdmission<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.request(ReservationRequest::Capacity { bytes })
+    }
+
+    fn request(&mut self, event: ReservationRequest) -> Result<(), ReservationDenied> {
+        let result =
+            self.wire.bounds.poll().and_then(|()| {
+                if let ReservationRequest::Capacity { bytes } = event {
+                    let amount = self.held.bytes().checked_add(length_amount(bytes)).ok_or(
+                        Stop::Physical(PhysicalStop::Capacity {
+                            requested: Needed::Unrepresentable,
+                        }),
+                    )?;
+                    self.held.resize(amount)?;
+                }
+                Ok(())
+            });
+        result.map_err(|stop| {
+            self.first.get_or_insert(stop);
+            ReservationDenied
+        })
+    }
+}
+
+fn compare_canonical(
+    input: &[u8],
+    payload: u64,
+    document: &filament_canonical::Document,
+    wire: &WireLimits<'_>,
+) -> Result<(), FrameError> {
+    struct Compare<'a>(Option<&'a [u8]>);
+    impl Sink for Compare<'_> {
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+            self.0 = self.0.and_then(|input| input.strip_prefix(bytes));
+            Ok(())
+        }
+    }
+
+    let mut comparison = Compare(Some(input));
+    let mut admission = NativeAdmission::new(wire)?;
+    let result = filament_canonical::encode_in_order_with_reservation(
+        &mut comparison,
+        document,
+        Limits::new(payload),
+        &mut admission,
+    );
+    admission.stopped()?;
+    match result {
+        Ok(_) if comparison.0 == Some(&[]) => Ok(()),
+        Ok(_)
+        | Err(
+            filament_canonical::Error::MemberOrder { .. } | filament_canonical::Error::Limit(_),
+        ) => Err(FrameError::Canonical),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The leased destination type for a native result emission callback.
+/// The framing layer owns the buffer and publishes it only after validation.
+pub struct NativeResultBuffer<'a> {
+    wire: WireLimits<'a>,
+    bytes: Vec<u8>,
+    held: StorageLease,
+    first: Option<Stop>,
+}
+
+impl Sink for NativeResultBuffer<'_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
+        self.append(bytes).map_err(|stop| {
+            self.first.get_or_insert(stop);
+            filament_canonical::Error::ReservationDenied {
+                requested: bytes.len(),
+            }
+        })
+    }
+}
+
+impl NativeResultBuffer<'_> {
+    fn append(&mut self, bytes: &[u8]) -> Result<(), Stop> {
+        self.wire.bounds.poll()?;
+        let capacity_error = || {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })
+        };
+        let required = self
+            .bytes
+            .len()
+            .checked_add(bytes.len())
+            .ok_or_else(capacity_error)?;
+        if required > self.bytes.capacity() {
+            let capacity = required.max(self.bytes.capacity().saturating_mul(2));
+            // Fund the full new block while the previous block is still live.
+            let held = self.wire.storage.reserve(length_amount(capacity))?;
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: capacity,
+                    })
+                })?;
+            self.held = held;
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// Write a native outcome and child-local delta directly into the correlated
+/// result envelope. Each emitter writes one complete canonical value. An
+/// emitter refusal is returned as the inner error without writing a frame.
+#[implements("FR-1059-AC-3", "FR-1059-AC-6")]
+pub fn write_native_response<'a, E>(
+    writer: &mut impl Write,
+    budget: &mut FrameBudget,
+    request_id: u64,
+    binding: &Binding,
+    wire: &WireLimits<'a>,
+    outcome: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+    state_delta: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+) -> Result<Result<(), E>, FrameError> {
+    let limit = budget.maximum_frame.min(
+        budget
+            .remaining
+            .checked_sub(HEADER_BYTES)
+            .ok_or(FrameError::Limit)?,
+    );
+    let mut output = NativeResultBuffer {
+        wire: *wire,
+        bytes: Vec::new(),
+        held: wire.storage.reserve(0).map_err(FrameError::Stopped)?,
+        first: None,
+    };
+    let mut reservation = NativeAdmission::new(wire)?;
+    let encoded = {
+        let mut canonical =
+            Writer::with_reservation(&mut output, Limits::new(limit), &mut reservation);
+        match write_native_envelope(&mut canonical, request_id, binding, outcome, state_delta) {
+            Ok(Ok(())) => canonical.finish().map(|_| Ok(())),
+            other => other,
+        }
+    };
+    reservation.stopped()?;
+    if let Some(stop) = output.first.take() {
+        return Err(FrameError::Stopped(stop));
+    }
+    match encoded {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => return Ok(Err(error)),
+        Err(filament_canonical::Error::Limit(_)) => return Err(FrameError::Limit),
+        Err(error) => return Err(error.into()),
+    }
+    wire.bounds.poll().map_err(FrameError::Stopped)?;
+    write_payload(writer, budget, &output.bytes)?;
+    Ok(Ok(()))
+}
+
+fn write_native_envelope<'a, E>(
+    writer: &mut Writer<'_, NativeResultBuffer<'a>>,
+    request_id: u64,
+    binding: &Binding,
+    outcome: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+    state_delta: impl FnOnce(&mut Writer<'_, NativeResultBuffer<'a>>) -> Result<(), E>,
+) -> Result<Result<(), E>, filament_canonical::Error> {
+    writer.begin_object()?;
+    writer.name("body")?;
+    writer.begin_object()?;
+    writer.name("occurrence")?;
+    writer.begin_object()?;
+    writer.name("node_id")?;
+    writer.string(&binding.occurrence.node_id)?;
+    writer.name("ordinal")?;
+    write_index(writer, binding.occurrence.ordinal)?;
+    writer.name("role")?;
+    writer.string(&binding.occurrence.role)?;
+    writer.end_object()?;
+    writer.name("outcome")?;
+    if let Err(error) = outcome(writer) {
+        return Ok(Err(error));
+    }
+    writer.name("package_digest")?;
+    writer.string(&binding.package_digest)?;
+    writer.name("plan_digest")?;
+    writer.string(&binding.plan_digest)?;
+    writer.name("state_delta")?;
+    if let Err(error) = state_delta(writer) {
+        return Ok(Err(error));
+    }
+    writer.end_object()?;
+    writer.name("kind")?;
+    writer.string("result")?;
+    writer.name("protocol")?;
+    writer.string(PROTOCOL)?;
+    writer.name("request_id")?;
+    write_index(writer, request_id)?;
+    writer.end_object()?;
+    Ok(Ok(()))
+}
+
+fn write_index(
+    writer: &mut Writer<'_, NativeResultBuffer<'_>>,
+    value: u64,
+) -> Result<(), filament_canonical::Error> {
+    if value <= MAX_SAFE_INDEX {
+        return writer.integer(i128::from(value));
+    }
+    let mut digits = [0; 20];
+    let mut remaining = &mut digits[..];
+    let invalid = || filament_canonical::Error::Internal {
+        invariant: "u64 fits 20 decimal bytes",
+    };
+    write!(&mut remaining, "{value}").map_err(|_| invalid())?;
+    let written = 20 - remaining.len();
+    writer.string(std::str::from_utf8(&digits[..written]).map_err(|_| invalid())?)
 }
 
 /// Ask the correlated child evaluation to observe the caller's cancellation.
@@ -348,12 +738,7 @@ fn read<B: DeserializeOwned + Serialize>(
     reader: &mut impl Read,
     budget: &mut FrameBudget,
 ) -> Result<Frame<B>, FrameError> {
-    let mut header = [0; HEADER_BYTES as usize];
-    if budget.remaining < HEADER_BYTES {
-        return Err(FrameError::Limit);
-    }
-    reader.read_exact(&mut header)?;
-    let payload = budget.reserve(u64::from_be_bytes(header))?;
+    let (payload, _) = read_size(reader, budget)?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(payload)
@@ -383,10 +768,169 @@ fn write<B: Serialize>(
         kind,
         body,
     })?;
+    write_payload(writer, budget, &bytes)
+}
+
+fn write_payload(
+    writer: &mut impl Write,
+    budget: &mut FrameBudget,
+    bytes: &[u8],
+) -> Result<(), FrameError> {
     let payload = u64::try_from(bytes.len()).map_err(|_| FrameError::Limit)?;
     budget.reserve(payload)?;
     writer.write_all(&payload.to_be_bytes())?;
-    writer.write_all(&bytes)?;
+    writer.write_all(bytes)?;
     writer.flush()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+
+    fn bounds() -> Bounds {
+        Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 16,
+                scale_expansion: 16,
+                text_input_bytes: 1024,
+                text_scalars: 1024,
+                normalized_scalars: 1024,
+                unit_edges: 16,
+                value_occurrences: 32,
+            },
+            Cancel::new(),
+        )
+    }
+
+    fn binding() -> Binding {
+        Binding {
+            package_digest: "package".into(),
+            plan_digest: "plan".into(),
+            occurrence: FrameOccurrence {
+                node_id: "node".into(),
+                role: "result".into(),
+                ordinal: u64::MAX,
+            },
+        }
+    }
+
+    #[test]
+    fn native_result_matches_the_existing_frame_and_preserves_guard_refusal() {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let wire = WireLimits::new(&bounds, &storage);
+        let binding = binding();
+        let mut framed = Vec::new();
+        write_native_response(
+            &mut framed,
+            &mut FrameBudget::new(8192, 8192),
+            u64::MAX,
+            &binding,
+            &wire,
+            |writer| writer.bool(true),
+            |writer| writer.null(),
+        )
+        .unwrap()
+        .unwrap();
+        let mut old = Vec::new();
+        write(
+            &mut old,
+            &mut FrameBudget::new(8192, 8192),
+            u64::MAX,
+            Kind::Result,
+            Response::new(binding.clone(), true, ()),
+        )
+        .unwrap();
+        assert_eq!(framed, old);
+        let guard = read_native_response(
+            &mut framed.as_slice(),
+            &mut FrameBudget::new(8192, 8192),
+            u64::MAX,
+            &binding,
+            &wire,
+            |outcome| {
+                assert!(matches!(outcome.node(), Node::Bool(true)));
+                Err::<(), _>("original guard refusal")
+            },
+        )
+        .unwrap();
+        assert_eq!(guard, Err("original guard refusal"));
+    }
+
+    #[test]
+    fn native_guard_is_not_called_for_an_inadmissible_frame() {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let wire = WireLimits::new(&bounds, &storage);
+        let binding = binding();
+        let mut framed = Vec::new();
+        write(
+            &mut framed,
+            &mut FrameBudget::new(8192, 8192),
+            7,
+            Kind::Result,
+            Response::new(binding.clone(), true, ()),
+        )
+        .unwrap();
+        let read = |bytes: &[u8], id, wire: &WireLimits<'_>| {
+            let mut reader = bytes;
+            read_native_response(
+                &mut reader,
+                &mut FrameBudget::new(8192, 8192),
+                id,
+                &binding,
+                wire,
+                |_| panic!("uncorrelated outcome reaches guard"),
+            )
+        };
+        assert!(matches!(read(&framed, 8, &wire), Err(FrameError::Identity)));
+        let insufficient = StorageBudget::new(StorageClass::Workspace, 0);
+        assert!(matches!(
+            read(&framed, 7, &WireLimits::new(&bounds, &insufficient)),
+            Err(FrameError::Stopped(_))
+        ));
+        let mut spaced = vec![b' '];
+        spaced.extend_from_slice(&framed[HEADER_BYTES as usize..]);
+        let mut noncanonical = Vec::new();
+        write_payload(
+            &mut noncanonical,
+            &mut FrameBudget::new(8192, 8192),
+            &spaced,
+        )
+        .unwrap();
+        assert!(matches!(
+            read(&noncanonical, 7, &wire),
+            Err(FrameError::Canonical)
+        ));
+        framed.push(b' ');
+        assert!(matches!(read(&framed, 7, &wire), Err(FrameError::Trailing)));
+    }
+
+    #[test]
+    fn refused_native_emitter_publishes_no_frame() {
+        let bounds = bounds();
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+        let wire = WireLimits::new(&bounds, &storage);
+        let mut framed = Vec::new();
+        let mut budget = FrameBudget::new(8192, 8192);
+        let result = write_native_response(
+            &mut framed,
+            &mut budget,
+            7,
+            &binding(),
+            &wire,
+            |writer| {
+                writer.bool(true).unwrap();
+                Err("emitter refusal")
+            },
+            |_| panic!("no state delta is written after the refusal"),
+        )
+        .unwrap();
+        assert_eq!(result, Err("emitter refusal"));
+        assert!(framed.is_empty());
+        assert_eq!(budget.remaining, 8192);
+    }
 }
