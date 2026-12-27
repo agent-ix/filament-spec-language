@@ -40,7 +40,9 @@ use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
-use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
+use fsl_replay_engine::model_check::trace_engine::{
+    evaluate_model_trace, evaluate_model_trace_at_activation,
+};
 use fsl_replay_spine::spine::{OverObject, TemporalUndefinedCause, TemporalVerdict, TraceInput};
 
 /// The `UndefinedEvaluation` of a replayed behaviour whose `outcome` is
@@ -187,6 +189,7 @@ pub(super) fn run_model(
     trace: &TraceInput,
     over: Option<&OverObject>,
     ctx: &mut EvalContext<'_>,
+    activation_probe: Option<&super::ModelActivationProbe>,
 ) -> ModelRun {
     let TraceInput::Model {
         initial,
@@ -337,7 +340,13 @@ pub(super) fn run_model(
         Err(stop) => return stopped(super::temporal::carried_stop(ctx, stop), admitted),
     };
     let evaluator_clause = clause;
-    let evaluated = match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, ctx) {
+    let outcome = match activation_probe {
+        Some(probe) => evaluate_model_trace_at_activation(
+            &system, &payload, evaluator_clause, &letters, ctx, probe.at,
+        ),
+        None => evaluate_model_trace(&system, &payload, evaluator_clause, &letters, ctx),
+    };
+    let evaluated = match outcome {
         Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
         Ok(ModelTraceEnd::Stopped(stop)) => {
             return stopped(expansion_stop(stop), admitted);
@@ -349,6 +358,7 @@ pub(super) fn run_model(
         terminal_state,
         use_failure,
         outcome,
+        activation,
         decisive,
         observation,
         undefined,
@@ -364,13 +374,18 @@ pub(super) fn run_model(
         );
     }
     let undefined = undefined_evaluation(&outcome, undefined);
-    let (disposition, _) = observed_disposition(
+    let (mut disposition, _) = observed_disposition(
         None,
         outcome,
         run.package.checker_record(),
         run.sources,
         ctx,
     );
+    if activation.is_some_and(|entry| entry.clause_inactive)
+        && matches!(disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds))
+    {
+        disposition = ClauseDisposition::Temporal(TemporalVerdict::Inactive);
+    }
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
@@ -439,6 +454,12 @@ pub(super) fn run_model(
         terminal_state,
         undefined,
     );
+    if let Some(probe) = activation_probe.filter(|_| matches!(
+        disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Holds | TemporalVerdict::Violated { .. } | TemporalVerdict::Inactive)
+    )) {
+        probe.observation.set(activation);
+    }
     ModelRun {
         counterexample,
         disposition,
