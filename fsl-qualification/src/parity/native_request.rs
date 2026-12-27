@@ -525,6 +525,7 @@ fn run_package_outcome(
     use fsl_replay::spine::{Call, DomainPackages, PackageRun, PackageViews, WireArgument};
 
     let invalid = || UnbuildableCause::InvalidCall(request_path.to_owned());
+    let request = request.as_object().ok_or_else(invalid)?;
     if request
         .keys()
         .any(|name| !matches!(name.as_str(), "models" | "package" | "call"))
