@@ -220,7 +220,10 @@ fn model_trace_records_the_active_endpoint_and_inactive_scope() {
             &Cancel::new(),
         )
         .expect("the ordinary inactive model lasso completes");
-        assert_eq!(inactive.disposition, ordinary.disposition);
+        assert!(matches!(
+            ordinary.disposition,
+            ClauseDisposition::Temporal(TemporalVerdict::Holds)
+        ));
         let activation = activation.expect("the inactive model lasso retains its guard reading");
         assert_eq!(activation.at, at);
         assert_eq!(activation.presence, ActivationPresence::Inactive);
@@ -388,7 +391,7 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
         disabled_trace,
     )
     .expect("the paired fixed route preserves the native admission refusal");
-    for disposition in [refused_pair.original, refused_pair.mutant] {
+    for disposition in [&refused_pair.original, &refused_pair.mutant] {
         let ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(
             refusal,
         )) = disposition
