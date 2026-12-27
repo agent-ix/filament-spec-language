@@ -1165,7 +1165,6 @@ fn deep_projection(
                 edges: u64::MAX,
                 occurrences: u64::MAX,
                 diagnostics: u64::MAX,
-                work: u64::MAX,
                 storage: 1 << 30,
                 read_storage_bytes: u64::MAX,
             };
@@ -1309,7 +1308,6 @@ fn nested_lets_2000_deep_project_on_the_next_frame_slots_on_a_small_stack() {
             reader_view_over_with_limits(
                 &source,
                 V2ReadLimits::fixture()
-                    .with_work(1 << 30)
                     .with_storage(LARGE_STORAGE),
                 |_| {},
                 |slots| {

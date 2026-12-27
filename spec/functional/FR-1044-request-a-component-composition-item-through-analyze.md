@@ -143,15 +143,15 @@ FSL recomputes from the declaration.
   assumptions member and FSL adds none, because FSpec FR-491 puts the set on
   the composition item and on the slot key only. So the `request` member of one
   guarantee under two assumption sets MAY be equal, and the two items are told
-  apart by the typed key. No engine `Engines::fsl()` registers checks a clause
-  under a peer's assumptions, so every premise item is run by the engine that
-  takes its clause under the empty assumption set. A proof under fewer
-  assumptions is valid under more: its `proved` record fills the slot
-  whatever the slot's assumption set, and the discharge record names the
-  empty used set for it (FSpec FR-176 "Filling a
-  slot by weakening"). A `refuted`, `inconclusive` or other non-proved record
-  never fills a slot whose assumption set is non-empty; a `refuted` one is
-  settled by the real-counterexample test below.
+  apart by the typed key. FR-1083 governs assumption-aware engine checks. A
+  proof under fewer assumptions is valid under more: its `proved` record fills
+  the slot when its exact used set is a subset of the slot's assumption set,
+  and the discharge record names that used set (FSpec FR-176 "Filling a
+  slot by weakening"). Only a `proved` record fills a component-guarantee
+  slot as a discharge. A `refuted` record is not a discharge; it can settle
+  the composition only through FR-176's real-counterexample test, with an
+  assumed check also meeting FR-1083's exact-context replay requirement.
+  An `inconclusive` or other non-proved record never fills a slot.
 - **The composition names its premises by slot key.** FSpec FR-331 `premises`
   holds `{role, key}` per slot and no result. A routed composition item holds
   the slots of FSpec FR-331's five roles (`component-guarantee`, `rely`,
@@ -239,8 +239,8 @@ FSpec FR-492 `discharge` shape: `rule`, `run` (the content digest of the
 analyze request's canonical RFC 8785 bytes), `order`, `fairness` (the
 conclusion fairness), `environment` (`{name, digest}` per environment record
 used), and per slot its `discharges` entry, a
-`component-guarantee` entry with `assumptions`, `assumptions_used` (`[]` for
-every native premise item), `premise` (`request_index` and the typed slot key
+  `component-guarantee` entry with `assumptions`, `assumptions_used` (the exact
+  context of the proved premise item), `premise` (`request_index` and the typed slot key
 of the premise item in this document), `documents` (the snapshot and universe
 content digests) and `certificate` (the content digest of the premise item's
 certificate bytes, or `null`), and a `rely` or `liveness-dependency` entry with
@@ -276,11 +276,15 @@ it selects:
    or `environment` slot is not item-backed and writes no item. FSL writes no
    `fixed-point` item.
 
-A premise item with the same request identity as another derived item is
-written once, at its first position, and shared: every premise item runs under
-the empty assumption set, so two `component-guarantee` slots whose keys differ
-only in `assumptions` share one premise item, and each slot's discharge entry
-names the empty used set. A caller's own entry is never merged with a derived
+A premise item with the same request identity and the same assumption context
+as another derived item is written once, at its first position, and shared.
+The typed assumption context is part of the premise item's identity: two
+`component-guarantee` slots whose keys differ in `assumptions` share an item
+only when the proved item's used set is a subset of both slots' declared sets,
+as FR-176 "Filling a slot by weakening" permits. For an `assume-guarantee`
+item, FSL preserves the derived peer assumptions and requests an assumption-
+aware check when an empty-set proof is unavailable (FR-1083). Other composition
+rules use the empty set. A caller's own entry is never merged with a derived
 item, and the same name listed twice writes two composition items, at two
 indices, over one shared set of premise items.
 
@@ -350,9 +354,11 @@ indices, over one shared set of premise items.
   the native composition backend after every premise item of its group has
   settled, by "Native assume-guarantee settlement", and SHALL NOT send it to
   a registered external provider.
-- When a premise item's slot has a non-empty assumption set, FSL SHALL run the
-  item under the empty set by the engine that takes its clause, and a `proved`
-  record of it SHALL fill the slot with the empty used set recorded.
+- When a premise item's slot has a non-empty assumption set, FSL MAY fill it
+  with a `proved` item whose exact used set is a subset of the slot's declared
+  assumptions. When no such proof is available, FR-1083 governs the
+  assumption-aware check; an engine that cannot check that exact context SHALL
+  not return a proof for the slot.
 - When an entry names a name no declaration resolves, FSL SHALL settle that
   item `invalid-request` with `invalid_capability`/`unknown-claim` naming the
   name, and the request's other items still run.
@@ -503,8 +509,8 @@ indices, over one shared set of premise items.
   views are the ones the handoff's own join authenticated, so no component is
   joined again. The source route reads the checked declaration and charges no
   native-join budget for it. When a charge is denied, the `package` request is
-  refused whole with `stage_limit_exceeded`, naming `i2.work_units` or
-  `i2.native_join_storage` for the denied charge, exit 22, no item. The source
+  refused whole with `stage_limit_exceeded`, naming `i2.native_join_storage`
+  for the denied storage charge, exit 22, no item. The source
   request over the same unit still writes its items, so the two routes differ
   only by this typed refusal.
 - **Text mode.** Text rendering of the outcome belongs to the external driver.
@@ -578,7 +584,7 @@ verdict the criterion names.
 | FR-1044-AC-13 | A linked provider and a plugin provider fixture each answering `inconclusive` with cause `provider-answer-unconfirmed` for a composition item, and for an item of another kind, are refused `invalid_result`/`unknown-cause` at `/cause/type`, as is a cause `premise-unproved` or `transfer-not-preserving`; the settled item is the refusal and never the supplied cause. | Test |
 | FR-1044-AC-14 | With the provider fixture answering `refuted` with an `interface-mismatch` witness for `SysAbsentIf` that names component `PA`, `PA::Bounded`'s clause node as `interface`, `premise` the `premises` index of the `rely` entry (1) and `reason` `absent`, the composition settles `refuted` with no proof `basis` member, with the witness as its `counterexample` entry, no `replay` member, no certification, no conclusion, category `violation` and exit 10, and its premise items keep their own records in slot order. A linked witness is the closed `InterfaceMismatch` type, so a malformed one is unconstructible and has no FSL reader refusal; a plugin witness with a member missing, an extra member or a `reason` other than `absent` or `weaker` is the producer's FSpec FR-331 schema obligation, refused by the existing plugin-result readers. A `refuted` composition answer carrying an assignment counterexample settles `inconclusive` `replay-refused` `unknown_required_feature`. At the recomputation seam, with a `weaker` mismatch at slot 3 and an `absent` one at slot 4, the slot-4 witness is accepted, and a well-formed slot-3 `weaker` witness is refused `invalid_result`/`invalid-value` at `/counterexample`; the complete slot list stays in slot order. A well-formed witness changed in `component`, `interface`, `premise` or `reason`, and one answered for `Sys` (no mismatch in its declaration), are each refused the same way. With the provider fixture answering `proved` for `Sys` over AC-9's refuted `Capped` (a declared interface that is present and not weaker, whose premise did not prove), the composition is `provider-answer-unconfirmed` and never `refuted`; with no provider registered `SysAbsentIf` is `unsupported` naming `composition`. `SysAbsent` (`assume-guarantee`), with or without the provider fixture, is settled by the native backend `refuted` with the same `absent` witness built at stage `S7`, and the fixture receives no request for it. | Test (TC-3307) |
 | FR-1044-AC-15 | Over `test/system`, a `premises` restated as AC-1 writes it resolves each `component-guarantee` key in the graph of its slot's component package (FSpec FR-322 "Scope"). The key's `assumptions` member, a slot-key member beside `component_package` and never a member of `temporal.subject` (FSpec FR-492 "Request", FSpec FR-492-AC-18, FSpec FR-331), is the strictly ascending peer `component-guarantee` slot indices derived from that declaration (FR-530-AC-10, FSpec FR-491 "Assumption binding"), empty where it assumes none, on both writing and reading; indices are not node identities or semantic-graph indices. A restatement with a non-integer, negative, duplicate, reordered, out-of-range or different-owner slot, or with `assumptions`, `component_package` or any other unknown member under `temporal.subject`, is refused and writes no premise item. With the first slot's `claim` node index segment replaced by `{"node": 100000}` the item settles `invalid-request` with `malformed_wire`, no `cause` member, at `/items/0/premises/0/key/claim/node/path/<s>/node`; with that key's subject identity naming another package, with or without an index segment, it settles `invalid_runtime_input`/`invalid-value` at `/items/0/premises/0/key`, before any range check; with a component package that has no graph the item reports the typed cause (the emit limit as the limit cause) and not `invalid-value`. FSpec FR-322-AC-520's `NI-25`, `NI-26`, `NI-27` and `NI-28` vectors over `positive-dependency-call.json` and `positive-dependency-library.json` hold for the resolution FSL uses on both the writing and the reading side; `NI-29` is the contract-ir package reader's. | Test (TC-3155) |
-| FR-1044-AC-16 | For an analyze request over the `package` route that selects a component composition, each root and premise-component owning type environment is built through the package's existing world path. Every semantic-value before-work request made while constructing each of those worlds charges its actual requested units to the same invocation `NativeJoinBudget` before work, including native work already spent reading composition facts. With enough work the request proceeds; a zero allowance refuses before the first world operation, and a limit reached after earlier admitted world/composition work refuses at the first unpaid operation as `stage_limit_exceeded`/`work-budget-exceeded` (`i2.work_units`, exit 22) with no item and preserved consumed/attempted counts. Later reads that rebuild an owning world, such as terminal declarations and protocol slot reads, are outside this charge. Source-route composition behavior and package requests without a composition are unchanged. | Test (TC-3220) |
+| FR-1044-AC-16 | For a package analyze request selecting a component composition, each root and premise-component owning type environment is built through the package's existing world path. Their construction uses the caller's native storage allowance and checks cancellation. A denied native storage charge retains the original bound and needed amount and refuses with `stage_limit_exceeded` (`i2.native_join_storage`, exit 22) and no item. Source-route composition behavior and package requests without a composition are unchanged. | Test (TC-3220) |
 | FR-1044-AC-17 | Over `test/system-scope`, `SysAGSubj` settles `unsupported` by disposition at stage `S4`, no `backend`, diagnostic `unsupported_projection`/`unsupported-requested-capability` whose `detail` names kind `composition`, form `assume-guarantee`, the edge `PC::Capped` to `PA::Bounded` and `reason` `subject`, and writes no premise item for it, although both components select `test/counter` and their native subject keys (`initial_states`, `proof_bounds`, `universes`) are equal; `SysAGWindow` settles the same way with `reason` `item-kind` naming `PW::Window`; each document exits 21. | Test (TC-3307) |
 | FR-1044-AC-18 | The `proved` `SysAGRely` item of AC-5 carries a `discharge` member with `rule` `assume-guarantee`, `run.digest` equal to `sha256:` plus the 64 lowercase hexadecimal digits of the SHA-256 digest of the analyze request's canonical RFC 8785 bytes, `order` `[0, 1]`, `fairness` `[]`, `environment` `[]`, and per component entry `assumptions`, `assumptions_used`, `premise` (the premise item's `request_index` in this document and its typed slot key), `documents` exactly `[{"reference": R, "digest": D}]`, `R` the reference of `start` as the request spells it and `D` the digest of `start`'s bytes (one entry, since the default subject's universe is `start` itself), and `certificate` (the digest of the EN-1 certificate bytes, or `null` when the premise item carries none); it carries no `conditional_on`, and its `record` member carries no discharge record. With the certified-proof requirement (FR-1052) the same item settles `inconclusive`, `proof-not-certified{certification: uncertified}`. | Test (TC-3307) |
 | FR-1044-AC-19 | For each of `SysAG`, `SysAGRely`, `SysAbsent`, AC-9's `SysAG` and `SysAGLive`, the native composition item's label, cause, certification, mismatch or counterexample, and discharge record other than `run`, `by.guarantee` and each component entry's `certificate` equal those FR-530's planner gives the FSpec FR-492 request holding the same premise records, documents and declaration. `certificate` is left out because an FSpec FR-492 premise result carries no certificate bytes, so the planner's entry is `null`, while the native entry is the digest of the premise item's certificate as the run writes it. `SysAGLive` settles `refuted` with `Grows`'s counterexample as its `counterexample` entry and `replay` naming `Grows`: `M::Counter::inc` sets `value` to any `Level`, so EN-1 refutes `PG::Grows` by a lasso that repeats `inc` at `value = 0`, which has no closure stutter step and, with no conclusion fairness, misses none, so it is real; that document exits 10. The premise item of an `assume-guarantee` slot runs its clause as declared, without `stutter_closure`, so EN-1 never returns a closure-stutter lasso for one; that such a lasso is not real, and leaves the composition `inconclusive` `premise-unproved` with `result` `refuted`, is FR-530-AC-21's, at the planner entry. | Test (TC-3307) |

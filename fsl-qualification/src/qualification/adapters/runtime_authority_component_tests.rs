@@ -113,8 +113,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
                 serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
             )
         });
-    let mut compilation = SpineLimits::default();
-    compilation.imports.work = 100000000;
+    let compilation = SpineLimits::default();
     let expected = Expected::Value { value: expected };
     let (selected_file, selected_bytes) = super::request(&inputs)
         .unwrap_or_else(|failure| {

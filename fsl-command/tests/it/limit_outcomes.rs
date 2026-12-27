@@ -169,15 +169,6 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
         // item stops may be outranked by a different item in the aggregate.
         let stage_limit = outcome.value["code"] == "stage_limit_exceeded"
             || outcome.value["diagnostics"][0]["code"] == "stage_limit_exceeded";
-        // FSpec FR-805-AC-13 classifies a plan request whose I2 read passes
-        // `i2.work_units` as a refusal. Every other stop, a storage bound of
-        // that read included, has to be incomplete.
-        let reader_refusal = matches!(
-            route,
-            RunRoute::Synthesis | RunRoute::PlanSynthesis | RunRoute::ValueSynthesis
-        ) && outcome.value["stage"] == "package_read"
-            && outcome.value["details"]["setting"] == "i2.work_units";
-        let expected_limit_exit = if reader_refusal { 20 } else { 22 };
         if !matches!(phase, Phase::Limit(..)) {
             eprintln!(
                 "{route:?} {label} exit={} runtime_invariant={broken}",
@@ -186,7 +177,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
         }
         if broken
             || outcome.exit == 30
-            || (stage_limit && outcome.exit != expected_limit_exit)
+            || (stage_limit && outcome.exit != 22)
             || (observes_cancel
                 && matches!(phase, Phase::Before | Phase::During)
                 && outcome.exit != 22)

@@ -692,7 +692,6 @@ impl CompileRefusal {
                 | Setting::I2Edges
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
-                | Setting::I2Steps
                 | Setting::I2NativeJoinStorage
                 | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no

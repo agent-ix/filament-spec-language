@@ -648,7 +648,6 @@ fn a_100000_member_function_protocol_cycle_reads_back_at_i2() {
         .with_nodes(500_000)
         .with_edges(1_000_000)
         .with_occurrences(500_000)
-        .with_work(50_000_000_000)
         .with_storage(LARGE_STORAGE)
         .with_read_storage_bytes(LARGE_STORAGE);
     let read = read_v2(
@@ -738,7 +737,6 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
     let raised = V2ReadLimits::fixture()
         .with_artifact_bytes(usize::MAX)
         .with_nodes(100_000)
-        .with_work(1 << 30)
         .with_storage(LARGE_STORAGE)
         .with_read_storage_bytes(LARGE_STORAGE);
     let raised_read = read_v2(emission.package().bytes(), library(), raised, &evidence);

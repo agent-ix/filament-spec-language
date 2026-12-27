@@ -182,7 +182,6 @@ fn deep_read_limits() -> V2ReadLimits {
         nodes: 2_000_000,
         edges: 8_000_000,
         occurrences: 8_000_000,
-        work: 2 * 1024 * 1024 * 1024,
         // The three 8,192-stack proof fixtures peak at 16,777,384 bytes.
         // Keep the read allowance at that observed minimum instead of using
         // the published 16 MiB default or the larger emission allowance.

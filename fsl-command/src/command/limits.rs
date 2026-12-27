@@ -287,7 +287,6 @@ const REMOVED_COUNTERS: &[Setting] = &[
     Setting::EnvironmentSteps,
     Setting::ModelSteps,
     Setting::AdmissionSteps,
-    Setting::I2Steps,
     Setting::EmitUseLocationSteps,
 ];
 
