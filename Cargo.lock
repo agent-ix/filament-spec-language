@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "filament-spec-language"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "agent-ix-extraction-frontend",
  "arch-lint",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-analyze"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
@@ -1485,7 +1485,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-definitional-reference"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-checked",
  "filament-exact",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-arms"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-checked",
  "filament-contract-model",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-explicit"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1552,7 +1552,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-kernel"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1581,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-mutation"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-eval",
  "filament-exact",
@@ -1596,7 +1596,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-plan"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-probabilistic"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-protocol"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-statistical"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -1703,7 +1703,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-engine-zone"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
@@ -1995,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-monitor"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -2030,7 +2030,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-package"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-contract-model",
  "fsl-foundation",
@@ -2078,6 +2078,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package-base",
  "fsl-package-write",
+ "fsl-proof-ir",
  "fsl-semantics",
  "ix-trace-rs",
  "jsonschema 0.17.1",
@@ -2105,6 +2106,7 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package-base",
  "fsl-package-read",
+ "fsl-proof-ir",
  "fsl-semantics",
  "ix-trace-rs",
  "jsonschema 0.17.1",
@@ -2179,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-qualification"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",
@@ -2217,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
@@ -2297,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay-certificate-check"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "base64 0.22.1",
  "filament-canonical",
@@ -2333,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay-clause"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "allocation-counter",
  "filament-canonical",
@@ -2367,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay-engine"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "allocation-counter",
  "filament-canonical",
@@ -2402,7 +2404,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay-outcome"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "allocation-counter",
  "base64 0.22.1",
@@ -2435,7 +2437,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay-planner"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "allocation-counter",
  "filament-canonical",
@@ -2470,7 +2472,7 @@ dependencies = [
 
 [[package]]
 name = "fsl-replay-settle"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "filament-canonical",
  "filament-checked",

@@ -31,6 +31,7 @@ use std::time::Duration;
 #[cfg(test)]
 #[path = "../../../tests/support/refinement_cas.rs"]
 mod refinement_mapping_fixture;
+mod proof;
 
 const FORMAT: &str = fsl_foundation::wire_format::WireFormat::GenerateRequest.as_str();
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;

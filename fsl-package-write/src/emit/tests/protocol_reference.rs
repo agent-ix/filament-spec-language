@@ -162,7 +162,9 @@ fn a_later_attempt_protocol_lowers_after_an_earlier_refusal() {
         unit,
         vec![super::config_version_model(false)],
         Vec::new(),
-     &bounds, &storage)
+        &bounds,
+        &storage,
+    )
     .expect("the declarations assemble")
     .check_with_protocol_results(
         CheckMode::Linked,
@@ -363,6 +365,90 @@ pub(super) fn channel_unit() -> String {
 /// The unit TC-1021 step 3 emits: `Fill`, and a function that refers to it.
 pub(super) fn reference_unit() -> String {
     selecting(&format!("{REFERS_TO_FILL}{}", protocol("Fill")))
+}
+
+#[trace("FSpec-FR-322-AC-66", "FSpec-FR-330-AC-4")]
+#[test]
+fn prepared_protocol_target_keeps_the_exact_local_binding() {
+    use filament_contract_model::{CheckedNodeKind, ProtocolForm};
+    use fsl_package_read::proof::{ProofJob, ProofSelectionRefusal, ProtocolTarget};
+    use fsl_proof_ir::term::Occurrence;
+
+    let read = |text: &str| {
+        let (_, _, read) = emit_model_unit(text, None);
+        let Read::Verified { admitted, .. } = read else {
+            panic!("the original producer output must admit in I2: {read:?}");
+        };
+        admitted
+    };
+    let original = read(&reference_unit());
+    let changed = read(&reference_unit().replace("Fill", "Store"));
+    fn select(package: &filament_contract_model::CheckedPackageV2) -> ProtocolTarget<'_> {
+        let (bounds, _) = crate::emit::tests::execution();
+        let carrier = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| {
+                package.node_kind(&node.node_id)
+                    == Some(CheckedNodeKind::Protocol(ProtocolForm::ProtocolReference))
+            })
+            .expect("one original reference carrier");
+        let occurrence =
+            Occurrence::from_checked(package, &carrier.node_id, &carrier.occurrences[0])
+                .expect("the exact original occurrence");
+        ProtocolTarget::select(package, occurrence, &bounds).expect("the checked local target")
+    }
+    let actual = select(original.as_ref());
+    let updated = select(changed.as_ref());
+    assert_ne!(actual.carrier().node(), updated.carrier().node());
+    assert_ne!(actual.target().node_id, updated.target().node_id);
+    assert_ne!(original, changed);
+
+    let (bounds, _) = crate::emit::tests::execution();
+    assert!(matches!(
+        ProtocolTarget::select(&changed, actual.carrier(), &bounds),
+        Err(ProofSelectionRefusal::ForeignPackage)
+    ));
+    let target = actual.target();
+    let declaration = Occurrence::from_checked(&original, &target.node_id, &target.occurrences[0])
+        .expect("the target has its own distinct declaration occurrence");
+    assert!(matches!(
+        ProtocolTarget::select(&original, declaration, &bounds),
+        Err(ProofSelectionRefusal::WrongProtocolOccurrence)
+    ));
+
+    let (bounds, storage) = crate::emit::tests::execution();
+    let (row_index, row) = original
+        .requirement_items()
+        .iter()
+        .enumerate()
+        .find(|(_, row)| Occurrence::from_checked(&original, &row.claim, &row.occurrence).is_some())
+        .expect("the spine model also emits a genuine checked requirement");
+    let claim = Occurrence::from_checked(&original, &row.claim, &row.occurrence).unwrap();
+    let request = fsl_foundation::RequestIndex::new(2);
+    let job = ProofJob::select(
+        &original,
+        claim,
+        row_index,
+        row.kind,
+        request,
+        (&bounds, &storage),
+    )
+    .expect("the already checked requirement joins its original occurrence");
+    assert!(std::ptr::eq(job.requirement(), row));
+    assert_eq!(job.request(), request);
+    assert!(matches!(
+        ProofJob::select(
+            &original,
+            actual.carrier(),
+            row_index,
+            row.kind,
+            request,
+            (&bounds, &storage),
+        ),
+        Err(ProofSelectionRefusal::WrongRequirement)
+    ));
 }
 
 /// FR-092-AC-16, FR-092-AC-18 (TC-1021 step 3): the unit emits the target

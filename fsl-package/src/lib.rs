@@ -101,6 +101,8 @@ pub use fsl_package_read::occurrence_source::{UseSourceCoordinate, UseSourceRefu
 #[cfg(feature = "std")]
 pub use fsl_package_read::probabilistic_read::ProbabilisticReadFault;
 #[cfg(feature = "std")]
+pub use fsl_package_read::proof;
+#[cfg(feature = "std")]
 pub use fsl_package_read::protocol_view;
 #[cfg(feature = "std")]
 pub use fsl_package_read::refinement_view::{

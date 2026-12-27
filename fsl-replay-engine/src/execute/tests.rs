@@ -1622,7 +1622,11 @@ struct Importing {
 
 impl Importing {
     fn new() -> Self {
-        let units = units_source(BIG);
+        Self::with_library(BIG)
+    }
+
+    fn with_library(body: &str) -> Self {
+        let units = units_source(body);
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
              import \"test/units\" as u;\n\

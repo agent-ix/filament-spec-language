@@ -79,6 +79,8 @@ use super::{
 use super::{BuildProvenance, CheckRefusals, StaticSubject, SubjectUnavailable};
 
 mod prepared_position;
+mod emitted_dependencies;
+pub use emitted_dependencies::EmittedDependencyRefusal;
 pub use prepared_position::{PositionCheckOptions, PreparedPositionInputs};
 
 /// What a front-end operation returns when it produces no output: the
@@ -1362,6 +1364,7 @@ fn protocol_check_sites(
 pub struct EmittedUnit<C = ()> {
     emission: Arc<pkg::Emission>,
     sources: Vec<Source>,
+    library_admissions: Arc<AdmittedPackages>,
     static_subject: Result<StaticSubject, SubjectUnavailable>,
     build_provenance: BuildProvenance,
     admitted_context: C,
@@ -1391,8 +1394,8 @@ impl<C> EmittedUnit<C> {
         &self.sources
     }
 
-    /// The evidence Contract IR's reader needs to read [`Self::package`]'s
-    /// bytes back.
+    /// The evidence retained by the package emitter. The source acquisition's
+    /// selected imports are available through [`Self::supply_admitted_dependencies`].
     pub fn evidence(&self) -> &filament_contract_model::CheckedPackageEvidence {
         self.emission.evidence()
     }
@@ -1426,6 +1429,7 @@ impl EmittedUnitExt for EmittedUnit<()> {
         let Self {
             emission,
             sources,
+            library_admissions,
             static_subject,
             build_provenance,
             ..
@@ -1433,6 +1437,7 @@ impl EmittedUnitExt for EmittedUnit<()> {
         EmittedUnit {
             emission,
             sources,
+            library_admissions,
             static_subject,
             build_provenance,
             admitted_context: context,
@@ -1451,6 +1456,7 @@ impl<C> EmittedUnit<C> {
         let Self {
             emission,
             sources,
+            library_admissions,
             static_subject,
             build_provenance,
             admitted_context,
@@ -1459,6 +1465,7 @@ impl<C> EmittedUnit<C> {
             EmittedUnit {
                 emission,
                 sources,
+                library_admissions,
                 static_subject,
                 build_provenance,
                 admitted_context: (),
@@ -2671,6 +2678,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
             Ok(EmittedUnit {
                 emission,
                 sources,
+                library_admissions: Arc::clone(&checked.library_admissions),
                 static_subject: checked.static_subject.clone(),
                 build_provenance: checked.build_provenance,
                 admitted_context: (),

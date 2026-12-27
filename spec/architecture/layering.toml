@@ -821,6 +821,7 @@ normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package-base",
+    "fsl-proof-ir",
     "filament-specification-qualification", # ADR-043: optional test-support fixture reader.
     "tempfile", # ADR-043: optional test-support filesystem fixture.
     "fsl-semantics",
@@ -845,6 +846,7 @@ exact_normal = [
     "filament-walk",
     "fsl-foundation",
     "fsl-package-base",
+    "fsl-proof-ir",
     "filament-specification-qualification",
     "tempfile",
     "fsl-semantics",
@@ -877,6 +879,7 @@ dev = [
     "fsl-cst",
     "fsl-forms",
     "fsl-model-intake",
+    "fsl-proof-ir",
     "fsl-package-base",
     "fsl-package-read",
     "fsl-semantics",

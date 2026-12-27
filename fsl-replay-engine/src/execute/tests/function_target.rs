@@ -1,12 +1,56 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original decoded target checks at the owner of the private parity guard.
 use crate::request_fixture::wire;
-use fsl_replay_certificate_check::request::decoder::{decode, to_wire};
+use fsl_foundation::QualifiedName;
 use fsl_replay_base::request::ReplayRequestRefusal;
 use fsl_replay_base::target::{ReplayTarget, ReplayTargetMembers, RequestTargetWire};
-use fsl_foundation::QualifiedName;
+use fsl_replay_certificate_check::request::decoder::{decode, to_wire};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
+
+#[trace("FR-640-AC-17", "FSpec-FR-840-AC-6")]
+#[test]
+fn emitted_import_evidence_belongs_to_the_same_source_acquisition() {
+    use filament_contract_model::{
+        read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageReadLimits,
+    };
+    use fsl_replay_spine::spine::EmittedDependencyRefusal;
+
+    let original = super::Importing::new();
+    let changed = super::Importing::with_library(
+        "function big using v(x: Int[0, 9]): Boolean pure { x > 4 }\n",
+    );
+    let emitted = &original.compiled.emitted_unit;
+    let changed_emission = &changed.compiled.emitted_unit;
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let mut evidence = emitted.evidence().clone();
+    emitted
+        .supply_admitted_dependencies(&mut evidence, &bounds)
+        .unwrap();
+    let result = read_checked_package_bounded(
+        emitted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+        &bounds,
+        exec.storage().budget(),
+    );
+    let CheckedPackageDispatchResult::AdmittedV2(package) = result else {
+        panic!("the original source's dependency must be available: {result:?}");
+    };
+    let mut dependencies = package.direct_dependencies();
+    assert_eq!(dependencies.len(), 1);
+    let dependency = dependencies.next().unwrap();
+    assert_eq!(dependency.name(), "test/units");
+    assert!(emitted
+        .sources()
+        .iter()
+        .any(|source| source.text() == original.units));
+    assert!(matches!(
+        changed_emission.supply_admitted_dependencies(&mut evidence, &bounds),
+        Err(EmittedDependencyRefusal::Evidence { identity, .. }) if identity.as_ref() == "test/units"
+    ));
+}
 /// FR-071, FR-098-AC-32: a `function` target round-trips its
 /// `function_owner`, an owner-less one decodes owner-less, and an owner
 /// without a `function` refuses at `/replay/function_owner`.
