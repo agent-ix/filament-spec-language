@@ -1498,6 +1498,14 @@ Other shapes SHALL produce a typed refusal. Production settlement remains
 unavailable until the model route and families have their FSpec FR-837
 qualification disposition. The legacy encoding continues to use QF_LIA.
 
+The exact model entry reads atoms that passed the ordinary S3 checks,
+including the temporal definedness check. Direct Rational division requires
+proved nonzero and result-domain obligations at S3. Decimal division by an
+admitted nonzero literal can still encounter native `InexactDecimal`. That
+semantic refusal exercises the refusal case of qualification. Evidence for
+an actual `UndefinedEvaluation` must come from a separate admitted native
+undefined reading with its original locus and cause.
+
 The candidate SHALL use QF_NIRA, with genuine Int terms and explicit
 `to_real` promotion at checked integer division into Rational. Copy zero
 SHALL select one whole original initial row. Every Decimal field SHALL

@@ -10,19 +10,24 @@ use fsl_analyze::analyze::{
     Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, SourceProvision, SubjectBinding,
     TemporalItem,
 };
+use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::provider::{
     ExactTemporalModelFailure, ExternalProvider, ProviderAnswer, ProviderRequest, ProviderTarget,
 };
 use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::smt::ExactModelFailure;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_replay::{CrossCheckRun, TerminalValue};
+use fsl_replay::{
+    CounterexampleKind, CrossCheckRun, ModelCheckItem, ModelCheckOutcome, TerminalValue,
+};
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
     ObligationForm, ProviderOrigin, ProviderParty,
 };
+use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -199,7 +204,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         .push(rate);
     let mut documents =
         ModelDocuments::new(serde_json::to_vec(&document).expect("expanded Counter document"));
-    let initial = [("one-place", "15", "1"), ("two-places", "150", "2")].into_iter().map(|(label, coefficient, scale)| {
+    let initial: Vec<_> = [("one-place", "15", "1"), ("two-places", "150", "2")].into_iter().map(|(label, coefficient, scale)| {
         documents.write(label, crate::counter::PACKAGE, vec![json!({
             "population": "ix://test/counter/counters", "complete": true,
             "objects": [{"key": "c", "type": "ix://test/counter/Counter", "fields": {
@@ -214,6 +219,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     ) + &crate::counter::clause_text("FirstExact", "", formula)
         + &crate::counter::clause_text("SecondExact", "", formula);
     let package = crate::counter::package_from_text(&documents.document, &unit);
+    let expected = independent_decimal_verdicts(&package, &documents, &initial);
     let backend = BackendId::new(BACKEND);
     let candidate = Candidate::new(backend.clone());
     let descriptor = BackendDescriptor::new(
@@ -303,6 +309,55 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             panic!("the ordinary finish path reproduces each native temporal witness");
         };
         assert_eq!(counterexample.prefix.len(), 1);
+        assert_eq!(counterexample.kind, expected[replayed.request_index.get()]);
         assert_eq!(replayed.backend, backend);
     }
+}
+
+fn independent_decimal_verdicts(
+    package: &fsl_package::CheckedPackage,
+    documents: &ModelDocuments,
+    initial: &[DocumentRef],
+) -> Vec<CounterexampleKind> {
+    package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .map(|node| {
+            let subject = || crate::counter::subject(package, documents, initial.to_vec(), &["c"]);
+            let root = crate::route::TestRoot::new();
+            let mut ctx = root.exec();
+            let native = ModelSystem::new(subject().simulation, &mut ctx)
+                .expect("the original Decimal model admits natively");
+            let letters = native
+                .clause_letters_with_context(node, &mut ctx)
+                .expect("the original checked atoms");
+            let outcome = check_model(
+                ModelCheckRequest {
+                    subject: subject(),
+                    workers: 1,
+                    temporal_clock_selections: &[],
+                    item: ModelCheckItem::Clause {
+                        clause: node.clause(),
+                        letters: &letters,
+                    },
+                    max_depth: None,
+                    limits: Default::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
+                    reductions: Default::default(),
+                    smt_encoding: Default::default(),
+                    smt_run: Default::default(),
+                },
+                &mut ctx,
+            )
+            .expect("independent EN-1 evaluation of the exact same bound clause");
+            let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+                panic!("the independent native result is {outcome:?}");
+            };
+            assert_eq!(counterexample.prefix.len(), 1);
+            assert_eq!(counterexample.kind, CounterexampleKind::Formula);
+            counterexample.kind
+        })
+        .collect()
 }
