@@ -1171,16 +1171,62 @@ fn captured_boolean_simplifications_require_list_attributes_when_present() {
     );
     assert_eq!(empty.commands[0].judge(&query, &ctx).unwrap(), Check::Holds);
     assert_eq!(named.edges(), empty.edges());
+    let define_alias =
+        format!(r#"(step t0 {clause} {rule} :args ((! "ite-then-true" :named tag) p q))"#);
+    let expanded = read_rule_proof(
+        &format!("{define_alias}(step t1 {clause} {rule} :args (tag p q))"),
+        &query,
+    );
+    assert_eq!(
+        expanded.commands[1].judge(&query, &ctx).unwrap(),
+        Check::Holds
+    );
+    assert_eq!(expanded.edges(), 2 * named.edges());
     for text in [
         format!("(step t0 {clause} {rule} :args)"),
         format!("(step t0 {clause} :args {rule})"),
+    ] {
+        let unnamed = read_rule_proof(&text, &query);
+        assert_eq!(
+            unnamed.commands[0].judge(&query, &ctx).unwrap(),
+            Check::Undecided
+        );
+    }
+    for text in [
         format!("(step t0 {clause} {rule} {args} :premises)"),
         format!("(step t0 {clause} {rule} :premises {args})"),
         format!("(step t0 {clause} {rule} {args} :discharge)"),
         format!("(step t0 {clause} {rule} :discharge {args})"),
+        format!("{define_alias}(step t1 {clause} {rule} :args (tag p q) :premises)"),
+        format!("{define_alias}(step t1 {clause} {rule} :discharge :args (tag p q))"),
     ] {
         assert!(
             matches!(read_proof(text.as_bytes(), &query), Reading::Malformed),
+            "{text}"
+        );
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
+fn captured_boolean_simplifications_distinguish_the_overlapping_ite_rules() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for (result, expected) in [
+        ("(or true q)", Check::Holds),
+        ("true", Check::Undecided),
+        ("false", Check::Fails),
+        ("(or true r)", Check::Fails),
+    ] {
+        let text = format!(
+            r#"(step t0 (cl (= (ite true true q) {result}))
+                        :rule rare_rewrite :args ("ite-then-true" true q))"#
+        );
+        let proof = read_rule_proof(&text, &query);
+        assert_eq!(
+            proof.commands[0].judge(&query, &ctx).unwrap(),
+            expected,
             "{text}"
         );
     }

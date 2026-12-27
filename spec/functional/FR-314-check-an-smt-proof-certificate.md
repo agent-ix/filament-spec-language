@@ -477,11 +477,15 @@ The checker locally checks only these additional rule instances:
   exactly `(ite c true e) = (or c e)`, reconstructed from the two stated
   arguments `c` and `e`, each of established Bool sort. The checker
   leaves the literal-condition identity `(ite true t e) = t` outside this
-  rule. Each command SHALL be a nonclosing unit equality without premises or
+  rule, including when both its condition and then branch are `true`.
+  Each command SHALL be a nonclosing unit equality without premises or
   discharged assumptions. A present `:args`, `:premises` or `:discharge`
-  attribute SHALL carry a list. For premises and discharge, an empty list
-  has the same meaning and edge cost as omission. Compare expanded terms modulo equality
-  orientation, preserving other operand positions.
+  attribute SHALL carry a list for these recognized instances. Identify
+  the rewrite name after expanding argument aliases. A bare `:args` on
+  an unnamed `rare_rewrite` supplies no rule name. For premises and
+  discharge, an empty list has the same meaning and edge cost as omission.
+  Compare expanded terms modulo equality orientation, preserving other
+  operand positions.
 - In an empty anchor context, `bool-eq-false` verifies that
   `(= p false)` equals `(not p)` for the sole argument `p`, whose
   sort the checker establishes as Bool. In the same context, `eq-symm`

@@ -1178,24 +1178,6 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     return Reading::Malformed;
                 };
                 let rule_kind = checked_rule(rule);
-                let requires_lists = match rule_kind {
-                    Some(Rule::OrSimplify | Rule::EquivSimplify) => true,
-                    Some(Rule::RareRewrite) => {
-                        // A bare argument list cannot carry the rewrite name.
-                        attrs.has_bare(":args")
-                            || matches!(attrs.get(":args"), Some(Sexpr::List(args))
-                                if matches!(args.first(), Some(Sexpr::Atom(name))
-                                    if RareRewrite::from_quoted(name) == Some(RareRewrite::IteThenTrue)))
-                    }
-                    _ => false,
-                };
-                if requires_lists
-                    && [":args", ":premises", ":discharge"]
-                        .into_iter()
-                        .any(|key| attrs.has_bare(key))
-                {
-                    return Reading::Malformed;
-                }
                 let Some(premise_ids) = id_list(attrs.get(":premises")) else {
                     return Reading::Malformed;
                 };
@@ -1216,6 +1198,20 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     }
                     Some(Sexpr::Atom(_)) => return Reading::Malformed,
                 };
+                let requires_lists =
+                    matches!(rule_kind, Some(Rule::OrSimplify | Rule::EquivSimplify))
+                        || (rule_kind == Some(Rule::RareRewrite)
+                            && matches!(
+                                RareRewrite::from_arguments(&args),
+                                Some((RareRewrite::IteThenTrue, _))
+                            ));
+                if requires_lists
+                    && [":args", ":premises", ":discharge"]
+                        .into_iter()
+                        .any(|key| attrs.has_bare(key))
+                {
+                    return Reading::Malformed;
+                }
                 if counts_expanded_edges(rule_kind, &args) {
                     for term in literals.iter().chain(&args) {
                         match expanded_nodes.count(term) {
@@ -1690,6 +1686,14 @@ enum RareRewrite {
 }
 
 impl RareRewrite {
+    fn from_arguments(args: &[Rc<Term>]) -> Option<(Self, &[Rc<Term>])> {
+        let (name, arguments) = args.split_first()?;
+        let Term::Symbol(name) = &**name else {
+            return None;
+        };
+        Some((Self::from_quoted(name)?, arguments))
+    }
+
     /// The rule a double-quoted rule name names, `None` for any other text.
     #[ix_trace_rs::string_edge]
     fn from_quoted(text: &str) -> Option<Self> {
@@ -1712,10 +1716,7 @@ impl RareRewrite {
 
 fn counts_expanded_edges(rule: Option<Rule>, args: &[Rc<Term>]) -> bool {
     match rule {
-        Some(Rule::RareRewrite) => matches!(
-            args.first().map(Rc::as_ref),
-            Some(Term::Symbol(name)) if RareRewrite::from_quoted(name).is_some()
-        ),
+        Some(Rule::RareRewrite) => RareRewrite::from_arguments(args).is_some(),
         Some(
             Rule::Evaluate
             | Rule::AciSimp
@@ -2056,13 +2057,7 @@ impl Step {
         if !self.premises.is_empty() {
             return Ok(Check::Fails);
         }
-        let Some((name, arguments)) = self.args.split_first() else {
-            return Ok(Check::Undecided);
-        };
-        let Term::Symbol(name) = &**name else {
-            return Ok(Check::Undecided);
-        };
-        let Some(name) = RareRewrite::from_quoted(name) else {
+        let Some((name, arguments)) = RareRewrite::from_arguments(&self.args) else {
             return Ok(Check::Undecided);
         };
         // These rules rely on global sorts, which anchor arguments can shadow.
@@ -2140,7 +2135,11 @@ impl Step {
                     return Ok(Check::Undecided);
                 }
                 let truth = Rc::new(Term::Symbol("true".into()));
-                let conditional = Term::app("ite", vec![guard.clone(), truth, otherwise.clone()]);
+                let conditional =
+                    Term::app("ite", vec![guard.clone(), truth.clone(), otherwise.clone()]);
+                if guard.is_symbol("true") && self.equality_is(&conditional, &truth) {
+                    return Ok(Check::Undecided);
+                }
                 let disjunction = Term::app("or", vec![guard.clone(), otherwise.clone()]);
                 self.equality_is(&conditional, &disjunction)
             }
