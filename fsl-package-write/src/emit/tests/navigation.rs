@@ -103,6 +103,80 @@ fn applications<'w>(wire: &'w Value, identity: &str) -> Vec<&'w Value> {
         .collect()
 }
 
+#[trace("FR-094-AC-4", "FR-093-AC-8")]
+#[test]
+fn a_field_projection_keeps_both_equal_ordered_set_bounds() {
+    let mut document: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT).unwrap();
+    let widget = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["displayName"] == "Widget")
+        .expect("the fixture has a Widget declaration");
+    widget["fields"].as_array_mut().unwrap().push(json!({
+        "defaultKind": "none",
+        "identity": "ix://acme/orders/Widget/flags",
+        "multiplicity": {"lower": 2, "upper": 2, "ordered": true, "unique": true},
+        "name": "flags",
+        "nullable": false,
+        "origin": {"generated": {
+            "generatorIdentity": "ix://acme/orders/spec",
+            "generatorVersion": "1.0.0",
+            "inputIdentities": ["ix://acme/orders/Widget"]
+        }},
+        "presence": "required",
+        "typeRef": "ix://filament/native/Boolean"
+    }));
+    let document = wire_bytes(&document).expect("the domain document encodes");
+    let packages = model_input([document.as_slice()]).expect("the domain document reads");
+    let unit = b"language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        model M = \"acme/orders\";\n\
+        predicate inspect using v(input: M::Widget): Boolean {\n\
+            exists(flag in deref(input).flags: flag != false)\n\
+        }";
+    let graph = assemble_with_models(unit, &packages)
+        .expect("the source assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .expect("the projection checks");
+    let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
+    assert!(emission.omitted().is_empty());
+    let emitted_wire = wire(&emission);
+    let projections = applications(&emitted_wire, "filament.op.record.project");
+    let [projection] = projections.as_slice() else {
+        panic!("one projected field, got {projections:?}");
+    };
+    let result_type = &projection["body"]["result_type"];
+    let path: Vec<_> = result_type["path"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        path,
+        [
+            "bounded_domain",
+            "collection_bounds",
+            "min",
+            "2",
+            "max",
+            "2"
+        ]
+    );
+
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document(package_identity(&document), &document)
+        .expect("the selected domain document is retained");
+    let read = read_with(&emission, &evidence);
+    assert!(matches!(read, Read::Verified { .. }), "{read:?}");
+}
+
 /// FR-363-AC-6, TC-1032: `f1`, `f2` and `f3` each lower to one `query`
 /// application of `filament.op.model.navigate` with no laws, mode or leaves, a
 /// `relationship_end` member naming the relationship's model node and the
