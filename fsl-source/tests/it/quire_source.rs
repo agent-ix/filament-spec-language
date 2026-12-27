@@ -151,9 +151,15 @@ fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
 fn context() -> SemanticContext {
     // Use Quire's real module validator, not an invented semantic context decoder.
     let module = read_semantic_block(
-        &json!({"contract_version":CONTRACT_VERSION,"package":PACKAGE,"exports":["entity"],"targets":["markdown"]}),
+        &json!({
+            "contract_version": CONTRACT_VERSION,
+            "package": PACKAGE,
+            "exports": ["entity"],
+            "targets": ["markdown", "java", "csharp", "c99"],
+        }),
         &["entity".to_owned()],
-    ).unwrap();
+    )
+    .unwrap();
     SemanticContext::new(module, "rules.md", BundleIndex::default())
         .with_source_identity(identity().identity)
 }
