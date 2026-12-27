@@ -32,6 +32,9 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod exact_model;
+pub use exact_model::{ExactTemporalModelFailure, ExactTemporalModelInvocation};
+
 /// The existing temporal clause subject paired with its checked analyze item.
 pub struct TemporalSmtSelection<'a> {
     selected: TemporalProviderItem<'a>,

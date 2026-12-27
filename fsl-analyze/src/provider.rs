@@ -28,7 +28,10 @@ pub use refinement::{
 };
 pub(crate) use temporal::item as temporal_smt_item;
 pub(crate) use temporal::unsupported as unsupported_temporal_smt_form;
-pub use temporal::{TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection};
+pub use temporal::{
+    ExactTemporalModelFailure, ExactTemporalModelInvocation, TemporalSmtAnswerRefusal,
+    TemporalSmtFailure, TemporalSmtSelection,
+};
 
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
@@ -801,7 +804,8 @@ impl<'r> ProviderRequest<'r> {
             return Err(AccountingError::CrossCheckTool);
         }
         if let Some(attribution) = answer.smt_cross_check_tool.take() {
-            if attribution.index != index || !std::sync::Arc::ptr_eq(&attribution.batch, &self.batch)
+            if attribution.index != index
+                || !std::sync::Arc::ptr_eq(&attribution.batch, &self.batch)
             {
                 return Err(AccountingError::CrossCheckTool);
             }
