@@ -129,7 +129,7 @@ impl GenerateExecutor for Recorder {
 
     fn generate_item(
         &mut self,
-        _prepared: &mut Self::Prepared,
+        _prepared: &Self::Prepared,
         request_index: usize,
         _item: &GenerateRequestItem,
         backend: &str,
@@ -263,7 +263,7 @@ fn with_inputs<R>(
         }
         fn generate_item(
             &mut self,
-            _: &mut Self::Prepared,
+            _: &Self::Prepared,
             _: usize,
             _: &GenerateRequestItem,
             _: &str,
