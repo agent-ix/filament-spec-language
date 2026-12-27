@@ -239,20 +239,9 @@ impl<'a> ExactTemporalModelAttempt<'a> {
         if !cross_check_matches {
             return Err(TemporalSmtAnswerRefusal::Association);
         }
-        let late_nonproof = |status,
-                             exec: &mut EvalContext<'_>,
-                             output: &mut super::OutputAdmission| {
-            match temporal_smt_outcome_evidence(
-                &self.invocation.bound,
-                Err(status),
-                vec![result.cross_check.clone()],
-                selected.certificate_limits(),
-                output,
-                exec,
-            ) {
-                Ok(evidence) => temporal_answer(self.index, Contribution::ExactOutcome(evidence)),
-                Err(cause) => failure(TemporalSmtFailure::Evidence(cause)),
-            }
+        let nonproof = |bound: BoundSmtProofRequest<'_>, status, cross_check| {
+            let evidence = bound.into_nonproof_evidence(status, vec![cross_check]);
+            temporal_answer(self.index, Contribution::ExactOutcome(evidence))
         };
         let mut completion = result.completion;
         let captured_proof = if completion == SolverStatus::Unsat {
@@ -284,14 +273,14 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                         return failure(TemporalSmtFailure::Encoding(stop.into()));
                     }
                     if let Some(status) = late_stop() {
-                        return late_nonproof(status, &mut exec, output);
+                        return nonproof(self.invocation.bound, status, result.cross_check);
                     }
                     return request.attach_temporal_smt_counterexample(
                         self.index,
                         &self.invocation.bound,
                         self.role(),
                         candidate,
-                        result.cross_check.clone(),
+                        result.cross_check,
                         CounterexampleAuthorization::ExactModel,
                     );
                 }
@@ -308,7 +297,17 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                 Err(_) => completion = SolverStatus::MalformedResponse,
             }
         }
-        let proof = (completion == SolverStatus::Unsat).then(|| SmtProofOutcome {
+        if completion != SolverStatus::Unsat {
+            if let Err(stop) = caller.bounds().poll() {
+                return failure(TemporalSmtFailure::Encoding(stop.into()));
+            }
+            return nonproof(
+                self.invocation.bound,
+                late_stop().unwrap_or(completion),
+                result.cross_check,
+            );
+        }
+        let proof = SmtProofOutcome {
             basis: self.invocation.basis(),
             certificate: captured_proof.map(|proof| SmtProofCertificate::BoundedComplete {
                 format: ProofFormat::Alethe,
@@ -317,10 +316,10 @@ impl<'a> ExactTemporalModelAttempt<'a> {
                     proof: proof.to_vec(),
                 },
             }),
-        });
+        };
         let evidence = match temporal_smt_outcome_evidence(
             &self.invocation.bound,
-            proof.as_ref().ok_or(completion),
+            Ok(&proof),
             vec![result.cross_check.clone()],
             selected.certificate_limits(),
             output,
@@ -333,7 +332,7 @@ impl<'a> ExactTemporalModelAttempt<'a> {
             return failure(TemporalSmtFailure::Encoding(stop.into()));
         }
         if let Some(status) = late_stop() {
-            return late_nonproof(status, &mut exec, output);
+            return nonproof(self.invocation.bound, status, result.cross_check);
         }
         temporal_answer(self.index, Contribution::ExactOutcome(evidence))
     }

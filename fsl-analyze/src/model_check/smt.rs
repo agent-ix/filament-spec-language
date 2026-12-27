@@ -183,6 +183,27 @@ impl<'a> BoundSmtProofRequest<'a> {
             .as_ref()
             .is_some_and(|(binding, _)| Arc::ptr_eq(binding, selection))
     }
+
+    /// Retain the subject identity already admitted for this linked attempt.
+    pub(crate) fn into_nonproof_evidence(
+        self,
+        status: SolverStatus,
+        cross_check_runs: Vec<CrossCheckRun>,
+    ) -> TemporalSmtOutcomeEvidence {
+        TemporalSmtOutcomeEvidence {
+            request_index: self.request_index,
+            backend: self.backend,
+            claim: self.claim,
+            subject: self.subject,
+            item_kind: ItemKind::Formula,
+            temporal_clock_selections: self.temporal_clock_selections,
+            smt_encoding: self.smt_encoding,
+            value: TemporalSmtEvidenceValue::NonProof(status),
+            cross_check_runs,
+            provider_binding: self.provider_binding.map(|(binding, _)| binding),
+            legacy_temporal_prepared: self.legacy_temporal_prepared,
+        }
+    }
 }
 
 /// The model subject a certificate request's `subject` stands for, as the
