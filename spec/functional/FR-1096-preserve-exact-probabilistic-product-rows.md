@@ -1,5 +1,5 @@
 ---
-id: FR-1083
+id: FR-1096
 org: agent-ix
 title: "Preserve exact probabilistic product rows"
 type: FR
@@ -8,7 +8,7 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-201, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-202, type: depends_on }
 ---
-# FR-1083: Preserve exact probabilistic product rows
+# FR-1096: Preserve exact probabilistic product rows
 
 ## Description
 
@@ -40,4 +40,4 @@ and [FR-202](./FR-202-replay-a-probabilistic-witness.md) own checking and replay
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1083-AC-1 | On a DTMC with mergeable rational draws and an MDP with identical destination keys under different scheduler actions or rewards, canonical rows match the interpreter exactly. An ordered construction budget denial and undefined evaluation preserve their existing typed outcomes. A nonrepresentable denominator and an unsupported timed tie are ineligible for the target. Corrupt row mass cannot yield an accepted certificate. | Test |
+| FR-1096-AC-1 | On a DTMC with mergeable rational draws and an MDP with identical destination keys under different scheduler actions or rewards, canonical rows match the interpreter exactly. An ordered construction budget denial and undefined evaluation preserve their existing typed outcomes. A nonrepresentable denominator and an unsupported timed tie are ineligible for the target. Corrupt row mass cannot yield an accepted certificate. | Test |

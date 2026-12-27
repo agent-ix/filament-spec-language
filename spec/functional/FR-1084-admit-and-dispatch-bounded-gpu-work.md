@@ -4,7 +4,7 @@ org: agent-ix
 title: "Admit and dispatch bounded GPU work"
 type: FR
 relationships:
-  - { target: ix://agent-ix/filament-spec-language/ADR-046, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/ADR-047, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-255, type: depends_on }
 ---
 # FR-1084: Admit and dispatch bounded GPU work
@@ -58,7 +58,7 @@ by its kernel plan.
 
 ## Dependencies
 
-[ADR-046](../decisions/ADR-046-accelerate-packed-finite-workloads-on-the-gpu.md)
+[ADR-047](../decisions/ADR-047-accelerate-packed-finite-workloads-on-the-gpu.md)
 owns the host and device boundary.
 [FR-255](./FR-255-name-the-setting-that-raises-a-reached-limit.md) owns logical
 request limit names and accounting.

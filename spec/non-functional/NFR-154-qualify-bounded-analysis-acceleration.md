@@ -10,7 +10,7 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-1080, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/FR-1081, type: constrains }
   - { target: ix://agent-ix/filament-spec-language/FR-1082, type: constrains }
-  - { target: ix://agent-ix/filament-spec-language/FR-1083, type: constrains }
+  - { target: ix://agent-ix/filament-spec-language/FR-1096, type: constrains }
 ---
 # NFR-154: Qualify bounded analysis acceleration
 

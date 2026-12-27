@@ -44,7 +44,7 @@ unvirtualized time, randomness or external I/O is outside device eligibility.
 - [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md)
 - [FR-166](./FR-166-sample-witnesses-for-possible-claims.md)
 - [FR-634](./FR-634-request-a-simulation-item.md)
-- [ADR-046](../decisions/ADR-046-accelerate-packed-finite-workloads-on-the-gpu.md)
+- [ADR-047](../decisions/ADR-047-accelerate-packed-finite-workloads-on-the-gpu.md)
 
 ## Acceptance Criteria
 
