@@ -7,6 +7,8 @@ use fsl_replay_base::proof_result::settling::SettlementWrite;
 use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 
+pub mod tool_launch;
+
 /// A successful verdict already classified by the linked runtime.
 enum LinkedMemberSuccess {
     /// Kani completed the member with positive goal evidence.
@@ -70,6 +72,13 @@ impl<'a> LinkedInvocation<'a> {
 }
 
 /// The single-use member selector captured with the actual tool run.
+///
+/// ```compile_fail,E0624
+/// use fsl_replay_settle::LinkedMemberLaunch;
+/// fn forge(member: LinkedMemberLaunch<'_>) {
+///     let _ = member.complete_kani(&[], &[]);
+/// }
+/// ```
 pub struct LinkedMemberLaunch<'a> {
     identity: std::sync::Arc<()>,
     position: usize,
@@ -95,7 +104,7 @@ pub enum LinkedPropertyRole<'a> {
 
 /// Actual classified status of a tool property.
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub enum LinkedPropertyStatus {
+enum LinkedPropertyStatus {
     /// The asserted property held.
     Held,
     /// The cover was reached.
@@ -105,7 +114,7 @@ pub enum LinkedPropertyStatus {
 }
 
 /// A verifier property joined to its emitted role by the launch adapter.
-pub struct LinkedProperty<'a> {
+struct LinkedProperty<'a> {
     /// The tool's identity for this reported property within the member.
     pub report_id: u64,
     /// Role of the property at its actual emitted source site.
@@ -162,7 +171,7 @@ impl<'a> LinkedMemberLaunch<'a> {
     }
 
     /// Consume the launch selector with the attributed properties of its Kani report.
-    pub fn complete_kani(
+    fn complete_kani(
         self,
         observed_contracts: &[fsl_package::ContractArtifact<'_>],
         properties: &[LinkedProperty<'_>],
@@ -211,7 +220,7 @@ impl<'a> LinkedMemberLaunch<'a> {
     }
 
     /// Consume the launch selector with the actual Verus function and tool record.
-    pub fn complete_verus(
+    fn complete_verus(
         self,
         function: Vec<String>,
         tool: fsl_replay_base::proof_result::VerusProofTool,

@@ -2,7 +2,7 @@
 //! The original caller and exact callee proofs of one Kani invocation.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedTerm,
+    CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedSourceRef, CheckedTerm,
 };
 use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
@@ -162,7 +162,11 @@ fn check<'a>(
     {
         return Err(invalid);
     }
-    let Target::Value { declaration, .. } = &selected.callee.target else {
+    let Target::Value {
+        declaration,
+        record: None,
+    } = &selected.callee.target
+    else {
         return Err(invalid);
     };
     let (parameters, result) = caller
@@ -173,6 +177,9 @@ fn check<'a>(
     let CheckedTerm::Reference { target: result } = result else {
         return Err(Refusal::ContractInvocation);
     };
+    if selected.callee.node != result || selected.callee.row.is_some() {
+        return Err(Refusal::ContractInvocation);
+    }
     let result = &super::read_node(caller.package, result, bounds)?
         .ok_or(Refusal::ContractInvocation)?
         .semantic_type;
@@ -196,7 +203,7 @@ fn check<'a>(
             || selected.sites[..position]
                 .iter()
                 .any(|prior| prior.node == site.node && prior.occurrence == site.occurrence)
-            || !owned_occurrence(caller, site, bounds)?
+            || owned_occurrence(caller, site, bounds)?.is_none()
         {
             return Err(Refusal::ContractInvocation);
         }
@@ -209,11 +216,11 @@ fn check<'a>(
     })
 }
 
-fn owned_occurrence(
-    caller: &PreparedProof<'_>,
+fn owned_occurrence<'p>(
+    caller: &PreparedProof<'p>,
     site: &ContractCallSite<'_>,
     bounds: &Bounds,
-) -> Result<bool, Refusal> {
+) -> Result<Option<(&'p CheckedSourceRef, u64, u64)>, Refusal> {
     let mut calling_region = None;
     let mut site_region = None;
     for row in caller.package.source_map() {
@@ -222,29 +229,37 @@ fn owned_occurrence(
             && row.role.as_wire() == caller.occurrence.origin().role().as_str()
             && row.ordinal == caller.occurrence.origin().ordinal()
         {
-            calling_region = Some(&row.regions);
+            if calling_region.replace(&row.regions).is_some() {
+                return Err(Refusal::ContractInvocation);
+            }
         }
         if &row.node_id == site.node
             && row.role == site.occurrence.role
             && row.ordinal == site.occurrence.ordinal
         {
-            site_region = Some(&row.regions);
+            if site_region.replace(&row.regions).is_some() {
+                return Err(Refusal::ContractInvocation);
+            }
         }
     }
     let (Some(calling_region), Some(site_region)) = (calling_region, site_region) else {
-        return Ok(false);
+        return Ok(None);
     };
+    let mut position = None;
     for site in site_region {
         bounds.poll().map_err(Refusal::Stopped)?;
         for caller in calling_region {
             bounds.poll().map_err(Refusal::Stopped)?;
             if caller.source == site.source && caller.start <= site.start && site.end <= caller.end
             {
-                return Ok(true);
+                let candidate = (&site.source, site.start, site.end);
+                if position.is_none_or(|previous| candidate < previous) {
+                    position = Some(candidate);
+                }
             }
         }
     }
-    Ok(false)
+    Ok(position)
 }
 
 fn check_call_census(
@@ -265,7 +280,8 @@ fn check_call_census(
             .term(caller.node)
             .ok_or(Refusal::ContractInvocation)?,
     ));
-    let mut found = 0;
+    let mut found = Vec::new();
+    scope::reserve(&mut found, selected.len(), &mut held)?;
     while let Some((id, term)) = pending.pop() {
         bounds.poll().map_err(Refusal::Stopped)?;
         if let Some(id) = id {
@@ -303,13 +319,11 @@ fn check_call_census(
                                 node: id,
                                 occurrence,
                             };
-                            if owned_occurrence(caller, &site, bounds)? {
-                                if !selected.iter().any(|entry| {
-                                    entry.node == site.node && entry.occurrence == site.occurrence
-                                }) {
+                            if let Some(position) = owned_occurrence(caller, &site, bounds)? {
+                                if found.len() == selected.len() {
                                     return Err(Refusal::ContractInvocation);
                                 }
-                                found += 1;
+                                found.push((position, site));
                             }
                         }
                     }
@@ -327,7 +341,13 @@ fn check_call_census(
             _ => {}
         }
     }
-    if found == selected.len() {
+    found.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    if !found.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        && found
+            .iter()
+            .map(|(_, site)| (site.node, site.occurrence))
+            .eq(selected.iter().map(|site| (site.node, site.occurrence)))
+    {
         Ok(())
     } else {
         Err(Refusal::ContractInvocation)

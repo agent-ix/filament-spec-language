@@ -726,7 +726,7 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     };
     let caller = || prepare("Submit", &caller_body.occurrences[0]);
     let callee = prepare("Eligible", &callee_body.occurrences[0]);
-    let sites: Vec<_> = checked
+    let mut sites: Vec<_> = checked
         .resolved_graph()
         .nodes
         .iter()
@@ -748,6 +748,19 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
                 })
         })
         .collect();
+    sites.sort_unstable_by_key(|site| {
+        checked
+            .source_map()
+            .iter()
+            .find(|row| {
+                &row.node_id == site.node
+                    && row.role == site.occurrence.role
+                    && row.ordinal == site.occurrence.ordinal
+            })
+            .unwrap()
+            .regions[0]
+            .start
+    });
     assert_eq!(sites.len(), 2);
     let artifact = super::ContractArtifact {
         path: "eligible_contract.rs",
@@ -755,8 +768,11 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     };
     let artifacts = [artifact];
     let resolved = ["crate".to_owned(), "eligible".to_owned()];
-    let other = super::proof_job::read_node(&checked, callee.job().node(), &bounds)
-        .unwrap()
+    let other = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == callee.job().node())
         .unwrap();
     let wrong_use = [super::ContractCallSite {
         node: &other.node_id,
@@ -789,6 +805,7 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     let backend = fsl_foundation::BackendId::new("kani");
     let read = |members: &[super::EmittedMemberScope<'_>]| {
         job.admit_emitted_scope(index, &backend, members, &bounds, &storage)
+            .map(|admitted| admitted.member_count())
     };
     let altered = [super::ContractArtifact {
         bytes: b"different contract bytes",
@@ -810,7 +827,7 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
             entries: &[],
         },
     ];
-    read(&scope).unwrap();
+    assert_eq!(read(&scope).unwrap(), 2);
     assert!(read(&scope[..1]).is_err());
     scope[1].contracts = &altered;
     assert!(read(&scope).is_err());
@@ -820,6 +837,11 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     ));
     assert!(matches!(
         caller().with_contract_proofs(selected(&sites[..1]), &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ContractInvocation)
+    ));
+    let reversed = [sites[1], sites[0]];
+    assert!(matches!(
+        caller().with_contract_proofs(selected(&reversed), &bounds, &storage),
         Err(super::ProofSelectionRefusal::ContractInvocation)
     ));
 }

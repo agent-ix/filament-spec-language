@@ -20,6 +20,7 @@ pub mod result;
 pub mod settle;
 mod settling;
 pub use settling::hybrid_plugin_proof_record;
+pub use settling::tool_launch;
 /// A terminal record whose privileged writes belong to settlement.
 ///
 /// Callback-based relabeling cannot change a native record's standing,
@@ -199,8 +200,8 @@ pub type BackendProviderSource =
 pub type ProofResultEnvelope<'a> =
     fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
 pub use settling::{
-    settle_linked_proof, LinkedInvocation, LinkedMemberLaunch, LinkedMemberReport, LinkedProperty,
-    LinkedPropertyRole, LinkedPropertyStatus,
+    settle_linked_proof, LinkedInvocation, LinkedMemberLaunch, LinkedMemberReport,
+    LinkedPropertyRole,
 };
 pub mod statistical;
 

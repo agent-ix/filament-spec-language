@@ -31,6 +31,7 @@ fsl-eval = { path = "../fsl-eval" }
 fsl-route = { path = "../fsl-route" }
 fsl-package-base = { workspace = true, features = ["std"] }
 filament-contract-model = { workspace = true }
+filament-process-runner = { version = "0.1.0", git = "https://github.com/agent-ix/filament-contract-ir", rev = "02fd7fd42ac53c98f33ad3ad548aa07c284a13ad" }
 filament-eval = { workspace = true }
 filament-canonical = { workspace = true, features = ["serde_json"] }
 thiserror = "2.0.20"

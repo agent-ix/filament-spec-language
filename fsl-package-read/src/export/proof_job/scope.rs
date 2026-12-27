@@ -481,7 +481,18 @@ impl<'p, 'b> Scope<'p, 'b> {
     fn operation_entry(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
         self.fields(call)?;
         if !self.operation_parameters(call)? && !self.historical_operation_parameters(call)? {
-            return Err(Refusal::SourceCensus);
+            // Earlier packages without a parameter occurrence can still prove
+            // an operation that needs no effective-range entry at that site.
+            for parameter in &call.frame().parameters {
+                self.field_at(None, &parameter.view, None, None, |view| {
+                    (
+                        &view.type_id,
+                        view.members
+                            .iter()
+                            .map(|member| (member.name.as_ref(), member.view.as_ref())),
+                    )
+                })?;
+            }
         }
         self.authored_preconditions(call.anchor())
     }
@@ -627,7 +638,7 @@ impl<'p, 'b> Scope<'p, 'b> {
         for site in sites {
             let (row, mapping) = site.ok_or(Refusal::Binding)?;
             self.field_at(
-                &row.node_id,
+                Some(&row.node_id),
                 &mapping.view,
                 None,
                 Some(row.ordinal),
@@ -697,7 +708,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                         mapping.name == formal.name && mapping.view.type_id == node.semantic_type
                     })
                     .ok_or(Refusal::Binding)?;
-                self.field_at(target, &mapping.view, None, None, |view| {
+                self.field_at(Some(target), &mapping.view, None, None, |view| {
                     (
                         &view.type_id,
                         view.members
@@ -740,7 +751,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                 None => &receiver.type_id,
             };
             self.field_at(
-                declaring,
+                Some(declaring),
                 &field.view,
                 Some(field.name.as_ref()),
                 None,
@@ -780,7 +791,7 @@ impl<'p, 'b> Scope<'p, 'b> {
 
     fn field_at<'view, V, Children>(
         &mut self,
-        receiver: &CheckedNodeId,
+        receiver: Option<&CheckedNodeId>,
         view: &'view V,
         prefix: Option<&'view str>,
         ordinal: Option<u64>,
@@ -833,12 +844,12 @@ impl<'p, 'b> Scope<'p, 'b> {
         type_id: &CheckedNodeId,
         members: &[&str],
     ) -> Result<(), Refusal> {
-        self.range_at(declaration, type_id, members, None)
+        self.range_at(Some(declaration), type_id, members, None)
     }
 
     fn range_at(
         &mut self,
-        declaration: &CheckedNodeId,
+        declaration: Option<&CheckedNodeId>,
         type_id: &CheckedNodeId,
         members: &[&str],
         ordinal: Option<u64>,
@@ -848,7 +859,13 @@ impl<'p, 'b> Scope<'p, 'b> {
             Some(ValueType::Int(range)) => range,
             Some(_) | None => return Ok(()),
         };
-        self.record_range_at(declaration, members, range.lower(), range.upper(), ordinal)
+        self.record_range_at(
+            declaration.ok_or(Refusal::SourceCensus)?,
+            members,
+            range.lower(),
+            range.upper(),
+            ordinal,
+        )
     }
 
     fn record_range(
