@@ -6646,13 +6646,18 @@ impl<'projection> TypeReader<'projection> {
 #[ix_trace_rs::string_edge]
 #[implements("FR-226-AC-13")]
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
+#[implements("FR-945-AC-4")]
 pub(crate) fn node_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
     use filament_contract_model::SelectedExactIdentity as Identity;
-    let error = match index.projection(id).ok_or(TypeError::Unsupported)?.as_ref() {
+    let Some(projection) = index.projection(id) else {
+        return identity_free_type_without_witness(index, id)?
+            .ok_or(TypeError::Unsupported);
+    };
+    let error = match projection.as_ref() {
         Ok(projection) => return index.copy_type(projection.value_type()),
         Err(error) => error,
     };
