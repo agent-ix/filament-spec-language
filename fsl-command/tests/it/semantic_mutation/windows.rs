@@ -281,11 +281,14 @@ enum Damage {
     RefuseDispatch,
     UnknownExecution,
     Cancel,
+    ParentCancel,
 }
 
 struct TestProvider {
     next: usize,
     damage: Damage,
+    thresholds: Option<(i64, i64)>,
+    parent_cancel: Option<Cancel>,
 }
 
 struct TestPredicate {
@@ -306,8 +309,13 @@ impl MutationWindowProvider for TestProvider {
     ) -> Result<Option<Self::Prepared>, WindowFault> {
         let original = self.next == 0;
         self.next += 1;
+        let (original_threshold, mutant_threshold) = self.thresholds.unwrap_or((5, 7));
         Ok(Some(TestPredicate {
-            threshold: if original { 5 } else { 7 },
+            threshold: if original {
+                original_threshold
+            } else {
+                mutant_threshold
+            },
             damage: (!original).then_some(self.damage),
         }))
     }
@@ -324,7 +332,10 @@ impl PreparedMutationWindows for TestPredicate {
             .collect();
         let mut submission = All;
         let mut execution = All;
-        let result = match self.damage.filter(|_| second) {
+        let result = match self
+            .damage
+            .filter(|damage| second || matches!(damage, Damage::ParentCancel))
+        {
             Some(Damage::Truncate) => {
                 words.pop();
                 Ok(words)
@@ -334,7 +345,7 @@ impl PreparedMutationWindows for TestPredicate {
                 Ok(words)
             }
             Some(Damage::Forge) => {
-                words[3] = 0;
+                words[3] ^= 1;
                 Ok(words)
             }
             Some(Damage::RefuseDispatch) => {
@@ -351,6 +362,19 @@ impl PreparedMutationWindows for TestPredicate {
                 submission = Unknown;
                 execution = Unknown;
                 Err(WindowFault::Cancelled(CancelCause::Requested))
+            }
+            Some(Damage::ParentCancel) => {
+                self.parent_cancel
+                    .as_ref()
+                    .expect("the parent-cancel case supplies its caller handle")
+                    .cancel(CancelCause::Requested);
+                submission = WindowProgress::None;
+                execution = WindowProgress::None;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                let cause = cancel
+                    .cause()
+                    .expect("the scoped relay forwards caller cancellation");
+                Err(WindowFault::Cancelled(cause))
             }
             Some(Damage::None) | None => Ok(words),
         };
@@ -377,6 +401,8 @@ fn valid_window_respects_native_replay_budget_and_verified_prefix() {
         &mut TestProvider {
             next: 0,
             damage: Damage::None,
+            thresholds: None,
+            parent_cancel: None,
         },
         constrained,
     );
@@ -412,7 +438,12 @@ fn invalid_window_cannot_publish_an_earlier_witness_or_fixed_row() {
     ] {
         let report = accelerated(
             scenario.request(&mutants, &FIXED),
-            &mut TestProvider { next: 0, damage },
+            &mut TestProvider {
+                next: 0,
+                damage,
+                thresholds: None,
+                parent_cancel: None,
+            },
             limits(),
         );
         let mutant = &report.mutants[0];
@@ -426,8 +457,79 @@ fn invalid_window_cannot_publish_an_earlier_witness_or_fixed_row() {
         assert_eq!(report.sensitivity, None);
         assert_eq!(report.work.committed, 15);
         assert_eq!(report.work.executed, 19);
-        assert_eq!(report.work.native_calls, 19);
+        assert_eq!(
+            report.work.native_calls,
+            if matches!(damage, Damage::Forge) {
+                21
+            } else {
+                15
+            }
+        );
     }
+}
+
+#[test]
+#[trace("FR-1075-AC-1", "FR-1075-AC-2")]
+fn later_invalid_window_keeps_earlier_replayed_distinction_and_fixed_evidence() {
+    let domain = Domain { first: 0, last: 10 };
+    let scenario = Scenario::with_domain(domain, "x <= 0", &["x <= -1"]);
+    let mutants = scenario.variants();
+    let report = accelerated(
+        scenario.request(&mutants, &FIXED),
+        &mut TestProvider {
+            next: 0,
+            damage: Damage::Forge,
+            thresholds: Some((0, -1)),
+            parent_cancel: None,
+        },
+        CampaignLimits {
+            window_rows: 4,
+            ..limits()
+        },
+    );
+    let mutant = &report.mutants[0];
+    assert_eq!(mutant.stop.as_ref().unwrap().ordinal, Some(4));
+    assert_eq!(
+        mutant.stop.as_ref().unwrap().cause,
+        CampaignStop::Window(WindowFault::Disagreement { ordinal: 7 })
+    );
+    assert_eq!(mutant.verified_rows, 4);
+    assert_eq!(mutant.fixed_rows, 1);
+    assert_eq!(mutant.semantic.original_only.as_ref().unwrap().input, 0);
+    assert_eq!(mutant.fixed.original_only.as_ref().unwrap().input, 0);
+    assert_eq!(mutant.disposition, Disposition::Distinguishable);
+    assert_eq!(mutant.suite, SuiteDisposition::Detected);
+    assert_eq!(report.sensitivity, Some((1, 1)));
+    assert_eq!(report.work.committed, 15);
+    assert_eq!(report.work.native_calls, 24);
+}
+
+#[test]
+#[trace("FR-1075-AC-2")]
+fn malformed_provider_window_is_discarded_before_native_settlement() {
+    let scenario = Scenario::new(&["x <= 7"]);
+    let mutants = scenario.variants();
+    let provider = accelerated(
+        scenario.request(&mutants, &FIXED),
+        &mut TestProvider {
+            next: 0,
+            damage: Damage::Malformed,
+            thresholds: None,
+            parent_cancel: None,
+        },
+        CampaignLimits {
+            window_rows: 4,
+            ..limits()
+        },
+    );
+    let mutant = &provider.mutants[0];
+    assert_eq!(mutant.stop.as_ref().unwrap().ordinal, Some(4));
+    assert_eq!(
+        mutant.stop.as_ref().unwrap().cause,
+        CampaignStop::Window(WindowFault::Word { offset: 3 })
+    );
+    assert_eq!(mutant.verified_rows, 4);
+    assert_eq!(provider.work.native_calls, 15);
 }
 
 #[test]
@@ -437,8 +539,8 @@ fn dispatch_and_cancellation_keep_actual_work_separate_from_unknown_work() {
     let mutants = scenario.variants();
     let dispatch = || CampaignStop::Window(WindowFault::Dispatch);
     for (damage, cause, submitted, submission_unknown, execution_unknown, native) in [
-        (Damage::RefuseDispatch, dispatch(), 15, 0, 0, 19),
-        (Damage::UnknownExecution, dispatch(), 19, 0, 4, 19),
+        (Damage::RefuseDispatch, dispatch(), 15, 0, 0, 15),
+        (Damage::UnknownExecution, dispatch(), 19, 0, 4, 15),
         (
             Damage::Cancel,
             CampaignStop::Cancelled(CancelCause::Requested),
@@ -450,7 +552,12 @@ fn dispatch_and_cancellation_keep_actual_work_separate_from_unknown_work() {
     ] {
         let report = accelerated(
             scenario.request(&mutants, &FIXED),
-            &mut TestProvider { next: 0, damage },
+            &mut TestProvider {
+                next: 0,
+                damage,
+                thresholds: None,
+                parent_cancel: None,
+            },
             limits(),
         );
         let stop = report.mutants[0].stop.as_ref().unwrap();
@@ -463,5 +570,183 @@ fn dispatch_and_cancellation_keep_actual_work_separate_from_unknown_work() {
         assert_eq!(report.work.submission_unknown, submission_unknown);
         assert_eq!(report.work.execution_unknown, execution_unknown);
         assert_eq!(report.work.native_calls, native);
+    }
+}
+
+fn cancel_on_first_poll() -> Cancel {
+    let handle = Arc::new(Mutex::new(None::<Cancel>));
+    let observed_handle = Arc::clone(&handle);
+    let polls = Arc::new(AtomicUsize::new(0));
+    let observed_polls = Arc::clone(&polls);
+    let cancel = Cancel::observing(move || {
+        if observed_polls.fetch_add(1, Ordering::Relaxed) == 0 {
+            observed_handle
+                .lock()
+                .unwrap()
+                .as_ref()
+                .expect("the observer has its handle")
+                .cancel(CancelCause::Requested);
+        }
+    });
+    *handle.lock().unwrap() = Some(cancel.clone());
+    cancel
+}
+
+#[test]
+#[trace("FR-1075-AC-1", "FR-1075-AC-2")]
+fn native_cancellation_checkpoint_is_ordered_with_and_without_provider() {
+    let scenario = Scenario::new(&["x <= 7"]);
+    let mutants = scenario.variants();
+    for workers in [1, 2, 4] {
+        let bounds = Bounds::new(default_value_limits(), cancel_on_first_poll());
+        let storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+        let cpu = fsl_analyze::semantic_mutation::run_bounded(
+            scenario.request(&mutants, &FIXED),
+            &Jit,
+            CampaignResources {
+                bounds: &bounds,
+                storage: &storage,
+                limits: limits(),
+                workers,
+            },
+        )
+        .unwrap();
+
+        let bounds = Bounds::new(default_value_limits(), cancel_on_first_poll());
+        let storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+        let proposals = run_bounded_with_windows(
+            scenario.request(&mutants, &FIXED),
+            &Jit,
+            &mut TestProvider {
+                next: 0,
+                damage: Damage::None,
+                thresholds: None,
+                parent_cancel: None,
+            },
+            CampaignResources {
+                bounds: &bounds,
+                storage: &storage,
+                limits: limits(),
+                workers,
+            },
+        )
+        .unwrap();
+
+        let expected_stop = Some(fsl_analyze::semantic_mutation::ScopedStop {
+            ordinal: Some(0),
+            cause: CampaignStop::Cancelled(CancelCause::Requested),
+        });
+        assert_eq!(cpu.original_rows, 0);
+        assert_eq!(proposals.original_rows, 0);
+        assert_eq!(cpu.original_stop, expected_stop);
+        assert_eq!(proposals.original_stop, expected_stop);
+        assert_eq!(cpu.mutants, proposals.mutants);
+        assert_eq!(cpu.sensitivity, proposals.sensitivity);
+        assert_eq!(cpu.work.native_calls, 1);
+        assert_eq!(proposals.work.native_calls, 1);
+        assert_eq!(cpu.work.committed, 0);
+        assert_eq!(proposals.work.committed, 0);
+    }
+}
+
+#[test]
+#[trace("FR-1075-AC-1", "FR-1075-AC-2")]
+fn external_cancellation_reaches_a_bounded_provider_candidate_window() {
+    let scenario = Scenario::new(&["x <= 7"]);
+    let mutants = scenario.variants();
+    for workers in [1, 2, 4] {
+        let cancel = Cancel::new();
+        let bounds = Bounds::new(default_value_limits(), cancel.clone());
+        let storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+        let report = run_bounded_with_windows(
+            scenario.request(&mutants, &FIXED),
+            &Jit,
+            &mut TestProvider {
+                next: 0,
+                damage: Damage::ParentCancel,
+                thresholds: None,
+                parent_cancel: Some(cancel),
+            },
+            CampaignResources {
+                bounds: &bounds,
+                storage: &storage,
+                limits: limits(),
+                workers,
+            },
+        )
+        .unwrap();
+        assert_eq!(report.original_rows, 11);
+        assert_eq!(report.original_stop, None);
+        assert_eq!(report.mutants[0].verified_rows, 0);
+        assert_eq!(
+            report.mutants[0].stop.as_ref().unwrap(),
+            &fsl_analyze::semantic_mutation::ScopedStop {
+                ordinal: Some(0),
+                cause: CampaignStop::Cancelled(CancelCause::Requested),
+            }
+        );
+        assert_eq!(report.work.native_calls, 11);
+        assert_eq!(report.work.committed, 11);
+    }
+}
+
+#[test]
+#[trace("FR-1075-AC-2", "FR-1085-AC-2")]
+fn private_cuda_prepare_limits_decline_to_affordable_interpreter_fallback() {
+    let scenario = Scenario::new(&["x < 6"]);
+    let mutants = scenario.variants();
+    for prepare in [
+        PrepareLimits {
+            compile_steps: 0,
+            code_bytes: 64 * 1024,
+        },
+        PrepareLimits {
+            compile_steps: 1_000,
+            code_bytes: 0,
+        },
+    ] {
+        let campaign_limits = CampaignLimits {
+            prepare,
+            ..limits()
+        };
+        let cpu_bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let cpu_storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+        let cpu = fsl_analyze::semantic_mutation::run_bounded(
+            scenario.request(&mutants, &FIXED),
+            &fsl_eval::execution::Interpreter,
+            CampaignResources {
+                bounds: &cpu_bounds,
+                storage: &cpu_storage,
+                limits: campaign_limits,
+                workers: 4,
+            },
+        )
+        .unwrap();
+
+        let provider_bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let provider_storage = StorageBudget::new(StorageClass::Retained, 64 * 1024 * 1024);
+        let provider = run_bounded_with_windows(
+            scenario.request(&mutants, &FIXED),
+            &fsl_eval::execution::Interpreter,
+            &mut CudaMutationWindows::new(2 * 4 * std::mem::size_of::<u32>()),
+            CampaignResources {
+                bounds: &provider_bounds,
+                storage: &provider_storage,
+                limits: campaign_limits,
+                workers: 4,
+            },
+        )
+        .unwrap();
+        assert_eq!(provider.original, cpu.original);
+        assert_eq!(provider.mutants, cpu.mutants);
+        assert_eq!(provider.sensitivity, cpu.sensitivity);
+        assert_eq!(provider.work.possible, cpu.work.possible);
+        assert_eq!(provider.work.admitted, cpu.work.admitted);
+        assert_eq!(provider.work.native_calls, cpu.work.native_calls);
+        assert_eq!(provider.work.committed, cpu.work.committed);
+        assert_eq!(provider.work.preparations, 2);
+        assert_eq!(provider.work.provider_preparations, 2);
+        assert_eq!(provider.work.submitted, 0);
+        assert_eq!(provider.work.accelerated, 0);
     }
 }

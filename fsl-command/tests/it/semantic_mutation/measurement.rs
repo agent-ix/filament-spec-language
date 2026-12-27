@@ -324,6 +324,7 @@ fn measure_cuda_overhead(rows: usize) {
         window_rows: 64,
         ..limits()
     };
+    let expected_cuda_rows = 3 * rows + midpoint;
     let setup = setup_started.elapsed();
     let max_device_bytes = 2 * 64 * std::mem::size_of::<u32>();
     let mut resident_provider = CudaMutationWindows::new(max_device_bytes);
@@ -402,8 +403,8 @@ fn measure_cuda_overhead(rows: usize) {
             } else {
                 assert_eq!(observed.report.work.preparations, 1);
                 assert_eq!(observed.report.work.provider_preparations, 5);
-                assert_eq!(observed.report.work.submitted, 4 * rows);
-                assert_eq!(observed.report.work.accelerated, 4 * rows);
+                assert_eq!(observed.report.work.submitted, expected_cuda_rows);
+                assert_eq!(observed.report.work.accelerated, expected_cuda_rows);
                 assert_eq!(observed.report.work.submission_unknown, 0);
                 assert_eq!(observed.report.work.execution_unknown, 0);
             }
@@ -419,9 +420,8 @@ fn measure_cuda_overhead(rows: usize) {
     let (possible, admitted, native_calls, committed, cpu_preparations) =
         reference_work.expect("the native reference ran");
     eprintln!(
-        "gpu_campaign rows={rows} window_rows=64 setup={setup:?} possible={possible} admitted={admitted} native_calls={native_calls} committed={committed} cpu_preparations={cpu_preparations} provider_result_bytes={:?} provider_attempts=5 cuda_rows={} fresh_provider=per_campaign resident_provider=shared_context_modules_reloaded=true",
+        "gpu_campaign rows={rows} window_rows=64 setup={setup:?} possible={possible} admitted={admitted} native_calls={native_calls} committed={committed} cpu_preparations={cpu_preparations} provider_result_bytes={:?} provider_attempts=5 cuda_rows={expected_cuda_rows} cuda_quota=4*rows+midpoint fallback_rows=rows fresh_provider=per_campaign resident_provider=shared_context_modules_reloaded=true",
         [result_bytes[2], result_bytes[3]],
-        4 * rows,
     );
     for (path, samples) in warm.iter().enumerate() {
         let mut sorted = *samples;

@@ -381,11 +381,6 @@ pub(super) fn run_model(
         run.sources,
         ctx,
     );
-    if activation.is_some_and(|entry| entry.clause_inactive)
-        && matches!(disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds))
-    {
-        disposition = ClauseDisposition::Temporal(TemporalVerdict::Inactive);
-    }
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })

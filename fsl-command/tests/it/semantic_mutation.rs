@@ -11,13 +11,14 @@ use filament_eval::{
 };
 use filament_exact::{
     Bounds, Cancel, Integer, Location, Needed, Outcome, PhysicalStop, Stop, StorageBudget,
-    StorageClass, Value,
+    StorageClass, Undefined, Value,
 };
 use fsl_analyze::semantic_mutation::{
     run_bounded, BoundedCampaign, CallBudget, CampaignLimits, CampaignRefusal, CampaignReport,
     CampaignResources, CampaignStop, Disposition, Domain, FixedCase, Mutant, MutationOperator,
     Predicate, SuiteDisposition,
 };
+use fsl_engine_mutation::ValueObservation;
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits, PreparedCall,
     PreparedEntries,
@@ -289,6 +290,34 @@ fn only_complete_native_coverage_establishes_equivalence() {
         );
         assert_eq!(prefix.sensitivity, None);
     }
+}
+
+#[test]
+#[trace("FR-1075-AC-2")]
+fn checked_undefined_cell_replays_its_cause_and_locus_without_inclusion() {
+    let scenario = Scenario::new(&["if x = 7 then (1 mod 0 = 0) else (x <= 5)"]);
+    let mutants = scenario.variants();
+    let report = run(scenario.request(&mutants, &FIXED), &Jit, 4, limits()).unwrap();
+    let mutant = &report.mutants[0];
+    assert_eq!(mutant.verified_rows, 11);
+    assert_eq!(mutant.disposition, Disposition::DefinednessDifference);
+    assert_eq!(mutant.semantic.original_only, None);
+    assert_eq!(mutant.semantic.mutant_only, None);
+    let witness = mutant.semantic.definedness.as_ref().unwrap();
+    assert_eq!(witness.ordinal, 7);
+    assert_eq!(witness.input, 7);
+    assert_eq!(witness.original, ValueObservation::Boolean(false));
+    let ValueObservation::Undefined { cause, location } = &witness.mutant else {
+        panic!("the independently replayed mutant cell is undefined: {witness:?}");
+    };
+    assert_eq!(*cause, Undefined::DivisionByZero);
+    assert!(!location.path().is_empty());
+    assert_eq!(mutant.suite, SuiteDisposition::Missed);
+    assert_eq!(report.distinguishable, 1);
+    assert_eq!(report.detected, 0);
+    assert_eq!(report.sensitivity, Some((0, 1)));
+    assert_eq!(report.work.committed, 22);
+    assert_eq!(report.work.native_calls, 24);
 }
 
 #[test]

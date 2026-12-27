@@ -76,9 +76,8 @@ pub(super) fn admit(
     let scratch = checked_sum([
         native_bytes::<super::assess::Observation>(rows)?,
         native_bytes::<Option<Cell>>(window)?,
-        native_bytes::<Option<Cell>>(window)?,
         checked_scale(call, window)?,
-        checked_scale(call, window)?,
+        call,
         native_bytes::<u8>(
             WORKER_STACK_BYTES
                 .checked_mul(limits.worker_limit)

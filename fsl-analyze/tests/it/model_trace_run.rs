@@ -10,7 +10,8 @@ use filament_semantic_value::value_path::ValuePathSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource, ClauseRunStage,
+    run_clause, run_clause_with_cancel, ClauseDisposition, ClauseRunRequest, ClauseRunSource,
+    ClauseRunStage,
     DependencyInput, OverObject, SpineLimits, TemporalVerdict,
 };
 use fsl_replay::{CounterexampleKind, ModelCheckLimit, TemporalCounterexample};
@@ -205,10 +206,21 @@ fn model_trace_records_the_active_endpoint_and_inactive_scope() {
     for endpoint in [1, 2] {
         let (inactive, activation) = run("q.value < 0", endpoint, at);
         assert!(
-            matches!(inactive.disposition, ClauseDisposition::Temporal(TemporalVerdict::Inactive)),
+            matches!(inactive.disposition, ClauseDisposition::Temporal(TemporalVerdict::Holds)),
             "{:?}", inactive.disposition,
         );
         assert!(inactive.counterexample.is_none());
+        let ordinary = run_clause_with_cancel(
+            response_request(
+                &fixture,
+                model_trace(&fixture, &payload),
+                "q.value < 0",
+                endpoint,
+            ),
+            &Cancel::new(),
+        )
+        .expect("the ordinary inactive model lasso completes");
+        assert_eq!(inactive.disposition, ordinary.disposition);
         let activation = activation.expect("the inactive model lasso retains its guard reading");
         assert_eq!(activation.at, at);
         assert_eq!(activation.presence, ActivationPresence::Inactive);
@@ -307,7 +319,7 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
     let wide = make_subject("Wide");
     let alternate = make_subject("Alternate");
     let inactive = make_subject("Inactive");
-    let run = |original, names: (&str, &str), mutant, purpose| {
+    let run_trace = |original, names: (&str, &str), mutant, purpose, trace| {
         let side = |subject, name: &str| TemporalMutationSide {
             subject,
             source: ClauseRunSource::Program {
@@ -319,12 +331,21 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
             package_name: "package".to_owned(),
             dependencies: DependencyInput::default(),
         };
-        let ClauseRunSelection::Temporal { trace, over, .. } = selection(model_trace(&fixture, &payload)) else {
+        let ClauseRunSelection::Temporal { trace, over, .. } = selection(trace) else {
             unreachable!("the fixture selects a model temporal claim");
         };
         assess_model_lasso(side(original, names.0), side(mutant, names.1), TemporalMutationCase {
             trace, over, activation: at, purpose, source_limits: SpineLimits::default(),
         }, &Cancel::new())
+    };
+    let run = |original, names: (&str, &str), mutant, purpose| {
+        run_trace(
+            original,
+            names,
+            mutant,
+            purpose,
+            model_trace(&fixture, &payload),
+        )
     };
     let semantic = run(&original, ("Narrow", "Wide"), &wide, TemporalCasePurpose::Semantic)
         .expect("both declared variants bind");
@@ -338,11 +359,51 @@ fn paired_mutation_replays_the_checked_activation_and_scores_only_its_fixed_orac
     assert!(matches!(run(&original, ("Narrow", "Wide"), &wide, fixed(true)).unwrap().result, TemporalCaseResult::OracleMismatch));
     assert!(matches!(run(&original, ("Narrow", "Alternate"), &alternate, fixed(false)).unwrap().result, TemporalCaseResult::Missed));
     let inactive_pair = run(&original, ("Narrow", "Inactive"), &inactive, fixed(false)).unwrap();
-    assert!(matches!(inactive_pair.mutant, ClauseDisposition::Temporal(TemporalVerdict::Inactive)));
+    assert!(matches!(inactive_pair.mutant, ClauseDisposition::Temporal(TemporalVerdict::Holds)));
     assert!(matches!(inactive_pair.result, TemporalCaseResult::Unresolved));
     // Alternate has the same source package and native false result. Use its
     // name with Narrow's checked occurrence to try to substitute that witness.
     assert!(matches!(run(&original, ("Alternate", "Wide"), &wide, fixed(false)), Err(TemporalMutationRefusal::Binding(TemporalSide::Original))));
+
+    let mut disabled_trace = model_trace(&fixture, &payload);
+    let TraceInput::Model {
+        prefix,
+        terminal_stutter: true,
+        ..
+    } = &mut disabled_trace else {
+        panic!("the fixture supplies an admitted terminal stutter");
+    };
+    prefix.push(
+        prefix
+            .last()
+            .expect("the counter reached 3 by a model step")
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("the fixture step fits"),
+    );
+    let refused_pair = run_trace(
+        &original,
+        ("Narrow", "Wide"),
+        &wide,
+        fixed(false),
+        disabled_trace,
+    )
+    .expect("the paired fixed route preserves the native admission refusal");
+    for disposition in [refused_pair.original, refused_pair.mutant] {
+        let ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(
+            refusal,
+        )) = disposition
+        else {
+            panic!("the disabled model step keeps its typed refusal: {disposition:?}");
+        };
+        assert!(
+            refusal
+                .fields
+                .get("reason")
+                .is_some_and(|reason| reason.contains("not enabled")),
+            "{refusal:?}",
+        );
+    }
+    assert!(matches!(refused_pair.result, TemporalCaseResult::Unresolved));
 }
 
 /// FR-641-AC-4, FR-330-AC-16: over the model lasso `0, 1, 2, 3` and its

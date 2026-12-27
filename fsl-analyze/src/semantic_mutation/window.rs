@@ -2,6 +2,8 @@
 //! Coordinator-local window providers with native campaign settlement.
 
 use std::ops::Range;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
 
 use filament_exact::{Bounds, Cancel, CancelCause};
 use fsl_engine_mutation::{Calls, Cell, ValueObservation, WorkerTeam};
@@ -184,11 +186,15 @@ where
         bounds: &Bounds,
     ) -> Result<Self::Prepared, CampaignStop> {
         let ceiling = work.prepare(entry.original_resident)?;
-        entry
-            .predicate
-            .prepare(self.0, &ceiling, bounds)
-            .map(CpuWindow)
-            .map_err(CampaignStop::Prepare)
+        let candidate_cancel = Cancel::new();
+        let candidate_bounds = Bounds::new(bounds.limits().clone(), candidate_cancel.clone());
+        let prepared = with_parent_cancel(bounds.cancel(), &candidate_cancel, || {
+            entry.predicate.prepare(self.0, &ceiling, &candidate_bounds)
+        });
+        if let Some(cause) = bounds.cancel().cause() {
+            return Err(CampaignStop::Cancelled(cause));
+        }
+        prepared.map(CpuWindow).map_err(CampaignStop::Prepare)
     }
 }
 
@@ -252,19 +258,25 @@ where
         else {
             return self.cpu.prepare(entry, work, bounds).map(Prepared::Cpu);
         };
-        let prepared = self.provider.prepare(
-            entry.predicate,
-            entry.domain,
-            entry.width,
-            &ceiling,
-            bounds.cancel(),
-        );
+        let candidate_cancel = Cancel::new();
+        let prepared = with_parent_cancel(bounds.cancel(), &candidate_cancel, || {
+            self.provider.prepare(
+                entry.predicate,
+                entry.domain,
+                entry.width,
+                &ceiling,
+                &candidate_cancel,
+            )
+        });
         if let Some(cause) = bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }
-        match prepared.map_err(window_stop)? {
-            Some(window) => Ok(Prepared::Window(window)),
-            None => self.cpu.prepare(entry, work, bounds).map(Prepared::Cpu),
+        match prepared {
+            Ok(Some(window)) => Ok(Prepared::Window(window)),
+            Ok(None) | Err(WindowFault::Prepare(PrepareFailure::Limit(_))) => {
+                self.cpu.prepare(entry, work, bounds).map(Prepared::Cpu)
+            }
+            Err(fault) => Err(window_stop(fault)),
         }
     }
 }
@@ -281,7 +293,8 @@ impl<'p, C: ScreeningWindow<'p>, W: PreparedMutationWindows> ScreeningWindow<'p>
         match self {
             Self::Cpu(cpu) => cpu.fill(input, output, work),
             Self::Window(provider) => {
-                let reply = provider.propose(input.window, input.bounds.cancel());
+                let candidate_cancel = input.bounds.cancel();
+                let reply = provider.propose(input.window, candidate_cancel);
                 let n = output.len();
                 work.work.attempted += n;
                 match reply.submission {
@@ -308,6 +321,38 @@ impl<'p, C: ScreeningWindow<'p>, W: PreparedMutationWindows> ScreeningWindow<'p>
             }
         }
     }
+}
+
+/// Relay caller cancellation into one speculative candidate operation without
+/// polling the caller's handle from candidate workers.
+pub(super) fn with_parent_cancel<T>(
+    parent: &Cancel,
+    candidate: &Cancel,
+    work: impl FnOnce() -> T,
+) -> T {
+    if let Some(cause) = parent.cause() {
+        candidate.cancel(cause);
+        return work();
+    }
+    std::thread::scope(|scope| {
+        let (done, pending) = std::sync::mpsc::channel::<()>();
+        scope.spawn(move || loop {
+            if let Some(cause) = parent.cause() {
+                candidate.cancel(cause);
+                break;
+            }
+            match pending.recv_timeout(Duration::from_millis(1)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                _ => break,
+            }
+        });
+        let result = work();
+        drop(done);
+        if let Some(cause) = parent.cause() {
+            candidate.cancel(cause);
+        }
+        result
+    })
 }
 
 fn window_stop(fault: WindowFault) -> CampaignStop {

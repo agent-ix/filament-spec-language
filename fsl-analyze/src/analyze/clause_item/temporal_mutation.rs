@@ -198,6 +198,7 @@ pub fn assess_model_lasso(
     let mutant_subject = mutant.subject;
     let root = limits.route_root(cancel);
     let exec = root.exec();
+    let over = case.over.clone();
     let original_selection = ClauseRunSelection::Temporal {
         name: original.name.clone(),
         trace: case.trace,
@@ -230,6 +231,7 @@ pub fn assess_model_lasso(
         [&mut original, &mut mutant],
         [original_subject, mutant_subject],
         &binding,
+        &over,
         case.activation,
         case.purpose,
         cancel,
@@ -346,6 +348,7 @@ fn settle(
     readings: [&mut Observation; 2],
     subjects: [&ClauseSubject<'_>; 2],
     binding: &super::SubjectBinding<'_>,
+    over: &OverObject,
     at: TemporalPosition,
     purpose: TemporalCasePurpose,
     cancel: &Cancel,
@@ -373,8 +376,13 @@ fn settle(
     let Some(ClauseRunCounterexample::Model(witness)) = reading.counterexample.take() else {
         return TemporalCaseResult::ReplayDisagreement;
     };
-    if witness.trace_position != at {
-        return TemporalCaseResult::ReplayDisagreement;
+    if let Err(result) = accept_returned_witness(
+        witness.trace_position,
+        witness.over.object().as_str(),
+        at,
+        &over.key,
+    ) {
+        return result;
     }
     match confirm(subject, binding, &witness, cancel) {
         Ok(result)
@@ -394,6 +402,41 @@ fn settle(
         }
         Ok(_) => TemporalCaseResult::ReplayDisagreement,
         Err(cause) => TemporalCaseResult::ReplayRefused(Box::new(cause)),
+    }
+}
+
+fn accept_returned_witness(
+    returned_at: TemporalPosition,
+    returned_object: &str,
+    expected_at: TemporalPosition,
+    expected_object: &str,
+) -> Result<(), TemporalCaseResult> {
+    if returned_at == expected_at && returned_object == expected_object {
+        Ok(())
+    } else {
+        Err(TemporalCaseResult::ReplayDisagreement)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{accept_returned_witness, TemporalCaseResult};
+    use fsl_eval::temporal::TemporalPosition;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1075-AC-3")]
+    fn returned_model_witness_with_changed_identity_is_rejected() {
+        let expected_at = TemporalPosition::new(1);
+        assert!(matches!(
+            accept_returned_witness(TemporalPosition::new(0), "counter", expected_at, "counter",),
+            Err(TemporalCaseResult::ReplayDisagreement)
+        ));
+        assert!(matches!(
+            accept_returned_witness(expected_at, "other-counter", expected_at, "counter",),
+            Err(TemporalCaseResult::ReplayDisagreement)
+        ));
+        assert!(accept_returned_witness(expected_at, "counter", expected_at, "counter",).is_ok());
     }
 }
 
