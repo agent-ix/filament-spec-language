@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A typed transition product shared by the syntax emitters.
 
-use filament_contract_model::{CheckedTerm, RequirementItemRow};
-use filament_exact::Bounds;
+use filament_contract_model::{
+    CheckedMonitorClockBoundedReadError, CheckedMonitorPlanRef, CheckedOccurrenceRole, CheckedTerm,
+    RequirementItemRow,
+};
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 use crate::rule::RuleKind;
@@ -11,11 +14,30 @@ use crate::term::{
 };
 
 /// The original checked term and scope a transition product must lower.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct ProductSubject<'a> {
     original: Occurrence<'a>,
-    requirement: &'a RequirementItemRow,
+    source: ProductSource<'a>,
     rule: RuleKind,
+}
+
+#[derive(Clone, Copy)]
+enum ProductSource<'a> {
+    Requirement(&'a RequirementItemRow),
+    Monitor {
+        plan: CheckedMonitorPlanRef<'a>,
+        clause: Occurrence<'a>,
+    },
+}
+
+impl std::fmt::Debug for ProductSubject<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ProductSubject")
+            .field("original", &self.original)
+            .field("rule", &self.rule)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> ProductSubject<'a> {
@@ -35,8 +57,79 @@ impl<'a> ProductSubject<'a> {
         }
         Ok(Self {
             original,
-            requirement,
+            source: ProductSource::Requirement(requirement),
             rule,
+        })
+    }
+
+    /// Read a generated monitor product through its retained plan and the
+    /// original clause occurrence that selected it.
+    #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+    pub fn from_generated_monitor(
+        original: Occurrence<'a>,
+        clause: Occurrence<'a>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ProofRefusal<'a>> {
+        let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, original);
+        let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original);
+        let package = original.package();
+        if !std::ptr::eq(package, clause.package()) {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original).into());
+        }
+        if original.site().role != CheckedOccurrenceRole::Generated
+            || clause.site().role != CheckedOccurrenceRole::Claim
+        {
+            return Err(invalid().into());
+        }
+        let mut selected = None;
+        for plan in package.monitor_plans() {
+            bounds.poll()?;
+            if plan.node_id() == original.node() && plan.clause() == clause.node() {
+                selected = Some(plan);
+                break;
+            }
+        }
+        let plan = selected.ok_or_else(missing)?;
+        let mut regions = None;
+        for row in package.source_map() {
+            bounds.poll()?;
+            if &row.node_id == original.node()
+                && row.role == original.site().role
+                && row.ordinal == original.site().ordinal
+            {
+                regions = Some(&row.regions);
+                break;
+            }
+        }
+        let regions = regions
+            .filter(|regions| !regions.is_empty())
+            .ok_or_else(missing)?;
+        let mut source = None;
+        for row in package.source_map() {
+            bounds.poll()?;
+            if &row.node_id == clause.node()
+                && row.role == CheckedOccurrenceRole::Claim
+                && &row.regions == regions
+                && source.replace(row.ordinal).is_some()
+            {
+                return Err(Diagnostic::at(DiagnosticCode::DuplicateMember, clause).into());
+            }
+        }
+        if source != Some(clause.site().ordinal) {
+            return Err(invalid().into());
+        }
+        plan.clock_for_claim_bounded(clause.node(), clause.site(), bounds, storage)
+            .map_err(|error| match error {
+                CheckedMonitorClockBoundedReadError::Stopped(stop) => ProofRefusal::Stopped(stop),
+                CheckedMonitorClockBoundedReadError::Refused(_) => {
+                    ProofRefusal::Admission(invalid())
+                }
+            })?;
+        Ok(Self {
+            original,
+            source: ProductSource::Monitor { plan, clause },
+            rule: RuleKind::Timing,
         })
     }
 
@@ -46,8 +139,19 @@ impl<'a> ProductSubject<'a> {
     }
 
     /// The original requirement, including its scope.
-    pub const fn requirement(self) -> &'a RequirementItemRow {
-        self.requirement
+    pub const fn requirement(self) -> Option<&'a RequirementItemRow> {
+        match self.source {
+            ProductSource::Requirement(row) => Some(row),
+            ProductSource::Monitor { .. } => None,
+        }
+    }
+
+    /// The admitted monitor and original clause for a generated timing product.
+    pub const fn generated_monitor(self) -> Option<(CheckedMonitorPlanRef<'a>, Occurrence<'a>)> {
+        match self.source {
+            ProductSource::Monitor { plan, clause } => Some((plan, clause)),
+            ProductSource::Requirement(_) => None,
+        }
     }
 
     /// The checked rule this product owes.

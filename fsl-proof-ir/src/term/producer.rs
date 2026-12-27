@@ -192,6 +192,9 @@ pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     builder.define_block(entry, Box::new([]), body.into_boxed_slice(), exit)?;
     bounds.poll()?;
     let prepared = builder.seal(entry)?;
+    if prepared.program().requires_observation() && !prepared.program().original_observation {
+        return Err(missing().into());
+    }
     let scoped = prepared.program().bounds();
     if scoped.steps().is_some()
         || !scoped.widths().iter().copied().eq(prepared

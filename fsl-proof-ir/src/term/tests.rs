@@ -86,12 +86,12 @@ impl<'a> Draft<'a> {
     }
 }
 
-struct TestPlan(ProgramId);
+struct TestPlan<'a>(ProgramId, std::marker::PhantomData<Member<'a>>);
 
-impl PhysicalPlan for TestPlan {
+impl<'a> PhysicalPlan for TestPlan<'a> {
+    type Source = Member<'a>;
     type Agreement = ();
     type Invocation = ();
-    type Observation = ();
 
     fn program(&self) -> ProgramId {
         self.0
@@ -102,10 +102,6 @@ impl PhysicalPlan for TestPlan {
     }
 
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
-        None
-    }
-
-    fn observation(&self) -> Option<&Self::Observation> {
         None
     }
 
@@ -126,10 +122,10 @@ impl PhysicalPlan for TestPlan {
     }
 }
 
-struct TestEmitter;
+struct TestEmitter<'a>(std::marker::PhantomData<Member<'a>>);
 
-impl Emit for TestEmitter {
-    type Plan = TestPlan;
+impl<'owner> Emit for TestEmitter<'owner> {
+    type Plan = TestPlan<'owner>;
     type Out = ProgramId;
 
     fn emit<'a>(
@@ -150,11 +146,15 @@ fn material_always_carries_the_program_from_the_concrete_plan() {
     let prepared = Draft::open(&member).finish();
     let other = Draft::open(&member).finish();
     let program = prepared.program();
-    let material = program.material(TestPlan(program.id())).unwrap();
+    let mut emitter = TestEmitter(std::marker::PhantomData);
+    let material = prepared
+        .material(TestPlan(program.id(), std::marker::PhantomData))
+        .unwrap();
     assert!(std::ptr::eq(material.program(), program));
-    assert_eq!(TestEmitter.emit(&material).unwrap(), program.id());
+    assert!(std::ptr::eq(material.source(), &member));
+    assert_eq!(emitter.emit(&material).unwrap(), program.id());
     assert!(matches!(
-        program.material(TestPlan(other.program().id())),
+        prepared.material(TestPlan(other.program().id(), std::marker::PhantomData)),
         Err(refusal) if refusal.code() == DiagnosticCode::ForeignOwner
     ));
 }

@@ -488,6 +488,10 @@ pub trait MemberSource<'a, Snapshot, Abi> {
     fn reads(&self) -> &[ReadSite<'a>];
     /// The original input-only or resolved code invocation for this member.
     fn invocation(&self) -> &Invocation<'a, Snapshot, Abi>;
+    /// Whether this concrete original source carries its admitted observation.
+    fn has_observation(&self) -> bool {
+        false
+    }
 }
 
 /// The effect comparison sites in their original order.
@@ -565,6 +569,20 @@ impl<'a, Job, Snapshot, Abi> PreparedMember<'a, Job, Snapshot, Abi> {
     /// The original effect comparisons.
     pub const fn effects(&self) -> &EffectSet {
         &self.program.effects
+    }
+
+    /// Join the concrete plan to this exact program and its original source.
+    #[implements("FSpec-FR-840-AC-6")]
+    pub fn material<Plan: PhysicalPlan<Source = Job>>(
+        &self,
+        plan: Plan,
+    ) -> Result<Material<'_, 'a, Plan>, Diagnostic<'a>> {
+        self.program.admit_material(&plan)?;
+        Ok(Material {
+            program: &self.program,
+            source: self.job,
+            plan,
+        })
     }
 }
 
@@ -836,6 +854,7 @@ pub struct Program<'a> {
     slots: Box<[ShapeId]>,
     effects: EffectSet,
     pub(crate) evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
+    original_observation: bool,
     _shape_storage: Option<StorageLease>,
 }
 
@@ -1038,12 +1057,7 @@ impl<'a> Program<'a> {
         })
     }
 
-    /// Admit a backend plan only for this program's exact arena and law census.
-    #[implements("FSpec-FR-840-AC-6")]
-    pub fn material<Plan: PhysicalPlan>(
-        &self,
-        plan: Plan,
-    ) -> Result<Material<'_, 'a, Plan>, Diagnostic<'a>> {
+    fn admit_material(&self, plan: &impl PhysicalPlan) -> Result<(), Diagnostic<'a>> {
         if self.id() != plan.program() {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, self.original));
         }
@@ -1059,7 +1073,7 @@ impl<'a> Program<'a> {
             (false, _, None) => {}
             _ => return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original)),
         }
-        if self.requires_observation() && plan.observation().is_none() {
+        if self.requires_observation() && !self.original_observation {
             return Err(Diagnostic::at(DiagnosticCode::MissingMember, self.original));
         }
         if plan
@@ -1086,10 +1100,7 @@ impl<'a> Program<'a> {
                 self.original,
             ));
         }
-        Ok(Material {
-            program: self,
-            plan,
-        })
+        Ok(())
     }
 }
 
@@ -1155,12 +1166,12 @@ pub enum Encoding<'a, Agreement> {
 /// qualification uses its own admitted plan and Agreement types as that
 /// authority. An implementation for another type cannot enter that emitter.
 pub trait PhysicalPlan {
+    /// The concrete original member adapter this plan consumes.
+    type Source;
     /// The backend's concrete agreement row type.
     type Agreement;
     /// The concrete planner's immutable admitted invocation loan.
     type Invocation;
-    /// The concrete planner's original prepared observation loan.
-    type Observation;
     /// Which original program the backend admitted.
     fn program(&self) -> ProgramId;
     /// The selected tool.
@@ -1168,9 +1179,6 @@ pub trait PhysicalPlan {
     /// The checked semantic operation and concrete resolver-owned execution
     /// loan. Lean's model plan has no Rust invocation loan.
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)>;
-    /// The observation authenticated by this concrete planner when the
-    /// logical program requires one.
-    fn observation(&self) -> Option<&Self::Observation>;
     /// The plan's encoding selections, in law order.
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>];
     /// Physical representations of original semantic sites.
@@ -1184,18 +1192,19 @@ pub trait PhysicalPlan {
 /// Physical material admitted for one immutable semantic program.
 ///
 /// ```compile_fail,E0616
-/// use fsl_proof_ir::term::Material;
-/// fn replace_plan<P>(mut material: Material<'_, '_, P>, plan: P) {
+/// use fsl_proof_ir::term::{Material, PhysicalPlan};
+/// fn replace_plan<P: PhysicalPlan>(mut material: Material<'_, '_, P>, plan: P) {
 ///     material.plan = plan;
 /// }
 /// ```
 #[derive(Debug)]
-pub struct Material<'program, 'source, Plan> {
+pub struct Material<'program, 'source, Plan: PhysicalPlan> {
     program: &'program Program<'source>,
+    source: &'program Plan::Source,
     plan: Plan,
 }
 
-impl<'program, 'source, Plan> Material<'program, 'source, Plan> {
+impl<'program, 'source, Plan: PhysicalPlan> Material<'program, 'source, Plan> {
     /// The exact original immutable program.
     pub const fn program(&self) -> &'program Program<'source> {
         self.program
@@ -1203,6 +1212,11 @@ impl<'program, 'source, Plan> Material<'program, 'source, Plan> {
     /// The concrete planner's admitted physical material.
     pub const fn plan(&self) -> &Plan {
         &self.plan
+    }
+    /// The exact source of the prepared member, including its observation
+    /// when the concrete adapter admitted one.
+    pub const fn source(&self) -> &'program Plan::Source {
+        self.source
     }
 }
 
@@ -1276,6 +1290,7 @@ pub struct ProgramBuilder<'a, Job, Snapshot, Abi> {
     abi_types: u32,
     effects: Vec<SiteId>,
     evaluation: Option<(&'a ExecutionBounds, &'a StorageBudget)>,
+    original_observation: bool,
     pub(crate) shape_storage: Option<StorageLease>,
 }
 
@@ -1311,6 +1326,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
             abi_types: 0,
             effects: Vec::new(),
             evaluation: None,
+            original_observation: member.has_observation(),
             shape_storage: None,
         })
     }
@@ -1838,6 +1854,7 @@ impl<'a, Job, Snapshot, Abi> ProgramBuilder<'a, Job, Snapshot, Abi> {
                 sites: self.effects.into(),
             },
             evaluation: self.evaluation,
+            original_observation: self.original_observation,
             _shape_storage: self.shape_storage,
         };
         Ok(PreparedMember {

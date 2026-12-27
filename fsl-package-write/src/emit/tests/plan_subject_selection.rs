@@ -75,10 +75,12 @@ fn rooted(selected: usize) -> Rooted {
     let key = clauses[selected].identity();
     let formula = clauses[selected].clause().formula();
     let (bounds, storage) = execution();
-    let rate = filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
-        .expect("a rational");
-    let zero = filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
-        .expect("a rational");
+    let rate =
+        filament_exact::Rational::from_parts(&1_i64.into(), &500_i64.into(), &bounds, &storage)
+            .expect("a rational");
+    let zero =
+        filament_exact::Rational::from_parts(&0_i64.into(), &1_i64.into(), &bounds, &storage)
+            .expect("a rational");
     let wire_plan = MonitorPlanWire {
         clause: key,
         formula,
@@ -174,6 +176,90 @@ fn each_subject_selects_its_own_clause_declaration_in_the_written_plan_root() {
         chosen.push(own.clone());
     }
     assert_ne!(chosen[0], chosen[1]);
+}
+
+#[test]
+#[trace("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
+fn generated_monitor_product_preserves_its_plan_and_original_clause_without_a_row() {
+    use filament_contract_model::{
+        CheckedOccurrenceRole, CheckedPackageReadLimits, CheckedPackageV2,
+        CheckedPackageV2ReadResult,
+    };
+    use fsl_proof_ir::{product::ProductSubject, rule::RuleKind, term::Occurrence};
+
+    let fixture = rooted(0);
+    let document = super::admission_corpus::config_version_unit::DOMAIN_PACKAGE.as_bytes();
+    let mut evidence = fixture.rooted.evidence().clone();
+    evidence
+        .insert_domain_package_document(package_identity(document), document)
+        .unwrap();
+    let read = || match CheckedPackageV2::read(
+        fixture.rooted.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        CheckedPackageV2ReadResult::Admitted(package) => package,
+        failure => panic!("the actual emitted monitor admits: {failure:?}"),
+    };
+    let original = read();
+    let foreign = read();
+    let plan = original
+        .monitor_plans()
+        .next()
+        .expect("original generated monitor");
+    let root = original
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| &node.node_id == plan.node_id())
+        .unwrap();
+    let generated =
+        Occurrence::from_checked(&original, plan.node_id(), &root.occurrences[0]).unwrap();
+    assert_eq!(generated.site().role, CheckedOccurrenceRole::Generated);
+    assert!(!original
+        .requirement_items()
+        .iter()
+        .any(|row| &row.claim == generated.node()));
+    fn claim<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> Occurrence<'a> {
+        let key = package.structural_key(id).unwrap();
+        let node = package
+            .structural_keys()
+            .iter()
+            .zip(&package.resolved_graph().nodes)
+            .find_map(|(candidate, node)| std::ptr::eq(candidate.as_ref(), key).then_some(node))
+            .unwrap();
+        let site = node
+            .occurrences
+            .iter()
+            .find(|site| site.role == CheckedOccurrenceRole::Claim)
+            .unwrap();
+        Occurrence::from_checked(package, &node.node_id, site).unwrap()
+    }
+    let clause = claim(&original, plan.clause());
+    let wrong = claim(
+        &original,
+        selected(&fixture.rooted, &fixture.subjects[1]).unwrap(),
+    );
+    let (bounds, storage) = execution();
+    let subject =
+        ProductSubject::from_generated_monitor(generated, clause, &bounds, &storage).unwrap();
+    assert_eq!(subject.rule(), RuleKind::Timing);
+    assert!(subject.requirement().is_none());
+    assert!(std::ptr::eq(subject.original().site(), generated.site()));
+    assert!(std::ptr::eq(subject.term(), &root.body));
+    let (retained, owner) = subject.generated_monitor().unwrap();
+    assert!(std::ptr::eq(retained.node_id(), plan.node_id()));
+    assert!(std::ptr::eq(owner.site(), clause.site()));
+    assert_eq!(retained.counter_width_bits(), 12);
+    assert_eq!(retained.max_reading_gap(), 3600);
+    assert!(ProductSubject::from_generated_monitor(generated, wrong, &bounds, &storage).is_err());
+    assert!(ProductSubject::from_generated_monitor(
+        generated,
+        claim(&foreign, plan.clause()),
+        &bounds,
+        &storage
+    )
+    .is_err());
 }
 
 /// FR-251-AC-43: a subject whose clause node or claim ordinal the emitted

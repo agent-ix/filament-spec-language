@@ -148,9 +148,9 @@ struct BackendPlan<'a> {
 }
 
 impl<'a> PhysicalPlan for BackendPlan<'a> {
+    type Source = OriginalMember<'a>;
     type Agreement = ();
     type Invocation = FixtureResolution<'a>;
-    type Observation = ();
     fn program(&self) -> ProgramId {
         self.program.id()
     }
@@ -159,9 +159,6 @@ impl<'a> PhysicalPlan for BackendPlan<'a> {
     }
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
         self.resolved.map(|resolved| (resolved.operation, resolved))
-    }
-    fn observation(&self) -> Option<&Self::Observation> {
-        None
     }
 
     fn encodings(&self) -> &[Encoding<'_, Self::Agreement>] {
@@ -401,7 +398,8 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     };
     for tool in ProofTool::ALL {
         let resolved = (tool != ProofTool::Lean).then_some(&resolution);
-        let material = program.material(plan(tool, resolved)).unwrap();
+        let material = prepared.material(plan(tool, resolved)).unwrap();
+        assert!(std::ptr::eq(material.source(), &selected));
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(material.plan().layout()[0].site(), goal.site());
         assert_eq!(material.plan().unwind(), [bound, sequence_bound]);
@@ -427,7 +425,7 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let substitute: Abi = |_, _| false;
     assert!(FixtureResolution::admit(operation, snapshot, substitute).is_none());
     assert!(FixtureResolution::admit(operation, "other source", abi).is_none());
-    assert!(program.material(plan(ProofTool::Kani, None)).is_err());
+    assert!(prepared.material(plan(ProofTool::Kani, None)).is_err());
     let counterfeit = member(&cloned_binding);
     assert!(prepare_member(&counterfeit, source, &types, &bounds, &storage).is_err());
     let mut missing_input = member(frame);

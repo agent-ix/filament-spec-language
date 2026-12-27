@@ -226,6 +226,10 @@ where
     fn invocation(&self) -> &Invocation<'a, Snapshot, Abi> {
         self.original.invocation()
     }
+
+    fn has_observation(&self) -> bool {
+        true
+    }
 }
 
 struct ObservedDeclarations<'a, 'd, D> {

@@ -98,10 +98,10 @@ struct Plan<'a> {
     tool: ProofTool,
 }
 
-impl PhysicalPlan for Plan<'_> {
+impl<'a> PhysicalPlan for Plan<'a> {
+    type Source = Member<'a>;
     type Agreement = ();
     type Invocation = ();
-    type Observation = ();
     fn program(&self) -> ProgramId {
         self.program.id()
     }
@@ -109,9 +109,6 @@ impl PhysicalPlan for Plan<'_> {
         self.tool
     }
     fn invocation(&self) -> Option<(CheckedOperation<'_>, &Self::Invocation)> {
-        None
-    }
-    fn observation(&self) -> Option<&Self::Observation> {
         None
     }
 
@@ -197,7 +194,8 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     ));
 
     for tool in ProofTool::ALL {
-        let material = program.material(Plan { program, tool }).unwrap();
+        let material = prepared.material(Plan { program, tool }).unwrap();
+        assert!(std::ptr::eq(material.source(), &member));
         assert_eq!(material.plan().backend(), tool);
         assert_eq!(
             material.program().goals().next().unwrap().evidence(),

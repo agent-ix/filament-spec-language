@@ -873,6 +873,7 @@ normal = [
     "fsl-semantics",
 ]
 dev = [
+    "fsl-proof-ir",
     "filament-checked",
     "filament-contract-model",
     "filament-specification-qualification",
