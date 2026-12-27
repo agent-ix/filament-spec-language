@@ -31,7 +31,8 @@ use std::marker::PhantomData;
 use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
-use crate::smt::exact_tuple::{ExactDomain, ExactTuple};
+use crate::smt::exact_domain::ExactDomain;
+use crate::smt::exact_tuple::ExactTuple;
 use crate::smt::layout::{FieldSort, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::script::{Comparison, Term};

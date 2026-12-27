@@ -18,6 +18,7 @@
 //!   (FR-315 "Refinement queries"), whose assertions `normal` rewrites into
 //!   their normal form.
 
+pub mod exact_domain;
 mod exact_tuple;
 mod expression;
 mod hyper;
