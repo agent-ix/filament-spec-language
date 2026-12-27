@@ -449,6 +449,79 @@ pub(super) fn decimal_counter_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
     (documents, initial)
 }
 
+#[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
+#[test]
+fn exact_model_requires_a_required_immutable_decimal_field() {
+    use fsl_eval::smt::{ExactModelFamily, Refusal};
+    use fsl_replay::{SmtEncodingLimits, SmtEncodingRefusal};
+
+    enum FieldShape {
+        RequiredImmutable,
+        Optional,
+        Writable,
+    }
+
+    let unit =
+        crate::counter::unit_text(CONTRACT).replace(
+            "filament.temporal.infinite-trace/v1",
+            "filament.temporal.event-position.false-extension/v1",
+        ) + &crate::counter::clause_text("FieldShape", "", "always[0,1] holds(c.value <= 3)");
+    for shape in [
+        FieldShape::RequiredImmutable,
+        FieldShape::Optional,
+        FieldShape::Writable,
+    ] {
+        let (original, initial) = decimal_counter_inputs();
+        let mut document: Value = serde_json::from_slice(&original.document).unwrap();
+        let counter = &mut document["types"][1];
+        match shape {
+            FieldShape::RequiredImmutable => {}
+            FieldShape::Optional => counter["fields"][1]["presence"] = json!("optional"),
+            FieldShape::Writable => counter["operations"][0]["frame"]["modifies"]
+                .as_array_mut()
+                .expect("the Counter increment frame")
+                .push(json!("ix://test/counter/Counter/rate")),
+        }
+        let mut documents = ModelDocuments::new(serde_json::to_vec(&document).unwrap());
+        documents.snapshots = original.snapshots;
+        let package = crate::counter::package_from_text(&documents.document, &unit);
+        let [node] = package.checked().temporal_clauses() else {
+            panic!("one checked clause with an Integer predicate");
+        };
+        let subject = super::subject(&package, &documents, initial, &["c"]);
+        let root = crate::route::TestRoot::new();
+        let result = encode_exact_model_candidate(
+            &subject,
+            node.clause(),
+            1,
+            &SmtEncodingLimits::default(),
+            &mut root.exec(),
+        );
+        match shape {
+            FieldShape::RequiredImmutable => {
+                let query = result.expect("the required untouched Decimal is in the exact model");
+                assert_eq!(
+                    query.first_exact_field(ExactModelFamily::Decimal),
+                    Some(("c", "rate"))
+                );
+                assert!(query
+                    .first_exact_predicate_node(ExactModelFamily::Decimal)
+                    .is_none());
+            }
+            FieldShape::Optional => assert!(matches!(
+                result,
+                Err(SmtEncodingRefusal::Refused(Refusal::FieldSort { object, field, sort: "a Decimal" }))
+                    if object == "c" && field == "rate"
+            )),
+            FieldShape::Writable => assert!(matches!(
+                result,
+                Err(SmtEncodingRefusal::Refused(Refusal::FieldDomain { object, field }))
+                    if object == "c" && field == "rate"
+            )),
+        }
+    }
+}
+
 #[trace("FR-315-AC-67", "FR-315-AC-68", "FR-950-AC-6")]
 #[test]
 fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
