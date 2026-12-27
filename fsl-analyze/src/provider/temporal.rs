@@ -205,13 +205,40 @@ pub(super) enum Contribution {
     InductionNotClosed {
         binding: Arc<()>,
         cross_check: CrossCheckRun,
+        legacy_prepared: bool,
     },
     Counterexample {
         binding: Arc<()>,
         candidate: Box<TemporalCounterexample>,
         method: SmtMethod,
         cross_check: CrossCheckRun,
+        authorization: CounterexampleAuthorization,
     },
+}
+
+#[derive(Debug)]
+pub(super) enum CounterexampleAuthorization {
+    Legacy {
+        prepared: bool,
+    },
+    #[cfg(feature = "test-support")]
+    ExactQualification,
+}
+
+impl Contribution {
+    fn needs_legacy_preparation(&self) -> bool {
+        match self {
+            Self::Outcome(evidence) => evidence.needs_legacy_temporal_preparation(),
+            Self::InductionNotClosed {
+                legacy_prepared, ..
+            } => !legacy_prepared,
+            Self::Counterexample {
+                authorization: CounterexampleAuthorization::Legacy { prepared },
+                ..
+            } => !prepared,
+            _ => false,
+        }
+    }
 }
 
 impl ProviderRequest<'_> {
@@ -270,6 +297,7 @@ impl ProviderRequest<'_> {
             Contribution::InductionNotClosed {
                 binding: Arc::clone(&selected.selected.binding),
                 cross_check,
+                legacy_prepared: bound.legacy_temporal_prepared(),
             },
         )
     }
@@ -284,6 +312,27 @@ impl ProviderRequest<'_> {
         role: SmtQueryKind,
         candidate: Box<TemporalCounterexample>,
         cross_check: CrossCheckRun,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        self.attach_temporal_smt_counterexample(
+            index,
+            bound,
+            role,
+            candidate,
+            cross_check,
+            CounterexampleAuthorization::Legacy {
+                prepared: bound.legacy_temporal_prepared(),
+            },
+        )
+    }
+
+    fn attach_temporal_smt_counterexample(
+        &self,
+        index: RequestIndex,
+        bound: &BoundSmtProofRequest<'_>,
+        role: SmtQueryKind,
+        candidate: Box<TemporalCounterexample>,
+        cross_check: CrossCheckRun,
+        authorization: CounterexampleAuthorization,
     ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
         let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
             return Err(TemporalSmtAnswerRefusal::Association);
@@ -319,6 +368,7 @@ impl ProviderRequest<'_> {
                 candidate,
                 method,
                 cross_check,
+                authorization,
             },
         )
     }
@@ -653,7 +703,29 @@ pub(super) fn finish(
             answer.accounting,
         ));
     };
-    let evidence = match *evidence {
+    let mut evidence = *evidence;
+    // Older linked providers encode outside the bound request. Recheck only
+    // their positive contributions with the caller's bounds and storage.
+    if evidence.needs_legacy_preparation() {
+        let mut preparation =
+            EvalContext::route_root_with_owner(exec.bounds(), exec.builder().clone());
+        let prepared = target
+            .bind(&preparation)
+            .map_err(TemporalSmtFailure::Subject)
+            .and_then(|bound| bound.ok_or(TemporalSmtFailure::NoSubject))
+            .and_then(|mut bound| {
+                bound
+                    .prepare_legacy_temporal_queries(&mut preparation)
+                    .map_err(TemporalSmtFailure::Encoding)
+            });
+        if let Err(cause) = prepared {
+            evidence = Contribution::Failure {
+                binding: Arc::clone(&target.selected.binding),
+                cause,
+            };
+        }
+    }
+    let evidence = match evidence {
         Contribution::Outcome(evidence) => evidence,
         Contribution::Counterexample {
             candidate,

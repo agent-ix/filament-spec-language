@@ -254,12 +254,13 @@ impl ExactTemporalModelInvocation<'_> {
         self.counterexample(captured, exec)?
             .map(|candidate| {
                 request
-                    .temporal_smt_counterexample(
+                    .attach_temporal_smt_counterexample(
                         index,
                         &self.bound,
                         super::SmtQueryKind::Unrolling { depth },
                         candidate,
                         cross_check,
+                        super::CounterexampleAuthorization::ExactQualification,
                     )
                     .map_err(Answer)
             })

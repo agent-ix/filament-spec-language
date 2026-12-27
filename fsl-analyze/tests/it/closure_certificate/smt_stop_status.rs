@@ -29,6 +29,7 @@ enum LinkedTemporal {
     ComparisonStop { caller_deadline: bool },
     UnsealedComparison,
     Model(&'static [u8]),
+    PreparedModel(&'static [u8]),
     ProbeMismatch,
     ToolLost,
 }
@@ -72,7 +73,7 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
 
         let root = TestRoot::with_cancel(cancel);
         let mut exec = root.exec();
-        let bound = selected
+        let mut bound = selected
             .bind(&exec)
             .unwrap()
             .expect("the selected model subject binds");
@@ -92,7 +93,16 @@ impl fsl_analyze::provider::ExternalProvider for LinkedTemporal {
         }
         let status = match self {
             Self::ComparisonStop { .. } => SolverStatus::StoppedAtWallClockLimit,
-            Self::Model(model) => {
+            Self::Model(model) | Self::PreparedModel(model) => {
+                if matches!(self, Self::PreparedModel(_)) {
+                    let prepared = bound.prepare_legacy_temporal_queries(&mut exec).unwrap();
+                    let [(fsl_replay::SmtQueryKind::Unrolling { depth: 3 }, bytes)] =
+                        prepared.queries()
+                    else {
+                        panic!("one canonical query at the negotiated depth");
+                    };
+                    assert!(bytes.ends_with(b"(check-sat)\n"));
+                }
                 if let Some(candidate) = bound
                     .initial_model_counterexample(model, &mut exec)
                     .unwrap()
@@ -369,14 +379,19 @@ fn native_document_ignores_alternate_tool_in_edited_details() {
 #[test]
 #[trace("FR-950-AC-6", "FR-128-AC-20")]
 fn linked_temporal_model_refutation_requires_native_replay() {
-    let captured = LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 0))\n");
-    let result = linked_temporal_result("always[0,3] holds(c.value < 0)", captured);
-    assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
-    assert!(matches!(
-        &result.counterexamples[0].counterexample,
-        fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. }
-            if counterexample.initial_state == 0 && counterexample.prefix.is_empty()
-    ));
+    let captured = b"sat\n((define-fun s0.c.value () Int 0))\n";
+    for reply in [
+        LinkedTemporal::Model(captured),
+        LinkedTemporal::PreparedModel(captured),
+    ] {
+        let result = linked_temporal_result("always[0,3] holds(c.value < 0)", reply);
+        assert!(matches!(result.records[0].value(), TerminalValue::Refuted));
+        assert!(matches!(
+            &result.counterexamples[0].counterexample,
+            fsl_analyze::analyze::Counterexample::Temporal { counterexample, .. }
+                if counterexample.initial_state == 0 && counterexample.prefix.is_empty()
+        ));
+    }
     let foreign_state = linked_temporal_result(
         "always[0,3] holds(c.value < 0)",
         LinkedTemporal::Model(b"sat\n((define-fun s0.c.value () Int 2))\n"),

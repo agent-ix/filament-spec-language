@@ -39,6 +39,18 @@ pub struct BoundSmtProofRequest<'a> {
     smt_encoding: fsl_replay::SmtEncodingLimits,
     certificate_request: CertificateRequest<'a>,
     provider_binding: Option<(Arc<()>, fsl_replay::SmtProofBasis)>,
+    legacy_temporal_prepared: bool,
+}
+
+/// The canonical legacy query group prepared for one linked temporal item.
+pub struct PreparedLegacyTemporalQueries(Vec<(fsl_replay::SmtQueryKind, Vec<u8>)>);
+
+impl PreparedLegacyTemporalQueries {
+    /// The requested roles and canonical solver input, in execution order.
+    #[must_use]
+    pub fn queries(&self) -> &[(fsl_replay::SmtQueryKind, Vec<u8>)] {
+        &self.0
+    }
 }
 
 impl<'a> BoundSmtProofRequest<'a> {
@@ -107,6 +119,7 @@ impl<'a> BoundSmtProofRequest<'a> {
             smt_encoding: certificate_request.smt_encoding,
             certificate_request,
             provider_binding,
+            legacy_temporal_prepared: false,
         }))
     }
 
@@ -114,6 +127,55 @@ impl<'a> BoundSmtProofRequest<'a> {
     #[must_use]
     pub fn certificate_request(&self) -> &CertificateRequest<'a> {
         &self.certificate_request
+    }
+
+    /// Prepare every legacy FR-315 query of this linked request and authorize
+    /// its proof and counterexample contribution. Use these bytes for the run.
+    ///
+    /// # Errors
+    /// The request is unlinked, or a required query refused or stopped. A
+    /// partial group supplies no authorization.
+    #[implements("FR-950-AC-6")]
+    pub fn prepare_legacy_temporal_queries(
+        &mut self,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<PreparedLegacyTemporalQueries, fsl_replay::SmtEncodingRefusal> {
+        use fsl_replay::{SmtProofBasis, SmtQueryKind};
+
+        self.legacy_temporal_prepared = false;
+        let Some((_, basis)) = &self.provider_binding else {
+            return Err(fsl_eval::smt::Refusal::ItemForm {
+                form: "an unlinked temporal SMT request",
+            }
+            .into());
+        };
+        let roles = match *basis {
+            SmtProofBasis::BoundedComplete { depth } => vec![SmtQueryKind::Unrolling { depth }],
+            SmtProofBasis::Inductive { depth } => vec![
+                SmtQueryKind::InductionBase { depth },
+                SmtQueryKind::InductionStep { depth },
+            ],
+        };
+        let request = self.certificate_request();
+        let queries = roles
+            .into_iter()
+            .map(|role| {
+                fsl_replay::encode_smt_query(
+                    &request.subject,
+                    request.item,
+                    role,
+                    &request.smt_encoding,
+                    exec,
+                )
+                .map(|bytes| (role, bytes))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.legacy_temporal_prepared = true;
+        Ok(PreparedLegacyTemporalQueries(queries))
+    }
+
+    pub(crate) fn legacy_temporal_prepared(&self) -> bool {
+        self.legacy_temporal_prepared
     }
 
     pub(crate) fn belongs_to_provider_selection(&self, selection: &Arc<()>) -> bool {
@@ -171,6 +233,7 @@ pub struct TemporalSmtOutcomeEvidence {
     value: TemporalSmtEvidenceValue,
     cross_check_runs: Vec<CrossCheckRun>,
     provider_binding: Option<Arc<()>>,
+    legacy_temporal_prepared: bool,
 }
 
 /// A stop while copying the subject, or the later certificate settlement.
@@ -191,6 +254,11 @@ pub enum TemporalSmtEvidenceError {
 }
 
 impl TemporalSmtOutcomeEvidence {
+    pub(crate) fn needs_legacy_temporal_preparation(&self) -> bool {
+        !self.legacy_temporal_prepared
+            && matches!(self.value, TemporalSmtEvidenceValue::Proof { .. })
+    }
+
     pub(crate) fn belongs_to_provider_selection(&self, binding: &Arc<()>) -> bool {
         self.provider_binding
             .as_ref()
@@ -329,5 +397,6 @@ pub fn temporal_smt_outcome_evidence(
             .provider_binding
             .as_ref()
             .map(|(binding, _)| Arc::clone(binding)),
+        legacy_temporal_prepared: request.legacy_temporal_prepared,
     })
 }

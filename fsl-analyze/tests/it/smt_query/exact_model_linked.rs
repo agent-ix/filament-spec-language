@@ -10,6 +10,7 @@ use fsl_analyze::analyze::{
     Engine, Engines, ItemForm, ItemOptions, NegotiatedItem, SourceProvision, SubjectBinding,
     TemporalItem,
 };
+use fsl_analyze::model_check::smt::temporal_smt_outcome_evidence;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::provider::{
     ExactTemporalModelFailure, ExactTemporalModelInvocation, ExternalProvider, ProviderAnswer,
@@ -24,7 +25,8 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CounterexampleKind, CrossCheckRun, ModelCheckItem, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceSubject, ModelTraceValue, TemporalCounterexample, TerminalValue,
+    ModelTraceSubject, ModelTraceValue, SmtProofOutcome, SmtQueryKind, TemporalCounterexample,
+    TerminalValue,
 };
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
@@ -51,6 +53,66 @@ const SOLVER_MODEL: &[u8] = br"sat
 struct ExactProvider {
     executable: Option<OsString>,
     expected_grant: bool,
+}
+
+#[derive(Debug)]
+struct UnpreparedLegacyProvider;
+
+impl ExternalProvider for UnpreparedLegacyProvider {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        owner: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        let [proof, model] = request.items() else {
+            panic!("two checked linked temporal items");
+        };
+        let [ProviderTarget::Temporal(first), ProviderTarget::Temporal(second)] = request.targets()
+        else {
+            panic!("both items route to the linked temporal provider");
+        };
+        let caller = request.exec();
+        let mut exec =
+            EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
+        let first_bound = first.bind(&exec).unwrap().unwrap();
+        let bare_proof = SmtProofOutcome {
+            basis: first.proof_basis(),
+            certificate: None,
+        };
+        let evidence = temporal_smt_outcome_evidence(
+            &first_bound,
+            Ok(&bare_proof),
+            Vec::new(),
+            first.certificate_limits(),
+            owner,
+            &mut exec,
+        )
+        .expect("the control assembles a certificate-free result before admission");
+        let proof = request
+            .temporal_smt_answer(proof.index(), evidence)
+            .unwrap();
+
+        let second_bound = second.bind(&exec).unwrap().unwrap();
+        let candidate = second
+            .exact_model_qualification(&mut exec)
+            .unwrap()
+            .counterexample(SOLVER_MODEL, &mut exec)
+            .unwrap()
+            .expect("the same candidate would replay through the exact route");
+        let model = request
+            .temporal_smt_counterexample(
+                model.index(),
+                &second_bound,
+                SmtQueryKind::Unrolling { depth: 1 },
+                candidate,
+                CrossCheckRun::Absent {
+                    tool: "z3".to_owned(),
+                },
+            )
+            .unwrap();
+        Ok(vec![proof, model])
+    }
 }
 
 impl ExternalProvider for ExactProvider {
@@ -290,14 +352,17 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
     )
     .expect("ordinary linked registration still admits");
     let trusted = Engine::trusted_linked_smt(
-        descriptor,
-        tool,
+        descriptor.clone(),
+        tool.clone(),
         Box::new(ExactProvider {
             executable: std::env::var_os("FILAMENT_CVC5_BIN"),
             expected_grant: true,
         }),
     )
     .expect("the linked fixture registration admits");
+    let unprepared =
+        Engine::trusted_linked_smt(descriptor, tool, Box::new(UnpreparedLegacyProvider))
+            .expect("the legacy control uses the same linked registration");
     assert_eq!(lookalike.manifest_wire(), trusted.manifest_wire());
     let run = |engine| {
         let mut engines = Engines::fsl().expect("native FSL engines register");
@@ -362,6 +427,18 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
             .iter()
             .all(|record| matches!(record.value().native_value(), TerminalValue::Unsupported(_))),
         "{:?}",
+        denied.records
+    );
+    assert!(denied.counterexamples.is_empty());
+
+    let denied = run(unprepared);
+    assert_eq!(denied.records.len(), 2);
+    assert!(
+        denied
+            .records
+            .iter()
+            .all(|record| matches!(record.value().native_value(), TerminalValue::Unsupported(_))),
+        "the FSL legacy preparation must refuse both the bare proof and replayable model: {:?}",
         denied.records
     );
     assert!(denied.counterexamples.is_empty());
