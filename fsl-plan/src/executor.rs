@@ -20,7 +20,7 @@ use filament_exact::{
     RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
     Undefined, UnionValue, Value, ValueType,
 };
-use filament_semantic_value::catalog::{render_identity, CatalogCoded};
+use filament_semantic_value::catalog::{render_identity, CatalogCoded, UndefinedCoded};
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
@@ -106,7 +106,7 @@ pub enum Halt {
     /// A refusal from an evaluation family.
     FamilyRefused(Box<dyn CatalogCoded>),
     /// An undefined result from an evaluation family.
-    FamilyUndefined(Box<dyn CatalogCoded>),
+    FamilyUndefined(Box<dyn UndefinedCoded>),
     /// A collection operation could not evaluate an unavailable source value.
     FamilyIncomplete(Box<UnavailableObservation>),
     /// A backend invariant broke.

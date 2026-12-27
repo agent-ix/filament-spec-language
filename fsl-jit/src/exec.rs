@@ -51,7 +51,7 @@ pub(crate) enum Halt {
     ),
     /// A semantic undefined result owned by an evaluation family.
     FamilyUndefined(
-        Box<dyn filament_semantic_value::catalog::CatalogCoded>,
+        Box<dyn filament_semantic_value::catalog::UndefinedCoded>,
         ExpressionLocation,
         Box<StopRecord>,
     ),
