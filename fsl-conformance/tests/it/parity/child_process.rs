@@ -176,12 +176,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let corpus = inc_corpus_with_count(2);
-        let fspec = tempfile::tempdir().unwrap();
-        for (path, bytes) in filament_specification::published_files("proposals/") {
-            let path = fspec.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, bytes).unwrap();
-        }
+        let fspec = fsl_qualification::test_support::published_files_dir("proposals/");
         fs::write(
             corpus.path().join("call-seven.json"),
             br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"7"}],"value_limits":{}}"#,

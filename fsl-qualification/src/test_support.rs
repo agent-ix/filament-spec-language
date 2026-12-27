@@ -32,8 +32,8 @@ pub(crate) fn tempdir() -> TempDir {
     tempfile::tempdir_in(base).expect("temporary directory is available")
 }
 
-/// Materialize published files into scratch for qualification unit tests.
-pub(crate) fn published_files_dir(prefix: &str) -> TempDir {
+/// Materialize the pinned specification's files under `prefix` for qualification tests.
+pub fn published_files_dir(prefix: &str) -> TempDir {
     let directory = tempfile::tempdir().expect("a temporary FSpec view is available");
     for (path, bytes) in filament_specification::published_files(prefix) {
         let target = directory.path().join(path);
