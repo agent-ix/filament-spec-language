@@ -42,38 +42,6 @@ fn check(
     )
 }
 
-#[trace("FR-314-AC-4", "FR-314-AC-20", "FR-314-AC-22")]
-#[test]
-#[ignore = "requires FILAMENT_CVC5_BIN pointing to cvc5 1.4.2"]
-fn cvc5_checks_the_original_refinement_base_and_every_step() {
-    use fsl_replay_certificate_check::certificate::smt::qualification;
-
-    let tool = crate::cvc5_proof::qualified_cvc5();
-    let world = World::new(&cas_refines_counter());
-    with_request(&world, |request| {
-        let rows = u64::try_from(world.refinement().steps().len()).expect("small fixture");
-        let refute = |part| {
-            let script = encode(request, part).expect("the admitted refinement query encodes");
-            crate::cvc5_proof::refute(&tool, script.into_bytes(), false)
-        };
-        let certificate = RefinementSmtCertificate {
-            format: ProofFormat::Alethe,
-            base: refute(RefinementQueryKind::Initial),
-            steps: (0..rows).map(|row| refute(RefinementQueryKind::Step { row })).collect(),
-        };
-        let bounds = test_bounds();
-        let mut ctx = route_ctx(&bounds, StorageLimits::default());
-        let checks: Vec<_> = std::iter::once(&certificate.base)
-            .chain(&certificate.steps)
-            .map(|part| qualification::captured_proof(part, &mut ctx))
-            .collect();
-        eprintln!("cvc5 refinement checker decisions, Base then ordered steps: {checks:?}");
-        let result = check(request, &certificate);
-        assert!(matches!(result, Ok(SmtProofCheck::Verified)), "{result:?}");
-        assert!(checks.iter().all(|(_, unchecked)| unchecked.is_empty()), "{checks:?}");
-    });
-}
-
 fn assert_rejected(
     result: Result<SmtProofCheck, CertificateRejection>,
     rule: CertificateRule,

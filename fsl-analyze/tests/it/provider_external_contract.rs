@@ -688,19 +688,24 @@ fn holding_division_query() -> Vec<u8> {
     bytes
 }
 
-#[path = "../../../tests/support/cvc5_proof.rs"]
-mod cvc5_proof;
-
 #[trace("FR-1065-AC-3")]
 #[test]
-#[ignore = "requires FILAMENT_CVC5_BIN pointing to cvc5 1.4.2"]
+#[ignore = "requires the budgeted cvc5 1.4.2 capture in FSL_CVC5_DIVISION_CAPTURE"]
 fn cvc5_checks_the_original_definedness_query_for_guarded_division() {
+    use fsl_replay::QueryPart;
     use fsl_replay_certificate_check::certificate::smt::{qualification, SmtProofCheck};
 
-    let proof = cvc5_proof::refute(&cvc5_proof::qualified_cvc5(), holding_division_query(), false);
+    let directory =
+        std::path::PathBuf::from(std::env::var_os("FSL_CVC5_DIVISION_CAPTURE").unwrap());
+    let proof = qualification::read_capture(&directory, "division", "query.smt2");
+    assert_eq!(proof.query, holding_division_query());
     let root = crate::route::TestRoot::with_cancel(&Cancel::new());
-    let (result, unchecked) = qualification::captured_proof(&proof, &mut root.exec());
-    assert!(matches!(result, SmtProofCheck::Verified), "{result:?}: {unchecked:?}");
+    let (result, unchecked) =
+        qualification::captured_proof(QueryPart::Unrolling, &proof, &mut root.exec());
+    assert!(
+        matches!(result, SmtProofCheck::Verified),
+        "{result:?}: {unchecked:?}"
+    );
     assert!(unchecked.is_empty(), "{unchecked:?}");
 }
 

@@ -11,23 +11,27 @@ pub(in crate::certificate) fn unchecked_rules(
 ) -> Result<Vec<(u64, String)>, Interrupt> {
     let mut rules = Vec::new();
     for (index, command) in (0_u64..).zip(&proof.commands) {
-        if command.judge(query, ctx)? == Check::Undecided {
-            let CommandKind::Step(step) = &command.kind else {
-                unreachable!("only a proof step can have an unchecked rule");
-            };
-            let detail = matches!(&*step.rule, "rare_rewrite" | "hole")
-                .then(|| step.args.first())
-                .flatten()
-                .and_then(|arg| match &**arg {
-                    Term::Symbol(name) => Some(name.trim_matches('"')),
-                    _ => None,
-                });
-            let name = match detail {
-                Some(detail) => format!("{} ({detail})", step.rule),
-                None => step.rule.to_string(),
-            };
-            rules.push((index, name));
+        if command.judge(query, ctx)? != Check::Undecided {
+            continue;
         }
+        let name = match &command.kind {
+            CommandKind::Assume { .. } => "assume".to_owned(),
+            CommandKind::Anchor => "anchor".to_owned(),
+            CommandKind::Define => "define-fun".to_owned(),
+            CommandKind::Step(step) => {
+                let detail = match (&*step.rule, step.args.first().map(|arg| &**arg)) {
+                    ("rare_rewrite" | "hole", Some(Term::Symbol(name))) => {
+                        Some(name.trim_matches('"'))
+                    }
+                    _ => None,
+                };
+                match detail {
+                    Some(detail) => format!("{} ({detail})", step.rule),
+                    None => step.rule.to_string(),
+                }
+            }
+        };
+        rules.push((index, name));
     }
     Ok(rules)
 }
