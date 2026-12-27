@@ -259,11 +259,11 @@ fn oracle_levels(case: &serde_json::Value) -> Vec<i64> {
         .collect()
 }
 
-/// IR-1783 X7: the FR-327-AC-1 prefix is sent through the evaluator and
-/// monitor for both finite false-extension profiles. The final all-true
-/// prefix only fails when closed, which distinguishes terminal extension
-/// from a bad prefix already observed by the monitor.
-#[trace("TC-1299", "FR-504-AC-7")]
+/// IR-1783: published prefix vectors go through the evaluator and monitor for
+/// both finite false-extension profiles. The all-true prefix only fails when
+/// closed, which distinguishes terminal extension from a bad prefix already
+/// observed by the monitor.
+#[trace("FR-338-AC-6")]
 #[test]
 fn published_profile_boundary_vectors_match_temporal_trace() {
     let oracle = published_oracle();
