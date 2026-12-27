@@ -2,11 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
-use filament_eval::{FamilyOutcome, StopAtStep};
+use filament_eval::{FamilyOutcome, StopAtStep, StopRecord};
 use filament_exact::{Bounds, CancelCause, Outcome, Refusal, SemanticStop, Stop};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_eval::value::{CheckedPackageEvaluation, IntegerColumn, IntegerSubtotal};
+use fsl_eval::value::{CheckedPackageEvaluation, ClauseEvaluation, IntegerColumn, IntegerSubtotal};
+use fsl_foundation::QualifiedName;
 use fsl_jit::evaluate_clause_with_population_columns;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -15,13 +17,13 @@ use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::{ObservedRead, ReadLog};
 use fsl_semantics::model::observation::{
     admit_observations, AdmissionFailure, AdmittedObservations, AnchorKind, ClauseFacts,
-    ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, Provisions,
-    SelectedAnchor, SelectedObject,
+    ClauseSelection, ClauseSelectionInput, DocumentProvision, DocumentRef, ObservationLimits,
+    Provisions, SelectedAnchor, SelectedObject,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::common::{fixture_bounds, fixture_storage, name, with_ctx, ROOMY};
+use crate::common::{fixture_bounds, fixture_storage, name, rendered, with_ctx, Rendered, ROOMY};
 
 #[path = "../../../fsl-semantics/tests/support/named_population.rs"]
 mod fixture;
@@ -29,6 +31,13 @@ mod fixture;
 struct Assessment {
     package: CheckedPackage,
     model: ModelPackageInput,
+}
+
+const CLAUSE: &str = "TotalIs4096";
+
+struct Snapshot {
+    document: DocumentRef,
+    documents: DocumentProvision,
 }
 
 impl Assessment {
@@ -58,9 +67,64 @@ impl Assessment {
         missing: Option<usize>,
         complete: bool,
     ) -> Result<AdmittedObservations, AdmissionFailure> {
-        let ident = fixture::ident;
+        self.admit_snapshot(clause_name, &Snapshot::new(rows, missing, complete))
+    }
+
+    fn admit_snapshot(
+        &self,
+        clause_name: &str,
+        snapshot: &Snapshot,
+    ) -> Result<AdmittedObservations, AdmissionFailure> {
         let graph = self.package.checker_record();
         let clause = graph.checked().state_clause(clause_name).unwrap();
+        let bounds = fixture_bounds();
+        let storage = fixture_storage();
+        admit_observations(
+            graph.checked().model_selections(),
+            graph.scope().types(),
+            &ClauseFacts {
+                identity: clause.identity().clone(),
+                kind: clause.kind(),
+                context: clause.context().clone(),
+                operation: None,
+                operations: graph
+                    .scope()
+                    .operations()
+                    .checked_copy(bounds, storage)
+                    .unwrap(),
+                named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+                read_members: None,
+            },
+            &self.model,
+            ModelNormalizationLimits::default(),
+            &Provisions {
+                snapshots: &snapshot.documents,
+                invocations: &BTreeMap::new(),
+            },
+            &ClauseSelection {
+                name: clause_name.to_owned(),
+                input: ClauseSelectionInput::Current {
+                    snapshot: snapshot.document.clone(),
+                    anchor: SelectedAnchor {
+                        kind: AnchorKind::Handler,
+                        name: "validate".to_owned(),
+                    },
+                    self_object: Some(SelectedObject {
+                        population: PopulationKey::decode(fixture::ident("counters")),
+                        key: "r000000".to_owned(),
+                    }),
+                },
+            },
+            ObservationLimits::default(),
+            bounds,
+            storage,
+        )
+    }
+}
+
+impl Snapshot {
+    fn new(rows: usize, missing: Option<usize>, complete: bool) -> Self {
+        let ident = fixture::ident;
         let objects = (0..rows)
             .map(|row| {
                 let mut fields = json!({"link": {"absent": {}}});
@@ -84,68 +148,182 @@ impl Assessment {
             ]
         }))
         .unwrap();
-        let snapshot = DocumentRef {
+        let document = DocumentRef {
             authority: "test".to_owned(),
             identity: "current".to_owned(),
         };
-        let bounds = fixture_bounds();
-        let storage = fixture_storage();
-        admit_observations(
-            graph.checked().model_selections(),
-            graph.scope().types(),
-            &ClauseFacts {
-                identity: clause.identity().clone(),
-                kind: clause.kind(),
-                context: clause.context().clone(),
-                operation: None,
-                operations: graph
-                    .scope()
-                    .operations()
-                    .checked_copy(bounds, storage)
-                    .unwrap(),
-                named_populations: fsl_semantics::source::state_clause_named_reads(clause),
-                read_members: None,
-            },
-            &self.model,
-            ModelNormalizationLimits::default(),
-            &Provisions {
-                snapshots: &BTreeMap::from([(snapshot.clone(), bytes)]),
-                invocations: &BTreeMap::new(),
-            },
-            &ClauseSelection {
-                name: clause_name.to_owned(),
-                input: ClauseSelectionInput::Current {
-                    snapshot,
-                    anchor: SelectedAnchor {
-                        kind: AnchorKind::Handler,
-                        name: "validate".to_owned(),
-                    },
-                    self_object: Some(SelectedObject {
-                        population: PopulationKey::decode(ident("counters")),
-                        key: "r000000".to_owned(),
-                    }),
-                },
-            },
-            ObservationLimits::default(),
-            bounds,
-            storage,
-        )
+        Self {
+            documents: BTreeMap::from([(document.clone(), bytes)]),
+            document,
+        }
     }
 }
 
 fn attach_read_log(mut observations: AdmittedObservations) -> (AdmittedObservations, ReadLog) {
-    let log = ReadLog::new();
-    let current = observations.current.as_mut().unwrap();
-    current.environment = current.environment.clone().with_read_log(log.clone());
+    let log = reset_read_log(&mut observations);
     (observations, log)
 }
 
-fn ordered_reads(evaluation: &fsl_eval::value::ClauseEvaluation) -> Vec<String> {
+fn reset_read_log(observations: &mut AdmittedObservations) -> ReadLog {
+    let log = ReadLog::new();
+    let current = observations.current.as_mut().unwrap();
+    current.environment = current.environment.clone().with_read_log(log.clone());
+    log
+}
+
+fn ordered_reads(evaluation: &ClauseEvaluation) -> Vec<String> {
     evaluation
         .reads()
         .iter()
         .map(|read| format!("{read:?}"))
         .collect()
+}
+
+#[derive(Clone, Copy)]
+struct SampleTimes {
+    admission: Duration,
+    evaluation: Duration,
+    evidence: Duration,
+    total: Duration,
+}
+
+#[derive(Debug, PartialEq)]
+struct SampleEvidence {
+    completed: Option<bool>,
+    result: Rendered,
+    stop: Option<Box<StopRecord>>,
+    receiver: String,
+    ordered_reads: Vec<String>,
+    object_reads: Vec<ObservedRead>,
+}
+
+fn measure(
+    assessment: &Assessment,
+    clause: &QualifiedName,
+    snapshot: &Snapshot,
+    reused: Option<&mut AdmittedObservations>,
+    parallel: bool,
+) -> (SampleTimes, SampleEvidence) {
+    let start = Instant::now();
+    let mut fresh;
+    let (observations, admission) = match reused {
+        Some(observations) => (observations, Duration::ZERO),
+        None => {
+            fresh = assessment
+                .admit_snapshot(CLAUSE, snapshot)
+                .expect("the complete snapshot admits");
+            (&mut fresh, start.elapsed())
+        }
+    };
+
+    let evaluation_start = Instant::now();
+    let log = reset_read_log(observations);
+    let bounds = crate::common::bounds(ROOMY);
+    let evaluated = with_ctx(&bounds, None, |ctx| {
+        if parallel {
+            evaluate_clause_with_population_columns(&assessment.package, clause, observations, ctx)
+        } else {
+            assessment
+                .package
+                .evaluate_clause(clause, observations, ctx)
+        }
+    })
+    .expect("the admitted clause evaluates");
+    let evaluation = evaluation_start.elapsed();
+
+    let evidence_start = Instant::now();
+    let completed = evaluated.completed_boolean();
+    let receiver = format!("{:?}", evaluated.receiver_path());
+    let ordered_reads = ordered_reads(&evaluated);
+    let object_reads = log.reads();
+    let rendered = rendered(Ok(evaluated.evaluation));
+    let evidence = SampleEvidence {
+        completed,
+        result: rendered.result,
+        stop: rendered.stop,
+        receiver,
+        ordered_reads,
+        object_reads,
+    };
+    (
+        SampleTimes {
+            admission,
+            evaluation,
+            evidence: evidence_start.elapsed(),
+            total: start.elapsed(),
+        },
+        evidence,
+    )
+}
+
+fn report_medians(label: &str, samples: &[SampleTimes]) {
+    let median = |phase: fn(&SampleTimes) -> Duration| {
+        let mut times: Vec<_> = samples.iter().map(phase).collect();
+        times.sort_unstable();
+        times[times.len() / 2]
+    };
+    eprintln!(
+        "{label}: admission {:?}, evaluation {:?}, evidence {:?}, total {:?}",
+        median(|times| times.admission),
+        median(|times| times.evaluation),
+        median(|times| times.evidence),
+        median(|times| times.total),
+    );
+}
+
+#[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
+#[test]
+#[ignore = "paired benchmark of checked named-object snapshot assessment"]
+fn named_object_sum_paired_measurement() {
+    let cold = Instant::now();
+    let assessment = Assessment::new();
+    let clause = name(CLAUSE);
+    eprintln!(
+        "model and clause check/link {:?}, host parallelism {:?}",
+        cold.elapsed(),
+        std::thread::available_parallelism(),
+    );
+
+    for rows in [16, 4096] {
+        let snapshot = Snapshot::new(rows, None, true);
+        let bytes = snapshot.documents[&snapshot.document].len();
+        eprintln!("{rows} rows, {bytes} snapshot bytes, one required integer field");
+        let (serial, expected) = measure(&assessment, &clause, &snapshot, None, false);
+        let (parallel, actual) = measure(&assessment, &clause, &snapshot, None, true);
+        assert_eq!(actual, expected);
+        assert_eq!(expected.completed, Some(rows == 4096));
+        assert_eq!(
+            expected
+                .object_reads
+                .iter()
+                .filter(|read| matches!(read, ObservedRead::Field { .. }))
+                .count(),
+            rows,
+        );
+        report_medians("first native serial sample", &[serial]);
+        report_medians("first opt-in CPU columns sample", &[parallel]);
+
+        for reuse in [false, true] {
+            let mut live = reuse.then(|| assessment.admit_snapshot(CLAUSE, &snapshot).unwrap());
+            let mut serial = Vec::new();
+            let mut parallel = Vec::new();
+            for pair in 0..11 {
+                for enabled in [pair % 2 == 1, pair % 2 == 0] {
+                    let (times, actual) =
+                        measure(&assessment, &clause, &snapshot, live.as_mut(), enabled);
+                    assert_eq!(actual, expected);
+                    if enabled {
+                        parallel.push(times);
+                    } else {
+                        serial.push(times);
+                    }
+                }
+            }
+            eprintln!("{rows} rows, reuse {reuse}, 11 pairs");
+            report_medians("native serial", &serial);
+            report_medians("opt-in CPU columns", &parallel);
+        }
+    }
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2", "FR-1077-AC-3")]
