@@ -9747,12 +9747,12 @@ fn timed_body_operands(
     }
 }
 
-/// Whether `content` is an integer or decimal range, whose path retains both
-/// endpoint texts even when they are equal (FSpec FR-322).
+/// Ordered endpoint text is retained even when both bounds are equal.
 #[ix_trace_rs::string_edge]
 fn retains_bound_text(content: &NodeContent) -> bool {
+    const RANGE_FORMS: [&str; 3] = ["integer_range", "decimal_range", "collection_bounds"];
     content.node_tag == NodeTag::BoundedDomain
-        && matches!(content.semantic_form, "integer_range" | "decimal_range")
+        && RANGE_FORMS.contains(&content.semantic_form)
 }
 
 /// Whether `content` is a `carried_quantity` scalar type (the FR-322 wire

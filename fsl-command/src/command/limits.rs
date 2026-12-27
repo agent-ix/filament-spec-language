@@ -395,6 +395,7 @@ impl CommandLimits {
 
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
     #[implements("FR-255-AC-49")]
+    #[implements("FR-255-AC-82")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
         // These counters belong to the removed work-budget interface. Keep
         // them out even when an underlying engine or emission catalog still
@@ -554,6 +555,7 @@ impl CommandLimits {
     #[implements("FR-281-AC-26")]
     #[implements("FR-224-AC-9")]
     #[implements("FR-255-AC-49")]
+    #[implements("FR-255-AC-82")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         #[cfg(feature = "test-support")]
         {
@@ -568,6 +570,7 @@ impl CommandLimits {
         };
         caller.spine.model = limits.subject.normalization;
         caller.spine.imports = limits.read;
+        caller.engines.analysis_packing_workspace_bytes = limits.engines.packing_workspace_bytes();
         self.apply(&mut caller);
         limits.value = caller.value;
         limits.evaluation.live_occurrences = caller.live_occurrences;
@@ -583,7 +586,15 @@ impl CommandLimits {
         // The model-check clause-root read-back runs under the caller's
         // `i2.*` bounds, carried beside `emit.output_bytes` (FR-255-AC-24).
         limits.subject.emit = limits.subject.emit.with_read(limits.read);
+        if let Some(bytes) = caller.engines.analysis_packing_workspace_bytes {
+            limits
+                .engines
+                .set(Setting::AnalysisPackingWorkspaceBytes, bytes);
+        }
         for (setting, bound) in &self.stage {
+            if *setting == Setting::AnalysisPackingWorkspaceBytes {
+                continue;
+            }
             limits.engines.set(*setting, *bound);
             match setting {
                 Setting::ExpansionMaxCandidates => limits.subject.expansion.max_candidates = *bound,
@@ -623,16 +634,20 @@ impl CommandLimits {
 
     /// The replay request's `stage_limits` and value limits with each set
     /// setting replacing the request's entry for it.
+    #[implements("FR-255-AC-82")]
     pub(super) fn apply_to_replay(
         &self,
         stage_limits: &mut BTreeMap<String, u64>,
         value: &mut filament_exact::ValueLimits,
     ) {
         for (setting, bound) in &self.stage {
-            // The reader bound is an argument, not a request member.
+            // The reader and deadline are route arguments. Packing applies
+            // to the producing search only.
             if !matches!(
                 setting,
-                Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+                Setting::ReplayInputBytes
+                    | Setting::EvaluationDeadlineMs
+                    | Setting::AnalysisPackingWorkspaceBytes
             ) {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
@@ -974,6 +989,40 @@ mod tests {
                 Some(777)
             );
         }
+    }
+
+    #[trace("TC-721", "FR-255-AC-82")]
+    #[test]
+    fn packing_workspace_reaches_analysis_and_stays_out_of_replay_overrides() {
+        use fsl_analyze::analyze::DeadlineSupply;
+
+        let packing = Setting::AnalysisPackingWorkspaceBytes;
+        for mut caller in [CommandLimits::analyze(), monitor()] {
+            let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+            let other_search_options = limits.effective_model_check_search();
+            assert_eq!(limits.engines.packing_workspace_bytes(), None);
+            for bytes in [0, 4096, u64::MAX] {
+                caller
+                    .set(packing, bytes)
+                    .expect("analysis accepts packing");
+                caller.apply_to_analyze(&mut limits);
+                limits
+                    .engines
+                    .admit_bounds()
+                    .expect("the capacity is not a search count");
+                assert_eq!(limits.engines.packing_workspace_bytes(), Some(bytes));
+                assert_eq!(limits.effective_model_check_search(), other_search_options);
+                let mut replay_limits = BTreeMap::new();
+                let mut value = fsl_replay_base::limits::default_value_limits();
+                caller.apply_to_replay(&mut replay_limits, &mut value);
+                assert!(replay_limits.is_empty());
+            }
+        }
+        assert!(CommandLimits::replay().set(packing, 4096).is_err());
+        assert!(CommandLimits::generate().set(packing, 4096).is_err());
+        let mut ordinary_monitor = monitor();
+        ordinary_monitor.set(packing, 4096).unwrap();
+        assert!(ordinary_monitor.require_no_routed_only().is_err());
     }
 
     /// FR-255-AC-49: the accepted setting names include optional engine bounds.

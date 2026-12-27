@@ -3,3 +3,4 @@
 
 mod integer_sum;
 mod lowering;
+mod walk;

@@ -1,15 +1,15 @@
 ---
-id: ADR-046
+id: ADR-047
 org: agent-ix
 title: "Accelerate packed finite workloads on the GPU"
 type: ADR
 relationships:
   - { target: ix://agent-ix/filament-spec-language/ADR-029, type: relates_to }
   - { target: ix://agent-ix/filament-spec-language/ADR-021, type: relates_to }
-  - { target: ix://agent-ix/filament-spec-language/FR-1070, type: realizes_requirement }
+  - { target: ix://agent-ix/filament-spec-language/FR-1095, type: realizes_requirement }
   - { target: ix://agent-ix/filament-spec-language/FR-1072, type: realizes_requirement }
 ---
-# ADR-046: Accelerate packed finite workloads on the GPU
+# ADR-047: Accelerate packed finite workloads on the GPU
 
 ## Status
 

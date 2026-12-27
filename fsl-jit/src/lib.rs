@@ -17,19 +17,20 @@
 //! Generated code reaches the kernel only through the shims of `exec`.
 //! The crate denies unsafe code outside the isolated executable-memory module.
 
+mod emit_plan;
 #[allow(unsafe_code)]
 mod exec;
-mod emit_plan;
 mod invariant;
 mod kernel;
+mod operand_pool;
 mod population_column;
 mod prepared;
 mod shim;
 
 pub use fsl_plan::coverage;
-pub use prepared::{CallableEntry, Jit, PreparedJit};
 #[cfg(feature = "test-support")]
 pub use prepared::CallCheckpoint;
+pub use prepared::{CallableEntry, Jit, PreparedJit};
 
 /// Evaluate a checked state clause with optional CPU column reduction. All
 /// field reads and clause evidence are produced by the native evaluator.
@@ -51,6 +52,8 @@ pub fn evaluate_clause_with_population_columns(
     )
 }
 
+#[cfg(all(feature = "test-support", target_arch = "x86_64"))]
+pub use emit_plan::take_call_audit_counts_for_test;
 #[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;
 #[cfg(feature = "test-support")]

@@ -3,6 +3,7 @@
 //! private to this module. Original typed writes preserve untouched origin
 //! custody; arbitrary `state_mut` access drops that custody and the memo.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod preparation;
@@ -14,7 +15,7 @@ use fsl_semantics::model::object_environment::{
     ObjectEnvironment, ReferenceOriginIndices, ReferenceOriginWrites,
 };
 use fsl_semantics::model::observation::SelectedAnchor;
-use fsl_semantics::model::state::ModelState;
+use fsl_semantics::model::state::{ModelState, StateObjects};
 use ix_trace_rs::implements;
 
 use super::{walk, ModelStateProvenance, StepEffect};
@@ -127,6 +128,15 @@ impl ModelSimState {
         self.origin_indices
             .as_ref()
             .map(|indices| (indices, self.origin_writes.as_ref()))
+    }
+
+    /// Test-only borrowed view of the original index and write-mask owners.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn product_test_origin_custody(
+        &self,
+    ) -> Option<(&ReferenceOriginIndices, Option<&Arc<ReferenceOriginWrites>>)> {
+        self.origin_custody()
     }
 
     /// Clone the exact unchanged original state while removing only effect
@@ -289,6 +299,15 @@ impl ModelSimState {
     /// The closed population state, owned.
     pub(super) fn into_state(self) -> ModelState {
         self.state
+    }
+
+    /// Access the outer directory without changing the state's metadata.
+    /// The product archive is responsible for returning the original handles
+    /// before publishing a restored state.
+    pub(super) fn population_directory(
+        &mut self,
+    ) -> &mut BTreeMap<DeclarationKey, Arc<StateObjects>> {
+        &mut self.state.populations
     }
 
     /// The memoized canonical key, made by `encode` from the state when none

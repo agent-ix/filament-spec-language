@@ -100,7 +100,7 @@ pub struct ModelCheckRequest<'a> {
     pub item: ModelCheckItem<'a>,
     pub max_depth: Option<usize>,           // the search horizon k
     pub max_live_instances: Option<u64>,    // FR-209: method bound
-    pub workers: usize,                     // FR-101 "Workers": setting `model_check.workers`, default 1
+    pub workers: usize,                     // Own worker rule and FR-255: `model_check.workers`, default 1
     pub fingerprint: Option<FingerprintOptions>, // None is exact state-key identity
     pub spill_memory_ceiling_bytes: Option<u64>,   // None keeps frontier and seen set in memory
     pub max_store_buffer: Option<u64>,      // FR-225: method bound

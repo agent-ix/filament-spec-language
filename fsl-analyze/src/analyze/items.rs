@@ -331,6 +331,7 @@ fn settle_model_item_inner(
             request,
             stutter_closure,
             &retained,
+            engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,
         )
@@ -340,6 +341,7 @@ fn settle_model_item_inner(
             request,
             stutter_closure,
             &retained,
+            engines.packing_workspace_bytes(),
             &mut accounting,
             &mut exec,
         )

@@ -7,6 +7,8 @@ mod admit;
 mod emit;
 mod integer_sum;
 mod named_sum;
+/// Compiled CPU and CUDA providers for checked sampled walks.
+pub mod walk;
 
 pub use integer_sum::{IntegerSumError, IntegerSumKernel, PreparedIntegerSumKernel};
 pub use named_sum::{

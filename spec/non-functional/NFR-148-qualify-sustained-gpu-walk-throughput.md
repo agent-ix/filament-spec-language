@@ -25,8 +25,9 @@ after charging all data movement and the requested output.
 ## Verification
 
 Screen both 64-step and 1,024-step walks at 128, 1,440 and approximately
-100,000 independent traces. Use final-state-only output for this synthetic
-screen. Repeat on a bounded FSL workload with the existing sampler and its
+100,000 independent traces. Use compact output for this synthetic screen:
+the endpoint and, when the fixture evaluates a visited-state property, its
+verdict. Repeat on a bounded FSL workload with the existing sampler and its
 actual requested output before accepting a product route. Compare against
 the faster tuned serial or admitted multicore baseline on the same host.
 If warm GPU batches save time, divide the added cold setup cost by the
