@@ -32,44 +32,66 @@ statistical runs stay small (`max_samples` at most 1,000) so the case is cheap. 
 step runs the same request with `workers` 1, 2, 4 and 64 and compares the
 results, except where it says otherwise.
 
-1. Admit a closed finite subject with at least 200 reachable states and
-   some findings. Run the subject through the serial interpretation and
-   the parallel entry. Use scheduler instrumentation to make a higher
-   canonical position complete first, outside the checked operations.
+1. Admit a closed subject with states 0 through 200. A guarded offset
+   rule explores 0 through 200 from the sole initial state 0. Additional
+   guarded rules produce findings and a branching frontier. Run the
+   subject through the eager serial interpreter and the parallel entry.
+   Use scheduler instrumentation to make a higher canonical position
+   complete first, outside the checked operations.
 2. Request `workers` 0. Use the same entry with `workers` 4 and
    `max_states` 5 on a wide subject. Record starts, merges, discards
    and the canonical key of the refused successor.
 3. Run a wide subject with `max_states` and `max_transitions` stops,
-   and a subject with two provisional stops whose later slot finishes
-   first. Set a caller allowance to admit the earlier slot's first
-   recorded charge and deny its next charge. Record the serial and
-   parallel denial site, dispatch, frames, setting, bound, requested
-   amount and final charge totals. Give the later slot a distinct
-   charge and finding to test discard.
+   and a subject with two distinct declared stops whose later slot
+   finishes first. Use a first stopping head whose rule enters a frame,
+   dispatches, acquires four builder bytes, dispatches again, resizes
+   the builder slot to seven bytes, releases it, then leaves the frame.
+   Let `L` be caller builder storage already held at the start of the
+   rule. Set the bound to `L + 6`. Use the eager interpreter that
+   executes and checks each effect directly without staging or replay.
+   Compare the public parallel stop detail to that result and to the
+   hand-derived denial at zero-based effect 4, dispatch 2 in an
+   otherwise fresh execution, one local frame and needed `L + 7`.
+   Give a later slot a distinct charge and finding and force its
+   provisional completion first. Repeat the lease check using the
+   pending owner and verify that it reports the pending setting.
 4. With four workers, cancel via the caller's poll at a known merge
    boundary with later slots outstanding. Compare the serial run at the
    same boundary. Exercise another evaluation using the original caller
-   context after the poll-only cancellation.
-5. Through the probe, on each explorer (`explore_request`, `explore_request_parallel`, the FR-126 and FR-142 product explorers): a constant hash, over 100 distinct states and over two initial states with equal hashes and different keys; then two other hash functions.
+   context after the poll-only cancellation. Separately run step 3 with
+   an injected `StopAtStep` on the second dispatch. Compare that
+   returned interruption detail with the eager serial run and verify
+   the later resize is not reached.
+5. Through the probe, on each explorer (`explore_request`, `explore_request_parallel` with a closed scalar subject, and the FR-126 and FR-142 product explorers): a constant hash, over 100 distinct states and over two initial states with equal hashes and different keys; then two other hash functions.
 6. Pack and unpack every reachable state of a finite system and compare every pair
    of 200 states, including `float64` zero and negative zero and each end of
    a declared integer range; then a state with a value outside the layout.
-7. On each explorer that has a `PackedLayout` (FR-101-AC-22), `Packing::Auto` and `Packing::Off`, and replay of each run's trace against the other.
+7. Run the typed products of FR-126 and FR-142 with `Packing::Auto` and
+   `Packing::Off`. Observe typed retention and restore on Auto and replay
+   each run's trace against the other. Run an opaque serial subject
+   and a closed scalar parallel subject in both modes to check that
+   they use the ordinary representation.
 8. `check_model` over the `Counter` subject with a violated claim, a holding
    claim with a certificate and a claim stopped by `max_states` 5; with
    `max_candidates` set so the one-worker run stops at its seventh expanded
    state, with a later state made to finish first; with a delayed cancel;
    and with `workers` 0.
 9. `NoFault` with Okamoto at `max_samples` 1,000; `P95` with SPRT held undecided through 100 counted samples and at `max_samples` 100, using a sampler double that finishes higher trace indices first; a delayed cancel with `workers` 4; `workers` 0.
-10. Compile a negative control that passes an arbitrary `Sync`
-    `TransitionSystem` to the parallel entry, plus one attempting to
-    construct an admitted subject with a captured budget callback.
-    Compile a positive control for checked finite operation data and
-    run the budget-reading system through the serial entry.
-11. Run a checked subject with staging sufficient for one complete slot
-    but below the requested width, then with capacity below the
-    first-slot minimum. Observe maximum simultaneous reserved staging
-    bytes and compare caller logical charges to the serial reference.
+10. Use `CheckedParallelSubject::admit` to admit valid finite operation
+    data. Run negative data cases for each invalid rule or initial
+    condition. Check arithmetic overflow in the sizing verifier with
+    counts above its representable envelope. Compile type controls
+    that replace the valid subject with an arbitrary `Sync`
+    `TransitionSystem`, a captured callback, a direct budget owner and
+    a nested input carrying a budget owner. The positive compile control
+    uses the same visible constructors, imports and modules. Run the
+    budget-reading system through the existing serial entry.
+11. Use `ParallelWorkspace::from_buffer` with a buffer of exactly one
+    envelope and again with one byte less. Include a later head whose
+    staging demand reaches the envelope, and verify the same
+    reusable slot covers it. Observe peak reserved staging and exact
+    caller charges. Under the smaller buffer also check an empty
+    frontier and a no-expand horizon, which take no slot.
 
 Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
 
@@ -84,29 +106,37 @@ Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
   none rerun, and at most three start beyond the interrupted parent's
   canonical position.
 - Step 3: the same limit and value, stopped state, cause and frontier
-  for every count. The logical denial, diagnostic and charge totals
-  match the serial prefix. The later slot contributes no charge,
-  refusal, successor or finding.
+  for every count. The returned denial detail matches the serial
+  reference and the hand-derived charge and dispatch sequence. The
+  successful temporary lease and frame are gone after the stop. The
+  later slot contributes no charge, refusal, successor or finding.
 - Step 4: `Cancelled` with the stats, findings and frontier of the
   serial run cancelled after `n` merges. Only the caller invoked
   the poll, no skipped-slot effect reached the caller, staging is
-  reclaimed and the follow-up evaluation still uses its original
-  live cancellation handle.
+  reclaimed and the follow-up evaluation succeeds under the original
+  handle with unchanged cause and tripped fields. The named dispatch
+  interruption exposes effect 3 and dispatch 2 in the head's rule,
+  with the local frame and no resize denial. No later slot commits.
 - Step 5: `Stats.states` 100 and results equal to the default hash's;
   both initial states admitted.
 - Step 6: `unpack(pack(s))` equals `s`, with equal canonical key bytes;
   equal packed forms exactly when key bytes are equal; zero and negative
   zero stay two states; the out-of-layout state coalesces by key bytes.
 - Step 7: byte-equal results, no packed form in any output, replay succeeds
-  both ways.
+  both ways on both typed products. The opaque and scalar controls retain
+  the ordinary representation under both probe modes.
 - Step 8: equal verdict, counterexample, certificate bytes and stop for
   every count; the same `MaxCandidates` stop at the seventh state; `Stopped{Cancelled, None}`
   with counts and frontier of a one-worker prefix for the delayed cancel; the `workers` 0 refusal.
 - Step 9: the Okamoto run is a preflight stop with required N 9,210,341 and zero samples/draws; byte-equal SPRT results and provenance; the `max_samples` 100 run counts no sample beyond trace index 99; the cancelled run equals the one-worker result at its trace index; the refusal.
-- Step 10: both negative controls fail on the parallel subject type
-  boundary. The positive controls compile and the serial system still
-  reads its original budget.
-- Step 11: the one-slot run has the serial result and logical
-  charges. Its live staging never exceeds the workspace. Below
-  first-slot capacity no expansion starts and every positive
-  worker count receives the same staging refusal.
+- Step 10: invalid data produces the expected typed subject refusals,
+  indexed to the offending input as applicable. Each compile failure
+  identifies the parallel subject or closed input type, and the positive
+  control compiles. The serial system still reads its original budget.
+- Step 11: the one-slot run has the serial result and logical charges.
+  Its live reservations never exceed the workspace, including the
+  later head. At one byte short, `NotSimulated::ParallelWorkspace`
+  reports `available = needed - 1` and the full envelope as `needed`
+  with the expected catalog fields and code. No expansion starts or
+  charges a caller budget. Empty and horizon results take precedence
+  over the staging refusal.

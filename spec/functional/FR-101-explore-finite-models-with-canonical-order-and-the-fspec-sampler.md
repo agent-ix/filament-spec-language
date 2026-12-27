@@ -92,6 +92,9 @@ AC-14).
   `Limit::States` or `Limit::Transitions` with its value),
   `Outcome::Cancelled{stats, frontier, cause}` or
   `Outcome::Stopped{stats, frontier, cause}`.
+- `ParallelExploration` carries that same outcome and findings and, for a
+  stop at a checked operation, its parallel stop detail. The serial result
+  keeps its existing shape.
 - A sampled `Trace<T, F>` with its `SampleProvenance{seed, trace, sampler,
   stopped}` and its findings.
 - `NotSimulated`, returned before any state is explored or sampled.
@@ -170,11 +173,68 @@ pub fn explore_request<S: TransitionSystem>(
 /// Only the engine constructs it from checked, closed data.
 pub struct CheckedParallelSubject { /* private */ }
 
-/// A finding emitted by the engine's checked operation family.
-pub struct ParallelFinding { /* private */ }
+pub struct ParallelDescription {
+    pub last_state: u32,
+    pub initial: Vec<u32>,
+    pub rules: Vec<ParallelRule>,
+}
 
-/// The request's bounded coordinator-owned staging storage.
-pub struct ParallelWorkspace { /* private */ }
+pub struct ParallelRule {
+    pub id: u32,
+    pub from: std::ops::RangeInclusive<u32>,
+    pub effects: Vec<ParallelEffect>,
+    pub action: ParallelAction,
+}
+
+pub enum ParallelAction {
+    Assign { state: u32, finding: Option<u32> },
+    Add { delta: i32, finding: Option<u32> },
+    Stop(ParallelDeclaredStop),
+}
+
+pub enum ParallelDeclaredStop { IncompletePopulation, UnavailableObservation }
+pub enum ParallelStorage { Builder, Pending }
+
+pub enum ParallelEffect {
+    Dispatch,
+    EnterFrame,
+    LeaveFrame,
+    Acquire { slot: ParallelStorage, bytes: u64 },
+    Resize { slot: ParallelStorage, bytes: u64 },
+    Release { slot: ParallelStorage },
+}
+
+impl CheckedParallelSubject {
+    pub fn admit(data: ParallelDescription) -> Result<Self, ParallelSubjectRefusal>;
+}
+
+pub enum ParallelSubjectRefusal {
+    InitialOutsideDomain { index: usize },
+    DuplicateRule { rule: u32 },
+    InvalidRange { rule: u32 },
+    SuccessorOutsideDomain { rule: u32 },
+    InvalidEffect { rule: u32, effect: usize },
+    ExpansionSizeOverflow,
+}
+
+/// Borrowed, already physically backed storage for the job slots.
+pub struct ParallelWorkspace<'a> { /* private */ }
+
+impl<'a> ParallelWorkspace<'a> {
+    pub fn from_buffer(buffer: &'a mut [u8]) -> Self;
+}
+
+pub struct ParallelExploration {
+    pub exploration: Exploration<u32>,
+    pub stop: Option<ParallelStopDetail>,
+}
+
+pub struct ParallelStopDetail {
+    pub state: StateKey,
+    pub rule: Option<u32>,
+    pub effect: Option<usize>,
+    pub record: Option<StopRecord>, // FR-286
+}
 
 /// Opt-in parallel exploration. The caller context and poll stay with
 /// the canonical coordinator.
@@ -186,10 +246,10 @@ pub fn explore_request_parallel(
     limits: Limits,
     max_depth: Option<usize>,
     workers: usize,
-    workspace: &mut ParallelWorkspace,
+    workspace: &mut ParallelWorkspace<'_>,
     poll: impl FnMut() -> bool,
     ctx: &mut EvalContext<'_>,
-) -> Result<Exploration<ParallelFinding>, NotSimulated>;
+) -> Result<ParallelExploration, NotSimulated>;
 
 pub fn sample_request<S: TransitionSystem>(
     system: &S,
@@ -290,8 +350,8 @@ bounded or empty `domains` set; a check that needs draw internals is an
 in-crate unit test.
 
 `explore_request` never returns `GeneratorMismatch`, `EmptyInitial` or
-`ConflictingIdentity`. Any
-entry, including `replay` (`ReplayError::KeyEncoding`), can refuse a state or
+`ConflictingIdentity`. An entry over a caller's `TransitionSystem`,
+including `replay` (`ReplayError::KeyEncoding`), can refuse a state or
 transition identity reached mid-walk that has no RFC 8785 encoding: a
 `TransitionSystem` is a public trait, and its `Key` and `TransitionId` are
 implementer-supplied, not engine-built, so an encoding failure is a caller
@@ -380,64 +440,122 @@ what FR-101-AC-20 to AC-22 assert. The seam is named here so a code ticket
 that implements a seen set has one documented hook to test through.
 
 **Workers.** `explore_request_parallel` SHALL accept only a
-`CheckedParallelSubject`. The engine SHALL admit a subject from concrete
-state, transition, finding and operation data with a finite upper bound on
-the work and staging bytes of one expansion. The subject's type SHALL seal
-its operation family and its state, identity and finding encoders. Its
-public construction surface SHALL exclude caller implementations, closures,
-function pointers, trait-object callbacks and data that can carry mutable
-caller authority into an operation. `Sync` on a caller's `TransitionSystem`
-does not admit it. Systems that use the full evaluator context, observe a
-live budget or invoke caller code use the existing `explore_request` entry.
-The serial `TransitionSystem` and its evaluator context keep their
-existing contracts. FR-126 and FR-191 retain their own worker subjects,
-settings and admission rules.
+`CheckedParallelSubject`. The engine SHALL construct that type through
+`CheckedParallelSubject::admit`. A subject state is a `u32` in
+`0..=last_state`. Its canonical key is that integer's ordinary canonical
+bytes. Transition identities and findings are likewise `u32`. In each
+expansion, a worker tests the rules' inclusive source ranges in declaration
+order. Each matching rule contributes its finite effects followed by its
+action. `Assign` emits the declared target. `Add` computes the target by
+adding the signed delta to the current state without overflow or
+truncation. Both emit the rule ID as transition identity and emit a finding
+only when the action supplies one. `Stop` emits the provisional catalog
+cause `incomplete_population`/`incomplete-scope` for
+`IncompletePopulation` or `unavailable_observation`/
+`missing-required-artifact` for `UnavailableObservation`.
+A matching stop ends that state's expansion and suppresses
+its successors and findings. Workers compute the guards and targets from
+the input state. The input contains rules and initial states, not a table
+of pre-expanded states.
 
-An admitted operation SHALL compute from its isolated state and immutable
-checked inputs. The operation may record named charges, dispatches and
-frame events from the closed effect vocabulary. A staged storage effect
-identifies its logical owner and reservation slot. The operation has no
-read access to the caller's budget, remaining allowance, diagnostic
-counter, cancellation or another worker. Appending an effect stages it and
-returns no logical admission result. The operation SHALL terminate within
-its admitted bound without waiting for another job or the coordinator.
-Its successful continuation is provisional until the coordinator admits
-all earlier effects.
+The engine SHALL validate every initial value and report the first
+out-of-domain initial by input index. It SHALL reject duplicate rule IDs,
+empty or out-of-domain source intervals, and any target outside the state
+domain. Check an `Add` target at both endpoints using widened arithmetic.
+The engine SHALL reject the first invalid rule in declaration order and
+identify an invalid effect by rule ID and zero-based effect index. At
+admission, validate that each frame leave closes a local frame, each
+resize or release refers to a live reservation from that rule, a slot is
+not acquired while live, and all frames and slots balance on the rule's
+successful path. There is one lease slot per storage owner in a rule.
+The engine SHALL derive checked upper bounds from all rules, including the
+maximum scans, effects, result entries, local frames and private bytes of
+one expansion. An unrepresentable bound
+returns `ExpansionSizeOverflow`. Subject admission has no caller
+evaluation context. The owned description contains only the declared
+scalars, ranges, lists and closed enums, transitively. The type exposes
+no substitutions for the encoders, effect handlers or rule scan, and its
+construction surface accepts no externally backed state handle or callable.
+Systems that observe live owners or invoke caller code use the existing
+`explore_request` entry. The serial `TransitionSystem` and its evaluator
+context keep their existing contracts. FR-126 and FR-191 retain their own
+worker subjects, settings and admission rules.
 
-The engine SHALL bound physical staging before dispatch. The staging owner
-is separate from the caller's logical expansion and search budgets. It pays
-for the private expansion value, effect records, job control storage and
-scratch while those allocations are live. The engine SHALL compute each
-slot's bound from checked subject data. When a state is ready for expansion,
-the engine SHALL admit one complete slot before starting the expansion.
-If the workspace cannot hold the first slot, then the
-engine SHALL return `NotSimulated::ParallelWorkspace` with the available
-bytes and the minimum needed, catalog code `resource_exhausted`/
-`insufficient-next-charge`. When the workspace can hold one slot but fewer
-than requested, the engine SHALL use the slots it can admit.
-The engine SHALL reserve each slot's full staging bound
-before starting it, retain that reservation until settlement or discard,
-and keep the sum within the supplied workspace. Slot width may also be
-limited by available threads. An optional slot's absence does not publish
-a refusal. A private reservation SHALL NOT consume logical allowance or
-become part of a result or identity.
+### Parallel staging and settlement
 
-The coordinator SHALL run the extent preflight and own the caller's
-context, state and transition budgets, key and retained-state admission,
-and all result settlement. It SHALL merge in "Canonical order", even when
-later states finish first. For the current slot, the coordinator SHALL
-apply its effects in recorded operation order at their serial admission
-points. If an effect is denied, the coordinator SHALL stop at that effect
-with the same cause, limit, bound and requested amount as the same checked
-operation interpreted serially. A record SHALL carry the checked operation
-site and the position, dispatch and frame information, where applicable,
-needed to reconstruct the existing stop diagnostic from the caller
-context. Global counters and the enclosing frame state come from that
-context when the coordinator applies the effect. The first refusal
-suppresses the rest of the record and its provisional outcome. When the
-coordinator admits a new retained result, it acquires its ordinary logical
-storage ownership at the serial admission point. Private staging neither
-pays for that ownership nor adds a second logical charge.
+The engine SHALL admit the caller's actual mutable backing buffer through
+`ParallelWorkspace::from_buffer`. The byte length is the workspace
+capacity. Workspace bytes remain owned by that request and cannot alias
+the caller's logical expansion or search budget. A fixed slot envelope
+derived from the whole subject applies to every state, including the
+head after any earlier merge. It bounds each private log, provisional
+result, job control data and variable-size scratch. After a slot starts,
+the closed rule scan and log writer SHALL use its reserved bytes and
+fixed-size locals without growing the slot, allocating or waiting on
+another job. Matching rules and effect records are finite ordered lists.
+A worker records effect data but neither invokes nor reads the original
+context, a budget owner, or a cancellation handle. Appending an effect
+does not return an admission result.
+
+The coordinator SHALL refuse zero workers before examining the subject,
+the workspace or the extent. For a positive count it runs extent
+classification and existing canonical initial admission before the first
+expansion. At each canonical head it applies the serial empty-frontier
+and horizon checks first and then the caller-thread cancellation poll.
+The coordinator SHALL leave horizon states unstarted, including in
+speculative slots.
+The coordinator SHALL check workspace capacity before any new expansion
+starts and reserve one complete slot for the canonical head. An empty,
+horizon, initial-admission or poll stop reached before any expansion
+takes no slot. When capacity is below the envelope, the coordinator
+returns `NotSimulated::ParallelWorkspace` before spawning any expansion.
+Its `catalog_code()` is `resource_exhausted`/`insufficient-next-charge`.
+Its `catalog_fields()` contains only `available` and `needed` as decimal
+byte counts matching its typed fields. The same envelope and reserved
+capacity remain available after every head settles, so a later head
+cannot incur a new mandatory staging refusal. Additional slots are
+optional and can never borrow the head's reservation. If reserving an
+optional slot or launching its thread fails, the engine reduces the
+active width before dispatch. One slot can always execute on the caller
+thread. Worker execution cannot incur an allocation refusal after
+admission. Physical failures in ordinary canonical processing still
+follow that processing's existing refusal rules.
+
+The coordinator SHALL apply the canonical head's effects in rule
+declaration and effect-list order. For diagnostics its route position
+is `state` with the head's zero-based discovery index.
+The coordinator uses the existing caller dispatch
+operation for `Dispatch`, which checks its named stop before polling the
+handle. The coordinator checks caller cancellation before any other effect.
+`EnterFrame` pushes a frame for this source-free operation and
+`LeaveFrame` pops it. Such a frame has no authored source location or
+callee node. `Acquire` reserves `bytes` on the original owner identified
+by the selected builder or pending slot. `Resize` changes that same lease
+to `bytes` and `Release` drops it. The coordinator owns the leases under
+the canonical expansion, rule and owner slot. The slot does not retain
+authority across a rule. A denied operation leaves that operation
+uncommitted according to the existing owner rules, suppresses the
+remaining effects and provisional result, and releases successful
+temporary leases and unwinds local frames. Successful earlier dispatches
+and any other non-lease effects remain applied. The stop record captures
+the actual diagnostic before temporary storage and frames are cleaned
+up. The coordinator alone owns any new retained result at the ordinary
+canonical admission point. Workspaces and temporary effect leases
+cannot be transferred into results. Discarded slots never acquire leases,
+charge the caller or expose an outcome.
+
+The engine SHALL return the first canonical stop in
+`ParallelExploration`. For a denied effect its `ParallelStopDetail`
+names the head key, rule ID and effect index and carries the actual
+FR-286 `StopRecord` with the setting, bound, needed amount, dispatch and
+frames that the canonical action produced, where those fields apply.
+Its authored source location is absent for source-free rules. A declared
+stop names its head and rule and uses the catalog cause in the
+`Exploration` without a synthesized effect record. An actual interruption
+while applying a head effect returns `Outcome::Cancelled` with this
+detail for the interrupted effect. A user-poll cancellation between
+heads has no effect detail. The legacy serial types and result fields
+keep their existing shapes.
 
 The engine SHALL explore each started state once, with at most `workers`
 started and unsettled expansions including the current head.
@@ -456,7 +574,13 @@ For an admitted subject, equal logical inputs and an equal cancellation
 merge position SHALL produce the same result for every positive worker
 count, including the first refusal and its diagnostics, the outcome,
 statistics and the complete ordered frontier and findings. The reference is
-the same subject's serial interpretation over the same initial allowance.
+an eager serial interpretation over the same initial allowance. The eager
+interpreter directly tests each state's rules and applies each effect
+before moving to the next operation. Its arbitration never constructs,
+reads or replays a provisional log. It stops immediately when the
+original owner denies an effect. The reference can share the checked
+description and canonical encoders, but its first-refusal oracle must not
+depend on the parallel replay code.
 The coordinator SHALL refuse `workers` 0 as `NotSimulated::Workers` with
 `invalid_runtime_input`/`invalid-value` before reading the subject or
 starting work. The coordinator alone SHALL call the user poll and observe
@@ -466,6 +590,12 @@ discard all later slots and reclaim their staging before returning.
 The coordinator SHALL leave the caller's cancellation handle unchanged by private job
 discard. The returned statistics, findings and frontier SHALL match the
 serial outcome cancelled after that same merge prefix.
+
+The closed scalar parallel subject uses the ordinary canonical storage
+representation. When its test probe selects `Packing::Auto`, the engine
+SHALL use the same representation as `Packing::Off`. This choice is
+specific to the parallel entry. FR-126 and FR-142 still expose the typed
+product storage comparison and cross-replay of AC-22.
 
 **Traces and frontiers record state keys.** Every state a trace or frontier
 names is its state key: `Trace.initial` and each `Step.key` are `StateKey`s, a
@@ -591,14 +721,14 @@ repository (this repository's TC-210 is a witness-envelope case).
 | FR-101-AC-15 | `Limits::default()` is `max_states` 10,000,000 and `max_transitions` 100,000,000, and `Limits` has no depth member; `max_depth: None` sets no horizon. A chain of 3 states explored with `Limits::default()` returns `Exhaustive`; with `max_states` set to 2 and the other members at their defaults it returns `Outcome::Bounded` at `Limit::States` with value 2. | Test (TC-536) |
 | FR-101-AC-16 | An admitted subject with at least 200 reachable states and findings returns equal outcomes, statistics, frontiers and ordered findings for `workers` 1, 2, 4 and 64 and the same subject interpreted serially. When the scheduler makes a later expansion complete first, the same result is returned. | Test |
 | FR-101-AC-17 | `workers` 0 returns `NotSimulated::Workers` with `invalid_runtime_input`/`invalid-value` and starts no subject work. With `workers` 4 and `max_states` 5, the result matches the serial run, counts five states, and names the interrupted parent, existing queue and refused successor in that frontier order. The interrupted parent has no finding. Instrumentation observes at most four started but unsettled expansions, no state expansion reruns, and at most three starts after the interrupted parent's canonical position. | Test |
-| FR-101-AC-18 | An admitted wide-frontier subject yields equal results for `workers` 1, 2, 4 and 64 when stopped by `max_states`, `max_transitions`, or one of two distinct provisional stops. Under a logical allowance that admits a prefix of the earlier state's recorded effects and denies its next effect, the coordinator reports the same first denial and diagnostic as the serial interpretation. A later slot that finishes first contributes no charge, refusal, successor or finding after that denial. | Test |
-| FR-101-AC-19 | With four workers and later slots outstanding, a caller-thread poll that cancels after `n` merges yields `Outcome::Cancelled` with the same stats, findings and frontier as the serial interpretation stopped after `n` merges. Later slots contribute no logical effects, all staging is reclaimed, and the original caller cancellation handle is still usable after a poll-only cancellation. | Test |
-| FR-101-AC-20 | For each explorer that keeps a seen set (`explore_request`, `explore_request_parallel` and the product explorers of FR-126 and FR-142), a `SeenSetProbe` whose `hash` returns one constant for every key returns a result equal to the default probe's, over a system of 100 distinct states and over two initial states whose keys differ and whose hashes are equal (both admitted): the same `Stats.states` 100, frontier, findings and, for the model checker, verdict and counterexample. Two other hash functions give the same result. Equal full key bytes still coalesce into one state. No `StateKey`, trace, frontier, finding or certificate carries the hash. | Test (TC-1417) |
+| FR-101-AC-18 | An admitted wide-frontier subject yields equal results for `workers` 1, 2, 4 and 64 when stopped by `max_states`, `max_transitions`, or one of two distinct provisional stops. Under a logical allowance that admits the earlier state's first acquisition and denies its resize, the returned `ParallelStopDetail` names the denial's head, rule and effect and carries the same setting, bound, needed amount, dispatch and frames as the independent eager oracle. Temporary leases and frames from the admitted prefix are released. A later slot that finishes first contributes no charge, refusal, successor or finding after that denial. | Test |
+| FR-101-AC-19 | With four workers and later slots outstanding, a caller-thread poll that cancels after `n` merges yields `Outcome::Cancelled` with the same stats, findings and frontier as the eager serial run stopped after `n` merges. No effect detail is returned, later slots contribute no logical effects, and all staging is reclaimed. The original handle's cause and tripped fields are unchanged and a subsequent operation succeeds in the same context. A `StopAtStep` at the canonical head's second dispatch yields a returned effect detail at that dispatch and discards a later resize denial and every later slot. | Test |
+| FR-101-AC-20 | For each explorer that keeps a seen set (`explore_request`, `explore_request_parallel` with an admitted scalar subject, and the product explorers of FR-126 and FR-142), a `SeenSetProbe` whose `hash` returns one constant for every key returns a result equal to the default probe's, over a system of 100 distinct states and over two initial states whose keys differ and whose hashes are equal (both admitted): the same `Stats.states` 100, frontier, findings and, for the model checker, verdict and counterexample. Two other hash functions give the same result. Equal full key bytes still coalesce into one state. No `StateKey`, trace, frontier, finding or certificate carries the hash. | Test (TC-1417) |
 | FR-101-AC-21 | For a system whose checked types admit a `PackedLayout`, `unpack(pack(s))` is `s` and its canonical key bytes equal those of `s`, for every reachable state of a 200-state system; two reachable states have equal packed forms exactly when their canonical key bytes are equal, checked over every pair, including `float64` zero against negative zero (two states) and an integer at each end of its declared range. A state that holds a value outside the layout's domain is explored, and coalesces with another exactly when their canonical key bytes are equal. | Test (TC-1417) |
-| FR-101-AC-22 | For each explorer whose system has checked types and so a `PackedLayout` (the FR-126 and FR-142 product explorers; not the generic `explore_request` over an opaque `TransitionSystem`, which has none and runs with `Packing::Auto` as `Off`), a run with `Packing::Auto` and one with `Packing::Off` return byte-equal results: every `StateKey` in the frontier, the trace, the findings and a replay is the canonical key bytes; `replay` of a trace from one run succeeds against the other; no output holds a packed form. | Test (TC-1417) |
+| FR-101-AC-22 | For each of the FR-126 and FR-142 typed product explorers, a run that retains and restores typed packed states with `Packing::Auto` and one with `Packing::Off` return byte-equal results. Every `StateKey` in the frontier, trace, findings and replay is the canonical key bytes, replay of a trace from one mode succeeds against the other, and no output holds a packed form. The opaque serial subject and the closed scalar parallel subject use the ordinary `Off` representation in both modes. | Test (TC-1417) |
 | FR-101-AC-23 | For the same bounded system, sampler, seed, trace index and step ceiling, `sample_request_observed` with an observer that always returns `Continue` returns `Completed` byte-equal to `sample_request`, including findings and provenance, and makes the same draws. An observer that returns `Stop` at step `k` receives that state's expansion result (the complete canonical expansion and findings, or its stop cause) and returns `ObserverStopped` with the exact prefix through `k`, including incoming edges and available findings, and no `Trace` or `SampleProvenance`; no successor after `k` is selected and no further draw is made. | Test (TC-454) |
-| FR-101-AC-24 | The public API rejects an arbitrary `Sync` transition-system implementation as a parallel subject and offers no construction path that captures its callback or budget owner. A fixture that reads the original evaluator budget remains usable through the serial entry. The checked finite operation fixture is admitted as a parallel subject. | Test |
-| FR-101-AC-25 | With a measured workspace that fits one complete slot but fewer than requested, the explorer remains within that workspace and matches serial results and logical charges. With less than the minimum first-slot capacity, zero expansions start and the same staging refusal is returned for every positive worker count. | Test |
+| FR-101-AC-24 | The public constructor admits valid guarded scalar rules and refuses out-of-domain initials, invalid guard intervals, duplicate rule IDs, out-of-domain updates, unbalanced effects and unrepresentable staging size with the prescribed typed diagnostics. Public type controls reject an arbitrary `Sync` transition-system implementation, a callback with a captured owner, an owner supplied as rule data and an owner wrapped in a nested input. A fixture that reads the original evaluator budget remains usable through the serial entry. | Test |
+| FR-101-AC-25 | At the exact per-subject slot envelope, a wide subject runs with one slot, including a later head with the largest expansion, with the same results and logical charges as the eager serial reference. Peak reserved staging is within the supplied buffer. At one byte below the envelope no expansion starts or contributes a logical charge, and every positive worker count receives the same typed staging refusal with the exact available and needed byte fields and catalog data. | Test |
 
 FR-101-AC-5 withdrawn clause: the `KeyMismatch` refusal (recorded key compared with the recomputed successor key), retired because no FSL check could fail on it.
 
