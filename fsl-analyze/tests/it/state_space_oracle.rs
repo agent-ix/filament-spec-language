@@ -7,8 +7,9 @@ use crate::shared_world::ModelDocuments;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::simulation::{
-    model::ModelSystem, ExplorationLimits, NativeKernelCompileError, NativeKernelCompiler,
-    NativeKernelPreparationMeter, NativeKernelPreparationStopped, TransitionSystem,
+    model::ModelSystem, ExplorationLimits, InitialStream, NativeKernelCompileError,
+    NativeKernelCompiler, NativeKernelPreparationMeter, NativeKernelPreparationStopped,
+    TransitionSystem,
 };
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
@@ -192,7 +193,7 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
 
     let initial_state = reference
         .initial_iter()
-        .next()
+        .next_with(&mut ctx)
         .expect("the reference system has one initial state")
         .expect("the initial state is admitted");
     let reference_expansion = reference
