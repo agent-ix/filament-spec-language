@@ -502,8 +502,14 @@ fn linked_temporal_unprepared_checker_stop_is_retained() {
         LinkedTemporal::CheckerBudgetStop,
     );
     assert!(
-        matches!(result.records[0].value(), TerminalValue::Incomplete(_)),
-        "the FR-314 byte stop remains an incomplete result: {:?}",
+        matches!(
+            result.records[0].value(),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::InputLimit
+                    && stop.setting == Some("certificate_check.max_certificate_bytes")
+                    && stop.bound == Some(0)
+        ),
+        "the original zero-byte FR-314 limit must remain the recorded stop: {:?}",
         result.records[0].value()
     );
 }
