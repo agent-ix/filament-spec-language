@@ -83,10 +83,11 @@ fn checked_with_mode(
     let models = spine::select(&parsed, &Default::default(), limits.model, bounds, storage)
         .expect("the unit selects its domains")
         .into_value();
+    let dependencies = DependencyInput::default();
     let mut options = spine::UnitCheckOptions::new(
         label.to_owned(),
         &models,
-        &DependencyInput::default(),
+        &dependencies,
         limits,
         bounds,
         storage,
