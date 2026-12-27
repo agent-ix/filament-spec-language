@@ -265,6 +265,23 @@ fn compact_ops<'g>(
     Ok(retained)
 }
 
+pub(crate) fn checked_function_calls<'g>(
+    graph: &'g SourceCheckedGraph,
+    index: usize,
+) -> Result<Vec<(usize, CheckedNode<'g>)>, PrepareFailure> {
+    let functions = graph.checked().functions();
+    let node = functions
+        .function_state(index)
+        .ok_or_else(|| fault("plan-checked-function-present"))?;
+    let identity = graph
+        .function_identity_at(index)
+        .ok_or_else(|| fault("plan-checked-function-identity"))?;
+    let callable = functions
+        .callable_by_identity(&identity)
+        .ok_or_else(|| fault("plan-checked-callable-present"))?;
+    Ok(scan(graph, crate::coverage(), callable.parameters(), node.body())?.calls)
+}
+
 fn scan<'g>(
     graph: &'g SourceCheckedGraph,
     coverage: &BackendCoverage,

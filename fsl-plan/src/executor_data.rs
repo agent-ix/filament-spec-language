@@ -196,11 +196,11 @@ pub struct TupleProjectData {
 }
 
 /// Data for record construction.
-pub struct BuildRecordData {
+pub struct BuildRecordData<C = NodeId> {
     /// The checked record declaration.
     pub declaration: NodeKey,
     /// The slots in checked declaration order.
-    pub slots: Vec<RecordSlot<NodeId>>,
+    pub slots: Vec<RecordSlot<C>>,
 }
 
 /// Data for tuple construction.

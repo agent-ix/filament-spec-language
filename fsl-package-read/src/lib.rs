@@ -197,6 +197,8 @@ pub use semantic_reference::{
 #[cfg(feature = "std")]
 mod package_admission;
 #[cfg(feature = "std")]
+pub use package_admission::{CanonicalPackageBinding, CanonicalPackageRead};
+#[cfg(feature = "std")]
 mod plan_candidate;
 #[cfg(feature = "std")]
 mod read;

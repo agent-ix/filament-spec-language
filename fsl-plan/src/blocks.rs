@@ -7,35 +7,39 @@ use std::collections::{BTreeSet, VecDeque};
 use filament_exact::ValueType;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
 
 use crate::CallKind;
 
 /// A function in the plan.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct FunctionId(pub usize);
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub struct FunctionId(#[serde(with = "fsl_foundation::scalar_wire::runtime_usize")] pub usize);
 
 /// A block in the current function.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct BlockId(pub usize);
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub struct BlockId(#[serde(with = "fsl_foundation::scalar_wire::runtime_usize")] pub usize);
 
 /// A word in the current function's slot table.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct SlotId(pub usize);
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+pub struct SlotId(#[serde(with = "fsl_foundation::scalar_wire::runtime_usize")] pub usize);
 
 /// An operation in the plan's kernel table.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct OpId(pub usize);
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+pub struct OpId(#[serde(with = "fsl_foundation::scalar_wire::runtime_usize")] pub usize);
 
 /// The representation of a word carried between instructions.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Rep {
     /// A Boolean encoded as a word.
     Boolean,
     /// A machine integer and its statically known bounds.
     Int {
         /// The least value the slot can contain.
+        #[serde(with = "crate::aot::word")]
         low: i64,
         /// The greatest value the slot can contain.
+        #[serde(with = "crate::aot::word")]
         high: i64,
     },
     /// An exact-value handle in the execution's table.
@@ -43,6 +47,20 @@ pub enum Rep {
 }
 
 impl Rep {
+    /// Whether a word in this representation can be transferred to `target`.
+    pub(crate) fn can_flow_to(self, target: Self) -> bool {
+        match (self, target) {
+            (
+                Self::Int { low, high },
+                Self::Int {
+                    low: min,
+                    high: max,
+                },
+            ) => min <= low && high <= max,
+            _ => self == target,
+        }
+    }
+
     /// Select the backend representation for a checked type.
     #[must_use]
     #[implements("FR-560-AC-2")]
@@ -75,8 +93,11 @@ impl Rep {
 }
 
 /// A plan function with one representation at each parameter and result.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Function {
     /// The checked body location for backend entry and return bookkeeping.
+    #[serde(with = "crate::aot::location")]
     pub location: ExpressionLocation,
     /// Slots for function parameters. A missing slot is an unused parameter.
     pub params: Vec<Option<SlotId>>,
@@ -89,6 +110,8 @@ pub struct Function {
 }
 
 /// A block and its outgoing transfer.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Block {
     /// Slots assigned by the incoming edge.
     pub params: Vec<SlotId>,
@@ -99,7 +122,8 @@ pub struct Block {
 }
 
 /// A machine operation performed after its kernel check succeeds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Machine {
     /// Add two signed words.
     Add,
@@ -114,12 +138,15 @@ pub enum Machine {
 }
 
 /// A single instruction, with the destination defined after the operation.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Instr {
     /// Put a register literal in the destination.
     Const {
         /// Assigned slot.
         dst: SlotId,
         /// Literal register image.
+        #[serde(with = "crate::aot::word")]
         word: i64,
     },
     /// Call the shared exact kernel.
@@ -152,6 +179,8 @@ pub enum Instr {
 }
 
 /// An edge to a block with its parameter arguments.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Edge {
     /// The successor block.
     pub to: BlockId,
@@ -160,6 +189,8 @@ pub struct Edge {
 }
 
 /// The control transfer at a block boundary.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Terminator {
     /// Return the value carried in this slot.
     Return(SlotId),
@@ -188,6 +219,7 @@ pub enum Terminator {
         /// Whether resumption requires a heap activation.
         kind: CallKind,
         /// The checked call site used for frame admission and refusals.
+        #[serde(with = "crate::aot::location")]
         location: ExpressionLocation,
     },
     /// Enter the callee with this function's return target.
@@ -199,6 +231,7 @@ pub enum Terminator {
         /// Return block used when the current native caller has no continuation.
         resume: BlockId,
         /// The checked call site used for frame admission and refusals.
+        #[serde(with = "crate::aot::location")]
         location: ExpressionLocation,
     },
 }

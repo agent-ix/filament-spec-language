@@ -1,0 +1,760 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checked source-to-projection tests using the actual package and exact kernel.
+
+use filament_eval::{FamilyOutcome, SessionLimits, StopAtStep};
+use filament_exact::{
+    Cancel, CancelCause, Origin, Outcome, Role, StorageBudget, StorageClass, Value,
+};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::execution::{CallLimits, PrepareLimits, PrepareSteps, PreparedCall};
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::value_wire::encode_element;
+use fsl_package::contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use fsl_package::input_preparation::InputPreparation;
+use fsl_package::{
+    AnalysisView, BarePackage, BareSupply, CheckedPackage, EmitLimits, OriginalPackageRead,
+    V2ReadLimits,
+};
+use fsl_plan::aot::framing::{self, Binding, FrameBudget, FrameError};
+use fsl_plan::aot::{
+    lower_reader_function, with_embedded_function, ContentDigest, EmbeddedAuthorities,
+    EmbeddedFunction, ExecutionHalt, Projection, ProjectionError, ReaderInput, RuntimePlan,
+    RuntimeState,
+};
+use fsl_plan::{BlockId, CallKind, Instr, Rep, Terminator};
+use fsl_semantics::library::bundle::DefinitionCatalog;
+use fsl_semantics::library::LibraryName;
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
+
+use crate::common::{
+    bounds, int, interpreted_over, interpreted_stopping, name, package_of, rendered, supplied_run,
+    with_ctx, ROOMY,
+};
+
+#[path = "aot_projection/generated_fixture.rs"]
+mod generated_fixture;
+
+const BYTE_LIMIT: usize = 1 << 20;
+const LITERAL: &str = "1208925819614629174706179";
+
+fn original_read(package: &CheckedPackage) -> OriginalPackageRead<'_> {
+    fsl_package::read_original_package(
+        package,
+        LibraryName::new("fixture").expect("library identity"),
+        &ModelPackageInput::new(),
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+        &Cancel::new(),
+    )
+    .expect("strict read of the source package's original E5")
+}
+
+#[test]
+#[trace("FR-1059-AC-4")]
+fn aot_projection_refuses_option_construction_at_its_checked_occurrence() {
+    let package = package_of("function has using v(x: Boolean): Boolean pure { present(Some(x)) }");
+    let original = original_read(&package);
+    let graph = package.checker_record();
+    let value_bounds = bounds(ROOMY);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    let wire = WireLimits::new(&value_bounds, &storage);
+    let checked = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("checked function");
+    let body = checked.body();
+    let option = body
+        .children_iter()
+        .find(|child| {
+            matches!(
+                child.kind(),
+                filament_checked::node::NodeKind::OptionSome(_)
+            )
+        })
+        .expect("Some is admitted at its checked occurrence");
+    let (node, origin, _) = graph
+        .occurrences(&value_bounds, &storage)
+        .expect("checked occurrences")
+        .find(|(_, _, occurrence)| *occurrence == body.location())
+        .expect("body occurrence");
+    let occurrence = OccurrenceKey::new(node, origin);
+    let prepare = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let mut meter = PrepareSteps::new(&prepare, &cancel);
+    assert!(matches!(
+        Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter),
+        Err(ProjectionError::Unsupported { construct: "option construction", location })
+            if location.as_ref() == option.location()
+    ));
+}
+
+#[test]
+#[trace("FR-1059-AC-5", "FR-1059-AC-6")]
+fn aot_projection_round_trips_a_checked_exact_literal_and_refuses_bad_wire() {
+    let package = package_of(&format!(
+        "function large using v(): Integer pure {{ {LITERAL} }}\n\
+         function other using v(): Integer pure {{ 1 }}"
+    ));
+    let original = original_read(&package);
+    let package_digest = ContentDigest::package(original.admitted_read().canonical_bytes());
+    let graph = package.checker_record();
+    let value_bounds = bounds(ROOMY);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    let wire = WireLimits::new(&value_bounds, &storage);
+    let checked = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("function");
+    let location = checked.body().location();
+    let (node, origin, _) = graph
+        .occurrences(&value_bounds, &storage)
+        .expect("checked occurrences")
+        .find(|(_, _, occurrence)| *occurrence == location)
+        .expect("literal occurrence");
+    let occurrence = OccurrenceKey::new(node, origin);
+    let prepare = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let mut meter = PrepareSteps::new(&prepare, &cancel);
+    assert!(matches!(
+        Projection::lower_source(&[(&occurrence, 1)], &original, &wire, &mut meter),
+        Err(ProjectionError::Binding)
+    ));
+    let projected = Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter)
+        .expect("freeze");
+    let selected = projected.entries().next().expect("covered literal body");
+    let encoded = projected.encode(BYTE_LIMIT).expect("canonical bytes");
+    let digest = ContentDigest::plan(&encoded);
+    let decode = |encoded: &[u8], digest, package_digest| {
+        Projection::read(
+            encoded,
+            BYTE_LIMIT,
+            package_digest,
+            digest,
+            &[&occurrence],
+            &wire,
+        )
+    };
+    let read = decode(&encoded, digest, package_digest).expect("checked plan projection");
+    assert_eq!(read.encode(BYTE_LIMIT).expect("re-encode"), encoded);
+    let runtime = RuntimePlan::bind(&read, &original, wire).expect("link to shared executor");
+    let block = &read.functions()[selected.0].blocks[0];
+    let [Instr::Kernel { op, .. }] = block.instrs.as_slice() else {
+        panic!("the literal body lowers to one kernel operation");
+    };
+    assert_eq!(read.check_embedded_function().unwrap(), selected);
+    assert_eq!(read.operation_location(*op).as_ref(), Some(location));
+    with_ctx(&value_bounds, None, |context| {
+        let mut state = RuntimeState::new(context, graph, None, 1, 32);
+        let Ok(handle) = runtime.invoke(*op, &mut state, (0, 0)) else {
+            panic!("the exact literal kernel operation completes");
+        };
+        let Some(Value::Integer(integer)) = state.value(handle) else {
+            panic!("a retained exact integer");
+        };
+        assert_eq!(wire.integer_text(integer).expect("exact digits"), LITERAL);
+        assert!(matches!(
+            runtime.invoke(fsl_plan::OpId(usize::MAX), &mut state, (0, 0)),
+            Err(ExecutionHalt::Fault(_))
+        ));
+    });
+    let text = std::str::from_utf8(&encoded).expect("JSON UTF-8");
+    let extra = format!("{{\"unknown\":true,{}", &text[1..]);
+    assert!(matches!(
+        decode(
+            extra.as_bytes(),
+            ContentDigest::plan(extra.as_bytes()),
+            package_digest
+        ),
+        Err(ProjectionError::Document(_))
+    ));
+    let padded = format!(" {text}");
+    assert!(matches!(
+        decode(
+            padded.as_bytes(),
+            ContentDigest::plan(padded.as_bytes()),
+            package_digest
+        ),
+        Err(ProjectionError::Binding)
+    ));
+    assert!(matches!(
+        decode(&encoded, digest, ContentDigest::package(b"wrong package")),
+        Err(ProjectionError::Binding)
+    ));
+}
+
+#[test]
+#[trace("FR-1059-AC-3", "FR-1059-AC-5")]
+fn aot_exact_division_and_direct_call_match_interpreter_and_gate_refuses_activations() {
+    let mut declarations = String::from(
+        "type Half = Rational[0, 1; 1, 2];\n\
+         function quotient using v(): Half pure { 1 / 2 }\n\
+         function countdown using v(n: Int[0, 16]): Boolean pure decreases(n) { if n = 0 then true else countdown(n - 1) }\n\
+         record BoundedPair { x: Int[0, 9]; }\n\
+         function boxed using v(): BoundedPair pure { BoundedPair{x: 3} }\n\
+         function leaf using v(x: Int[0, 9]): Int[0, 9] pure { x }\n\
+         function forward using v(pair: BoundedPair): Int[0, 9] pure { leaf(pair.x) }",
+    );
+    for index in 0..66 {
+        let next = index + 1;
+        declarations.push_str(&format!(
+            "\nfunction chain_{index} using v(): Boolean pure {{ chain_{next}() }}"
+        ));
+    }
+    declarations.push_str("\nfunction chain_66 using v(): Boolean pure { true }");
+    let package = package_of(&declarations);
+    let original = original_read(&package);
+    let graph = package.checker_record();
+    let value_bounds = bounds(ROOMY);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    let wire = WireLimits::new(&value_bounds, &storage);
+    let prepare = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let freeze = |name: &str| {
+        let callable = graph
+            .checked()
+            .functions()
+            .callable(name)
+            .expect("callable");
+        let index = (0..)
+            .map_while(|index| {
+                graph
+                    .function_identity_at(index)
+                    .map(|identity| (index, identity))
+            })
+            .find_map(|(index, identity)| (&identity == callable.identity()).then_some(index))
+            .expect("callable index");
+        let checked = graph
+            .checked()
+            .functions()
+            .function_state(index)
+            .expect("function");
+        let (node, origin, _) = graph
+            .occurrences(&value_bounds, &storage)
+            .expect("checked occurrences")
+            .find(|(_, _, occurrence)| *occurrence == checked.body().location())
+            .expect("body occurrence");
+        let mut meter = PrepareSteps::new(&prepare, &cancel);
+        Projection::lower_source(
+            &[(&OccurrenceKey::new(node, origin), index)],
+            &original,
+            &wire,
+            &mut meter,
+        )
+        .expect("freeze projection")
+    };
+    let recursive = freeze("countdown");
+    let recursive_site = recursive
+        .functions()
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .find_map(|block| match &block.end {
+            Terminator::Call {
+                kind: CallKind::Activation,
+                location,
+                ..
+            } => Some(location),
+            _ => None,
+        })
+        .expect("the checked recursive branch needs an activation before resuming its join");
+    assert!(matches!(
+        recursive.check_embedded_function(),
+        Err(ProjectionError::Unsupported {
+            construct: "call requiring a heap activation",
+            location,
+        }) if location.as_ref() == recursive_site
+    ));
+    let deep = freeze("chain_0");
+    let tail_site = deep
+        .functions()
+        .iter()
+        .flat_map(|function| &function.blocks)
+        .find_map(|block| match &block.end {
+            Terminator::TailCall { location, .. } => Some(location),
+            _ => None,
+        })
+        .expect("the checked direct-return chain crosses the native call-height limit");
+    assert!(matches!(
+        deep.check_embedded_function(),
+        Err(ProjectionError::Unsupported { construct: "tail call", location })
+            if location.as_ref() == tail_site
+    ));
+
+    let projection = freeze("quotient");
+    let entry = projection
+        .check_embedded_function()
+        .expect("standalone division");
+    let [block] = projection.functions()[entry.0].blocks.as_slice() else {
+        panic!("constant division emits one block");
+    };
+    let [left, right, Instr::Kernel { op, dst, .. }] = block.instrs.as_slice() else {
+        panic!("constant division emits two literals and one kernel operation");
+    };
+    assert!(matches!(&block.end, Terminator::Return(slot) if slot == dst));
+    let runtime = RuntimePlan::bind(&projection, &original, wire).expect("bind exact division");
+    let expected = interpreted_stopping(&package, "quotient", &[], ROOMY, None);
+    let mut run = supplied_run(&value_bounds);
+    let actual = with_ctx(&value_bounds, None, |ctx| {
+        runtime.call_function(
+            0,
+            PreparedCall {
+                entry: &name("quotient"),
+                arguments: &[],
+                environment: &ObjectEnvironment::default(),
+                limits: &CallLimits {
+                    session: SessionLimits::default(),
+                },
+                ctx,
+                run: &mut run,
+                cancel: value_bounds.cancel(),
+            },
+            |_, runtime, state, _| {
+                let mut literal = |instruction: &Instr| match instruction {
+                    Instr::Const { word, .. } => Ok(*word),
+                    Instr::Kernel {
+                        op,
+                        args: [None, None],
+                        ..
+                    } => runtime.invoke(*op, state, (0, 0)),
+                    _ => panic!("the exact operands are checked literals"),
+                };
+                let left = literal(left)?;
+                let right = literal(right)?;
+                runtime.invoke(*op, state, (left, right))
+            },
+        )
+    });
+    assert_eq!(rendered(actual).result, expected.result);
+
+    let projection = freeze("forward");
+    let entry = projection
+        .check_embedded_function()
+        .expect("direct-call entry");
+    let caller = &projection.functions()[entry.0];
+    let Terminator::Call {
+        callee,
+        kind: CallKind::Native,
+        resume,
+        args,
+        ..
+    } = &caller.blocks[0].end
+    else {
+        panic!("the invocation uses the direct-call convention");
+    };
+    let [Instr::Kernel { op: field, dst, .. }] = caller.blocks[0].instrs.as_slice() else {
+        panic!("the caller reads a boxed record field");
+    };
+    assert_eq!(args, &[*dst]);
+    assert_eq!(caller.slots[dst.0], Rep::Handle);
+    let target = &projection.functions()[callee.0];
+    assert_eq!(
+        target.slots[target.params[0].unwrap().0],
+        Rep::Int { low: 0, high: 9 }
+    );
+    let resume = &caller.blocks[resume.0];
+    assert!(matches!(
+        (&resume.instrs[..], &resume.params[..], &resume.end),
+        ([], [parameter], Terminator::Return(returned)) if parameter == returned
+    ));
+    let runtime = RuntimePlan::bind(&projection, &original, wire).expect("bind call plan");
+    let boxed = interpreted_over(&package, "boxed", &[], &value_bounds, None)
+        .expect("interpreter constructs the argument");
+    let FamilyOutcome::Evaluated(Outcome::Completed(value)) = boxed.outcome else {
+        panic!("the interpreter constructs the boxed field");
+    };
+    let arguments = [value];
+    let expected = interpreted_stopping(&package, "forward", &arguments, ROOMY, None);
+    let mut run = supplied_run(&value_bounds);
+    let actual = with_ctx(&value_bounds, None, |ctx| {
+        runtime.call_function(
+            0,
+            PreparedCall {
+                entry: &name("forward"),
+                arguments: &arguments,
+                environment: &ObjectEnvironment::default(),
+                limits: &CallLimits {
+                    session: SessionLimits::default(),
+                },
+                ctx,
+                run: &mut run,
+                cancel: value_bounds.cancel(),
+            },
+            |entry, runtime, state, words| {
+                let field = runtime.invoke(*field, state, (words[0], 0))?;
+                runtime.invoke_function(
+                    state,
+                    entry,
+                    BlockId(0),
+                    &[field],
+                    |id, _, state, frame| {
+                        assert_eq!(id, *callee);
+                        frame.argument(state, 0)
+                    },
+                )
+            },
+        )
+    });
+    assert_eq!(rendered(actual).result, expected.result);
+}
+
+#[test]
+#[trace("FR-1059-AC-3", "FR-1059-AC-5")]
+fn aot_checked_function_rebinds_equality_and_matches_interpreter() {
+    let package =
+        package_of("function same using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a = b }");
+    let original = original_read(&package);
+    let graph = package.checker_record();
+    let check = graph
+        .checked()
+        .functions()
+        .function_state(0)
+        .expect("function");
+    let value_bounds = bounds(ROOMY);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    let wire = WireLimits::new(&value_bounds, &storage);
+    let (node, origin, _) = graph
+        .occurrences(&value_bounds, &storage)
+        .expect("checked occurrences")
+        .find(|(_, _, occurrence)| *occurrence == check.body().location())
+        .expect("equality occurrence");
+    let occurrence = OccurrenceKey::new(node, origin);
+    let prepare = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let mut meter = PrepareSteps::new(&prepare, &cancel);
+    let projection = Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter)
+        .expect("freeze checked operands");
+    let selected = projection.entries().next().expect("covered equality");
+    let runtime = RuntimePlan::bind(&projection, &original, wire).expect("bind checked equality");
+    let [Instr::Kernel { op, .. }] = projection.functions()[selected.0].blocks[0]
+        .instrs
+        .as_slice()
+    else {
+        panic!("the fixture must use exactly one shared equality operation");
+    };
+    let stop = StopAtStep {
+        step: std::num::NonZeroU64::MIN,
+        cause: CancelCause::Requested,
+    };
+    for (arguments, at) in [
+        ([int(5), int(5)], None),
+        ([int(5), int(6)], None),
+        ([int(5), int(5)], Some(stop)),
+    ] {
+        let expected = interpreted_stopping(&package, "same", &arguments, ROOMY, at);
+        let mut run = supplied_run(&value_bounds);
+        let actual = with_ctx(&value_bounds, at, |context| {
+            runtime.call_function(
+                0,
+                PreparedCall {
+                    entry: &name("same"),
+                    arguments: &arguments,
+                    environment: &ObjectEnvironment::default(),
+                    limits: &CallLimits {
+                        session: SessionLimits::default(),
+                    },
+                    ctx: context,
+                    run: &mut run,
+                    cancel: value_bounds.cancel(),
+                },
+                |_, runtime, state, words| runtime.invoke(*op, state, (words[0], words[1])),
+            )
+        });
+        if at.is_some() {
+            let stop_record = actual
+                .as_ref()
+                .expect("dispatch stop is an evaluation")
+                .stop
+                .as_ref()
+                .expect("dispatch stop record")
+                .canonical
+                .as_ref()
+                .expect("dispatch cancellation has a canonical stop");
+            let encoded = framing::encode_stop(stop_record, &wire).expect("common stop wire");
+            let decoded = framing::read_stop(&encoded).expect("validated common stop");
+            assert_eq!(decoded.cause(), stop_record.cause);
+            assert_eq!(decoded.steps(), stop_record.steps);
+        }
+        let actual = rendered(actual);
+        if at.is_some() {
+            assert!(expected.cancelled && actual.cancelled);
+        } else {
+            assert_eq!(actual.result, expected.result);
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1059-AC-4", "FR-1059-AC-9")]
+fn aot_reader_executes_a_bound_function_without_source_authority() {
+    let package =
+        package_of("function same using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a = b }");
+    let original = original_read(&package);
+    let read = original.admitted_read();
+    let emitted = read.emission();
+    let bytes = read.canonical_bytes();
+    let value_bounds = bounds(ROOMY);
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 25);
+    let wire = WireLimits::new(&value_bounds, &storage);
+    let admitted = read.admitted();
+    let identities = fsl_package::identity_rows(emitted, admitted, &value_bounds, &storage)
+        .expect("admitted identity witness");
+    let equality = fsl_package::equality_witness(emitted, admitted, &value_bounds, &storage)
+        .expect("admitted equality witness");
+    let bare = BarePackage::new(admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &value_bounds,
+            &storage,
+        )
+        .expect("bind package witnesses");
+    let function = bare
+        .value_function("same")
+        .expect("select actual declaration");
+    let key = bare
+        .node_key(&function.node, &value_bounds, &storage)
+        .expect("structural key")
+        .expect("known declaration key");
+    let role = Role::construct(
+        function.declaration.role.as_wire().to_owned(),
+        &value_bounds,
+        &storage,
+    )
+    .expect("declaration role");
+    let origin = Origin::construct(role, function.declaration.ordinal, &value_bounds, &storage)
+        .expect("declaration origin");
+    let occurrence = OccurrenceKey::new(key, origin);
+    let prepare = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let mut meter = PrepareSteps::new(&prepare, &cancel);
+    let package_digest = ContentDigest::package(bytes);
+    let projection = Projection::lower_source(&[(&occurrence, 0)], &original, &wire, &mut meter)
+        .expect("source fixture lower and freeze");
+    let selected = projection.entries().next().expect("covered equality");
+    let plan = projection.encode(BYTE_LIMIT).expect("plan bytes");
+    let decoded = Projection::read(
+        &plan,
+        BYTE_LIMIT,
+        package_digest,
+        ContentDigest::plan(&plan),
+        &[&occurrence],
+        &wire,
+    )
+    .expect("read the emitted plan bytes");
+    let world = bare
+        .world(&value_bounds, &storage)
+        .expect("admitted bare type environment");
+    let different = package_of(
+        "function same using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { not (a = b) }",
+    );
+    let other = original_read(&different);
+    let wrong = other.admitted_read();
+    assert_eq!(admitted.name(), wrong.admitted().name());
+    assert_ne!(bytes, wrong.canonical_bytes());
+    assert!(matches!(
+        ReaderInput::new(
+            wrong.canonical_binding(),
+            &bare,
+            &world,
+            &function,
+            &occurrence
+        ),
+        Err(ProjectionError::Binding)
+    ));
+    assert!(matches!(
+        RuntimePlan::bind(&decoded, &other, wire),
+        Err(ProjectionError::Binding)
+    ));
+    let input = ReaderInput::new(
+        read.canonical_binding(),
+        &bare,
+        &world,
+        &function,
+        &occurrence,
+    )
+    .expect("original read, owner and function are paired");
+    let reader_plan = {
+        let mut reader_preparation = InputPreparation::new(
+            &value_bounds,
+            &storage,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "aot-test-reader-plan",
+            },
+        );
+        let mut reader_meter = PrepareSteps::new(&prepare, &cancel);
+        lower_reader_function(&input, &mut reader_preparation, &wire, &mut reader_meter)
+            .expect("the E5 reader enters the shared lowering pass")
+            .encode(BYTE_LIMIT)
+            .expect("reader projection bytes")
+    };
+    assert_eq!(reader_plan, plan);
+    let identity_bytes = identities
+        .to_bytes(admitted, &value_bounds, &storage)
+        .expect("crate identity witness bytes");
+    let equality_bytes = equality
+        .to_bytes(admitted, &value_bounds, &storage)
+        .expect("crate equality witness bytes");
+    let evidence =
+        fsl_package::checked_package_evidence(&ModelPackageInput::new(), &Default::default())
+            .expect("package has no external model or import authority");
+    let [Instr::Kernel { op, .. }] = decoded.functions()[selected.0].blocks[0].instrs.as_slice()
+    else {
+        panic!("the equality body has one shared operation");
+    };
+    let arguments = [int(8), int(8)];
+    let binding = Binding::new(
+        package_digest,
+        ContentDigest::plan(&plan),
+        &occurrence,
+        &wire,
+    )
+    .expect("checked wire identity");
+    let request_id = 17;
+    let request = framing::Request::new(
+        binding.clone(),
+        arguments
+            .iter()
+            .map(|value| {
+                encode_element(value, &wire)
+                    .expect("exact argument")
+                    .get()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>(),
+        SessionLimits::default().live_occurrences,
+        (),
+    );
+    let mut request_bytes = Vec::new();
+    let mut parent_budget = FrameBudget::new(4096, 8192);
+    framing::write_request(
+        &mut request_bytes,
+        &mut parent_budget,
+        request_id,
+        framing::Kind::Call,
+        &request,
+    )
+    .expect("canonical request frame");
+    let mut response_bytes = Vec::new();
+    framing::serve(
+        &mut request_bytes.as_slice(),
+        &mut response_bytes,
+        &mut FrameBudget::new(4096, 8192),
+        &binding,
+        |kind, request: framing::Request<Vec<String>, u64, ()>| {
+            assert_eq!(kind, framing::Kind::Call);
+            let mut run = supplied_run(&value_bounds);
+            let evaluated = with_embedded_function(
+                EmbeddedFunction {
+                    name: "same",
+                    package: bytes,
+                    plan: &plan,
+                    identities: &identity_bytes,
+                    equality: Some(&equality_bytes),
+                    package_digest,
+                    plan_digest: ContentDigest::plan(&plan),
+                },
+                EmbeddedAuthorities {
+                    evidence: &evidence,
+                    extensions: &DefinitionCatalog::default(),
+                    dependencies: &[],
+                    read_limits: V2ReadLimits::fixture(),
+                    plan_bytes: BYTE_LIMIT,
+                },
+                wire,
+                |runtime, actual_binding| {
+                    assert_eq!(&binding, actual_binding);
+                    let values = request
+                        .inputs
+                        .iter()
+                        .map(|argument| {
+                            runtime
+                                .decode_value(argument, wire)
+                                .expect("checked exact argument")
+                        })
+                        .collect::<Vec<_>>();
+                    with_ctx(&value_bounds, None, |context| {
+                        runtime.call_function(
+                            0,
+                            PreparedCall {
+                                entry: &name("same"),
+                                arguments: &values,
+                                environment: &ObjectEnvironment::default(),
+                                limits: &CallLimits {
+                                    session: SessionLimits {
+                                        live_occurrences: request.limits,
+                                        ..SessionLimits::default()
+                                    },
+                                },
+                                ctx: context,
+                                run: &mut run,
+                                cancel: value_bounds.cancel(),
+                            },
+                            |_, runtime, state, words| {
+                                runtime.invoke(*op, state, (words[0], words[1]))
+                            },
+                        )
+                    })
+                },
+            )
+            .expect("package-only runtime binds the admitted callable")
+            .expect("compiled call");
+            let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluated.outcome else {
+                panic!("the generated callable completes");
+            };
+            let value = encode_element(&value, &wire).expect("shared outcome value");
+            let usage_diagnostics = (run.admission_spent(), run.conversion_spent());
+            Ok((value.get().to_owned(), usage_diagnostics))
+        },
+    )
+    .expect("serve one bound call");
+    let response = framing::read_response::<String, (u64, u64)>(
+        &mut response_bytes.as_slice(),
+        &mut parent_budget,
+        request_id,
+        &binding,
+    )
+    .expect("correlated result");
+    let expected = interpreted_over(&package, "same", &arguments, &value_bounds, None)
+        .expect("interpreter call");
+    let FamilyOutcome::Evaluated(Outcome::Completed(value)) = expected.outcome else {
+        panic!("the interpreter completes");
+    };
+    assert_eq!(
+        response.outcome,
+        encode_element(&value, &wire)
+            .expect("interpreter value bytes")
+            .get(),
+    );
+    let duplicate = [response_bytes.as_slice(), response_bytes.as_slice()].concat();
+    assert!(matches!(
+        framing::read_response::<String, (u64, u64)>(
+            &mut duplicate.as_slice(),
+            &mut FrameBudget::new(4096, 8192),
+            request_id,
+            &binding
+        ),
+        Err(FrameError::Trailing)
+    ));
+    generated_fixture::write_if_selected(
+        generated_fixture::Files {
+            package: bytes,
+            plan: &plan,
+            identities: &identity_bytes,
+            equality: &equality_bytes,
+            request: &request_bytes,
+            expected: encode_element(&value, &wire)
+                .expect("interpreter value bytes")
+                .get()
+                .as_bytes(),
+        },
+        package_digest,
+        ContentDigest::plan(&plan),
+        *op,
+    );
+}

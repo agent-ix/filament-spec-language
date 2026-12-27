@@ -300,6 +300,62 @@ pub fn admit_checked_package_with_catalog(
     }
 }
 
+/// The exact graph and artifact retained from one strict package admission.
+pub struct CanonicalPackageRead<'bytes> {
+    package: CheckedPackageV2,
+    bytes: &'bytes [u8],
+}
+
+impl<'bytes> CanonicalPackageRead<'bytes> {
+    /// Strictly admit the supplied artifact under the caller's existing authority.
+    pub fn admit(
+        bytes: &'bytes [u8],
+        evidence: &CheckedPackageEvidence,
+        extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
+        limits: V2ReadLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, PackageAdmissionRefusal> {
+        let package = admit_checked_package_with_catalog(
+            bytes, evidence, extensions, limits, bounds, storage,
+        )?;
+        Ok(Self { package, bytes })
+    }
+
+    /// The package graph returned by the strict reader.
+    pub fn admitted(&self) -> &CheckedPackageV2 {
+        &self.package
+    }
+
+    /// Borrow the original artifact and its admitted graph as one authority.
+    pub fn binding(&self) -> CanonicalPackageBinding<'_> {
+        CanonicalPackageBinding {
+            package: &self.package,
+            bytes: self.bytes,
+        }
+    }
+}
+
+/// Borrowed proof of the exact graph and bytes from a single strict read.
+pub struct CanonicalPackageBinding<'read> {
+    package: &'read CheckedPackageV2,
+    bytes: &'read [u8],
+}
+
+impl<'read> CanonicalPackageBinding<'read> {
+    pub(crate) fn from_source(read: &'read crate::source_read::AdmittedPackageRead<'_>) -> Self {
+        Self {
+            package: read.admitted(),
+            bytes: read.canonical_bytes(),
+        }
+    }
+
+    /// Return the exact bytes only to a view of this read's original graph.
+    pub fn bytes_for(self, owner: &crate::BarePackage<'_>) -> Option<&'read [u8]> {
+        std::ptr::eq(self.package, owner.package()).then_some(self.bytes)
+    }
+}
+
 #[implements("FR-110-AC-16")]
 #[implements("FR-940-AC-39")]
 fn checked_package_definition_catalog(

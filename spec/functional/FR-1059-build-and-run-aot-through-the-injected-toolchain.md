@@ -133,7 +133,7 @@ reproducibility to the admitted inputs.
   `plan_digest`, `occurrence`, `inputs`, `limits` and `state`.
   The child replies with one `result` frame echoing the request ID; its
   body repeats the digests and occurrence and supplies `outcome` and
-  `state_delta`. A `cancel` frame from the parent repeats the request ID
+  `state_delta` for diagnostic usage only. A `cancel` frame from the parent repeats the request ID
   and carries the typed cancellation cause in `body.cause`.
   The protocol SHALL encode semantic values as FSpec FR-181 typed values
   and clause observations with their FR-106 bindings and exact occurrence
@@ -142,18 +142,14 @@ reproducibility to the admitted inputs.
   parent SHALL validate the entire response against the original request
   before accepting the result. The child boundary exposes no Rust layout
   or Cranelift calling convention.
-- The parent SHALL own cumulative supplied-value usage, live-storage
-  reservations and caller bounds across calls. The parent SHALL pass the
-  current remaining limits and reservation state with every request. The
-  child SHALL report typed supplied-value consumption and any result
-  storage retained, including with a typed semantic stop or refusal. The
-  parent SHALL validate the deltas against the request and output, reserve
-  returned values against the same storage owner and apply validated deltas
-  once before publishing the typed result. Child-local temporary storage
-  is released with the child. The parent SHALL leave shared accounts free
-  of partial transfers on invalid transport or when discarding a cancelled
-  response. The parent SHALL reap the child and release transient
-  reservations before returning.
+- The parent SHALL derive the child's byte cap and deadline from the
+  remaining caller allowance. The parent SHALL reserve that byte cap
+  against the existing storage owner before child launch. The request SHALL
+  carry that cap and deadline together with the applicable value-size,
+  live-frame and search bounds. The parent SHALL hold the reservation
+  until the child returns or is reaped and SHALL release it before
+  returning. The parent SHALL admit any retained result against its
+  existing owner. The child's usage report SHALL be diagnostic only.
 - While a call is running, the parent SHALL propagate cancellation to the child. The
   parent SHALL terminate and reap a cancelled child before
   returning, and SHALL NOT reuse its partial response as a value.
@@ -179,7 +175,7 @@ reproducibility to the admitted inputs.
 | FR-1059-AC-5 | The same admitted package bytes, selected occurrences and generator inputs produce the same archive bytes, plan and crate digests and occurrence map from source and checked-package handoff. A changed plan or archive changes its corresponding digest. Each mapped archive range points into the expected regular file's payload and resolves to the same checked occurrence. | Test |
 | FR-1059-AC-6 | The materializer refuses a version, identity, digest or archive-path violation before invoking the toolchain. A matching version, archive and package builds through the named toolchain with the locked dependency inputs offline. A child with a mismatched package, plan or request identity yields Fault and no evaluation. | Test |
 | FR-1059-AC-7 | The production generator's focused qualification target checks the archive's Rust formatting, offline build and interpreter parity for each supported construct, including typed stops and refusals. Its coverage matrix lists each checked construct as emitted and exercised or refused by name with no artifact. Each change to the generator, shared executor or crate contract records that gate's result as pull-request evidence. | Test |
-| FR-1059-AC-8 | Two calls using the same parent supplied-value run and live-storage owner reach the same cumulative limit at the same call as the interpreter. With a malformed, duplicate or cancelled response, the parent publishes no evaluation or partial accounting transfer and reaps the child. | Test |
+| FR-1059-AC-8 | With a pre-existing reservation in the caller's storage owner and a partially elapsed deadline, two successive calls receive byte caps and deadlines derived from the remaining caller allowance. The parent holds each cap against that owner while the child runs and releases it after the child returns or is reaped. Changing a well-formed usage report changes only diagnostics. A malformed, duplicate or cancelled response publishes no evaluation and releases the reservation after reaping the child. | Test |
 | FR-1059-AC-9 | A crate generated from an admitted package-only handoff builds and executes with no source files or source resolver, matching the interpreter for the same entry. A selected entry whose runtime data requires unavailable import or extension authority returns a typed unsupported refusal naming the construct and checked location, without emitting a crate for that entry. | Test |
 | FR-1059-AC-10 | Preparing an otherwise admitted crate with a toolchain target incompatible with the host returns a typed preparation failure before publishing an executable. No evaluation child launches. | Test |
 

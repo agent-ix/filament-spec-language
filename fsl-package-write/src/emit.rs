@@ -14703,6 +14703,36 @@ pub fn read_evaluation_package<'package>(
     limits: V2ReadLimits,
     emit_limits: EmitLimits,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
+    read_original_package(
+        package,
+        identity,
+        domain_packages,
+        limits,
+        emit_limits,
+        &filament_exact::Cancel::new(),
+    )
+    .map(|read| read.0)
+}
+
+/// The strict read of an emission made directly from its checked source owner.
+pub struct OriginalPackageRead<'package>(AdmittedPackageRead<'package>);
+
+impl<'package> OriginalPackageRead<'package> {
+    /// The retained strict read, including the original source and E5 artifact.
+    pub fn admitted_read(&self) -> &AdmittedPackageRead<'package> {
+        &self.0
+    }
+}
+
+/// Emit and strictly admit the source owner's original checked package.
+pub fn read_original_package<'package>(
+    package: &'package CheckedPackage,
+    identity: LibraryName,
+    domain_packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: V2ReadLimits,
+    emit_limits: EmitLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<OriginalPackageRead<'package>, ImportViewRefusal> {
     let emitted = if has_original_source_operation(package) {
         original_source_operation(package)
             .and_then(|mut operation| operation.emit(&EmitRequest::new(emit_limits)))
@@ -14721,8 +14751,9 @@ pub fn read_evaluation_package<'package>(
         limits,
         emit_limits,
         crate::read::source_read::SourceWitnessSupplier::new(&emission),
-        &filament_exact::Cancel::new(),
+        cancel,
     )
+    .map(OriginalPackageRead)
 }
 pub use source_operation::SourceEmissionOperation;
 mod use_locations;
