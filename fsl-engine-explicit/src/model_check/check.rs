@@ -404,7 +404,46 @@ pub fn prepare_native_successors<'a>(
                 ),
             ));
         }
-        _ => return Ok(NativePreparationRoute::Reference),
+        ModelCheckItem::DeadlockFreedom => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::TemporalRequest,
+                    "request.item.deadlock_freedom",
+                ),
+            ));
+        }
+        ModelCheckItem::Invariant { .. } => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::ConstraintClause,
+                    "request.item.invariant",
+                ),
+            ));
+        }
+        ModelCheckItem::LoopInvariant { .. } => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::TemporalRequest,
+                    "request.item.loop_invariant",
+                ),
+            ));
+        }
+        ModelCheckItem::LoopTermination { .. } => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::TemporalRequest,
+                    "request.item.loop_termination",
+                ),
+            ));
+        }
+        _ => {
+            return Ok(NativePreparationRoute::ReferenceRefused(
+                NativePreparationRefusal::request_member(
+                    super::NativeUnsupportedConstruct::TemporalRequest,
+                    "request.item",
+                ),
+            ));
+        }
     }
 
     let mut budget =

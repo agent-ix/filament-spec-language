@@ -6,6 +6,7 @@ mod worker_determinism_tests {
     use crate::counter::CounterStarts as _;
     use crate::model_check::{
         NativePreparationLimits, NativePreparationRoute, NativeRefusalCode, NativeRefusalLocus,
+        NativeUnsupportedConstruct,
     };
     use crate::units::{config_object, unit, Atoms, Domain, World};
     use filament_semantic_value::checking::CheckMode;
@@ -157,6 +158,46 @@ mod worker_determinism_tests {
         };
         assert_eq!(stop.setting, Some("model_check.native_prepare_work_units"));
         assert_eq!(stop.bound, Some(0));
+    }
+
+    #[test]
+    #[trace("FR-1070-AC-5")]
+    fn deadlock_request_has_typed_direct_native_refusal() {
+        let (world, letters) = finite_safety_world();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut subject = world.subject();
+        subject.simulation.input = subject
+            .simulation
+            .input
+            .clone()
+            .with_native_kernel_compiler(Arc::new(StopDuringNativeCompile(Arc::clone(&calls))));
+        let mut request = safety_request(
+            &world,
+            &letters,
+            NativePreparationLimits::default(),
+            None,
+        );
+        request.subject = subject;
+        request.item = ModelCheckItem::DeadlockFreedom;
+
+        let route = with_ctx(|ctx| {
+            let system = ModelSystem::new(request.subject.simulation.clone(), ctx)
+                .expect("the reference system is available for the direct API");
+            super::prepare_native_successors(&request, &system, ctx)
+        })
+        .expect("unsupported request item produces a typed route refusal");
+        let NativePreparationRoute::ReferenceRefused(refusal) = route else {
+            panic!("the direct preparation API must preserve the refusal: {route:?}");
+        };
+        assert_eq!(refusal.code, NativeRefusalCode::Unsupported);
+        assert_eq!(refusal.construct, NativeUnsupportedConstruct::TemporalRequest);
+        assert_eq!(
+            refusal.locus,
+            NativeRefusalLocus::RequestMember {
+                path: "request.item.deadlock_freedom".to_owned(),
+            }
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
     }
 
     #[test]

@@ -59,7 +59,8 @@ pub mod native_ir;
 mod nested_shape;
 use native_ir::{
     NativeClause, NativeIrExportError, NativeIrNodeIdentity, NativeIrUnsupported,
-    NativeObservation, NativeParameter, NativeSourceLocus, NativeStateLayout, NativeValueDomain,
+    NativeObservation, NativeParameter, NativeReferenceIdentity, NativeSourceLocus,
+    NativeStateLayout, NativeValueDomain,
 };
 mod plan_native;
 /// Native timestamp constraints over the caller's exact zone representation.
@@ -3777,7 +3778,7 @@ impl<'a> ModelSystem<'a> {
         };
         let Some(layout) = self.packed_layout_for_metered(true, ctx, meter)? else {
             return Err(NativeIrExportError::Unsupported {
-                kind: NativeIrUnsupported::UnboundedValueDomain,
+                kind: NativeIrUnsupported::RequiresExplicitBound,
                 locus: refusal_locus().ok_or(NativeIrExportError::UnrepresentableLayout)?,
             });
         };
