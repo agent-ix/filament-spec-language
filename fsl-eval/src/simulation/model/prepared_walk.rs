@@ -339,7 +339,7 @@ mod range_tests {
     fn three_lane_choice_tapes_retain_only_the_admitted_capacity() {
         let bounds = filament_exact::Bounds::new(
             filament_exact::ValueLimits {
-                integer_bits: 64,
+                integer_bits: 512,
                 decimal_digits: 64,
                 scale_expansion: 64,
                 text_input_bytes: 64,
