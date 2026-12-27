@@ -215,7 +215,7 @@ pub(super) fn build(
         .and_then(Value::as_object)
         .is_some_and(|limits| limits.contains_key("s1.work_units"))
     {
-        return Err(UnbuildableCause::UnrepresentedRequestLimit(
+        return Err(UnbuildableCause::NamedRequestRefusal(
             "s1.work_units".to_owned(),
         ));
     }
@@ -621,7 +621,7 @@ fn run_package_outcome(
 }
 
 #[implements("FR-563-AC-17")]
-fn native_run_value(value: &Value) -> Option<Value> {
+pub(super) fn native_run_value(value: &Value) -> Option<Value> {
     match value.get("type").and_then(Value::as_str) {
         Some("integer") => Some(json!({"integer": value.get("value")?})),
         Some("boolean") => Some(json!({"boolean": value.get("value")?})),
@@ -1278,7 +1278,7 @@ mod back004_tests {
 
     #[test]
     #[trace("FR-563-AC-17", "FR-945-AC-5")]
-    fn fr945_back004_zero_work_refusals_are_explicitly_unrepresented() {
+    fn fr945_back004_zero_work_refusals_name_the_retired_setting() {
         let ids = [
             "V1-BACK-004-refusal-boolean-source",
             "V1-BACK-004-refusal-boolean-package",
@@ -1295,9 +1295,40 @@ mod back004_tests {
         assert!(report.native_outcomes.is_empty(), "{report:#?}");
         assert!(report.unbuildable.iter().all(|case| matches!(
             &case.cause,
-            UnbuildableCause::UnrepresentedRequestLimit(limit)
+            UnbuildableCause::NamedRequestRefusal(limit)
                 if limit == "s1.work_units"
         )));
+        let corpus: Value = serde_json::from_slice(
+            filament_specification::published_file(
+                "proposals/conformance-corpus-v1/fixtures/complete-v1.json",
+            )
+            .expect("pinned complete corpus"),
+        )
+        .expect("complete corpus JSON");
+        for id in ids {
+            let vector = report
+                .unbuildable
+                .iter()
+                .find(|case| case.id == id)
+                .expect("the vector is retained as a named refusal");
+            assert!(vector.expected_refusal, "{id}");
+            let expected = corpus["vectors"]
+                .as_array()
+                .expect("corpus vectors")
+                .iter()
+                .find(|vector| vector["id"] == id)
+                .expect("pinned refusal vector")["expected"]["value"]
+                .clone();
+            assert_eq!(expected["category"], "refusal", "{id}");
+            assert_eq!(expected["diagnostics"][0]["code"], "invalid-request", "{id}");
+            assert!(
+                expected["diagnostics"][0]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.contains("s1.work_units")),
+                "{id}: {expected}"
+            );
+            assert!(expected["result"].is_null(), "{id}");
+        }
     }
 
     #[test]

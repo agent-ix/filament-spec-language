@@ -309,9 +309,10 @@ pub enum UnbuildableCause {
     Stopped(std::sync::Arc<Stop>),
     /// An admitted observation carries its canonical bounded stop record.
     StoppedRecord(std::sync::Arc<fsl_foundation::stop_record::StopRecord>),
-    /// The request names a setting whose refusal occurs before the native
-    /// call adapter, so the adapter cannot produce its command outcome.
-    UnrepresentedRequestLimit(String),
+    /// The request names a retired setting and is refused before source or
+    /// package admission. This is the named request refusal, not a runtime
+    /// work-budget result.
+    NamedRequestRefusal(String),
 }
 
 impl UnbuildableCause {
@@ -337,8 +338,8 @@ impl UnbuildableCause {
             | Self::ExtraArgument(_)
             | Self::Stopped(_)
             | Self::StoppedRecord(_)
-            | Self::UnrepresentedRequestLimit(_)
             | Self::Fault => false,
+            Self::NamedRequestRefusal(_) => true,
         }
     }
 }
@@ -818,11 +819,18 @@ fn check_cancel(cancel: &Cancel) -> Result<(), ParityRefusal> {
 
 #[implements("FR-563-AC-17")]
 fn native_outcome_report(case: native_request::NativeOutcome) -> NativeOutcomeReport {
-    let expected = case
+    let mut expected = case
         .expected
         .get("value")
         .cloned()
         .unwrap_or(serde_json::Value::Null);
+    if let Some(value) = expected.pointer_mut("/result/value") {
+        if value.get("type").is_some() {
+            if let Some(run_value) = native_request::native_run_value(value) {
+                *value = run_value;
+            }
+        }
+    }
     let actual = match case.outcome {
         Ok(mut outcome) => match fsl_replay::OutcomeDocument::from_call(&mut outcome, None) {
             Ok(document) => fsl_command::outcome_format::outcome_document_bytes(&document)
