@@ -347,6 +347,18 @@ fn selected_linked_smt_routes_four_checked_forms_in_one_batch() {
     let world = World::new(&declaration);
     let package = world.package();
     let graph = package.checker_record();
+    let refinement = world.refinement();
+    let abstract_subject = fsl_route::request::AbstractSubject {
+        library: fsl_semantics::library::LibraryName::new(
+            refinement
+                .facts()
+                .abstract_model_selection()
+                .identity
+                .clone(),
+        )
+        .unwrap(),
+        initial_states: vec![world.abstract_initial()],
+    };
     let root = crate::route::TestRoot::new();
     let exec = root.exec();
     let scalar = graph.checked().functions().callable("Scalar").unwrap();
@@ -366,12 +378,7 @@ fn selected_linked_smt_routes_four_checked_forms_in_one_batch() {
     let claims = vec![
         OccurrenceKey::new(node, origin),
         fsl_replay::node_occurrence(&package.checked().temporal_clauses()[0]),
-        world
-            .refinement()
-            .facts()
-            .requirement_occurrence()
-            .unwrap()
-            .clone(),
+        refinement.facts().requirement_occurrence().unwrap().clone(),
         package.checked().hyper_clauses()[0]
             .occurrence()
             .unwrap()
@@ -436,7 +443,9 @@ fn selected_linked_smt_routes_four_checked_forms_in_one_batch() {
                             } else {
                                 ItemKind::Formula
                             },
-                            abstract_initial: refinement.then(|| vec![world.abstract_initial()]),
+                            abstract_subject: refinement.then(|| abstract_subject.clone()),
+                            abstract_initial: refinement
+                                .then(|| abstract_subject.initial_states.clone()),
                             smt_max_solver_steps: std::num::NonZeroU64::new(position as u64 + 1),
                             ..TemporalItem::default()
                         })
