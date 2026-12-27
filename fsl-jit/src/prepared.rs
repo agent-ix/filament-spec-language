@@ -5,8 +5,6 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use filament_checked::node::NodeKind;
-use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
     FamilyResult, FrameRecord, StopRecord, UnsupportedCause, UnsupportedEntry,
