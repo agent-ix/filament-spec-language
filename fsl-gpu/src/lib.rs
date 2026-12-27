@@ -13,6 +13,9 @@ use std::mem::size_of;
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::implements;
 
+mod nonzero;
+pub use nonzero::PreparedNonzeroWords;
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[allow(unsafe_code)]
 mod cuda;

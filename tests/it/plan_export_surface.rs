@@ -5827,6 +5827,63 @@ fn a_plan_without_initial_refuses_its_missing_snapshot() {
     }
 }
 
+#[test]
+#[trace("TC-2863", "FR-1013-AC-4")]
+fn malformed_plan_snapshot_points_inside_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    spine::write(root, Case::Healthy).unwrap();
+    let initial = "spine-initial.json";
+    crate::support::plan_model::write_initial(root, initial);
+    let snapshot: Value =
+        serde_json::from_slice(&std::fs::read(root.join(initial)).unwrap()).unwrap();
+    let (exit, result) = plan_in(
+        root,
+        &plan_unit("Int[0,0]", "", "true"),
+        "spine-model.semantic-ir.json",
+        initial,
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{result}");
+    let returned = &result["synthesis"]["plan"]["states"][0];
+    assert_eq!(returned["format"], "filament.state.snapshot/v1", "{result}");
+    let mut bad_field = snapshot;
+    bad_field["populations"][0]["objects"][0]["fields"]["versionNumber"] =
+        json!({"type":"integer","value":"2"});
+    for (snapshot, pointer, cause, reason) in [
+        (returned, "/identity", "invalid-value", "expected an object"),
+        (
+            &bad_field,
+            "/populations/0/objects/0/fields/versionNumber",
+            "wrong-value-kind",
+            "wrong-value-kind",
+        ),
+    ] {
+        std::fs::write(root.join(initial), serde_json::to_vec(snapshot).unwrap()).unwrap();
+        let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
+            &root.join("request.json"),
+            &mut crate::negotiation::Fr290,
+        ))
+        .expect_err("the snapshot must refuse");
+        assert_eq!(error.category().exit_code(), 20);
+        let result = outcome_json(&error.outcome_document());
+        let diagnostic = &result["diagnostics"][0];
+        assert_eq!(result["result"], Value::Null, "{result}");
+        assert_eq!(diagnostic["code"], "invalid_runtime_input", "{result}");
+        assert_eq!(diagnostic["cause"], cause, "{result}");
+        assert_eq!(diagnostic["locus"]["operand"], initial, "{result}");
+        assert_eq!(diagnostic["locus"]["pointer"], pointer, "{result}");
+        assert_eq!(
+            diagnostic["details"]["pointer"], "/request/synthesis/initial",
+            "{result}"
+        );
+        assert!(
+            diagnostic["message"].as_str().unwrap().contains(reason),
+            "{result}"
+        );
+    }
+}
+
 /// FR-1012 policy admission requires each overlapping population's initial
 /// evidence before plan search, preserving the snapshot refusal at `initial`.
 #[test]

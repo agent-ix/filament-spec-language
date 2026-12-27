@@ -76,8 +76,7 @@ pub struct EmitRequest<'a, P = Package<'a>> {
     pub cancel: Option<&'a Cancel>,
     /// What the emission is for.
     pub purpose: P,
-    /// Test support: a node-write failure to inject into a [`Package`] or
-    /// [`Dependency`] emission.
+    /// Test support: a node-write failure to inject during emission.
     #[cfg(any(test, feature = "test-support"))]
     pub fault: Option<&'a NodeFault<'a>>,
     /// Test support: the observer of a [`Package`], [`Dependency`] or
@@ -290,6 +289,19 @@ impl<'a, P> EmitRequest<'a, P> {
             false
         }
     }
+
+    #[implements("FR-105-AC-6", "FR-940-AC-22")]
+    fn write_fault(&self, node: &CheckedNodeId) -> Option<EmitRefusal> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.fault.and_then(|fault| fault(node))
+        }
+        #[cfg(not(any(test, feature = "test-support")))]
+        {
+            let _ = node;
+            None
+        }
+    }
 }
 
 pub(super) mod purpose {
@@ -366,14 +378,10 @@ pub(super) fn emit_placed<P>(
     };
     #[cfg(not(any(test, feature = "test-support")))]
     let probe: &mut dyn EmitProbe = &mut noop;
-    #[cfg(any(test, feature = "test-support"))]
-    let fault = |node: &CheckedNodeId| request.fault.and_then(|fault| fault(node));
-    #[cfg(not(any(test, feature = "test-support")))]
-    let fault = |_: &CheckedNodeId| None;
     emit_package_inner_with_probe(
         package,
         regions,
-        fault,
+        |node| request.write_fault(node),
         cancel,
         EmitPackagePlan {
             decodes: &ir_decodes,
@@ -559,6 +567,7 @@ impl purpose::Run for Analysis {
             cancel,
             request.limits,
             None,
+            |node| request.write_fault(node),
         )
     }
 
@@ -575,6 +584,7 @@ impl purpose::Run for Analysis {
             &cancel,
             request.limits,
             Some(operation.budget()),
+            |node| request.write_fault(node),
         )
     }
 

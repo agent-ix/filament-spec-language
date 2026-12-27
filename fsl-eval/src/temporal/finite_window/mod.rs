@@ -27,6 +27,7 @@ mod run;
 mod trace;
 
 pub(crate) use run::{MonitorWindows, WindowBreach, WindowBreachReading};
+pub(in crate::temporal) use run::evaluate_finite_window_with_probe;
 pub(super) use observed_root::ObservedRootProgress;
 
 pub use carried::{WindowProgressState, WindowState};
@@ -37,7 +38,8 @@ pub use outcome::{
 };
 pub use progressed::{ProgressedRefusal, SampleProgress};
 pub use run::{
-    evaluate_finite_window, evaluate_finite_window_at, window_reach, WindowVisitAdmission, WindowVisit,
+    evaluate_finite_window, evaluate_finite_window_at, window_reach, FiniteWindowProbe,
+    WindowVisit, WindowVisitAdmission,
 };
 pub use trace::{
     LateCutoff, LateObservation, Lateness, LowerBoundary, OrderKey, TimestampedObservation,

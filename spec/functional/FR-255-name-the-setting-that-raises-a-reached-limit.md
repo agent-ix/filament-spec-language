@@ -206,7 +206,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `explore.transitions` | exploration | edge count | exploration `Limits` max_transitions | 100000000 transitions |
 | `evaluation.live_occurrences` | S6a evaluation | occurrence count | the evaluator's live-occurrence bound (NFR-130): call frames in progress and their bound argument values | 1048576 occurrences |
 | `evaluation.deadline_ms` | lifecycle evaluation | elapsed time | finite operation deadline supplied through `DeadlineSupply` | 600000 milliseconds (provisional pending QSL-4938) |
-| `prepare.compile_work_units` | execution-backend prepare | discrete compile visits | `PrepareLimits` compile_work_units | 16777216 visits |
+| `prepare.compile_steps` | execution-backend prepare | discrete compile visits | `PrepareLimits` compile_steps | 16777216 visits |
 | `prepare.code_bytes` | execution-backend prepare | input bytes | `PrepareLimits` code_bytes | 67108864 bytes |
 
 S2 has no limit of its own (FR-257). `replay.input_bytes` bounds the replay

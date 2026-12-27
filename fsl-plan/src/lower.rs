@@ -14,10 +14,11 @@ use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
 use crate::analysis::analysis;
+use crate::body::lower_body_with_order_literals;
 use crate::builder::fault;
 use crate::{
-    lower_body, BodyFailure, CallGraph, CallTarget, Function, FunctionId, Instr, KernelOp, OpId,
-    Operation, Plan, Rep, Terminator,
+    BodyFailure, CallGraph, CallTarget, Function, FunctionId, Instr, KernelOp, OpId, Operation,
+    Plan, Rep, Terminator,
 };
 
 /// One requested entry, in caller order.
@@ -58,6 +59,32 @@ pub fn lower<'g>(
     roots: &[Root<'g>],
     coverage: &BackendCoverage,
     meter: &mut PrepareSteps<'_>,
+) -> Result<Lowered<'g>, PrepareFailure> {
+    lower_entries(graph, roots, coverage, meter, false)
+}
+
+/// Lower checked roots, representing exact i64 literals that supply an integer
+/// ordering operand as singleton registers, including through conditional arms.
+/// Intended for bounded proposal targets with independent native accounting.
+///
+/// # Errors
+/// Propagates cancellation, preparation limits and checked graph invariant failures.
+#[implements("FR-1085-AC-3")]
+pub fn lower_with_signed_order_literals<'g>(
+    graph: &'g SourceCheckedGraph,
+    roots: &[Root<'g>],
+    coverage: &BackendCoverage,
+    meter: &mut PrepareSteps<'_>,
+) -> Result<Lowered<'g>, PrepareFailure> {
+    lower_entries(graph, roots, coverage, meter, true)
+}
+
+fn lower_entries<'g>(
+    graph: &'g SourceCheckedGraph,
+    roots: &[Root<'g>],
+    coverage: &BackendCoverage,
+    meter: &mut PrepareSteps<'_>,
+    signed_order_literals: bool,
 ) -> Result<Lowered<'g>, PrepareFailure> {
     let mut source_ids = HashMap::new();
     let mut source_order = Vec::new();
@@ -140,7 +167,15 @@ pub fn lower<'g>(
         };
         let compiled = match (&body.failure, results[index]) {
             (None, Some(result)) => {
-                match lower_body(body.node, &body.params, result, &target, &mut ops, meter) {
+                match lower_body_with_order_literals(
+                    body.node,
+                    &body.params,
+                    result,
+                    &target,
+                    &mut ops,
+                    meter,
+                    signed_order_literals,
+                ) {
                     Ok(compiled) => Some(compiled),
                     Err(BodyFailure::Prepare(failure)) => return Err(failure),
                     Err(BodyFailure::Outside(outside)) => {

@@ -3513,13 +3513,13 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
     }
 }
 
-/// FR-255-AC-1: the claim-root read of a state-graph settlement takes the
-/// subject's `i2.input_bytes`. One byte under the emitted package, it settles
-/// `Incomplete(LimitReached)` naming `i2.input_bytes` and that bound, not
-/// `failed`.
+/// FR-255-AC-1: the claim-root read and emission observe their own caller
+/// bounds. Each denial keeps the stage's setting and configured bound.
 #[trace("TC-3242", "FR-255-AC-1")]
 #[test]
 fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
+    use fsl_foundation::Setting;
     let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -3545,13 +3545,15 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         .package()
         .bytes()
         .len();
-    let mut settle_under = |bound: usize| {
+    let read_limit = |bound| {
+        EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
+            artifact_bytes: bound,
+            ..fsl_package::V2ReadLimits::bounded(0)
+        })
+    };
+    let mut settle_under = |limits| {
         let mut subject = world.subject(AB);
-        subject.simulation.limits.emit =
-            EmitLimits::fixture().with_read(fsl_package::V2ReadLimits {
-                artifact_bytes: bound,
-                ..fsl_package::V2ReadLimits::bounded(0)
-            });
+        subject.simulation.limits.emit = limits;
         let checked = fsl_replay::checked_subject(
             &subject.simulation,
             subject
@@ -3613,10 +3615,11 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         .expect("the fixture native construction succeeds")
     };
     assert!(!matches!(
-        settle_under(size).value().native_value(),
+        settle_under(read_limit(size)).value().native_value(),
         TerminalValue::Failed
     ));
-    let record = settle_under(size - 1);
+    let record = settle_under(read_limit(size - 1));
+    let emit_record = settle_under(EmitLimits::fixture().with_output_bytes(1));
     crate::state_graph::assert_terminal_fields(
         record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Stopped {
@@ -3632,6 +3635,25 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         ))
     );
     assert_eq!(ModelCheckLimit::I2InputBytes.setting(), "i2.input_bytes");
+
+    let emit_stop = StopRecord::limit(
+        StopCause::InputLimit,
+        Setting::EmitOutputBytes.name(),
+        1,
+        StopNeeded {
+            amount: filament_exact::Needed::Exact(2),
+            unit: StopUnit::Bytes,
+        },
+    )
+    .expect("an E4 byte bound is an input-byte kind");
+    assert_eq!(emit_record.stop(), Some(&emit_stop));
+    crate::state_graph::assert_terminal_fields(
+        emit_record.value(),
+        &TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(emit_stop),
+        }),
+        &mut graph_output_owner,
+    );
 }
 
 /// FSpec FR-393 and FR-181: the evidence of a bound instance, over a path

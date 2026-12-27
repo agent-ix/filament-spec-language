@@ -3637,7 +3637,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 /// The FR-331 cause member of a terminal record, without copying its
 /// native cause or consuming the record's diagnostic fields.
 #[doc(hidden)]
-#[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+#[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
 pub fn cause_value<A>(
     record: &fsl_replay_base::proof_result::TerminalStorage<A>,
 ) -> Option<serde_json::Value> {
@@ -3730,7 +3730,7 @@ impl OutcomeItem {
     #[implements("FR-226-AC-6")]
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
     pub fn from_terminal<A>(
         record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
     ) -> Self {
@@ -3741,7 +3741,7 @@ impl OutcomeItem {
 
     #[implements("FR-290-AC-16", "FSpec-FR-331-AC-39", "FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6", "FR-159-AC-3", "FR-621-AC-15")]
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-82")]
     fn terminal_item<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         Self::terminal_item_with_basis(record, BasisPreparation::Legacy, None)
             .expect("the context-free terminal writer settles a stopped verdict")
@@ -5910,7 +5910,7 @@ pub fn read_outcome_document_bounded(
 ///
 /// # Errors
 /// Preserves canonical/schema/member refusals and diagnostic context failures.
-#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+#[implements("FSpec-FR-331-AC-81")]
 pub fn read_outcome_document_with_diagnostics(
     bytes: &[u8],
     limits: ReplayLimits,
@@ -5919,7 +5919,7 @@ pub fn read_outcome_document_with_diagnostics(
     read_outcome_document_in_context(bytes, Some(limits), Some(context))
 }
 
-#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+#[implements("FSpec-FR-331-AC-81")]
 fn read_outcome_document_in_context(
     bytes: &[u8],
     limits: Option<ReplayLimits>,
@@ -5948,7 +5948,7 @@ pub fn read_outcome_document_owned(
     read_outcome_document_owned_in_context(wire, None)
 }
 
-#[implements("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81")]
+#[implements("FSpec-FR-331-AC-81")]
 #[implements("FR-630-AC-15")]
 fn read_outcome_document_owned_in_context(
     wire: serde_json::Value,
@@ -9248,7 +9248,6 @@ mod tests {
     }
 
     /// An item holds one diagnostic stream, beside its record or inside it.
-    #[trace("FSpec-FR-331-AC-79")]
     #[test]
     fn an_item_with_two_diagnostic_streams_is_refused() {
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
@@ -9283,7 +9282,6 @@ mod tests {
     }
 
     /// A stream that does not read is located where it was written.
-    #[trace("FSpec-FR-331-AC-79")]
     #[test]
     fn an_unreadable_stream_is_located_beside_or_inside_the_record() {
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(

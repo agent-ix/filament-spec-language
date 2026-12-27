@@ -323,6 +323,43 @@ impl ProgressLedger {
         self.entries.iter()
     }
 
+    /// Count the retained input fields within a logical byte allowance.
+    /// Strings cost UTF-8 bytes, ordinals and stamps eight bytes, and
+    /// optional fields one tag byte plus their payload when present.
+    pub fn input_payload_bytes(&self, limit: usize) -> Option<usize> {
+        let mut remaining = limit;
+        let mut charge = |bytes| {
+            remaining = remaining.checked_sub(bytes)?;
+            Some(())
+        };
+        for (binding, entry) in &self.entries {
+            charge(binding.package.len())?;
+            charge(binding.clock.len())?;
+            charge(binding.profile.len())?;
+            charge(8)?;
+            charge_clause_key(binding.clause.view(), &mut charge)?;
+            charge(entry.assertion().input_payload_bytes())?;
+            charge(1)?;
+            if entry.monitor_boundary.is_some() {
+                charge(16)?;
+            }
+            for (position, _, order) in entry.covered.with_order() {
+                charge(position.identity.len())?;
+                charge(16)?;
+                charge(1)?;
+                if let Some(fingerprint) = &position.fingerprint {
+                    charge(fingerprint.len())?;
+                }
+                charge(1)?;
+                if let Some(order) = order {
+                    charge(order.authority.len())?;
+                    charge(8)?;
+                }
+            }
+        }
+        Some(limit - remaining)
+    }
+
     /// How many bindings have an entry.
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -412,6 +449,38 @@ impl ProgressLedger {
             entries: entries.into_iter().collect(),
         }
     }
+}
+
+fn charge_clause_key(
+    key: filament_exact::NodeKeyView<'_>,
+    charge: &mut impl FnMut(usize) -> Option<()>,
+) -> Option<()> {
+    use filament_exact::PathSegmentView;
+
+    charge(key.package().len())?;
+    charge(8)?;
+    let mut pending = Vec::new();
+    pending.try_reserve(1).ok()?;
+    pending.push(key.path());
+    while let Some(path) = pending.last_mut() {
+        match path.next() {
+            Some(PathSegmentView::Text(text)) => {
+                charge(1)?;
+                charge(text.len())?;
+            }
+            Some(PathSegmentView::Node(node)) => {
+                charge(1)?;
+                charge(node.package().len())?;
+                charge(8)?;
+                pending.try_reserve(1).ok()?;
+                pending.push(node.path());
+            }
+            None => {
+                pending.pop();
+            }
+        }
+    }
+    Some(())
 }
 
 /// The owner's `(upper bound, state)` reading of one completeness assertion

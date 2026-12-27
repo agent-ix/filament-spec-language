@@ -3,8 +3,12 @@
 
 use super::*;
 use crate::support::route;
+#[path = "model_based_run/concrete_coverage.rs"]
+mod concrete_coverage;
 #[path = "model_based_run/frame_authority.rs"]
 mod frame_authority;
+#[path = "model_based_run/seeded_proposals.rs"]
+mod seeded_proposals;
 use filament_exact::ValueType;
 use unicode_normalization::UnicodeNormalization;
 
@@ -2766,46 +2770,10 @@ fn a_precondition_run_over_the_bound_alone_is_incomplete() {
 /// `eventually[0,5] holds(c.value >= 4)` over the counter, requested at 8
 /// steps under `simulation.max_steps` `max_steps`.
 fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBasedTestResult {
-    let mut world = counter_temporal_world("eventually[0,5] holds(c.value >= 4)");
-    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let request = ModelBasedTestRequest {
-        clause: Some(
-            world.package.checked().temporal_clauses()[0]
-                .identity()
-                .clone(),
-        ),
-        profile: sampler(),
-        seed: 7,
-        max_cases: 4,
-        max_trace_length: Some(8),
-        max_steps,
-        max_value_bits: None,
-        subject: Some(ModelBasedTestSubject {
-            packages: &world.packages,
-            snapshots: &world.snapshots,
-            initial: vec![initial],
-            universes: universe(&["c1"]),
-        }),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        normalization: ModelNormalizationLimits::default(),
-        observation: ObservationLimits::default(),
-        emit: fsl_package::EmitLimits::fixture(),
-        exploration: ExplorationLimits::default()
-            .with_max_states(100)
-            .with_max_transitions(1_000),
-        position_limit: 10_000,
-    };
-    fsl_eval::simulation::model::run_model_based_test(
-        fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
-            fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-        )),
-        &request,
-        &NativeAdmission,
-        &mut route::root(&route::bounds()),
-    )
-    .expect("the run settles")
+    seeded_proposals::Fixture::cut(max_steps)
+        .run(4, None, &route::bounds())
+        .expect("the run settles")
+        .0
 }
 
 /// FR-752-AC-19: two steps cannot reach `value >= 4`, but the setting cut the

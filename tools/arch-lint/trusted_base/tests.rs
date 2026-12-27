@@ -1007,6 +1007,10 @@ impl HybridPlanAnswer {
 pub struct HybridPlanSchedule;
 impl HybridPlanSchedule { pub fn elapsed() {} pub fn to_wire() {} }
 fn check_exact_hybrid_plan_certificate() {}
+fn plan_certificate() {}
+fn plan_check_bounds() {}
+fn judged() {}
+fn read_judged() {}
 fn exact_hybrid_plan_initial_state() {}
 fn certificate_refusal() {}
 fn point() {}
@@ -1024,6 +1028,10 @@ fn mode_at_boundary() {}
     for name in [
         "HybridPlanAnswer::check_exact_certificate",
         "check_exact_hybrid_plan_certificate",
+        "plan_certificate",
+        "plan_check_bounds",
+        "judged",
+        "read_judged",
         "exact_hybrid_plan_initial_state",
         "certificate_refusal",
         "point",

@@ -24,6 +24,21 @@ FSL SHALL read a `native-run/1` request's `synthesis` member over a state-model 
 - An `inconclusive` outcome SHALL carry cause `{"type":"no-instance"}`, null `plan`, `replay`, `certificate`, `certification`, `bound` and `objective.value`, and zero explored states, work, NaN objectives and undefined objectives.
 - The exit SHALL be `0` for `optimal` and `feasible`, `10` for `infeasible`, `22` for `incomplete` and `inconclusive`, and `21` for `unsupported` (a hybrid plan with no hybrid candidate, FSpec FR-819). A refusal SHALL use the exit assigned to its code category by FR-285: `incomplete_population` 22, `unsupported_construct` and `unsupported_projection` 21, and other refusal codes 20; the refusal of an unbounded operation parameter carries `unsupported_projection` and so exits 21 (FR-663, FSpec FR-806-AC-1), with no route-specific exception. A method failure exits `30`.
 
+## Reusing a state from a plan
+
+`synthesis.plan.states` contains result views. To reuse one as `initial`, write
+a [FR-106 input snapshot](FR-106-admit-snapshots-and-invocations.md) and pass its
+file name as the string value of `initial`. Populate the snapshot envelope
+with the appropriate document `identity`, checked `model` identity,
+`observation` role and anchor for that observation. Use the checked model's
+population and object type declaration identities and encode field values in
+the FR-106 input grammar.
+
+For cloud-bills, use `observation: "current"` and the applicable initialization
+or handler anchor. Replace the result view's serialized `{package, node}`
+keys for `population` and object `type` with the cloud-bills declaration URIs.
+Convert an integer such as `{"type":"integer","value":"2"}` to `{"integer":"2"}`.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

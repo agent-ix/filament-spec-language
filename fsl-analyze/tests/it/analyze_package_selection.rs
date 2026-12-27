@@ -1825,6 +1825,41 @@ fn a_replay_over_the_input_bytes_bound_settles_replay_refused_on_both_routes() {
     }
 }
 
+/// An actual writer fault during replay affects the replaying item alone.
+#[cfg(feature = "test-support")]
+#[trace("TC-2958", "FR-940-AC-22")]
+#[test]
+fn a_replay_emitter_fault_settles_only_the_replaying_item_failed() {
+    let ws = Workspace::new("replay-emitter-fault");
+    let path = counter_request(
+        &ws,
+        &format!("{}{}", bounded(), at_most_two()),
+        json!([{"claim": "Bounded"}, {"claim": "AtMostTwo"}]),
+    );
+    let control = analyze(&path);
+    assert_eq!(label(&control.item(0)), "proved");
+    assert_eq!(label(&control.item(1)), "refuted");
+
+    let run = fsl_replay::with_failing_replay_emitter(|| analyze(&path));
+    assert_eq!(label(&run.item(0)), "proved", "{}", run.document());
+    let failed = run.item(1);
+    assert_eq!(label(&failed), "failed", "{failed}");
+    let diagnostic = &failed["record"]["diagnostic"];
+    assert_eq!(diagnostic["code"], "runtime_invariant", "{failed}");
+    assert_eq!(
+        diagnostic["cause"],
+        "established-invariant-broken",
+        "{failed}"
+    );
+    assert_eq!(diagnostic["detail"]["stage"], "analyze", "{failed}");
+    assert_eq!(
+        diagnostic["detail"]["invariant"],
+        "package-emission",
+        "{failed}"
+    );
+    assert!(failed.get("counterexample").is_none(), "{failed}");
+}
+
 fn at_most_two_invariant() -> &'static str {
     "invariant AtMostTwoInv using v on M::Counter at current { self.value <= 2 }\n"
 }

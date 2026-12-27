@@ -12,6 +12,7 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-941, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-966, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-991, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/FR-1084, type: depends_on }
 ---
 # FR-1076: Preserve per-trace semantics in batch replay
 
@@ -49,6 +50,19 @@ its own trace revision. One trace's completion or stop does not establish
 another's completeness. This experiment covers offline replay of fixed trace
 revisions. Incremental monitoring remains outside qualification.
 
+An explicit temporal proof probe may compare the native definite result of a
+closed, exact timestamped finite window with a device reduction. The admitted
+fragment is an established `on origin` bounded unary `eventually` of `holds`,
+with an authoritative origin and at most 32 observed positions. Derive one
+word of true position bits from the native scan after classification. Open,
+uncertain, incomplete and corrected revisions are outside this comparison.
+Use a separately bounded and cancellable word dispatch. The grouping rule
+applies to trace evaluation. Once native settlement has authenticated each
+row independently, this comparison may share a launch across clauses and
+clock bindings because every word uses the same Boolean reduction. A
+comparison publishes only after every reply agrees with its native result.
+Native evidence and ledger publication remain under the replay owner.
+
 ## Dependencies
 
 [FR-522](./FR-522-bind-a-temporal-trace-to-the-checked-clause-s-profile-and-clock-and-report-the-authenticated-clock.md)
@@ -57,6 +71,8 @@ and
 own clock authentication and correction lineage.
 [FR-941](./FR-941-decide-a-finite-replay-item-over-a-supplied-protocol-trace.md)
 owns supplied finite protocol replay settlement.
+[FR-1084](./FR-1084-admit-and-dispatch-bounded-gpu-work.md) owns bounded device
+admission, cancellation and whole-result dispatch for the comparison.
 
 ## Acceptance Criteria
 

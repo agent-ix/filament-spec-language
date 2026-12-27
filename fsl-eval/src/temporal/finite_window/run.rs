@@ -66,6 +66,15 @@ pub trait WindowVisitAdmission {
     fn aggregate_window_visit(&mut self) -> Result<(), Box<StopRecord>>;
 }
 
+/// A bounded scratch projection of one successfully settled native scan.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FiniteWindowProbe {
+    /// Bits of true, eligible positions in native canonical position order.
+    pub true_positions: u32,
+    /// The independently settled native Boolean verdict.
+    pub native_holds: bool,
+}
+
 /// Why a run stopped before it finished every activation.
 enum Stop {
     Incomplete(Box<StopRecord>),
@@ -389,7 +398,17 @@ pub fn evaluate_finite_window<L: TemporalLetters>(
     letters: &mut L,
     ctx: &mut EvalContext<'_>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
-    run_window(clause, trace, letters, ctx, None, None)
+    run_window(clause, trace, letters, ctx, None, None, false)
+}
+
+pub(in crate::temporal) fn evaluate_finite_window_with_probe<L: TemporalLetters>(
+    clause: &ClauseFacts,
+    trace: &TimestampedTrace,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+    checked_holds: bool,
+) -> Result<WindowEvaluation, TemporalRefusal> {
+    run_window(clause, trace, letters, ctx, None, None, checked_holds)
 }
 
 /// [`evaluate_finite_window`] for the one activation anchored at the
@@ -409,7 +428,15 @@ pub fn evaluate_finite_window_at<L: TemporalLetters>(
     units: &mut dyn WindowVisitAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
-    run_window(clause, trace, letters, ctx, Some(units), Some(anchor))
+    run_window(
+        clause,
+        trace,
+        letters,
+        ctx,
+        Some(units),
+        Some(anchor),
+        false,
+    )
 }
 
 fn run_window<'a, 'c, L: TemporalLetters>(
@@ -419,14 +446,33 @@ fn run_window<'a, 'c, L: TemporalLetters>(
     ctx: &'a mut EvalContext<'c>,
     units: Option<&'a mut dyn WindowVisitAdmission>,
     only: Option<usize>,
+    checked_holds: bool,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
     let anchors = anchors(clause, trace, only);
     let identity = IdentityStream::default();
     let mut run = Run::new(clause, trace, letters, ctx, units, anchors, Seed::default())?;
     let prior = Prior::default();
     let (done, tail) = run.drive(&prior)?;
-    run.settle(&prior, &done, tail, &identity)
-        .map_err(TemporalRefusal::Fault)
+    let probe = if checked_holds && matches!(tail, Tail::Done) {
+        run.probe(&done)
+    } else {
+        None
+    };
+    let evaluation = run
+        .settle(&prior, &done, tail, &identity)
+        .map_err(TemporalRefusal::Fault)?;
+    if let (Some(true_positions), Some(capture)) = (probe, run.ctx.finite_window_probe()) {
+        let native_holds = match evaluation.verdict {
+            WindowVerdict::Holds => Some(true),
+            WindowVerdict::Violated { .. } => Some(false),
+            _ => None,
+        };
+        capture.set(native_holds.map(|native_holds| FiniteWindowProbe {
+            true_positions,
+            native_holds,
+        }));
+    }
+    Ok(evaluation)
 }
 
 /// The activation anchors of `clause` over the whole of `trace`: position 0
@@ -916,6 +962,60 @@ fn position_of(index: usize) -> Result<TemporalPosition, InternalFault> {
 }
 
 impl<L: TemporalLetters> Run<'_, '_, L> {
+    #[implements("FR-1076-AC-1")]
+    fn probe(&self, done: &[Finished]) -> Option<u32> {
+        let [activation] = done else { return None };
+        let progress = self.trace.asserted;
+        if self.clause.profile() != TemporalProfile::TimestampedEventFiniteWindow
+            || !matches!(self.clause.activation(), Activation::Origin)
+            || self.clause.capture_site() != CaptureSite::Never
+            || activation.anchor != 0
+            || !activation.established
+            || self.base != 0
+            || !self.exact_points
+            || self.trace.observed != self.trace.positions.len()
+            || self.trace.observed > u32::BITS as usize
+            || progress.lower_boundary != LowerBoundary::AuthoritativeOrigin
+            || progress.scope != ProgressClosure::Closed
+            || progress.execution != ProgressClosure::Closed
+            || self.trace.lateness.cutoff.is_some()
+            || !self.trace.lateness.late.is_empty()
+            || !self.trace.lateness.admitted.is_empty()
+            || self.trace.lateness.arrivals.iter().any(Option::is_some)
+            || !self.undefined.is_empty()
+        {
+            return None;
+        }
+        let Node::Scan(scan) = *self.plan.nodes.get(self.plan.root)? else {
+            return None;
+        };
+        if scan.base != Base::Eventually
+            || scan.dual
+            || scan.guard.is_some()
+            || !matches!(scan.window, Window::Closed { .. })
+            || !matches!(self.plan.nodes.get(scan.witness), Some(Node::Atom))
+        {
+            return None;
+        }
+        let frame = self.frames.get(&(self.plan.root, activation.anchor))?;
+        if frame.unestablished || frame.history {
+            return None;
+        }
+        frame.candidates.iter().try_fold(0, |mask, candidate| {
+            if !matches!(candidate.part, Part::Sure) || candidate.position >= self.trace.observed {
+                return None;
+            }
+            let key = self.key(candidate.position, self.class(scan.witness));
+            match self.cells.get(&key)? {
+                Cell::True => {
+                    Some(mask | 1_u32.checked_shl(u32::try_from(candidate.position).ok()?)?)
+                }
+                Cell::False => Some(mask),
+                Cell::Missing | Cell::Conflicting => None,
+            }
+        })
+    }
+
     fn visit(&mut self, visit: WindowVisit) -> Result<(), Stop> {
         if let Some(units) = self.units.as_deref_mut() {
             units.admit_visit(visit)?;
@@ -1701,8 +1801,9 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         Ok(support)
     }
 
-    /// Whether the trace is asserted complete through the last observation
-    /// and the clause's reach beyond it.
+    /// Whether the assertion supplies all positions needed for whole-clause
+    /// coverage under this profile.
+    #[implements("FR-643-AC-16")]
     fn complete(&self) -> bool {
         // The observations this run holds start at `base`; a carried state
         // that dropped them all keeps the stamp of the last one.
@@ -1714,6 +1815,12 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             .max()
             .copied()
             .or(self.trace.last_observed.map(i128::from));
+        // Closed event positions read by false extension. The asserted
+        // watermark does not add observations beyond the end of execution.
+        if self.clause.profile() == TemporalProfile::EventPositionFalseExtension {
+            return self.trace.asserted.execution == ProgressClosure::Closed
+                && last.is_some_and(|last| covers(self.trace.asserted.completeness, last));
+        }
         let reach = self.reach.get(self.plan.root).copied();
         last.zip(reach).is_some_and(|(last, reach)| {
             covers(

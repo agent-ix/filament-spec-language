@@ -51,6 +51,31 @@ pub fn evaluate_model_trace(
     letters: &ClauseLetters<'_, '_>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceEnd, ReplayRefusal> {
+    evaluate_model_trace_under(system, payload, clause, letters, ctx, None)
+}
+
+/// Admit and evaluate the same model behaviour while retaining one checked
+/// activation from the native evaluator.
+#[implements("FR-1075-AC-3")]
+pub fn evaluate_model_trace_at_activation(
+    system: &ModelSystem<'_>,
+    payload: &TemporalCounterexample,
+    clause: &CheckedTemporalClause,
+    letters: &ClauseLetters<'_, '_>,
+    ctx: &mut EvalContext<'_>,
+    at: fsl_eval::temporal::TemporalPosition,
+) -> Result<ModelTraceEnd, ReplayRefusal> {
+    evaluate_model_trace_under(system, payload, clause, letters, ctx, Some(at))
+}
+
+fn evaluate_model_trace_under(
+    system: &ModelSystem<'_>,
+    payload: &TemporalCounterexample,
+    clause: &CheckedTemporalClause,
+    letters: &ClauseLetters<'_, '_>,
+    ctx: &mut EvalContext<'_>,
+    activation_at: Option<fsl_eval::temporal::TemporalPosition>,
+) -> Result<ModelTraceEnd, ReplayRefusal> {
     checkpoint(ctx)?;
     // FR-330's admit reads the closed native alphabet: no item selects
     // `stutter_closure` here, so a listed closure step is refused at its
@@ -103,8 +128,21 @@ pub fn evaluate_model_trace(
     };
     let mut replayed = replayed_letters(system, payload, &positions, letters)?;
     checkpoint(ctx)?;
-    let (outcome, decisive) =
-        fsl_eval::temporal::evaluate_with_enabledness_decisive(clause, trace, &mut replayed, ctx);
+    let (outcome, decisive, activation) = match activation_at {
+        Some(at) => {
+            let (outcome, decisive, activation) =
+                fsl_eval::temporal::evaluate_with_enabledness_at_activation(
+                    clause, trace, at, &mut replayed, ctx,
+                );
+            (outcome, decisive, Some(activation))
+        }
+        None => {
+            let (outcome, decisive) = fsl_eval::temporal::evaluate_with_enabledness_decisive(
+                clause, trace, &mut replayed, ctx,
+            );
+            (outcome, decisive, None)
+        }
+    };
     checkpoint(ctx)?;
     let observation = match (&decisive, payload.over_binding.as_ref()) {
         (Some(Ok(Some(atom))), Some(instance)) => {
@@ -148,6 +186,7 @@ pub fn evaluate_model_trace(
         call_failure: letters.take_call_failure(),
         use_failure: letters.take_use_failure(),
         outcome,
+        activation,
         decisive,
         observation,
         positions: positions.len(),

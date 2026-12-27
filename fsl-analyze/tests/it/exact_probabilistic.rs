@@ -20,9 +20,9 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_engine_probabilistic::exact_probabilistic::{ItemExec, Q};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::value_json;
-use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::model::ScheduledIdentity;
+use fsl_eval::simulation::model::{
+    canonical_json, reference_canonical_text, value_json, ModelSystem, ScheduledIdentity,
+};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -4462,6 +4462,13 @@ fn assert_completion(product: &ProbProduct, lower: &ProbProduct) {
         .into_iter()
         .partition(|edge| edge.to.index() == states);
     assert_eq!(format!("{kept:?}"), format!("{:?}", product.edges));
+    for (kept_edge, original_edge) in kept.into_iter().zip(&product.edges) {
+        let mut kept_payload = String::new();
+        let mut original_payload = String::new();
+        edge_lines(&mut kept_payload, kept_edge);
+        edge_lines(&mut original_payload, original_edge);
+        assert_eq!(kept_payload, original_payload);
+    }
     assert!(!omitted.is_empty(), "an edge was omitted");
     assert!(
         lower
@@ -7084,8 +7091,11 @@ fn value_line(out: &mut String, value: &Value) {
 
 /// A scheduled identity with its non-random arguments.
 fn identity_line(out: &mut String, identity: &ScheduledIdentity) {
-    out.push_str(&identity.operation);
-    out.push_str(&format!("{:?}(", identity.receiver));
+    out.push_str(&serde_json::to_string(&identity.operation).expect("an operation name encodes"));
+    out.push_str(
+        &reference_canonical_text(&identity.receiver).expect("the fixture receiver encodes"),
+    );
+    out.push('(');
     for argument in &identity.arguments {
         value_line(out, argument);
     }
@@ -7119,8 +7129,30 @@ fn choice_lines(out: &mut String, choice: &ProductAction) {
     }
 }
 
-/// The values a key's pending draw holds.
+fn rational_line(out: &mut String, rational: &Rational) {
+    out.push_str(&rational.numerator().fixture_to_string());
+    out.push('/');
+    out.push_str(&rational.denominator().fixture_to_string());
+    out.push(';');
+}
+
+/// The exact amounts and retained draw in a key.
 fn key_lines(out: &mut String, key: &ProbKey) {
+    match key.accumulator.as_ref() {
+        Some(Accumulator::Steps { amount, .. } | Accumulator::Reward { amount, .. }) => {
+            if let Amount::Exact(amount) = amount {
+                rational_line(out, amount);
+            }
+        }
+        Some(Accumulator::WeightedFraction {
+            true_sum,
+            total_sum,
+        }) => {
+            rational_line(out, true_sum);
+            rational_line(out, total_sum);
+        }
+        None | Some(Accumulator::CountFraction { .. }) => {}
+    }
     if let Some(pending) = &key.pending {
         identity_line(out, &pending.identity);
         for value in pending.random.iter() {
@@ -7129,27 +7161,42 @@ fn key_lines(out: &mut String, key: &ProbKey) {
     }
 }
 
-/// Every action argument, drawn value and reward of a product, in product
-/// order.
+/// The edge's semantic payload in edge order, including numeric values that
+/// can have a compact `Debug` representation.
+fn edge_lines(out: &mut String, edge: &ProbEdge) {
+    choice_lines(out, &edge.choice);
+    if let Some(action) = &edge.action {
+        identity_line(out, action);
+    }
+    out.push('[');
+    for value in edge.draw.iter().flat_map(|draw| draw.iter()) {
+        value_line(out, value);
+    }
+    out.push(']');
+    rational_line(out, &edge.probability);
+    rational_line(out, &edge.elapsed);
+    for (name, value) in edge.rewards.iter() {
+        out.push_str(&format!("{name:?}="));
+        value_line(out, value);
+    }
+    out.push('\n');
+}
+
 fn product_lines(out: &mut String, product: &ProbProduct) {
     for key in &product.states {
         key_lines(out, key);
     }
     for edge in &product.edges {
-        choice_lines(out, &edge.choice);
-        if let Some(action) = &edge.action {
-            identity_line(out, action);
-        }
-        out.push('[');
-        for value in edge.draw.iter().flat_map(|draw| draw.iter()) {
-            value_line(out, value);
-        }
-        out.push(']');
-        for (name, value) in edge.rewards.iter() {
-            out.push_str(&format!("{name:?}="));
-            value_line(out, value);
-        }
-        out.push('\n');
+        edge_lines(out, edge);
+    }
+    for operation in &product.fairness_operations {
+        let encoded =
+            canonical_json(&operation.operation).expect("the fixture fairness operation encodes");
+        out.push_str(&encoded.to_string());
+    }
+    for fairness in &product.fairness {
+        let encoded = canonical_json(fairness).expect("the fixture fairness constraint encodes");
+        out.push_str(&encoded.to_string());
     }
 }
 
@@ -7168,7 +7215,11 @@ fn value_lines(build: &ProbBuild) -> String {
             product_lines(&mut out, lower_product);
         }
         ProbBuild::Undefined(path) => {
+            key_lines(&mut out, &path.initial_key);
             for step in &path.steps {
+                if let Some(key) = &step.choice_source {
+                    key_lines(&mut out, key);
+                }
                 if let Some(choice) = &step.choice {
                     choice_lines(&mut out, choice);
                 }
@@ -7180,17 +7231,23 @@ fn value_lines(build: &ProbBuild) -> String {
                     value_line(&mut out, value);
                 }
                 out.push_str("]\n");
+                rational_line(&mut out, &step.probability);
+                rational_line(&mut out, &step.elapsed);
+                key_lines(&mut out, &step.target);
+                if let Some(key) = &step.resolved {
+                    key_lines(&mut out, key);
+                }
             }
             key_lines(&mut out, &path.key);
+            rational_line(&mut out, &path.probability);
         }
     }
     out
 }
 
-/// FNV-1a over a build's `Debug` text followed by its values, with the total
-/// length: any change to a state, key, edge, label, probability, action
-/// argument, draw, reward, initial list, decided list or omitted-edge
-/// completion changes it. These tests hold the product byte-for-byte (FR-196).
+/// FNV-1a over each fixture's ordered product shape and canonical semantic
+/// payloads. Compact Debug text still records shape, while the canonical
+/// payloads distinguish values within the same kind (FR-196).
 fn digest(build: &ProbBuild) -> (u64, usize) {
     let text = format!("{build:?}{}", value_lines(build));
     let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
@@ -7216,9 +7273,22 @@ fn digest_of(world: &World, claim: &str, limits: ModelCheckLimits) -> (u64, usiz
 #[test]
 fn the_dtmc_product_keeps_its_states_edges_and_decided_list() {
     let world = World::new(&prob_world::no_fault(NO_FAULT));
-    assert_eq!(
-        digest_of(&world, "NoFault", ModelCheckLimits::default()),
-        (12_338_058_935_154_092_533, 6_862_302)
+    let mut build = ProbBuild::Built(built(&world, "NoFault"));
+    let recorded = digest(&build);
+    assert_eq!(recorded, (5_909_213_423_596_464_245, 7_334_302));
+
+    let ProbBuild::Built(product) = &mut build else {
+        unreachable!("the fixture produced a complete product");
+    };
+    let draw = &mut product.edges.first_mut().expect("the first tick edge").draw;
+    let [Value::Boolean(fault)] = draw.as_ref().expect("the drawn tick outcome").as_slice() else {
+        panic!("tick has one Boolean draw");
+    };
+    *draw = Some(boxed(vec![Value::Boolean(!*fault)]));
+    assert_ne!(
+        digest(&build),
+        recorded,
+        "a Boolean draw changes its payload"
     );
 }
 
@@ -7233,10 +7303,10 @@ fn the_mdp_and_workload_products_keep_their_draws_and_probabilities() {
     assert_eq!(
         digests,
         [
-            (7_378_774_082_280_783_159, 33_373),
-            (7_378_774_082_280_783_159, 33_373),
-            (317_605_300_797_102_107, 33_724),
-            (5_944_299_287_500_268_966, 33_376),
+            (685_034_272_718_067_463, 35_025),
+            (685_034_272_718_067_463, 35_025),
+            (1_525_469_765_244_377_539, 35_680),
+            (4_154_367_736_020_227_668, 35_030),
         ]
     );
 }
@@ -7248,7 +7318,7 @@ fn the_accumulator_product_keeps_its_keys() {
     let world = World::new(&prob_world::service(P95));
     assert_eq!(
         digest_of(&world, "P95", ModelCheckLimits::default()),
-        (6_772_427_058_517_914_484, 88_449)
+        (15_915_317_360_511_775_293, 94_619)
     );
 }
 
@@ -7271,9 +7341,9 @@ fn the_partial_product_keeps_its_prefix_and_omitted_edges() {
     assert_eq!(
         digests,
         [
-            (5_372_814_248_670_950_123, 66_770),
-            (1_452_804_555_233_405_716, 231_133),
-            (16_032_640_160_771_687_661, 546_233),
+            (10_660_820_267_145_512_698, 70_307),
+            (6_818_605_288_795_992_483, 245_998),
+            (10_696_230_610_285_063_368, 582_810),
         ]
     );
 }
@@ -7285,7 +7355,7 @@ fn the_undefined_path_keeps_its_steps_and_keys() {
     let world = World::new(&prob_world::coin(COIN));
     assert_eq!(
         digest_of(&world, "Dropped", ModelCheckLimits::default()),
-        (17_776_284_743_728_034_246, 11_638)
+        (8_758_144_937_856_110_033, 11_751)
     );
 }
 

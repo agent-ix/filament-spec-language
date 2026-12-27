@@ -243,6 +243,9 @@ normal = [
     "fsl-export",
     "fsl-forms",
     "fsl-foundation",
+    # FR-1075 and FR-1076: bounded mutation and temporal proof comparisons.
+    "fsl-gpu",
+    "fsl-gpu-plan",
     "fsl-inspect",
     "fsl-jit",
     "fsl-package",
@@ -1023,6 +1026,7 @@ core = false
 # result, `fsl-cst` for the caller-owned `ParserContext`; `fsl-forms` is dev only.
 normal = [
     "fsl-engine-arms",
+    "fsl-engine-mutation",
     "fsl-engine-kernel",
     "fsl-engine-explicit",
     "fsl-engine-plan",
@@ -1499,7 +1503,7 @@ build = []
 name = "fsl-gpu-plan"
 layer = "X"
 core = false
-normal = ["filament-exact", "fsl-eval", "fsl-gpu", "fsl-plan", "fsl-semantics"]
+normal = ["filament-checked", "filament-exact", "fsl-eval", "fsl-gpu", "fsl-plan", "fsl-semantics"]
 dev = ["filament-eval", "filament-semantic-value", "fsl-bench", "fsl-cst", "fsl-foundation"]
 build = []
 
@@ -1753,3 +1757,30 @@ name = "fsl-replay-certificate-check"
 plan = "spec/architecture/replay-certificate-check-split.toml"
 upward = 0
 sideways = 0
+
+[[packages]]
+name = "fsl-engine-mutation"
+layer = "A"
+core = false
+normal = [
+    "filament-eval",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-semantics",
+]
+dev = []
+build = []
+exact_normal = [
+    "filament-eval",
+    "filament-exact",
+    "filament-semantic-value",
+    "fsl-eval",
+    "fsl-foundation",
+    "fsl-package",
+    "fsl-semantics",
+    "ix-trace-rs",
+    "rayon",
+]

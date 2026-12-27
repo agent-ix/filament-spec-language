@@ -150,6 +150,33 @@ pub fn snapshot_admission_locus(
     document: &fsl_semantics::model::observation::DocumentRef,
     path: Option<&str>,
 ) -> Option<OutcomeLocus> {
+    let identity = fsl_foundation::source::provenance::RawSourceRef::new(
+        document.authority.clone(),
+        document.identity.clone(),
+    )
+    .ok();
+    let object = record
+        .fields
+        .get("object")
+        .zip(record.fields.get("population"))
+        .map(|(key, population)| DocumentObjectLocus {
+            population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
+            key: key.clone(),
+        });
+    Some(OutcomeLocus::Document {
+        document: identity,
+        path: path.map(str::to_owned),
+        pointer: snapshot_admission_pointer(record),
+        object,
+        member: failing_member(record).cloned(),
+    })
+}
+
+/// The file-local pointer named by the refusal or derived from its typed path.
+#[doc(hidden)]
+pub fn snapshot_admission_pointer(
+    record: &fsl_semantics::model::observation::AdmissionRecord,
+) -> String {
     use filament_semantic_value::admission::PathStep;
     // The snapshot refusal's `path` member is the RFC 6901 pointer to the
     // failing member in the document's own spelling (FR-663); a refusal that
@@ -170,30 +197,10 @@ pub fn snapshot_admission_locus(
             pointer
         })
     };
-    let pointer = match record.fields.get("path") {
+    match record.fields.get("path") {
         Some(path) if path.starts_with('/') => path.clone(),
         _ => folded(),
-    };
-    let identity = fsl_foundation::source::provenance::RawSourceRef::new(
-        document.authority.clone(),
-        document.identity.clone(),
-    )
-    .ok();
-    let object = record
-        .fields
-        .get("object")
-        .zip(record.fields.get("population"))
-        .map(|(key, population)| DocumentObjectLocus {
-            population: fsl_semantics::model::key::PopulationKey::decode(population.clone()),
-            key: key.clone(),
-        });
-    Some(OutcomeLocus::Document {
-        document: identity,
-        path: path.map(str::to_owned),
-        pointer,
-        object,
-        member: failing_member(record).cloned(),
-    })
+    }
 }
 
 /// The document member that failed (FR-663). A refusal whose `path` is a

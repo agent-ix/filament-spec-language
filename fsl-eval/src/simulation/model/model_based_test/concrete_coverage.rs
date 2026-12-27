@@ -1,0 +1,412 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Native edge and consecutive-pair coverage of an explicitly bounded suite.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::mem::size_of;
+use std::sync::{atomic::Ordering, Arc};
+
+use filament_exact::{CancelCause, ValueType};
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::diagnostic::EncodingRefusal;
+use ix_trace_rs::implements;
+
+use super::super::{
+    check_model_bounds, identity_limits, rebuild_model_trace, ModelRunView, ModelShrinkError,
+    ModelSimState, ModelSystem, TraceInitial,
+};
+use crate::context::EvalContext;
+use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
+
+mod guided;
+pub use guided::{
+    run_guided_model_suite, run_guided_model_suite_with_walk_backend, GuidedCoverageCase,
+    GuidedModelSuite, GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure,
+    GuidedWalkProbeLimits, GuidedWalkProbeReport,
+};
+
+/// An enabled native application with its exact endpoints and coordinate.
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ConcreteModelEdge {
+    /// Canonical source-state key.
+    pub source: StateKey,
+    /// Typed operation, receiver and arguments.
+    pub transition: ModelTransition,
+    /// Successor ordinal among equal transition identities.
+    pub ordinal: usize,
+    /// Canonical successor-state key.
+    pub target: StateKey,
+}
+
+/// Two edges traversed consecutively on one admitted native path.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct ConcreteModelPair {
+    /// First edge in the path.
+    pub first: Arc<ConcreteModelEdge>,
+    /// Immediately following edge in the same path.
+    pub second: Arc<ConcreteModelEdge>,
+}
+
+/// Coordinates offered by the suite caller, validated anew by native replay.
+pub struct CoverageReplayPath<'a> {
+    /// Canonical key of the admitted explicit root.
+    pub initial: &'a StateKey,
+    /// Typed transitions, successor ordinals and claimed canonical successor keys.
+    pub steps: &'a [SimulationTraceStep<ModelTransition>],
+}
+
+/// The horizon and work allowances of one opt-in finite suite.
+#[derive(Clone, Copy, Debug)]
+pub struct BoundedCoverageLimits {
+    /// Maximum traversed edges of any one admissible path.
+    pub horizon: usize,
+    /// Native finite-type position bound.
+    pub position_limit: u64,
+    /// Maximum root and continuation contexts admitted to the closure frontier.
+    pub max_contexts: usize,
+    /// Maximum successor visits during closure, including repeated paths.
+    pub max_transition_visits: usize,
+    /// Maximum submitted paths, including empty paths.
+    pub max_suite_paths: usize,
+    /// Maximum submitted steps over all suite paths.
+    pub max_suite_steps: usize,
+    /// Byte allowance for edge and pair entries including retained payloads.
+    pub max_report_bytes: usize,
+}
+
+/// What the native denominator search established under the suite's bound.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BoundedCoverageClosure {
+    /// All feasible edges and pairs within the declared horizon were found.
+    ClosedWithinBound,
+    /// The search stopped. Its discovered members remain feasible witnesses.
+    Undetermined(BoundedCoverageStop),
+}
+
+/// The typed reason an exact denominator could not close.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BoundedCoverageStop {
+    /// The configured context ceiling.
+    ContextLimit(usize),
+    /// The configured successor-visit ceiling.
+    TransitionLimit(usize),
+    /// The configured report byte ceiling.
+    ReportBytes(usize),
+    /// The observed original cancellation cause.
+    Cancelled(CancelCause),
+    /// The native initial-state refusal.
+    Initial(Box<NotSimulated>),
+    /// The native successor-ordering encoding refusal.
+    Ordering(EncodingRefusal),
+    /// The native expansion stop or allocation failure.
+    Expansion(Box<ExpansionFailure>),
+}
+
+/// Separate concrete evidence and feasibility sets for the admitted horizon.
+#[derive(Debug, Eq, PartialEq)]
+pub struct BoundedCoverageReport {
+    /// Effective maximum number of edges per path.
+    pub horizon: usize,
+    /// Whether the feasible sets are complete within that horizon.
+    pub closure: BoundedCoverageClosure,
+    /// Concrete edges known feasible from the native traversal.
+    pub feasible_edges: BTreeSet<Arc<ConcreteModelEdge>>,
+    /// Consecutive pairs known feasible from the native traversal.
+    pub feasible_pairs: BTreeSet<ConcreteModelPair>,
+    /// Concrete edges authenticated by replaying submitted paths.
+    pub observed_edges: BTreeSet<Arc<ConcreteModelEdge>>,
+    /// Consecutive pairs authenticated by replaying submitted paths.
+    pub observed_pairs: BTreeSet<ConcreteModelPair>,
+}
+
+impl BoundedCoverageReport {
+    /// Known feasible edges that supplied native replay did not observe.
+    pub fn uncovered_edges(&self) -> impl Iterator<Item = &ConcreteModelEdge> {
+        self.feasible_edges
+            .difference(&self.observed_edges)
+            .map(Arc::as_ref)
+    }
+
+    /// Known feasible consecutive pairs that supplied native replay did not observe.
+    pub fn uncovered_pairs(&self) -> impl Iterator<Item = &ConcreteModelPair> {
+        self.feasible_pairs.difference(&self.observed_pairs)
+    }
+}
+
+/// An error admitting the finite subject or replaying the supplied suite.
+#[derive(Debug, thiserror::Error)]
+pub enum BoundedCoverageError {
+    /// The current coverage owner requires one fixed finite scalar snapshot family.
+    #[error("bounded suite coverage requires an explicit finite scalar source model")]
+    UnsupportedSubject,
+    /// The native finite-model admission refused.
+    #[error(transparent)]
+    Admission(#[from] NotSimulated),
+    /// Path count, summed steps or a single path's horizon exceeds its bound.
+    #[error("coverage suite exceeds its submitted path bounds")]
+    SuiteLimit,
+    /// The replay-covered evidence cannot fit in the report allowance.
+    #[error("replayed coverage exceeds the report allowance of {0} bytes")]
+    ObservedBytes(usize),
+    /// A submitted replay failed in the native owner.
+    #[error("coverage suite path {index} did not replay: {cause}")]
+    Replay {
+        /// The submitted path's position.
+        index: usize,
+        /// The native replay refusal.
+        cause: Box<ModelShrinkError>,
+    },
+    /// A submitted coordinate was unavailable or claimed the wrong successor.
+    #[error("coverage suite path {0} did not reproduce its submitted coordinates")]
+    Coordinate(usize),
+    /// The closed denominator disagreed with a natively replayed coordinate.
+    #[error("closed native coverage disagrees with its replayed suite")]
+    ClosureInconsistent,
+}
+
+#[derive(Default)]
+struct CoverageSet {
+    edges: BTreeSet<Arc<ConcreteModelEdge>>,
+    pairs: BTreeSet<ConcreteModelPair>,
+}
+
+impl CoverageSet {
+    fn record(
+        &mut self,
+        edge: ConcreteModelEdge,
+        previous: Option<&Arc<ConcreteModelEdge>>,
+        remaining: &mut usize,
+    ) -> Option<Arc<ConcreteModelEdge>> {
+        let edge = match self.edges.get(&edge) {
+            Some(known) => known.clone(),
+            None => {
+                let bytes = (size_of::<ConcreteModelEdge>() + size_of::<Arc<ConcreteModelEdge>>())
+                    .checked_add(edge.source.as_bytes().len())?
+                    .checked_add(edge.target.as_bytes().len())?
+                    .checked_add(edge.transition.retained_bytes())?;
+                *remaining = remaining.checked_sub(bytes)?;
+                let edge = Arc::new(edge);
+                self.edges.insert(edge.clone());
+                edge
+            }
+        };
+        if let Some(first) = previous {
+            let pair = ConcreteModelPair {
+                first: first.clone(),
+                second: edge.clone(),
+            };
+            if !self.pairs.contains(&pair) {
+                *remaining = remaining.checked_sub(size_of::<ConcreteModelPair>())?;
+                self.pairs.insert(pair);
+            }
+        }
+        Some(edge)
+    }
+}
+
+/// Assess an explicit suite over a fixed checked model and its ordinary
+/// transition relation. Every submitted path is reconstructed with the native
+/// replay owner before its coordinates can contribute to observed coverage.
+/// A distinct traversal proves the bounded edge and pair denominator.
+///
+/// # Errors
+/// Refuses an unsupported or unbounded subject, an oversized suite, or any
+/// path whose native replay does not reproduce its submitted coordinates.
+#[implements("FR-1074-AC-2")]
+pub fn assess_bounded_model_coverage(
+    system: &ModelSystem<'_>,
+    suite: &[CoverageReplayPath<'_>],
+    limits: BoundedCoverageLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<BoundedCoverageReport, BoundedCoverageError> {
+    assess_with_remaining(system, suite, limits, ctx).map(|(report, _)| report)
+}
+
+fn assess_with_remaining(
+    system: &ModelSystem<'_>,
+    suite: &[CoverageReplayPath<'_>],
+    limits: BoundedCoverageLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(BoundedCoverageReport, usize), BoundedCoverageError> {
+    let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
+    if !super::proposals::supports_explicit_snapshots(system)
+        || system.max_value_bits.load(Ordering::Relaxed) != 0
+        || system
+            .fields
+            .values()
+            .flat_map(|fields| fields.iter())
+            .any(|field| field.optional || !scalar(&field.value_type))
+        || system
+            .generation_domains(ctx)
+            .map_err(NotSimulated::from)?
+            .iter()
+            .any(|(_, path, ty)| matches!(path.first(), Some(1 | 2)) && !scalar(ty))
+    {
+        return Err(BoundedCoverageError::UnsupportedSubject);
+    }
+    check_model_bounds(system, limits.position_limit, ctx)?;
+    if suite.len() > limits.max_suite_paths
+        || suite
+            .iter()
+            .try_fold(0usize, |total, path| {
+                (path.steps.len() <= limits.horizon).then_some(())?;
+                total
+                    .checked_add(path.steps.len())
+                    .filter(|sum| *sum <= limits.max_suite_steps)
+            })
+            .is_none()
+    {
+        return Err(BoundedCoverageError::SuiteLimit);
+    }
+
+    let mut remaining = limits.max_report_bytes;
+    let mut observed = CoverageSet::default();
+    for (index, path) in suite.iter().enumerate() {
+        let (rebuilt, _) = rebuild_model_trace(
+            system,
+            path.initial,
+            path.steps,
+            None,
+            None,
+            &TraceInitial::default(),
+            ctx,
+        )
+        .map_err(|cause| BoundedCoverageError::Replay {
+            index,
+            cause: Box::new(cause),
+        })?
+        .filter(|(trace, _)| trace.trace.steps == path.steps)
+        .ok_or(BoundedCoverageError::Coordinate(index))?;
+        let mut source = rebuilt.trace.initial;
+        let mut previous = None;
+        for step in rebuilt.trace.steps {
+            let edge = ConcreteModelEdge {
+                source,
+                transition: step.transition,
+                ordinal: step.ordinal,
+                target: step.key,
+            };
+            source = edge.target.clone();
+            previous = Some(
+                observed
+                    .record(edge, previous.as_ref(), &mut remaining)
+                    .ok_or(BoundedCoverageError::ObservedBytes(limits.max_report_bytes))?,
+            );
+        }
+    }
+
+    let mut feasible = CoverageSet::default();
+    let closure = match close(system, limits, &mut feasible, &mut remaining, ctx) {
+        Ok(())
+            if observed.edges.is_subset(&feasible.edges)
+                && observed.pairs.is_subset(&feasible.pairs) =>
+        {
+            BoundedCoverageClosure::ClosedWithinBound
+        }
+        Ok(()) => return Err(BoundedCoverageError::ClosureInconsistent),
+        Err(stop) => BoundedCoverageClosure::Undetermined(stop),
+    };
+    Ok((
+        BoundedCoverageReport {
+            horizon: limits.horizon,
+            closure,
+            feasible_edges: feasible.edges,
+            feasible_pairs: feasible.pairs,
+            observed_edges: observed.edges,
+            observed_pairs: observed.pairs,
+        },
+        remaining,
+    ))
+}
+
+struct Continuation {
+    state: ModelSimState,
+    key: StateKey,
+    incoming: Option<Arc<ConcreteModelEdge>>,
+    remaining: usize,
+}
+
+#[implements("FR-1074-AC-2")]
+fn close(
+    system: &ModelSystem<'_>,
+    limits: BoundedCoverageLimits,
+    feasible: &mut CoverageSet,
+    bytes: &mut usize,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(), BoundedCoverageStop> {
+    let cancelled = |ctx: &EvalContext<'_>| match ctx.bounds().cancel().cause() {
+        Some(cause) => Err(BoundedCoverageStop::Cancelled(cause)),
+        None => Ok(()),
+    };
+    cancelled(ctx)?;
+    if limits.horizon == 0 {
+        return Ok(());
+    }
+    if system.initial_base.len() > limits.max_contexts {
+        return Err(BoundedCoverageStop::ContextLimit(limits.max_contexts));
+    }
+    let view = ModelRunView::new(system, None);
+    let roots = order::sorted_initial(&view, identity_limits(), ctx)
+        .map_err(|cause| BoundedCoverageStop::Initial(Box::new(cause)))?;
+    let mut contexts = roots.len();
+    let mut pending: VecDeque<_> = roots
+        .into_iter()
+        .map(|root| Continuation {
+            state: root.state,
+            key: root.key,
+            incoming: None,
+            remaining: limits.horizon,
+        })
+        .collect();
+    let mut visits = 0usize;
+    // Retaining each actual continuation keeps root and setup provenance in
+    // the native state. A shared state key alone cannot merge two paths.
+    while let Some(current) = pending.pop_front() {
+        cancelled(ctx)?;
+        let successors = match order::expand(&view, &current.state, identity_limits(), ctx)
+            .map_err(BoundedCoverageStop::Ordering)?
+        {
+            order::Expanded::Successors { successors, .. } => successors,
+            order::Expanded::Stopped(cause) => {
+                cancelled(ctx)?;
+                return Err(BoundedCoverageStop::Expansion(Box::new(cause)));
+            }
+        };
+        let mut previous = None::<Arc<ConcreteModelEdge>>;
+        for successor in successors {
+            cancelled(ctx)?;
+            if visits == limits.max_transition_visits {
+                return Err(BoundedCoverageStop::TransitionLimit(
+                    limits.max_transition_visits,
+                ));
+            }
+            visits += 1;
+            let ordinal = previous
+                .as_ref()
+                .filter(|edge| edge.transition == successor.transition)
+                .map_or(0, |edge| edge.ordinal + 1);
+            let edge = ConcreteModelEdge {
+                source: current.key.clone(),
+                transition: successor.transition,
+                ordinal,
+                target: successor.key.clone(),
+            };
+            let edge = feasible
+                .record(edge, current.incoming.as_ref(), bytes)
+                .ok_or(BoundedCoverageStop::ReportBytes(limits.max_report_bytes))?;
+            if current.remaining > 1 {
+                if contexts == limits.max_contexts {
+                    return Err(BoundedCoverageStop::ContextLimit(limits.max_contexts));
+                }
+                contexts += 1;
+                pending.push_back(Continuation {
+                    state: successor.state,
+                    key: successor.key,
+                    incoming: Some(edge.clone()),
+                    remaining: current.remaining - 1,
+                });
+            }
+            previous = Some(edge);
+        }
+    }
+    cancelled(ctx)
+}

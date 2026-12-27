@@ -102,21 +102,32 @@ pub use product_packed::test_support::{
 };
 pub use product_packed::{PackedProductDirectory, PreparedProductDirectory};
 mod model_based_test;
+#[cfg(feature = "test-support")]
+pub use model_based_test::run_model_based_test_with_observed_proposals;
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
     read_prepared_tick_plan_clause, run_model_based_state_invariant,
     run_model_based_state_invariant_with_value_bits, run_model_based_test,
-    run_model_based_test_in_model, run_model_based_test_with_system,
-    run_model_based_test_with_value_bits, ClauseReading, ModelBasedAssignedValue,
-    ModelBasedCaseProvenance, ModelBasedContractEvidence, ModelBasedCounterexample,
-    ModelBasedCoverage, ModelBasedFirstValueBoundCut, ModelBasedPartitionCoverage,
-    ModelBasedProvenance, ModelBasedRetainedDisposition, ModelBasedRunLimits,
-    ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks, ModelBasedTestCounts,
-    ModelBasedTestDefect, ModelBasedTestDiscardCount, ModelBasedTestDiscardReason,
-    ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput, ModelBasedTestRecord,
-    ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
-    ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
-    ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
+    run_model_based_test_in_model, run_model_based_test_with_cpu_proposals,
+    run_model_based_test_with_system, run_model_based_test_with_value_bits, ClauseReading,
+    ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
+    ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
+    ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
+    ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
+    ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput,
+    ModelBasedTestRecord, ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult,
+    ModelBasedTestSubject, ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined,
+    ModelBasedValueBoundCut, ModelBasedValueBoundCuts, NativeAdmission, RootAdmission,
+    SeededProposalLimits, SeededProposalStats, MAX_CASES_COUNT,
+};
+pub use model_based_test::{
+    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_walk_backend,
+    BoundedCoverageClosure,
+    BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop,
+    ConcreteModelEdge, ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
+    GuidedWalkProbeReport,
 };
 mod key_budget;
 pub use encode::bounded::ModelKeyEncoder;
@@ -1707,6 +1718,8 @@ pub struct ModelSystem<'a> {
     worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
     worker_other_populations: Option<Vec<fsl_semantics::model::state::StatePopulation>>,
     worker_initial_set: InitialSet,
+    /// Optional scratch-only seeded proposal execution for the native tester.
+    seeded_proposals: Option<Arc<model_based_test::ProposalRun>>,
     /// The identity of the one domain package this system is over, when it
     /// is over one (FR-140's `WrongSystem` check reads it).
     over: Option<String>,
@@ -3561,6 +3574,7 @@ impl<'a> ModelSystem<'a> {
             worker_selections,
             worker_other_populations,
             worker_initial_set: initial_set,
+            seeded_proposals: None,
             over: match only {
                 [only] => Some(only.identity.clone()),
                 _ => None,
@@ -7196,13 +7210,74 @@ pub(super) fn sample_model_with_omitted_clause(
     omitted_clause: Option<NodeKey>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTrace, ModelSampleError> {
+    let (view, trace) = draw_model_sample(
+        system,
+        position_limit,
+        sampler,
+        (seed, trace),
+        max_steps,
+        omitted_clause.clone(),
+        ctx,
+    )?;
+    replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
+            ModelSampleError::NotSimulated(refusal)
+        }
+        crate::simulation::trace::ReplayWithError::Replay(ReplayError::KeyEncoding(refusal)) => {
+            ModelSampleError::NotSimulated(NotSimulated::KeyEncoding(refusal))
+        }
+        crate::simulation::trace::ReplayWithError::Replay(error) => ModelSampleError::Replay(error),
+        crate::simulation::trace::ReplayWithError::FindingComparison(error) => {
+            ModelSampleError::FindingComparison(error)
+        }
+    })?;
+    let effects = effects_of_with_omitted_clause(
+        system,
+        &trace,
+        omitted_clause.as_ref(),
+        view.initial_override.as_ref(),
+        ctx,
+    )?;
+    let boundary_partitions = system
+        .boundary_partitions(ctx)
+        .map_err(NotSimulated::from)?;
+    let initial_context = TraceInitial {
+        root: view.initial_override.clone().map(std::sync::Arc::new),
+        draw: trace
+            .provenance
+            .as_ref()
+            .filter(|_| view.initial_override.is_some())
+            .map(|p| (p.sampler.clone(), p.seed, p.trace)),
+        max_states: None,
+    };
+    Ok(ModelTrace {
+        initial_context,
+        trace,
+        effects,
+        attempted: None,
+        boundary_partitions,
+    })
+}
+
+type DrawnModelSample<'s, 'a> = (ModelRunView<'s, 'a>, Trace<ModelTransition, ModelFinding>);
+
+#[implements("FR-1074-AC-1", "FR-1074-AC-3")]
+fn draw_model_sample<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    position_limit: u64,
+    sampler: &DefinitionRef,
+    (seed, trace): (u64, u64),
+    max_steps: usize,
+    omitted_clause: Option<NodeKey>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<DrawnModelSample<'s, 'a>, ModelSampleError> {
     check_model_bounds(system, position_limit, ctx)?;
     let domains = system.rooted_domains(ctx).map_err(NotSimulated::from)?;
     let roots: Vec<(NodeKey, Vec<u32>, &ValueType)> = domains
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
-    let mut view = ModelRunView::new(system, omitted_clause.clone());
+    let mut view = ModelRunView::new(system, omitted_clause);
     if system.initial_domain {
         if !crate::simulation::sample::is_pinned_sampler(sampler) {
             return Err(NotSimulated::GeneratorMismatch {
@@ -7254,44 +7329,7 @@ pub(super) fn sample_model_with_omitted_clause(
             &mut *ctx,
         )
     }?;
-    replay_model_trace(&view, &trace, &mut *ctx).map_err(|error| match error {
-        crate::simulation::trace::ReplayWithError::Replay(ReplayError::Initial(refusal)) => {
-            ModelSampleError::NotSimulated(refusal)
-        }
-        crate::simulation::trace::ReplayWithError::Replay(ReplayError::KeyEncoding(refusal)) => {
-            ModelSampleError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-        }
-        crate::simulation::trace::ReplayWithError::Replay(error) => ModelSampleError::Replay(error),
-        crate::simulation::trace::ReplayWithError::FindingComparison(error) => {
-            ModelSampleError::FindingComparison(error)
-        }
-    })?;
-    let effects = effects_of_with_omitted_clause(
-        system,
-        &trace,
-        omitted_clause.as_ref(),
-        view.initial_override.as_ref(),
-        ctx,
-    )?;
-    let boundary_partitions = system
-        .boundary_partitions(ctx)
-        .map_err(NotSimulated::from)?;
-    let initial_context = TraceInitial {
-        root: view.initial_override.clone().map(std::sync::Arc::new),
-        draw: trace
-            .provenance
-            .as_ref()
-            .filter(|_| view.initial_override.is_some())
-            .map(|p| (p.sampler.clone(), p.seed, p.trace)),
-        max_states: None,
-    };
-    Ok(ModelTrace {
-        initial_context,
-        trace,
-        effects,
-        attempted: None,
-        boundary_partitions,
-    })
+    Ok((view, trace))
 }
 
 /// Shrink a model trace through single-invocation deletion and immediate

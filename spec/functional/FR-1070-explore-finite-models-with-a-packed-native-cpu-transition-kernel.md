@@ -126,7 +126,7 @@ common stop record and the setting name listed above.
   tables. These bounds are supplied through `NativePreparationLimits`, are
   configured by `model_check.native_prepare_work_units` and
   `model_check.native_prepare_code_bytes`, and are independent of
-  `prepare.compile_work_units` and `prepare.code_bytes`.
+  `prepare.compile_steps` and `prepare.code_bytes`.
 - When native-kernel preparation reaches either configured bound, it SHALL
   return the typed `NativePreparationFailure::Limit` with the limit kind,
   configured bound and a `NativePreparationNeeded` value. EN-1 SHALL surface

@@ -1995,8 +1995,9 @@ impl<'a> ClauseState<'a> {
             && fsl_eval::temporal::observed_root_atom(self.node.clause()).is_some()
     }
 
-    /// Whether `assertion` covers every position seen, so a run reads them; a
-    /// progress-carrying kind is evaluated only then.
+    /// Whether `assertion` covers every position seen. Explicit complete
+    /// closure may cover newer event positions than the retained watermark.
+    #[implements("FR-643-AC-16")]
     fn evaluable(&self, assertion: Option<ProgressAssertion>) -> bool {
         if self.seen.is_empty() {
             return false;
@@ -2005,7 +2006,15 @@ impl<'a> ClauseState<'a> {
             return true;
         }
         let newest = self.newest_stamp.unwrap_or(0);
-        assertion.is_some_and(|assertion| assertion.watermark >= newest)
+        assertion.is_some_and(|assertion| {
+            assertion.watermark >= newest
+                || (self.open.kind == ClauseTraceKind::Progressed
+                    && self.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+                    && assertion.scope == ProgressClosure::Closed
+                    && assertion.execution == ProgressClosure::Closed
+                    && matches!(assertion.completeness,
+                        ProgressCompleteness::Complete { through } if through >= newest))
+        })
     }
 
     /// FR-330's run over the first `seen` positions, as `trace` names them.
