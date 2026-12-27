@@ -13,7 +13,11 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::execution::walk::{
     sample_model_runs_with_walk_backend, SampledWalkBackend, SampledWalkError, WalkChunk,
 };
-use fsl_eval::simulation::model::{sample_model_runs, ModelSystem, SampledDraw, SampledRuns};
+use fsl_eval::simulation::model::{
+    run_guided_model_suite, run_guided_model_suite_with_walk_backend, sample_model_runs,
+    BoundedCoverageClosure, BoundedCoverageLimits, GuidedSuiteRequest, GuidedWalkProbeLimits,
+    ModelSystem, SampledDraw, SampledRuns,
+};
 use fsl_eval::simulation::{replay_with, ExpansionLimit, StopReason, BOUND_POSITIONS};
 use fsl_gpu_plan::walk::{CudaWalk, ParallelWalk};
 use fsl_semantics::model::observation::DocumentRef;
@@ -25,6 +29,143 @@ fn sampler() -> DefinitionRef {
 
 fn world() -> World {
     World::build_with_context(&ring(2, 2, false, ""), &fsl_cst::ParserContext::new()).unwrap()
+}
+
+struct GuidedBackend<B> {
+    inner: B,
+    completed: Vec<(usize, u32)>,
+}
+
+impl<B: SampledWalkBackend> SampledWalkBackend for GuidedBackend<B> {
+    type Error = B::Error;
+
+    fn execute(
+        &mut self,
+        chunk: WalkChunk<'_>,
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<u32>>, Self::Error> {
+        let result = self.inner.execute(chunk, cancel)?;
+        if result.is_some() {
+            self.completed.push((chunk.input().len(), chunk.steps()));
+        }
+        Ok(result)
+    }
+}
+
+fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
+    use std::num::{NonZeroU64, NonZeroUsize};
+
+    let mut world = world();
+    let other = DocumentRef {
+        authority: "bench".to_owned(),
+        identity: "s1".to_owned(),
+    };
+    let root = String::from_utf8(world.snapshots[&world.initial[0]].clone()).unwrap();
+    let second =
+        root.replace("\"s0\"", "\"s1\"")
+            .replacen("\"integer\":\"0\"", "\"integer\":\"1\"", 1);
+    world.snapshots.insert(other.clone(), second.into_bytes());
+    world.initial.insert(0, other);
+    let bounds = route::bounds(AMPLE);
+    let mut ctx = route::root(&bounds);
+    let model = ModelSystem::new(world.simulation(), &mut ctx).unwrap();
+    let sampler = sampler();
+    let roots = sample_model_runs(
+        &model,
+        BOUND_POSITIONS,
+        &sampler,
+        SampledRuns {
+            seed: 719,
+            samples: 3,
+            max_steps: 1,
+        },
+        || false,
+        &mut ctx,
+    )
+    .unwrap();
+    assert_ne!(roots.traces[0].initial, roots.traces[1].initial);
+    assert_eq!(roots.traces[0].initial, roots.traces[2].initial);
+    let request = || GuidedSuiteRequest {
+        sampler: &sampler,
+        seed: 719,
+        candidate_cases: 11,
+        window_cases: NonZeroUsize::new(5).unwrap(),
+        coverage: BoundedCoverageLimits {
+            horizon,
+            position_limit: BOUND_POSITIONS,
+            max_contexts: 1024,
+            max_transition_visits: 2048,
+            max_suite_paths: 11,
+            max_suite_steps: 11 * 17,
+            max_report_bytes: 1 << 20,
+        },
+        proposals: None,
+    };
+    let expected = run_guided_model_suite(&model, request(), &mut ctx).unwrap();
+    assert_eq!(
+        expected.coverage.closure,
+        BoundedCoverageClosure::ClosedWithinBound
+    );
+    assert!(!expected.coverage.observed_pairs.is_empty());
+
+    let mut backend = GuidedBackend {
+        inner: backend,
+        completed: Vec::new(),
+    };
+    let actual = run_guided_model_suite_with_walk_backend(
+        &model,
+        request(),
+        &mut ctx,
+        GuidedWalkProbeLimits {
+            tile_cases: NonZeroU64::new(3).unwrap(),
+            builder_bytes: 16 << 20,
+            pending_bytes: 16 << 20,
+            cache_bytes: 16 << 20,
+            retained_bytes: 1 << 20,
+            window_bytes: 1 << 20,
+            window_steps: 5 * 17,
+        },
+        &Cancel::new(),
+        &mut backend,
+    )
+    .unwrap();
+    assert!(actual.suite.stopped.is_none(), "{:?}", actual.suite.stopped);
+    assert!(actual.failure.is_none(), "{:?}", actual.failure);
+    assert_eq!(actual.compared_windows, 3);
+    assert_eq!(actual.suite.selected, expected.selected);
+    assert_eq!(actual.suite.coverage, expected.coverage);
+    let chunks: Vec<_> = [3, 2, 3, 2, 1]
+        .into_iter()
+        .flat_map(|lanes| {
+            [(lanes, 16), (lanes, 1)]
+                .into_iter()
+                .take(horizon.div_ceil(16))
+        })
+        .collect();
+    assert_eq!(backend.completed, chunks);
+}
+
+#[test]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+fn guided_backend_parallel_matches_native_tiled_windows() {
+    for width in [1, 2, 4] {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(width)
+            .build()
+            .unwrap();
+        for horizon in [16, 17] {
+            guided_backend_parity(ParallelWalk::new(&pool), horizon);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a qualified CUDA device"]
+#[trace("FR-1074-AC-1", "FR-1074-AC-2")]
+fn guided_backend_cuda_matches_native_tiled_windows() {
+    for horizon in [16, 17] {
+        guided_backend_parity(CudaWalk::new(3 * 2 * size_of::<u32>()), horizon);
+    }
 }
 
 fn assert_equal(

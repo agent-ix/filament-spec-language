@@ -7,19 +7,27 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 
-use filament_exact::CancelCause;
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::{catalog::CatalogCode, selection::DefinitionRef};
 use ix_trace_rs::implements;
 
-use super::super::super::{sample_model, ModelSampleError, ModelTrace};
+use super::super::super::prepared_walk::guided::{
+    check_cancel as check_probe_cancel, GuidedPaths, GuidedPlan,
+};
+pub use super::super::super::prepared_walk::guided::{
+    GuidedWalkProbeFailure, GuidedWalkProbeLimits,
+};
+use super::super::super::{sample_model, ModelSampleError, ModelTrace, SampledRuns};
 use super::super::proposals::{
-    ProposalCursor, ProposalRun, SeededProposalLimits, SeededProposalStats,
+    supports_explicit_snapshots, ProposalCursor, ProposalRun, SeededProposalLimits,
+    SeededProposalStats,
 };
 use super::{
     assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
     BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
 };
 use crate::context::EvalContext;
+use crate::execution::walk::SampledWalkBackend;
 use crate::simulation::{StateKey, StopReason};
 
 /// An opt-in finite suite using the native seeded walker and concrete coverage.
@@ -64,6 +72,16 @@ pub struct GuidedModelSuite {
     pub proposal_stats: SeededProposalStats,
 }
 
+/// The native suite prefix and its separate comparison disposition.
+pub struct GuidedWalkProbeReport<E: std::error::Error> {
+    /// Native denominator, selected traces and coverage.
+    pub suite: GuidedModelSuite,
+    /// Entire windows compared against their native ordered replays.
+    pub compared_windows: usize,
+    /// The comparison failure when it stopped a logical window.
+    pub failure: Option<GuidedWalkProbeFailure<E>>,
+}
+
 /// Why the suite could not continue to select cases.
 #[derive(Debug)]
 pub enum GuidedSuiteStop {
@@ -89,6 +107,8 @@ pub enum GuidedSuiteStop {
     },
     /// Native sampling did not agree with the admitted coordinates or closure.
     InconsistentCase(u64),
+    /// The comparison refused this whole window. Its report carries the cause.
+    WalkProbe,
 }
 
 /// Select one improving path per logical window of prescribed seeded walks.
@@ -104,6 +124,150 @@ pub fn run_guided_model_suite(
     system: &ModelSystem<'_>,
     request: GuidedSuiteRequest<'_>,
     ctx: &mut EvalContext<'_>,
+) -> Result<GuidedModelSuite, BoundedCoverageError> {
+    run_guided(system, request, ctx, &mut ())
+}
+
+/// Compare an explicitly supplied prepared-walk backend against the native
+/// guided suite. The native seeded draw and replay still authenticate every
+/// selected transition, successor ordinal and stop. A comparison disagreement
+/// withholds the entire logical window and preserves earlier commitments.
+///
+/// # Errors
+/// Returns the ordinary native suite admission failure.
+#[implements("FR-1074-AC-1", "FR-1074-AC-2", "FR-1074-AC-3")]
+pub fn run_guided_model_suite_with_walk_backend<B: SampledWalkBackend + ?Sized>(
+    system: &ModelSystem<'_>,
+    request: GuidedSuiteRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    limits: GuidedWalkProbeLimits,
+    probe_cancel: &Cancel,
+    backend: &mut B,
+) -> Result<GuidedWalkProbeReport<B::Error>, BoundedCoverageError> {
+    let mut verification = VerifyWalk {
+        backend,
+        limits,
+        cancel: probe_cancel,
+        plan: VerificationPlan::Unprepared,
+        window: None,
+        compared_windows: 0,
+        failure: None,
+    };
+    let suite = run_guided(system, request, ctx, &mut verification)?;
+    Ok(GuidedWalkProbeReport {
+        suite,
+        compared_windows: verification.compared_windows,
+        failure: verification.failure,
+    })
+}
+
+trait WindowVerification {
+    fn start(
+        &mut self,
+        _system: &ModelSystem<'_>,
+        _request: &GuidedSuiteRequest<'_>,
+        _range: Range<u64>,
+        _runs: SampledRuns,
+        _ctx: &EvalContext<'_>,
+    ) {
+    }
+
+    fn observe(&mut self, _ordinal: u64, _trace: &ModelTrace) {}
+
+    fn accept(&mut self) -> bool {
+        true
+    }
+}
+
+impl WindowVerification for () {}
+
+enum VerificationPlan {
+    Unprepared,
+    Native,
+    Prepared(GuidedPlan),
+}
+
+struct VerifyWalk<'a, B: SampledWalkBackend + ?Sized> {
+    backend: &'a mut B,
+    limits: GuidedWalkProbeLimits,
+    cancel: &'a Cancel,
+    plan: VerificationPlan,
+    window: Option<Result<GuidedPaths, GuidedWalkProbeFailure<B::Error>>>,
+    compared_windows: usize,
+    failure: Option<GuidedWalkProbeFailure<B::Error>>,
+}
+
+impl<B: SampledWalkBackend + ?Sized> WindowVerification for VerifyWalk<'_, B> {
+    fn start(
+        &mut self,
+        system: &ModelSystem<'_>,
+        request: &GuidedSuiteRequest<'_>,
+        range: Range<u64>,
+        runs: SampledRuns,
+        ctx: &EvalContext<'_>,
+    ) {
+        self.window = None;
+        if self.cancel == ctx.bounds().cancel() {
+            self.window = Some(Err(GuidedWalkProbeFailure::SharedCancel));
+            return;
+        }
+        if matches!(self.plan, VerificationPlan::Unprepared) {
+            if !supports_explicit_snapshots(system) {
+                self.plan = VerificationPlan::Native;
+                return;
+            }
+            self.plan = GuidedPlan::prepare(
+                system,
+                request.coverage.position_limit,
+                request.sampler,
+                runs,
+                self.limits,
+                ctx,
+                self.cancel,
+            )
+            .map_or(VerificationPlan::Native, VerificationPlan::Prepared);
+            if let Err(cancel) = check_probe_cancel(self.cancel) {
+                self.window = Some(Err(cancel));
+                return;
+            }
+        }
+        if let VerificationPlan::Prepared(plan) = &self.plan {
+            self.window = plan
+                .stage(runs, range, self.limits, ctx, self.cancel, self.backend)
+                .transpose();
+        }
+    }
+
+    fn observe(&mut self, ordinal: u64, trace: &ModelTrace) {
+        if let (VerificationPlan::Prepared(plan), Some(Ok(paths))) = (&self.plan, &self.window) {
+            if let Err(error) = plan.check(paths, ordinal, trace) {
+                self.window = Some(Err(error));
+            }
+        }
+    }
+
+    fn accept(&mut self) -> bool {
+        let Some(window) = self.window.take() else {
+            return true;
+        };
+        match check_probe_cancel(self.cancel).and(window) {
+            Ok(_) => {
+                self.compared_windows += 1;
+                true
+            }
+            Err(error) => {
+                self.failure = Some(error);
+                false
+            }
+        }
+    }
+}
+
+fn run_guided(
+    system: &ModelSystem<'_>,
+    request: GuidedSuiteRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+    verification: &mut impl WindowVerification,
 ) -> Result<GuidedModelSuite, BoundedCoverageError> {
     let count =
         u64::try_from(request.candidate_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
@@ -143,17 +307,28 @@ pub fn run_guided_model_suite(
         run.as_ref(),
     );
     let mut start = 0_u64;
+    let runs = SampledRuns {
+        seed: request.seed,
+        samples: count,
+        max_steps: request.coverage.horizon,
+    };
     while start < count && suite.stopped.is_none() {
         let end = start.saturating_add(window).min(count);
+        let range = start..end;
+        verification.start(system, &request, range.clone(), runs, ctx);
         let selected = select_window(
             system,
             &request,
-            start..end,
+            range,
             count,
             &suite.coverage,
-            &mut proposals,
+            (&mut proposals, verification),
             ctx,
         );
+        if selected.is_ok() && !verification.accept() {
+            suite.stopped = Some(GuidedSuiteStop::WalkProbe);
+            break;
+        }
         match selected {
             Ok(Some(candidate)) => {
                 if !candidate.commit(&mut suite, &mut remaining) {
@@ -184,7 +359,7 @@ fn select_window(
     range: Range<u64>,
     count: u64,
     snapshot: &BoundedCoverageReport,
-    proposals: &mut ProposalCursor<'_, '_>,
+    (proposals, verification): (&mut ProposalCursor<'_, '_>, &mut impl WindowVerification),
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
     let mut best = None::<ReplayedCandidate>;
@@ -207,6 +382,7 @@ fn select_window(
             cause: Box::new(cause),
         })?;
         proposals.confirm(proposal, &trace.trace);
+        verification.observe(ordinal, &trace);
         let candidate = ReplayedCandidate::over(ordinal, trace, snapshot)?;
         // The entire window borrows the same committed coverage. Walks enter
         // in ordinal order, so a tie keeps the earlier candidate.

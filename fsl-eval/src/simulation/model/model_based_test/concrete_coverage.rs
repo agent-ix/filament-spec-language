@@ -19,8 +19,9 @@ use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceSt
 
 mod guided;
 pub use guided::{
-    run_guided_model_suite, GuidedCoverageCase, GuidedModelSuite, GuidedSuiteRequest,
-    GuidedSuiteStop,
+    run_guided_model_suite, run_guided_model_suite_with_walk_backend, GuidedCoverageCase,
+    GuidedModelSuite, GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure,
+    GuidedWalkProbeLimits, GuidedWalkProbeReport,
 };
 
 /// An enabled native application with its exact endpoints and coordinate.

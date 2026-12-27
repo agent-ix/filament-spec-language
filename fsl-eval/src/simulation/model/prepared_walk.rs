@@ -29,6 +29,8 @@ const MAX_PAYLOADS: usize = 16;
 const WORDS_PER_PATH: usize = MAX_STEPS.div_ceil(WALK_WORD_STEPS);
 type Path = [u32; WORDS_PER_PATH];
 
+pub(super) mod guided;
+
 struct WalkCases {
     absolute: Range<u64>,
     tile_cases: NonZeroU64,
@@ -212,7 +214,7 @@ impl<B: SampledWalkBackend + ?Sized> SampledRunObserver for Candidates<'_, '_, B
         let CandidateState::Ready { plan, tile } = &mut self.state else {
             return;
         };
-        match plan.dispatch(
+        match plan.layout.dispatch(
             self.runs,
             traces,
             &isolated_context(ctx),
@@ -236,7 +238,7 @@ impl<B: SampledWalkBackend + ?Sized> SampledRunObserver for Candidates<'_, '_, B
         let Some(path) = tile.as_ref().and_then(|tile| tile.path(trace)) else {
             return;
         };
-        let rank = plan.rank_at(trace, observation.step, path);
+        let rank = plan.layout.rank_at(trace, observation.step, path);
         if !plan.states.iter().any(|(state_rank, expected)| {
             *state_rank == rank
                 && expected.key == *observation.key
@@ -269,12 +271,21 @@ fn prepare_plan(
     position_limit: u64,
     preparation: &mut EvalContext<'_>,
 ) -> Option<WalkPlan> {
+    prepare_plan_with_cache(system, position_limit, preparation.builder().bound(), preparation)
+}
+
+fn prepare_plan_with_cache(
+    system: &ModelSystem<'_>,
+    position_limit: u64,
+    cache_bytes: u64,
+    preparation: &mut EvalContext<'_>,
+) -> Option<WalkPlan> {
     let mut request = system.worker_request.clone();
     let cache_bytes = request
         .input
         .cache_owner()
         .bound()
-        .min(preparation.builder().bound());
+        .min(cache_bytes);
     request.input = request
         .input
         .with_cache_owner(StorageBudget::new(StorageClass::Cache, cache_bytes));
@@ -340,11 +351,16 @@ fn choice_tapes(runs: SampledRuns, traces: Range<u64>, ctx: &EvalContext<'_>) ->
 
 struct WalkPlan {
     states: Vec<(usize, InitialState<ModelSimState>)>,
+    layout: WalkLayout,
+}
+
+struct WalkLayout {
     initial_count: usize,
+    rank_count: usize,
     table: WalkTable,
 }
 
-impl WalkPlan {
+impl WalkLayout {
     fn dispatch<B: SampledWalkBackend + ?Sized>(
         &self,
         runs: SampledRuns,
@@ -355,8 +371,15 @@ impl WalkPlan {
         let Some(tapes) = choice_tapes(runs, traces.clone(), ctx) else {
             return Ok(None);
         };
-        let mut paths = vec![[0; WORDS_PER_PATH]; tapes.len()];
-        let mut input = vec![0; tapes.len()];
+        let mut paths = Vec::new();
+        let mut input = Vec::new();
+        if paths.try_reserve_exact(tapes.len()).is_err()
+            || input.try_reserve_exact(tapes.len()).is_err()
+        {
+            return Ok(None);
+        }
+        paths.resize(tapes.len(), [0; WORDS_PER_PATH]);
+        input.resize(tapes.len(), 0);
         for (chunk, start) in (0..runs.max_steps).step_by(WALK_WORD_STEPS).enumerate() {
             if ctx.bounds().poll().is_err() {
                 return Ok(None);
@@ -382,6 +405,10 @@ impl WalkPlan {
                     word.checked_shr((steps * WALK_RANK_BITS) as u32)
                         .unwrap_or(0)
                         != 0
+                        || (0..steps).any(|step| {
+                            ((word >> (step * WALK_RANK_BITS)) & RANK_MASK) as usize
+                                >= self.rank_count
+                        })
                 })
             {
                 return Err(SampledWalkError::MalformedPaths);
@@ -393,6 +420,16 @@ impl WalkPlan {
         Ok(Some(paths))
     }
 
+    fn rank_at(&self, trace: u64, step: usize, path: &Path) -> usize {
+        let Some(edge) = step.checked_sub(1) else {
+            return (trace % self.initial_count as u64) as usize;
+        };
+        let lane = (edge % WALK_WORD_STEPS) * WALK_RANK_BITS;
+        ((path[edge / WALK_WORD_STEPS] >> lane) & RANK_MASK) as usize
+    }
+}
+
+impl WalkPlan {
     fn build(system: &ModelSystem<'_>, ctx: &mut EvalContext<'_>) -> Option<Self> {
         let identity = identity_limits();
         let mut initial = system.initial_iter();
@@ -460,16 +497,11 @@ impl WalkPlan {
         }
         Some(Self {
             states,
-            initial_count,
-            table: WalkTable::new(rows.map(|row| row.unwrap_or_default())),
+            layout: WalkLayout {
+                initial_count,
+                rank_count: state_keys.len(),
+                table: WalkTable::new(rows.map(|row| row.unwrap_or_default())),
+            },
         })
-    }
-
-    fn rank_at(&self, trace: u64, step: usize, path: &Path) -> usize {
-        let Some(edge) = step.checked_sub(1) else {
-            return (trace % self.initial_count as u64) as usize;
-        };
-        let lane = (edge % WALK_WORD_STEPS) * WALK_RANK_BITS;
-        ((path[edge / WALK_WORD_STEPS] >> lane) & RANK_MASK) as usize
     }
 }

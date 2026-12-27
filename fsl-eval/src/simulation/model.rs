@@ -120,10 +120,12 @@ pub use model_based_test::{
     SeededProposalLimits, SeededProposalStats, MAX_CASES_COUNT,
 };
 pub use model_based_test::{
-    assess_bounded_model_coverage, run_guided_model_suite, BoundedCoverageClosure,
+    assess_bounded_model_coverage, run_guided_model_suite, run_guided_model_suite_with_walk_backend,
+    BoundedCoverageClosure,
     BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageReport, BoundedCoverageStop,
     ConcreteModelEdge, ConcreteModelPair, CoverageReplayPath, GuidedCoverageCase, GuidedModelSuite,
-    GuidedSuiteRequest, GuidedSuiteStop,
+    GuidedSuiteRequest, GuidedSuiteStop, GuidedWalkProbeFailure, GuidedWalkProbeLimits,
+    GuidedWalkProbeReport,
 };
 mod key_budget;
 pub use encode::bounded::ModelKeyEncoder;
