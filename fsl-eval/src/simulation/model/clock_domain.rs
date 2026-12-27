@@ -382,11 +382,8 @@ impl ModelSystem<'_> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<ProofClockPlaces, ClockDomainRefusal> {
-        let identity = self.identity_limits();
-        if identity == IdentityLimits::default() {
-            if let Some(retained) = self.retained_clock_reference_candidates(selectors, bounds)? {
-                return Ok(ProofClockPlaces(ProofClockStorage::Retained(retained)));
-            }
+        if let Some(retained) = self.retained_clock_reference_candidates(selectors, bounds)? {
+            return Ok(ProofClockPlaces(ProofClockStorage::Retained(retained)));
         }
         let stopped = |stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop));
         let owner = StorageOwner::new(storage.clone(), "storage.workspace_bytes");
@@ -395,7 +392,7 @@ impl ModelSystem<'_> {
             selectors,
             &ClockChoiceFunding::Ordinary { bounds, storage },
             None,
-            Some(identity),
+            Some(self.identity_limits()),
             &mut |candidate| {
                 values
                     .push(candidate)
@@ -422,6 +419,9 @@ impl ModelSystem<'_> {
                 .map_err(|stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop)))
         };
         poll()?;
+        if self.identity_limits() != IdentityLimits::default() {
+            return Ok(None);
+        }
         let cache = self
             .clock_candidates
             .lock()
@@ -1302,6 +1302,17 @@ mod tests {
             &mut crate::simulation::test_route::root(&bounds),
         )
         .unwrap();
+        let ordinary = system
+            .clock_reference_candidates(None, &crate::simulation::test_route::root(&bounds))
+            .unwrap();
+        assert!(!ordinary.is_empty());
+        assert!(std::sync::Arc::ptr_eq(
+            &ordinary,
+            &system
+                .retained_clock_place_references(&bounds)
+                .unwrap()
+                .unwrap(),
+        ));
         let mut identity = system.identity_limits();
         identity.input_bytes = 32;
         let system = system.with_identity_limits(identity);
@@ -1317,6 +1328,43 @@ mod tests {
             .retained_clock_place_references(&bounds)
             .unwrap()
             .is_none());
+    }
+
+    #[trace("FR-1040-AC-13", "FR-106-AC-80")]
+    #[test]
+    fn ordinary_omission_cannot_be_reused_as_a_complete_clock_domain() {
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package_base::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let request =
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots);
+        let population = request.universes[0].population.clone();
+        let (bounds, storage) = crate::test_support::context();
+        let context = crate::simulation::test_route::root(&bounds);
+        let mut system = super::super::ModelSystem::new(
+            request,
+            &mut crate::simulation::test_route::root(&bounds),
+        )
+        .unwrap();
+        assert!(!system
+            .build_clock_reference_candidates(None, &bounds, &storage)
+            .unwrap()
+            .0
+            .is_empty());
+        assert!(system.universes.remove(&population).is_some());
+
+        assert!(system
+            .clock_reference_candidates(None, &context)
+            .unwrap()
+            .is_empty());
+        assert!(system
+            .retained_clock_place_references(&bounds)
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            system.prepare_clock_place_references(&bounds, &storage),
+            Err(ClockDomainRefusal::MissingAuthority)
+        ));
     }
 
     /// Repeated seed references are still charged during traversal, so a
