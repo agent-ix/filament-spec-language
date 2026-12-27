@@ -117,4 +117,23 @@ impl TemporalProbeBatch {
         check_cancel()?;
         Ok(&self.rows)
     }
+
+    /// Compare the bounded native scan projections on a caller-prepared GPU
+    /// word kernel. The device byte ceiling covers both word buffers.
+    ///
+    /// # Errors
+    /// Returns a typed device, capacity, cancellation, validation or
+    /// agreement failure without publishing a comparison.
+    #[cfg(feature = "gpu-temporal-probe")]
+    #[implements("FR-1076-AC-1", "FR-1076-AC-2")]
+    pub fn compare_on_gpu(
+        &self,
+        kernel: &mut fsl_gpu::PreparedNonzeroWords,
+        max_device_bytes: usize,
+        cancel: &Cancel,
+    ) -> Result<&[TemporalProbeRow], TemporalProbeFailure<fsl_gpu::GpuError>> {
+        self.compare(cancel, |words, cancel| {
+            kernel.dispatch(words, max_device_bytes, cancel)
+        })
+    }
 }

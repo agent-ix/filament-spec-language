@@ -407,6 +407,28 @@ fn correction(previous: &Value, level: u8) -> Value {
     row
 }
 
+fn setup_probe_fixture(dir: &Path) {
+    setup(dir);
+    let source = dir.join("seen.native");
+    let authored = std::fs::read_to_string(&source).unwrap();
+    std::fs::write(
+        &source,
+        authored.replace("eventually[0,5]", "eventually[2,32]"),
+    )
+    .unwrap();
+}
+
+fn probe_fixture(samples: &[(u64, u8)], complete: u64) -> Value {
+    let mut selected = request(0);
+    let trace = &mut selected["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"];
+    trace["observations"] = Value::Array(samples.iter().map(|(stamp, level)| {
+        json!({"position": {"sample": {"level": {"integer": level.to_string()}}}, "stamp": stamp})
+    }).collect());
+    trace["progress"]["watermark"] = json!(complete);
+    trace["progress"]["completeness"]["complete"]["through"] = json!(complete);
+    selected
+}
+
 #[trace("FR-1076-AC-1", "FR-1076-AC-2")]
 #[test]
 fn replay_corpus_temporal_probe_compares_only_native_settled_words() {
@@ -417,25 +439,8 @@ fn replay_corpus_temporal_probe_compares_only_native_settled_words() {
 
     let workspace = tempfile::tempdir().unwrap();
     let dir = workspace.path();
-    setup(dir);
-    let source = dir.join("seen.native");
-    let authored = std::fs::read_to_string(&source).unwrap();
-    std::fs::write(
-        &source,
-        authored.replace("eventually[0,5]", "eventually[2,32]"),
-    )
-    .unwrap();
-    let fixture = |samples: &[(u64, u8)], complete: u64| {
-        let mut selected = request(0);
-        let trace =
-            &mut selected["request"]["clause"]["selection"]["temporal"]["trace"]["timestamped"];
-        trace["observations"] = Value::Array(samples.iter().map(|(stamp, level)| {
-            json!({"position": {"sample": {"level": {"integer": level.to_string()}}}, "stamp": stamp})
-        }).collect());
-        trace["progress"]["watermark"] = json!(complete);
-        trace["progress"]["completeness"]["complete"]["through"] = json!(complete);
-        selected
-    };
+    setup_probe_fixture(dir);
+    let fixture = probe_fixture;
     let lower = fixture(&[(0, 0), (2, 2)], 40);
     let upper = fixture(&[(0, 0), (32, 2)], 40);
     let empty = fixture(&[(0, 2), (33, 2)], 40);
@@ -535,6 +540,100 @@ fn replay_corpus_temporal_probe_compares_only_native_settled_words() {
         capped.compare::<Infallible>(&Cancel::new(), |_, _| panic!("denied launch")),
         Err(TemporalProbeFailure::Capacity)
     ));
+}
+
+#[cfg(feature = "gpu-temporal-probe")]
+#[test]
+#[ignore = "requires a qualified CUDA device"]
+#[trace(
+    "FR-1076-AC-1",
+    "FR-1076-AC-2",
+    "FR-1084-AC-1",
+    "FR-1084-AC-2",
+    "FR-1084-AC-3"
+)]
+fn replay_corpus_temporal_probe_matches_native_on_cuda() {
+    use fsl_command::command::corpus_replay::{
+        replay_temporal_corpus_with_probe, TemporalProbeFailure,
+    };
+    use fsl_gpu::{GpuDevice, GpuError, InvalidLaunch, U32_BLOCK_THREADS};
+    use std::convert::Infallible;
+    use std::mem::size_of;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let dir = workspace.path();
+    setup_probe_fixture(dir);
+    let wide: Vec<_> = (0..32)
+        .map(|stamp| (stamp, if stamp == 31 { 2 } else { 0 }))
+        .collect();
+    let fixtures = [
+        probe_fixture(&[(0, 0), (2, 2)], 40),
+        probe_fixture(&[(0, 0), (32, 2)], 40),
+        probe_fixture(&[(0, 2), (33, 2)], 40),
+        probe_fixture(&wide, 40),
+    ];
+    let count = U32_BLOCK_THREADS as usize + 3;
+    let rows = || {
+        (0..count)
+            .rev()
+            .map(|ordinal| corpus_row(dir, ordinal as u64, None, &fixtures[ordinal % 4], None))
+            .collect()
+    };
+    let mut limits = corpus_limits(1);
+    limits.rows = count;
+    limits.input_bytes = count * 32 * 1024;
+    limits.result_bytes = count * limits.row_result_bytes.get();
+    let ordinary = replay_temporal_corpus(rows(), &limits, &Cancel::new()).unwrap();
+    limits.workers = NonZeroUsize::new(4).unwrap();
+    let (native, probe) = replay_temporal_corpus_with_probe(
+        rows(),
+        &limits,
+        &Cancel::new(),
+        NonZeroUsize::new(count).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(native, ordinary);
+    assert!(native.iter().all(|row| output(row).ledger.is_some()));
+    let expected = probe
+        .compare(&Cancel::new(), |words, _| {
+            assert_eq!(words.len(), count);
+            assert_eq!(&words[..4], &[2, 2, 0, 1 << 31]);
+            Ok::<_, Infallible>(words.iter().map(|&word| u32::from(word != 0)).collect())
+        })
+        .unwrap();
+
+    let device = GpuDevice::probe().expect("CUDA hardware is required for this control");
+    let cancel = Cancel::new();
+    let mut kernel = device.prepare_nonzero_words(&cancel).unwrap();
+    let device_bytes = count * 2 * size_of::<u32>();
+    assert!(matches!(
+        kernel.dispatch(&[], device_bytes, &cancel),
+        Err(GpuError::InvalidLaunch(InvalidLaunch::Empty))
+    ));
+    assert!(matches!(
+        probe.compare_on_gpu(&mut kernel, device_bytes - 1, &cancel),
+        Err(TemporalProbeFailure::Backend(GpuError::DeviceMemoryLimit { needed, limit }))
+            if needed == device_bytes && limit == device_bytes - 1
+    ));
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        let stopped = Cancel::new();
+        stopped.cancel(cause);
+        assert!(matches!(
+            probe.compare_on_gpu(&mut kernel, device_bytes, &stopped),
+            Err(TemporalProbeFailure::Cancelled(actual)) if actual == cause
+        ));
+    }
+    assert_eq!(
+        probe
+            .compare_on_gpu(&mut kernel, device_bytes, &cancel)
+            .unwrap(),
+        expected
+    );
+    assert_eq!(native, ordinary);
+    eprintln!(
+        "CUDA {:?}: {count} admitted native replay comparisons",
+        device.capability()
+    );
 }
 
 #[test]

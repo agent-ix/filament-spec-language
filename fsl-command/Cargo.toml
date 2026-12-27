@@ -11,6 +11,7 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 # FR-031 and FR-662: command requests can carry Markdown extraction records.
 default = ["filament-extraction"]
 filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
+gpu-temporal-probe = ["dep:fsl-gpu"]
 test-support = [
     "fsl-export/test-support",
     "fsl-package/test-support",
@@ -32,6 +33,7 @@ fsl-replay-spine = { workspace = true }
 fsl-replay-base = { path = "../fsl-replay-base" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-jit = { path = "../fsl-jit" }
+fsl-gpu = { path = "../fsl-gpu", optional = true }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }
