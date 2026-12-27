@@ -94,7 +94,7 @@ const ROWS: usize = Setting::COUNT - 2;
 
 /// The `Budget` row of `setting`, if it uses a charged row.
 #[cfg(target_has_atomic = "64")]
-#[implements("FR-255-AC-66")]
+#[implements("FR-255-AC-66", "FR-255-AC-82")]
 const fn row(setting: Setting) -> Option<usize> {
     let index = setting.index();
     let storage = Setting::I2NativeJoinStorage.index();
@@ -344,6 +344,7 @@ mod tests {
         assert_eq!(budget.charge(required, 1), Err(reached(required, 0, 1)));
     }
 
+    #[trace("TC-721", "FR-255-AC-82")]
     #[test]
     fn packing_workspace_is_not_a_charged_budget_row_or_stop_setting() {
         let packing = Setting::AnalysisPackingWorkspaceBytes;

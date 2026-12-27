@@ -304,7 +304,7 @@ fn narrow32(bound: u64) -> u32 {
 }
 
 impl SettingLimits for EngineLimits {
-    #[implements("FR-255-AC-3")]
+    #[implements("FR-255-AC-3", "FR-255-AC-82")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         let model = &self.model_check;
         let exact = &self.exact_prob;
@@ -430,7 +430,7 @@ impl SettingLimits for EngineLimits {
         bounds
     }
 
-    #[implements("FR-255-AC-3")]
+    #[implements("FR-255-AC-3", "FR-255-AC-82")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let model = &mut self.model_check;
         let exact = &mut self.exact_prob;
@@ -708,6 +708,7 @@ pub trait CallerLimitsExt: Sized {
 }
 
 impl CallerLimitsExt for CallerLimits {
+    #[implements("FR-255-AC-82")]
     fn for_request(
         stage_limits: &spine_limits::StageLimits,
         value: ValueLimits,
@@ -1036,6 +1037,7 @@ mod tests {
         }
     }
 
+    #[trace("TC-721", "FR-255-AC-82")]
     #[test]
     fn packing_workspace_setting_accepts_zero_but_is_unavailable_to_replay() {
         let setting = Setting::AnalysisPackingWorkspaceBytes;

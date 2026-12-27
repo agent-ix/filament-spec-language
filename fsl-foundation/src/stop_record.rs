@@ -46,6 +46,7 @@ pub fn engine_position(kind: &str) -> Option<&'static str> {
 
 /// Validate a portable stop's registered setting and its measured dimension.
 #[doc(hidden)]
+#[implements("FR-255-AC-82")]
 pub fn portable_setting(
     cause: StopCause,
     setting: Option<&str>,

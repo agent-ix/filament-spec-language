@@ -318,6 +318,7 @@ impl Setting {
     /// setting. Zero is an explicit choice for optional packing capacity.
     #[must_use]
     #[implements("FR-255-AC-12")]
+    #[implements("FR-255-AC-82")]
     pub const fn is_positive_count(self) -> bool {
         match self {
             Self::ModelCheckWitnessSamples
@@ -346,6 +347,7 @@ impl Setting {
     /// caller-limit coverage").
     #[must_use]
     #[implements("FR-255-AC-24")]
+    #[implements("FR-255-AC-82")]
     pub const fn is_item_engine_setting(self) -> bool {
         matches!(
             self,

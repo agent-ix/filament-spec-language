@@ -395,6 +395,7 @@ impl CommandLimits {
 
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
     #[implements("FR-255-AC-49")]
+    #[implements("FR-255-AC-82")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
         // These counters belong to the removed work-budget interface. Keep
         // them out even when an underlying engine or emission catalog still
@@ -548,6 +549,7 @@ impl CommandLimits {
     #[implements("FR-281-AC-26")]
     #[implements("FR-224-AC-9")]
     #[implements("FR-255-AC-49")]
+    #[implements("FR-255-AC-82")]
     pub(super) fn apply_to_analyze(&self, limits: &mut AnalyzeLimits) {
         #[cfg(feature = "test-support")]
         {
@@ -626,6 +628,7 @@ impl CommandLimits {
 
     /// The replay request's `stage_limits` and value limits with each set
     /// setting replacing the request's entry for it.
+    #[implements("FR-255-AC-82")]
     pub(super) fn apply_to_replay(
         &self,
         stage_limits: &mut BTreeMap<String, u64>,
@@ -982,6 +985,7 @@ mod tests {
         }
     }
 
+    #[trace("TC-721", "FR-255-AC-82")]
     #[test]
     fn packing_workspace_reaches_analysis_and_stays_out_of_replay_overrides() {
         use fsl_analyze::analyze::DeadlineSupply;

@@ -688,6 +688,7 @@ fn item_named<'a>(document: &'a Value, claim: &str) -> &'a Value {
 }
 
 #[test]
+#[trace("TC-721", "FR-255-AC-82")]
 fn typed_product_analysis_accepts_packing_capacity_without_recording_it() {
     let (_case, temporal) = counter(
         SOURCE.as_bytes(),

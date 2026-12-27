@@ -761,6 +761,7 @@ struct Meaning<'a> {
 
 #[implements("FR-620-AC-19")]
 #[implements("FR-621-AC-34")]
+#[implements("FR-255-AC-82")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
     let mut settings: BTreeMap<_, _> = limits
         .value
@@ -960,6 +961,7 @@ mod recording_selection_meaning_tests {
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
+    #[trace("TC-721", "FR-255-AC-82")]
     #[test]
     fn packing_workspace_does_not_change_recorded_execution_meaning() {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
