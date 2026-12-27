@@ -2593,7 +2593,6 @@ mod backend_conformance {
         Cancel, CancelCause, EffectiveId, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
         StorageBudget, StorageClass, UniverseId,
     };
-    use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
 
     #[trace("FR-294-AC-8", "NFR-130-AC-5")]
@@ -2628,7 +2627,17 @@ mod backend_conformance {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, OnceLock};
 
-        let bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let limits = filament_exact::ValueLimits {
+            integer_bits: 128,
+            decimal_digits: 128,
+            scale_expansion: 128,
+            text_input_bytes: 4096,
+            text_scalars: 4096,
+            normalized_scalars: 4096,
+            unit_edges: 16,
+            value_occurrences: 4096,
+        };
+        let bounds = Bounds::new(limits, Cancel::new());
         let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
         let types = TypeEnvironment::default();
         let node = |name: &str| {
@@ -2704,7 +2713,7 @@ mod backend_conformance {
                 }
             });
             assert!(held.set(cancel.clone()).is_ok());
-            let observed_bounds = Bounds::new(default_value_limits(), cancel);
+            let observed_bounds = Bounds::new(limits, cancel);
             let result =
                 select_named_population_members(rows, &target, &types, &observed_bounds, &storage);
             (result, polls.load(Ordering::SeqCst))
