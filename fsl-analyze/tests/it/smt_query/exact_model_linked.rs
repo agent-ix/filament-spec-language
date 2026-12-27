@@ -760,11 +760,11 @@ fn integer_state_temporal_order_distinguishes_exact_and_other_operands() {
     ) + &crate::counter::clause_text(
         "RationalOrder",
         "",
-        "always[0,1] holds(rational(1,2) < rational(1,1) and c.value <= 3)",
+        "always[0,1] holds((let q: Rational[0,8;1,4] = rational(1,2) in q) < rational(1,1) and c.value <= 3)",
     ) + &crate::counter::clause_text(
         "DecimalOrder",
         "",
-        "always[0,1] holds(decimal(5,1) < decimal(1,0) and c.value <= 3)",
+        "always[0,1] holds((let d: Decimal[0,20;0,2;exact] = decimal(5,1) in d) < decimal(1,0) and c.value <= 3)",
     ) + &crate::counter::clause_text(
         "TextOrder",
         "",
