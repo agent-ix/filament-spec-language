@@ -383,6 +383,84 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     compare_clause("true");
 }
 
+#[trace("FR-1054-AC-2")]
+#[test]
+fn four_workers_share_one_prepared_jit_with_independent_bindings_and_dispatches() {
+    const WORKERS: usize = 4;
+
+    fn assert_send_sync<T: Send + Sync>(_: &T) {}
+
+    let (package, _) = reach_package();
+    let clause = crate::common::name("Reach");
+    let selection = [EntrySelection::clause(clause.clone())];
+    let limits = PrepareLimits::default();
+    let cancel = Cancel::new();
+    let prepared = Jit
+        .prepare(&package, &selection, &limits, &cancel)
+        .expect("the JIT prepares the reachability clause");
+    assert_send_sync(&prepared);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+
+    let interpreter = Interpreter
+        .prepare(&package, &selection, &limits, &cancel)
+        .expect("the interpreter prepares the reachability clause");
+    let inputs = [false, true].map(|cycle| reach_observations(&package, cycle));
+    let evaluate = |backend: &dyn PreparedEntries, input: &AdmittedObservations| {
+        let bounds = crate::common::bounds(crate::common::ROOMY);
+        crate::common::with_ctx(&bounds, None, |ctx| {
+            let evaluation = backend
+                .evaluate(
+                    &clause,
+                    input,
+                    &fsl_eval::execution::CallLimits {
+                        session: filament_eval::SessionLimits::default(),
+                    },
+                    ctx,
+                    bounds.cancel(),
+                )
+                .expect("the prepared clause evaluates");
+            assert!(evaluation.stop.is_none());
+            assert!(evaluation.losses.is_empty());
+            let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) =
+                evaluation.outcome
+            else {
+                panic!("expected a Boolean outcome, got {:?}", evaluation.outcome);
+            };
+            let dispatches = ctx.begin_dispatch().expect("the context is active") - 1;
+            assert!(dispatches > 0);
+            (value, dispatches)
+        })
+    };
+    let expected = inputs
+        .each_ref()
+        .map(|input| evaluate(&interpreter, input).0);
+    let serial = inputs.each_ref().map(|input| evaluate(&prepared, input));
+    assert_eq!(expected, [false, true]);
+    assert_eq!(serial.map(|(value, _)| value), expected);
+
+    let start = std::sync::Barrier::new(WORKERS);
+    std::thread::scope(|scope| {
+        let (prepared, evaluate, inputs, start) = (&prepared, &evaluate, &inputs, &start);
+        for worker in 0..WORKERS {
+            scope.spawn(move || {
+                start.wait();
+                for offset in 0..inputs.len() {
+                    let index = (worker + offset) % inputs.len();
+                    assert_eq!(
+                        evaluate(prepared, &inputs[index]),
+                        serial[index],
+                        "worker {worker}, fixture {index}"
+                    );
+                }
+            });
+        }
+    });
+}
+
 #[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-5")]
 #[test]
 fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {

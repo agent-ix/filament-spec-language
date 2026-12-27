@@ -3,6 +3,7 @@
 //! the safe wrapper that upholds the contract of the `exec` module.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
@@ -62,6 +63,9 @@ struct Compiled {
 /// What [`Jit`] prepared: the translated functions and the unsupported
 /// entries, with the executable memory behind the former.
 ///
+/// Workers can share this value. Each call uses its own execution context and
+/// frame, and the published code is immutable.
+///
 /// A callable entry borrows the value that holds its code:
 ///
 /// ```compile_fail,E0505
@@ -97,8 +101,9 @@ pub struct PreparedJit<'p> {
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     ops: Vec<Op<'p>>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
-    // Declared last: it is dropped last, after nothing can call an entry.
-    _machine: Option<Machine>,
+    // The Send-only Cranelift module keeps executable memory mapped. Calls
+    // use finalized entries directly, without taking this mutex. Drop last.
+    _machine: Option<Mutex<Machine>>,
 }
 
 /// A callable entry of a [`PreparedJit`], valid while the value is borrowed.
@@ -169,7 +174,7 @@ fn refused_prepared<'p>(
 }
 
 impl Jit {
-    #[implements("FR-279-AC-6", "FR-294-AC-3", "FR-560-AC-3")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3", "FR-560-AC-3", "FR-1054-AC-2")]
     fn prepare_using<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -367,7 +372,7 @@ impl Jit {
             compiled_clauses,
             ops,
             unsupported,
-            _machine: Some(machine),
+            _machine: Some(Mutex::new(machine)),
         })
     }
 
