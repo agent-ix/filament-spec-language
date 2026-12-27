@@ -2290,9 +2290,10 @@ fn admit_and_evaluate(
         if observations.is_empty() {
             return early(refused("invalid-value", BTreeMap::new()));
         }
+        let base = tape.map_or(0, |tape| tape.listing_base);
         if window.missing_valuations.iter().any(|missing| {
-            usize::try_from(missing.position)
-                .ok()
+            missing.position.checked_sub(base)
+                .and_then(|offset| usize::try_from(offset).ok())
                 .is_none_or(|position| position >= observations.len())
                 || usize::try_from(missing.atom).ok().is_none_or(|atom| {
                     !matches!(
