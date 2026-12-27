@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Differential state and edge counts over the shared independent catalogue.
 
+use crate::counter::{self, CounterStarts as _};
 use crate::route::TestRoot;
+use crate::shared_world::ModelDocuments;
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
-use fsl_eval::simulation::ExplorationLimits;
+use fsl_eval::simulation::{
+    model::ModelSystem, ExplorationLimits, NativeKernelCompileError, NativeKernelCompiler,
+    NativeKernelPreparationMeter, NativeKernelPreparationStopped, TransitionSystem,
+};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -131,6 +138,122 @@ fn compiled_native_expansion_matches_reference_for_workers_and_limit_stops() {
             );
         }
     }
+}
+
+#[derive(Debug, Default)]
+struct UnlimitedNativePreparation;
+
+impl NativeKernelPreparationMeter for UnlimitedNativePreparation {
+    fn visit(&mut self) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+
+    fn retain_code(&mut self, _bytes: u64) -> Result<(), NativeKernelPreparationStopped> {
+        Ok(())
+    }
+}
+
+#[test]
+fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_values() {
+    let body = format!(
+        "{}\
+         pre CanSet using v on M::Counter::setTo {{ true }}\n\
+         post Set using v on M::Counter::setTo {{ self.value = n }}\n",
+        counter::CONTRACT
+    );
+    let document = counter::document_with_ranged_parameter();
+    let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
+    let mut documents = ModelDocuments::new(document);
+    let initial = vec![documents.start("initial", &[("a", 0), ("b", 1)])];
+    let subject = counter::subject(&package, &documents, initial, &["a", "b"]);
+    let reference_request = subject.simulation.clone();
+    let mut native_request = subject.simulation;
+    native_request.input = native_request
+        .input
+        .clone()
+        .with_native_kernel_compiler(Arc::new(fsl_jit::NativeModelCompiler));
+
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let reference = ModelSystem::new(reference_request, &mut ctx)
+        .expect("reference ModelSystem admits the finite two-object model");
+    let native = ModelSystem::new(native_request, &mut ctx)
+        .expect("native ModelSystem admits the same checked model");
+    let mut meter = UnlimitedNativePreparation;
+    let ir = native
+        .native_model_ir(&ctx, &mut || Ok::<(), ()>(()))
+        .expect("the complete checked model exports")
+        .expect("the finite model has a packed layout");
+    let kernel = NativeKernelCompiler::compile(&fsl_jit::NativeModelCompiler, ir, &mut meter)
+        .expect("the safe native provider compiles the complete model");
+    native
+        .install_native_successors(kernel)
+        .unwrap_or_else(|_| panic!("the provider installs once on this ModelSystem"));
+
+    let initial_state = reference
+        .initial_iter()
+        .next()
+        .expect("the reference system has one initial state")
+        .expect("the initial state is admitted");
+    let reference_expansion = reference
+        .successors(&initial_state, &mut ctx)
+        .expect("the reference interpreter expands the initial state");
+    let native_expansion = native
+        .successors(&initial_state, &mut ctx)
+        .expect("the compiled provider expands the same initial state");
+
+    let reference_sequence: Vec<_> = reference_expansion
+        .successors
+        .iter()
+        .map(|(transition, state)| {
+            let key = reference
+                .state_key(state, reference.identity_limits(), &ctx)
+                .expect("each reference post-state has a canonical identity")
+                .0;
+            (transition.clone(), key)
+        })
+        .collect();
+    let native_sequence: Vec<_> = native_expansion
+        .successors
+        .iter()
+        .map(|(transition, state)| {
+            let key = native
+                .state_key(state, native.identity_limits(), &ctx)
+                .expect("each native post-state has a canonical identity")
+                .0;
+            (transition.clone(), key)
+        })
+        .collect();
+    assert_eq!(reference_sequence, native_sequence);
+
+    let parameterized: Vec<_> = reference_expansion
+        .successors
+        .iter()
+        .filter(|(transition, _)| transition.arguments().len() == 1)
+        .collect();
+    let receivers: BTreeSet<_> = parameterized
+        .iter()
+        .filter_map(|(transition, _)| transition.receiver().map(str::to_owned))
+        .collect();
+    let parameters: BTreeSet<_> = parameterized
+        .iter()
+        .flat_map(|(transition, _)| transition.arguments().iter().cloned())
+        .collect();
+    assert_eq!(
+        receivers.len(),
+        2,
+        "both eligible object receivers are visited"
+    );
+    assert_eq!(
+        parameters.len(),
+        4,
+        "all four bounded parameter values occur"
+    );
+    assert_eq!(
+        parameterized.len(),
+        8,
+        "receiver and parameter product is complete"
+    );
 }
 
 fn counts(case: &Case) -> (Counts, Counts) {
