@@ -1583,8 +1583,16 @@ native observation is changed for the test. The separate FSL live SMT
 mutant constrains the original Decimal query to exclude the `1.50` row.
 It yields solver UNSAT against the unchanged native refutation.
 
-Production settlement stays closed pending the FSL typed admission
-boundary run and an explicit activation change. A model-only proof may settle
+FSL run 4989 (Titan `r45863`) at `6190771042` passed the typed Decimal
+admission boundary. The original required immutable field admits. A present
+optional field is refused with a named `FieldSort`, and a writable field
+is refused with a named `FieldDomain`.
+
+This bounded no-call Rational and Decimal fragment is qualified for the
+existing explicit host grant. The candidate activation is FSL `b342400d`
+and Codegen `6184e83d`. Live ordinary-route activation checks remain
+pending. This disposition preserves the caller's limits and typed refusals
+for helpers and other unsupported shapes. A model-only proof may settle
 `Uncertified` where policy permits; require-certified withholds it.
 Certified exact model proofs require independently checked FR-314 evidence.
 The separate authored induction proof remains unchecked at its recorded
