@@ -910,9 +910,10 @@ fn source_and_package_runs_resolve_the_same_live_occurrence_setting() {
                     "kind":"incomplete","limit":"live-frames","value":"0",
                     "setting":"evaluation.live_occurrences"
                 }));
-                let document = fsl_command::outcome_format::outcome_document_value(
-                    result.outcome.as_ref().expect("the evaluator preserves its lifecycle outcome"),
-                ).unwrap();
+                let lifecycle = result.outcome.as_ref()
+                    .expect("the evaluator preserves its lifecycle outcome");
+                let bytes = fsl_command::outcome_format::outcome_document_bytes(lifecycle).unwrap();
+                let document: Value = serde_json::from_slice(&bytes).unwrap();
                 assert_eq!(document["result"]["limit"], json!({
                     "kind":"live-frames","bound":"0","counter":"1",
                     "field":"evaluation.live_occurrences","setting":"evaluation.live_occurrences"
