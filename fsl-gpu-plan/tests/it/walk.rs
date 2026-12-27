@@ -8,15 +8,15 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_bench::mc::ring;
 use fsl_bench::route;
-use fsl_bench::world::{World, AMPLE};
+use fsl_bench::world::{Operation, World, AMPLE};
 use fsl_eval::context::EvalContext;
 use fsl_eval::execution::walk::{
     sample_model_runs_with_walk_backend, SampledWalkBackend, SampledWalkError, WalkChunk,
 };
 use fsl_eval::simulation::model::{
     run_guided_model_suite, run_guided_model_suite_with_walk_backend, sample_model_runs,
-    BoundedCoverageClosure, BoundedCoverageLimits, GuidedSuiteRequest, GuidedWalkProbeLimits,
-    ModelSystem, SampledDraw, SampledRuns,
+    BoundedCoverageClosure, BoundedCoverageLimits, BoundedCoverageStop, GuidedSuiteRequest,
+    GuidedSuiteStop, GuidedWalkProbeLimits, ModelSystem, SampledDraw, SampledRuns,
 };
 use fsl_eval::simulation::{replay_with, ExpansionLimit, StopReason, BOUND_POSITIONS};
 use fsl_gpu_plan::walk::{CudaWalk, ParallelWalk};
@@ -33,6 +33,7 @@ fn world() -> World {
 
 struct GuidedBackend<B> {
     inner: B,
+    attempted: usize,
     completed: Vec<(usize, u32)>,
 }
 
@@ -44,6 +45,7 @@ impl<B: SampledWalkBackend> SampledWalkBackend for GuidedBackend<B> {
         chunk: WalkChunk<'_>,
         cancel: &Cancel,
     ) -> Result<Option<Vec<u32>>, Self::Error> {
+        self.attempted += 1;
         let result = self.inner.execute(chunk, cancel)?;
         if result.is_some() {
             self.completed.push((chunk.input().len(), chunk.steps()));
@@ -55,7 +57,21 @@ impl<B: SampledWalkBackend> SampledWalkBackend for GuidedBackend<B> {
 fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
     use std::num::{NonZeroU64, NonZeroUsize};
 
-    let mut world = world();
+    // Both roots lie on the four-state cycle. Only state zero branches, so
+    // the native exact continuation search can close through both horizons.
+    let mut fixture = ring(
+        1,
+        4,
+        false,
+        "pre CanJump using v on M::Cell::jump { self.v = 0 }\n\
+         post Jump using v on M::Cell::jump { self.v = 2 }",
+    );
+    fixture.operations.push(Operation {
+        name: "jump".to_owned(),
+        parameters: Vec::new(),
+        modifies: vec!["v".to_owned()],
+    });
+    let mut world = World::build_with_context(&fixture, &fsl_cst::ParserContext::new()).unwrap();
     let other = DocumentRef {
         authority: "bench".to_owned(),
         identity: "s1".to_owned(),
@@ -106,25 +122,53 @@ fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
         expected.coverage.closure,
         BoundedCoverageClosure::ClosedWithinBound
     );
+    assert_eq!(expected.coverage.feasible_edges.len(), 5);
+    assert_eq!(expected.coverage.feasible_pairs.len(), 6);
     assert!(!expected.coverage.observed_pairs.is_empty());
 
     let mut backend = GuidedBackend {
         inner: backend,
+        attempted: 0,
         completed: Vec::new(),
     };
+    let probe_limits = GuidedWalkProbeLimits {
+        tile_cases: NonZeroU64::new(3).unwrap(),
+        builder_bytes: 16 << 20,
+        pending_bytes: 16 << 20,
+        cache_bytes: 16 << 20,
+        retained_bytes: 1 << 20,
+        window_bytes: 1 << 20,
+        window_steps: 5 * 17,
+    };
+    let mut limited = request();
+    limited.coverage.max_contexts = 2;
+    let stopped = run_guided_model_suite_with_walk_backend(
+        &model,
+        limited,
+        &mut ctx,
+        probe_limits,
+        &Cancel::new(),
+        &mut backend,
+    )
+    .unwrap();
+    assert_eq!(
+        stopped.suite.coverage.closure,
+        BoundedCoverageClosure::Undetermined(BoundedCoverageStop::ContextLimit(2))
+    );
+    assert!(matches!(
+        stopped.suite.stopped,
+        Some(GuidedSuiteStop::Denominator)
+    ));
+    assert!(stopped.suite.selected.is_empty());
+    assert!(stopped.suite.coverage.observed_pairs.is_empty());
+    assert_eq!(stopped.compared_windows, 0);
+    assert_eq!(backend.attempted, 0);
+
     let actual = run_guided_model_suite_with_walk_backend(
         &model,
         request(),
         &mut ctx,
-        GuidedWalkProbeLimits {
-            tile_cases: NonZeroU64::new(3).unwrap(),
-            builder_bytes: 16 << 20,
-            pending_bytes: 16 << 20,
-            cache_bytes: 16 << 20,
-            retained_bytes: 1 << 20,
-            window_bytes: 1 << 20,
-            window_steps: 5 * 17,
-        },
+        probe_limits,
         &Cancel::new(),
         &mut backend,
     )
@@ -142,6 +186,7 @@ fn guided_backend_parity<B: SampledWalkBackend>(backend: B, horizon: usize) {
                 .take(horizon.div_ceil(16))
         })
         .collect();
+    assert_eq!(backend.attempted, chunks.len());
     assert_eq!(backend.completed, chunks);
 }
 
