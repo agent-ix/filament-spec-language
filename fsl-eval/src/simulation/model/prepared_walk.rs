@@ -2,8 +2,10 @@
 //! Bounded sampled-walk qualification against the native simulator.
 
 use filament_eval::StorageLimits;
+use filament_exact::{StorageBudget, StorageClass};
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
+use std::num::NonZeroU64;
 use std::ops::Range;
 
 use crate::context::{EvalContext, ROUTE_STORAGE_SETTINGS};
@@ -21,11 +23,49 @@ use super::{
 };
 
 const MAX_SAMPLES: u64 = 8_192;
-const BATCH_SAMPLES: u64 = 256;
+const BATCH_SAMPLES: NonZeroU64 = NonZeroU64::new(256).unwrap();
 const MAX_STEPS: usize = 128;
 const MAX_PAYLOADS: usize = 16;
 const WORDS_PER_PATH: usize = MAX_STEPS.div_ceil(WALK_WORD_STEPS);
 type Path = [u32; WORDS_PER_PATH];
+
+struct WalkCases {
+    absolute: Range<u64>,
+    tile_cases: NonZeroU64,
+}
+
+impl WalkCases {
+    fn admit(first: u64, count: u64, tile_cases: NonZeroU64) -> Option<Self> {
+        if !(1..=MAX_SAMPLES).contains(&count) || tile_cases > BATCH_SAMPLES {
+            return None;
+        }
+        Some(Self {
+            absolute: first..first.checked_add(count)?,
+            tile_cases,
+        })
+    }
+
+    fn tile_starting_at(&self, trace: u64) -> Option<Range<u64>> {
+        let width = self.tile_cases.get();
+        if !self.absolute.contains(&trace) || !(trace - self.absolute.start).is_multiple_of(width) {
+            return None;
+        }
+        let count = (self.absolute.end - trace).min(width);
+        Some(trace..trace.checked_add(count)?)
+    }
+}
+
+struct WalkTile {
+    first: u64,
+    paths: Vec<Path>,
+}
+
+impl WalkTile {
+    fn path(&self, trace: u64) -> Option<&Path> {
+        let lane = usize::try_from(trace.checked_sub(self.first)?).ok()?;
+        self.paths.get(lane)
+    }
+}
 
 /// Settled simulator output and whether its paths also ran on a supplied backend.
 pub struct SampledWalkResult {
@@ -83,20 +123,22 @@ pub fn sample_model_runs_with_walk_backend<B: SampledWalkBackend + ?Sized>(
     ctx: &mut EvalContext<'_>,
     backend: &mut B,
 ) -> Result<SampledWalkResult, SampledWalkError<B::Error>> {
-    let eligible = is_pinned_sampler(sampler)
-        && (1..=MAX_SAMPLES).contains(&runs.samples)
-        && (1..=MAX_STEPS).contains(&runs.max_steps)
-        && system.worker_other_populations.is_none();
+    let cases = WalkCases::admit(0, runs.samples, BATCH_SAMPLES).filter(|_| {
+        is_pinned_sampler(sampler)
+            && (1..=MAX_STEPS).contains(&runs.max_steps)
+            && system.worker_other_populations.is_none()
+    });
     let mut candidates = Candidates {
         system,
         position_limit,
         runs,
         backend,
-        state: if eligible {
+        state: if cases.is_some() {
             CandidateState::Unprepared
         } else {
             CandidateState::Native
         },
+        cases,
     };
     let draw = sample_model_runs_observed(
         system,
@@ -132,7 +174,7 @@ pub fn sample_model_runs_with_walk_backend<B: SampledWalkBackend + ?Sized>(
 enum CandidateState<E: std::error::Error> {
     Unprepared,
     Native,
-    Ready { plan: WalkPlan, paths: Vec<Path> },
+    Ready { plan: WalkPlan, tile: Option<WalkTile> },
     Failed(SampledWalkError<E>),
 }
 
@@ -141,12 +183,20 @@ struct Candidates<'route, 'model, B: SampledWalkBackend + ?Sized> {
     position_limit: u64,
     runs: SampledRuns,
     backend: &'route mut B,
+    cases: Option<WalkCases>,
     state: CandidateState<B::Error>,
 }
 
 impl<B: SampledWalkBackend + ?Sized> SampledRunObserver for Candidates<'_, '_, B> {
     fn start_trace(&mut self, trace: u64, ctx: &EvalContext<'_>) {
-        if trace % BATCH_SAMPLES != 0 || ctx.bounds().poll().is_err() {
+        let Some(traces) = self
+            .cases
+            .as_ref()
+            .and_then(|cases| cases.tile_starting_at(trace))
+        else {
+            return;
+        };
+        if ctx.bounds().poll().is_err() {
             return;
         }
         if matches!(self.state, CandidateState::Unprepared) {
@@ -155,32 +205,35 @@ impl<B: SampledWalkBackend + ?Sized> SampledRunObserver for Candidates<'_, '_, B
                 CandidateState::Native,
                 |plan| CandidateState::Ready {
                     plan,
-                    paths: Vec::new(),
+                    tile: None,
                 },
             );
         }
-        let CandidateState::Ready { plan, paths } = &mut self.state else {
+        let CandidateState::Ready { plan, tile } = &mut self.state else {
             return;
         };
-        let count = (self.runs.samples - trace).min(BATCH_SAMPLES);
         match plan.dispatch(
             self.runs,
-            trace..trace + count,
+            traces,
             &isolated_context(ctx),
             self.backend,
         ) {
-            Ok(Some(batch)) => *paths = batch,
+            Ok(Some(paths)) => {
+                *tile = Some(WalkTile {
+                    first: trace,
+                    paths,
+                });
+            }
             Ok(None) => self.state = CandidateState::Native,
             Err(error) => self.state = CandidateState::Failed(error),
         }
     }
 
     fn visit(&mut self, trace: u64, observation: &ModelSampleObservation<'_>) {
-        let CandidateState::Ready { plan, paths } = &self.state else {
+        let CandidateState::Ready { plan, tile } = &self.state else {
             return;
         };
-        let lane = usize::try_from(trace % BATCH_SAMPLES).expect("batch lane fits");
-        let Some(path) = paths.get(lane) else {
+        let Some(path) = tile.as_ref().and_then(|tile| tile.path(trace)) else {
             return;
         };
         let rank = plan.rank_at(trace, observation.step, path);
@@ -216,7 +269,15 @@ fn prepare_plan(
     position_limit: u64,
     preparation: &mut EvalContext<'_>,
 ) -> Option<WalkPlan> {
-    let request = system.worker_request.clone();
+    let mut request = system.worker_request.clone();
+    let cache_bytes = request
+        .input
+        .cache_owner()
+        .bound()
+        .min(preparation.builder().bound());
+    request.input = request
+        .input
+        .with_cache_owner(StorageBudget::new(StorageClass::Cache, cache_bytes));
     let selections = fsl_semantics::model::observation::ModelSelections::new(
         &system.worker_selections,
         request.input.source_packages,
@@ -231,6 +292,36 @@ fn prepare_plan(
     .ok()?;
     check_model_bounds(&prepared_model, position_limit, preparation).ok()?;
     WalkPlan::build(&prepared_model, preparation)
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1072-AC-3", "FR-1074-AC-2")]
+    fn absolute_tiles_keep_their_own_case_lanes() {
+        let width = NonZeroU64::new(4).unwrap();
+        let cases = WalkCases::admit(13, 6, width).unwrap();
+        assert_eq!(cases.tile_starting_at(12), None);
+        assert_eq!(cases.tile_starting_at(13), Some(13..17));
+        assert_eq!(cases.tile_starting_at(16), None);
+        assert_eq!(cases.tile_starting_at(17), Some(17..19));
+        assert_eq!(cases.tile_starting_at(19), None);
+        assert!(WalkCases::admit(u64::MAX - 2, 3, width).is_none());
+        assert!(WalkCases::admit(0, MAX_SAMPLES + 1, width).is_none());
+        assert!(WalkCases::admit(0, 1, NonZeroU64::new(257).unwrap()).is_none());
+
+        let tile = WalkTile {
+            first: 17,
+            paths: vec![[7; WORDS_PER_PATH], [11; WORDS_PER_PATH]],
+        };
+        assert_eq!(tile.path(16), None);
+        assert_eq!(tile.path(17), Some(&[7; WORDS_PER_PATH]));
+        assert_eq!(tile.path(18), Some(&[11; WORDS_PER_PATH]));
+        assert_eq!(tile.path(19), None);
+    }
 }
 
 fn choice_tapes(runs: SampledRuns, traces: Range<u64>, ctx: &EvalContext<'_>) -> Option<Vec<u128>> {
