@@ -37,6 +37,9 @@ impl InductionInvocationEvidence for ProofRun<'_, '_> {
     }
 
     fn status(&self) -> SolverStatus {
+        if self.response == b"sat\n" {
+            return SolverStatus::Sat;
+        }
         assert!(self.response.starts_with(b"unsat\n"));
         SolverStatus::Unsat
     }
@@ -152,7 +155,7 @@ impl ExternalProvider for Certified {
                     response: b"unsat\n".to_vec(),
                 };
                 let z3_base = second(InductionQueryPart::Base, 3);
-                let z3_step = second(InductionQueryPart::Step, 4);
+                let mut z3_step = second(InductionQueryPart::Step, 4);
                 let primary = [base.invocation.attempt(), step.invocation.attempt()];
                 let run = CrossCheckRun::Ran(CrossCheck {
                     tool: "z3".into(),
@@ -166,8 +169,31 @@ impl ExternalProvider for Certified {
                         .attach_cross_check(&queries, &mut answer, &primary, &invalid, run.clone(),)
                         .is_err());
                 }
+                z3_step.response = b"sat\n".to_vec();
+                let refuted = CrossCheckRun::Ran(CrossCheck {
+                    tool: "z3".into(),
+                    verdict: CrossCheckVerdict::Refuted,
+                });
+                assert!(selected
+                    .attach_cross_check(
+                        &queries,
+                        &mut answer,
+                        &primary,
+                        &[&z3_base, &z3_step],
+                        refuted
+                    )
+                    .is_err());
                 selected
-                    .attach_cross_check(&queries, &mut answer, &primary, &[&z3_base, &z3_step], run)
+                    .attach_cross_check(
+                        &queries,
+                        &mut answer,
+                        &primary,
+                        &[&z3_base, &z3_step],
+                        CrossCheckRun::Ran(CrossCheck {
+                            tool: "z3".into(),
+                            verdict: CrossCheckVerdict::Inconclusive,
+                        }),
+                    )
                     .unwrap();
             }
             answers.push(answer);

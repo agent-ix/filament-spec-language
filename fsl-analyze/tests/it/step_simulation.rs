@@ -14,6 +14,243 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
+struct LinkedRefinement;
+
+struct RefinementAttempt {
+    query: fsl_analyze::provider::RefinementSmtQuery,
+    attempt: std::num::NonZeroU64,
+    response: &'static [u8],
+    proof: Vec<u8>,
+}
+
+fn refinement_runs(
+    attempts: &[RefinementAttempt],
+) -> Vec<&dyn fsl_analyze::provider::RefinementSmtInvocationEvidence> {
+    attempts
+        .iter()
+        .map(|attempt| attempt as &dyn fsl_analyze::provider::RefinementSmtInvocationEvidence)
+        .collect()
+}
+
+impl fsl_analyze::provider::RefinementSmtInvocationEvidence for RefinementAttempt {
+    fn query(&self) -> &fsl_analyze::provider::RefinementSmtQuery {
+        &self.query
+    }
+
+    fn attempt(&self) -> std::num::NonZeroU64 {
+        self.attempt
+    }
+
+    fn query_bytes(&self) -> &[u8] {
+        self.query.query_bytes()
+    }
+
+    fn status(&self) -> fsl_replay::SolverStatus {
+        fsl_replay::SolverStatus::Unsat
+    }
+
+    fn stdout(&self) -> Option<&[u8]> {
+        Some(self.response)
+    }
+
+    fn proof(&self) -> Option<&[u8]> {
+        Some(&self.proof)
+    }
+}
+
+impl fsl_analyze::provider::ExternalProvider for LinkedRefinement {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        cancel: &Cancel,
+        _: &mut OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        use crate::refinement_proofs::{initial_proof, step_proof};
+        use fsl_analyze::provider::{ProviderTarget, RefinementSmtInvocationEvidence};
+        use fsl_replay::{CrossCheckRun, ProofFormat, RefinementQueryKind, RefutedQuery};
+
+        let [ProviderTarget::Refinement(selected)] = request.targets() else {
+            panic!("the linked provider receives the checked refinement")
+        };
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let steps = selected.query_request().step_count().unwrap() as u64;
+        let mut attempts: Vec<_> = std::iter::once(RefinementQueryKind::Initial)
+            .chain((0..steps).map(|row| RefinementQueryKind::Step { row }))
+            .enumerate()
+            .map(|(position, kind)| {
+                let query = selected
+                    .encode_query(kind, &mut exec)
+                    .expect("per-side model query");
+                let script = std::str::from_utf8(query.query_bytes()).unwrap();
+                let proof = if kind == RefinementQueryKind::Initial {
+                    initial_proof(script)
+                } else {
+                    step_proof(script)
+                };
+                RefinementAttempt {
+                    query,
+                    attempt: std::num::NonZeroU64::new(position as u64 + 1).unwrap(),
+                    response: b"unsat\n",
+                    proof: proof.into_bytes(),
+                }
+            })
+            .collect();
+        let answer = |attempts: &[&dyn RefinementSmtInvocationEvidence], certificate| {
+            request.refinement_smt_answer(
+                RequestIndex::new(0),
+                attempts,
+                certificate,
+                CrossCheckRun::Absent { tool: "z3".into() },
+            )
+        };
+        assert!(answer(&[], None).is_err());
+        {
+            let mut runs = refinement_runs(&attempts);
+            runs.swap(0, 1);
+            assert!(answer(&runs, None).is_err());
+        }
+        attempts[0].response = b"sat\n";
+        assert!(answer(&refinement_runs(&attempts), None).is_err());
+        attempts[0].response = b"unsat\n";
+        let mut parts = attempts.iter().map(|attempt| RefutedQuery {
+            query: attempt.query.query_bytes().to_vec(),
+            proof: attempt.proof.clone(),
+        });
+        let certificate = fsl_replay::RefinementSmtCertificate {
+            format: ProofFormat::Alethe,
+            base: parts.next().unwrap(),
+            steps: parts.collect(),
+        };
+        Ok(vec![
+            answer(&refinement_runs(&attempts), Some(certificate)).unwrap()
+        ])
+    }
+}
+
+#[test]
+#[trace("FR-950-AC-6", "FR-146-AC-8", "FSpec-FR-009-AC-27")]
+fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker() {
+    use crate::refinement_fixture::{unit_text, SPEC};
+    use filament_checked::model::capability::Capability;
+    use fsl_analyze::analyze::{
+        analyze, AnalyzeLimits, AnalyzeRequest, ClaimItem, DeadlineSupply, Engine, Engines,
+        ItemForm, NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
+    };
+    use fsl_route::request::{ExtentClassification, ItemKind};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
+
+    let refinement: Vec<_> = cas_refines_counter()
+        .lines()
+        .filter(|line| !line.contains("fair weak each"))
+        .map(str::to_owned)
+        .collect();
+    let refinement = refinement.join("\n");
+    let world = World::new(&refinement);
+    let package = world.package();
+    let claim = world
+        .refinement()
+        .facts()
+        .requirement_occurrence()
+        .unwrap()
+        .clone();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let backend = BackendId::new("smt-refinement-fixture");
+    let candidate = Candidate::new(backend.clone());
+    let descriptor = BackendDescriptor::new(
+        candidate.clone(),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::TemporalSatisfaction, Mode::Unbounded)],
+        Some(
+            [fsl_foundation::bound::DomainKind::Population]
+                .into_iter()
+                .collect(),
+        ),
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::Induction]);
+    let mut engines = Engines::fsl().unwrap();
+    engines
+        .with(
+            Engine::external(
+                descriptor,
+                fsl_analyze::analyze::BackendTool::new("smt-refinement-fixture", "1").unwrap(),
+                Box::new(LinkedRefinement),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let index = RequestIndex::new(7);
+    let mut item = ClaimItem::new(
+        package,
+        index,
+        claim,
+        Capability::TemporalSatisfaction,
+        ExtentClassification::Unbounded {
+            finite_bound_available: true,
+        },
+        exec.bounds(),
+        exec.builder(),
+    )
+    .unwrap();
+    item.backend = Some(backend);
+    item.candidates = vec![candidate.clone()];
+    let concrete = world.concrete_request();
+    let abstract_ = world.request(SPEC, vec![world.abstract_initial()]);
+    item.form = Some(ItemForm::Temporal(TemporalItem {
+        item_kind: ItemKind::Refinement,
+        abstract_initial: Some(abstract_.initial),
+        ..TemporalItem::default()
+    }));
+    let source = unit_text(world.package_provision(), &refinement, Variant::CAS);
+    let result = analyze(
+        package,
+        &AnalyzeRequest {
+            binding: SubjectBinding {
+                universe_selectors: Vec::new(),
+                packages: world.package_provision(),
+                snapshots: world.snapshot_provision(),
+                initial: concrete.initial,
+                universes: concrete
+                    .universes
+                    .into_iter()
+                    .chain(abstract_.universes)
+                    .collect(),
+            },
+            provision: SourceProvision::single(
+                package.checker_record().source(),
+                source.as_bytes(),
+            ),
+            items: vec![NegotiatedItem {
+                item,
+                disposition: fsl_route::routing::RouteDisposition::Supported(candidate),
+                diagnostic: None,
+            }],
+            certification: Default::default(),
+            invocation: None,
+        },
+        &engines,
+        &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &Cancel::new(),
+    )
+    .unwrap()
+    .into_value();
+    assert_eq!(result.records[0].request_index(), index);
+    assert_proved(result.records[0].value(), Certification::Certified);
+    assert_eq!(
+        result.details[0].checker,
+        Some(fsl_replay::CertificateChecker::SmtProof)
+    );
+}
+
 fn copy_occurrence(key: &OccurrenceKey, bounds: &Bounds, storage: &StorageBudget) -> OccurrenceKey {
     let role = Role::construct(key.origin().role().as_str().to_owned(), bounds, storage)
         .expect("the fixture occurrence role copies within bounds");

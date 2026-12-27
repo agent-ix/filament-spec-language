@@ -12,7 +12,7 @@ use fsl_replay_base::outcome::ItemLabel;
 use fsl_replay_base::proof_result::certificate_locus::{CertificateLocus, QueryPart};
 use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_base::proof_result::verdict_label::Truth;
+use fsl_replay_base::proof_result::verdict_label::{CertificateChecker, Truth};
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, RetainedOutput, SettlementBasis,
     SharedCertificateLocus,
@@ -255,14 +255,7 @@ pub fn settle_linked_refinement_proof(
     limits: &CertificateCheckLimits,
     (index, backend): (RequestIndex, BackendId),
     ctx: &mut EvalContext<'_>,
-) -> Result<
-    (
-        crate::TerminalRecord,
-        Option<fsl_replay_base::proof_result::CertificateChecker>,
-    ),
-    StepCertificationError,
-> {
-    use fsl_replay_base::proof_result::CertificateChecker;
+) -> Result<(crate::TerminalRecord, Option<CertificateChecker>), StepCertificationError> {
     let entries = selected_entries(request)?;
     if !entries[0].record().hypotheses.is_empty() {
         return Err(StepCertificationError::Selection);
