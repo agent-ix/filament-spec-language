@@ -664,6 +664,7 @@ mod tests {
         let unwitnessed = fsl_package_read::BarePackage::new(&admitted).with_canonical_bytes(bytes);
         let identity_free =
             unwitnessed.project_identity_free_function("sameIdentity", &bounds, &storage);
+        let identity_free_failure = identity_free.as_ref().err();
         assert!(
             matches!(
                 &identity_free,
@@ -672,7 +673,7 @@ mod tests {
                     ..
                 })
             ),
-            "identity-free projection names the first identity-bearing parameter"
+            "identity-free projection names the first identity-bearing parameter: {identity_free_failure:?}"
         );
         let unwitnessed_result = package_run(&unwitnessed);
         assert!(
