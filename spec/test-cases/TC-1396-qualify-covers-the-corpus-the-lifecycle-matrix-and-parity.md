@@ -16,7 +16,8 @@ Verify that the `qualify` verdict requires all three parts of the final
 path.
 
 Scope: FR-567-AC-1 to FR-567-AC-5, FR-567-AC-7, FR-567-AC-8
-and FR-567-AC-13 to FR-567-AC-15; FR-353-AC-6's conditional host requirement.
+and FR-567-AC-13 to FR-567-AC-15, FR-567-AC-18 and FR-567-AC-19.
+Also covers FR-353-AC-6's conditional host requirement.
 
 ## Test Procedure
 
@@ -56,6 +57,10 @@ count.
    not-selected count, alongside the complete three-part verdict. Retain
    step 7's actual selected-function unbuildable control and the existing
    no-backend control.
+10. Invoke hosted qualification with FR-563-AC-24's correct child, wrong
+    child, both children in each order, and no supplied backend. Read the
+    text and JSON reports. Repeat with a mismatched descriptor and with a
+    backend that cancels the caller's handle during preparation.
 
 Tag the tests `#[trace("TC-1396", "<AC id>")]`.
 
@@ -89,3 +94,8 @@ Tag the tests `#[trace("TC-1396", "<AC id>")]`.
   a corpus match alone does not establish such parity. Existing function
   unbuildable findings, three-part failures and no-backend handling remain
   unchanged.
+- Step 10 reports a passed `parity/aot` and exits 0 for the correct child.
+  It reports a failed `parity/aot` and exits 1 when either descriptor order
+  includes the wrong child. With no supplied AOT, the report lacks an AOT
+  result. The bad descriptor refuses before any part runs. Caller
+  cancellation returns its existing typed cause without a verdict.

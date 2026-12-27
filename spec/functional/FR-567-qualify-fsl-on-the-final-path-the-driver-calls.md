@@ -60,6 +60,21 @@ build's own: `env!("CARGO_PKG_VERSION")` of the `filament-spec-language`
 package the gate ran against, never a version written into the gate's
 source.
 
+When the host supplies a backend, the `parity` part SHALL report its kind
+as `parity/<backend>` in text and in the JSON part's `backends` member. A
+kind SHALL report `failed` if any instance of that kind has a nonzero
+FR-563 finding count, and `passed` otherwise. The `parity` part retains the
+aggregate result and findings, including native-outcome findings. With no
+supplied backend the part SHALL omit the `backends` member.
+
+When the host or test replacement supplies backend descriptors,
+qualification SHALL apply FR-563's kind rules before executing any part.
+When a descriptor fails validation, qualification SHALL refuse with exit 2
+and no verdict.
+Qualification SHALL pass its invocation cancellation handle to the parity
+runner. If that handle cancels parity, qualification SHALL return the
+existing cancellation error with the caller's cause and no verdict.
+
 Driver SHALL host the official qualification frontend above FSL and CG.
 That frontend SHALL invoke the FSL qualification library's `corpus`,
 `lifecycle-matrix` and `parity` parts together, using FR-565's
@@ -186,6 +201,8 @@ The FR-352 report with the three parts and the verdict; the exit code.
 | FR-567-AC-13 | Through the official selected Driver host, FR-350's specialized testing, executing-plan and value-synthesis vectors invoke the real provider-aware public run operation with the original path, effective RunLimits/RequestOverrides and cancellation. A negotiated-method plan control reaches that host's actual negotiator and providers; a model_based_test step retains its existing non-negotiated method. The complete specialized values/public refusal documents retain their source and diagnostic identities; no copied registry or local sentinel runs instead. | Test |
 | FR-567-AC-14 | A selected specialized vector without its required host refuses before corpus, lifecycle-matrix or parity work, with the existing typed preflight refusal and exit 2. Both the library and legacy entry retain this behavior; no subprocess, alternate runtime or fabricated lifecycle result repairs an absent host or absent outcome on a valid specialized run. | Test |
 | FR-567-AC-15 | With a linked delegating backend and a fixture containing one valid function-entry vector plus one valid vector of each specialized family, parity compares the function case and its generated units and reports three corpus vectors not selected. Those specialized vectors gain no executed or passed parity comparisons from matching the corpus oracle. Existing selected-function unbuildable findings, all three-part failures and no-backend handling remain unchanged. | Test |
+| FR-567-AC-18 | With the FR-563-AC-24 child supplied through the public host entry and a passing corpus and lifecycle matrix, text and JSON report `parity/aot` as `passed` for the correct child and `failed` for the wrong child, with qualification exits 0 and 1 respectively. Supplying both children gives one failed `parity/aot` result in either descriptor order and retains the wrong child's finding. A run without a supplied AOT backend has no `parity/aot` result. | Test |
+| FR-567-AC-19 | A mismatching backend descriptor refuses before any qualification part runs, with exit 2 and no verdict. When a backend cancels the caller's token during parity preparation, qualification returns the existing typed cancellation with the same cause and no verdict. | Test |
 
 ## Dependencies
 

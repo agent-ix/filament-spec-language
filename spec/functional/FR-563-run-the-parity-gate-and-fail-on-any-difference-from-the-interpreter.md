@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-353
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-1059
+    type: references
   - target: "ix://agent-ix/filament-specification/FR-336"
     type: references
   - target: ix://agent-ix/filament-spec-language/FR-100
@@ -60,6 +62,16 @@ depend on `fsl-jit`. `make parity` runs the same operation over `fsl-aot`, an FS
 (Overlap). `make parity` runs `cargo xtask parity`, which links every
 non-interpreter backend the FSL workspace has and calls `run_parity` with the
 defaults.
+
+The supplied backend implements the same checked execution seam whether it
+runs in the host or in an AOT child process (FR-294 and FR-1059). The runner
+receives its prepared calls' outcomes through that seam. Each descriptor's
+kind SHALL match `SuppliedBackend::backend_kind()`. The runner SHALL refuse
+the first mismatching descriptor, naming its declared and actual kinds,
+before reading the corpus or preparing either side. The runner SHALL also
+refuse a descriptor that supplies the interpreter as a candidate. Repeated
+matching non-interpreter kinds SHALL be compared independently and retain
+one `BackendReport` per descriptor in caller order.
 
 When parity runs as a qualification part, the qualifier SHALL supply the same
 resolved eligible vector selection used by its host preflight and corpus
@@ -319,8 +331,12 @@ the unbuildable vectors, each with its id and cause, with their count; or
 | FR-563-AC-21 | Qualification over a schema-valid A/B corpus uses one resolved eligible vector selection for required-host checks, corpus execution, backend parity cases and native-outcome checks. Selecting A or duplicate A executes A once, does not read or probe B's inputs, and excludes B from parity units, unbuildable cases, not-selected rows and verdict. Selecting A+B or the default scope restores B's named unbuildable or native-outcome mismatch. An eligible nonfunction neighbor contributes one not-selected row. Missing hosts for selected monitor, analysis or I11 inputs still refuse before any part executes, including the library and legacy qualifier routes; an outside duplicate vector ID still refuses whole-document admission. Generated defaults and the lifecycle matrix remain unchanged. | Test |
 | FR-563-AC-22 | In standalone parity and qualification, a genuine function beside a valid listed native-monitor/1 batch with multiple JSON Lines records and listed observation snapshots produces the function case and exactly one not-selected monitor row, with no monitor backend call or unbuildable finding. Corpus execution still calls its selected monitor host and rejects independent event or summary oracle mutations. Malformed monitor envelopes, duplicate or mixed requests and unlisted dependencies remain named unbuildable parity cases and retain the corpus adapter's original failures. | Test |
 | FR-563-AC-23 | A JIT call of a Kernel-checked numeric narrowing refused by the interpreter returns the same typed cause and location with no loss. This includes a bounded integer outside its target and a fractional rational narrowed to Integer. A Kernel-checked sum whose seed is outside the result domain stops at the summand with the interpreter's sum-out-of-domain cause. A named all-instances query over a population listed as incomplete returns the interpreter's typed incomplete-population refusal. | Test |
+| FR-563-AC-24 | With generated count zero, the runner compares `inc(4)` and `inc(7)` with a test AOT backend that executes a Rust child twice per input. The correct child gives two comparisons, no finding and exit 0. Changing only the child's `inc(4)` result from 5 to 6 gives one completed-value `difference` with the backend, seed, vector id, source, entry, arguments and both results, two comparisons and exit 1. | Test |
+| FR-563-AC-25 | A descriptor labeled AOT whose implementation declares JIT refuses with both kinds and exit 2, without reading the corpus or preparing either side. A matching interpreter descriptor also refuses with exit 2. Two descriptors with matching AOT kinds, one of which differs from the reference, produce two reports in caller order with the failure attributed to its own instance. | Test |
 
 ## Dependencies
+
+FR-1059 owns the AOT child evaluation contract.
 
 - ADR-029 EB-3, EB-5: the reference and the parity evidence.
 - [FR-294](FR-294-run-every-execution-backend-behind-one-seam.md), [FR-296](FR-296-select-the-execution-backend-in-the-request.md): the seam and the supplied backends.
