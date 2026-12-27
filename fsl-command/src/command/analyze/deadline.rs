@@ -111,6 +111,8 @@ pub enum DeadlineCheckpoint {
     Intake,
     /// An ordinary timer or intake sample.
     Elapsed,
+    /// A stopped required call about to admit its dependent inputs and items.
+    RunRequiredCallAdmission,
     /// A completed, rendered run result awaiting publication.
     RunPublication,
     /// An output file's temporary bytes are still being staged or synced.
@@ -366,6 +368,15 @@ impl<'a> RouteDeadline<'a> {
 
     pub(in crate::command) fn cancel(&self) -> &Cancel {
         self.cancel
+    }
+
+    /// A separate handle may admit a stopped call's items within the original
+    /// intake window, including any shortening already applied to it.
+    pub(in crate::command) fn for_required_call_admission<'b>(
+        &self,
+        cancel: &'b Cancel,
+    ) -> RouteDeadline<'b> {
+        RouteDeadline::start_at(cancel, self.clock.clone(), self.limit.get())
     }
 
     /// Execute using the retained timer. If a retained selection is used for

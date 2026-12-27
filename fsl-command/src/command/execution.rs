@@ -198,24 +198,19 @@ pub(super) fn with_input<T>(
     path: &Path,
     maximum: usize,
     cancel: &filament_exact::Cancel,
+    input: Option<&[u8]>,
     action: impl FnOnce(&Path, &[u8], &mut fsl_replay::Operation) -> Result<T>,
 ) -> std::result::Result<T, Box<RunError>> {
-    let Some(bytes) = retained_input(execution, path, maximum, fsl_replay::Operation::Execute)?
-    else {
-        return with_run_input(
-            path,
-            maximum,
-            request_shape::Family::Run,
-            cancel,
-            |directory, bytes, operation| {
-                if let Some(selected) = execution
-                    .filter(|selection| selection.backend != ExecutionBackendChoice::Interpreter)
-                {
-                    request_shape::require_source_call(selected.backend, bytes)?;
-                }
-                action(directory, bytes, operation)
-            },
-        );
+    let action = |directory: &Path, bytes: &[u8], operation: &mut fsl_replay::Operation| {
+        if let Some(selected) = execution.filter(|selection| {
+            selection.input.is_none() && selection.backend != ExecutionBackendChoice::Interpreter
+        }) {
+            request_shape::require_source_call(selected.backend, bytes)?;
+        }
+        action(directory, bytes, operation)
+    };
+    let Some(bytes) = input else {
+        return with_run_input(path, maximum, request_shape::Family::Run, cancel, action);
     };
     super::runtime_sources::validate_bytes(bytes).map_err(before_admission)?;
     let mut operation =

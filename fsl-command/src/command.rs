@@ -3155,23 +3155,17 @@ fn cancel_cause_name(cause: filament_exact::CancelCause) -> &'static str {
     }
 }
 
-/// Whether the request file at `path` is a call that carries `requirements`.
-/// Only a regular file is read, so a stream is still read once.
-fn requires_call_items(path: &Path, maximum: usize) -> bool {
-    path.is_file()
-        && read_file_with_cancel(path, maximum, &filament_exact::Cancel::new())
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .is_some_and(|document| document.pointer("/request/call/requirements").is_some())
+fn input_cancelled(cause: filament_exact::CancelCause, path: &Path) -> RunCause {
+    RunCause::InputCancelled {
+        cause,
+        operand: path.to_string_lossy().into_owned(),
+    }
 }
 
 /// Name the operand at the input boundary where cancellation was observed.
 fn poll_input_cancel(cancel: &filament_exact::Cancel, path: &Path) -> Result<()> {
     if let Some(cause) = cancel.cause() {
-        return Err(RunCause::InputCancelled {
-            cause,
-            operand: path.to_string_lossy().into_owned(),
-        });
+        return Err(input_cancelled(cause, path));
     }
     Ok(())
 }
@@ -3181,12 +3175,25 @@ fn read_file_with_cancel(
     limit: usize,
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<u8>> {
-    let io = |error| RunCause::Io {
+    poll_input_cancel(cancel, path)?;
+    let file = File::open(path).map_err(|error| input_io(path, error))?;
+    read_opened_input(file, path, limit, cancel)
+}
+
+fn input_io(path: &Path, error: io::Error) -> RunCause {
+    RunCause::Io {
         path: path.into(),
         error,
-    };
-    poll_input_cancel(cancel, path)?;
-    let file = File::open(path).map_err(io)?;
+    }
+}
+
+fn read_opened_input(
+    file: File,
+    path: &Path,
+    limit: usize,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>> {
+    let io = |error| input_io(path, error);
     let ceiling = u64::try_from(limit).map_err(|error| io(io::Error::other(error)))?;
     let mut input = file.take(ceiling.saturating_add(1));
     let mut bytes = Vec::new();
@@ -3204,6 +3211,31 @@ fn read_file_with_cancel(
         return Err(RunCause::Limit(IntakeLimitKind::FileBytes));
     }
     Ok(bytes)
+}
+
+/// A stopped direct run can inspect a regular file once. If the path changes
+/// at open, a nonblocking descriptor check still prevents reading a stream.
+fn read_stopped_request(
+    path: &Path,
+    limit: usize,
+    cancel: &filament_exact::Cancel,
+) -> Result<Option<Vec<u8>>> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    poll_input_cancel(cancel, path)?;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let io = |error| input_io(path, error);
+    let file = File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(path)
+        .map_err(io)?;
+    if !file.metadata().map_err(io)?.is_file() {
+        return Ok(None);
+    }
+    read_opened_input(file, path, limit, cancel).map(Some)
 }
 
 struct Intake<'a> {
@@ -3723,20 +3755,12 @@ fn run_with_deadline(
     };
     let unlocated = |cause| RunError::unlocated(entry, cause);
     deadline.poll();
-    // A call that requires items has items to settle even when its caller
-    // held an interruption: it is admitted under a handle of its own, its
-    // items are settled as stopped, and publication reports the caller's
-    // cause in place of the call's value (FR-961-AC-5).
     let stopped = cancel
         .cause()
-        .filter(|_| export.is_none() && requires_call_items(path, limits.request_bytes));
-    let admission = filament_exact::Cancel::new();
-    let cancel = if stopped.is_some() {
-        &admission
-    } else {
-        cancel
-    };
-    poll_input_cancel(cancel, path).map_err(unlocated)?;
+        .filter(|cause| *cause == filament_exact::CancelCause::Requested && export.is_none());
+    if stopped.is_none() {
+        poll_input_cancel(cancel, path).map_err(unlocated)?;
+    }
     if trusted_unbounded && export.is_some() {
         return Err(unlocated(RunCause::ClauseRequest {
             member: "deadline_ms".to_owned(),
@@ -3772,16 +3796,45 @@ fn run_with_deadline(
             action,
         );
     }
-    let mut configured = |deadline: &analyze::deadline::RouteDeadline<'_>| {
+    // FR-961-AC-5 admits the requested call's items under a separate handle,
+    // within the original deadline. Classification and admission share input.
+    let admission = filament_exact::Cancel::new();
+    let child = stopped.map(|_| deadline.for_required_call_admission(&admission));
+    let deadline = child.as_ref().unwrap_or(deadline);
+    let retained = execution::retained_input(execution, path, limits.request_bytes, entry)?;
+    let result = (|| {
+        let owned;
+        let input = if let Some(cause) = stopped {
+            poll_input_cancel(deadline.cancel(), path).map_err(unlocated)?;
+            let bytes = if let Some(bytes) = retained {
+                bytes
+            } else {
+                // Until a bounded request identifies a required call, the
+                // original stop still owns the outcome.
+                owned = read_stopped_request(path, limits.request_bytes, deadline.cancel())
+                    .ok()
+                    .flatten();
+                owned
+                    .as_deref()
+                    .ok_or_else(|| unlocated(input_cancelled(cause, path)))?
+            };
+            if !request_shape::requires_call_items(bytes) {
+                return Err(unlocated(input_cancelled(cause, path)));
+            }
+            Some(bytes)
+        } else {
+            retained
+        };
         run_configured(
             path,
             limits,
             overrides,
+            input,
             Settlement {
                 negotiate,
                 providers: providers.clone(),
                 options,
-                cancel,
+                cancel: deadline.cancel(),
                 execution,
                 deadline,
                 trusted_unbounded,
@@ -3791,16 +3844,14 @@ fn run_with_deadline(
                 plan_fault,
             },
         )
-    };
-    match stopped {
-        // The caller's deadline arms the caller's handle; the stopped call's
-        // own handle is armed with the same duration.
-        Some(_) => analyze::deadline::with_route_deadline(
-            cancel,
-            std::time::Duration::from_millis(limits.deadline_ms(overrides.deadline_ms())),
-            configured,
-        ),
-        None => configured(deadline),
+    })();
+    if let Some(first) = stopped {
+        result.map_err(|mut error| {
+            error.cause.retain_required_call_stop(first);
+            error
+        })
+    } else {
+        result
     }
 }
 
@@ -3827,6 +3878,7 @@ fn run_configured(
     path: &Path,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    input: Option<&[u8]>,
     settlement: Settlement<'_>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let Settlement {
@@ -3856,6 +3908,7 @@ fn run_configured(
         path,
         maximum,
         cancel,
+        input,
         |directory, bytes, operation| {
             let requested = if trusted_unbounded {
                 trusted_local_source(bytes)?
@@ -3863,6 +3916,9 @@ fn run_configured(
                 analyze::deadline::request_milliseconds(bytes)?
             };
             deadline.shorten(requested);
+            if stopped.is_some() {
+                deadline.poll_at(analyze::deadline::DeadlineCheckpoint::RunRequiredCallAdmission);
+            }
             poll_input_cancel(cancel, path)?;
             if trusted_unbounded && requested.is_none() {
                 deadline.finish_window();
