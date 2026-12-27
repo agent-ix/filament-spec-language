@@ -448,6 +448,7 @@ fn mixed_linked_provider_retains_indices_limits_and_post_probe_loss() {
             .collect()
     };
     let clause = &package.checked().temporal_clauses()[1];
+    let claim = fsl_replay::node_occurrence(clause);
     let letters = crate::counter::Letters {
         atom: |_| Some(true),
     };
@@ -458,7 +459,7 @@ fn mixed_linked_provider_retains_indices_limits_and_post_probe_loss() {
                 clause: clause.clause(),
                 letters: &letters,
             },
-            None,
+            Some(&claim),
         )
         .subject;
     for induction in [true, false] {
