@@ -12,8 +12,7 @@ relationships:
 
 ## Description
 
-When a qualified accelerator constructs an EN-5 product, the product owner
-SHALL emit the same exact states and probabilistic rows as the reference.
+When the qualified builder emits product rows, EN-5 SHALL preserve the exact reference states and probabilistic rows.
 
 ## Behavior
 
