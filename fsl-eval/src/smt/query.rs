@@ -38,7 +38,7 @@ use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
 use crate::simulation::ExpansionFailure;
-use crate::smt::exact_model::ExactModelQuery;
+use crate::smt::exact_model::{ExactModelFootprint, ExactModelQuery};
 use crate::smt::exact_tuple::ExactBindings;
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
@@ -155,7 +155,7 @@ impl Atoms<'_, '_> {
         atom: FormulaNodeId,
         instance: usize,
         copy: &StateCopy,
-        exact: Option<&mut ExactBindings>,
+        exact: Option<(&mut ExactBindings, Option<&mut ExactModelFootprint>)>,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let (condition, _): (CheckedNode<'_>, usize) = self
             .node
@@ -175,7 +175,9 @@ impl Atoms<'_, '_> {
             (self.bounds, self.storage),
         );
         match exact {
-            Some(bindings) => reader.with_exact_model(bindings).boolean(condition),
+            Some((bindings, footprint)) => reader
+                .with_exact_model(bindings, footprint)
+                .boolean(condition),
             None => reader.boolean(condition),
         }
     }
@@ -572,7 +574,9 @@ fn encode_query<'a>(
     }
     let symbolic = system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let layout = StateLayout::with_exact(&symbolic, exact, bounds, storage)?;
+    let mut footprint = ExactModelFootprint::default();
+    let layout =
+        StateLayout::with_exact(&symbolic, exact.then_some(&mut footprint), bounds, storage)?;
     // Row 12: parameter-domain.
     check_domains(&symbolic)?;
     // Row 13: field-domain. The copy-0 reading expands what the query
@@ -737,7 +741,7 @@ fn encode_query<'a>(
         Property::Bounded(shape, upper, atom) => Some((*shape, *upper, *atom)),
         _ => None,
     };
-    let bytes = query.script()?.render()?;
+    let bytes = query.script(exact.then_some(&mut footprint))?.render()?;
     if !exact {
         return Ok(EncodedQuery { bytes, exact: None });
     }
@@ -761,6 +765,8 @@ fn encode_query<'a>(
             atom,
             node,
             instance,
+            #[cfg(feature = "test-support")]
+            footprint,
             layout,
             symbolic,
             system,
@@ -944,7 +950,10 @@ impl<'q> Query<'q, '_> {
         }
     }
 
-    fn script(mut self) -> Result<Script, SmtEncodingRefusal> {
+    fn script(
+        mut self,
+        footprint: Option<&mut ExactModelFootprint>,
+    ) -> Result<Script, SmtEncodingRefusal> {
         let depth = self.kind.depth();
         let (bounds, storage) = self.route();
         let mut script = if self.exact {
@@ -965,8 +974,11 @@ impl<'q> Query<'q, '_> {
             }
             self.check_size(&script)?;
         }
-        if self.exact {
-            let (prepared, output) = self.exact_atoms(script)?;
+        let exact_fields = footprint
+            .as_deref()
+            .is_some_and(ExactModelFootprint::has_exact_fields);
+        if let Some(footprint) = footprint {
+            let (prepared, output) = self.exact_atoms(script, footprint)?;
             self.exact_atoms = Some(prepared);
             script = output;
         }
@@ -1025,7 +1037,7 @@ impl<'q> Query<'q, '_> {
                 self.route(),
             )?;
             let mut assertion = self.step(step, &relation)?;
-            if self.exact {
+            if exact_fields {
                 let frames = self
                     .layout
                     .exact_frames(&StateCopy::at(step + 1), &StateCopy::at(step));
@@ -1062,7 +1074,11 @@ impl<'q> Query<'q, '_> {
         Ok(script)
     }
 
-    fn exact_atoms(&self, script: Script) -> Result<(ExactAtoms, Script), SmtEncodingRefusal> {
+    fn exact_atoms(
+        &self,
+        script: Script,
+        footprint: &mut ExactModelFootprint,
+    ) -> Result<(ExactAtoms, Script), SmtEncodingRefusal> {
         let Property::Bounded(_, _, atom) = &self.property else {
             return Err(SmtEncodingRefusal::fault(
                 "an exact atom belongs to a bounded item",
@@ -1086,9 +1102,24 @@ impl<'q> Query<'q, '_> {
             })
         })?;
         let mut bindings = ExactBindings::new(script, *self.limits);
+        // Each copy reads the same checked atom. Capture its node positions
+        // while the first copy is read.
+        #[cfg(feature = "test-support")]
+        let mut footprint = Some(footprint);
+        #[cfg(not(feature = "test-support"))]
+        let _ = footprint;
         for position in 0..=self.horizon() {
             self.bounds.poll()?;
-            copies.push(atoms.read(*atom, 0, &StateCopy::at(position), Some(&mut bindings))?);
+            #[cfg(feature = "test-support")]
+            let recorded = footprint.take();
+            #[cfg(not(feature = "test-support"))]
+            let recorded = None;
+            copies.push(atoms.read(
+                *atom,
+                0,
+                &StateCopy::at(position),
+                Some((&mut bindings, recorded)),
+            )?);
         }
         Ok((
             ExactAtoms {

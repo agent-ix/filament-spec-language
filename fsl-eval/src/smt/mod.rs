@@ -35,6 +35,8 @@ pub(crate) mod relation;
 mod relation_query;
 pub mod script;
 
+#[cfg(feature = "test-support")]
+pub use exact_model::ExactModelFamily;
 pub use exact_model::{
     ExactModelFailure, ExactModelPrefix, ExactModelQuery, ExactModelStep, ExactModelUndefined,
     ExactModelValue,

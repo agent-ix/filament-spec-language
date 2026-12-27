@@ -32,6 +32,7 @@ use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
 use crate::smt::exact_domain::ExactDomain;
+use crate::smt::exact_model::ExactModelFootprint;
 use crate::smt::exact_tuple::ExactBindings;
 use crate::smt::layout::{FieldSort, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
@@ -231,6 +232,8 @@ pub(super) struct Reader<'r, 'a> {
     components: Option<Components<'r, 'a>>,
     state: Option<ModelReads<'r, 'a>>,
     exact: Option<&'r mut ExactBindings>,
+    #[cfg(feature = "test-support")]
+    model_footprint: Option<&'r mut ExactModelFootprint>,
     clause: &'r str,
     default: Observation,
     reads: Vec<(&'r Location, Observation)>,
@@ -271,6 +274,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                 views,
             }),
             exact: None,
+            #[cfg(feature = "test-support")]
+            model_footprint: None,
             clause,
             default,
             reads,
@@ -290,6 +295,8 @@ impl<'r, 'a> Reader<'r, 'a> {
             components: None,
             state: None,
             exact: Some(exact),
+            #[cfg(feature = "test-support")]
+            model_footprint: None,
             clause,
             default: Observation::Current,
             reads: Vec::new(),
@@ -299,8 +306,18 @@ impl<'r, 'a> Reader<'r, 'a> {
         }
     }
 
-    pub(super) fn with_exact_model(mut self, bindings: &'r mut ExactBindings) -> Self {
+    pub(super) fn with_exact_model(
+        mut self,
+        bindings: &'r mut ExactBindings,
+        footprint: Option<&'r mut ExactModelFootprint>,
+    ) -> Self {
         self.exact = Some(bindings);
+        #[cfg(feature = "test-support")]
+        {
+            self.model_footprint = footprint;
+        }
+        #[cfg(not(feature = "test-support"))]
+        let _ = footprint;
         self
     }
 
@@ -631,6 +648,10 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
         kids: &mut Kids<'_, '_, CheckedNode<'n>>,
     ) -> Result<Entered<Open<'n>, Encoded>, SmtEncodingRefusal> {
         let reader = &mut *self.reader;
+        #[cfg(feature = "test-support")]
+        if let Some(footprint) = &mut reader.model_footprint {
+            footprint.record_predicate(node.value_type(), node.id().index());
+        }
         let operands: [Option<(NodeId, Wanted)>; 3] = match node.kind() {
             NodeKind::Literal(CheckedLiteral(value)) => {
                 return reader.literal(node, value).map(Entered::Done)

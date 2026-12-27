@@ -8,6 +8,7 @@ use filament_exact::{Bounds, Integer, Stop, StorageBox, StorageBudget, Value, Va
 use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
+use crate::smt::exact_model::ExactModelFootprint;
 use crate::smt::exact_tuple::{decimal_term, rational_term};
 use crate::smt::expression::ExactKind;
 use crate::smt::script::{symbol, Script, Sort, Term};
@@ -251,12 +252,12 @@ impl StateLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, SmtEncodingRefusal> {
-        Self::with_exact(subject, false, bounds, storage)
+        Self::with_exact(subject, None, bounds, storage)
     }
 
     pub(super) fn with_exact(
         subject: &SymbolicSubject<'_>,
-        exact: bool,
+        mut footprint: Option<&mut ExactModelFootprint>,
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, SmtEncodingRefusal> {
@@ -275,7 +276,7 @@ impl StateLayout {
         for object in &subject.objects {
             let mut fields = Vec::new();
             for field in &object.fields {
-                let sort = match (&field.value_type, exact && !field.optional) {
+                let sort = match (&field.value_type, footprint.is_some() && !field.optional) {
                     (ValueType::Rational(_), true) => Ok(FieldSort::Exact(ExactKind::Rational)),
                     (ValueType::Decimal(_), true) => Ok(FieldSort::Exact(ExactKind::Decimal)),
                     (other, _) => sort_of(other, bounds, storage)?,
@@ -285,6 +286,9 @@ impl StateLayout {
                     field: field.name.clone(),
                     sort,
                 })?;
+                if let (FieldSort::Exact(_), Some(footprint)) = (&sort, footprint.as_deref_mut()) {
+                    footprint.record_exact_field();
+                }
                 fields.push(FieldLayout {
                     name: field.name.clone(),
                     optional: field.optional,
