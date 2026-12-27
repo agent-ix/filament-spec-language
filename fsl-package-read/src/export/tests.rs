@@ -535,6 +535,29 @@ fn original_argument_range(
     let [(parameter, origin), _] = arguments else {
         panic!("the source declared two ordered parameters")
     };
+    for (parameter, origin) in arguments {
+        let target = fsl_package_base::wire_id::structural_id(parameter);
+        let binder = checked
+            .parameter_declaration(&target)
+            .expect("the checked ledger parameter is a declared binder");
+        let node = checked
+            .node(&target)
+            .expect("the original binder is in the strict read");
+        let mapping = member
+            .frame()
+            .parameters
+            .iter()
+            .find(|mapping| mapping.name == binder.name)
+            .expect("the checked operation argument has a frame mapping");
+        assert_eq!(
+            node.semantic_type, mapping.view.type_id,
+            "the checked view for {}",
+            mapping.name
+        );
+        assert!(node.occurrences.iter().any(|row| row.role
+            == filament_contract_model::CheckedOccurrenceRole::Declaration
+            && row.ordinal == origin.ordinal()));
+    }
     let parameter = fsl_package_base::wire_id::structural_id(parameter);
     json!({
         "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "declaration", "ordinal": origin.ordinal()}},

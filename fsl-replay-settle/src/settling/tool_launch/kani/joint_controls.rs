@@ -441,8 +441,38 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             let report = directory.join("report.json");
             let mut tool = RegisteredProofTool::kani(&launcher, budget).unwrap();
             for _ in 0..2 {
-                tool.observe_kani(timeout, ceiling, &owners).unwrap();
+                let observed = tool.observe_kani(timeout, ceiling, &owners).unwrap();
+                assert!(
+                    observed.started,
+                    "the registered version observation must start: {:?}",
+                    observed.outcome
+                );
+                let LaunchOutcome::Completed {
+                    exited_successfully: true,
+                    streams,
+                    ..
+                } = &observed.outcome
+                else {
+                    panic!(
+                        "the registered version observation failed: {:?}",
+                        observed.outcome
+                    );
+                };
+                assert!(
+                    observed.memory.enforcement_error.is_none(),
+                    "version observation cleanup: {:?}",
+                    observed.memory.enforcement_error
+                );
+                assert!(
+                    super::super::versions::parse_kani_versions(&streams.merged_text()).is_some(),
+                    "unrecognized version output: {:?}",
+                    streams.merged_text()
+                );
             }
+            assert!(
+                tool.permits_kani(&launcher),
+                "both observations must qualify the same launcher"
+            );
             let mut command = Command::new(&launcher);
             command
                 .current_dir(directory)
