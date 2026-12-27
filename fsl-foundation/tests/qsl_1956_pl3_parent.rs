@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Process qualification for the raw PL-3 parent transport.
 
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "native-parent-qualification"))]
 
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
