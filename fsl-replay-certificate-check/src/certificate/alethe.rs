@@ -1177,6 +1177,14 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                 let Some(Sexpr::Atom(rule)) = attrs.get(":rule") else {
                     return Reading::Malformed;
                 };
+                let rule_kind = checked_rule(rule);
+                if matches!(rule_kind, Some(Rule::OrSimplify | Rule::EquivSimplify))
+                    && [":args", ":premises", ":discharge"]
+                        .into_iter()
+                        .any(|key| attrs.has_bare(key))
+                {
+                    return Reading::Malformed;
+                }
                 let Some(premise_ids) = id_list(attrs.get(":premises")) else {
                     return Reading::Malformed;
                 };
@@ -1197,7 +1205,7 @@ fn read_commands_of(bytes: &[u8], names: &mut Names<'_>, ctx: &EvalContext<'_>) 
                     }
                     Some(Sexpr::Atom(_)) => return Reading::Malformed,
                 };
-                if counts_expanded_edges(rule, &args) {
+                if counts_expanded_edges(rule_kind, &args) {
                     for term in literals.iter().chain(&args) {
                         match expanded_nodes.count(term) {
                             Ok(count) => edges = edges.saturating_add(count),
@@ -1335,6 +1343,11 @@ impl<'s> Attributes<'s> {
     /// The value of `key`, if it has one.
     fn get(&self, key: &str) -> Option<&'s Sexpr> {
         self.0.get(key).copied().flatten()
+    }
+
+    /// Whether the key occurs without a value.
+    fn has_bare(&self, key: &str) -> bool {
+        matches!(self.0.get(key), Some(None))
     }
 }
 
@@ -1684,8 +1697,8 @@ impl RareRewrite {
     }
 }
 
-fn counts_expanded_edges(rule: &str, args: &[Rc<Term>]) -> bool {
-    match checked_rule(rule) {
+fn counts_expanded_edges(rule: Option<Rule>, args: &[Rc<Term>]) -> bool {
+    match rule {
         Some(Rule::RareRewrite) => matches!(
             args.first().map(Rc::as_ref),
             Some(Term::Symbol(name)) if RareRewrite::from_quoted(name).is_some()

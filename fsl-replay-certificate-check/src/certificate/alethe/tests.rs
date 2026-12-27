@@ -1109,6 +1109,39 @@ fn captured_boolean_simplifications_reject_supported_mutations() {
 
 #[trace("TC-893", "FR-314-AC-27")]
 #[test]
+fn captured_boolean_simplifications_require_list_attributes_when_present() {
+    let root = context();
+    let ctx = root.ctx();
+    let query = boolean_rule_query();
+    for body in [
+        "(cl (= (or p true) true)) :rule or_simplify",
+        "(cl (= (= p false) (not p))) :rule equiv_simplify",
+    ] {
+        let absent = read_rule_proof(&format!("(step t0 {body})"), &query);
+        let empty = read_rule_proof(
+            &format!("(step t0 {body} :args () :premises () :discharge ())"),
+            &query,
+        );
+        for proof in [&absent, &empty] {
+            assert_eq!(proof.commands[0].judge(&query, &ctx).unwrap(), Check::Holds);
+        }
+        assert_eq!(absent.edges(), empty.edges());
+        for attribute in [":args", ":premises", ":discharge"] {
+            let bare = format!("(step t0 {body} {attribute})");
+            let (clause, rule) = body.split_once(" :rule ").unwrap();
+            let before_rule = format!("(step t0 {clause} {attribute} :rule {rule})");
+            for text in [bare, before_rule] {
+                assert!(
+                    matches!(read_proof(text.as_bytes(), &query), Reading::Malformed),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
+#[trace("TC-893", "FR-314-AC-27")]
+#[test]
 fn other_simplifications_and_substitution_contexts_stay_unchecked() {
     let root = context();
     let ctx = root.ctx();

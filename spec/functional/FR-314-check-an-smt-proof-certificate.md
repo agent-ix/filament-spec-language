@@ -474,7 +474,9 @@ The checker locally checks only these additional rule instances:
   arguments verifies that `(= p true)` equals `p` or `(= p false)` equals
   `(not p)` for a Bool operand `p` other than a Boolean literal. Each
   command SHALL be a nonclosing unit equality without premises or
-  discharged assumptions. Compare expanded terms modulo equality
+  discharged assumptions. A present `:args`, `:premises` or `:discharge`
+  attribute SHALL carry a list. An empty list has the same meaning and edge
+  cost as the omitted attribute. Compare expanded terms modulo equality
   orientation, preserving other operand positions.
 - In an empty anchor context, `bool-eq-false` verifies that
   `(= p false)` equals `(not p)` for the sole argument `p`, whose
