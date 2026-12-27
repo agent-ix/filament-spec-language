@@ -439,7 +439,7 @@ fn prepared_protocol_target_keeps_the_exact_local_binding() {
 #[test]
 fn prepared_protocol_job_rejects_the_other_occurrence_of_the_same_carrier() {
     use fsl_package_read::proof::{Occurrence, ProofJob, ProofSelectionRefusal};
-    use fsl_package_read::{AnalysisView, BarePackage};
+    use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
 
     let text = selecting(&format!(
         "{REFERS_TO_FILL}function later using v(): Boolean pure {{ protocol Fill }}\n{}",
@@ -492,7 +492,7 @@ fn prepared_protocol_job_rejects_the_other_occurrence_of_the_same_carrier() {
 fn prepared_protocol_job_projects_the_reference_reached_in_its_checked_body() {
     use filament_contract_model::CheckedOccurrenceRole;
     use fsl_package_read::proof::{Occurrence, ProofJob};
-    use fsl_package_read::{AnalysisView, BarePackage};
+    use fsl_package_read::{analysis_view::AnalysisView, BarePackage};
 
     let text = reference_unit().replace("{ protocol Fill }", "{ not (protocol Fill) }");
     let (_, _, read) = emit_model_unit(&text, None);

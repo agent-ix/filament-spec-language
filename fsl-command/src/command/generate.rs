@@ -3482,12 +3482,17 @@ fn generate_admitted<E: GenerateExecutor>(
                     } else {
                         None
                     };
+                    let proof_target = proof
+                        .as_ref()
+                        .map(|proof| proof.target(bounds, storage))
+                        .transpose()?;
                     let dispatch = GenerateDispatch {
                         request: fsl_foundation::RequestIndex::new(index),
                         item,
                         backend: &backend,
                         claim,
                         proof,
+                        proof_target,
                         bounds,
                         storage,
                         limits: caller_limits,

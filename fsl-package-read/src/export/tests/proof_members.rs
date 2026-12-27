@@ -9,7 +9,7 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{clause_item, fixture, limits, package_in_domain};
-use crate::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofSource};
+use crate::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofSource, ProofTarget};
 use crate::CheckedPackage;
 
 const CLAUSES: &str = "\
@@ -97,6 +97,21 @@ fn invariant_proof_members_keep_initialization_then_the_checked_operation_order(
         ProofSource::Requirement(requirement)
             if core::ptr::eq(requirement, &checked.requirement_items()[row])
     ));
+    let ProofTarget::Invariant {
+        subject, members, ..
+    } = job.target(&bounds, &storage).unwrap()
+    else {
+        panic!("the original requirement selects the invariant rule");
+    };
+    assert!(core::ptr::eq(subject.occurrence().site(), original.site()));
+    assert_eq!(
+        members
+            .iter()
+            .map(|member| member.kind())
+            .collect::<Vec<_>>(),
+        [RuleKind::Initial, RuleKind::Preserved, RuleKind::Preserved]
+    );
+    drop(members);
     let members = job
         .invariant_members(Some(constraint), (&bounds, &storage))
         .expect("complete census");

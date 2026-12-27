@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
 use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::RequestIndex;
-use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal};
+use fsl_package::proof::{Occurrence, ProofJob, ProofSelectionRefusal, ProofTarget};
 
 use super::{
     capability_from_row, GenerateClaimContext, GeneratePackageRequirementRows, GenerateRequestItem,
@@ -28,6 +28,7 @@ pub struct GenerateDispatch<'a> {
     pub(super) backend: &'a str,
     pub(super) claim: &'a GenerateClaimContext,
     pub(super) proof: Option<ProofJob<'a>>,
+    pub(super) proof_target: Option<ProofTarget<'a>>,
     pub(super) bounds: &'a Bounds,
     pub(super) storage: &'a StorageBudget,
     pub(super) limits: Option<&'a crate::command::limits::CommandLimits>,
@@ -57,6 +58,11 @@ impl<'a> GenerateDispatch<'a> {
     /// The original reader-owned proof subject for a proof-harness request.
     pub const fn proof(&self) -> Option<&ProofJob<'a>> {
         self.proof.as_ref()
+    }
+
+    /// The target and complete member census selected from the original source.
+    pub const fn proof_target(&self) -> Option<&ProofTarget<'a>> {
+        self.proof_target.as_ref()
     }
 
     /// The live owners of the original selected request.

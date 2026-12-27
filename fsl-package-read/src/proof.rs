@@ -14,6 +14,8 @@ pub use invariant_members::{InvariantProofMember, InvariantProofMembers};
 
 mod invariant_members;
 mod protocol_targets;
+mod target;
+pub use target::{CheckedInvocation, ProofSubject, ProofTarget};
 
 /// The authenticated checked subject of a proof. The request owner lends
 /// the request position and limits in its dispatch.
@@ -250,6 +252,9 @@ pub enum ProofSelectionRefusal {
         /// The context the checked reader attempted to inspect.
         context: CheckedNodeId,
     },
+    /// The selected checked subject cannot lend the required target.
+    #[error("the selected checked occurrence has no matching proof target")]
+    Target,
     /// The original occurrence does not select a checked protocol carrier.
     #[error("the proof occurrence is not a protocol-reference carrier")]
     WrongProtocolOccurrence,

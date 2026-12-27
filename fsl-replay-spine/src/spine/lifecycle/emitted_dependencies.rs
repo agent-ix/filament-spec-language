@@ -8,6 +8,16 @@ use ix_trace_rs::implements;
 use super::EmittedUnit;
 
 impl<C> EmittedUnit<C> {
+    /// The original source units read for this selected library.
+    #[implements("FR-640-AC-17", "FSpec-FR-840-AC-6")]
+    pub fn library_sources(
+        &self,
+        library: &LibraryName,
+    ) -> Option<&[fsl_foundation::source::Source]> {
+        let range = self.library_source_ranges.get(library)?.clone();
+        self.sources.get(self.library_source_start..)?.get(range)
+    }
+
     /// Supply the exact packages selected by this emission's import lock.
     /// Each package is shared from the source acquisition's completed I2 read.
     #[implements("FR-640-AC-17", "FSpec-FR-840-AC-6")]
