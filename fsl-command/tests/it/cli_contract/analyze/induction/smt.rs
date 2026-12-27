@@ -535,7 +535,7 @@ fn checked_induction_round_trips_from_source_and_package() {
         {"claim":"Q","kind":"value-validity","backend":BACKEND},
     ]));
     let provision = input["request"].as_object_mut().unwrap();
-    provision.remove("models");
+    provision.insert("models".to_owned(), json!([]));
     provision.remove("documents");
     let (case, inputs) = checked_source_and_package(&source, input);
     let mut exact_queries = None;
