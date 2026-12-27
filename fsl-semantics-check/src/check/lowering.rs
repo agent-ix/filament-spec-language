@@ -682,31 +682,7 @@ pub struct SemanticGraph {
     order: Vec<NodeKey>,
 }
 
-#[derive(Debug)]
-struct OperationArgumentOccurrences {
-    declarations: Vec<(NodeKey, OccurrenceOrigin)>,
-    _storage: filament_exact::StorageLease,
-}
-
-/// Original checked operation arguments retained with an in-memory source emission.
-#[derive(Clone, Debug, Default)]
-pub struct OperationArgumentSites(
-    std::sync::Arc<BTreeMap<NodeKey, std::sync::Arc<OperationArgumentOccurrences>>>,
-);
-
-impl OperationArgumentSites {
-    /// Whether this source check retained any bound operation argument sites.
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// The original argument declarations, in the checked operation signature order.
-    pub fn arguments(&self, operation: &NodeKey) -> Option<&[(NodeKey, OccurrenceOrigin)]> {
-        self.0
-            .get(operation)
-            .map(|arguments| arguments.declarations.as_slice())
-    }
-}
+pub use state::OperationArgumentSites;
 
 impl DebugWith for SemanticGraph {
     fn fmt_with(&self, f: &mut fmt::Formatter<'_>, table: &DebugTable) -> fmt::Result {
@@ -831,26 +807,6 @@ impl SemanticGraph {
     ) -> Option<NodeKey> {
         self.integer_intervals.get(interval).cloned()
     }
-    /// The selected model operation rows associated with lowered anchors.
-    pub fn selected_operation_members(
-        &self,
-    ) -> impl Iterator<Item = (&NodeKey, &SelectedOperationMember)> {
-        self.selected_operation_members.iter()
-    }
-
-    /// The binding operation and its original argument declarations in signature order.
-    pub const fn operation_argument_occurrences(&self) -> &OperationArgumentSites {
-        &self.operation_arguments
-    }
-
-    pub(crate) fn select_operation_member(
-        &mut self,
-        anchor: NodeKey,
-        member: SelectedOperationMember,
-    ) {
-        self.selected_operation_members.insert(anchor, member);
-    }
-
     /// The selected model enum declarations associated with lowered nodes.
     pub fn selected_model_enum_declarations(
         &self,

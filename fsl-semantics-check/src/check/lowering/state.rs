@@ -21,7 +21,7 @@ use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
 use ix_trace_rs::implements;
 
-use super::{fault, Binder, Binders, Lowering};
+use super::{fault, Binder, Binders, Lowering, OccurrenceOrigin, SemanticGraph};
 use crate::check::claims::BinderSite;
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
@@ -256,6 +256,54 @@ pub(crate) struct LoweredClause {
     pub(crate) boolean: NodeKey,
     /// The model object type node of each of `population_types`, in order.
     pub(crate) population_objects: Vec<NodeKey>,
+}
+
+#[derive(Debug)]
+struct OperationArgumentOccurrences {
+    declarations: Vec<(NodeKey, OccurrenceOrigin)>,
+    _storage: filament_exact::StorageLease,
+}
+
+/// Original checked operation arguments retained with an in-memory source emission.
+#[derive(Clone, Debug, Default)]
+pub struct OperationArgumentSites(
+    std::sync::Arc<BTreeMap<NodeKey, std::sync::Arc<OperationArgumentOccurrences>>>,
+);
+
+impl OperationArgumentSites {
+    /// Whether this source check retained any bound operation argument sites.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The original argument declarations, in the checked operation signature order.
+    pub fn arguments(&self, operation: &NodeKey) -> Option<&[(NodeKey, OccurrenceOrigin)]> {
+        self.0
+            .get(operation)
+            .map(|arguments| arguments.declarations.as_slice())
+    }
+}
+
+impl SemanticGraph {
+    /// The selected model operation rows associated with lowered anchors.
+    pub fn selected_operation_members(
+        &self,
+    ) -> impl Iterator<Item = (&NodeKey, &super::model::SelectedOperationMember)> {
+        self.selected_operation_members.iter()
+    }
+
+    pub(crate) fn select_operation_member(
+        &mut self,
+        anchor: NodeKey,
+        member: super::model::SelectedOperationMember,
+    ) {
+        self.selected_operation_members.insert(anchor, member);
+    }
+
+    /// The binding operation and its original argument declarations in signature order.
+    pub const fn operation_argument_occurrences(&self) -> &OperationArgumentSites {
+        &self.operation_arguments
+    }
 }
 
 impl Lowering<'_> {
@@ -604,9 +652,9 @@ impl Lowering<'_> {
         let parameters = anchor.operation.parameters();
         let bytes = parameters
             .len()
-            .saturating_mul(std::mem::size_of::<(NodeKey, super::OccurrenceOrigin)>())
+            .saturating_mul(std::mem::size_of::<(NodeKey, OccurrenceOrigin)>())
             .saturating_add(
-                std::mem::size_of::<super::OperationArgumentOccurrences>()
+                std::mem::size_of::<OperationArgumentOccurrences>()
                     + std::mem::size_of::<NodeKey>()
                     + 3 * std::mem::size_of::<usize>(),
             );
@@ -641,7 +689,7 @@ impl Lowering<'_> {
         }
         std::sync::Arc::make_mut(&mut self.graph.operation_arguments.0).insert(
             operation.clone(),
-            std::sync::Arc::new(super::OperationArgumentOccurrences {
+            std::sync::Arc::new(OperationArgumentOccurrences {
                 declarations,
                 _storage: storage,
             }),

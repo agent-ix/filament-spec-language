@@ -454,12 +454,9 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
     assert_eq!(nodes.anchor(), checked.anchor());
 }
 
-#[test]
-#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95", "FSpec-FR-833-AC-27")]
-fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
+fn bounded_operation_document() -> serde_json::Value {
     use serde_json::json;
 
-    let (bounds, storage) = limits();
     let mut document = fixture::document();
     let mut digit = fixture::base::declaration("Digit", "bounded", json!({}));
     digit["scalar"] = json!("integer");
@@ -478,14 +475,25 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
         "moduleVersion": "1.0.0",
         "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.value-type/v1"},
     }));
-    let package = package_with_document(
-        "invariant Versioned using v on M::ConfigVersion at current { true }\n\
-         abstraction A using v {\n\
-           type M::ConfigVersion to \"store::Version\" { version to \"number\"; };\n\
-           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);\n\
-         }\n",
-        &document,
-    );
+    document
+}
+
+const VERSIONED_SCOPE: &str =
+    "invariant Versioned using v on M::ConfigVersion at current { true }\n";
+const UPDATE_SCOPE_BINDING: &str = "type M::ConfigVersion to \"store::Version\" { version to \"number\"; };\n\
+    operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);\n";
+
+fn emitted_operation_scope(
+    document: &serde_json::Value,
+    precondition: &str,
+    other_binding: &str,
+) -> (
+    CheckedPackage,
+    fsl_package_base::Emission,
+    filament_contract_model::CheckedPackageV2,
+) {
+    let source = format!("{VERSIONED_SCOPE}{precondition}\nabstraction A using v {{\n{UPDATE_SCOPE_BINDING}{other_binding}\n}}\n");
+    let package = package_with_document(&source, document);
     let emission = fsl_package_write::emit(
         &package,
         &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
@@ -494,7 +502,7 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     let identity = document["package"]["identity"].as_str().unwrap().to_owned();
     let mut evidence = emission.evidence().clone();
     evidence
-        .insert_domain_package_document(identity, serde_json::to_vec(&document).unwrap())
+        .insert_domain_package_document(identity, serde_json::to_vec(document).unwrap())
         .unwrap();
     let checked = match filament_contract_model::CheckedPackageV2::read(
         emission.package().bytes(),
@@ -504,6 +512,42 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
         filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
         failure => panic!("the parameterized checked package must admit: {failure:?}"),
     };
+    (package, emission, checked)
+}
+
+fn original_argument_range(
+    checked: &filament_contract_model::CheckedPackageV2,
+    emission: &fsl_package_base::Emission,
+    member: &super::OperationBinding<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> serde_json::Value {
+    use serde_json::json;
+
+    let operation = crate::BarePackage::new(&checked)
+        .node_key(member.anchor(), bounds, storage)
+        .unwrap()
+        .unwrap();
+    let arguments = emission
+        .operation_argument_occurrences()
+        .arguments(&operation)
+        .unwrap();
+    let [(parameter, origin), _] = arguments else {
+        panic!("the source declared two ordered parameters")
+    };
+    let parameter = fsl_package_base::wire_id::structural_id(parameter);
+    json!({
+        "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "declaration", "ordinal": origin.ordinal()}},
+        "lower": "0", "upper": "9",
+    })
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95", "FSpec-FR-833-AC-27")]
+fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
+    let (bounds, storage) = limits();
+    let (package, emission, checked) =
+        emitted_operation_scope(&bounded_operation_document(), "", "");
     let item = clause_item(&package, "Versioned");
     let proof = super::PreparedProof::select_from_source(
         &checked,
@@ -518,22 +562,9 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     let Some(super::ProofMember::Call(member)) = job.member(1) else {
         panic!("the initial obligation and parameterized call must both be present");
     };
-    let operation = crate::BarePackage::new(&checked)
-        .node_key(member.anchor(), &bounds, &storage)
-        .unwrap()
-        .unwrap();
-    let arguments = emission
-        .operation_argument_occurrences()
-        .arguments(&operation)
-        .unwrap();
-    let [(parameter, origin), _] = arguments else {
-        panic!("the source declared two ordered parameters")
-    };
-    let parameter = fsl_package_base::wire_id::structural_id(parameter);
-    let rows = [json!({
-        "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "declaration", "ordinal": origin.ordinal()}},
-        "lower": "0", "upper": "9",
-    })];
+    let rows = [original_argument_range(
+        &checked, &emission, member, &bounds, &storage,
+    )];
     let emitted = [
         super::EmittedMemberScope {
             anchor: None,
@@ -590,6 +621,99 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
         Err(super::ProofSelectionRefusal::Stopped(_))
     ));
     assert_eq!(tight.live(), 0);
+}
+
+#[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations() {
+    use filament_contract_model::{CheckedOccurrenceRole, CheckedTerm, StateClauseKind};
+    use serde_json::json;
+
+    let (bounds, storage) = limits();
+    let mut document = bounded_operation_document();
+    let mut other_parameters = document["types"][0]["operations"][0]["params"].clone();
+    for parameter in other_parameters.as_array_mut().unwrap() {
+        let occurrence = format!("Base/op/{}", parameter["name"].as_str().unwrap());
+        parameter["identity"] = json!(fixture::id(&occurrence));
+        parameter["origin"] = fixture::base::origin(&occurrence);
+    }
+    document["types"][1]["operations"][0]["params"] = other_parameters;
+    let same_precondition = "pre Allowed using v on M::ConfigVersion::attemptUpdate { true }";
+    let other_precondition = "pre Allowed using v on M::Base::op { true }";
+    let other_binding = "type M::Base to \"store::Base\" { f to \"number\"; };\n\
+        operation M::Base::op to \"store::Base::op\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);";
+
+    for (precondition, other_binding, admitted) in [
+        (same_precondition, "", true),
+        (other_precondition, "", false),
+        (same_precondition, other_binding, false),
+    ] {
+        let (package, emission, checked) =
+            emitted_operation_scope(&document, precondition, other_binding);
+        let identities = crate::source_read::identity_rows::identity_rows(
+            &emission, &checked, &bounds, &storage,
+        )
+        .unwrap();
+        let item = clause_item(&package, "Versioned");
+        let bare = super::PreparedProof::select(
+            &checked,
+            &item,
+            filament_contract_model::CapabilityKind::OperationContract,
+            Some(&identities),
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+        let job = bare.job();
+        let Some(super::ProofMember::Call(member)) = job.member(1) else {
+            panic!("the original Update operation is the checked preservation member")
+        };
+        let authored = checked.requirement_items().iter().find(|row| {
+            row.occurrence.role == CheckedOccurrenceRole::Claim
+                && matches!(checked.term(&row.claim), Some(CheckedTerm::Application { operation, .. })
+                    if matches!(operation.state_clause_kind(), Ok(Some(StateClauseKind::Precondition))))
+        }).unwrap();
+        let entries = [
+            original_argument_range(&checked, &emission, member, &bounds, &storage),
+            json!({"kind": "authored-precondition", "locus": {"node": authored.claim, "occurrence": authored.occurrence}}),
+        ];
+        let members = [
+            super::EmittedMemberScope {
+                anchor: None,
+                artifact: "initial.rs",
+                artifact_source: "fn initial() {}",
+                contracts: &[],
+                kani: None,
+                entries: &[],
+            },
+            super::EmittedMemberScope {
+                anchor: Some(member.anchor()),
+                artifact: "update.rs",
+                artifact_source: "fn update() {}",
+                contracts: &[],
+                kani: None,
+                entries: &entries,
+            },
+        ];
+        let scope = job.admit_emitted_scope(
+            fsl_foundation::RequestIndex::new(0),
+            &fsl_foundation::BackendId::new("kani"),
+            &members,
+            &bounds,
+            &storage,
+        );
+        if admitted {
+            assert_eq!(scope.unwrap().scope(), entries);
+        } else {
+            assert!(
+                matches!(
+                    &scope,
+                    Err(super::ProofSelectionRefusal::ArgumentOccurrence)
+                ),
+                "{scope:?}"
+            );
+        }
+    }
 }
 
 #[test]
