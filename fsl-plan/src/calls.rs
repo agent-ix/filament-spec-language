@@ -4,9 +4,11 @@
 use std::collections::{HashMap, HashSet};
 
 use ix_trace_rs::implements;
+use serde::{Deserialize, Serialize};
 
 /// The calling convention selected for a checked call edge.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CallKind {
     /// Make a native call and receive its result on the native stack.
     Native,

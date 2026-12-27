@@ -13,14 +13,36 @@
 
 use filament_checked::node::{RecordField, RecordSlot};
 use filament_exact::{
-    CompositeValue, FieldValue, NodeKey, OptionValue, Stop, Value, ValueArc, ValueType,
+    Bounds, CompositeValue, FieldValue, NodeKey, OptionValue, Stop, StorageBudget, Value, ValueArc,
+    ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeShape, ConstructionError, EnvironmentError, TypeEnvironment,
 };
+use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::value::stop::into_stop;
+
+/// Resolve a field by its admitted name on the record's actual declaration.
+#[implements("FR-940-AC-78")]
+pub fn record_slot_by_name(
+    types: &TypeEnvironment,
+    declaration: &NodeKey,
+    field: &RecordField,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<usize>, Stop> {
+    let Some(composite) = types.composite(declaration, bounds, storage)? else {
+        return Ok(None);
+    };
+    let CompositeShape::Record(fields) = composite.shape() else {
+        return Ok(None);
+    };
+    Ok(fields
+        .iter()
+        .position(|candidate| candidate.name() == field.name()))
+}
 
 /// Which composite constructor refused.
 #[derive(Clone, Copy, Debug)]
