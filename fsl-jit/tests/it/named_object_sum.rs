@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_eval::{FamilyOutcome, StopAtStep};
-use filament_exact::{Bounds, CancelCause, Outcome, Refusal, SemanticStop, Stop, Undefined};
+use filament_exact::{Bounds, CancelCause, Outcome, Refusal, SemanticStop, Stop};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::{CheckedPackageEvaluation, IntegerColumn, IntegerSubtotal};
 use fsl_jit::evaluate_clause_with_population_columns;
@@ -37,12 +37,9 @@ impl Assessment {
             false,
             "",
             "bound B on M::counters [4096]\n\
-             type Total = Integer;\n\
-             type Narrow = Int[0, 3];\n\
+             type Total = Int[0, 8192];\n\
              invariant TotalIs4096 using v on M::Counter at current {\n\
-                 sum<Total>(o in M::counters : o.v) = 4096 }\n\
-             invariant NarrowTotal using v on M::Counter at current {\n\
-                 sum<Narrow>(o in M::counters : o.v) = 2 }",
+                 sum<Total>(o in M::counters : o.v) = 4096 }",
             |declarations, evaluator| {
                 declarations.check(CheckMode::Kernel, CheckingLimits::default(), evaluator)
             },
@@ -231,45 +228,29 @@ fn named_object_sum_preserves_admission_and_row_bounds() {
         if record.catalog.cause() == "incomplete-scope"));
 
     let bounds = crate::common::bounds(ROOMY);
-    for (clause, rows, stop) in [("NarrowTotal", 4096, false), ("TotalIs4096", 4097, true)] {
-        let observations = assessment.admit(clause, rows, None, true).unwrap();
-        let clause = name(clause);
-        let reference = with_ctx(&bounds, None, |ctx| {
-            assessment
-                .package
-                .evaluate_clause(&clause, &observations, ctx)
-        })
-        .unwrap();
-        let actual = with_ctx(&bounds, None, |ctx| {
-            evaluate_clause_with_population_columns(
-                &assessment.package,
-                &clause,
-                &observations,
-                ctx,
-            )
-        })
-        .unwrap();
-        if stop {
-            assert!(matches!(
-                &reference.evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
-                    Refusal::CardinalityOutOfBound { .. }
-                ))))
-            ));
-        } else {
-            assert!(matches!(
-                &reference.evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
-                    SemanticStop::Undefined(Undefined::SumOutOfDomain)
-                )))
-            ));
-        }
-        assert_eq!(actual.evaluation.location, reference.evaluation.location);
-        assert_eq!(actual.evaluation.stop, reference.evaluation.stop);
-        assert_eq!(ordered_reads(&actual), ordered_reads(&reference));
-        assert_eq!(
-            crate::common::rendered(Ok(actual.evaluation)).result,
-            crate::common::rendered(Ok(reference.evaluation)).result,
-        );
-    }
+    let observations = assessment.admit("TotalIs4096", 4097, None, true).unwrap();
+    let clause = name("TotalIs4096");
+    let reference = with_ctx(&bounds, None, |ctx| {
+        assessment
+            .package
+            .evaluate_clause(&clause, &observations, ctx)
+    })
+    .unwrap();
+    let actual = with_ctx(&bounds, None, |ctx| {
+        evaluate_clause_with_population_columns(&assessment.package, &clause, &observations, ctx)
+    })
+    .unwrap();
+    assert!(matches!(
+        &reference.evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound { count: 4097, .. }
+        ))))
+    ));
+    assert_eq!(actual.evaluation.location, reference.evaluation.location);
+    assert_eq!(actual.evaluation.stop, reference.evaluation.stop);
+    assert_eq!(ordered_reads(&actual), ordered_reads(&reference));
+    assert_eq!(
+        crate::common::rendered(Ok(actual.evaluation)).result,
+        crate::common::rendered(Ok(reference.evaluation)).result,
+    );
 }

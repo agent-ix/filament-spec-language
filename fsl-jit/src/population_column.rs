@@ -242,6 +242,40 @@ mod tests {
         }
     }
 
+    #[trace("FR-1077-AC-2")]
+    #[test]
+    fn parallel_sum_preserves_native_intermediate_width_stop() {
+        use filament_exact::{LimitKind, Needed};
+        use fsl_eval::context::{EvalContext, ROUTE_STORAGE_SETTINGS};
+        use fsl_eval::value::collections::{sum_exact, ValueCollectionHalt};
+
+        let cases = [7_i64, 1, -1].map(|word| Value::Integer(Integer::from(word)));
+        let mut limits = default_value_limits();
+        limits.integer_bits = 3;
+        let bounds = Bounds::new(limits, Cancel::new());
+        let column = IntegerColumn::scalars(&cases);
+        let proof = column.subtotal(0..column.len()).unwrap();
+        assert_eq!(
+            column.exact_total(proof, &ValueType::Integer, &bounds),
+            None
+        );
+
+        let ctx = EvalContext::route_root(&bounds, Default::default(), ROUTE_STORAGE_SETTINGS);
+        let [seed, next, _] = cases;
+        let (total, _) = sum_exact(&ValueType::Integer, None, seed, &ctx)
+            .unwrap()
+            .unwrap();
+        let stop = sum_exact(&ValueType::Integer, Some(total), next, &ctx).unwrap();
+        assert!(matches!(
+            stop,
+            Err(ValueCollectionHalt::Stop(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 3,
+                needed: Needed::Exact(4),
+            }))
+        ));
+    }
+
     #[trace("FR-1077-AC-1", "FR-1077-AC-3")]
     #[test]
     fn population_members_match_serial_in_each_lane_width() {
