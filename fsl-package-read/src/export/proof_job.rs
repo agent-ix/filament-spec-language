@@ -25,6 +25,28 @@ const LOCUS: NativeJoinLocus = NativeJoinLocus {
     form: "proof-requirement",
 };
 
+fn read_node<'a>(
+    package: &'a CheckedPackageV2,
+    id: &CheckedNodeId,
+    bounds: &Bounds,
+) -> Result<Option<&'a filament_contract_model::CheckedSemanticNodeV2>, ProofSelectionRefusal> {
+    bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+    let Some(key) = package.structural_key(id) else {
+        return Ok(None);
+    };
+    for (candidate, node) in package
+        .structural_keys()
+        .iter()
+        .zip(&package.resolved_graph().nodes)
+    {
+        bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+        if std::ptr::eq(key, candidate.as_ref()) {
+            return Ok(Some(node));
+        }
+    }
+    Ok(None)
+}
+
 /// The checked semantic target of one selected proof item.
 #[derive(Debug)]
 pub enum Target<'p> {
@@ -751,9 +773,8 @@ impl<'p> PreparedProof<'p> {
         let function = view
             .value_function(name)
             .ok_or(ProofSelectionRefusal::Form)?;
-        let declaration = package
-            .node(&function.node)
-            .ok_or(ProofSelectionRefusal::Form)?;
+        let declaration =
+            read_node(package, &function.node, bounds)?.ok_or(ProofSelectionRefusal::Form)?;
         let body = view
             .value_function_clause(&function, bounds, storage)
             .map_err(ProofSelectionRefusal::Stopped)?
@@ -770,8 +791,7 @@ impl<'p> PreparedProof<'p> {
         else {
             return Err(ProofSelectionRefusal::Form);
         };
-        let result_type = &package
-            .node(node)
+        let result_type = &read_node(package, node, bounds)?
             .ok_or(ProofSelectionRefusal::Form)?
             .semantic_type;
         if package.node_kind(result_type)
@@ -990,7 +1010,7 @@ fn invariant_target<'p, 'w>(
     let [_, CheckedTerm::Reference { target: context }, _] = arguments.as_slice() else {
         return Err(ProofSelectionRefusal::Form);
     };
-    let node = package.node(context).ok_or(ProofSelectionRefusal::Form)?;
+    let node = read_node(package, context, bounds)?.ok_or(ProofSelectionRefusal::Form)?;
     if matches!(&node.owner, Some(CheckedNodeOwner::Source { .. })) {
         let identities = identities()?;
         return Ok(Target::Invariant {
@@ -1062,8 +1082,7 @@ fn source_members<'p>(
             }
         })?;
     let members = census.operations().iter().map(|operation| {
-        let anchor = package
-            .node(operation.anchor())
+        let anchor = read_node(package, operation.anchor(), bounds)?
             .ok_or(ProofSelectionRefusal::Binding)?;
         let binding = operation_binding(package, &anchor.node_id, bounds, storage)?;
         if binding.frame().parameters.len() != operation.parameters().len()

@@ -724,7 +724,9 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     };
     let caller = || prepare("Submit", &caller_body.occurrences[0]);
     let callee = prepare("Eligible", &callee_body.occurrences[0]);
-    let call = checked.node(caller().job().node()).unwrap();
+    let call = super::proof_job::read_node(&checked, caller().job().node(), &bounds)
+        .unwrap()
+        .unwrap();
     let sites = [super::ContractCallSite {
         node: &call.node_id,
         occurrence: &call.occurrences[0],
@@ -735,7 +737,9 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
     };
     let artifacts = [artifact];
     let resolved = ["crate".to_owned(), "eligible".to_owned()];
-    let other = checked.node(callee.job().node()).unwrap();
+    let other = super::proof_job::read_node(&checked, callee.job().node(), &bounds)
+        .unwrap()
+        .unwrap();
     let wrong_use = [super::ContractCallSite {
         node: &other.node_id,
         occurrence: &other.occurrences[0],

@@ -171,16 +171,12 @@ fn check<'a>(
     let CheckedTerm::Reference { target: result } = result else {
         return Err(Refusal::ContractInvocation);
     };
-    let result = &caller
-        .package
-        .node(result)
+    let result = &super::read_node(caller.package, result, bounds)?
         .ok_or(Refusal::ContractInvocation)?
         .semantic_type;
     for (position, site) in selected.sites.iter().enumerate() {
         bounds.poll().map_err(Refusal::Stopped)?;
-        let node = caller
-            .package
-            .node(site.node)
+        let node = super::read_node(caller.package, site.node, bounds)?
             .ok_or(Refusal::ContractInvocation)?;
         let CheckedTerm::Application {
             operation,

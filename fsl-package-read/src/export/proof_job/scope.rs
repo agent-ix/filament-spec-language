@@ -3,7 +3,7 @@
 use filament_contract_model::{
     BoundedDomainForm, CheckedMemberType, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
     CheckedOccurrenceRole, CheckedOperationReadBoundedError, CheckedPackageV2, CheckedTerm,
-    CheckedValueView, ScalarTypeForm, StateClauseKind, ValueForm,
+    ScalarTypeForm, StateClauseKind, ValueForm,
 };
 use filament_exact::{
     Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType,
@@ -27,7 +27,7 @@ pub(super) fn scalar_domain(
     match package.node_kind(type_node) {
         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => Ok(Some(ValueType::Boolean)),
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
-            let node = package.node(type_node).ok_or(Refusal::Form)?;
+            let node = super::read_node(package, type_node, bounds)?.ok_or(Refusal::Form)?;
             integer_range_type(node, bounds, storage)
                 .map(Some)
                 .map_err(|error| match error {
@@ -98,7 +98,7 @@ pub(super) fn admit(
                 .operation_anchor_ref(anchor, bounds, storage)
                 .map_err(Refusal::Stopped)?
                 .ok_or(Refusal::Form)?;
-            let node = package.node(context).ok_or(Refusal::Form)?;
+            let node = super::read_node(package, context, bounds)?.ok_or(Refusal::Form)?;
             if matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. })) {
                 scope.model_receiver_fields(context)?;
                 scope.parameters(parameters, None)?;
@@ -110,8 +110,8 @@ pub(super) fn admit(
             }
         }
         Target::Post { clause, call } => {
-            let (parameters, anchor) = clause_entry(clause)?;
-            if anchor != call.anchor() {
+            let (parameters, selected_anchor) = clause_entry(clause)?;
+            if selected_anchor != call.anchor() {
                 return Err(Refusal::Binding);
             }
             scope.fields(call)?;
@@ -420,7 +420,7 @@ impl<'p, 'b> Scope<'p, 'b> {
             .chain(&expected.premises)
             .chain(constraint);
         check_member(emitted, anchor, entries)?;
-        let Self {
+        let Scope {
             ranges,
             premises,
             held,
@@ -458,7 +458,7 @@ impl<'p, 'b> Scope<'p, 'b> {
     }
 
     fn initial_fields(&mut self, context: &CheckedNodeId) -> Result<(), Refusal> {
-        let node = self.package.node(context).ok_or(Refusal::Form)?;
+        let node = super::read_node(self.package, context, self.bounds)?.ok_or(Refusal::Form)?;
         if matches!(node.owner, Some(CheckedNodeOwner::Model { .. })) {
             return self.model_receiver_fields(context);
         }
@@ -497,8 +497,7 @@ impl<'p, 'b> Scope<'p, 'b> {
         let anchor =
             super::operation_anchor(self.package, context, operation, self.bounds, self.storage)?;
         let model_operations = if matches!(
-            self.package
-                .node(context)
+            super::read_node(self.package, context, self.bounds)?
                 .and_then(|node| node.owner.as_ref()),
             Some(CheckedNodeOwner::Model { .. })
         ) {
@@ -554,7 +553,8 @@ impl<'p, 'b> Scope<'p, 'b> {
             else {
                 continue;
             };
-            let node = self.package.node(&row.node_id).ok_or(Refusal::Binding)?;
+            let node = super::read_node(self.package, &row.node_id, self.bounds)?
+                .ok_or(Refusal::Binding)?;
             let mut mappings = call.frame().parameters.iter().filter(|mapping| {
                 mapping.name == binder.name && mapping.view.type_id == node.semantic_type
             });
@@ -593,7 +593,20 @@ impl<'p, 'b> Scope<'p, 'b> {
         }
         for site in sites {
             let (row, mapping) = site.ok_or(Refusal::Binding)?;
-            self.field_at(&row.node_id, &mapping.view, None, Some(row.ordinal))?;
+            self.field_at(
+                &row.node_id,
+                &mapping.view,
+                None,
+                Some(row.ordinal),
+                |view| {
+                    (
+                        &view.type_id,
+                        view.members
+                            .iter()
+                            .map(|member| (member.name.as_ref(), member.view.as_ref())),
+                    )
+                },
+            )?;
         }
         Ok(true)
     }
@@ -615,7 +628,8 @@ impl<'p, 'b> Scope<'p, 'b> {
                 .package
                 .parameter_declaration(target)
                 .map_err(|_| Refusal::Binding)?;
-            let declared = self.package.node(target).ok_or(Refusal::Binding)?;
+            let declared =
+                super::read_node(self.package, target, self.bounds)?.ok_or(Refusal::Binding)?;
             let mut mappings = call.frame().parameters.iter().filter(|mapping| {
                 mapping.name == binder.name && mapping.view.type_id == declared.semantic_type
             });
@@ -636,7 +650,7 @@ impl<'p, 'b> Scope<'p, 'b> {
             let CheckedTerm::Reference { target } = formal else {
                 return Err(Refusal::Form);
             };
-            let node = self.package.node(target).ok_or(Refusal::Form)?;
+            let node = super::read_node(self.package, target, self.bounds)?.ok_or(Refusal::Form)?;
             if let Some(binding) = binding {
                 let formal = self
                     .package
@@ -650,7 +664,14 @@ impl<'p, 'b> Scope<'p, 'b> {
                         mapping.name == formal.name && mapping.view.type_id == node.semantic_type
                     })
                     .ok_or(Refusal::Binding)?;
-                self.field_at(target, &mapping.view, None, None)?;
+                self.field_at(target, &mapping.view, None, None, |view| {
+                    (
+                        &view.type_id,
+                        view.members
+                            .iter()
+                            .map(|member| (member.name.as_ref(), member.view.as_ref())),
+                    )
+                })?;
             } else {
                 self.range(target, &node.semantic_type, &[])?;
             }
@@ -666,9 +687,7 @@ impl<'p, 'b> Scope<'p, 'b> {
         &mut self,
         receiver: &filament_contract_model::CheckedAbstractionObject,
     ) -> Result<(), Refusal> {
-        let model = self
-            .package
-            .node(&receiver.type_id)
+        let model = super::read_node(self.package, &receiver.type_id, self.bounds)?
             .ok_or(Refusal::Binding)?;
         let fields = if matches!(&model.owner, Some(CheckedNodeOwner::Model { .. })) {
             Some(
@@ -687,7 +706,20 @@ impl<'p, 'b> Scope<'p, 'b> {
                     .declaring_node_id(),
                 None => &receiver.type_id,
             };
-            self.field_at(declaring, &field.view, Some(field.name.as_ref()), None)?;
+            self.field_at(
+                declaring,
+                &field.view,
+                Some(field.name.as_ref()),
+                None,
+                |view| {
+                    (
+                        &view.type_id,
+                        view.members
+                            .iter()
+                            .map(|member| (member.name.as_ref(), member.view.as_ref())),
+                    )
+                },
+            )?;
         }
         Ok(())
     }
@@ -713,15 +745,19 @@ impl<'p, 'b> Scope<'p, 'b> {
         Ok(())
     }
 
-    fn field_at<'p>(
+    fn field_at<'view, V, Children>(
         &mut self,
         receiver: &CheckedNodeId,
-        view: &'p CheckedValueView,
-        prefix: Option<&'p str>,
+        view: &'view V,
+        prefix: Option<&'view str>,
         ordinal: Option<u64>,
-    ) -> Result<(), Refusal> {
-        enum Task<'p> {
-            Visit(&'p CheckedValueView, Option<&'p str>),
+        project: impl Fn(&'view V) -> (&'view CheckedNodeId, Children),
+    ) -> Result<(), Refusal>
+    where
+        Children: DoubleEndedIterator<Item = (&'view str, &'view V)> + ExactSizeIterator,
+    {
+        enum Task<'item, V> {
+            Visit(&'item V, Option<&'item str>),
             Leave(usize),
         }
         let mut scratch = self.storage.reserve(0).map_err(Refusal::Stopped)?;
@@ -738,16 +774,17 @@ impl<'p, 'b> Scope<'p, 'b> {
                         reserve(&mut path, 1, &mut scratch)?;
                         path.push(field);
                     }
-                    if view.members.is_empty() {
-                        self.range_at(receiver, &view.type_id, &path, ordinal)?;
+                    let (type_id, children) = project(view);
+                    if children.len() == 0 {
+                        self.range_at(receiver, type_id, &path, ordinal)?;
                         path.truncate(depth);
                     } else {
-                        let count = view.members.len().checked_add(1).ok_or_else(capacity)?;
+                        let count = children.len().checked_add(1).ok_or_else(capacity)?;
                         reserve(&mut pending, count, &mut scratch)?;
                         pending.push(Task::Leave(depth));
-                        for member in view.members.iter().rev() {
+                        for (name, member) in children.rev() {
                             self.poll()?;
-                            pending.push(Task::Visit(&member.view, Some(&member.name)));
+                            pending.push(Task::Visit(member, Some(name)));
                         }
                     }
                 }
@@ -773,7 +810,8 @@ impl<'p, 'b> Scope<'p, 'b> {
         members: &[&str],
         ordinal: Option<u64>,
     ) -> Result<(), Refusal> {
-        let range = match scalar_domain(self.package, type_id, self.bounds, self.storage)? {
+        let domain = scalar_domain(self.package, type_id, self.bounds, self.storage)?;
+        let range = match &domain {
             Some(ValueType::Int(range)) => range,
             Some(_) | None => return Ok(()),
         };
@@ -798,7 +836,9 @@ impl<'p, 'b> Scope<'p, 'b> {
         upper: &Integer,
         selected_ordinal: Option<u64>,
     ) -> Result<(), Refusal> {
-        let owner = &self.package.node(declaration).ok_or(Refusal::Form)?.owner;
+        let owner = &super::read_node(self.package, declaration, self.bounds)?
+            .ok_or(Refusal::Form)?
+            .owner;
         let role = if selected_ordinal.is_none()
             && !members.is_empty()
             && matches!(owner, Some(CheckedNodeOwner::Model { .. }))
