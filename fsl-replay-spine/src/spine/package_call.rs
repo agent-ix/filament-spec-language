@@ -672,7 +672,7 @@ mod tests {
                     ..
                 })
             ),
-            "identity-free projection names the first identity-bearing parameter: {identity_free:?}"
+            "identity-free projection names the first identity-bearing parameter"
         );
         let unwitnessed_result = package_run(&unwitnessed);
         assert!(
