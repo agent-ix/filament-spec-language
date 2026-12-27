@@ -629,6 +629,29 @@ typed_shim!(
      a,
      _| { state.run_union_payload(&record.data, a) }
 );
+typed_shim!(
+    field_shim,
+    crate::shim::FieldData<'static>,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::FieldData<'static>>,
+     a,
+     _| state.run_field(&record.data, a)
+);
+typed_shim!(
+    contains_shim,
+    crate::shim::ContainsData,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<crate::shim::ContainsData>, a, b| {
+        state.run_contains(&record.data, record.meta.operands, a, b)
+    }
+);
+typed_shim!(
+    tuple_project_shim,
+    crate::shim::TupleProjectData,
+    |state: &mut KernelState<'_, '_>,
+     record: &OperandRecord<crate::shim::TupleProjectData>,
+     a,
+     _| state.run_tuple_project(&record.data, a)
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
@@ -663,6 +686,9 @@ pub(crate) struct Shim {
     build_value: FuncId,
     union_is_member: FuncId,
     union_payload: FuncId,
+    field: FuncId,
+    contains: FuncId,
+    tuple_project: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -768,6 +794,15 @@ impl Shim {
     }
     pub(crate) fn union_payload(&self) -> FuncId {
         self.union_payload
+    }
+    pub(crate) fn field(&self) -> FuncId {
+        self.field
+    }
+    pub(crate) fn contains(&self) -> FuncId {
+        self.contains
+    }
+    pub(crate) fn tuple_project(&self) -> FuncId {
+        self.tuple_project
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -884,6 +919,9 @@ impl Machine {
         builder.symbol("fsl_jit_build_value", build_value_shim as *const u8);
         builder.symbol("fsl_jit_union_is_member", union_is_member_shim as *const u8);
         builder.symbol("fsl_jit_union_payload", union_payload_shim as *const u8);
+        builder.symbol("fsl_jit_field", field_shim as *const u8);
+        builder.symbol("fsl_jit_contains", contains_shim as *const u8);
+        builder.symbol("fsl_jit_tuple_project", tuple_project_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -1059,6 +1097,15 @@ impl Machine {
         let union_payload = module
             .declare_function("fsl_jit_union_payload", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
+        let field = module
+            .declare_function("fsl_jit_field", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let contains = module
+            .declare_function("fsl_jit_contains", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let tuple_project = module
+            .declare_function("fsl_jit_tuple_project", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
@@ -1141,6 +1188,9 @@ impl Machine {
                 build_value,
                 union_is_member,
                 union_payload,
+                field,
+                contains,
+                tuple_project,
                 frame_start,
                 frame_argument,
                 frame_enter,

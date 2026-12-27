@@ -109,6 +109,22 @@ pub(crate) struct UnionPayloadData<'p> {
     pub(crate) integer: bool,
 }
 
+pub(crate) struct FieldData<'p> {
+    pub(crate) field: filament_checked::node::RecordField,
+    pub(crate) optional: bool,
+    pub(crate) value_type: &'p filament_exact::ValueType,
+}
+
+pub(crate) struct ContainsData {
+    pub(crate) item_boolean: bool,
+    pub(crate) item_integer: bool,
+}
+
+pub(crate) struct TupleProjectData {
+    pub(crate) declaration: filament_exact::NodeKey,
+    pub(crate) position: usize,
+}
+
 pub(crate) enum ShimOp<'g> {
     Kernel(OpKind<'g>),
     Frame(FrameOp),

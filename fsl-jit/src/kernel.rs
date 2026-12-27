@@ -31,9 +31,10 @@ use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarCon
 use crate::invariant::JitInvariant;
 use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::{
-    divide, BuildValueData, DecimalOperationData, DivideOperationData, EqualityOperationData,
-    FrameArgumentData, NamedAllInstancesData, Op, OrderOperationData, PopulationObjectsData,
-    RationalOperationData, SequencePushData, ShimOp, UnionMemberData, UnionPayloadData,
+    divide, BuildValueData, ContainsData, DecimalOperationData, DivideOperationData,
+    EqualityOperationData, FieldData, FrameArgumentData, NamedAllInstancesData, Op,
+    OrderOperationData, PopulationObjectsData, RationalOperationData, SequencePushData, ShimOp,
+    TupleProjectData, UnionMemberData, UnionPayloadData,
 };
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
@@ -1337,6 +1338,78 @@ impl KernelState<'_, '_> {
             }
         } else {
             store(&mut self.values, self.exec, payload)
+        }
+    }
+
+    pub(crate) fn run_field(&mut self, data: &FieldData<'_>, handle: i64) -> Result<i64, Halt> {
+        let Self {
+            exec,
+            types,
+            graph,
+            values,
+            ..
+        } = self;
+        let record = held(values, handle)?.checked_copy(exec.bounds(), exec.builder())?;
+        let read = fsl_eval::value::composite::read_field(
+            *types,
+            record,
+            &data.field,
+            |declaration, field| {
+                graph
+                    .scope()
+                    .record_slot(&declaration, field, exec.bounds(), exec.builder())
+            },
+            data.optional,
+            data.value_type,
+            *exec,
+        )?;
+        match read.value {
+            Value::Boolean(value) => Ok(i64::from(value)),
+            value => store(values, *exec, &value),
+        }
+    }
+
+    pub(crate) fn run_contains(
+        &mut self,
+        data: &ContainsData,
+        operands: [Repr; 2],
+        collection_word: i64,
+        item_word: i64,
+    ) -> Result<i64, Halt> {
+        let item = scalar_operand(
+            operands,
+            &self.values,
+            (item_word, 1),
+            (data.item_boolean, data.item_integer),
+        )?;
+        let collection = held(&self.values, collection_word)?;
+        let Value::Collection(collection) = &*collection else {
+            return Err(Halt::Fault("jit-contains-collection-is-covered"));
+        };
+        match fsl_eval::value::collections::contains(item.get(), collection, self.exec)? {
+            Value::Boolean(found) => Ok(i64::from(found)),
+            _ => Err(Halt::Fault("jit-contains-result-is-boolean")),
+        }
+    }
+
+    pub(crate) fn run_tuple_project(
+        &mut self,
+        data: &TupleProjectData,
+        handle: i64,
+    ) -> Result<i64, Halt> {
+        let tuple = held(&self.values, handle)?;
+        let Value::Composite(tuple) = &*tuple else {
+            return Err(Halt::Fault("jit-tuple-project-composite-is-covered"));
+        };
+        if tuple.declaration() != &data.declaration {
+            return Err(Halt::Fault("jit-tuple-project-declaration-is-covered"));
+        }
+        let Some(FieldValue::Present(value)) = tuple.slots().get(data.position) else {
+            return Err(Halt::Fault("jit-tuple-project-position-is-covered"));
+        };
+        match value {
+            Value::Boolean(value) => Ok(i64::from(*value)),
+            value => store(&mut self.values, self.exec, value),
         }
     }
 
