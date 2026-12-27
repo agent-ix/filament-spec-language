@@ -9,8 +9,8 @@ use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, FamilyResult, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
-    Cancel, EffectiveId, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
-    Presence, SemanticStop, Stop, UniverseId, Value,
+    Cancel, EffectiveId, FieldValue, Integer, NodeKey, ObjectId, ObjectReference, Outcome,
+    PathSegment, Presence, SemanticStop, Stop, UniverseId, Value,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
