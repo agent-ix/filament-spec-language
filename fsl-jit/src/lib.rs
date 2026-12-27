@@ -22,6 +22,7 @@ mod exec;
 mod emit_plan;
 mod invariant;
 mod kernel;
+mod population_column;
 mod prepared;
 mod shim;
 

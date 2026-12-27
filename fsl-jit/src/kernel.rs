@@ -906,13 +906,13 @@ impl KernelState<'_, '_> {
                 let listed = environment
                     .population_members(&key)
                     .ok_or(Halt::Fault("jit-population-members-are-observed"))?;
-                let mut selected = Vec::new();
-                for reference in listed {
-                    bounds.poll()?;
-                    if types.conforms(reference.object_type(), target, bounds, exec.builder())? {
-                        selected.push(Value::Reference(reference.clone()));
-                    }
-                }
+                let selected = crate::population_column::select_named_population_members(
+                    listed,
+                    target,
+                    types,
+                    bounds,
+                    exec.builder(),
+                )?;
                 let result_type = filament_exact::CollectionType::new(
                     *kind,
                     ValueType::Reference((*target).clone()),
