@@ -313,6 +313,7 @@ fn linked_temporal_tool_refusals_keep_exact_probe_and_loss_diagnostics() {
     assert_eq!(record.diagnostic_detail().unwrap()["absent"], "cvc5");
 }
 
+#[derive(Debug)]
 struct MixedLinked {
     induction: bool,
 }
@@ -363,7 +364,9 @@ impl fsl_analyze::provider::ExternalProvider for MixedLinked {
             let ProviderTarget::Temporal(inductive) = &request.targets()[1] else {
                 panic!("the inductive item shares the selected batch")
             };
-            let evidence = |bound, exec: &mut fsl_eval::context::EvalContext<'_>, owner| {
+            let evidence = |bound,
+                            exec: &mut fsl_eval::context::EvalContext<'_>,
+                            owner: &mut fsl_foundation::budget::OutputAdmission| {
                 fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
                     bound,
                     Err(SolverStatus::Unknown),

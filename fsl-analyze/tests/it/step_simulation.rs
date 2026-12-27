@@ -14,6 +14,7 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
 
+#[derive(Debug)]
 struct LinkedRefinement;
 
 struct RefinementAttempt {

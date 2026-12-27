@@ -1806,6 +1806,7 @@ impl fsl_analyze::provider::HyperSmtInvocationEvidence for HyperAttempt {
     }
 }
 
+#[derive(Debug)]
 struct LinkedHyper;
 
 impl fsl_analyze::provider::ExternalProvider for LinkedHyper {
