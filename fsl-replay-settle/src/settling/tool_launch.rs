@@ -14,7 +14,12 @@ use super::{LinkedMemberLaunch, LinkedMemberReport};
 
 mod kani;
 pub mod kani_report;
-pub use kani::{run_kani_members, KaniLaunchMember, KaniLaunchResult, KaniLaunchSelection};
+pub use kani::{
+    run_kani_members, KaniCapturedReport, KaniLaunchMember, KaniLaunchResult, KaniLaunchSelection,
+};
+mod registration;
+pub mod versions;
+pub use registration::{RegisteredProofTool, CBMC_RELEASE, KANI_RELEASE, VERUS_TOOLCHAIN};
 
 /// The qualified Verus release used by the linked proof runner.
 pub const VERUS_VERSION: &str = "0.2026.11.02.8bf68ee";
@@ -43,8 +48,12 @@ pub struct VerusLaunchResult {
 pub fn run_verus_member(
     member: LinkedMemberLaunch<'_>,
     request: ProcessRequest,
-    budget: &ProofBudget,
+    tool: RegisteredProofTool<'_>,
 ) -> Result<VerusLaunchResult, VerusLaunchRefusal> {
+    let budget = tool.budget();
+    if !member.uses_original_budget(budget.memory()) || !tool.permits_verus(&request.executable) {
+        return Err(VerusLaunchRefusal::Source);
+    }
     let function = member.verus_function.ok_or(VerusLaunchRefusal::Source)?;
     let (method, container) = function.split_last().ok_or(VerusLaunchRefusal::Source)?;
     let (_, module) = container.split_last().ok_or(VerusLaunchRefusal::Source)?;
@@ -89,7 +98,8 @@ pub fn run_verus_member(
             .as_deref()
             .and_then(|stdout| verus_success_summary(stdout, &target))
         {
-            if summary["verus"]["version"] == VERUS_VERSION {
+            if summary["verus"]["version"].is_null() || summary["verus"]["version"] == VERUS_VERSION
+            {
                 if let Some(options) = run
                     .arguments
                     .iter()

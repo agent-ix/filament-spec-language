@@ -27,6 +27,7 @@ pub struct LinkedInvocation<'a> {
     scope: fsl_package::AdmittedProofScope<'a>,
     identity: std::sync::Arc<()>,
     next: usize,
+    storage: filament_exact::StorageBudget,
     _storage: filament_exact::StorageLease,
 }
 
@@ -43,6 +44,7 @@ impl<'a> LinkedInvocation<'a> {
             scope,
             identity: std::sync::Arc::new(()),
             next: 0,
+            storage: storage.clone(),
             _storage: held,
         })
     }
@@ -62,6 +64,7 @@ impl<'a> LinkedInvocation<'a> {
             contracts,
             contract_proofs: self.scope.contract_proofs(),
             verus_function: self.scope.verus_function(),
+            storage: self.storage.clone(),
         })
     }
 
@@ -87,6 +90,7 @@ pub struct LinkedMemberLaunch<'a> {
     contracts: &'a [fsl_package::ContractArtifact<'a>],
     contract_proofs: &'a [fsl_package::ContractProof<'a>],
     verus_function: Option<&'a [Box<str>]>,
+    storage: filament_exact::StorageBudget,
 }
 
 /// Role of one emitted verifier property attributed to a reported property.
@@ -124,6 +128,17 @@ struct LinkedProperty<'a> {
 }
 
 impl<'a> LinkedMemberLaunch<'a> {
+    fn uses_original_budget(&self, actual: &filament_exact::StorageBudget) -> bool {
+        let mut original = self
+            .storage
+            .reserve(0)
+            .expect("an empty reservation uses no bytes");
+        let actual = actual
+            .reserve(0)
+            .expect("an empty reservation uses no bytes");
+        original.merge(actual).is_ok()
+    }
+
     /// Read this member's position in the checked invocation.
     pub const fn position(&self) -> usize {
         self.position
@@ -154,20 +169,18 @@ impl<'a> LinkedMemberLaunch<'a> {
         self.contracts
     }
 
-    /// The exact ordered verified stubs this member was emitted to use.
-    pub fn stub_targets(&self) -> impl Iterator<Item = &[String]> {
+    /// The original contracts of the ordered verified stubs used by this member.
+    pub fn stub_contracts(&self) -> impl Iterator<Item = &fsl_package::ContractProof<'a>> {
         self.contract_proofs
             .iter()
             .filter(|proof| proof.caller_position() == self.position)
-            .map(fsl_package::ContractProof::rust_target)
     }
 
-    /// The Rust function whose checked contract this member discharges.
-    pub fn contract_target(&self) -> Option<&[String]> {
+    /// The checked contract this member discharges.
+    pub fn contract(&self) -> Option<&fsl_package::ContractProof<'a>> {
         self.contract_proofs
             .iter()
             .find(|proof| proof.proof_harness() == self.artifact)
-            .map(fsl_package::ContractProof::rust_target)
     }
 
     /// Consume the launch selector with the attributed properties of its Kani report.
@@ -289,6 +302,7 @@ pub fn settle_linked_proof(
         scope,
         identity,
         next,
+        storage: _,
         _storage,
     } = invocation;
     if reports.is_empty() || reports.len() != scope.member_count() || next != scope.member_count() {

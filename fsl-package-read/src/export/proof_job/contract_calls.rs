@@ -42,14 +42,14 @@ pub struct ContractProofSelection<'a> {
     pub proof_harness: &'a str,
     /// Generated contract shared by both harnesses.
     pub contract: ContractArtifact<'a>,
-    /// Original resolved Rust function path.
-    pub rust_target: &'a [String],
 }
 
 /// The checked callee proof of an abstracted call in the original proof census.
 #[derive(Debug)]
 pub struct ContractProof<'a> {
     selected: ContractProofSelection<'a>,
+    declaration: &'a CheckedNodeId,
+    qualified_name: &'a [Box<str>],
     parameters: &'a [CheckedTerm],
     result: &'a CheckedNodeId,
 }
@@ -95,9 +95,14 @@ impl<'a> ContractProof<'a> {
         self.selected.contract
     }
 
-    /// Borrow the Rust target selected under the original source snapshot.
-    pub const fn rust_target(&self) -> &'a [String] {
-        self.selected.rust_target
+    /// Borrow the original declaration for the implementation target resolver.
+    pub const fn declaration(&self) -> &'a CheckedNodeId {
+        self.declaration
+    }
+
+    /// Borrow the exact qualified source name of that declaration.
+    pub const fn qualified_name(&self) -> &'a [Box<str>] {
+        self.qualified_name
     }
 }
 
@@ -156,8 +161,6 @@ fn check<'a>(
         || selected.caller_harness == selected.proof_harness
         || selected.contract.path.is_empty()
         || selected.contract.bytes.is_empty()
-        || selected.rust_target.is_empty()
-        || selected.rust_target.iter().any(String::is_empty)
         || !selected.callee.contracts.is_empty()
     {
         return Err(invalid);
@@ -169,6 +172,11 @@ fn check<'a>(
     else {
         return Err(invalid);
     };
+    let qualified_name = super::read_node(caller.package, declaration, bounds)?
+        .and_then(|node| node.declaration.as_ref())
+        .ok_or(Refusal::ContractInvocation)?
+        .qualified_name
+        .as_slice();
     let (parameters, result) = caller
         .package
         .term(declaration)
@@ -211,6 +219,8 @@ fn check<'a>(
     check_call_census(caller, declaration, selected.sites, bounds, storage)?;
     Ok(ContractProof {
         selected,
+        declaration,
+        qualified_name,
         parameters,
         result,
     })

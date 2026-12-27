@@ -39,9 +39,11 @@ use std::num::NonZeroUsize;
 use filament_exact::Rational;
 use ix_trace_rs::implements;
 
-use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
-use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
+use fsl_replay_base::instance_records::vocabulary::{
+    Combined, InstanceRecordStep, InstanceVerdict,
+};
 pub use fsl_replay_base::instance_records::InstanceRecord;
+use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
 
 /// The fold read fewer instances than it was given and was not stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -190,6 +192,8 @@ fn bound(basis: &ProofBasis) -> Option<Bound<'_>> {
         ProofBasis::BoundedComplete { depth } => Some(Bound::Steps(*depth)),
         ProofBasis::BoundedSolver { horizon, .. } => Some(Bound::Seconds(horizon.seconds())),
         ProofBasis::Checks { .. }
+        | ProofBasis::Verus { .. }
+        | ProofBasis::Linked { .. }
         | ProofBasis::Exhaustive
         | ProofBasis::ZoneCertified
         | ProofBasis::ExactValue { .. }
@@ -331,14 +335,26 @@ mod tests {
             .expect("the fixture bounds stop nothing")
     }
 
-    struct Record { value: TerminalValue, state_constraint: bool }
-
-    impl InstanceRecord for Record {
-        fn terminal_value(&self) -> &TerminalValue { &self.value }
-        fn state_constraint(&self) -> bool { self.state_constraint }
+    struct Record {
+        value: TerminalValue,
+        state_constraint: bool,
     }
 
-    fn record(value: TerminalValue) -> Record { Record { value, state_constraint: false } }
+    impl InstanceRecord for Record {
+        fn terminal_value(&self) -> &TerminalValue {
+            &self.value
+        }
+        fn state_constraint(&self) -> bool {
+            self.state_constraint
+        }
+    }
+
+    fn record(value: TerminalValue) -> Record {
+        Record {
+            value,
+            state_constraint: false,
+        }
+    }
 
     #[trace("TC-3219", "FR-621-AC-9")]
     #[test]

@@ -19,7 +19,8 @@ use ix_trace_rs::implements;
 use super::{
     kani_report::{
         members_in_request_order, KaniCheckClass, KaniCheckResult, KaniCheckStatus,
-        KaniHarnessReport, KaniHarnessStatus, KaniSuccessSummary,
+        KaniHarnessReport, KaniHarnessStatus, KaniMemberReport, KaniReportRefusal,
+        KaniSuccessSummary,
     },
     matches_source,
 };
@@ -54,8 +55,23 @@ pub struct KaniLaunchResult {
     pub launch: BoundedLaunch,
     /// Child memory applied to this launch.
     pub memory_bytes: NonZeroU64,
+    /// The bytes and sole parse of this launch's actual report.
+    pub report: Result<Option<KaniCapturedReport>, KaniReportRefusal>,
     /// Successful members only when the whole selected group's evidence joins.
     pub proofs: Vec<LinkedMemberReport>,
+}
+
+/// The report obtained after a monitored Kani launch.
+pub struct KaniCapturedReport {
+    bytes: Vec<u8>,
+    members: Result<Vec<KaniMemberReport>, KaniReportRefusal>,
+}
+
+impl KaniCapturedReport {
+    /// Transfer the original capture and its one typed parse to the classifier.
+    pub fn into_parts(self) -> (Vec<u8>, Result<Vec<KaniMemberReport>, KaniReportRefusal>) {
+        (self.bytes, self.members)
+    }
 }
 
 /// Run the selected group and seal its positive evidence from its own actual Kani report.
@@ -64,7 +80,7 @@ pub fn run_kani_members(
     command: Command,
     phase_limit: Duration,
     memory_ceiling: NonZeroU64,
-    budget: &ProofBudget,
+    tool: super::RegisteredProofTool<'_>,
     owners: &LaunchOwners,
     selection: KaniLaunchSelection<'_, '_>,
 ) -> io::Result<KaniLaunchResult> {
@@ -74,6 +90,10 @@ pub fn run_kani_members(
             "Kani command does not match its selected proof group",
         )
     };
+    let budget = tool.budget();
+    if !tool.permits_kani(Path::new(command.get_program())) {
+        return Err(invalid());
+    }
     let count = NonZeroUsize::new(selection.members.len()).ok_or_else(invalid)?;
     let library_path = command
         .get_current_dir()
@@ -86,10 +106,10 @@ pub fn run_kani_members(
         .collect();
     if !command_matches(&command, &selected, selection.report_path)
         || !matches_source(&library_path, selection.library.as_bytes(), budget)
-        || !selection
-            .members
-            .iter()
-            .all(|member| contains_emission(selection.library, member))
+        || !selection.members.iter().all(|member| {
+            member.member.uses_original_budget(budget.memory())
+                && contains_emission(selection.library, member)
+        })
     {
         return Err(invalid());
     }
@@ -109,6 +129,21 @@ pub fn run_kani_members(
         ProofLaunchOptions::default(),
         owners,
     )?;
+    let report = if launch.started
+        && launch.memory_stop.is_none()
+        && matches!(launch.outcome, LaunchOutcome::Completed { .. })
+    {
+        super::kani_report::read_report(selection.report_path).map(|bytes| {
+            bytes.map(|bytes| {
+                let members = KaniHarnessReport::parse_batch(&bytes)
+                    .and_then(|members| members_in_request_order(&selected, &members));
+                KaniCapturedReport { bytes, members }
+            })
+        })
+    } else {
+        Ok(None)
+    };
+    let _ = fs::remove_file(selection.report_path);
     let proofs = if launch.started
         && launch.memory_stop.is_none()
         && launch.memory.enforcement_error.is_none()
@@ -122,13 +157,20 @@ pub fn run_kani_members(
         && budget.poll().is_ok()
         && matches_source(&library_path, selection.library.as_bytes(), budget)
     {
-        certify_group(selection, &selected, budget).unwrap_or_default()
+        report
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .and_then(|capture| capture.members.as_ref().ok())
+            .and_then(|members| certify_members(selection.members, members, budget))
+            .unwrap_or_default()
     } else {
         Vec::new()
     };
     Ok(KaniLaunchResult {
         launch,
         memory_bytes,
+        report,
         proofs,
     })
 }
@@ -161,15 +203,7 @@ fn contains_emission(library: &str, entry: &KaniLaunchMember<'_>) -> bool {
             .all(|contract| str::from_utf8(contract.bytes).is_ok_and(unique))
 }
 
-fn certify_group(
-    selection: KaniLaunchSelection<'_, '_>,
-    selected: &[String],
-    budget: &ProofBudget,
-) -> Option<Vec<LinkedMemberReport>> {
-    let report = super::kani_report::read_report(selection.report_path).ok()??;
-    certify_report(selection.members, selected, &report, budget)
-}
-
+#[cfg(test)]
 fn certify_report(
     expected: Vec<KaniLaunchMember<'_>>,
     selected: &[String],
@@ -178,6 +212,14 @@ fn certify_report(
 ) -> Option<Vec<LinkedMemberReport>> {
     let members = KaniHarnessReport::parse_batch(report).ok()?;
     let ordered = members_in_request_order(selected, &members).ok()?;
+    certify_members(expected, &ordered, budget)
+}
+
+fn certify_members(
+    expected: Vec<KaniLaunchMember<'_>>,
+    ordered: &[KaniMemberReport],
+    budget: &ProofBudget,
+) -> Option<Vec<LinkedMemberReport>> {
     if expected.len() != ordered.len() {
         return None;
     }

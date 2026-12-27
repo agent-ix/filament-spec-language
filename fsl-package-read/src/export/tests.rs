@@ -767,7 +767,6 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
         bytes: b"checked contract bytes",
     };
     let artifacts = [artifact];
-    let resolved = ["crate".to_owned(), "eligible".to_owned()];
     let other = checked
         .resolved_graph()
         .nodes
@@ -786,7 +785,6 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
             caller_harness: "submit.rs",
             proof_harness: "eligible.rs",
             contract: artifact,
-            rust_target: &resolved,
         }]
     };
     let proof = caller()
