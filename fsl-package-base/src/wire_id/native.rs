@@ -5,8 +5,8 @@ use super::preparation::{GraphProvision, RowProvision};
 use super::*;
 use core::mem::size_of;
 use filament_contract_model::{
-    with_checked_node_order, CheckedNodeComparisonError, CheckedTraversalBudget,
-    NativeJoinLocusSource,
+    with_checked_node_order, CheckedNodeComparisonError, CheckedNodeOrderIndex,
+    CheckedTraversalBudget, NativeJoinLocusSource,
 };
 use filament_exact::{Stop, StorageLease};
 use ix_trace_rs::implements;
@@ -37,6 +37,80 @@ pub enum NativeWireGraphError<E> {
     /// A structural position or length cannot be represented.
     #[error("native structural preparation size overflow")]
     SizeOverflow,
+}
+
+/// Dense ranks for a borrowed batch of identities in the original native
+/// `CheckedNodeId` order. Equal identities have equal ranks; the ranks remain
+/// valid for the input batch only.
+#[doc(hidden)]
+pub struct NativeIdRanks {
+    ranks: Vec<usize>,
+    _held: StorageLease,
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+fn compare_native_rank_positions<B: CheckedTraversalBudget + ?Sized>(
+    index: &CheckedNodeOrderIndex<'_, '_>,
+    left: usize,
+    right: usize,
+    budget: &mut B,
+) -> Result<std::cmp::Ordering, CheckedNodeComparisonError<B::Error>> {
+    let left_rank = index
+        .rank_at(left, budget, locus())?
+        .expect("the left batch position has a native rank");
+    let right_rank = index
+        .rank_at(right, budget, locus())?
+        .expect("the right batch position has a native rank");
+    Ok(left_rank.cmp(&right_rank).then_with(|| left.cmp(&right)))
+}
+
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+fn sift_native_rank_heap<B: CheckedTraversalBudget + ?Sized>(
+    positions: &mut [usize],
+    mut root: usize,
+    end: usize,
+    index: &CheckedNodeOrderIndex<'_, '_>,
+    budget: &mut B,
+) -> Result<(), CheckedNodeComparisonError<B::Error>> {
+    loop {
+        let left = root * 2 + 1;
+        if left >= end {
+            return Ok(());
+        }
+        let right = left + 1;
+        let child = if right < end
+            && compare_native_rank_positions(index, positions[left], positions[right], budget)?
+                .is_lt()
+        {
+            right
+        } else {
+            left
+        };
+        if compare_native_rank_positions(index, positions[root], positions[child], budget)?.is_lt()
+        {
+            positions.swap(root, child);
+            root = child;
+        } else {
+            return Ok(());
+        }
+    }
+}
+
+impl NativeIdRanks {
+    /// The number of IDs in the batch.
+    pub fn len(&self) -> usize {
+        self.ranks.len()
+    }
+
+    /// Whether the batch has no IDs.
+    pub fn is_empty(&self) -> bool {
+        self.ranks.is_empty()
+    }
+
+    /// The dense native-order rank at the original batch position.
+    pub fn rank_at(&self, position: usize) -> Option<usize> {
+        self.ranks.get(position).copied()
+    }
 }
 
 struct Native<'a, B: ?Sized> {
@@ -339,10 +413,90 @@ pub fn compare_node_ids_native<B: CheckedTraversalBudget + ?Sized>(
     Native::new(budget)?.compare_ids(left, right)
 }
 
+/// Build one funded native identity-order table for the complete borrowed
+/// batch and return a dense rank for each original input position. This lets
+/// callers compare many IDs without rebuilding the checked structural order
+/// for every pair.
+///
+/// Equal IDs receive equal ranks. The result owns its rank vector under the
+/// same storage owner; the input IDs remain borrowed and are not copied.
+#[doc(hidden)]
+#[implements("FR-940-AC-67", "FR-940-AC-76")]
+pub fn rank_node_ids_native<B: CheckedTraversalBudget + ?Sized>(
+    ids: &[&CheckedNodeId],
+    budget: &mut B,
+) -> Result<NativeIdRanks, NativeWireGraphError<B::Error>> {
+    let rank_bytes = ids
+        .len()
+        .checked_mul(size_of::<usize>())
+        .ok_or(NativeWireGraphError::SizeOverflow)?;
+    let position_bytes = ids
+        .len()
+        .checked_mul(size_of::<usize>())
+        .ok_or(NativeWireGraphError::SizeOverflow)?;
+    let rank_storage = u64::try_from(rank_bytes).map_err(|_| NativeWireGraphError::SizeOverflow)?;
+    let position_storage =
+        u64::try_from(position_bytes).map_err(|_| NativeWireGraphError::SizeOverflow)?;
+    with_checked_node_order(ids, budget, locus(), |index, budget| {
+        let _ranked_held = budget
+            .storage()
+            .reserve(position_storage)
+            .map_err(|stop| CheckedNodeComparisonError::Budget(stop.into()))?;
+        let mut ordered = Vec::new();
+        ordered.try_reserve_exact(ids.len()).map_err(|source| {
+            CheckedNodeComparisonError::Allocation {
+                requested: position_bytes,
+                source,
+            }
+        })?;
+        ordered.extend(0..ids.len());
+        let len = ordered.len();
+        for root in (0..len / 2).rev() {
+            sift_native_rank_heap(&mut ordered, root, len, &index, budget)?;
+        }
+        for end in (1..ordered.len()).rev() {
+            ordered.swap(0, end);
+            sift_native_rank_heap(&mut ordered, 0, end, &index, budget)?;
+        }
+
+        let held = budget
+            .storage()
+            .reserve(rank_storage)
+            .map_err(|stop| CheckedNodeComparisonError::Budget(stop.into()))?;
+        let mut ranks = Vec::new();
+        ranks.try_reserve_exact(ids.len()).map_err(|source| {
+            CheckedNodeComparisonError::Allocation {
+                requested: rank_bytes,
+                source,
+            }
+        })?;
+        ranks.resize(ids.len(), 0);
+        let mut dense = 0;
+        let mut previous = None;
+        for position in ordered {
+            let rank = index
+                .rank_at(position, budget, locus())?
+                .expect("each input identity has a native rank");
+            if previous.is_some_and(|prior| prior != rank) {
+                dense += 1;
+            }
+            ranks[position] = dense;
+            previous = Some(rank);
+        }
+        Ok(NativeIdRanks { ranks, _held: held })
+    })
+    .map_err(|error| match error {
+        CheckedNodeComparisonError::Budget(original) => NativeWireGraphError::Funding(original),
+        CheckedNodeComparisonError::Allocation { requested, source } => {
+            NativeWireGraphError::NativeAllocation { requested, source }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire_id::test_limits::limits_cancelled;
+    use crate::wire_id::test_limits::{limits, limits_cancelled};
     use filament_contract_model::CheckedNativeTraversalBudget;
     use ix_trace_rs::trace;
 
@@ -354,6 +508,43 @@ mod tests {
                 CheckedNodePathSegment::Name("Task".into()),
             ],
             ordinal: 0,
+        }
+    }
+
+    #[trace("FR-940-AC-67", "FR-940-AC-76")]
+    #[test]
+    fn native_identity_rank_batch_preserves_order_and_equal_id_ranks() {
+        let first = original_id();
+        let equal = original_id();
+        let mut later = original_id();
+        later.ordinal = 1;
+        let ids = [&later, &first, &equal];
+        let (bounds, storage) = limits();
+        let ranks = rank_node_ids_native(
+            &ids,
+            &mut CheckedNativeTraversalBudget::new(&bounds, &storage),
+        )
+        .expect("the native identity table admits the small batch");
+
+        assert_eq!(ranks.rank_at(1), ranks.rank_at(2));
+        assert!(ranks.rank_at(1) < ranks.rank_at(0));
+        for (left_at, left) in ids.iter().enumerate() {
+            for (right_at, right) in ids.iter().enumerate() {
+                let (bounds, storage) = limits();
+                let order = compare_node_ids_native(
+                    left,
+                    right,
+                    &mut CheckedNativeTraversalBudget::new(&bounds, &storage),
+                )
+                .expect("the pairwise native comparison admits the small fixture");
+                assert_eq!(
+                    ranks
+                        .rank_at(left_at)
+                        .expect("left identity has a rank")
+                        .cmp(&ranks.rank_at(right_at).expect("right identity has a rank")),
+                    order
+                );
+            }
         }
     }
 

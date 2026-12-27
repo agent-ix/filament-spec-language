@@ -15,8 +15,9 @@ select the claimed equality node, derive the operand
 domains and positions, refuse defective bounds ahead of any settlement, and carry the obligation identity on
 every outcome, the full claim (the observation too). `replay_composite_parity` compares exact equality and the
 completed equality result with the retained shadow, and never settles `Refuted`.
-`settle_verified_shadow` applies the coverage rule and settles by rows V-1
-to V-5 for every CG FR-028-AC-17 strength.
+`settle_verified_shadow` applies the explicit Kani cover status and derived
+position coverage, then settles by rows V-1 to V-5 for every CG FR-028-AC-17
+strength.
 
 Scope: FR-358-AC-1 to FR-358-AC-9.
 
@@ -50,27 +51,29 @@ each request carries an `obligation_identity` that the replay carries unchanged.
    the node of `h`'s body while the `function` replay target names `f`; with `operator`
    `NotEqual`; with an `occurrence` the node does not have in `f`'s body and
    with one of another function.
-4. Verified, `success_checks` 4: at `E` with `Exhausted` and `B`; with
-   `[-1, 10]` on the first `x`; at `N` with `Exhausted` and `B`'s left half;
-   at `k` with `DeclaredDomain`s of cardinality 5 on each `s` and harness
-   cardinality 5 and `[0, 9]` on each element; at `c` (FR-358-AC-4's enum
-   unit) with `Exhausted` and `Variants { Blue, Green, Red }` on each
-   operand.
-5. Verified, `success_checks` 4: `NotExhausted` with `B`; `Exhausted` with
-   cardinality 2 on one `s`; with `[0, 8]` on one `x`; with no bound on one
-   `x`; with an empty list at `E`; at `h` with harness depth 3; at `k` with
-   harness cardinality 5 and no `DeclaredDomain`; at `c` with
-   `Variants { Green, Red }` on `a` and every variant on `b`; at `t` (FR-358-AC-5's
-   unit, with a `Text[0, 4]` leaf) with `Exhausted` and bounds covering each
-   `x`.
-6. Verified: `refinement: Disagreed` with 4 checks and `B`, and with 0 checks and an
+4. Verified, `success_checks` 4 and `cover_status: Satisfied`: at `E` with
+   `Exhausted` and `B`; with `[-1, 10]` on the first `x`; at `N` with
+   `Exhausted` and `B`'s left half; at `k` with `DeclaredDomain`s of
+   cardinality 5 on each `s` and harness cardinality 5 and `[0, 9]` on each
+   element; at `c` (FR-358-AC-4's enum unit) with `Exhausted` and
+   `Variants { Blue, Green, Red }` on each operand.
+5. Verified, `success_checks` 4 and `cover_status: Satisfied`:
+   `NotExhausted` with `B`; `Exhausted` with cardinality 2 on one `s`; with
+   `[0, 8]` on one `x`; with no bound on one `x`; with an empty list at `E`;
+   at `h` with harness depth 3; at `k` with harness cardinality 5 and no
+   `DeclaredDomain`; at `c` with `Variants { Green, Red }` on `a` and every
+   variant on `b`; at `t` (FR-358-AC-5's unit, with a `Text[0, 4]` leaf) with
+   `Exhausted` and bounds covering each `x`.
+6. Submit `VerifiedShadow` inputs with `cover_status: Satisfied`:
+   `refinement: Disagreed` with 4 checks and `B`, and with 0 checks and an
    empty list; `CeilingReached` with 4 checks and with 0; `Exhausted` with 0
-   checks and `B`.
-7. Verified at `E`, with 4 checks and again with 0, each with `Exhausted`:
-   `B` plus a bound keyed at path `[7]` of the first parameter; two bounds
-   on one `x` key; an `IntegerRange` bound keyed at an `s`; and a request
-   `DeclaredDomain` keyed at an `x`. At `c`: a `Variants` bound naming
-   `Purple`; and a request `DeclaredDomain` over `a`.
+   checks and `B`. Also submit an input with `cover_status: Unsatisfied`, 4
+   checks, `Exhausted` and `B`.
+7. Verified at `E`, with `cover_status: Satisfied`, 4 checks and again with 0,
+   each with `Exhausted`: `B` plus a bound keyed at path `[7]` of the first
+   parameter; two bounds on one `x` key; an `IntegerRange` bound keyed at an
+   `s`; and a request `DeclaredDomain` keyed at an `x`. At `c`: a `Variants`
+   bound naming `Purple`; and a request `DeclaredDomain` over `a`.
 
 8. Falsified, row F-1, with `refinement: Disagreed` at `E`: replay with a
    diverging shadow; with an agreeing shadow; with left `x: 12`; with
@@ -84,7 +87,7 @@ each request carries an `obligation_identity` that the replay carries unchanged.
 11. Full claim: for each outcome of steps 2 and 3 and of rows V-1 to V-5,
     `report.claim()` equals the identity built from what was sent, and
     equals no identity built from a changed `shadow` verdict, `native`,
-    `refinement`, operand or `success_checks`.
+    `refinement`, operand, `success_checks` or `cover_status`.
 12. `ReplayLimits`: a request whose S1 limit is above the default
     `replay.input_bytes` refuses `LimitAboveReader` through both entries
     under the default and settles when the limit is raised.
@@ -123,12 +126,13 @@ source form (the grammar takes only `K<T>[min, max]`), so the unbounded
 - Step 3: in order, `UnknownFunction` (`missing-name`), three `ScalarIdentity`
   (`invalid-request`) refusals each with its own cause and two
   `ScalarIdentity::Occurrence` refusals. Each report carries the full claim.
-- Step 4: `Proved { basis: Checks { success_checks: 4 }, certification: Certified }`, success, for each (row V-4).
+- Step 4: with `cover_status: Satisfied`, `Proved { basis: Checks { success_checks: 4 }, certification: Uncertified }`, success, with wire basis `bounded-proof` and the Kani backend named, for each (row V-4).
 - Step 5: `Tested`, success and never `Proved`, for each (row V-5).
 - Step 6: `Failed` for both `refinement: Disagreed` calls (row V-1);
   `Incomplete(ResourceExhausted)` for both `CeilingReached` calls (row
-  V-2); then `Proved { basis: Checks { success_checks: 0 }, certification: Certified }`, inconclusive, cause
-  `kani_vacuous_proof` (row V-3).
+  V-2); `Inconclusive(KaniVacuousProof)`, with no proof basis or certification
+  and cause `kani_vacuous_proof` for both the zero-check case and the
+  `cover_status: Unsatisfied` case (row V-3).
 - Step 7: each refuses with no settlement row, at 4 checks and at 0, naming
   the key.
 - Step 8: `Disagreed` (`Failed`, never `Refuted`) for each case.

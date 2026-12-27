@@ -109,11 +109,11 @@ tuples. The gate's default seed is `0x51534C2D4A495431` (the ASCII bytes
 
 FSL owns the AOT backend, the crate `fsl-aot` (ADR-029 EB-6), which builds
 and runs the generated artifact and meets every rule above. FSL's
-code-generation boundary for AOT is the v2 package (ADR-029 EB-6). CG
-generates from S5 IR, negotiated per item before emission. An item not
-settled `supported` emits nothing (FSpec FR-331-AC-2). The generated artifact
-is FR-331 `artifacts` bytes with a source map keyed by occurrence key. A
-runtime monitor is another `generate` target behind the same boundary.
+code-generation boundary for AOT is the v2 package (ADR-029 EB-6). After
+per-item negotiation, CG renders the FSL typed plan as a Rust crate that
+links the shared executor (FR-1059). An item not settled `supported` emits
+nothing (FSpec FR-331-AC-2). The generated crate is an FR-331 artifact
+with a source map keyed by occurrence.
 
 ## Inputs
 
@@ -132,8 +132,9 @@ from `prepare`.
 - When a value or search limit is reached, each backend shall return a stop
   naming the same setting, bound, needed amount or count, and route position
   for the same operation and inputs.
-- Deadline and cancellation stops shall preserve their cause but may occur
-  at different operations across backends or machines. They are not verdicts.
+- Each backend shall preserve the cause of a deadline or cancellation stop.
+  The stopping operation may differ across backends or machines. These
+  stops carry no verdict.
 - A JIT or AOT run shall not fail by exhausting the native stack at any
   nesting depth.
 - When a `PrepareLimits` bound is reached, `prepare` shall return a `Limit`

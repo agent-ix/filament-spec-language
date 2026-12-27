@@ -47,6 +47,8 @@ impl Positions {
 /// The comparisons and storage of an [`IdOrder`], under its caller's bounds.
 pub(crate) trait OrderFunding {
     type Error;
+    /// Poll or charge one ordering comparison.
+    fn work(&mut self) -> Result<(), Self::Error>;
     /// Compare two ids in the native identity order.
     fn compare(
         &mut self,
@@ -59,6 +61,10 @@ pub(crate) trait OrderFunding {
 
 impl OrderFunding for InputPreparation<'_> {
     type Error = InputPreparationFailure;
+    #[implements("FR-940-AC-67", "FR-940-AC-39")]
+    fn work(&mut self) -> Result<(), Self::Error> {
+        Ok(self.poll()?)
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn compare(
         &mut self,
@@ -80,6 +86,10 @@ pub(super) struct Budgeted<'b>(pub(super) &'b mut dyn BinderBudget);
 impl OrderFunding for Budgeted<'_> {
     type Error = WireGraphPreparationError;
     #[implements("NFR-011-AC-5")]
+    fn work(&mut self) -> Result<(), Self::Error> {
+        Ok(self.0.step()?)
+    }
+    #[implements("NFR-011-AC-5")]
     fn compare(
         &mut self,
         left: &CheckedNodeId,
@@ -97,6 +107,13 @@ impl OrderFunding for Budgeted<'_> {
 /// The ordinary reader compares and allocates without admission.
 impl OrderFunding for Option<MapFunding<'_>> {
     type Error = BuildError;
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    fn work(&mut self) -> Result<(), Self::Error> {
+        if let Some(caller) = *self {
+            caller.work(1)?;
+        }
+        Ok(())
+    }
     #[implements("NFR-011-AC-5", "FR-752-AC-26")]
     fn compare(
         &mut self,
@@ -129,7 +146,81 @@ impl OrderFunding for Option<MapFunding<'_>> {
 /// `id_at` the order was built with.
 pub(crate) struct IdOrder(Positions);
 
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
+fn compare_rank_rows<F: OrderFunding + ?Sized>(
+    rows: &[usize],
+    left: usize,
+    right: usize,
+    rank_at: &impl Fn(usize) -> usize,
+    funding: &mut F,
+) -> Result<Ordering, F::Error> {
+    funding.work()?;
+    let left_row = rows[left];
+    let right_row = rows[right];
+    Ok((rank_at(left_row), left_row).cmp(&(rank_at(right_row), right_row)))
+}
+
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
+fn sift_rank_heap<F: OrderFunding + ?Sized>(
+    rows: &mut [usize],
+    mut root: usize,
+    end: usize,
+    rank_at: &impl Fn(usize) -> usize,
+    funding: &mut F,
+) -> Result<(), F::Error> {
+    loop {
+        let left = root * 2 + 1;
+        if left >= end {
+            return Ok(());
+        }
+        let right = left + 1;
+        let child =
+            if right < end && compare_rank_rows(rows, left, right, rank_at, funding)?.is_lt() {
+                right
+            } else {
+                left
+            };
+        if compare_rank_rows(rows, root, child, rank_at, funding)?.is_lt() {
+            rows.swap(root, child);
+            root = child;
+        } else {
+            return Ok(());
+        }
+    }
+}
+
+#[implements("NFR-011-AC-5", "FR-752-AC-26")]
+fn sort_rows_by_rank<F: OrderFunding + ?Sized>(
+    rows: &mut [usize],
+    rank_at: &impl Fn(usize) -> usize,
+    funding: &mut F,
+) -> Result<(), F::Error> {
+    let len = rows.len();
+    for root in (0..len / 2).rev() {
+        sift_rank_heap(rows, root, len, rank_at, funding)?;
+    }
+    for end in (1..len).rev() {
+        rows.swap(0, end);
+        sift_rank_heap(rows, 0, end, rank_at, funding)?;
+    }
+    Ok(())
+}
+
 impl IdOrder {
+    /// Order rows by ranks already produced by the native identity table.
+    /// Ties retain input row order, matching [`Self::new`].
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    pub(crate) fn new_by_rank<F: OrderFunding + ?Sized>(
+        len: usize,
+        rank_at: impl Fn(usize) -> usize,
+        funding: &mut F,
+    ) -> Result<Self, F::Error> {
+        let mut ordered = funding.positions(len)?;
+        ordered.rows.extend(0..len);
+        sort_rows_by_rank(&mut ordered.rows, &rank_at, funding)?;
+        Ok(Self(ordered))
+    }
+
     /// Order `len` rows by the id `id_at` gives each. Rows already in order
     /// cost one comparison each.
     #[implements("NFR-011-AC-5")]
@@ -187,6 +278,42 @@ impl IdOrder {
         let start = self.bound(0, id, &id_at, funding, Ordering::is_lt)?;
         let end = self.bound(start, id, &id_at, funding, Ordering::is_le)?;
         Ok(start..end)
+    }
+
+    /// The positions whose precomputed scalar identity rank equals `rank`.
+    /// Every binary-search comparison is still polled by the original caller.
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    pub(crate) fn group_rank<E>(
+        &self,
+        rank: usize,
+        rank_at: impl Fn(usize) -> usize,
+        mut work: impl FnMut() -> Result<(), E>,
+    ) -> Result<Range<usize>, E> {
+        let start = self.bound_rank(0, rank, &rank_at, &mut work, Ordering::is_lt)?;
+        let end = self.bound_rank(start, rank, &rank_at, &mut work, Ordering::is_le)?;
+        Ok(start..end)
+    }
+
+    #[implements("NFR-011-AC-5", "FR-752-AC-26")]
+    fn bound_rank<E>(
+        &self,
+        from: usize,
+        rank: usize,
+        rank_at: &impl Fn(usize) -> usize,
+        work: &mut impl FnMut() -> Result<(), E>,
+        before: fn(Ordering) -> bool,
+    ) -> Result<usize, E> {
+        let (mut low, mut high) = (from, self.0.rows.len());
+        while low < high {
+            work()?;
+            let middle = low + (high - low) / 2;
+            if before(rank_at(self.0.rows[middle]).cmp(&rank)) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Ok(low)
     }
 
     /// The first place at or after `from` whose id does not compare to `id`

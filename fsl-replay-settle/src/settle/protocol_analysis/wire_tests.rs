@@ -144,6 +144,19 @@ fn protocol_stop_record_round_trips_canonical_counters_and_rejects_edits() {
     });
     assert_eq!(document(&read_value(&valid).unwrap()), valid);
 
+    let mut unmeasured = valid.clone();
+    let stop = &mut unmeasured["analysis"]["settlement"]["cause"]["stop"];
+    stop["needed"] = Value::Null;
+    stop["call_stack"] = json!([{"callee": "advance", "location": null}]);
+    assert_eq!(document(&read_value(&unmeasured).unwrap()), unmeasured);
+    for member in ["cause", "setting", "bound", "needed", "location", "call_stack", "position"] {
+        let mut edited = valid.clone();
+        edited["analysis"]["settlement"]["cause"]["stop"]
+            .as_object_mut().unwrap().remove(member);
+        let refusal = read_value(&edited).expect_err(member);
+        assert!(refusal.to_string().contains(member), "{refusal}");
+    }
+
     for (member, pointer) in [
         ("bound", "bound"),
         ("needed.amount", "needed/amount"),

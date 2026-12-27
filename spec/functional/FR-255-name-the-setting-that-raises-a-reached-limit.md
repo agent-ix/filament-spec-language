@@ -59,6 +59,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-531
     type: references
+  - target: ix://agent-ix/filament-spec-language/FR-286
+    type: references
 ---
 # FR-255: Name the setting that raises a reached limit, at every entry point
 
@@ -943,7 +945,7 @@ add aliases to `StopRecord.cause`.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-255-AC-1 | For each row of the setting table, exceeding the configured bound `B` returns FR-286's common `StopRecord` with the row's cause, setting, bound and needed size or count; stage record, edge and candidate visits use `search-limit`. `steps` may appear only as the optional build-specific diagnostic field and is excluded from standard portable fields and contract comparisons; only same-build stop-at-N reproduction may observe it. Exploration returns `Outcome::Bounded`; supplied-value ceilings remain in typed `limits.supplied` and return FR-277's phase-marked pre-call limit record. FR-003's formatter retains its typed `resource_exhausted` outcome over emitted UTF-8 bytes. | Test (TC-720, TC-931) |
+| FR-255-AC-1 | For each row of the setting table, exceeding the configured bound `B` returns FR-286's common `StopRecord` with cause, setting, bound and needed size or count; the setting fixes the compatible cause and needed unit. A discrete bound's needed count includes the first refused attempt: a model-trace expansion with `expansion.max_candidates` 1 stops on its second attempted candidate with `search-limit`, bound `"1"`, and exact needed count `"2"` in unit `count`; a separate expansion starts its own count. Stage record, edge and candidate visits use `search-limit`. `steps` may appear only as the optional build-specific diagnostic field and is excluded from standard portable fields and contract comparisons; only same-build stop-at-N reproduction may observe it. Exploration returns `Outcome::Bounded`; supplied-value ceilings remain in typed `limits.supplied` and return FR-277's phase-marked pre-call limit record. FR-003's formatter retains its typed `resource_exhausted` outcome over emitted UTF-8 bytes. | Test (TC-720, TC-931) |
 | FR-255-AC-2 | A function `f` whose body is `1 + 1 + 1` (five expression nodes), checked with `s3.nodes` at 4 through a native-run/1 request, renders as "S3 node limit 4 reached (5) at <locus>; raise it with `--limit s3.nodes=<n>`" and does not mention a request entry; checked through a replay request, it renders as "S3 node limit 4 reached (5) at <locus>; raise it with `--limit s3.nodes=<n>` or the replay request's `stage_limits` entry `s3.nodes`". In both messages <locus> renders FR-096's locus of the node whose entry failed, in FSpec FR-461's rendering. | Test (TC-720) |
 | FR-255-AC-3 | Each stage and operation maps every value, storage, live-frame and search limit field to exactly one unique setting name. Supplied-value numeric magnitude limits remain in the typed `limits.supplied` member; `monitor.max_event_rate` remains an exact fraction outside the unsigned-integer table. Setting a field through its builder changes only that bound. | Test (TC-720) |
 | FR-255-AC-4 | For each row of the setting table, an input or operation that reaches that limit at its default succeeds once the row's setting is raised to fit it, through each applicable entry point: the library limits type's builder method, the replay request's `stage_limits` entry of that name, and the settings operation given the operand `<name>=<value>`. `replay.input_bytes`, `format.output_bytes`, and a row whose stage a replay does not run are exercised through the builder and the settings operation; the formatter receives the resulting `FormatLimits`. The supplied-value ceilings of FR-277 are not setting-table rows and travel in the typed `limits.supplied` member, not in `stage_limits`. | Test (TC-721, TC-931) |
@@ -1069,10 +1071,11 @@ Every value-size and storage limit has a finite published default; no
 production default uses a type maximum, `UNLIMITED` constant or
 `unbounded()` constructor. `make limit-literals` checks this rule. The model
 expansion's per-expansion candidate counter (`CandidateCount` in `fsl-eval`'s
-model walk) is not a second allowance: it counts the candidates of one expansion against the
-`expansion.max_candidates` the caller's limits give, starts at zero for each expansion, and ends in
-the expansion stop the case generation settles (FR-752), where the shared `Budget` is cumulative per
-item and ends in a `LimitExceeded`. The EN-1 hyper subject precheck (HC-8) charges its subject states
+model walk) is not a second allowance: it counts attempted candidates of one expansion against the
+`expansion.max_candidates` the caller's limits give, starts at zero for each expansion, and includes
+the first refused attempt in the common stop's `needed` count. A bound of one therefore reports two
+needed candidates. It ends in the expansion stop the case generation settles (FR-752), where the
+shared `Budget` is cumulative per item and ends in a `LimitExceeded`. The EN-1 hyper subject precheck (HC-8) charges its subject states
 to `analysis.retained_bytes` like the product states.
 FR-255-AC-31 is tested for `observation.input_bytes` (a snapshot), for
 `emit.output_bytes` (a clause replay over a model, source route; a package

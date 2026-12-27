@@ -82,7 +82,7 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
         .get("location")
         .is_none());
 
-    let source_location = location();
+    let source_location = filament_eval::UntranslatableLocation::Expression(location());
     let cases = [
         (
             UntranslatableConstruct::ExpressionForm("let".to_owned()),

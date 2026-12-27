@@ -298,18 +298,6 @@ impl ProtocolAnalysisRecord {
                     "the setting must raise the named model-check limit",
                 ));
             }
-            ProtocolSettlementEntry::Incomplete {
-                cause: ProtocolIncompleteCause::Stopped { stop },
-            } if stop
-                .setting
-                .and_then(ModelCheckLimit::native_search_limit)
-                .is_some_and(|limit| limit.stop_record(0, None).cause != stop.cause) =>
-            {
-                return Err(invalid(
-                    "analysis.settlement.cause.stop.setting",
-                    "the stop cause must agree with the native search setting",
-                ));
-            }
             ProtocolSettlementEntry::Proved { .. }
             | ProtocolSettlementEntry::Refuted {}
             | ProtocolSettlementEntry::Incomplete { .. } => {}

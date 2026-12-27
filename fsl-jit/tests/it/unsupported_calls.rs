@@ -24,14 +24,14 @@ fn call(package: &CheckedPackage, site: CheckedNode<'_>) -> UnsupportedCause {
     let key = package.checker_record().checked().node_key(site).unwrap();
     UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::Operation(key.clone()),
-        location: site.location().clone(),
+        location: filament_eval::UntranslatableLocation::Expression(site.location().clone()),
     }
 }
 
 fn timestamp(site: CheckedNode<'_>) -> UnsupportedCause {
     UnsupportedCause::Untranslatable {
         construct: UntranslatableConstruct::ValueType(Box::new(ValueType::Timestamp)),
-        location: site.location().clone(),
+        location: filament_eval::UntranslatableLocation::Expression(site.location().clone()),
     }
 }
 

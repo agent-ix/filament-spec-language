@@ -42,9 +42,11 @@ The orchestrating driver owns `lower`, `generate` and `prove` (ADR-029 LC-1,
 OP-1), because CG depends on FSL and an FSL crate that called CG would close a
 package cycle (ADR-011 FB-11). The driver repository specifies those
 operations. For `generate`, the driver owns the public operation, request
-document I/O and CLI, lowers the selected checked package, resolves every
-item's FR-290 candidate set in request order before considering target support,
-and invokes the selected backend's generator. FSL supplies a reusable
+document I/O and CLI, resolves each routed item's FR-290 candidate set in
+request order before considering target support, and invokes the selected
+backend's generator with the target's input. Proof harnesses use S5 IR.
+AOT crates use the FSL typed plan under ADR-029 EB-6 and FR-1059. Runtime
+monitors use the checked clause under FSpec FR-834. FSL supplies a reusable
 `fsl-command` native-generate lifecycle adapter. The adapter admits the
 native-generate request, owns the ordered per-item settlement loop, request
 limits and cancellation, FR-331 artifact and outcome writing, and strict

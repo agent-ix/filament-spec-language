@@ -6,7 +6,6 @@
 //! `protocol`.
 
 use filament_contract_model::CheckedNodeId;
-use fsl_foundation::scalar_wire::U64String;
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
@@ -208,121 +207,18 @@ pub enum ProtocolIncompleteCause {
     },
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StopRecordInput {
-    cause: String,
-    setting: Option<String>,
-    bound: Option<String>,
-    needed: Option<StopNeededInput>,
-    location: serde_json::Value,
-    call_stack: serde_json::Value,
-    position: Option<StopPositionInput>,
-    steps: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StopNeededInput {
-    kind: String,
-    amount: Option<String>,
-    unit: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StopPositionInput {
-    kind: String,
-    index: String,
-}
-
 #[implements("FR-286-AC-5", "FSpec-FR-352-AC-15")]
 fn deserialize_stop_record<'de, D>(deserializer: D) -> Result<StopRecord, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    use filament_exact::Needed;
-    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
-    use serde::de::Error as _;
-
-    let input = StopRecordInput::deserialize(deserializer)?;
-    let counter = |text: &str, member| {
-        U64String::parse(text).ok_or_else(|| {
-            D::Error::custom(format!(
-                "expected a canonical u64 string for FR-286 {member}"
-            ))
-        })
-    };
-    let cause = StopCause::from_code(&input.cause)
-        .ok_or_else(|| D::Error::custom("unknown FR-286 stop cause"))?;
-    let setting = match input.setting {
-        Some(name) => Some(
-            fsl_foundation::Setting::from_name(&name)
-                .ok_or_else(|| D::Error::custom("unknown FR-286 setting"))?
-                .name(),
-        ),
-        None => None,
-    };
-    if !input.location.is_null() || !input.call_stack.is_null() {
-        return Err(D::Error::custom(
-            "protocol stop location projection must be null",
-        ));
-    }
-    let needed = input
-        .needed
-        .map(|needed| {
-            let amount = match (needed.kind.as_str(), needed.amount) {
-                ("exact", Some(value)) => Needed::Exact(counter(&value, "needed.amount")?),
-                ("at-least", Some(value)) => Needed::AtLeast(counter(&value, "needed.amount")?),
-                ("unrepresentable", None) => Needed::Unrepresentable,
-                _ => return Err(D::Error::custom("invalid FR-286 needed shape")),
-            };
-            let unit = match needed.unit.as_str() {
-                "bits" => StopUnit::Bits,
-                "digits" => StopUnit::Digits,
-                "places" => StopUnit::Places,
-                "bytes" => StopUnit::Bytes,
-                "scalars" => StopUnit::Scalars,
-                "edges" => StopUnit::Edges,
-                "occurrences" => StopUnit::Occurrences,
-                "frames" => StopUnit::Frames,
-                "count" => StopUnit::Count,
-                _ => return Err(D::Error::custom("unknown FR-286 needed unit")),
-            };
-            Ok(StopNeeded { amount, unit })
-        })
-        .transpose()?;
-    let position = input
-        .position
-        .map(|position| {
-            let kind = match position.kind.as_str() {
-                "state" => "state",
-                "edge" => "edge",
-                _ => return Err(D::Error::custom("unknown FR-286 position kind")),
-            };
-            Ok(fsl_foundation::stop_record::RoutePosition {
-                kind,
-                index: counter(&position.index, "position.index")?,
-            })
-        })
-        .transpose()?;
-    Ok(StopRecord {
-        cause,
-        setting,
-        bound: input
-            .bound
-            .as_deref()
-            .map(|value| counter(value, "bound"))
-            .transpose()?,
-        needed,
-        location: None,
-        call_stack: Vec::new(),
-        position,
-        steps: input
-            .steps
-            .as_deref()
-            .map(|value| counter(value, "steps"))
-            .transpose()?,
+    let input = serde_json::Value::deserialize(deserializer)?;
+    super::stop_wire::read_unlocated_value(&input, super::stop_wire::state_or_edge).map_err(|error| {
+        serde::de::Error::custom(format_args!(
+            "analysis.settlement.cause.stop{}: {}",
+            error.member.as_str().replace('/', "."),
+            error.source,
+        ))
     })
 }
 
