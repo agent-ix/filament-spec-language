@@ -32,6 +32,8 @@ fsl-replay-spine = { workspace = true }
 fsl-replay-base = { path = "../fsl-replay-base" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-jit = { path = "../fsl-jit" }
+fsl-gpu = { path = "../fsl-gpu" }
+fsl-gpu-plan = { path = "../fsl-gpu-plan" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics" }

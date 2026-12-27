@@ -1393,6 +1393,8 @@ dependencies = [
  "fsl-export",
  "fsl-forms",
  "fsl-foundation",
+ "fsl-gpu",
+ "fsl-gpu-plan",
  "fsl-inspect",
  "fsl-jit",
  "fsl-model-intake",

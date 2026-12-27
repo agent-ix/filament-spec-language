@@ -2,16 +2,15 @@
 
 use filament_exact::Bounds;
 use fsl_engine_mutation::{Calls, Cell, ValueObservation, WorkerTeam};
-use fsl_eval::execution::{
-    ExecutionBackend, Interpreter, InterpreterPrepared, PrepareLimits, PreparedEntries,
-};
+use fsl_eval::execution::{Interpreter, InterpreterPrepared, PrepareLimits};
 use ix_trace_rs::implements;
 
 use super::budget::{admit, buffer, WorkBudget};
+use super::window::{CheckedEntry, Screening, ScreeningResult, ScreeningWindow, WindowInput};
 use super::{
     BoundedCampaign, CampaignRefusal, CampaignReport, CampaignResources, CampaignStop, Disposition,
-    Domain, FixedCase, Mutant, MutantReport, Predicate, ScopedStop, SuiteDisposition, Witness,
-    Witnesses,
+    Domain, FixedCase, Mutant, MutantReport, MutationWindow, Predicate, ScopedStop,
+    SuiteDisposition, WindowFault, Witness, Witnesses,
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -81,28 +80,76 @@ impl Windows {
         })
     }
 
-    fn start<P: PreparedEntries + Sync, N: PreparedEntries + Sync>(
+    fn start<'p, P: ScreeningWindow<'p>>(
         &mut self,
         range: std::ops::Range<usize>,
         domain: Domain,
-        proposing: &Calls<'_, '_, P>,
-        native: &Calls<'_, '_, N>,
-    ) -> Result<usize, CampaignStop> {
+        proposing: &mut P,
+        native: &Calls<'_, 'p, InterpreterPrepared<'p>>,
+    ) -> Result<(usize, bool), CampaignStop> {
         if let Some(cause) = native.bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }
         let first = range.start;
         let count = self.work.window(range.len().min(self.native.len()))?;
-        self.team.fill(&mut self.proposals[..count], |offset| {
-            Some(proposing.row(domain, first + offset))
-        });
+        let result = proposing.fill(
+            WindowInput {
+                team: &self.team,
+                predicate: native.predicate,
+                call: native.budget,
+                bounds: native.bounds,
+                window: MutationWindow {
+                    domain,
+                    ordinals: first..first + count,
+                },
+            },
+            &mut self.proposals[..count],
+            &mut self.work,
+        );
+        if let ScreeningResult::Accelerator(_) = result {
+            if let Some(cause) = native.bounds.cancel().cause() {
+                return Err(CampaignStop::Cancelled(cause));
+            }
+        }
         self.team.fill(&mut self.native[..count], |offset| {
             Some(native.row(domain, first + offset))
         });
+        self.work.work.native_calls += count;
         if let Some(cause) = native.bounds.cancel().cause() {
             return Err(CampaignStop::Cancelled(cause));
         }
-        Ok(count)
+        if let ScreeningResult::Accelerator(result) = result {
+            self.validate_accelerated(first, count, result)?;
+            return Ok((count, true));
+        }
+        Ok((count, false))
+    }
+
+    fn validate_accelerated(
+        &mut self,
+        first: usize,
+        count: usize,
+        result: Result<(), CampaignStop>,
+    ) -> Result<(), CampaignStop> {
+        let stop = self.native[..count]
+            .iter()
+            .position(|cell| !matches!(cell, Some(Ok(_))));
+        let failure = result.err().or_else(|| {
+            (0..stop.unwrap_or(count))
+                .find(|&offset| self.native[offset] != self.proposals[offset])
+                .map(|offset| {
+                    CampaignStop::Window(WindowFault::Disagreement {
+                        ordinal: first + offset,
+                    })
+                })
+        });
+        if let Some(failure) = failure {
+            return Err(match stop.and_then(|offset| self.native[offset].take()) {
+                Some(Err(stop)) => CampaignStop::Cell(stop),
+                _ => failure,
+            });
+        }
+        Ok(())
     }
 
     fn checked(&mut self, offset: usize) -> Result<ValueObservation, CampaignStop> {
@@ -128,13 +175,13 @@ impl Windows {
 
 struct Subject<'a, 'p, P> {
     native: Calls<'a, 'p, InterpreterPrepared<'p>>,
-    proposer: Calls<'a, 'p, P>,
+    proposer: P,
 }
 
 impl<'a, 'p, P> Subject<'a, 'p, P> {
     fn new(
         predicate: Predicate<'p>,
-        proposer: &'a P,
+        proposer: P,
         native: &'a InterpreterPrepared<'p>,
         resources: &CampaignResources<'a>,
     ) -> Self {
@@ -147,26 +194,18 @@ impl<'a, 'p, P> Subject<'a, 'p, P> {
                 budget,
                 bounds,
             },
-            proposer: Calls {
-                predicate,
-                prepared: proposer,
-                budget,
-                bounds,
-            },
+            proposer,
         }
     }
 }
 
-pub(super) fn run<'p, B>(
+pub(super) fn run<'p, B: Screening<'p>>(
     request: BoundedCampaign<'p>,
-    backend: &B,
+    backend: &mut B,
     resources: CampaignResources<'_>,
-) -> Result<CampaignReport<'p>, CampaignRefusal>
-where
-    B: ExecutionBackend,
-    B::Prepared<'p>: Sync,
-{
-    let admission = admit(&request, &resources)?;
+    accelerated: bool,
+) -> Result<CampaignReport<'p>, CampaignRefusal> {
+    let admission = admit(&request, &resources, accelerated)?;
     let original = request
         .original
         .admit(request.domain)
@@ -176,16 +215,20 @@ where
     let mut windows = Windows::new(&resources, admission.window, admission.possible)?;
     let original_stop = match prepare(
         backend,
-        request.original,
+        CheckedEntry {
+            predicate: request.original,
+            domain: request.domain,
+            width: admission.window,
+            original_resident: false,
+        },
         &mut windows.work,
         resources.bounds,
-        false,
     ) {
         Ok((proposer, native)) => {
-            let source = Subject::new(request.original, &proposer, &native, &resources);
+            let mut source = Subject::new(request.original, proposer, &native, &resources);
             let stop = cache_original(
                 &mut windows,
-                &source,
+                &mut source,
                 request.domain,
                 admission.rows,
                 &mut original_values,
@@ -248,20 +291,17 @@ where
     })
 }
 
-fn prepare<'p, B: ExecutionBackend>(
-    backend: &B,
-    predicate: Predicate<'p>,
+fn prepare<'p, B: Screening<'p>>(
+    backend: &mut B,
+    entry: CheckedEntry<'p>,
     work: &mut WorkBudget,
     bounds: &Bounds,
-    resident: bool,
-) -> Result<(B::Prepared<'p>, InterpreterPrepared<'p>), CampaignStop> {
+) -> Result<(B::Prepared, InterpreterPrepared<'p>), CampaignStop> {
     if let Some(cause) = bounds.cancel().cause() {
         return Err(CampaignStop::Cancelled(cause));
     }
-    let ceiling = work.prepare(resident)?;
-    let proposer = predicate
-        .prepare(backend, &ceiling, bounds)
-        .map_err(CampaignStop::Prepare)?;
+    let predicate = entry.predicate;
+    let proposer = backend.prepare(entry, work, bounds)?;
     let native = predicate
         .prepare(
             &Interpreter,
@@ -275,24 +315,26 @@ fn prepare<'p, B: ExecutionBackend>(
     Ok((proposer, native))
 }
 
-fn cache_original<P: PreparedEntries + Sync>(
+fn cache_original<'p, P: ScreeningWindow<'p>>(
     windows: &mut Windows,
-    subject: &Subject<'_, '_, P>,
+    subject: &mut Subject<'_, 'p, P>,
     domain: Domain,
     rows: usize,
     values: &mut Vec<Observation>,
 ) -> Option<ScopedStop> {
     while values.len() < rows {
         let first = values.len();
-        let count = match windows.start(first..rows, domain, &subject.proposer, &subject.native) {
-            Ok(count) => count,
-            Err(cause) => {
-                return Some(ScopedStop {
-                    ordinal: Some(first),
-                    cause,
-                })
-            }
-        };
+        let (count, atomic) =
+            match windows.start(first..rows, domain, &mut subject.proposer, &subject.native) {
+                Ok(window) => window,
+                Err(cause) => {
+                    return Some(ScopedStop {
+                        ordinal: Some(first),
+                        cause,
+                    })
+                }
+            };
+        let mut stop = None;
         for offset in 0..count {
             match windows.checked(offset) {
                 Ok(value) => {
@@ -300,12 +342,26 @@ fn cache_original<P: PreparedEntries + Sync>(
                     windows.work.work.committed += 1;
                 }
                 Err(cause) => {
-                    return Some(ScopedStop {
+                    stop = Some(ScopedStop {
                         ordinal: Some(first + offset),
                         cause,
-                    })
+                    });
+                    break;
                 }
             }
+        }
+        if atomic {
+            if let Some(cause) = subject.native.bounds.cancel().cause() {
+                windows.work.work.committed -= values.len() - first;
+                values.truncate(first);
+                return Some(ScopedStop {
+                    ordinal: Some(first),
+                    cause: CampaignStop::Cancelled(cause),
+                });
+            }
+        }
+        if stop.is_some() {
+            return stop;
         }
     }
     None
@@ -336,17 +392,13 @@ fn fresh_report<'p>(mutant: &Mutant<'p>) -> MutantReport<'p> {
 }
 
 #[implements("FR-1075-AC-1", "FR-1075-AC-2")]
-fn assess_mutant<'p, B>(
+fn assess_mutant<'p, B: Screening<'p>>(
     mutant: &Mutant<'p>,
     scope: MutantScope<'_, 'p>,
-    backend: &B,
+    backend: &mut B,
     resources: &CampaignResources<'_>,
     windows: &mut Windows,
-) -> MutantReport<'p>
-where
-    B: ExecutionBackend,
-    B::Prepared<'p>: Sync,
-{
+) -> MutantReport<'p> {
     let mut report = fresh_report(mutant);
     report.checked = mutant.predicate.admit(scope.domain);
     if report.checked.is_none() {
@@ -358,14 +410,18 @@ where
     }
     match prepare(
         backend,
-        mutant.predicate,
+        CheckedEntry {
+            predicate: mutant.predicate,
+            domain: scope.domain,
+            width: windows.native.len(),
+            original_resident: true,
+        },
         &mut windows.work,
         resources.bounds,
-        true,
     ) {
         Ok((proposer, native)) => {
-            let subject = Subject::new(mutant.predicate, &proposer, &native, resources);
-            complete_mutant(&mut report, scope, &subject, windows);
+            let mut subject = Subject::new(mutant.predicate, proposer, &native, resources);
+            complete_mutant(&mut report, scope, &mut subject, windows);
         }
         Err(cause) => {
             report.stop = Some(ScopedStop {
@@ -475,7 +531,7 @@ impl Assessment<'_, '_> {
 
         if matches!(
             report.stop.as_ref().map(|stop| &stop.cause),
-            Some(CampaignStop::Disagreement)
+            Some(CampaignStop::Disagreement | CampaignStop::Window(_))
         ) {
             report.disposition = Disposition::Unresolved;
             return;
@@ -495,10 +551,10 @@ impl Assessment<'_, '_> {
     }
 }
 
-fn complete_mutant<P: PreparedEntries + Sync>(
+fn complete_mutant<'p, P: ScreeningWindow<'p>>(
     report: &mut MutantReport<'_>,
     scope: MutantScope<'_, '_>,
-    subject: &Subject<'_, '_, P>,
+    subject: &mut Subject<'_, 'p, P>,
     windows: &mut Windows,
 ) {
     let mut assessment = Assessment {
@@ -510,13 +566,13 @@ fn complete_mutant<P: PreparedEntries + Sync>(
     let end = assessment.scope.original_values.len();
     while report.verified_rows < end {
         let first = report.verified_rows;
-        let count = match windows.start(
+        let (count, atomic) = match windows.start(
             first..end,
             assessment.scope.domain,
-            &subject.proposer,
+            &mut subject.proposer,
             &subject.native,
         ) {
-            Ok(count) => count,
+            Ok(window) => window,
             Err(cause) => {
                 report.stop = Some(ScopedStop {
                     ordinal: Some(first),
@@ -525,6 +581,8 @@ fn complete_mutant<P: PreparedEntries + Sync>(
                 break;
             }
         };
+        let settled_fixed = report.fixed_rows;
+        let flags = (assessment.comparable, assessment.oracle_mismatch);
         for offset in 0..count {
             let result = windows.checked(offset).and_then(|value| {
                 assessment.commit(report, first + offset, value, &mut windows.work)
@@ -535,6 +593,42 @@ fn complete_mutant<P: PreparedEntries + Sync>(
                     cause,
                 });
                 break;
+            }
+        }
+        if atomic {
+            if let Some(cause) = subject.native.bounds.cancel().cause() {
+                report.stop = Some(ScopedStop {
+                    ordinal: Some(first),
+                    cause: CampaignStop::Cancelled(cause),
+                });
+            }
+            if let Some(stop) = report.stop.as_mut().filter(|stop| {
+                matches!(
+                    stop.cause,
+                    CampaignStop::Disagreement
+                        | CampaignStop::Cancelled(_)
+                        | CampaignStop::Window(_)
+                )
+            }) {
+                stop.ordinal = Some(first);
+                windows.work.work.committed -= report.verified_rows - first;
+                report.verified_rows = first;
+                report.fixed_rows = settled_fixed;
+                (assessment.comparable, assessment.oracle_mismatch) = flags;
+                for set in [&mut report.semantic, &mut report.fixed] {
+                    for witness in [
+                        &mut set.original_only,
+                        &mut set.mutant_only,
+                        &mut set.definedness,
+                    ] {
+                        if witness
+                            .as_ref()
+                            .is_some_and(|witness| witness.ordinal >= first)
+                        {
+                            *witness = None;
+                        }
+                    }
+                }
             }
         }
         if report.stop.is_some() {

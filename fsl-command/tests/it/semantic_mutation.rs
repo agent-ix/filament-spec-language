@@ -29,6 +29,7 @@ use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 mod measurement;
+mod windows;
 
 const TEMPERATURE: Domain = Domain { first: 0, last: 10 };
 const FIXED: [FixedCase; 3] = [

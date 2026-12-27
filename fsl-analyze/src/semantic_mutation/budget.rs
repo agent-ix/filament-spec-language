@@ -21,6 +21,7 @@ pub(super) struct Admission {
 pub(super) fn admit(
     request: &BoundedCampaign<'_>,
     resources: &CampaignResources<'_>,
+    accelerated: bool,
 ) -> Result<Admission, CampaignRefusal> {
     let limits = &resources.limits;
     let rows = request
@@ -75,6 +76,11 @@ pub(super) fn admit(
         native_bytes::<Option<Cell>>(window)?,
         checked_scale(call, window)?,
         checked_scale(call, window)?,
+        if accelerated {
+            checked_scale(native_bytes::<u32>(window)?, 2)?
+        } else {
+            0
+        },
         native_bytes::<u8>(
             WORKER_STACK_BYTES
                 .checked_mul(limits.worker_limit)
@@ -175,8 +181,6 @@ impl WorkBudget {
         }
         let count = requested.min(proposals).min(native);
         self.work.admitted += count;
-        self.work.executed += count;
-        self.work.native_calls += count;
         Ok(count)
     }
 

@@ -3,6 +3,12 @@
 
 mod assess;
 mod budget;
+mod window;
+
+pub use window::{
+    run_bounded_with_windows, MutationWindow, MutationWindowProvider, PreparedMutationWindows,
+    WindowFault, WindowProgress, WindowReply,
+};
 
 use filament_exact::{Bounds, CancelCause, Location, NodeKey, Stop, StorageBudget, StorageLease};
 use fsl_engine_mutation::{CellStop, ValueObservation};
@@ -132,6 +138,8 @@ pub enum CampaignStop {
     Cell(CellStop),
     /// The proposing result disagreed with independent interpretation.
     Disagreement,
+    /// The prepared window provider failed to supply valid evidence.
+    Window(WindowFault),
 }
 
 /// A stop and its first uncommitted input, if the failure reached the domain.
@@ -241,8 +249,18 @@ pub struct CampaignWork {
     pub possible: usize,
     /// Calls admitted in bounded proposal windows.
     pub admitted: usize,
+    /// Rows given to a proposal provider, including unsuccessful attempts.
+    pub attempted: usize,
+    /// Accelerator rows known to have been submitted.
+    pub submitted: usize,
+    /// Rows whose accelerator submission status is unknown.
+    pub submission_unknown: usize,
     /// Proposal calls executed, including uncommitted rows.
     pub executed: usize,
+    /// Accelerator rows known to have executed.
+    pub accelerated: usize,
+    /// Rows whose accelerator execution status is unknown.
+    pub execution_unknown: usize,
     /// Proposal calls committed after independent comparison.
     pub committed: usize,
     /// All independent native calls, including speculative work and replay.
@@ -293,5 +311,5 @@ where
     B: ExecutionBackend,
     B::Prepared<'p>: Sync,
 {
-    assess::run(request, backend, resources)
+    assess::run(request, &mut window::Cpu(backend), resources, false)
 }
