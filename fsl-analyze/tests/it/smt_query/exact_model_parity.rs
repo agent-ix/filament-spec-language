@@ -198,14 +198,27 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             }
             assert!(script.contains("(= s1.c.rate s0.c.rate)"));
         } else {
+            use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
+            let expected = match &legacy {
+                Err(SmtEncodingRefusal::Refused(Refusal::ExactScalar { family, .. })) => {
+                    matches!(
+                        (case, family),
+                        ("holds" | "false", ExactModelFamily::Rational)
+                            | ("holds" | "refused", ExactModelFamily::Decimal)
+                    )
+                }
+                Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment { form, .. })) => {
+                    matches!(
+                        (case, *form),
+                        ("holds" | "false", "division")
+                            | ("holds" | "refused", "decimal arithmetic")
+                    )
+                }
+                _ => false,
+            };
             assert!(
-                matches!(
-                    legacy,
-                    Err(fsl_eval::smt::SmtEncodingRefusal::Refused(
-                        fsl_eval::smt::Refusal::OutOfFragment { .. }
-                    ))
-                ),
-                "the legacy proof route stays fenced for the exact predicate"
+                expected,
+                "{case}: unexpected legacy exact-predicate refusal: {legacy:?}"
             );
         }
         let native_kind = check_native(case, &native);
