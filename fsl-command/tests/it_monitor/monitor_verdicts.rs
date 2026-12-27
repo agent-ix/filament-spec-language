@@ -572,8 +572,7 @@ fn closure_refuses_a_later_event_that_would_breach_the_rule() {
     assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
     assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");
     assert_eq!(
-        diagnostic["message"],
-        "the supplied progress contradicts the retained ledger",
+        diagnostic["message"], "the supplied progress contradicts the retained ledger",
         "{refusal}"
     );
 }
