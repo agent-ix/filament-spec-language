@@ -10,6 +10,7 @@ mod worker_determinism_tests {
     };
     use crate::units::{config_object, unit, Atoms, Domain, World};
     use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::test_route::with_ctx;
     use fsl_eval::simulation::{
         ExpansionFailure, NativeKernelCompileError, NativeKernelCompiler,
@@ -17,6 +18,7 @@ mod worker_determinism_tests {
     };
     use fsl_foundation::stop_record::{StopCause, StopRecord};
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
+    use fsl_replay_base::model_check::item::ModelCheckItem;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
     use fsl_route::reductions::Reductions;

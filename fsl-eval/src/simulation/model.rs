@@ -4694,9 +4694,6 @@ impl<'a> ModelSystem<'a> {
         } else {
             &self.reconstruction_layout
         };
-        if let Some(layout) = cache.get() {
-            return Ok(layout.clone());
-        }
         let mut references = BTreeMap::<EffectiveId, Vec<ObjectReference>>::new();
         for population in &self.populations {
             meter().map_err(NativeIrExportError::Meter)?;
@@ -4789,6 +4786,13 @@ impl<'a> ModelSystem<'a> {
                     }
                 }
             }
+        }
+        // Native refusal classification must precede this cache read. The
+        // reference path may have cached `None` for a non-finite field before
+        // native preparation was requested; returning that cache entry here
+        // would lose the checked field/population locus that explains it.
+        if let Some(layout) = cache.get() {
+            return Ok(layout.clone());
         }
         let layout = PackedLayout::new_metered(
             &self.populations,
