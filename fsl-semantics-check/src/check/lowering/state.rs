@@ -618,20 +618,22 @@ impl Lowering<'_> {
         })
     }
 
-    /// Lower an operation link supplied by a checked abstraction binding,
-    /// recording the anchor at that authored binding as state-clause and
-    /// protocol callers do at their own source sites.
+    /// Lower a checked abstraction binding's original argument sites. A
+    /// binding that supplies the operation link also owns its anchor site.
     pub(crate) fn abstraction_operation_anchor(
         &mut self,
         anchor: &AnchorInput<'_>,
         location: &Location,
+        record_anchor: bool,
     ) -> Result<OperationBinding, SemanticCheckRefusal> {
         let binding = self.operation_anchor(anchor, None, location)?;
-        self.record(
-            binding.anchor.clone(),
-            OccurrenceRole::Anchor,
-            location.clone(),
-        )?;
+        if record_anchor {
+            self.record(
+                binding.anchor.clone(),
+                OccurrenceRole::Anchor,
+                location.clone(),
+            )?;
+        }
         if self
             .graph
             .operation_arguments

@@ -1356,10 +1356,8 @@ fn lower_anchors(
             reference,
         });
     }
-    // A checked abstraction frame is also an operation link, even when no
-    // clause, attempt or template names the operation. Register those frames
-    // before constructing the checked abstraction relation so its
-    // FrameBinding retains the same frame and anchor nodes as named sites.
+    // Retain each abstraction binding's argument sites. An operation that
+    // has no named anchor also contributes its frame to the checked relation.
     let mut abstraction_operations = Vec::new();
     let mut named: BTreeSet<(filament_exact::EffectiveId, String)> = anchors
         .iter()
@@ -1379,54 +1377,57 @@ fn lower_anchors(
                     else {
                         continue;
                     };
-                    if !named.insert((declaring.clone(), name)) {
-                        continue;
-                    }
+                    let needs_frame = named.insert((declaring.clone(), name));
                     let location = root(Origin::TypeDeclaration {
                         name: super::super::abstraction::frame_binding_origin(
                             &declaration.name.name,
                             ordinal,
                         ),
                     });
-                    abstraction_operations.push((declaring, operation, location));
+                    abstraction_operations.push((declaring, operation, location, needs_frame));
                 }
             }
         }
     }
-    for (declaring, operation, location) in &abstraction_operations {
-        anchors.push(lowering::AnchorInput {
-            declaring: declaring.clone(),
-            operation,
-            location,
-            reference: location,
-        });
+    for (declaring, operation, location, needs_frame) in &abstraction_operations {
+        if *needs_frame {
+            anchors.push(lowering::AnchorInput {
+                declaring: declaring.clone(),
+                operation,
+                location,
+                reference: location,
+            });
+        }
     }
     if let Err(refusal) = lowering.register_frame_occurrences(&anchors) {
         refusals.push(refusal);
     }
     let abstraction_operation_frames = abstraction_operations
         .iter()
-        .filter_map(|(declaring, operation, location)| {
+        .filter_map(|(declaring, operation, location, needs_frame)| {
             let anchor = lowering::AnchorInput {
                 declaring: declaring.clone(),
                 operation,
                 location,
                 reference: location,
             };
-            let copied = lowering.abstraction_operation_anchor(&anchor, location).and_then(
-                |binding| {
+            let copied = lowering
+                .abstraction_operation_anchor(&anchor, location, *needs_frame)
+                .and_then(|binding| {
+                    if !*needs_frame {
+                        return Ok(None);
+                    }
                     let exact = lowering.exact();
                     let operation = operation
                         .checked_copy(exact.bounds(), exact.storage())
                         .map_err(|stop| crate::check::stage_exec::stop_refusal(location, &stop))?;
-                    Ok((
+                    Ok(Some((
                         filament_checked::construct::clause_operation(declaring.clone(), operation),
                         binding,
-                    ))
-                },
-            );
+                    )))
+                });
             match copied {
-                Ok(frame) => Some(frame),
+                Ok(frame) => frame,
                 Err(refusal) => {
                     refusals.push(refusal);
                     None
