@@ -229,10 +229,10 @@ entry only as far as the runner read them.
   `generator-exhausted` it draws no further generated unit. The report holds
   every finding up to `ParityLimits.max_reported` (default 100) and the total
   count.
-- `ParityRefusal` stops the run before any unit runs, with no verdict:
-  `empty-scope` when no non-interpreter backend is supplied; an unreadable
-  corpus; an unknown option of `cargo xtask parity`. Cancellation stops the
-  run with no verdict.
+- The runner refuses before any unit runs when the backend descriptor list
+  is empty (`empty-scope`), a descriptor is invalid, or the corpus is
+  unreadable. `cargo xtask parity` also refuses an unknown option.
+  Cancellation stops the run with no verdict.
 - To the runner, an unreadable corpus is a document-level failure and nothing
   else: `complete-v1.json` is absent, cannot be read, is not JSON or has no
   `vectors` array, or a vector has no id or two vectors share one. The runner
@@ -297,7 +297,7 @@ the unbuildable vectors, each with its id and cause, with their count; or
   no report.
 - If the corpus has a document-level failure, then the runner shall refuse the
   corpus as unreadable before running any unit.
-- If no non-interpreter backend is supplied, then the runner shall refuse
+- If the backend descriptor list is empty, then the runner shall refuse
   with `empty-scope` before running any unit.
 - The runner shall offer no setting that allows, skips, retries or tolerates
   a finding.
