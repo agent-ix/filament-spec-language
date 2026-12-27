@@ -309,9 +309,9 @@ pub enum UnbuildableCause {
     Stopped(std::sync::Arc<Stop>),
     /// An admitted observation carries its canonical bounded stop record.
     StoppedRecord(std::sync::Arc<fsl_foundation::stop_record::StopRecord>),
-    /// The request names an accounting limit the native call API cannot
-    /// enforce without changing the call's evaluation semantics.
-    UnrepresentedAccountingLimit(String),
+    /// The request names a setting whose refusal occurs before the native
+    /// call adapter, so the adapter cannot produce its command outcome.
+    UnrepresentedRequestLimit(String),
 }
 
 impl UnbuildableCause {
@@ -337,7 +337,7 @@ impl UnbuildableCause {
             | Self::ExtraArgument(_)
             | Self::Stopped(_)
             | Self::StoppedRecord(_)
-            | Self::UnrepresentedAccountingLimit(_)
+            | Self::UnrepresentedRequestLimit(_)
             | Self::Fault => false,
         }
     }

@@ -12,10 +12,10 @@ relationships:
 
 ## Description
 
-Verify that the `parse` operation runs S1 under exactly the `fsl_cst::SyntaxLimits`
-its caller gives it, that FR-255's settings operation builds those limits
-from `s1.*` operands, and that each outcome's document carries FR-285's exit
-code for its category.
+Verify that the `parse` operation runs S1 under its caller-supplied byte,
+token and node limits, that FR-255's settings operation builds those limits
+from the supported `s1.*` operands while retaining the internal parser-visit
+default, and that each outcome's document carries FR-285's exit code.
 
 Scope: FR-256-AC-5, FR-002-AC-8.
 
@@ -26,15 +26,17 @@ Scope: FR-256-AC-5, FR-002-AC-8.
    FR-255's settings operation returns for no operand, and serialize the
    result through `OutcomeDocument::from_parse`.
 2. Call it again under the limits the settings operation returns for
-   `s1.input_bytes=<n>`, `s1.tokens=<n>`, `s1.nodes=<n>` and
-   `s1.work_units=<n>`, each raised to fit.
+   `s1.input_bytes=<n>`, `s1.tokens=<n>` and `s1.nodes=<n>`, each raised to
+   fit. Keep the internal parser-visit allowance at its default.
 3. Call the `parse` operation over `tests/fixtures/spine-compile.native`
    under the limits the settings operation returns for `s1.tokens=<n>`, with
    `n` the fixture's token count minus one, then with `n` its token count.
    Read the limits' fields.
+4. Give `s1.work_units=<n>` to the caller-limit settings operation.
 
 Tag the tests `#[trace("TC-750", "FR-256-AC-5")]` (steps 1 and 2) and
-`#[trace("TC-750", "FR-002-AC-8")]` (step 3).
+`#[trace("TC-750", "FR-002-AC-8")]` (step 3), and
+`#[trace("TC-750", "FR-255-AC-24")]` (step 4).
 
 ## Expected Results
 
@@ -47,3 +49,5 @@ Tag the tests `#[trace("TC-750", "FR-256-AC-5")]` (steps 1 and 2) and
 - Step 3: the limits hold `s1.tokens` at `n` and every other S1 field at its
   default; the first call is refused naming `s1.tokens`, bound `n` and the
   count reached, exit code 22; the second succeeds.
+- Step 4: the settings operation refuses `s1.work_units` by its exact name;
+  it is not a caller-settable parse-operation limit.

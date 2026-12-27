@@ -473,10 +473,11 @@ impl StageLimits {
 }
 
 /// Settings the compile requests take but a replay request's `stage_limits`
-/// refuses as unknown members (FSpec FR-323-AC-8): the owner storage settings
-/// and the projected-node admission. [`StageLimits::with_named`] stays open to
-/// them for compile requests.
-pub const REPLAY_REQUEST_REFUSED: [Setting; 5] = [
+/// refuses as unknown members (FSpec FR-323-AC-8): the retired S1 work budget,
+/// the owner storage settings and the projected-node admission.
+/// [`StageLimits::with_named`] stays open to the compile-only settings.
+pub const REPLAY_REQUEST_REFUSED: [Setting; 6] = [
+    Setting::S1WorkUnits,
     Setting::OutputProjectedNodes,
     Setting::StorageCheckerBytes,
     Setting::StorageCacheBytes,

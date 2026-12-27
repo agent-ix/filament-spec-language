@@ -210,30 +210,20 @@ pub(super) fn build(
     if request.get("sources").is_some() {
         return Err(invalid());
     }
+    if request
+        .get("limits")
+        .and_then(Value::as_object)
+        .is_some_and(|limits| limits.contains_key("s1.work_units"))
+    {
+        return Err(UnbuildableCause::UnrepresentedRequestLimit(
+            "s1.work_units".to_owned(),
+        ));
+    }
     if let Some(package) = request.get("package") {
         if request.get("program").is_some() {
             return Err(invalid());
         }
-        if request
-            .pointer("/call/accounting/work_units")
-            .and_then(Value::as_u64)
-            == Some(0)
-        {
-            return Err(UnbuildableCause::UnrepresentedAccountingLimit(
-                "s1.work_units".to_owned(),
-            ));
-        }
         return run_package_outcome(path, request, package, id, expected, &read, cancel);
-    }
-    if expected.pointer("/value/category").and_then(Value::as_str) == Some("incomplete")
-        && request
-            .pointer("/call/accounting/work_units")
-            .and_then(Value::as_u64)
-            == Some(0)
-    {
-        return Err(UnbuildableCause::UnrepresentedAccountingLimit(
-            "s1.work_units".to_owned(),
-        ));
     }
     let source = read(&request["program"]["source"]["file"])?;
     let models = request
@@ -311,12 +301,12 @@ pub(super) fn build(
     if call.keys().any(|name| {
         !matches!(
             name.as_str(),
-            "function" | "arguments" | "snapshot" | "accounting" | "evaluation"
+            "function" | "arguments" | "snapshot" | "evaluation"
         )
     }) {
         return Err(invalid());
     }
-    for name in ["accounting", "evaluation"] {
+    for name in ["evaluation"] {
         if call
             .get(name)
             .is_some_and(|value| value.as_object().is_none_or(|values| !values.is_empty()))
@@ -550,10 +540,7 @@ fn run_package_outcome(
         .ok_or_else(invalid)?;
     if call_request
         .keys()
-        .any(|name| !matches!(name.as_str(), "function" | "arguments" | "accounting"))
-        || call_request
-            .get("accounting")
-            .is_some_and(|accounting| accounting.as_object().is_none())
+        .any(|name| !matches!(name.as_str(), "function" | "arguments"))
     {
         return Err(invalid());
     }
@@ -1304,10 +1291,11 @@ mod back004_tests {
         ];
         let report = report(&ids);
         assert_eq!(report.unbuildable.len(), 8, "{report:#?}");
+        assert!(report.unbuildable.iter().all(|case| case.expected_refusal));
         assert!(report.native_outcomes.is_empty(), "{report:#?}");
         assert!(report.unbuildable.iter().all(|case| matches!(
             &case.cause,
-            UnbuildableCause::UnrepresentedAccountingLimit(limit)
+            UnbuildableCause::UnrepresentedRequestLimit(limit)
                 if limit == "s1.work_units"
         )));
     }
