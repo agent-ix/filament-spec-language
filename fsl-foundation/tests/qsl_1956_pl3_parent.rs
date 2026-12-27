@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Process qualification for the raw PL-3 parent transport.
+//! Process qualification for the raw transport and typed PL-3 gateway.
 
 #![cfg(all(target_os = "linux", feature = "native-parent-qualification"))]
 
@@ -9,39 +9,37 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, StorageBudget, StorageClass};
+use filament_semantic_value::call::InputRefusal;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::trace;
 use rustix::time::{clock_gettime, ClockId};
 
 #[path = "../src/native_pl3_qualification/framing.rs"]
 #[allow(dead_code)]
 mod framing;
+#[path = "../src/native_pl3_qualification/gateway_fixture.rs"]
+mod gateway_fixture;
+#[path = "../src/native_pl3_qualification/native_call.rs"]
+mod native_call;
 #[path = "../src/native_pl3_qualification/native_parent.rs"]
 mod native_parent;
+#[path = "../src/native_pl3_qualification/process_fixture.rs"]
+mod process_fixture;
 
+use framing::{write_native_request, Binding, FrameBudget, Kind};
+use gateway_fixture::{bounds, exchange_budget, Owners, FUNCTION, REQUEST_ID};
+use native_call::NativeCallCodec;
 use native_parent::{
     run_parent, ChildLimits, MonotonicDeadline, ParentError, ParentLimits, RequestBuffer,
 };
-
-/// Display adapter required by the included framing module. These process
-/// tests use the cancel writer without constructing a binding.
-#[derive(Clone, Copy)]
-pub struct ContentDigest([u8; 32]);
-
-impl std::fmt::Display for ContentDigest {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(out, "{byte:02x}")?;
-        }
-        Ok(())
-    }
-}
+use process_fixture::{native_binding, ContentDigest, NATIVE_CHILD_BYTES, RAW_PARTIAL, RAW_REPORT};
 
 const REQUEST_BYTES: usize = 1024;
 const REPLY_BYTES: usize = 32;
 const ENCODE_WORKSPACE: u64 = 128;
 const OWNER_BYTES: u64 = 4096;
-const REQUEST_ID: u64 = u64::MAX;
 const RUN_TIME: Duration = Duration::from_secs(10);
 
 fn child() -> &'static Path {
@@ -95,7 +93,7 @@ fn parent_process_child_observes_the_funded_cap_and_absolute_deadline() {
             );
             assert!(child.deadline.seconds >= now.tv_sec + RUN_TIME.as_secs() as i64);
             assigned = Some((child.bytes, child.deadline));
-            write_request(wire, 0, &child)
+            write_request(wire, RAW_REPORT, &child)
         },
     )
     .unwrap()
@@ -121,7 +119,7 @@ fn parent_process_reply_overflow_releases_all_transport_reservations() {
         &storage,
         &Cancel::new(),
         limits(REPLY_BYTES - 1),
-        |child, wire| write_request(wire, 0, &child),
+        |child, wire| write_request(wire, RAW_REPORT, &child),
     );
     assert!(matches!(result, Err(ParentError::ReplyLimit(31))));
     assert_eq!(storage.live(), 0);
@@ -152,7 +150,7 @@ fn parent_process_cancellation_after_child_flushes_partial_reply_publishes_nothi
             &cancel,
             limits(REPLY_BYTES),
             |child, wire| {
-                write_request(wire, 1, &child)?;
+                write_request(wire, RAW_PARTIAL, &child)?;
                 let path = ready.as_os_str().as_bytes();
                 let length = u16::try_from(path.len())
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
@@ -171,6 +169,69 @@ fn parent_process_cancellation_after_child_flushes_partial_reply_publishes_nothi
         Err(ParentError::Cancelled(CancelCause::Requested))
     ));
     assert_eq!(storage.live(), 0);
+}
+
+#[test]
+#[trace("FR-1059-AC-3", "FR-1059-AC-6", "FR-1059-AC-8")]
+fn parent_process_retains_the_real_childs_typed_input_refusal() {
+    let cancel = Cancel::new();
+    let bounds = bounds(cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 20);
+    let wire = WireLimits::new(&bounds, &storage);
+    let owners = Owners::default();
+    let codec = NativeCallCodec::new(&owners, wire);
+    let binding = native_binding(&wire);
+    let baseline = storage.live();
+    let reply_capacity = 8192;
+    let limits = ParentLimits {
+        request_bytes: 8192,
+        reply_bytes: reply_capacity,
+        encode_workspace_bytes: 32 * 1024,
+        child_bytes: NATIVE_CHILD_BYTES,
+        ..limits(reply_capacity)
+    };
+    let mut budget = exchange_budget();
+    let reply = run_parent(
+        child(),
+        REQUEST_ID,
+        &storage,
+        &cancel,
+        limits,
+        |assigned, request| {
+            assert_eq!(assigned.bytes, NATIVE_CHILD_BYTES);
+            write_native_request(
+                request,
+                &mut budget,
+                REQUEST_ID,
+                Kind::Call,
+                &binding,
+                &wire,
+                |writer| writer.string(FUNCTION),
+                |writer| writer.integer(i128::from(assigned.bytes)),
+                |writer| writer.bool(false),
+            )?
+            .map_err(framing::FrameError::from)
+        },
+    )
+    .unwrap()
+    .unwrap();
+
+    // Success from run_parent means the child has been reaped. Only the
+    // funded reply is live before decoding the response from its pipe.
+    assert_eq!(storage.live(), baseline + reply_capacity as u64);
+    assert_eq!(owners.reads.get(), 0);
+    let result = codec
+        .receive(&mut reply.as_bytes(), &mut budget, REQUEST_ID, &binding)
+        .unwrap();
+    drop(reply);
+    assert!(matches!(
+        result.as_result(),
+        Err(CallFailure::Input(InputRefusal::UnknownFunction(name))) if name == FUNCTION
+    ));
+    assert_eq!(owners.reads.get(), 1);
+    assert_eq!(storage.live(), baseline + FUNCTION.len() as u64);
+    drop(result);
+    assert_eq!(storage.live(), baseline);
 }
 
 #[test]
