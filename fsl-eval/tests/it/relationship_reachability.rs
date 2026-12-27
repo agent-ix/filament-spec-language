@@ -861,11 +861,9 @@ fn row_1(
 /// Row 1 under a live-occurrence bound of `live_occurrences`.
 fn row_1_under(
     orders: &Orders,
-    environment: &ObjectEnvironment,
+    observations: &AdmittedObservations,
     live_occurrences: u64,
 ) -> Evaluation {
-    let (start, goal) = (orders.order("o1"), orders.order("o3"));
-    let observations = orders.observations("PreNext", &start, &goal, Some(environment), None);
     let bounds = route::bounds();
     fsl_eval::value::evaluate_clause_with_session_limits(
         &orders.package,
@@ -875,7 +873,7 @@ fn row_1_under(
             &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
-        &observations,
+        observations,
         filament_eval::SessionLimits {
             live_occurrences,
             held: 0,
@@ -910,7 +908,7 @@ fn row_11_a_live_walk_completes_and_a_cancelled_one_stops_with_its_cause() {
     assert_cancelled(cancelled_row_1(&orders, &environment, cause), cause);
 }
 
-/// TC-1048 row 12: live-occurrence bounds 2 and 1 over row 1.
+/// TC-1048 row 12: one root frame and two bound references over row 1.
 #[trace(
     "TC-1048",
     "FR-365-AC-9",
@@ -921,24 +919,25 @@ fn row_11_a_live_walk_completes_and_a_cancelled_one_stops_with_its_cause() {
     "FSpec-FR-152-AC-11"
 )]
 #[test]
-fn row_12_live_occurrences_complete_at_two_and_stop_below() {
+fn row_12_live_occurrences_complete_at_three_and_stop_below() {
     let orders = Orders::base();
     let environment = chain(&orders);
-    assert!(boolean(row_1_under(&orders, &environment, 2)));
-    let evaluation = row_1_under(&orders, &environment, 1);
+    let (start, goal) = (orders.order("o1"), orders.order("o3"));
+    let observations = orders.observations("PreNext", &start, &goal, Some(&environment), None);
+    let evaluation = row_1_under(&orders, &observations, 2);
     let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
         limit,
         bound,
         needed,
     })) = evaluation.outcome
     else {
-        panic!("one occurrence stops the walk: {:?}", evaluation.outcome);
+        panic!("two occurrences stop evaluation: {:?}", evaluation.outcome);
     };
-    assert_eq!((limit, bound), (LimitKind::LiveOccurrences, 1));
-    assert!(
-        matches!(needed, Needed::Exact(2) | Needed::AtLeast(2)),
-        "{needed:?}"
+    assert_eq!(
+        (limit, bound, needed),
+        (LimitKind::LiveOccurrences, 2, Needed::Exact(3))
     );
+    assert!(boolean(row_1_under(&orders, &observations, 3)));
 }
 
 /// TC-1048 row 15: repeated runs start fresh and change nothing, a cancelled
