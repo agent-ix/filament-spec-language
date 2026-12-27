@@ -459,6 +459,8 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                     "-Z",
                     "function-contracts",
                     "-Z",
+                    "stubbing",
+                    "-Z",
                     "unstable-options",
                     "--export-json",
                 ])
