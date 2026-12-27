@@ -806,6 +806,11 @@ pub fn evaluate_positions_finite_window(
     valuations: WindowValuations<'_>,
     ctx: &mut EvalContext<'_>,
 ) -> ObservedWindowRun {
+    if let Some(atom) = super::observed_root_atom(clause.clause()) {
+        return CarriedWindow::default().evaluate_observed_root(
+            package, clause, positions, trace, atom, ctx,
+        );
+    }
     evaluate_window_over(package, clause, positions, trace, valuations, ctx)
 }
 
@@ -1088,6 +1093,9 @@ pub struct CarriedWindow {
     /// names may come from an earlier step.
     undefined: Option<FirstUndefined>,
     monitor: Option<WindowMonitor>,
+    observed_root: Option<super::finite_window::ObservedRootProgress>,
+    track_observed_root: bool,
+    observed_breaches: Vec<ObservedWindowBreach>,
 }
 
 /// Monitor-only progress of independent activations in a finite-window trace.
@@ -1138,6 +1146,95 @@ impl WindowMonitor {
 }
 
 impl CarriedWindow {
+    /// Save the observed root in the existing progress and position-stream
+    /// carriers. A typed undefined atom is recovered from its retained sample.
+    pub fn observed_checkpoint(&self) -> Option<(super::WindowProgressState, Vec<u8>)> {
+        self.observed_root.as_ref()?.checkpoint()
+    }
+
+    /// Restore the observed root from the admitted progress and stream carriers.
+    pub fn restore_observed_checkpoint(
+        &mut self,
+        summary: super::WindowProgressState,
+        mut stream: super::ClauseStream,
+        positions: usize,
+        undefined: Option<FirstUndefined>,
+    ) -> bool {
+        if stream.stopped() != undefined.as_ref().map(|reading| reading.position.index()) {
+            return false;
+        }
+        if let Some(reading) = undefined.as_ref() {
+            stream.restore_stop(Some(UndefinedEvaluation {
+                at: reading.position, cause: reading.cause.clone(),
+            }), None);
+        }
+        self.observed_root =
+            super::finite_window::ObservedRootProgress::resume(summary, stream, positions);
+        self.undefined = undefined;
+        self.observed_root.is_some()
+    }
+
+    /// Keep independent breach positions of the observed-position root.
+    pub fn track_observed_root(&mut self) {
+        self.track_observed_root = true;
+    }
+
+    /// Take observed root breaches admitted by the last reading.
+    pub fn take_observed_breaches(&mut self) -> Vec<ObservedWindowBreach> {
+        std::mem::take(&mut self.observed_breaches)
+    }
+
+    fn evaluate_observed_root(
+        &mut self,
+        package: &CheckedPackage,
+        clause: &CheckedTemporalClauseNode,
+        positions: ObservedPositions<'_>,
+        trace: &TimestampedTrace,
+        atom: FormulaNodeId,
+        ctx: &mut EvalContext<'_>,
+    ) -> ObservedWindowRun {
+        let mut letters = ObservedLetters {
+            package, clause, positions,
+            empty: ObjectEnvironment::default(),
+            trace: TemporalTrace::Finite { len: u64::try_from(trace.observed()).unwrap_or(u64::MAX) },
+            stopped: None,
+            undefined: None,
+            absent: &[],
+            max_window_values: DEFAULT_MAX_WINDOW_VALUES,
+            classes: &[],
+            silent_from: None,
+            fixed: BTreeMap::new(),
+            active: None,
+            windows: None,
+            activated: false,
+        };
+        let result = (|| {
+            let mut carried = match &self.observed_root {
+                Some(carried) => carried.clone(),
+                None => super::finite_window::ObservedRootProgress::open(clause.clause(), ctx)?,
+            };
+            let (evaluation, breaches) = carried.evaluate(
+                clause.clause(), atom, trace, &mut letters, self.track_observed_root, ctx,
+            )?;
+            if self.track_observed_root && evaluation.premises.assessment == super::Assessment::Completed {
+                self.observed_breaches.extend(breaches.into_iter().map(ObservedWindowBreach::Violated));
+                if let Some(undefined) = letters.undefined.as_ref() {
+                    self.observed_breaches.push(ObservedWindowBreach::Undefined(undefined.clone()));
+                }
+                self.observed_root = Some(carried);
+            }
+            Ok(super::WindowEvaluationView::Owned(Box::new(evaluation)))
+        })();
+        if let Some(undefined) = letters.undefined.as_ref() {
+            self.undefined.get_or_insert_with(|| undefined.clone());
+        }
+        ObservedWindowRun {
+            stopped: if result.is_ok() { None } else { letters.stopped },
+            undefined: self.undefined.clone(),
+            result,
+        }
+    }
+
     /// Return a compact primary reading, if its frozen activations are all quiet.
     /// An empty cache has no summary.
     pub fn progress_state(&self) -> Option<Option<super::WindowProgressState>> {
@@ -1157,9 +1254,13 @@ impl CarriedWindow {
 
     /// The first observation the finite-window evaluator can still need.
     pub fn position_base(&self) -> usize {
-        self.state
-            .as_ref()
-            .map_or(0, super::finite_window::WindowState::position_base)
+        if let Some(observed) = &self.observed_root {
+            observed.position_base().unwrap_or(0)
+        } else {
+            self.state
+                .as_ref()
+                .map_or(0, super::finite_window::WindowState::position_base)
+        }
     }
     /// Attach or recover the monitor scan for this reading only.
     pub fn replace_monitor(&mut self, monitor: Option<WindowMonitor>) -> Option<WindowMonitor> {
@@ -1189,6 +1290,9 @@ impl CarriedWindow {
         valuations: WindowValuations<'_>,
         ctx: &mut EvalContext<'_>,
     ) -> ObservedWindowRun {
+        if let Some(atom) = super::observed_root_atom(clause.clause()) {
+            return self.evaluate_observed_root(package, clause, positions, trace, atom, ctx);
+        }
         let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let facts = match positions {
             ObservedPositions::Tape { .. } => {
@@ -3395,6 +3499,16 @@ fn evaluate_package_finite_window_with_context(
         },
         valuations,
     };
+    if let Some(atom) = super::observed_root_atom(clause) {
+        let result = super::finite_window::ObservedRootProgress::open(clause, ctx)
+            .and_then(|mut root| root.evaluate(clause, atom, trace, &mut letters, false, ctx))
+            .map(|(evaluation, _)| super::WindowEvaluationView::Owned(Box::new(evaluation)));
+        return ObservedWindowRun {
+            stopped: if result.is_ok() { None } else { letters.inner.stopped },
+            undefined: letters.inner.undefined,
+            result,
+        };
+    }
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let facts = match positions {
         PackagePositions::Objects { .. } => ClauseFacts::of_checked(clause, bounds, storage),
@@ -3800,14 +3914,23 @@ fn package_positions_run(
         fixed: BTreeMap::new(),
         active: None,
     };
-    let (result, decisive, inactive) = super::engine::run_seeking(
-        super::engine::Subject::of_clause(clause),
-        trace,
-        super::engine::Goal::Clause,
-        seek,
-        &mut letters,
-        ctx,
-    );
+    let (result, decisive, inactive) = match (super::observed_root_atom(clause), trace) {
+        (Some(atom), TemporalTrace::Finite { len }) => {
+            let (result, false_at) = super::evaluate_observed_root(clause, len, &mut letters, ctx);
+            let decisive = false_at.map(|index| Ok(Some(super::engine::DecisiveAtom {
+                atom, position: TemporalPosition::new(index),
+            })));
+            (result, decisive, false)
+        }
+        _ => super::engine::run_seeking(
+            super::engine::Subject::of_clause(clause),
+            trace,
+            super::engine::Goal::Clause,
+            seek,
+            &mut letters,
+            ctx,
+        ),
+    };
     // A refusal the result does not stop at was passed over: an activation
     // before it evaluated false, or an atom before it was undefined, and
     // that result is the run's (FR-327 "Refused condition").

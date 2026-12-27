@@ -898,7 +898,7 @@ pub use package_terms::{
     package_probabilistic_predicate, package_protocol_fairness,
 };
 pub use temporal_clause::{
-    claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
+    bare_always_holds, claim_domain_kinds, claim_requirements, claim_requirements_over, duration_window_model_nodes,
     duration_window_units, fsl_population, interval_key, model_time_binding, package_clause,
     package_model_time_clause, package_run_clause, position_counting_operator, reads_at_activation,
     timed_interval_key, CheckedOperator, ClauseCheck, ClockUnitSelection, ModelTimeSource,

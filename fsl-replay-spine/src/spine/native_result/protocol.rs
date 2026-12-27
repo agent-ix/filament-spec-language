@@ -18,13 +18,15 @@ use serde_json::value::RawValue;
 use super::wire::{present, RunResultFormat};
 use super::{
     read_typed, NativeRunReadError, ProtocolAnalysisKind, ProtocolAnalysisSettlement,
-    ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry,
+    ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolRecordError,
+    ProtocolSettlementEntry,
 };
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::SettlementBasis;
-use crate::result::{CauseCodecError, SeparatingWitnessRecord};
+use crate::result::terminal_data::ModelCheckLimit;
 use crate::result::wire::witness_record::ProtocolWitnessWire;
+use crate::result::{CauseCodecError, SeparatingWitnessRecord};
 
 /// The kind of `key`'s analysis.
 fn kind_of(key: &ProtocolAnalysisKey) -> ProtocolAnalysisKind {
@@ -229,6 +231,7 @@ impl ProtocolAnalysisRecord {
 
     /// The rules of FSpec FR-352 "Protocol-analysis result" beyond the
     /// closed member shapes.
+    #[implements("FSpec-FR-352-AC-15")]
     fn validate(
         &self,
         w: &fsl_foundation::identity_text::WireLimits<'_>,
@@ -286,6 +289,26 @@ impl ProtocolAnalysisRecord {
                         "the node is not a node id's canonical text",
                     )
                 })?;
+            }
+            ProtocolSettlementEntry::Incomplete {
+                cause: ProtocolIncompleteCause::LimitReached { limit, setting, .. },
+            } if ModelCheckLimit::from_wire(limit, setting).is_none() => {
+                return Err(invalid(
+                    "analysis.settlement.cause.setting",
+                    "the setting must raise the named model-check limit",
+                ));
+            }
+            ProtocolSettlementEntry::Incomplete {
+                cause: ProtocolIncompleteCause::Stopped { stop },
+            } if stop
+                .setting
+                .and_then(ModelCheckLimit::native_search_limit)
+                .is_some_and(|limit| limit.stop_record(0, None).cause != stop.cause) =>
+            {
+                return Err(invalid(
+                    "analysis.settlement.cause.stop.setting",
+                    "the stop cause must agree with the native search setting",
+                ));
             }
             ProtocolSettlementEntry::Proved { .. }
             | ProtocolSettlementEntry::Refuted {}

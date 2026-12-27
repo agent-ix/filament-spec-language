@@ -344,6 +344,24 @@ fn a_bare_operator_is_unbounded_under_infinite_trace_and_refused_under_a_bounded
     assert_eq!(cause.tag(), "expression-form");
 }
 
+#[test]
+#[trace("FR-326-AC-8")]
+fn the_bare_event_position_record_root_keeps_its_exact_shape() {
+    let (_, root) = checked(&[EVENT], "always holds(c.level = 3)");
+    assert_eq!(root.horizon(), None);
+    assert!(matches!(root.operators(), [operator] if operator.interval.is_none()));
+    for formula in [
+        "always true",
+        "always not holds(c.level = 3)",
+        "always[0,1] always holds(c.level = 3)",
+        "always[0,*] holds(c.level = 3)",
+    ] {
+        let (_, refusal) = refused(&[EVENT], formula);
+        assert_eq!(refusal.code(), Code::UnsupportedConstruct, "{formula}");
+        assert_eq!(refusal.tag(), "expression-form", "{formula}");
+    }
+}
+
 /// FR-326-AC-2: event-position `always[0,2] eventually[1,3] holds(..)` has
 /// horizon 5; `eventually[3,*]` refuses `unsupported_construct`/
 /// `expression-form` at the interval there and checks as `Some{3, Open}`

@@ -698,7 +698,13 @@ impl Runs<'_, '_, '_> {
     /// `Progressed` or `Timestamped` trace's binding for every selected
     /// clause, before any position is admitted.
     fn authentication(&self, input: &TraceInput) -> Result<Option<PackageAuthentication>, Failure> {
-        if !matches!(
+        let observed_root = self.request.clauses.iter().any(|selected| {
+            self.package.checked().temporal_clauses().iter().any(|node| {
+                node.clause().name() == selected.name
+                    && fsl_eval::temporal::observed_root_atom(node.clause()).is_some()
+            })
+        });
+        if !observed_root && !matches!(
             input,
             TraceInput::Progressed { .. }
                 | TraceInput::Timestamped { .. }

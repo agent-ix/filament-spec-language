@@ -110,6 +110,20 @@ impl TimestampedTrace {
         )
     }
 
+    /// Admit the empty open prefix of an authenticated event-position root.
+    /// No observation or closed-trace truth is implied by the assertion.
+    pub fn empty_observed_prefix(clause: &ClauseFacts, assertion: SampleProgress) -> Self {
+        let mut trace = Self::open_progressed(clause);
+        trace.asserted = WindowProgress {
+            watermark: Watermark::Inclusive(assertion.watermark),
+            completeness: assertion.completeness,
+            scope: assertion.scope,
+            execution: assertion.execution,
+            lower_boundary: assertion.lower_boundary,
+        };
+        trace
+    }
+
     /// FR-504, FR-820: admit the `observations` that follow the trace's own,
     /// in order, with the `progress` the whole trace now asserts. The result
     /// equals [`Self::admit_progressed`] over every observation: the checks,

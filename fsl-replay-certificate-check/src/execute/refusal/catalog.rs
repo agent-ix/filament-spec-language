@@ -305,6 +305,9 @@ fn native_package_input_catalog(
             Selection::Identity(_) | Selection::Equality(_) => {
                 (Code::UnknownRequiredFeature, Some("unsupported-feature"))
             }
+            Selection::AmbiguousClaimName { .. } => {
+                (Code::InvalidRuntimeInput, Some("invalid-value"))
+            }
             Selection::Slot(Slot::Fault(fault)) => {
                 let catalog = fault.catalog_code();
                 (

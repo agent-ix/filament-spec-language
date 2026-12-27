@@ -303,6 +303,7 @@ pub(super) fn run_subject_observing(
         node,
         result,
         inactive,
+        observed_false,
         undefined_atom,
         first_undefined: undefined,
         atom_values,
@@ -335,7 +336,7 @@ pub(super) fn run_subject_observing(
         report.refused_at = Some(at.index());
         return report;
     }
-    subject_report(
+    let mut report = subject_report(
         node,
         result.map(fsl_eval::temporal::TemporalOutcomeView::Owned),
         inactive,
@@ -343,7 +344,58 @@ pub(super) fn run_subject_observing(
         &atom_values,
         ClauseRunUsage::default(),
         ctx,
-    )
+    );
+    if let Some(at) = observed_false {
+        observed_root_decisive(node, &mut report, at, ctx);
+    }
+    report
+}
+
+/// Cite the actual atom and observation that refuted the origin activation.
+pub(crate) fn observed_root_decisive(
+    node: &CheckedTemporalClauseNode,
+    report: &mut ClauseRunReport,
+    at: u64,
+    ctx: &EvalContext<'_>,
+) {
+    let Some(atom) = fsl_eval::temporal::observed_root_atom(node.clause())
+    else {
+        return;
+    };
+    observed_root_decisive_at(node.identity(), atom, report, at, ctx);
+}
+
+pub(super) fn observed_root_decisive_at(
+    key: &filament_exact::NodeKey,
+    atom: filament_checked::model::temporal::FormulaNodeId,
+    report: &mut ClauseRunReport,
+    at: u64,
+    ctx: &EvalContext<'_>,
+) {
+    use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
+
+    let Ok(atom) = u64::try_from(atom.index()) else {
+        return;
+    };
+    let origin = Role::construct("expression".to_owned(), ctx.bounds(), ctx.builder())
+        .and_then(|role| Origin::construct(role, atom, ctx.bounds(), ctx.builder()));
+    let origin = match origin {
+        Ok(origin) => origin,
+        Err(stop) => {
+            report.disposition = super::temporal::carried_stop(ctx, stop);
+            report.basis = super::undecided_basis(&report.disposition);
+            return;
+        }
+    };
+    let occurrence = OccurrenceKey::new(key.clone(), origin);
+    report.decisive = Some(fsl_replay_base::result::TemporalDecisive::undecided(RuntimeValuePath {
+        observation: ObservationIdentity {
+            authority: "trace-subject".to_owned(),
+            identity: at.to_string(),
+        },
+        subject: ValuePathSubject::Built(occurrence),
+        steps: Vec::new(),
+    }).at_position(at));
 }
 
 /// FR-330-AC-17's report of the trace-subject clause `node` from the outcome

@@ -438,6 +438,19 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   not let a later record revise; a `Timed` trace is complete up to its
   latest `through` (FR-642). A caller that wants a closed progressed trace
   asserts progress with scope `closed` before finishing.
+- **Observed-position root.** The session SHALL report every false atom
+  of the event-position root defined by FR-326 at its actual observation
+  position. When an observation or progress assertion is refused, the
+  monitor session SHALL preserve its observation position and carried state.
+  A finite all-true prefix remains pending
+  until finish and finishes successfully when nonempty. Finishing emits no
+  additional breach. Progressed sessions use FR-504's admitted scope.
+  Checkpoint and resume preserve the first settled report, the admitted
+  absolute position, and later breach delivery.
+  The session SHALL summarize observed predicates as it admits observations.
+  A progressed session SHALL retain the fingerprints needed by its next real
+  progress assertion under the existing progress coverage and storage limits.
+  Releasing an observation from the evaluator's tape leaves those limits in force.
 - **Retained state.** Each clause's evaluation is FR-820's carried
   `ClauseState`, advanced once per call. The session SHALL hold an
   admitted value only while a clause can still read it (FR-820 "Summarized
@@ -511,6 +524,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-22 | In progressed event-position and fixed-sample readings and a timestamped finite-window reading, definite breaches at positions 2, 5 and 6 are reported once each. A refused progress assertion and a cancelled call preserve the checkpoint. Resuming after the first breach preserves the later events, checkpoint and first report. | Test |
 | FR-643-AC-23 | Resume after 49 observations, two breaches and one reported input refusal. After 51 more observations and one more breach, the cumulative counts are 100 observations, three breaches for the clause, and one gap, as in the uninterrupted session. | Test |
 | FR-643-AC-24 | Compare isolated release runs at 400,000 and 4,000,000 observations with the default identity window. A finite infinite-trace `always`, timed `always (req implies eventually[0 ms, 200 ms] ack)` and its `on each` counterpart, progressed event-position, and timestamped finite-window each report their planted breach positions and no incomplete. For each trace kind, peak memory at 4,000,000 observations is at most 1.2 times the peak at 400,000, and mean time per observation over the last 100,000 is at most 1.5 times that for observations 100,000 through 199,999. Include the progress assertion in each timed measurement where the trace kind carries progress. | Test |
+| FR-643-AC-25 | A finite and a progressed session over the observed-position root report breaches at 1, 2, and 3 for true, false, false, refused input, false. Progress and end of input add no breaches. Resuming after the first breach preserves the later positions, first report, and checkpoint bytes. The all-true finite session ends successfully on a nonempty trace. | Test |
 
 ## Dependencies
 

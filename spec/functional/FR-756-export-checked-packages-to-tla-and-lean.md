@@ -48,6 +48,7 @@ and the per-obligation records.
 | FR-756-AC-1 | The counter model with `inc` and `value <= 5` exports under each profile with every obligation `preserved` and each region commented with its source identity and span; two exports are byte-equal. | Test (TC-2106) |
 | FR-756-AC-2 | A dense-time clause exports `conditional` (non-Zeno); `Braking`'s flows export `unrepresented`; neither is `preserved`. | Test (TC-2106) |
 | FR-756-AC-3 | When a selected model source is a `native-model-unit/1` (`ix:native`) source, an export that cannot lower it settles `unsupported` and its `unimplemented_capability` diagnostic message names `native-model-unit/1` plus the supported equivalent input: the same model expressed as a `semantic-ir/2.0.0` JSON package. It does not report only that the source is not JSON. | Test (TC-2106) |
+| FR-756-AC-4 | When an export with an initial snapshot selects an unbounded future temporal obligation over a finite `semantic-ir/2.0.0` state model whose operation uses a required scalar Boolean parameter in its FSL precondition and postcondition, TLA+ quantifies over `BOOLEAN` and Lean 4 over `Bool`. The operation relation retains both clauses and the export writes the requested target file and a `preserved` record with source-mapped target regions. If the postcondition also reads the operation result, both mappers identify that unsupported read and write no target file. | Test (TC-2106) |
 
 ## Dependencies
 

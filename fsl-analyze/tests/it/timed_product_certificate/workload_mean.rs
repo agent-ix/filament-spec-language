@@ -201,8 +201,8 @@ fn a_target_passed_inside_a_tie_is_unsupported_but_a_persistent_hit_is_checked()
     );
 }
 
-/// No rational appears in the offer. The two bits pay for the denominator
-/// of each rebuilt probability 1/2.
+/// No rational appears in the offer. One bit stops while constructing the
+/// timed subject. Two bits admit the subject and both rebuilt tie shares of 1/2.
 #[trace("FR-921-AC-7", "FR-921-AC-29")]
 #[test]
 fn the_rebuilt_tie_probabilities_require_two_bits() {

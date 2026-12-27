@@ -995,17 +995,19 @@ pub(super) fn refused(
     })))
 }
 
-/// Authenticate a timed supplied trace against its selected package occurrence.
-fn authenticate_bare_timed(
+/// Authenticate a trace against its selected strict package occurrence.
+fn authenticate_bare_trace(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,
     trace: &TraceInput,
+    observed_root: bool,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<crate::spine::clause::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
     let (binding, derive) = match trace {
         TraceInput::Timed { binding, .. } => (binding.as_deref(), binding.is_none()),
         TraceInput::Progressed { binding, .. } => (Some(binding), false),
         TraceInput::Timestamped { window, .. } => (window.binding.as_ref(), false),
+        TraceInput::Finite(_) if observed_root => (None, true),
         _ => return Ok(None),
     };
     let row = package
@@ -1036,6 +1038,13 @@ fn authenticate_bare_timed(
             clock_name: clock.clock_name.to_string().into(),
             parameters: clock.clock.clone(),
         });
+    if observed_root && !derived.as_ref().is_some_and(|binding| {
+        matches!(binding.parameters, fsl_package::ClockConfiguration::EventPosition { .. })
+    }) {
+        return Err(Box::new(refused(
+            "invalid-value", BTreeMap::from([("member", "binding".to_owned())]),
+        )));
+    }
     authenticate_binding(
         binding.or_else(|| derive.then_some(derived.as_ref()).flatten()),
         &subject,
@@ -1059,6 +1068,7 @@ fn authenticate_trace(
 ) -> Result<Option<crate::spine::clause::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
     let node = site.node;
     let clause = node.clause();
+    let observed_root = fsl_eval::temporal::observed_root_atom(clause).is_some();
     // FR-645: a trace kind the clause's profile does not read refuses at stage
     // `admit` before any position is admitted.
     if !super::trace_refusal::profile_reads(clause.profile()).contains(&trace.kind()) {
@@ -1066,17 +1076,30 @@ fn authenticate_trace(
             site.kind_mismatch(trace.kind()),
         ))));
     }
-    let derived_timed_binding = match (trace, authentication) {
+    let missing_binding = || Box::new(refused(
+        "invalid-value", BTreeMap::from([("member", "binding".to_owned())]),
+    ));
+    if observed_root && authentication.is_none() {
+        return Err(missing_binding());
+    }
+    let derived_binding = match (trace, authentication) {
         (TraceInput::Timed { binding: None, .. }, Some(authentication)) => {
             clause_trace_binding(site.package, clause.name(), authentication, ctx)
                 .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
+        }
+        (TraceInput::Finite(_), Some(authentication)) if observed_root =>
+        {
+            Some(clause_trace_binding(site.package, clause.name(), authentication, ctx)
+                .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
+                .ok_or_else(missing_binding)?)
         }
         _ => None,
     };
     let binding = match trace {
         TraceInput::Progressed { binding, .. } => Some(binding),
         TraceInput::Timestamped { window, .. } => window.binding.as_ref(),
-        TraceInput::Timed { binding, .. } => binding.as_deref().or(derived_timed_binding.as_ref()),
+        TraceInput::Timed { binding, .. } => binding.as_deref().or(derived_binding.as_ref()),
+        TraceInput::Finite(_) if derived_binding.is_some() => derived_binding.as_ref(),
         TraceInput::Finite(_) | TraceInput::Lasso { .. } | TraceInput::Model { .. } => {
             return Ok(None);
         }
@@ -1629,9 +1652,6 @@ fn evaluate_sampled(
     package: Option<&filament_contract_model::CheckedPackageV2>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    if matches!(request.trace, TraceInput::Finite(_)) {
-        return evaluate_finite_sampled(request, ctx);
-    }
     let native_join_budget = request.native_join_budget.clone();
     let early = |disposition| Ok(disposition_report(disposition, ClauseRunUsage::default()));
     let Some((clause, key)) = request.clause else {
@@ -1639,19 +1659,27 @@ fn evaluate_sampled(
             name: request.name.to_owned(),
         });
     };
+    let observed_root = fsl_eval::temporal::observed_root_atom(clause).is_some();
+    if matches!(request.trace, TraceInput::Finite(_)) && !observed_root {
+        return evaluate_finite_sampled(request, ctx, None);
+    }
     let site = super::trace_refusal::PackageClauseSite { clause };
     if !super::trace_refusal::profile_reads(clause.profile()).contains(&request.trace.kind()) {
         return early(ClauseDisposition::TraceRefused(Box::new(
             site.kind_mismatch(request.trace.kind()),
         )));
     }
+    let package = if observed_root { Some(request.package.package()) } else { package };
     let authenticated = match package
-        .map(|package| authenticate_bare_timed(package, request.name, request.trace, ctx))
+        .map(|package| authenticate_bare_trace(package, request.name, request.trace, observed_root, ctx))
         .transpose()
     {
         Ok(value) => value.flatten(),
         Err(disposition) => return early(*disposition),
     };
+    if matches!(request.trace, TraceInput::Finite(_)) {
+        return evaluate_finite_sampled(request, ctx, authenticated);
+    }
     let renamed = match indexed_samples(request.trace) {
         Ok(trace) => trace,
         Err(fault) => return early(ClauseDisposition::EvaluateFault(fault)),
@@ -1667,7 +1695,10 @@ fn evaluate_sampled(
             site.ledger_without_progress(),
         )));
     }
-    if let Some(refusal) = empty_trace_refusal(&site, trace) {
+    let empty_open_root = observed_root
+        && matches!(trace, TraceInput::Progressed { trace, progress, .. }
+            if trace.is_empty() && progress.scope == ProgressClosure::Open);
+    if let Some(refusal) = empty_trace_refusal(&site, trace).filter(|_| !empty_open_root) {
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
     let progressed = match package_window::progressed(clause, trace, ctx) {
@@ -1810,6 +1841,7 @@ fn evaluate_sampled(
 fn evaluate_finite_sampled(
     request: &PackageSampledRequest<'_>,
     ctx: &mut EvalContext<'_>,
+    authenticated: Option<super::AuthenticatedTemporalSelection>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     use fsl_replay_engine::package_finite_subject::{
         run_package_finite_subject, PackageFiniteSubjectRefusal as Refusal, PackageFiniteSubjectRun,
@@ -1839,7 +1871,7 @@ fn evaluate_finite_sampled(
         observed,
         samples: _samples,
     } = native;
-    finish_sampled(&context, request.trace, observed, ctx, None)
+    finish_sampled(&context, request.trace, observed, ctx, authenticated)
 }
 
 /// Keep the original condition/refusal, counterexample and post-diagnostic usage order.
@@ -1883,6 +1915,13 @@ fn finish_sampled(
     finished.counterexample = counterexample.map(Into::into);
     finished.refused_at = refused_at;
     finished.authenticated_temporal_selection = authenticated;
+    if let (Some(_), Some(Ok(Some(decisive)))) =
+        (fsl_eval::temporal::observed_root_atom(clause), observed.decisive)
+    {
+        super::trace_subject::observed_root_decisive_at(
+            context.key, decisive.atom, &mut finished, decisive.position.index(), ctx,
+        );
+    }
     Ok(finished)
 }
 
@@ -2312,7 +2351,10 @@ fn admit_and_evaluate(
     // FR-645: a trace with no position, or a lasso with no loop position, has
     // no observation to evaluate over.
     let empty = empty_trace_refusal(&site, trace);
-    if let Some(refusal) = empty {
+    let empty_observed_prefix = empty.is_some()
+        && fsl_eval::temporal::observed_root_atom(clause).is_some()
+        && matches!(trace, TraceInput::Progressed { progress, .. } if progress.scope == ProgressClosure::Open);
+    if let Some(refusal) = empty.filter(|_| !empty_observed_prefix) {
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
 
@@ -2368,6 +2410,9 @@ fn admit_and_evaluate(
             let origin = tape.map_or(0, |tape| tape.origin_stamp);
             let mut carried = admission.map(std::cell::RefCell::borrow_mut);
             let admitted_trace = match carried.as_deref_mut() {
+                _ if empty_observed_prefix => {
+                    Ok(Ok(Some(TimestampedTrace::empty_observed_prefix(&facts, assertion))))
+                }
                 Some(carried) => {
                     let (held, count) = carried.continue_trace(
                         base,
@@ -2997,6 +3042,15 @@ fn admit_and_evaluate(
         finished.refused_at = window.refused_at;
         finished.counterexample = counterexample.map(Into::into);
         finished.decisive = decisive;
+        if violated && fsl_eval::temporal::observed_root_atom(clause).is_some() {
+            if let Some(FiniteWindowReportView::Owned(window)) =
+                &finished.finite_window
+            {
+                if let Some(at) = window.support.first().map(|entry| entry.position) {
+                    super::trace_subject::observed_root_decisive(node, &mut finished, at, ctx);
+                }
+            }
+        }
         if accepted {
             finished.ledger = accepted_ledger.or_else(|| ledger.cloned());
         }

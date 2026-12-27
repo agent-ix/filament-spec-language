@@ -24,8 +24,8 @@ pub struct SourceRequest<'a, T> {
     pub(crate) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     pub(crate) selections: &'a [fsl_package_base::TemporalClockSelection],
     pub(crate) subject: T,
-    /// The route's bounds: the compilation runs under the same value limits
-    /// and cancellation as the checker that requested it.
+    /// The checker route's bounds. Compilation inherits their cancellation
+    /// handle and uses the published compile-time value limits.
     pub(crate) bounds: &'a filament_exact::Bounds,
 }
 

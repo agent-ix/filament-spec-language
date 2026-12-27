@@ -1225,6 +1225,9 @@ fn strict_projection_refusal(
                 },
             ))
         }
+        fsl_package::BareSelectionFailure::AmbiguousClaimName { .. } => {
+            ReplayRefusal::PackageRead(PackageReadRefusal::Malformed)
+        }
         fsl_package::BareSelectionFailure::Slot(failure) => match failure {
             fsl_package::SlotSelectionFailure::Fault(fault) => ReplayRefusal::Fault(fault),
             fsl_package::SlotSelectionFailure::Stopped(stop) => stop_refusal(ctx, stop),

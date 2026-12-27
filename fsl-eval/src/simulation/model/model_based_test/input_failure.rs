@@ -122,6 +122,9 @@ fn selection(original: &BareSelectionFailure) -> CatalogCode {
         BareSelectionFailure::Identity(_) | BareSelectionFailure::Equality(_) => {
             code(Code::UnknownRequiredFeature, "unsupported-feature")
         }
+        BareSelectionFailure::AmbiguousClaimName { .. } => {
+            code(Code::InvalidPackage, "invalid-value")
+        }
         BareSelectionFailure::Slot(_) => {
             code(Code::RuntimeInvariant, "established-invariant-broken")
         }

@@ -471,7 +471,7 @@ mod tests {
             let priority = u64::try_from(DEPTH - index).expect("fits") + 1;
             root = Some(node(
                 at(&format!("p{index:06}"), 0),
-                0,
+                (0, None),
                 priority,
                 None,
                 root,
@@ -489,7 +489,7 @@ mod tests {
         on_small_stack(|| {
             let list = right_spine();
             let last = at("q", 0);
-            let deeper = insert(list.root.as_ref(), last.clone(), last.stamp, 0);
+            let deeper = insert(list.root.as_ref(), last.clone(), (last.stamp, None), 0);
             let grown = CoveredList {
                 root: Some(deeper),
                 len: DEPTH + 1,
@@ -529,7 +529,7 @@ mod tests {
         on_small_stack(|| {
             let mut root = None;
             for index in 0..1_000_000_u64 {
-                root = Some(node(at("p", index), index, index, root, None));
+                root = Some(node(at("p", index), (index, None), index, root, None));
             }
             let shared = root.as_ref().and_then(|top| top.left.clone());
             drop(root);
@@ -548,7 +548,7 @@ mod tests {
             let (below, above) = split_recursive(held.right.as_ref(), at);
             let kept = node(
                 held.position.clone(),
-                held.ordinal,
+                (held.ordinal, held.order_key.clone()),
                 held.priority,
                 held.left.clone(),
                 below,
@@ -558,7 +558,7 @@ mod tests {
             let (below, above) = split_recursive(held.left.as_ref(), at);
             let kept = node(
                 held.position.clone(),
-                held.ordinal,
+                (held.ordinal, held.order_key.clone()),
                 held.priority,
                 above,
                 held.right.clone(),
@@ -573,23 +573,23 @@ mod tests {
         position: ObservedPosition,
         priority: u64,
     ) -> Arc<Node> {
-        let ordinal = position.stamp;
+        let order = (position.stamp, None);
         match link {
-            None => node(position, ordinal, priority, None, None),
+            None => node(position, order, priority, None, None),
             Some(held) if priority > held.priority => {
                 let (left, right) = split_recursive(Some(held), &position);
-                node(position, ordinal, priority, left, right)
+                node(position, order, priority, left, right)
             }
             Some(held) if key(&position) < key(&held.position) => node(
                 held.position.clone(),
-                held.ordinal,
+                (held.ordinal, held.order_key.clone()),
                 held.priority,
                 Some(insert_recursive(held.left.as_ref(), position, priority)),
                 held.right.clone(),
             ),
             Some(held) => node(
                 held.position.clone(),
-                held.ordinal,
+                (held.ordinal, held.order_key.clone()),
                 held.priority,
                 held.left.clone(),
                 Some(insert_recursive(held.right.as_ref(), position, priority)),
@@ -649,7 +649,7 @@ mod tests {
                 walked = Some(insert(
                     walked.as_ref(),
                     position.clone(),
-                    position.stamp,
+                    (position.stamp, None),
                     priority,
                 ));
                 expected = Some(insert_recursive(expected.as_ref(), position, priority));

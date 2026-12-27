@@ -2167,7 +2167,7 @@ impl Pass<'_, '_> {
             Some(reader) => IntervalReading::Timed(reader),
             None => IntervalReading::Steps { bounded: true },
         };
-        let operators = match checked_operators(formula, &reading, &mut causes) {
+        let operators = match checked_operators(formula, &reading, None, &mut causes) {
             Ok((operators, _)) => operators,
             Err(_) => {
                 refusals.push(broken("event-operators-checked"));
