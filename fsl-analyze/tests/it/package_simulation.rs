@@ -420,7 +420,7 @@ fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
     use std::num::NonZeroU64;
 
     use crate::analyze_cli_support::{with_admitted_analyze_for_test, Fr290};
-    use crate::counter::{document, package, universe, CounterStarts as _, CONTRACT};
+    use crate::counter::{document, package, unit_text, universe, CounterStarts as _, CONTRACT};
     use crate::shared_world::ModelDocuments;
     use filament_exact::Cancel;
     use fsl_analyze::analyze::document::{
@@ -454,10 +454,10 @@ fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
     }
 
     let source = document(false);
-    let package = package(
-        &source,
-        &format!("{CONTRACT}invariant Low using v on M::Counter at current {{ self.value <= 1 }}"),
-    );
+    let body =
+        format!("{CONTRACT}invariant Low using v on M::Counter at current {{ self.value <= 1 }}");
+    let package = package(&source, &body);
+    let unit = unit_text(&body);
     let mut documents = ModelDocuments::new(source);
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let registry = fsl_route::Registry::new();
@@ -497,7 +497,7 @@ fn supplied_sample_paths_use_the_ordinary_analyze_writer() {
         AnalyzeRun {
             package: &package,
             binding,
-            provision: SourceProvision::default(),
+            provision: SourceProvision::single(package.checker_record().source(), unit.as_bytes()),
             items,
             engines: &engines,
             limits,
