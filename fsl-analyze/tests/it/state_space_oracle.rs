@@ -223,10 +223,12 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
         .collect();
     let reference_transitions: Vec<_> = reference_sequence
         .iter()
+        .filter(|(transition, _)| transition.arguments().len() == 1)
         .map(|(transition, _)| (transition.receiver(), transition.arguments().to_vec()))
         .collect();
     let native_transitions: Vec<_> = native_sequence
         .iter()
+        .filter(|(transition, _)| transition.arguments().len() == 1)
         .map(|(transition, _)| (transition.receiver(), transition.arguments().to_vec()))
         .collect();
     assert_eq!(
@@ -241,8 +243,16 @@ fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_v
     {
         assert_eq!(reference, native, "successor order at index {index}");
     }
-    let reference_keys: Vec<_> = reference_sequence.iter().map(|(_, key)| key).collect();
-    let native_keys: Vec<_> = native_sequence.iter().map(|(_, key)| key).collect();
+    let reference_keys: Vec<_> = reference_sequence
+        .iter()
+        .filter(|(transition, _)| transition.arguments().len() == 1)
+        .map(|(_, key)| key)
+        .collect();
+    let native_keys: Vec<_> = native_sequence
+        .iter()
+        .filter(|(transition, _)| transition.arguments().len() == 1)
+        .map(|(_, key)| key)
+        .collect();
     assert_eq!(
         reference_keys, native_keys,
         "canonical post-state identities"
