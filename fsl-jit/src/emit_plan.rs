@@ -84,7 +84,6 @@ pub(crate) fn emit<'g>(
             identities: &identities,
             ids: &ids,
             targets,
-            shim: shim.id(),
             literal_shim: shim.literal(),
             check_native_shim: shim.check_native(),
             integer_arithmetic_shim: shim.integer_arithmetic(),
@@ -246,7 +245,6 @@ struct Emit<'b, 'm, 'g> {
     ids: &'m [FuncId],
     current: FuncId,
     targets: SigRef,
-    shim: FuncId,
     literal_shim: FuncId,
     check_native_shim: FuncId,
     integer_arithmetic_shim: FuncId,
@@ -1729,15 +1727,7 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
                 }
             };
         }
-        let index = i64::try_from(id).map_err(|_| fault("jit-plan-op-index"))?;
-        let function = self
-            .module
-            .declare_func_in_func(self.shim, self.builder.func);
-        let index = self.builder.ins().iconst(types::I64, index);
-        let call = self.builder.ins().call(function, &[self.ctx, index, a, b]);
-        let value = self.builder.inst_results(call)[0];
-        self.leave_on_failure();
-        Ok(value)
+        Err(fault("jit-plan-operation-has-typed-shim"))
     }
 
     fn typed_call<T: Send + Sync + 'g>(
