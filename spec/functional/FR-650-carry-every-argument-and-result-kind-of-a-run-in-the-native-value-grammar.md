@@ -48,31 +48,40 @@ relationships:
 
 ## Description
 
-A public run request supplies function arguments as JSON, and a public run
-result reports the value a function returned as JSON. Both SHALL use FSpec
-FR-181's tagged canonical values under "Canonical command boundary" below;
-a Population argument retains the separate `{"population":P}` selection.
-Every value of every declared type that has an FSpec FR-181 typed canonical
-form can be passed as an argument and returned as a result. A completed
-value can be passed back unchanged as an argument of a later run, so a
-caller can chain runs, and consumers of the standard envelope (FSpec
-FR-550) and an FSL public run document read the same values.
+A public run request supplies function arguments as JSON in FSpec FR-181's
+tagged canonical forms, and a public run result reports the value a function
+returned in FR-286's run-value form, specified below. A Population argument
+retains the separate `{"population":P}` selection. Every value of every
+declared type that has an FR-181 typed canonical form can be passed as an
+argument and returned in its corresponding run-value form. To chain runs, a
+caller converts the completed run value to the FR-181 canonical argument form
+for the next function's declared parameter type, preserving the represented
+value; the result JSON is not itself an argument form. Consumers of the
+standard envelope (FSpec FR-550) and an FSL public run document read the same
+run-value result.
 
 The **native run value form** below is FR-106's closed value grammar with
 tuple, union-payload, identity-reference and population forms added. It is
 the internal admission representation and the contract of the separately
 exposed spine and clause readers. It SHALL NOT be accepted as an alternative
-to canonical values at the public command boundary. Its correspondence to
+to FR-181 argument values at the public command boundary. Its correspondence to
 FSpec FR-181 remains ADR-034 CS-2's one-to-one mapping.
 
-The public canonical boundary applies to:
+The FR-181 canonical argument boundary applies to:
 
 - each `value` of `call.arguments` in a native-run/1 request (FR-100);
 - each `value` of the `arguments` of FR-312's `function` selection and of
-  FR-651's `call` selection;
-- the `value` of a completed `outcome` in `spine-run-result/1` (FR-100), and
-  the `value` of a completed `execute` result in `filament-outcome/1`
-  (FR-286).
+  FR-651's `call` selection.
+
+Completed values in `spine-run-result/1` (FR-100) and `filament-outcome/1`
+(FR-286) use the run-value form. Chaining maps that result form back to the
+FR-181 form required at the next argument boundary, by declared type and
+without changing the represented value. For example, run value
+`{"integer":"7"}` maps to argument `{"type":"integer","value":"7"}`;
+a sequence maps recursively from `{"sequence":[V, ...]}` to FR-181's tagged
+sequence form; and a run-value reference maps its structural universe and
+effective type plus UTF-8 identity bytes to FR-181's `universe`,
+`object_type` and lowercase-hex `identity` fields.
 
 ## Inputs
 
@@ -92,21 +101,22 @@ The public canonical boundary applies to:
 ### Canonical command boundary
 
 The public `fsl_command::command::run` family SHALL read function-call
-arguments and write completed call values in FSpec FR-181's tagged canonical
-form. Integers carry `{"type":"integer","value":"5"}`, Booleans
-carry `{"type":"boolean","value":true}`, Text carries
+arguments in FSpec FR-181's tagged canonical form and write completed call
+values in FR-286's run-value form. Integer arguments carry
+`{"type":"integer","value":"5"}`, Boolean arguments carry
+`{"type":"boolean","value":true}`, Text arguments carry
 `{"type":"text","value":"hello"}`, and collections carry their
 `type` and `elements`. The command SHALL refuse the untagged native forms
 and bare integer shorthand; it SHALL NOT retry them through another reader.
 
-This boundary SHALL retain the declared type's existing admission: exact
+Argument admission SHALL retain the declared type's existing rules: exact
 integers have no machine-integer ceiling, rational `4/6` admits as `2/3`,
-and an unordered supplied set is admitted before its canonical writer
-orders its elements. Unknown members, domain and cardinality violations,
-snapshot reference admission, and resource limits retain their existing
-refusal or incomplete category. A Population argument retains its native
+and an unordered supplied set is admitted before the result writer orders
+its elements. Unknown members, domain and cardinality violations, snapshot
+reference admission, and resource limits retain their existing refusal or
+incomplete category. A Population argument retains its native
 `{"population":P}` selection because a population has no FR-181 value
-form; its returned members use the canonical set and reference forms.
+form; its result is a run-value set of run-value references to its members.
 
 Canonical reference argument conversion and execution SHALL borrow the same
 supplied-value run, retaining its bounds, original argument index and
@@ -116,9 +126,9 @@ visit limits at `reference.catalog` or `reference.result`. Snapshot admission
 SHALL retain each model's original owner; selecting a declaration SHALL NOT
 substitute the first model's owner or create a fresh allowance. A stop SHALL
 preserve its typed cause and needed amount without reporting a kernel charge
-point. With no snapshot, canonical output SHALL NOT spend model-normalization visits
-or construct a reference catalog; its borrowed writer retains physical
-allocation admission.
+point. With no snapshot, run-value output SHALL NOT spend
+model-normalization visits or construct a reference catalog; its borrowed
+writer retains physical allocation admission.
 
 The native forms below remain the internal admission representation and
 the contract of the separately exposed spine and clause readers. They are
@@ -151,16 +161,17 @@ For a declared type, the run value form is:
 | an enumeration or variant type | FR-360's variant form `{"variant": {"type": I, "case": C}}` |
 | a union case with components | `{"variant": {"type": I, "case": C, "components": [V, ...]}}` |
 | `Reference<T>` | `{"reference": {"population": P, "key": K}}` or `{"reference": {"universe": U, "type": T, "object_identity": O}}` |
-| a population | `{"population": P}` as an argument; as a result, the `set` form of its members' references |
+| a population | `{"population": P}` as an argument; as a result, the run-value `set` form of its members' references |
 | an alias | the form of its target type |
 
 `V` is a value of the run value form for the element, field, component or
 payload type. `I` names the declaration: the declared name as the unit writes
 it for a declaration of the unit's own source (FR-569), and the `ix://`
 declaration identity for a model declaration, by FR-106's naming rule for
-populations and object types, spelled as "Identity spellings" below states;
-the writer writes the same spelling admission accepts, so a written value
-reads back unchanged.
+populations and object types, spelled as "Identity spellings" below states.
+The run-value spelling names that declaration; mapping the result to an
+FR-181 argument resolves to the same declaration even where the wire forms
+differ.
 
 The forms this requirement adds to FR-106's grammar are these:
 
@@ -185,8 +196,10 @@ The forms this requirement adds to FR-106's grammar are these:
   "object_identity": O}` names an object by its FSpec FR-204 identity
   triple: `U` the UniverseId, `T` the most-specific EffectiveId and `O` the
   exact nonempty UTF-8 object identity, spelled as "Identity spellings"
-  below states. It is the form a completed Reference result is written in,
-  so a result can be passed back as an argument. The payload `{"population": P,
+  below states. It is the form a completed Reference result is written in.
+  To use that result as an argument, map it to FR-181's canonical reference
+  form, spelling the same identity bytes as lowercase hexadecimal. The
+  payload `{"population": P,
   "key": K}` names an object by its population and key in the call's
   snapshot, as FR-106 and FR-109 do.
 - **Population argument.** `{"population": P}` names a population of the
@@ -228,8 +241,8 @@ identity of FSpec FR-201, never a digest, a hash or a hex rendering of one:
 a structural identity has no fixed-width text, and FSpec FR-201 forbids
 deriving one from a hash. Each is derived from the compiled package's own
 identity values, so the writer and admission use one function pair per
-identity, and a written identity reads back to the identity it was written
-from.
+identity. The run-value spelling and the corresponding FR-181 argument
+spelling map to that same structural identity.
 
 - **Universe.** `U` is the UniverseId's NodeId written as the JSON object
   `{"package": S, "path": [...], "ordinal": N}`: `package` the package
@@ -281,8 +294,9 @@ FR-100's `foreign_reference`/`foreign-universe`.
   value at any nesting depth through the shared reader (FR-261), bounded
   only by the request's byte limit and the values-per-document setting, and
   the writer writes a completed value at any depth in full, without a
-  recursion limit, truncation or a depth refusal. A result whose run value
-  form nests more than 100 JSON levels is written and reads back unchanged.
+  recursion limit, truncation or a depth refusal. A result whose run-value
+  form nests more than 100 JSON levels is written in full; a later caller
+  maps it recursively to FR-181 argument form to chain another run.
 - `null` is not a value of the run value form. A record field whose value is
   JSON `null` refuses `invalid_runtime_input`/`wrong-value-kind` at
   `/record/fields/<name>`, as does `null` at any other value position
@@ -414,11 +428,13 @@ top-level population never refuses with it.
 
 These examples exercise the public command's canonical boundary. The native
 forms above remain the separate internal reader contract. `Nc`, `Np` and
-`Nt` below are the canonical declaration names of `Color`, `P` and `Tp`
-from the compiled identity fixture, as written in the canonical results of
+`Nt` below are the declaration names of `Color`, `P` and `Tp`
+from the compiled identity fixture, as written in the run-value results of
 functions returning `Color::Green`, `P{x: 1, y: 2}` and `Tp(2, 1)`.
 
-The **identity fixture** is this unit, each function returning its argument:
+The **identity fixture** is this unit, each function returning its argument.
+Its argument column uses FR-181 forms; its completed-value column uses the
+run-value forms defined above:
 
 ```fsl
 language "ix:native" edition "1-draft";
@@ -448,49 +464,49 @@ function id_opt using v(a: Option<Int[0, 9]>): Option<Int[0, 9]> pure { a }
 
 | Function | Argument `value` | Completed `value` |
 | --- | --- | --- |
-| `id_bool` | `{"type":"boolean","value":true}` | the same |
-| `id_big` | `{"type":"integer","value":"1267650600228229401496703205376"}` | the same |
-| `id_big` | `{"type":"integer","value":"7"}` | the same |
-| `id_rat` | `{"type":"rational","numerator":"4","denominator":"6"}` | `{"type":"rational","numerator":"2","denominator":"3"}` |
-| `id_dec` | `{"type":"decimal","coefficient":"150","scale":"2"}` | the same |
-| `id_flt` | `{"type":"float64","bits":"3ff0000000000000"}` | the same |
-| `id_str` | `{"type":"string","value":"abc"}` | the same |
-| `id_txt` | `{"type":"text","value":"é"}` | `{"type":"text","value":"é"}` |
-| `id_enum` | `{"type":"enum","name":Nc,"member":"Green"}` | the same |
-| `id_rec` | `{"type":"record","name":Np,"fields":[{"name":"x","value":{"type":"integer","value":"1"}},{"name":"y","value":{"type":"integer","value":"2"}}]}` | the same |
-| `id_tup` | `{"type":"tuple","name":Nt,"components":[{"type":"integer","value":"2"},{"type":"integer","value":"1"}]}` | the same |
-| `id_seq` | `{"type":"sequence","elements":[{"type":"integer","value":"1"},{"type":"integer","value":"1"}]}` | the same |
-| `id_set` | `{"type":"set","elements":[{"type":"integer","value":"3"},{"type":"integer","value":"1"}]}` | `{"type":"set","elements":[{"type":"integer","value":"1"},{"type":"integer","value":"3"}]}` |
-| `id_opt` | `{"type":"option","value":{"type":"integer","value":"3"}}` | the same |
-| `id_opt` | `{"type":"option","value":null}` | the same |
+| `id_bool` | `{"type":"boolean","value":true}` | `{"boolean":true}` |
+| `id_big` | `{"type":"integer","value":"1267650600228229401496703205376"}` | `{"integer":"1267650600228229401496703205376"}` |
+| `id_big` | `{"type":"integer","value":"7"}` | `{"integer":"7"}` |
+| `id_rat` | `{"type":"rational","numerator":"4","denominator":"6"}` | `{"kind":"rational","numerator":"2","denominator":"3"}` |
+| `id_dec` | `{"type":"decimal","coefficient":"150","scale":"2"}` | `{"kind":"decimal","coefficient":"150","scale":"2"}` |
+| `id_flt` | `{"type":"float64","bits":"3ff0000000000000"}` | `{"kind":"float64","bits":"3ff0000000000000"}` |
+| `id_str` | `{"type":"string","value":"abc"}` | `{"kind":"string","text":"abc"}` |
+| `id_txt` | `{"type":"text","value":"é"}` | `{"kind":"text","text":"é"}` |
+| `id_enum` | `{"type":"enum","name":Nc,"member":"Green"}` | `{"variant":{"type":Nc,"case":"Green"}}` |
+| `id_rec` | `{"type":"record","name":Np,"fields":[{"name":"x","value":{"type":"integer","value":"1"}},{"name":"y","value":{"type":"integer","value":"2"}}]}` | `{"record":{"type":Np,"fields":{"x":{"integer":"1"},"y":{"integer":"2"}}}}` |
+| `id_tup` | `{"type":"tuple","name":Nt,"components":[{"type":"integer","value":"2"},{"type":"integer","value":"1"}]}` | `{"tuple":{"type":Nt,"components":[{"integer":"2"},{"integer":"1"}]}}` |
+| `id_seq` | `{"type":"sequence","elements":[{"type":"integer","value":"1"},{"type":"integer","value":"1"}]}` | `{"sequence":[{"integer":"1"},{"integer":"1"}]}` |
+| `id_set` | `{"type":"set","elements":[{"type":"integer","value":"3"},{"type":"integer","value":"1"}]}` | `{"set":[{"integer":"1"},{"integer":"3"}]}` |
+| `id_opt` | `{"type":"option","value":{"type":"integer","value":"3"}}` | `{"present":{"integer":"3"}}` |
+| `id_opt` | `{"type":"option","value":null}` | `{"absent":{}}` |
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-650-AC-1 | Through the public `run` command, each row of the canonical identity-fixture table, as a native-run/1 `call` of its function with its argument `value`, returns one `spine-run-result/1` document whose `outcome` is `{"kind": "completed", "value": V}` with `V` the row's canonical completed value, exit 0. | Test (TC-1700) |
-| FR-650-AC-2 | `id_big` called with `{"type":"integer","value":"9223372036854775808"}` completes with that same canonical value, exit 0. The `value`s `9223372036854775808` (a bare JSON integer above the signed 64-bit range), `1`, `"7"`, `1.5`, `true`, `null` and `[1]` each refuse `invalid-request` at stage `request`, exit 20, no result document, naming `/call/arguments/0/value`. | Test (TC-1701) |
+| FR-650-AC-1 | Through the public `run` command, each row of the canonical identity-fixture table, as a native-run/1 `call` of its function with its argument `value`, returns one `spine-run-result/1` document whose `outcome` is `{"kind": "completed", "value": V}` with `V` the row's completed value in its run-value form, exit 0. | Test (TC-1700) |
+| FR-650-AC-2 | `id_big` called with `{"type":"integer","value":"9223372036854775808"}` completes with run value `{"integer":"9223372036854775808"}`, exit 0. The `value`s `9223372036854775808` (a bare JSON integer above the signed 64-bit range), `1`, `"7"`, `1.5`, `true`, `null` and `[1]` each refuse `invalid-request` at stage `request`, exit 20, no result document, naming `/call/arguments/0/value`. | Test (TC-1701) |
 | FR-650-AC-3 | Over the canonical identity-fixture table, each refuses at stage `call`, exit 20, no result document, with `details.position` 0 and the `details.path` given; codes not otherwise stated are `invalid_runtime_input`: `id_str` with `{"type":"text","value":"a"}`, `wrong-value-kind`, `""`; `id_rec` with `fields` lacking the `y` entry, `invalid-value`, `/fields`; `id_rec` with an extra third field entry named `z`, `invalid-value`, `/fields`; `id_enum` with member `Blue`, `invalid-value`, `/member`; `id_rat` with denominator `"0"`, `invalid-value`, `""`; `id_set` with `elements` containing integer `1` twice, `duplicate-member`, `/elements/1`; `id_seq` with four elements, `cardinality_out_of_bound`/`above-maximum`, `""`; `id_tup` with one component, `invalid-value`, `/components`; `id_bool` with `{"type":"integer","value":"2"}`, `wrong-value-kind`, `""`. | Test (TC-1702) |
-| FR-650-AC-4 | Over FR-109-AC-4's `sameIdentity` unit as a native-run/1 `call` whose `snapshot` is the distinct-identities current snapshot: `a` and `b` are FR-181 canonical references to `root` and `child`, carrying a structural `universe` node id, an `object_type` effective declaration identity and `identity` `"726f6f74"` and `"6368696c64"` respectively; the call completes `{"type":"boolean","value":false}`, exit 0. The corresponding canonical reference to `ghost` (`identity` `"67686f7374"`) as `b` refuses `dangling_reference`/`absent-target-in-complete-population` at stage `call` with `details.position` 1, exit 20; the first request with `snapshot` removed refuses `invalid_runtime_input`/`missing-member` at stage `call`, `details.position` 0, `details.path` `/call/snapshot`, exit 20. A function over a Population parameter called with `{"population": P}` binds that population with the parameter's declared maximum and completes; with a population the snapshot does not hold it refuses `invalid_runtime_input`/`wrong-role-mapping` at stage `call`. | Test (TC-1703) |
-| FR-650-AC-5 | TC-792's present lookup, run from a native-run/1 file request whose `call.snapshot` holds the looked-up object, completes with `{"type":"reference","universe":U,"object_type":T,"identity":O}`, where `U` is the structural universe declaration node id, `T` is the object's effective declaration identity and `O` is the lowercase hex encoding of the returned reference's exact identity bytes, exit 0; passing that completed value unchanged as the argument of a function `function same using v(r: Reference<T>): Reference<T> pure { r }` in the same request shape completes with the identical value. | Test (TC-1704) |
+| FR-650-AC-4 | Over FR-109-AC-4's `sameIdentity` unit as a native-run/1 `call` whose `snapshot` is the distinct-identities current snapshot: `a` and `b` are FR-181 canonical references to `root` and `child`, carrying a structural `universe` node id, an `object_type` effective declaration identity and `identity` `"726f6f74"` and `"6368696c64"` respectively; the call completes with run value `{"boolean":false}`, exit 0. The corresponding canonical reference to `ghost` (`identity` `"67686f7374"`) as `b` refuses `dangling_reference`/`absent-target-in-complete-population` at stage `call` with `details.position` 1, exit 20; the first request with `snapshot` removed refuses `invalid_runtime_input`/`missing-member` at stage `call`, `details.position` 0, `details.path` `/call/snapshot`, exit 20. A function over a Population parameter called with `{"population": P}` binds that population with the parameter's declared maximum and completes; with a population the snapshot does not hold it refuses `invalid_runtime_input`/`wrong-role-mapping` at stage `call`. | Test (TC-1703) |
+| FR-650-AC-5 | TC-792's present lookup, run from a native-run/1 file request whose `call.snapshot` holds the looked-up object, completes with run value `{"reference":{"universe":U,"type":T,"object_identity":O}}`, where `U` is the structural universe declaration node id, `T` is the object's effective declaration identity and `O` is the returned reference's exact UTF-8 identity bytes, exit 0. To chain it through `function same using v(r: Reference<T>): Reference<T> pure { r }` with the same snapshot, the caller maps this to FR-181 argument `{"type":"reference","universe":U,"object_type":T,"identity":H}`, where `H` is the lowercase hex encoding of `O`; the second completed result has the same run value as the first. | Test (TC-1704) |
 | FR-650-AC-6 | From source, a unit declaring `function gives using v(): Sequence<Population<Config::ConfigVersion>[1]>[0, 1] pure { [] }`, or `function takes using v(a: Sequence<Population<Config::ConfigVersion>[1]>[0, 1]): Boolean pure { true }`, over the ConfigVersion model refuses at S3 `ill_typed`/`operator-ineligible`, category refusal, exit 20, and reaches no call. A native-run/1 request whose `package` member selects the fixture package `tests/fixtures/population-collection.checked-package.json` (the compiled ConfigVersion package with the result type of its function `gives`, and the parameter type of its function `takes`, rewritten to that collection type, as an IR producer can write them) refuses `unknown_required_feature`/`unsupported-feature` at stage `call`, exit 21, before any call, with `details` `{"function": "gives"}` for `gives` and `{"position": 0}` for `takes`. A function whose parameter or result type is `Quantity<s>`, `Map<String, Int[0, 9]>[0, 2]`, `Reference<Config::ConfigVersion>` or a top-level population does not refuse `unknown_required_feature`. | Test (TC-1705) |
 | FR-650-AC-16 | The run stage reads every parameter and result type through one exhaustive match over `ValueType` with no wildcard arm, each arm yielding the type's run value form or, only for a type holding a population below the top level, the `unknown_required_feature`/`unsupported-feature` refusal at stage `call`, exit 21, with `details` `{"position": P}` for a parameter and `{"function": "<the function string>"}` for a result, before any call. | Inspection (TC-2380) |
 | FR-650-AC-17 | `function id_imap using v(a: Map<Integer, Population<Config::ConfigVersion>[4]>[0, 2]): Map<Integer, Population<Config::ConfigVersion>[4]>[0, 2] pure { a }` is called with two entries given in the order key 10 then key 9, each value an identity reference. A first-reference search of the Map visits the reference under key 9 before the reference under key 10 (mathematical key order, although the run form array sorts `{"integer":"10"}` before `{"integer":"9"}` by RFC 8785 bytes). | Test (TC-2950) |
 | FR-650-AC-7 | The public run command's FR-312 `function` selection admits canonical arguments: FR-109-AC-4's `sameIdentity` with `a` and `b` both FR-181 canonical references to `child` reports `success`, `truth: true`, exit 0; a Boolean claim `function short using v(t: Text[0, 8; nfc]): Boolean pure { size(t) < 3 }` selected with `t` `{"type":"text","value":"ab"}` over the same snapshot reports `success`. | Test (TC-1706) |
-| FR-650-AC-8 | The `execute` outcome (FR-286) of FR-100-AC-1's `seven` carries `result` `{"kind":"completed","value":{"type":"integer","value":"7"}}`, and of `id_rec` with the table's canonical record argument `result` `{"kind":"completed","value":V}` with `V` that record; each `value` equals the `spine-run-result/1` document's for the same request. | Test (TC-1707) |
-| FR-650-AC-9 | Over FR-650-AC-5's `same` and the healthy current snapshot, a canonical reference to `child` completes as `{"type":"reference","universe":U,"object_type":T,"identity":"6368696c64"}`. `U` is a structural checked-package node id with exactly `package`, `path` and `ordinal` (a JSON integer), naming the least root type's declaration. `T` is FSpec FR-181-AC-21's effective declaration identity with exactly `owner_effective_type` and `original`; for `ConfigVersion`, its owner is `null` and its original is exactly `{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"}`. Passed back unchanged, the reference completes with the identical value. Replacing `universe` with a string of 64 lowercase hexadecimal characters refuses `invalid_runtime_input`/`wrong-value-kind`, message `reference conversion MalformedWire at /universe`, with `details` exactly `{"path":"/universe"}`; adding `x` to `object_type` refuses the same code and cause, message `reference conversion MalformedWire at /object_type`, with `details` exactly `{"path":"/object_type"}`. Each refusal is at stage `call`, exit 20, with no result document. | Test |
-| FR-650-AC-10 | Over a unit declaring `dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;`, let `Ums` and `Us` be the canonical unit strings written by zero-argument functions returning `3 ms / 2` and `1 s`. Calling `function id_q using v(a: Quantity<ms>): Quantity<ms> pure { a }` with `{"type":"decimal","coefficient":"150","scale":"2","unit":Ums}` completes `{"type":"rational","numerator":"3","denominator":"2","unit":Ums}`, exit 0; substituting `Us` refuses `invalid_runtime_input`/`wrong-value-kind` at `/unit`, stage `call`, exit 20. For an already checked identity function whose parameter and result carry the bounded quantity type from `0 ms` through `10 ms`, the canonical rational form with `unit` `Ums`, denominator `"1"` and numerator `"10"` completes unchanged; numerator `"11"` refuses `invalid_runtime_input`/`invalid-value` at `/magnitude`, stage `call`, exit 20. | Test |
-| FR-650-AC-11 | `function id_map using v(a: Map<String, Int[0, 9]>[0, 2]): Map<String, Int[0, 9]>[0, 2] pure { a }` called with `{"type":"map","entries":[{"key":{"type":"string","value":"b"},"value":{"type":"integer","value":"2"}},{"key":{"type":"string","value":"a"},"value":{"type":"integer","value":"1"}}]}` completes with the same entries ordered `a` then `b`, exit 0. It refuses, at stage `call`, exit 20: the key `a` given twice, `invalid_runtime_input`/`duplicate-member` at `/entries/1/key`; three entries, `cardinality_out_of_bound`/`above-maximum` at `""`; an entry without `value`, `invalid_runtime_input`/`missing-member` at `/entries/0`; an entry with a member `extra`, `invalid_runtime_input`/`unknown-member` at `/entries/0/extra`. A `text`-tagged key in this `Map<String, ...>` refuses `invalid_runtime_input`/`wrong-value-kind` at `/entries/0/key`. | Test |
-| FR-650-AC-12 | Over the ConfigVersion model extended with variant type `ix://example/config-version/Tier` (cases `Gold`, `Silver`) and record value type `ix://example/config-version/Stamp` (one required `Integer` field `n`), let `Nt` and `Ns` be the canonical declaration-name strings written by zero-argument functions returning `Config::Tier::Gold` and `Config::Stamp{n: 3}`. Calling `id_tier` (`Config::Tier` to itself) with `{"type":"enum","name":Nt,"member":"Gold"}`, and `id_stamp` (`Config::Stamp` to itself) with `{"type":"record","name":Ns,"fields":[{"name":"n","value":{"type":"integer","value":"3"}}]}`, each completes with its argument unchanged, exit 0. `id_tier` with `name` `"Tier"` refuses `invalid_runtime_input`/`wrong-value-kind` at `/name`, and with `member` `"variant/Tier-Gold"` refuses `invalid_runtime_input`/`invalid-value` at `/member`, each at stage `call`, exit 20. | Test |
-| FR-650-AC-13 | A function returning its argument of a type nesting `Sequence<...>[0, 1]` 60 levels deep around `Int[0, 1]`, called with `{"type":"integer","value":"1"}` nested in `{"type":"sequence","elements":[V]}` once per level, completes with the identical value, more than 100 JSON levels deep, exit 0, with no depth refusal. For `record P { x: Int[0, 9]; y: Int[0, 9]; }`, let `Np` be the canonical declaration name written by a function returning `P{x: 1, y: 2}`. Calling `id_rec` with `{"type":"record","name":Np,"fields":[{"name":"x","value":{"type":"integer","value":"1"}},{"name":"y","value":null}]}` refuses `invalid_runtime_input`/`wrong-value-kind` at `/fields/1/value`, stage `call`, exit 20. Identity functions over String, Bytes and JsonObject complete unchanged for `{"type":"string","value":"ready"}`, `{"type":"bytes","value":"00ff"}` and `{"type":"json_object","value":"{\"a\":1,\"b\":[true,null]}"}` respectively, including the empty String and Bytes and the JsonObject values `"x"` and `[]` in their canonical string payloads. A String given as `{"type":"text","value":"ready"}` refuses `invalid_runtime_input`/`wrong-value-kind` at `""`; Bytes or JsonObject with a `text` member in place of `value` refuses `invalid_runtime_input`/`unknown-member` at `/text`, stage `call`, exit 20. An argument of 500 nested records is read on a 512 KiB stack through a `call`, a `function` selection and `items`, each completing with exit 0. | Test |
-| FR-650-AC-14 | Over the healthy current snapshot, `function members using v(p: Population<Config::ConfigVersion>[4]): Population<Config::ConfigVersion>[4] pure { p }` called with `{"population":P}` completes `{"type":"set","elements":[R1,R2]}`, exit 0. `R1` and `R2` are the FR-181 canonical reference forms of `root` and `child`, with `identity` `"726f6f74"` and `"6368696c64"`, ordered ascending by each reference's RFC 8785 bytes. | Test |
-| FR-650-AC-15 | Over the healthy current snapshot, `sameIdentity` called with `a` a canonical reference whose `universe` is replaced by `{"package":"other/package","path":["ConfigVersion"],"ordinal":0}` refuses `foreign_reference`/`foreign-universe` at stage `call`, exit 20, message `reference conversion IncompatibleUniverse at /universe`, with `details` exactly `{"path":"/universe"}` and no result document. An FR-651 `items` request whose `call` selection of `sameIdentity` names the healthy current snapshot's observation key as `snapshot`, with `a` and `b` both canonical references to `child`, completes `{"kind":"completed","value":{"type":"boolean","value":true}}` in that item's `result.outcome`, exit 0. | Test |
-| FR-650-AC-18 | Through the public run command, canonical Integer, Boolean, Text, Sequence and Set arguments complete with canonical values; a 23-digit integer remains exact, `4/6` completes as `2/3`, an empty sequence and one at its maximum retain order, and a set supplied as 3 then 1 completes as 1 then 3. A call with no arguments also writes its result canonically. | Test |
+| FR-650-AC-8 | The `execute` outcome (FR-286) of FR-100-AC-1's `seven` carries `result` `{"kind":"completed","value":{"integer":"7"}}`, and of `id_rec` with the table's FR-181 canonical record argument carries `result` `{"kind":"completed","value":{"record":{"type":Np,"fields":{"x":{"integer":"1"},"y":{"integer":"2"}}}}}`; each `value` equals the `spine-run-result/1` document's run-value form for the same request. | Test (TC-1707) |
+| FR-650-AC-9 | Over FR-650-AC-5's `same` and the healthy current snapshot, an FR-181 canonical reference to `child` completes as run value `{"reference":{"universe":U,"type":T,"object_identity":"child"}}`. `U` is a structural checked-package node id with exactly `package`, `path` and `ordinal` (a JSON integer), naming the least root type's declaration. `T` is FSpec FR-181-AC-21's effective declaration identity with exactly `owner_effective_type` and `original`; for `ConfigVersion`, its owner is `null` and its original is exactly `{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"}`. Mapping this result to FR-181 form and passing it back completes with the same run value. Replacing `universe` with a string of 64 lowercase hexadecimal characters in the argument refuses `invalid_runtime_input`/`wrong-value-kind`, message `reference conversion MalformedWire at /universe`, with `details` exactly `{"path":"/universe"}`; adding `x` to `object_type` refuses the same code and cause, message `reference conversion MalformedWire at /object_type`, with `details` exactly `{"path":"/object_type"}`. Each refusal is at stage `call`, exit 20, with no result document. | Test |
+| FR-650-AC-10 | Over a unit declaring `dimension Time; unit s : Time = rational(1, 1); unit ms : Time = rational(1, 1000) * s;`, let `Ums` and `Us` be the canonical unit strings written by zero-argument functions returning `3 ms / 2` and `1 s`. Calling `function id_q using v(a: Quantity<ms>): Quantity<ms> pure { a }` with FR-181 argument `{"type":"decimal","coefficient":"150","scale":"2","unit":Ums}` completes with run value `{"kind":"quantity","unit":Ums,"magnitude":{"kind":"rational","numerator":"3","denominator":"2"}}`, exit 0; substituting `Us` refuses `invalid_runtime_input`/`wrong-value-kind` at `/unit`, stage `call`, exit 20. For an already checked identity function whose parameter and result carry the bounded quantity type from `0 ms` through `10 ms`, the FR-181 canonical rational argument with `unit` `Ums`, denominator `"1"` and numerator `"10"` completes with the corresponding normalized run-value quantity; numerator `"11"` refuses `invalid_runtime_input`/`invalid-value` at `/magnitude`, stage `call`, exit 20. | Test |
+| FR-650-AC-11 | `function id_map using v(a: Map<String, Int[0, 9]>[0, 2]): Map<String, Int[0, 9]>[0, 2] pure { a }` called with `{"type":"map","entries":[{"key":{"type":"string","value":"b"},"value":{"type":"integer","value":"2"}},{"key":{"type":"string","value":"a"},"value":{"type":"integer","value":"1"}}]}` completes with run value `{"map":[{"key":{"kind":"string","text":"a"},"value":{"integer":"1"}},{"key":{"kind":"string","text":"b"},"value":{"integer":"2"}}]}`, exit 0. It refuses, at stage `call`, exit 20: the key `a` given twice, `invalid_runtime_input`/`duplicate-member` at `/entries/1/key`; three entries, `cardinality_out_of_bound`/`above-maximum` at `""`; an entry without `value`, `invalid_runtime_input`/`missing-member` at `/entries/0`; an entry with a member `extra`, `invalid_runtime_input`/`unknown-member` at `/entries/0/extra`. A `text`-tagged key in this `Map<String, ...>` refuses `invalid_runtime_input`/`wrong-value-kind` at `/entries/0/key`. | Test |
+| FR-650-AC-12 | Over the ConfigVersion model extended with variant type `ix://example/config-version/Tier` (cases `Gold`, `Silver`) and record value type `ix://example/config-version/Stamp` (one required `Integer` field `n`), let `Nt` and `Ns` be the canonical declaration-name strings written by zero-argument functions returning `Config::Tier::Gold` and `Config::Stamp{n: 3}`. Calling `id_tier` (`Config::Tier` to itself) with `{"type":"enum","name":Nt,"member":"Gold"}`, and `id_stamp` (`Config::Stamp` to itself) with `{"type":"record","name":Ns,"fields":[{"name":"n","value":{"type":"integer","value":"3"}}]}`, each completes with its corresponding run-value variant or record form, exit 0. `id_tier` with `name` `"Tier"` refuses `invalid_runtime_input`/`wrong-value-kind` at `/name`, and with `member` `"variant/Tier-Gold"` refuses `invalid_runtime_input`/`invalid-value` at `/member`, each at stage `call`, exit 20. | Test |
+| FR-650-AC-13 | A function returning its argument of a type nesting `Sequence<...>[0, 1]` 60 levels deep around `Int[0, 1]`, called with `{"type":"integer","value":"1"}` nested in `{"type":"sequence","elements":[V]}` once per level, completes with the semantically identical run value, more than 100 JSON levels deep, exit 0, with no depth refusal. A caller chaining that result maps every sequence and integer recursively to FR-181's tagged argument form. For `record P { x: Int[0, 9]; y: Int[0, 9]; }`, let `Np` be the canonical declaration name written by a function returning `P{x: 1, y: 2}`. Calling `id_rec` with `{"type":"record","name":Np,"fields":[{"name":"x","value":{"type":"integer","value":"1"}},{"name":"y","value":null}]}` refuses `invalid_runtime_input`/`wrong-value-kind` at `/fields/1/value`, stage `call`, exit 20. Identity functions over String, Bytes and JsonObject return their corresponding run-value forms for FR-181 arguments `{"type":"string","value":"ready"}`, `{"type":"bytes","value":"00ff"}` and `{"type":"json_object","value":"{\"a\":1,\"b\":[true,null]}"}` respectively, including the empty String and Bytes and the JsonObject values `"x"` and `[]` in their canonical string payloads. A String given as `{"type":"text","value":"ready"}` refuses `invalid_runtime_input`/`wrong-value-kind` at `""`; Bytes or JsonObject with a `text` member in place of `value` refuses `invalid_runtime_input`/`unknown-member` at `/text`, stage `call`, exit 20. An argument of 500 nested records is read on a 512 KiB stack through a `call`, a `function` selection and `items`, each completing with exit 0. | Test |
+| FR-650-AC-14 | Over the healthy current snapshot, `function members using v(p: Population<Config::ConfigVersion>[4]): Population<Config::ConfigVersion>[4] pure { p }` called with `{"population":P}` completes with run value `{"set":[R1,R2]}`, exit 0. `R1` and `R2` are run-value references to `root` and `child`, with `object_identity` `"root"` and `"child"`, ordered ascending by each reference's RFC 8785 bytes. | Test |
+| FR-650-AC-15 | Over the healthy current snapshot, `sameIdentity` called with `a` an FR-181 canonical reference whose `universe` is replaced by `{"package":"other/package","path":["ConfigVersion"],"ordinal":0}` refuses `foreign_reference`/`foreign-universe` at stage `call`, exit 20, message `reference conversion IncompatibleUniverse at /universe`, with `details` exactly `{"path":"/universe"}` and no result document. An FR-651 `items` request whose `call` selection of `sameIdentity` names the healthy current snapshot's observation key as `snapshot`, with `a` and `b` both FR-181 canonical references to `child`, completes `{"kind":"completed","value":{"boolean":true}}` in that item's `result.outcome`, exit 0. | Test |
+| FR-650-AC-18 | Through the public run command, FR-181 canonical Integer, Boolean, Text, Sequence and Set arguments complete with corresponding FR-286 run values; a 23-digit integer remains exact, `4/6` completes as `2/3`, an empty sequence and one at its maximum retain order, and a set supplied as 3 then 1 completes as 1 then 3. A call with no arguments also writes its result in run-value form. | Test |
 | FR-650-AC-19 | The public run command refuses an untagged integer, a bare integer, a tagged integer with noncanonical decimal spelling, an unknown member, and an out-of-domain integer, each with exit 20. Request and dependent-byte exhaustion remain incomplete with no completed value. | Test |
 | FR-650-AC-20 | Genuine canonical argument membership and execution each fit the supplied-value input bounds independently; a value exceeding a size bound returns the typed limit refusal with setting, bound and needed size. Reference conversion uses its separately bounded conversion input. | Test |
 | FR-650-AC-21 | A genuine checked-call reference catalog that exceeds its normalization owner's storage or discrete-visit bound returns a stop at `reference.catalog`, retaining setting, bound and needed count or bytes. | Test |
-| FR-650-AC-22 | A checked-package call over a genuine admitted snapshot accepts a canonical reference and returns that same canonical reference; feeding the result into another package call completes unchanged after the original program file is removed. The catalog and writer use the same snapshot admission's retained normalization owners. | Test |
-| FR-650-AC-23 | A call with no models and no snapshot completes with its canonical value when no model-normalization owner exists; canonical output does not introduce model-normalization work into that value-only call. | Test |
+| FR-650-AC-22 | A checked-package call over a genuine admitted snapshot accepts an FR-181 canonical reference and returns its corresponding run-value reference; mapping that result back to FR-181 form and feeding it into another package call completes with the same represented reference after the original program file is removed. The catalog and writer use the same snapshot admission's retained normalization owners. | Test |
+| FR-650-AC-23 | A call with no models and no snapshot completes with its run-value form when no model-normalization owner exists; run-value output does not introduce model-normalization work into that value-only call. | Test |
 | FR-650-AC-24 | A function parameter typed by a model record value type whose field is typed by an alias of `ix://filament/unit/ms` under `max` `3`: an argument holding `3 ms` there completes, and one holding `4 ms` refuses at stage `call` with `invalid_runtime_input`/`invalid-value` and `details` `{"position": 0, "path": "/record/fields/d", "constraint": C, "keyword": "max", "bound": "3"}`, `C` the constraint's identity. | Test (TC-1702) |
 | FR-650-AC-25 | FR-650-AC-24's function run through the command with canonical arguments, over the source and from the compiled package's handoff directory: `3 ms` completes and `4 ms` refuses with `details.path` `/fields/0/value`. A canonical set element, map value, tuple component or variant component beyond the bound refuses at its position in the canonical value the caller wrote. | Test (TC-1702) |
 
