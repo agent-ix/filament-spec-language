@@ -10,6 +10,7 @@ use filament_contract_model::{
     CheckedPackageIncomplete, CheckedPackageRefusal, CheckedPackageV2,
 };
 use filament_exact::{Bounds, StorageBudget};
+use filament_semantic_value::definition::PackageRefusal;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -47,6 +48,30 @@ impl PartialEq for ReplayPackage {
 impl Eq for ReplayPackage {}
 
 impl ReplayPackage {
+    /// Admit a division selection from the original root lock, if it records one.
+    /// The caller supplies the existing cancellation and deadline check.
+    /// A semantic refusal is distinct from that caller's stop.
+    #[doc(hidden)]
+    #[implements("FR-357-AC-21")]
+    pub fn admit_integer_division<E>(
+        &self,
+        mut before: impl FnMut() -> Result<(), E>,
+    ) -> Result<
+        Result<Option<filament_checked::integer_division::AdmittedIntegerDivision>, PackageRefusal>,
+        E,
+    > {
+        let definitions = self.integer_division_definitions(&mut before)?;
+        if definitions[0].is_none() {
+            return Ok(Ok(None));
+        }
+        fsl_semantics::check::admit_integer_division_with(
+            definitions.into_iter().flatten(),
+            None,
+            &mut |_| before(),
+        )
+        .map(|admitted| admitted.map(Some))
+    }
+
     /// Read one complete raw JSON document under the caller's byte ceiling.
     /// This checks JSON syntax only, not the checked-package contract.
     pub fn read(bytes: &[u8], max_input_bytes: u64) -> Result<Self, ReadError> {
@@ -186,6 +211,12 @@ pub trait ReplayPackageExt: Sized {
     fn clocks(
         &self,
     ) -> Result<crate::shared_wire::request_clocks::RequestClocks, ReplayRequestRefusal>;
+    /// Integer division references in the root package's original lock. The
+    /// semantic admission owner still checks each reference.
+    fn integer_division_definitions<E>(
+        &self,
+        before: impl FnMut() -> Result<(), E>,
+    ) -> Result<[Option<(&str, &str)>; 2], E>;
     fn dependency_clock_pointer(
         &self,
         clock_name: &str,
@@ -232,6 +263,39 @@ impl ReplayPackageExt for ReplayPackage {
             identity, version,
         ))
     }
+    #[implements("FR-357-AC-21", "FR-121-AC-43")]
+    fn integer_division_definitions<E>(
+        &self,
+        mut before: impl FnMut() -> Result<(), E>,
+    ) -> Result<[Option<(&str, &str)>; 2], E> {
+        let mut references = [None; 2];
+        let Some(Node::Array(rows)) = member(self.document.root(), "lock")
+            .and_then(|lock| member(lock, "definition_selections"))
+            .map(|rows| rows.node())
+        else {
+            return Ok(references);
+        };
+        for row in rows {
+            before()?;
+            let Some(Node::String(identity)) = member(row, "identity").map(|value| value.node()) else {
+                continue;
+            };
+            if let (Some(_), Some(slot)) = (
+                fsl_semantics::check::integer_division_role(identity),
+                references.iter_mut().find(|slot| slot.is_none()),
+            ) {
+                let authority = match member(row, "authority").map(|owner| owner.node()) {
+                    Some(Node::String(owner)) => owner,
+                    _ => "",
+                };
+                // The owner admits exactly one reference. A second suffices
+                // to refuse; continue to poll for every retained raw row.
+                *slot = Some((authority, identity));
+            }
+        }
+        Ok(references)
+    }
+
     fn clocks(
         &self,
     ) -> Result<crate::shared_wire::request_clocks::RequestClocks, ReplayRequestRefusal> {

@@ -626,9 +626,10 @@ use fsl_semantics::model::refusal::ModelRefusalCause;
 #[test]
 fn tc_1053_step_4_occurrence_identity_refusals() {
     let unit = compile(&format!(
-        "{SUB}\n\
+        "profile d = \"filament.value.integer-division.floor/v1\";\n{SUB}\n\
          function other using v(a: Int[0, 9], b: Int[0, 9]): Int[0, 81] pure {{ a * b }}\n\
-         function eq using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure {{ a = b }}"
+         function eq using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure {{ a = b }}\n\
+         function quot using v(a: Int[0, 9], b: Int[1, 9]): Integer pure {{ a div b }}"
     ));
     let values = || call("sub", vec![arg("a", 7), arg("b", 2)]);
     let sub = the_application(&unit, "sub", ScalarOperator::Subtract);
@@ -723,6 +724,18 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
         refused(&unit, &under_eq, &equality[0]),
         BindRefusal::ScalarIdentity(BindIdentityCause::Operator {
             node: equality[0].application.clone()
+        })
+    );
+    let division = the_application(
+        &unit,
+        "quot",
+        ScalarOperator::Divide(filament_exact::DivisionProfile::Floor),
+    );
+    let under_quot = call("quot", vec![arg("a", 7), arg("b", 2)]);
+    assert_eq!(
+        refused(&unit, &under_quot, &division),
+        BindRefusal::ScalarIdentity(BindIdentityCause::Operator {
+            node: division.application,
         })
     );
     assert_eq!(

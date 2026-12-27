@@ -23,9 +23,10 @@ use crate::scalar::{
     OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,
 };
 use filament_exact::{
-    evaluate_integer_arithmetic, Bounds, Cancel, Integer, IntegerArithmetic, Outcome, Stop,
-    StorageBudget, Value,
+    divide, evaluate_integer_arithmetic, modulo, Bounds, Cancel, DivisionMember, Integer,
+    IntegerArithmetic, IntegerDomain, Outcome, Refusal, SemanticStop, Stop, StorageBudget, Value,
 };
+use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::ObligationIdentity;
@@ -137,7 +138,13 @@ impl OperatorParityResult {
 /// the generated one on the proof projection.
 ///
 /// The only `Err` is a broken filament-exact invariant.
-#[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
+#[implements(
+    "FR-357-AC-7",
+    "FR-357-AC-8",
+    "FR-357-AC-9",
+    "FR-357-AC-10",
+    "FR-357-AC-21"
+)]
 fn compare(
     claim: &OperatorIdentity,
     ctx: &EvalContext<'_>,
@@ -147,10 +154,13 @@ fn compare(
             let value = value
                 .checked_copy(ctx.bounds(), ctx.builder())
                 .map_err(|stop| super::stop_refusal(ctx, stop))?;
-            ScalarOutcome::Value(Box::new(Value::Integer(value)))
+            Some(ScalarOutcome::Value(Box::new(Value::Integer(value))))
         }
-        NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
-        NativeOutcome::Undefined => ScalarOutcome::Undefined,
+        // Domain refusal payloads are projected after operand admission.
+        NativeOutcome::RefusedOutOfRange
+        | NativeOutcome::DivisionOutOfDomain { .. }
+        | NativeOutcome::ModuloOutOfDomain { .. } => None,
+        NativeOutcome::Undefined => Some(ScalarOutcome::Undefined),
         NativeOutcome::Incomplete => {
             return Ok(OperatorParityResult::GeneratedFault(
                 GeneratedFault::Incomplete,
@@ -168,6 +178,15 @@ fn compare(
             return Ok(OperatorParityResult::RefusedInput(OperandRefusal { index }));
         }
     }
+    let generated = match generated {
+        Some(outcome) => outcome,
+        None if claim.native_domain_refusal_matches() => ScalarOutcome::OutOfRange,
+        None => {
+            return Ok(OperatorParityResult::GeneratedFault(
+                GeneratedFault::ExecutionFault,
+            ))
+        }
+    };
     // The claim's value limits over the route's cancellation handle.
     let bounds = Bounds::new(claim.limits, ctx.bounds().cancel().clone());
     let range = &claim.result_range;
@@ -196,7 +215,69 @@ fn compare(
             &bounds,
             ctx.builder(),
         ),
+        ScalarOperation::Divide {
+            left,
+            right,
+            profile,
+        }
+        | ScalarOperation::Remainder {
+            left,
+            right,
+            profile,
+        } => {
+            let member = if matches!(&claim.operation, ScalarOperation::Divide { .. }) {
+                DivisionMember::Quotient
+            } else {
+                DivisionMember::Remainder
+            };
+            let range = range
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::stop_refusal(ctx, stop))?;
+            divide(
+                *profile,
+                member,
+                &left.exact(),
+                &right.exact(),
+                &IntegerDomain::Bounded(range),
+                &bounds,
+                ctx.builder(),
+            )
+        }
+        ScalarOperation::Modulo { left, right } => {
+            let range = range
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| super::stop_refusal(ctx, stop))?;
+            modulo(
+                &left.exact(),
+                &right.exact(),
+                &IntegerDomain::Bounded(range),
+                &bounds,
+                ctx.builder(),
+            )
+        }
     };
+    if claim.operation.is_division_family() {
+        let valid = match &outcome {
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::DivisionOutOfDomain { domain, member },
+            ))) => {
+                domain.as_ref() == range && claim.operation.division_refusal_matches(Some(*member))
+            }
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::ModuloOutOfDomain { domain },
+            ))) => domain.as_ref() == range && claim.operation.division_refusal_matches(None),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::IntegerOutOfDomain { .. },
+            ))) => false,
+            _ => true,
+        };
+        if !valid {
+            return Err(ReplayRefusal::Fault(InternalFault::new(
+                "replay",
+                "exact-division-refusal-matches-operator-and-domain",
+            )));
+        }
+    }
     let exact = match evaluated(as_value(outcome)).map_err(ReplayRefusal::Fault)? {
         Evaluated::Outcome(exact) => exact,
         Evaluated::Stopped(stop) => {
@@ -311,13 +392,7 @@ pub fn replay_operator_parity(
     };
     let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let result = match settle(
-        &request,
-        packages,
-        &identity,
-        replay_limits,
-        &ctx,
-    ) {
+    let result = match settle(&request, packages, &identity, replay_limits, &ctx) {
         Ok(result) => result,
         Err(refusal) => OperatorParityResult::Refused(Box::new(refusal)),
     };

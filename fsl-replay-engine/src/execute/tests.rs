@@ -2778,14 +2778,20 @@ fn actual_public_package_comparator_fault_keeps_the_nested_cause_in_replay() {
 fn parity_unit() -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n{PROFILE}\
+         {PARITY_DIVISION_HEADER}\
          function inc using v(x: Int[0, 9]): Integer pure {{ x + 1 }}\n\
          function inv using v(x: Int[1, 9]): Rational[0, 1; 1, 9] pure {{ 1 / x }}\n\
          function dec using v(x: Int[0, 9]): Integer pure {{ x - 1 }}\n\
          function dbl using v(x: Int[0, 9]): Integer pure {{ x * 2 }}\n\
          function neg using v(x: Int[0, 9]): Integer pure {{ -x }}\n\
+         function quotient using v(x: Int[-9, 9], y: Int[-9, 9]): Integer pure {{ if y != 0 then x div y else 0 }}\n\
+         function remainder using v(x: Int[-9, 9], y: Int[-9, 9]): Integer pure {{ if y != 0 then x rem y else 0 }}\n\
+         function modulo using v(x: Int[-9, 9], y: Int[-9, 9]): Integer pure {{ if y != 0 then x mod y else 0 }}\n\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     )
 }
+
+const PARITY_DIVISION_HEADER: &str = "profile d = \"filament.value.integer-division.floor/v1\";\n";
 
 /// A request replaying `function` of [`parity_unit`] with `source`, built
 /// from its parameter 0's node id.
@@ -3278,6 +3284,9 @@ mod operator_arm {
             ScalarOperation::Subtract { .. } => ("filament.op.integer.sub", "dec"),
             ScalarOperation::Multiply { .. } => ("filament.op.integer.mul", "dbl"),
             ScalarOperation::Negate { .. } => ("filament.op.integer.negate", "neg"),
+            ScalarOperation::Divide { .. } => ("filament.op.integer.div", "quotient"),
+            ScalarOperation::Remainder { .. } => ("filament.op.integer.rem", "remainder"),
+            ScalarOperation::Modulo { .. } => ("filament.op.integer.mod", "modulo"),
         }
     }
 
@@ -3337,6 +3346,20 @@ mod operator_arm {
             },
             ScalarOperation::Negate { operand } => ScalarOperation::Negate {
                 operand: fix(operand, 0),
+            },
+            ScalarOperation::Divide { left, right, profile } => ScalarOperation::Divide {
+                left: fix(left, 0),
+                right: fix(right, 1),
+                profile,
+            },
+            ScalarOperation::Remainder { left, right, profile } => ScalarOperation::Remainder {
+                left: fix(left, 0),
+                right: fix(right, 1),
+                profile,
+            },
+            ScalarOperation::Modulo { left, right } => ScalarOperation::Modulo {
+                left: fix(left, 0),
+                right: fix(right, 1),
             },
         }
     }
@@ -3457,6 +3480,324 @@ mod operator_arm {
 
     fn completed(value: i64) -> NativeOutcome {
         NativeOutcome::Completed(int(value))
+    }
+
+    fn signed_operand(value: i64) -> ScalarOperand {
+        ScalarOperand {
+            range: range(-9, 9),
+            ..operand(value)
+        }
+    }
+
+    #[trace("TC-904", "FR-357-AC-9", "FR-357-AC-21")]
+    #[test]
+    fn tc_904_division_parity_checks_the_law_and_exact_outcome() {
+        use filament_exact::{
+            DivisionMember::{Quotient, Remainder},
+            DivisionProfile::{Floor, Truncating},
+            StorageBox,
+        };
+
+        let quotient = |profile, divisor| ScalarOperation::Divide {
+            left: signed_operand(-7),
+            right: signed_operand(divisor),
+            profile,
+        };
+        for (operation, expected) in [
+            (quotient(Floor, 2), completed(-4)),
+            (
+                ScalarOperation::Remainder {
+                    left: signed_operand(-7),
+                    right: signed_operand(-2),
+                    profile: Floor,
+                },
+                completed(-1),
+            ),
+            (
+                ScalarOperation::Modulo {
+                    left: signed_operand(-7),
+                    right: signed_operand(-2),
+                },
+                completed(1),
+            ),
+            (quotient(Floor, 0), NativeOutcome::Undefined),
+        ] {
+            let report = replayed(claim(operation, expected));
+            assert_eq!(kind(report.result()), "agrees", "{report:?}");
+        }
+
+        let fixture = FixtureContext::new();
+        let retain = |lower, upper| {
+            StorageBox::admitted(range(lower, upper), fixture.bounds(), fixture.storage()).unwrap()
+        };
+        let outside = |generated| {
+            let mut claim = claim(quotient(Floor, 2), generated);
+            claim.result_range = range(-3, 3);
+            claim
+        };
+        let report = replayed(outside(NativeOutcome::DivisionOutOfDomain {
+            member: Quotient,
+            domain: retain(-3, 3),
+        }));
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        let mut excluded_modulo = claim(
+            ScalarOperation::Modulo {
+                left: signed_operand(-7),
+                right: signed_operand(-2),
+            },
+            NativeOutcome::ModuloOutOfDomain {
+                domain: retain(0, 0),
+            },
+        );
+        excluded_modulo.result_range = range(0, 0);
+        let report = replayed(excluded_modulo);
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        for wrong in [
+            NativeOutcome::RefusedOutOfRange,
+            NativeOutcome::ModuloOutOfDomain {
+                domain: retain(-3, 3),
+            },
+            NativeOutcome::DivisionOutOfDomain {
+                member: Remainder,
+                domain: retain(-3, 3),
+            },
+            NativeOutcome::DivisionOutOfDomain {
+                member: Quotient,
+                domain: retain(-4, 3),
+            },
+            NativeOutcome::DivisionOutOfDomain {
+                member: Quotient,
+                domain: retain(-3, 4),
+            },
+        ] {
+            let report = replayed(outside(wrong));
+            assert!(
+                matches!(report.result(), OperatorParityResult::GeneratedFault(
+                    crate::scalar::GeneratedFault::ExecutionFault)),
+                "{report:?}"
+            );
+        }
+
+        for (left, right, refused_index, observation) in [
+            (-10, 2, 0, NativeOutcome::RefusedOutOfRange),
+            (
+                -7,
+                10,
+                1,
+                NativeOutcome::DivisionOutOfDomain {
+                    member: Remainder,
+                    domain: retain(-3, 3),
+                },
+            ),
+        ] {
+            let operation = ScalarOperation::Divide {
+                left: signed_operand(left),
+                right: signed_operand(right),
+                profile: Floor,
+            };
+            let mut invalid = claim(operation, observation);
+            invalid.result_range = range(-3, 3);
+            let report = replayed(invalid);
+            assert!(
+                matches!(report.result(), OperatorParityResult::RefusedInput(OperandRefusal { index })
+                    if *index == refused_index),
+                "{report:?}"
+            );
+            assert!(matches!(
+                report.into_terminal_value(),
+                TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
+                    Code::InvalidRuntimeInput
+                ))
+            ));
+        }
+
+        let report = replayed(claim(quotient(Floor, 0), completed(0)));
+        assert_eq!(kind(report.result()), "diverged", "{report:?}");
+
+        let report = replayed(claim(quotient(Truncating, 2), completed(-3)));
+        assert!(
+            matches!(report.result(), OperatorParityResult::Refused(refusal)
+                if matches!(refusal.as_ref(), ReplayRefusal::ScalarIdentity(mismatch)
+                    if matches!(mismatch.as_ref(), crate::execute::ScalarIdentityMismatch::Operator { .. }))),
+            "{report:?}"
+        );
+        let mut wrong_operator = claim(quotient(Floor, 2), completed(-4));
+        let ScalarOperation::Divide {
+            left,
+            right,
+            profile,
+        } = wrong_operator.operation
+        else {
+            unreachable!()
+        };
+        wrong_operator.operation = ScalarOperation::Remainder { left, right, profile };
+        let wire = wire_for("quotient", &wrong_operator);
+        let report = replay_operator_parity_with_input(wire, wrong_operator, ReplayLimits::default());
+        assert!(
+            matches!(report.result(), OperatorParityResult::Refused(refusal)
+                if matches!(refusal.as_ref(), ReplayRefusal::ScalarIdentity(mismatch)
+                    if matches!(mismatch.as_ref(), crate::execute::ScalarIdentityMismatch::Operator { .. }))),
+            "{report:?}"
+        );
+    }
+
+    #[trace("TC-904", "FR-357-AC-21")]
+    #[test]
+    fn tc_904_division_parity_agrees_under_truncating_and_euclidean() {
+        use filament_exact::DivisionProfile::{Euclidean, Truncating};
+
+        for (profile, law, divisor, expected) in [
+            (Truncating, "integer-division.truncating/v1", 2, -3),
+            (Euclidean, "integer-division.euclidean/v1", -2, 4),
+        ] {
+            let source = parity_unit().replace("integer-division.floor/v1", law);
+            let compiled = spine(&source, &fsl_semantics::model::intake::ModelPackageInput::new());
+            let node = compiled
+                .package
+                .checker_record()
+                .semantic_graph()
+                .nodes()
+                .find(|node| {
+                    crate::execute::scalar_site::applies(
+                        node,
+                        crate::scalar::ScalarOperator::Divide(profile),
+                    )
+                })
+                .expect("the checked graph contains the authored quotient");
+            let operand_at = |value, index| ScalarOperand {
+                identity: crate::scalar::OperandIdentity::GraphChild(parameter(
+                    &compiled, "quotient", index,
+                )),
+                ..signed_operand(value)
+            };
+            let claim = claim_raw(
+                node.key(),
+                ScalarOperation::Divide {
+                    left: operand_at(-7, 0),
+                    right: operand_at(divisor, 1),
+                    profile,
+                },
+                completed(expected),
+            );
+            let mut wire = request(
+                source.as_bytes(),
+                &compiled,
+                name(&["quotient"]),
+                input(parameter(&compiled, "quotient", 0), 3),
+            );
+            wire.obligation_identity = minted(&claim);
+            let report = replay_operator_parity_with_input(wire, claim, ReplayLimits::default());
+            assert_eq!(kind(report.result()), "agrees", "{profile:?}: {report:?}");
+        }
+    }
+
+    #[trace("TC-904", "FR-357-AC-21")]
+    #[test]
+    fn tc_904_division_parity_reuses_the_original_external_law() {
+        use fsl_replay_spine::spine::compile::{CompileRequest, CompileUnit};
+        use fsl_semantics::{
+            check::admit_integer_division, model::intake::ModelPackageInput, value::DefinitionRole,
+        };
+
+        let floor = DefinitionRole::IntegerDivisionFloor;
+        let admitted = admit_integer_division(&[floor.reference()], None).unwrap();
+        let source = parity_unit().replace(PARITY_DIVISION_HEADER, "");
+        let fixture = FixtureContext::new();
+        let compiled = crate::compile_entry::compile_package(
+            CompileRequest {
+                integer_division: Some(&admitted),
+                ..CompileRequest::new(
+                    CompileUnit {
+                        source: SourceIdentity::new(AUTHORITY, IDENTITY),
+                        package_name: "fixture".to_owned(),
+                        path: IDENTITY,
+                        bytes: source.as_bytes(),
+                    },
+                    &ModelPackageInput::new(),
+                    &DependencyInput::default(),
+                    Default::default(),
+                    ReplayLimits::default(),
+                )
+            },
+            &fixture.exec(),
+        )
+        .expect("the external law is admitted by the original compilation");
+        let package = compiled.package().bytes();
+        let claim = || {
+            claim(
+                ScalarOperation::Divide {
+                    left: signed_operand(-7),
+                    right: signed_operand(2),
+                    profile: filament_exact::DivisionProfile::Floor,
+                },
+                completed(-4),
+            )
+        };
+        let check = |document: &[u8], source: &str| {
+            let claim = claim();
+            let mut wire = wire_for("quotient", &claim);
+            wire.package = fsl_replay_base::request::package::ReplayPackage::read(document, 1 << 30)
+                .expect("a complete replay package document");
+            wire.byte_provision[0].2 = source.as_bytes().to_vec();
+            replay_operator_parity_with_input(wire, claim, ReplayLimits::default())
+        };
+        let report = check(package, &source);
+        assert_eq!(kind(report.result()), "agrees", "{report:?}");
+
+        let original: serde_json::Value = serde_json::from_slice(package).unwrap();
+        fn selections(document: &mut serde_json::Value) -> &mut Vec<serde_json::Value> {
+            document["lock"]["definition_selections"]
+                .as_array_mut()
+                .unwrap()
+        }
+        let division_index = original["lock"]["definition_selections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|row| row["identity"] == floor.identity())
+            .expect("the original lock retains the selected law");
+        let truncating = serde_json::to_value(DefinitionRole::IntegerDivisionTruncating.reference())
+            .unwrap();
+        let mut conflict = original.clone();
+        selections(&mut conflict).push(truncating.clone());
+        let mut wrong_owner = original.clone();
+        selections(&mut wrong_owner)[division_index]["authority"] = "foreign".into();
+        for document in [conflict, wrong_owner] {
+            let report = check(&serde_json::to_vec(&document).unwrap(), &source);
+            assert!(
+                matches!(report.result(), OperatorParityResult::Refused(refusal)
+                    if matches!(refusal.as_ref(), ReplayRefusal::Request(
+                        ReplayRequestRefusal::AdmissionMismatch))),
+                "{report:?}"
+            );
+        }
+
+        let mut missing = original.clone();
+        let misplaced = selections(&mut missing).remove(division_index);
+        let mut wrong_scope = missing.clone();
+        wrong_scope["lock"]["profile_selections"] =
+            serde_json::json!([{ "role": "integer_division", "definition": misplaced }]);
+        for document in [missing, wrong_scope] {
+            let report = check(&serde_json::to_vec(&document).unwrap(), &source);
+            assert!(
+                matches!(report.result(), OperatorParityResult::Refused(refusal)
+                    if matches!(refusal.as_ref(), ReplayRefusal::Recompile { refusal, .. }
+                        if refusal.cause() == Some("missing-selection"))),
+                "{report:?}"
+            );
+        }
+
+        let mut conflicted_header = original;
+        selections(&mut conflicted_header)[division_index] = truncating;
+        let report = check(&serde_json::to_vec(&conflicted_header).unwrap(), &parity_unit());
+        assert!(
+            matches!(report.result(), OperatorParityResult::Refused(refusal)
+                if matches!(refusal.as_ref(), ReplayRefusal::Recompile { refusal, .. }
+                    if refusal.cause() == Some("conflicting-definition"))),
+            "{report:?}"
+        );
     }
 
     /// The settlement an operator result names, for asserting each case of a
