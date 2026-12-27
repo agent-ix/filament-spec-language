@@ -62,18 +62,40 @@ impl<'a> ProofObservation<'a> {
     pub fn member<Job, Snapshot, Abi>(
         self,
         original: &'a Job,
-        source: MemberOrigin<'a>,
-    ) -> Result<ObservedProofMember<'a, Job>, ProofRefusal<'a>>
+        bounds: &'a Bounds,
+        storage: &'a StorageBudget,
+    ) -> Result<ObservedProofMember<'a, Job, Job::Declarations>, ProofRefusal<'a>>
     where
         Job: MemberSource<'a, Snapshot, Abi>,
     {
         if !std::ptr::eq(original.original().package(), self.package) {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
         }
+        if original
+            .execution_scope()
+            .is_some_and(|(original_bounds, original_storage)| {
+                !std::ptr::eq(bounds, original_bounds) || !std::ptr::eq(storage, original_storage)
+            })
+        {
+            return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
+        }
+        let missing = || Diagnostic::at(DiagnosticCode::MissingMember, original.original());
+        let source = original.selection().ok_or_else(missing)?;
+        let requirement = match source {
+            MemberOrigin::Requirement(requirement) => requirement,
+            MemberOrigin::Invariant(member) => member.requirement(),
+            MemberOrigin::Function(_) => return Err(missing().into()),
+        };
         Ok(ObservedProofMember {
             original,
             source,
-            observation: self,
+            domains: ObservedDeclarations {
+                original: self,
+                requirement,
+                declarations: original.declarations(),
+                bounds,
+                storage,
+            },
         })
     }
 
@@ -189,13 +211,13 @@ impl<'a> ProofObservation<'a> {
 
 /// An original checked proof member borrowing the same admitted observation
 /// through preparation, material construction and confirmation.
-pub struct ObservedProofMember<'a, Job> {
+pub struct ObservedProofMember<'a, Job, D> {
     original: &'a Job,
     source: MemberOrigin<'a>,
-    observation: ProofObservation<'a>,
+    domains: ObservedDeclarations<'a, D>,
 }
 
-impl<'a, Job> ObservedProofMember<'a, Job> {
+impl<'a, Job, D> ObservedProofMember<'a, Job, D> {
     /// The exact selected job.
     pub const fn job(&self) -> &'a Job {
         self.original
@@ -203,14 +225,26 @@ impl<'a, Job> ObservedProofMember<'a, Job> {
 
     /// The original observation rather than a second snapshot selection.
     pub const fn observation(&self) -> ProofObservation<'a> {
-        self.observation
+        self.domains.original
     }
 }
 
-impl<'a, Job, Snapshot, Abi> MemberSource<'a, Snapshot, Abi> for ObservedProofMember<'a, Job>
+impl<'a, Job, Snapshot, Abi> MemberSource<'a, Snapshot, Abi>
+    for ObservedProofMember<'a, Job, Job::Declarations>
 where
     Job: MemberSource<'a, Snapshot, Abi>,
 {
+    type Declarations = ObservedDeclarations<'a, Job::Declarations>;
+
+    fn declarations(&self) -> &Self::Declarations {
+        &self.domains
+    }
+    fn selection(&self) -> Option<MemberOrigin<'a>> {
+        Some(self.source)
+    }
+    fn execution_scope(&self) -> Option<(&'a Bounds, &'a StorageBudget)> {
+        Some((self.domains.bounds, self.domains.storage))
+    }
     fn original(&self) -> Occurrence<'a> {
         self.original.original()
     }
@@ -232,15 +266,16 @@ where
     }
 }
 
-struct ObservedDeclarations<'a, 'd, D> {
+/// Domain projection from the original observation of a selected proof member.
+pub struct ObservedDeclarations<'a, D> {
     original: ProofObservation<'a>,
     requirement: &'a RequirementItemRow,
-    declarations: &'d D,
+    declarations: &'a D,
     bounds: &'a Bounds,
     storage: &'a StorageBudget,
 }
 
-impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, '_, D> {
+impl<'a, D: Declarations<'a>> Declarations<'a> for ObservedDeclarations<'a, D> {
     fn exact_identities(&self) -> &SelectedExactIdentities {
         self.declarations.exact_identities()
     }
@@ -409,39 +444,18 @@ impl<'package> BarePackage<'package> {
     #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
     pub fn prepare_observed_member<'a, Job, Snapshot, Abi>(
         &self,
-        original: &'a ObservedProofMember<'a, Job>,
-        declarations: &impl Declarations<'a>,
-        bounds: &'a Bounds,
-        storage: &'a StorageBudget,
-    ) -> Result<PreparedMember<'a, ObservedProofMember<'a, Job>, Snapshot, Abi>, ProofRefusal<'a>>
+        original: &'a ObservedProofMember<'a, Job, Job::Declarations>,
+    ) -> Result<
+        PreparedMember<'a, ObservedProofMember<'a, Job, Job::Declarations>, Snapshot, Abi>,
+        ProofRefusal<'a>,
+    >
     where
         Job: MemberSource<'a, Snapshot, Abi>,
     {
-        if !original.observation.original().is_for_bare_package(self) {
+        if !original.observation().original().is_for_bare_package(self) {
             return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
         }
-        let requirement = match original.source {
-            MemberOrigin::Requirement(requirement) => requirement,
-            MemberOrigin::Invariant(member) => member.requirement(),
-            MemberOrigin::Function(_) => {
-                return Err(
-                    Diagnostic::at(DiagnosticCode::MissingMember, original.original()).into(),
-                )
-            }
-        };
-        prepare_member(
-            original,
-            original.source,
-            &ObservedDeclarations {
-                original: original.observation,
-                requirement,
-                declarations,
-                bounds,
-                storage,
-            },
-            bounds,
-            storage,
-        )
+        prepare_member(original, original.domains.bounds, original.domains.storage)
     }
 
     /// Retain the selected model's `Call` declaration so snapshot admission

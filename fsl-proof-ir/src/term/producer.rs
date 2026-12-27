@@ -35,21 +35,47 @@ pub enum MemberOrigin<'a> {
 /// The producer retains each input's shape and occurrence in the same arena
 /// as the mandatory assertion. An implementation invocation, when owed,
 /// occurs before result reads. A backend's representation is joined later
-/// through the program's single `material` operation.
+/// through the prepared member's `material` operation.
+///
+/// A direct downstream call cannot substitute an independent declaration
+/// projection for the one retained on its member.
+///
+/// ```compile_fail,E0061
+/// use filament_exact::{Bounds, StorageBudget};
+/// use fsl_proof_ir::shape::Declarations;
+/// use fsl_proof_ir::term::{prepare_member, MemberSource};
+///
+/// fn replace_domains<'a, J: MemberSource<'a, (), ()>>(
+///     member: &'a J,
+///     hostile: &impl Declarations<'a>,
+///     bounds: &'a Bounds,
+///     storage: &'a StorageBudget,
+/// ) {
+///     prepare_member(member, member.selection().unwrap(), hostile, bounds, storage);
+/// }
+/// ```
 #[implements("FSpec-FR-840-AC-5", "FSpec-FR-840-AC-6")]
 pub fn prepare_member<'a, Job: MemberSource<'a, Snapshot, Abi>, Snapshot, Abi>(
     original: &'a Job,
-    source: MemberOrigin<'a>,
-    declarations: &impl Declarations<'a>,
     bounds: &'a ExecutionBounds,
     storage: &'a StorageBudget,
 ) -> Result<PreparedMember<'a, Job, Snapshot, Abi>, ProofRefusal<'a>> {
+    if original
+        .execution_scope()
+        .is_some_and(|(original_bounds, original_storage)| {
+            !std::ptr::eq(original_bounds, bounds) || !std::ptr::eq(original_storage, storage)
+        })
+    {
+        return Err(Diagnostic::at(DiagnosticCode::ForeignOwner, original.original()).into());
+    }
     bounds.poll()?;
     let mut builder = ProgramBuilder::new(original)?;
     builder.evaluation = Some((bounds, storage));
     let occurrence = builder.original;
     let invalid = || Diagnostic::at(DiagnosticCode::InvalidProgram, occurrence);
     let missing = || Diagnostic::at(DiagnosticCode::MissingMember, occurrence);
+    let source = original.selection().ok_or_else(missing)?;
+    let declarations = original.declarations();
     let package = occurrence.package();
     let requirement = admit_source(source, builder.kind, occurrence, bounds)?;
     if builder.kind.requires_product() {

@@ -81,12 +81,24 @@ impl<'a> FixtureResolution<'a> {
 
 struct OriginalMember<'a> {
     occurrence: Occurrence<'a>,
+    selected: MemberOrigin<'a>,
+    types: &'a OriginalTypes<'a>,
     bounds: Bounds,
     reads: Vec<ReadSite<'a>>,
     invocation: Invocation<'a, &'a str, Abi>,
 }
 
 impl<'a> MemberSource<'a, &'a str, Abi> for OriginalMember<'a> {
+    type Declarations = OriginalTypes<'a>;
+
+    fn declarations(&self) -> &Self::Declarations {
+        self.types
+    }
+
+    fn selection(&self) -> Option<MemberOrigin<'a>> {
+        Some(self.selected)
+    }
+
     fn original(&self) -> Occurrence<'a> {
         self.occurrence
     }
@@ -309,6 +321,8 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     let sequence_length = sequence.bound().expect("original bounded sequence");
     let member = |binding| OriginalMember {
         occurrence,
+        selected: MemberOrigin::Requirement(requirement),
+        types: &types,
         bounds: Bounds::admit(
             Box::new([]),
             Box::new([Size::Finite(cardinality), Size::Finite(sequence_length)]),
@@ -332,9 +346,8 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         ),
     };
     let selected = member(frame);
-    let source = MemberOrigin::Requirement(requirement);
-    let prepared = prepare_member(&selected, source, &types, &bounds, &storage)
-        .expect("checked call and result read");
+    let prepared =
+        prepare_member(&selected, &bounds, &storage).expect("checked call and result read");
     let program = prepared.program();
     assert_eq!(prepared.operation().unwrap().operation(), "label");
     assert!(std::ptr::eq(program.requirement().unwrap(), requirement));
@@ -427,21 +440,21 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
     assert!(FixtureResolution::admit(operation, "other source", abi).is_none());
     assert!(prepared.material(plan(ProofTool::Kani, None)).is_err());
     let counterfeit = member(&cloned_binding);
-    assert!(prepare_member(&counterfeit, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&counterfeit, &bounds, &storage).is_err());
     let mut missing_input = member(frame);
     missing_input.reads.remove(0);
-    assert!(prepare_member(&missing_input, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&missing_input, &bounds, &storage).is_err());
     let mut missing_call = member(frame);
     missing_call.invocation = Invocation::InputsOnly;
-    assert!(prepare_member(&missing_call, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&missing_call, &bounds, &storage).is_err());
     let mut wrong_phase = member(frame);
     wrong_phase.reads[1] =
         ReadSite::project(occurrence, Phase::Current, 0, condition, &result_domain);
-    assert!(prepare_member(&wrong_phase, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&wrong_phase, &bounds, &storage).is_err());
     let mut wrong_lane = member(frame);
     wrong_lane.reads[1] =
         ReadSite::project(occurrence, Phase::Result, 1, condition, &result_domain);
-    assert!(prepare_member(&wrong_lane, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&wrong_lane, &bounds, &storage).is_err());
     let mut wrong_bound = member(frame);
     wrong_bound.bounds = Bounds::admit(
         Box::new([]),
@@ -450,5 +463,5 @@ fn compiled_linked_program_has_one_call_and_one_owned_result_goal() {
         None,
     )
     .unwrap();
-    assert!(prepare_member(&wrong_bound, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&wrong_bound, &bounds, &storage).is_err());
 }

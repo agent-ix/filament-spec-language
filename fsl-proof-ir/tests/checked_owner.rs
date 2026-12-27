@@ -45,12 +45,24 @@ fn external_reader_projects_the_original_checked_requirement() {
 
 struct Member<'a> {
     original: Occurrence<'a>,
+    selected: MemberOrigin<'a>,
+    types: &'a CheckedTypes,
     kind: RuleKind,
     bounds: Bounds,
     reads: Vec<ReadSite<'a>>,
 }
 
 impl<'a> MemberSource<'a, (), ()> for Member<'a> {
+    type Declarations = CheckedTypes;
+
+    fn declarations(&self) -> &Self::Declarations {
+        self.types
+    }
+
+    fn selection(&self) -> Option<MemberOrigin<'a>> {
+        Some(self.selected)
+    }
+
     fn original(&self) -> Occurrence<'a> {
         self.original
     }
@@ -172,12 +184,13 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
     );
     let mut member = Member {
         original,
+        selected: MemberOrigin::Requirement(requirement),
+        types: &types,
         kind: RuleKind::Value,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![entry, read],
     };
-    let source = MemberOrigin::Requirement(requirement);
-    let prepared = prepare_member(&member, source, &types, &bounds, &storage).unwrap();
+    let prepared = prepare_member(&member, &bounds, &storage).unwrap();
     assert!(std::ptr::eq(prepared.job(), &member));
     let program = prepared.program();
     assert_eq!(program.goals().len(), 1);
@@ -206,38 +219,28 @@ fn external_owner_prepares_checked_read_and_reuses_its_goal() {
         goal.reify(goal.evidence(), Eval::Val(Value::Boolean(false), 12)),
         Ok(Eval::Val(GoalValue::Truth(false), 12))
     ));
-    let again = prepare_member(&member, source, &types, &bounds, &storage).unwrap();
+    let again = prepare_member(&member, &bounds, &storage).unwrap();
     let foreign = again.program().goals().next().unwrap().evidence();
     assert!(goal
         .reify(foreign, Eval::Val(Value::Boolean(true), ()))
         .is_err());
-    assert!(prepare_member(
-        &member,
-        MemberOrigin::Requirement(&requirement.clone()),
-        &types,
-        &bounds,
-        &storage
-    )
-    .is_err());
-    assert!(prepare_member(
-        &member,
-        MemberOrigin::Requirement(&package.requirement_items()[0]),
-        &types,
-        &bounds,
-        &storage
-    )
-    .is_err());
     drop(again);
     drop(prepared);
+    let cloned_requirement = requirement.clone();
+    member.selected = MemberOrigin::Requirement(&cloned_requirement);
+    assert!(prepare_member(&member, &bounds, &storage).is_err());
+    member.selected = MemberOrigin::Requirement(&package.requirement_items()[0]);
+    assert!(prepare_member(&member, &bounds, &storage).is_err());
+    member.selected = MemberOrigin::Requirement(requirement);
     member.reads.swap(0, 1);
-    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&member, &bounds, &storage).is_err());
     member.reads.pop();
-    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&member, &bounds, &storage).is_err());
     member.reads = vec![entry, read];
     member.bounds = Bounds::admit(Box::new([]), Box::new([]), 0, Some(1)).unwrap();
-    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&member, &bounds, &storage).is_err());
     member.bounds = Bounds::admit(Box::new([8]), Box::new([]), 0, None).unwrap();
-    assert!(prepare_member(&member, source, &types, &bounds, &storage).is_err());
+    assert!(prepare_member(&member, &bounds, &storage).is_err());
 }
 
 #[test]
@@ -287,6 +290,8 @@ fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
         .unwrap();
     let generated = Member {
         original,
+        selected: MemberOrigin::Function(original),
+        types: &types,
         kind: RuleKind::Function,
         bounds: Bounds::admit(Box::new([]), Box::new([]), 0, None).unwrap(),
         reads: vec![
@@ -300,14 +305,7 @@ fn generated_function_retains_its_declaration_and_nonboolean_completion_goal() {
             ReadSite::project(original, Phase::Entry, 0, body, result_type.value_type()),
         ],
     };
-    let checked = prepare_member(
-        &generated,
-        MemberOrigin::Function(original),
-        &types,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let checked = prepare_member(&generated, &bounds, &storage).unwrap();
     assert!(checked.program().requirement().is_none());
     let goal = checked.program().goals().next().unwrap();
     assert_eq!(goal.kind(), GoalKind::Definedness);

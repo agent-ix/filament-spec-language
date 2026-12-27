@@ -188,7 +188,41 @@ impl<'a> Member<'a> {
     }
 }
 
+struct NoDeclarations;
+
+impl<'a> crate::shape::Declarations<'a> for NoDeclarations {
+    fn exact_identities(&self) -> &filament_contract_model::SelectedExactIdentities {
+        static IDENTITIES: std::sync::OnceLock<filament_contract_model::SelectedExactIdentities> =
+            std::sync::OnceLock::new();
+        IDENTITIES.get_or_init(Default::default)
+    }
+
+    fn nominal(&self, _: &filament_exact::NodeKey) -> Option<crate::shape::Nominal<'a>> {
+        None
+    }
+
+    fn reference(
+        &self,
+        _: crate::shape::DomainSite<'_, 'a>,
+    ) -> Result<Option<crate::shape::ReferenceDomain<'a>>, ProofRefusal<'a>> {
+        Ok(None)
+    }
+
+    fn population(
+        &self,
+        _: crate::shape::DomainSite<'_, 'a>,
+    ) -> Result<Option<(&'a ValueType, &'a filament_exact::PopulationId)>, ProofRefusal<'a>> {
+        Ok(None)
+    }
+}
+
 impl<'a> MemberSource<'a, String, ()> for Member<'a> {
+    type Declarations = NoDeclarations;
+
+    fn declarations(&self) -> &Self::Declarations {
+        &NoDeclarations
+    }
+
     fn original(&self) -> Occurrence<'a> {
         self.original
     }

@@ -478,8 +478,20 @@ pub enum Invocation<'a, Snapshot, Abi> {
 /// member and its resolved invocation. A production consumer specifies that
 /// adapter's concrete type as its source.
 pub trait MemberSource<'a, Snapshot, Abi> {
+    /// The concrete checked domain adapter retained by this source.
+    type Declarations: crate::shape::Declarations<'a>;
     /// The original selected member occurrence.
     fn original(&self) -> Occurrence<'a>;
+    /// The checked selection retained by this source.
+    fn selection(&self) -> Option<MemberOrigin<'a>> {
+        None
+    }
+    /// The same declaration and observation projections used by this source.
+    fn declarations(&self) -> &Self::Declarations;
+    /// The original execution owners, when preparation already retained them.
+    fn execution_scope(&self) -> Option<(&'a ExecutionBounds, &'a StorageBudget)> {
+        None
+    }
     /// The original selected semantic rule.
     fn kind(&self) -> RuleKind;
     /// The complete scoped semantic widths, sizes and trace bounds.

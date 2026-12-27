@@ -3093,7 +3093,8 @@ mod observation;
 pub(crate) use observation::observation_stop;
 mod refinement;
 pub use observation::{
-    ModelDocuments, ObservedProofMember, PreparedProtocolModel, ProofObservation, SnapshotProvision,
+    ModelDocuments, ObservedDeclarations, ObservedProofMember, PreparedProtocolModel,
+    ProofObservation, SnapshotProvision,
 };
 mod state_model;
 pub use state_model::{
