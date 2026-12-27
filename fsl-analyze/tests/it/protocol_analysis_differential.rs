@@ -46,6 +46,10 @@ fn realizability_declines_an_over_object_outside_the_universe() {
         refused["record"]["diagnostic"]["cause"], "invalid-value",
         "{refused}"
     );
+    assert_eq!(
+        refused["record"]["diagnostic"]["detail"]["member"], "temporal.subject.protocol.over",
+        "{refused}"
+    );
     assert_eq!(label(&run.item(1)), "proved", "{}", run.document());
 }
 

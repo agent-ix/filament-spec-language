@@ -208,7 +208,15 @@ fn realizability<'p>(
         Err((
             _observations,
             RealizabilityRefusal::Protocol(refusal @ ProtocolRefusal::OverBinding { .. }),
-        )) => invalid(refusal.cause()),
+        )) => EngineReport::Refused(Refusal::DeclinedWithDetail(
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(refusal.code()),
+            CatalogCode::new(refusal.code().as_str(), refusal.cause()),
+            Box::new(serde_json::Map::from_iter([(
+                "member".to_owned(),
+                serde_json::json!("temporal.subject.protocol.over"),
+            )])),
+        )),
         Err((_observations, RealizabilityRefusal::Stopped(stop))) => {
             EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
         }
