@@ -1053,7 +1053,6 @@ mod i11_tests {
                 &files,
                 "fixture",
                 &Value::Null,
-                None,
                 &mut inputs,
                 &Cancel::new()
             ),
@@ -1134,7 +1133,6 @@ mod i11_tests {
                 &files,
                 "fixture",
                 &Value::Null,
-                None,
                 &mut inputs,
                 &Cancel::new(),
             ) {
@@ -1182,7 +1180,6 @@ mod i11_tests {
                 &files,
                 "fixture",
                 &Value::Null,
-                None,
                 &mut inputs,
                 &Cancel::new(),
             ) {
@@ -1200,7 +1197,7 @@ mod i11_tests {
         .unwrap();
         let mut inputs = CaseInputs::default();
         assert!(
-            matches!(build(root.path(), &[function], "fixture", &Value::Null, None, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function")
+            matches!(build(root.path(), &[function], "fixture", &Value::Null, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function")
         );
     }
 }
