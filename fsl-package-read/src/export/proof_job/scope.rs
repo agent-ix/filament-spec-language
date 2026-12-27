@@ -48,9 +48,7 @@ pub(super) fn admit(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ProofScope, Refusal> {
-    let fresh = || Scope::new(package, bounds, storage);
     if let Target::Invariant {
-        context,
         members,
         constraint,
         ..
@@ -62,7 +60,7 @@ pub(super) fn admit(
         if emitted_calls.len() != members.operations().len() {
             return Err(Refusal::EmittedScope);
         }
-        let mut joined = fresh()?;
+        let mut joined = Scope::new(package, bounds, storage)?;
         let constraint = constraint
             .as_ref()
             .map(|constraint| {
@@ -70,13 +68,12 @@ pub(super) fn admit(
                 Ok::<_, Refusal>(constraint_entry(constraint))
             })
             .transpose()?;
-        let mut scope = fresh()?;
-        scope.initial_fields(context)?;
-        joined.admit_member(scope, initial, None, None)?;
-        for (call, emitted) in members.operations().iter().zip(emitted_calls) {
-            let mut scope = fresh()?;
-            scope.operation_entry(call, arguments)?;
-            joined.admit_member(scope, emitted, Some(call.anchor()), constraint.as_ref())?;
+        let (scope, anchor) = member_scope(package, target, arguments, 0, bounds, storage)?;
+        joined.admit_member(scope, initial, anchor, None)?;
+        for (position, emitted) in emitted_calls.iter().enumerate() {
+            let (scope, anchor) =
+                member_scope(package, target, arguments, position + 1, bounds, storage)?;
+            joined.admit_member(scope, emitted, anchor, constraint.as_ref())?;
         }
         return joined.finish(constraint);
     }
@@ -84,7 +81,58 @@ pub(super) fn admit(
     let [emitted] = emitted else {
         return Err(Refusal::EmittedScope);
     };
-    let mut scope = fresh()?;
+    let (scope, anchor) = member_scope(package, target, arguments, 0, bounds, storage)?;
+    let scope = scope.finish(None)?;
+    check_member(emitted, anchor, scope.as_slice())?;
+    Ok(scope)
+}
+
+pub(super) fn project_member(
+    package: &CheckedPackageV2,
+    target: &Target<'_>,
+    arguments: &fsl_semantics::check::OperationArgumentSites,
+    position: usize,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ProofScope, Refusal> {
+    let (mut scope, _) = member_scope(package, target, arguments, position, bounds, storage)?;
+    let constraint = match target {
+        Target::Invariant {
+            constraint: Some(constraint),
+            ..
+        } if position > 0 => {
+            scope.fund_row(constraint.node(), 0)?;
+            Some(constraint_entry(constraint))
+        }
+        _ => None,
+    };
+    scope.finish(constraint)
+}
+
+fn member_scope<'p, 'b>(
+    package: &'p CheckedPackageV2,
+    target: &Target<'p>,
+    arguments: &fsl_semantics::check::OperationArgumentSites,
+    position: usize,
+    bounds: &'b Bounds,
+    storage: &'b StorageBudget,
+) -> Result<(Scope<'p, 'b>, Option<&'p CheckedNodeId>), Refusal> {
+    let mut scope = Scope::new(package, bounds, storage)?;
+    if let Target::Invariant {
+        context, members, ..
+    } = target
+    {
+        let Some(position) = position.checked_sub(1) else {
+            scope.initial_fields(context)?;
+            return Ok((scope, None));
+        };
+        let call = members.operations().get(position).ok_or(Refusal::Form)?;
+        scope.operation_entry(call, arguments)?;
+        return Ok((scope, Some(call.anchor())));
+    }
+    if position != 0 {
+        return Err(Refusal::Form);
+    }
     let mut anchor = None;
     match target {
         Target::Value { declaration, .. } => {
@@ -133,9 +181,7 @@ pub(super) fn admit(
         }
         Target::Invariant { .. } | Target::Model(_) => return Err(Refusal::Form),
     }
-    let scope = scope.finish(None)?;
-    check_member(emitted, anchor, scope.as_slice())?;
-    Ok(scope)
+    Ok((scope, anchor))
 }
 
 fn check_member<'a>(

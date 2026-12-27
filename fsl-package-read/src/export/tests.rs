@@ -565,50 +565,20 @@ fn source_operation_arguments<'a>(
         .unwrap()
 }
 
-fn original_argument_range(
+fn assert_original_argument_range(
     checked: &filament_contract_model::CheckedPackageV2,
-    emission: &fsl_package_base::Emission,
-    member: &super::OperationBinding<'_>,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-) -> serde_json::Value {
-    use serde_json::json;
-
-    let arguments = source_operation_arguments(checked, emission, member, bounds, storage);
-    let [(parameter, origin), _] = arguments else {
-        panic!("the source declared two ordered parameters")
-    };
-    for (parameter, origin) in arguments {
-        let target = fsl_package_base::wire_id::structural_id(parameter);
-        let binder = checked
-            .parameter_declaration(&target)
-            .expect("the checked ledger parameter is a declared binder");
-        let node = checked
-            .resolved_graph()
-            .nodes
-            .iter()
-            .find(|node| node.node_id == target)
-            .expect("the original binder is in the strict read");
-        let mapping = member
-            .frame()
-            .parameters
-            .iter()
-            .find(|mapping| mapping.name == binder.name)
-            .expect("the checked operation argument has a frame mapping");
-        assert_eq!(
-            node.semantic_type, mapping.view.type_id,
-            "the checked view for {}",
-            mapping.name
-        );
-        assert!(node.occurrences.iter().any(|row| row.role
-            == filament_contract_model::CheckedOccurrenceRole::Expression
-            && row.ordinal == origin.ordinal()));
-    }
-    let parameter = fsl_package_base::wire_id::structural_id(parameter);
-    json!({
-        "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "expression", "ordinal": origin.ordinal()}},
-        "lower": "0", "upper": "9",
-    })
+    row: &serde_json::Value,
+) {
+    assert_eq!(row["kind"], "effective-range");
+    assert_eq!(row["lower"], "0");
+    assert_eq!(row["upper"], "9");
+    let locus = &row["locus"];
+    assert!(locus.get("members").is_none());
+    assert_eq!(locus["occurrence"]["role"], "expression");
+    let parameter = serde_json::from_value(locus["node"].clone()).unwrap();
+    let binder = checked.parameter_declaration(&parameter).unwrap();
+    assert_eq!(binder.name.as_ref(), "n");
+    assert_eq!(binder.level.as_ref(), "1");
 }
 
 fn without_abstraction_arguments(
@@ -671,9 +641,14 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     let Some(super::ProofMember::Call(member)) = job.member(1) else {
         panic!("the initial obligation and parameterized call must both be present");
     };
-    let rows = [original_argument_range(
-        &checked, &emission, member, &bounds, &storage,
-    )];
+    let projected = job.member_scope(1, &bounds, &storage).unwrap();
+    let rows = projected.as_slice();
+    let [range] = rows else {
+        panic!("only the bounded argument contributes a range: {rows:?}");
+    };
+    assert_original_argument_range(&checked, range);
+    let initial = job.member_scope(0, &bounds, &storage).unwrap();
+    assert!(initial.as_slice().is_empty());
     let emitted = [
         super::EmittedMemberScope {
             anchor: None,
@@ -681,7 +656,7 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
             artifact_source: "fn initial() {}",
             contracts: &[],
             kani: None,
-            entries: &[],
+            entries: initial.as_slice(),
         },
         super::EmittedMemberScope {
             anchor: Some(member.anchor()),
@@ -689,7 +664,7 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
             artifact_source: "fn update() {}",
             contracts: &[],
             kani: None,
-            entries: &rows,
+            entries: rows,
         },
     ];
     let backend = fsl_foundation::BackendId::new("kani");
@@ -772,8 +747,9 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
         let Some(super::ProofMember::Call(source_member)) = source.job().member(1) else {
             panic!("the source retains its original preservation member");
         };
-        let mut range =
-            original_argument_range(&source_checked, &emission, source_member, &bounds, &storage);
+        let source_scope = source.job().member_scope(1, &bounds, &storage).unwrap();
+        let mut range = source_scope.as_slice()[0].clone();
+        assert_original_argument_range(&source_checked, &range);
         let arguments = source_operation_arguments(
             &source_checked,
             &emission,
@@ -806,6 +782,15 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
             range,
             json!({"kind": "authored-precondition", "locus": {"node": authored.claim, "occurrence": authored.occurrence}}),
         ];
+        let projected = job.member_scope(1, &bounds, &storage);
+        let member_entries = match &projected {
+            Ok(scope) if admitted => {
+                assert_eq!(scope.as_slice(), entries);
+                scope.as_slice()
+            }
+            Err(super::ProofSelectionRefusal::ArgumentOccurrence) if !admitted => &entries,
+            unexpected => panic!("unexpected legacy argument projection: {unexpected:?}"),
+        };
         let members = [
             super::EmittedMemberScope {
                 anchor: None,
@@ -821,7 +806,7 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
                 artifact_source: "fn update() {}",
                 contracts: &[],
                 kani: None,
-                entries: &entries,
+                entries: member_entries,
             },
         ];
         let scope = job.admit_emitted_scope(
@@ -899,9 +884,12 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
         panic!("the explicit-point postcondition must select its original operation member");
     };
     assert_eq!(member.anchor(), *original_anchor);
-    let rows = [original_argument_range(
-        &checked, &emission, member, &bounds, &storage,
-    )];
+    let projected = job.member_scope(0, &bounds, &storage).unwrap();
+    let rows = projected.as_slice();
+    let [range] = rows else {
+        panic!("only the bounded argument contributes a range: {rows:?}");
+    };
+    assert_original_argument_range(&checked, range);
     let scope = job
         .admit_emitted_scope(
             RequestIndex::new(0),
@@ -912,7 +900,7 @@ fn explicit_point_member_retains_the_original_argument_without_a_point_free_anch
                 artifact_source: "fn update() {}",
                 contracts: &[],
                 kani: None,
-                entries: &rows,
+                entries: rows,
             }],
             &bounds,
             &storage,

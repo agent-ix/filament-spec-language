@@ -261,7 +261,7 @@ pub struct ProofScope {
 }
 
 impl ProofScope {
-    /// Borrow the admitted rows in wire order.
+    /// Borrow the ordered restriction rows.
     pub fn as_slice(&self) -> &[serde_json::Value] {
         &self.rows
     }
@@ -546,6 +546,28 @@ impl<'a> ProofJob<'a> {
                     ProofSelectionRefusal::Type(Box::new(error))
                 }
             })
+    }
+
+    /// Project the checked restrictions and original loci of an invocation member.
+    /// The renderer can carry these loci into its emitted scope in member order.
+    #[implements("FSpec-FR-331-AC-95")]
+    pub fn member_scope(
+        &self,
+        position: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<ProofScope, ProofSelectionRefusal> {
+        if let Some(ProofMember::Contract(contract)) = self.member(position) {
+            return contract.callee().member_scope(0, bounds, storage);
+        }
+        scope::project_member(
+            self.package(),
+            self.target(),
+            &self.0.operation_arguments,
+            position,
+            bounds,
+            storage,
+        )
     }
 
     /// Authenticate every ordered member and the restrictions it recorded.
