@@ -111,10 +111,15 @@ serialize or store a second copy of the job or its facts. Source and checked
 package entry paths must produce the same semantic projection for equivalent
 admitted input.
 
-The Driver owns one limits/deadline/cancellation value for a proof request and
-passes that same value through selection, preparation, execution, replay and
-settlement. FSL does not add a proof-specific limits type or re-read a source
-or package to reconstruct a request after preparation. FSL keeps the existing
+The moved shared runner owned by Contract IR owns the single admitted
+`ProofBudget`, including the proof-wide time bound and first-stop
+classification. The Exact-owned `Cancel` handle supplies the cancellation and
+stop vocabulary. The Driver and each phase borrow the same instances through
+selection, preparation, execution, replay and settlement. Child work uses the
+lesser of the caller's remaining allowance and the remaining parent budget;
+no phase resets or replaces the deadline, cancellation authority or resource
+budget. FSL does not add a proof-specific limits type or re-read a source or
+package to reconstruct a request after preparation. FSL keeps the existing
 provider registry and result reader, evaluates observations through its
 existing semantics, and emits one terminal record per native request item.
 The Driver adapts providers to FSL's registry and invokes the FSL replay entry
@@ -137,7 +142,7 @@ separate request, limits object, result envelope, replay path or fallback.
 | FR-275-AC-4 | A property test over arbitrary source bytes, arbitrary trace documents and arbitrary replay request bytes calls `parse`, `check`, `monitor` and `replay`; every call returns `Ok` or a typed `StageFailure`, and no call panics. | Test (TC-756) |
 | FR-275-AC-5 | `check` over the `ParsedSource` of FR-275-AC-1 runs no S1 or S2 stage, and `package`, `execute` and `monitor` over its `CheckedPackage` run none of S1 to S4: with every limit of those stages set to zero, each call returns the outcome it returns under default limits, and no stop it returns names a setting of those stages. | Test (TC-755) |
 | FR-275-AC-6 | For equivalent admitted source and checked-package proof requests, FSL's package reader projects the same occurrence, obligation identity, target and ordered members into one borrowed job; the projection retains references to admitted owner data and exposes no serialized or independently stored copy. A mismatch or missing required binding is a named refusal before Codegen preparation. | Inspection and Test |
-| FR-275-AC-7 | One caller limits/deadline/cancellation value reaches every proof-spine phase unchanged. A stop in selection, preparation, execution or replay retains its originating phase and cause, settles no proof, and cannot be replaced by a later success. Each admitted request item receives exactly one terminal record; no proof-family fallback or second result path runs. | Test |
+| FR-275-AC-7 | The same admitted shared `ProofBudget` and Exact `Cancel` reach every proof-spine phase by borrow. Child limits do not exceed the caller or remaining parent allowance, and no phase renews the deadline or replaces the stop authority. A stop in selection, preparation, execution or replay retains its originating phase and first cause, settles no proof, and cannot be replaced by a later success. Each admitted request item receives exactly one terminal record; no proof-family fallback or second result path runs. | Test |
 
 ## Dependencies
 
