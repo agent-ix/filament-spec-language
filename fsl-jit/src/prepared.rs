@@ -954,7 +954,7 @@ pub(super) fn finish_evaluation(
         (Status::Stopped, Some(Halt::FamilyRefused(cause, location, record))) => Ok(Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)),
             location: Some(location),
-            losses,
+            losses: Vec::new(),
             stop: Some(record),
             peak_live_occurrences,
         }),
@@ -962,7 +962,7 @@ pub(super) fn finish_evaluation(
             Ok(Evaluation {
                 outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)),
                 location: Some(location),
-                losses,
+                losses: Vec::new(),
                 stop: Some(record),
                 peak_live_occurrences,
             })
