@@ -11594,8 +11594,8 @@ mod tests {
     #[test]
     fn execution_stop_keeps_the_selected_construct_or_host_resource() {
         use filament_eval::{
-            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
-            UntranslatableConstruct,
+            EnvironmentRefusal, ExecutionBackendChoice, UntranslatableLocation, UnsupportedCause,
+            UnsupportedEntry, UntranslatableConstruct,
         };
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         let unsupported = |cause| {
@@ -11619,13 +11619,13 @@ mod tests {
         assert_eq!(missing["details"], json!({"backend":"jit"}));
         let entry = unsupported(UnsupportedCause::Untranslatable {
             construct: UntranslatableConstruct::ExpressionForm("only".into()),
-            location: ExpressionLocation::at(
+            location: UntranslatableLocation::Expression(ExpressionLocation::at(
                 ExpressionOwner::Body {
                     function: "select".into(),
                     index: 3,
                 },
                 &[1, 0],
-            ),
+            )),
         });
         assert_eq!(entry["code"], "unimplemented_capability");
         assert_eq!(entry["cause"], "untranslatable-entry");
@@ -11634,6 +11634,33 @@ mod tests {
             json!({
                 "backend": "jit", "construct": "expression-form", "construct_name": "only",
                 "location": {"declaration": {"kind":"body","function":"select","index":3}, "path":[1,0]},
+            })
+        );
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let function = filament_exact::NodeKey::construct(
+            "fixture".into(),
+            vec![filament_exact::PathSegment::Text("select".into())],
+            4,
+            &bounds,
+            &storage,
+        )
+        .expect("a stable function identity");
+        let parameter = unsupported(UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ValueType(Box::new(
+                filament_exact::ValueType::Boolean,
+            )),
+            location: UntranslatableLocation::FunctionParameter {
+                function: function.clone(),
+                slot: 0,
+            },
+        });
+        assert_eq!(
+            parameter["details"]["location"],
+            json!({
+                "kind": "function-parameter",
+                "function": {"package":"fixture","path":["select"],"ordinal":4},
+                "slot": 0,
             })
         );
         let host = unsupported(UnsupportedCause::EnvironmentRefused(

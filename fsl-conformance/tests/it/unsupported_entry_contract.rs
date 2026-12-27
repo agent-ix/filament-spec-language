@@ -127,7 +127,9 @@ fn unsupported_entry_types_and_fr286_payloads_are_stable() {
             backend: ExecutionBackendChoice::Jit,
             cause: UnsupportedCause::Untranslatable {
                 construct,
-                location: source_location.clone(),
+                location: filament_eval::UntranslatableLocation::Expression(
+                    source_location.clone(),
+                ),
             },
         };
         assert_eq!(entry.catalog_code().code(), "unimplemented_capability");

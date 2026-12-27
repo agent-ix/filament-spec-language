@@ -218,7 +218,9 @@ impl Jit {
                             construct: UntranslatableConstruct::ExpressionForm(
                                 "standalone-expression-entry".into(),
                             ),
-                            location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                            location: filament_eval::UntranslatableLocation::Expression(
+                                ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                            ),
                         },
                     },
                 ));
@@ -418,7 +420,7 @@ fn untranslatable(outside: Outside) -> UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::Untranslatable {
             construct: outside.construct,
-            location: outside.location,
+            location: filament_eval::UntranslatableLocation::Expression(outside.location),
         },
     }
 }
@@ -611,7 +613,9 @@ impl PreparedEntries for PreparedJit<'_> {
                 construct: UntranslatableConstruct::ExpressionForm(
                     "standalone-expression-entry".into(),
                 ),
-                location: ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                location: filament_eval::UntranslatableLocation::Expression(
+                    ExpressionLocation::at(ExpressionOwner::Expression, &[]),
+                ),
             },
         }))
     }
@@ -1007,7 +1011,10 @@ fn unsupported_copy(
                 return Err(CallFailure::Cancelled(cause));
             }
             let site = match &reason.cause {
-                UnsupportedCause::Untranslatable { location, .. } => Some(location.clone()),
+                UnsupportedCause::Untranslatable {
+                    location: filament_eval::UntranslatableLocation::Expression(location),
+                    ..
+                } => Some(location.clone()),
                 _ => None,
             };
             let record = Box::new(ctx.stop_record(Some(&stop), None));

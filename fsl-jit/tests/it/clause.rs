@@ -911,7 +911,10 @@ fn population_only_query_is_listed_unsupported_during_prepare() {
         panic!("expected Untranslatable, got {:?}", entry.cause);
     };
     assert_eq!(*construct, UntranslatableConstruct::Operation(expected_key));
-    assert_eq!(*location, expected_location);
+    assert_eq!(
+        *location,
+        filament_eval::UntranslatableLocation::Expression(expected_location)
+    );
 }
 
 #[trace("TC-1381")]
