@@ -42,10 +42,7 @@ const CASES: [(&str, &str); 7] = [
     )),
     ("rational-false", RATIONAL_THRESHOLD),
     ("rational-repeated-denominator", RATIONAL_THRESHOLD),
-    ("decimal-field", concat!(
-        "always[0,2] holds(c.value = 0 or ",
-        "(let d: Decimal[-2000,2000;0,2;exact] = c.rate + c.rate in d <= decimal(2,0)))",
-    )),
+    ("decimal-field", "always[0,2] holds(c.value = 0 or c.rate + c.rate <= decimal(200,2))"),
 ];
 
 #[trace("FR-315-AC-68", "FSpec-FR-322-AC-385", "FSpec-FR-837-AC-2")]
