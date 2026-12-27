@@ -417,6 +417,15 @@ pub(super) fn descriptor_wire(descriptor: &BackendDescriptor, tool: &BackendTool
             ),
         );
     }
+    if !descriptor.obligation_forms().is_empty() {
+        let mut forms: Vec<_> = descriptor
+            .obligation_forms()
+            .iter()
+            .map(|form| form.as_str())
+            .collect();
+        forms.sort_unstable();
+        members.insert("obligation_forms".to_owned(), labels(forms));
+    }
     if advertised(Capability::ProbabilisticSatisfaction) {
         members.insert(
             "evidence_kinds".to_owned(),

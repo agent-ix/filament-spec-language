@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-349
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-346
+    type: depends_on
   - target: ix://agent-ix/filament-contract-ir/FR-380
     type: references
   - target: ix://agent-ix/filament-contract-codegen/FR-058
@@ -36,8 +38,9 @@ query and retains authenticated process evidence; IR admits typed inputs.
 
 This scalar requirement complements [FR-315](./FR-315-encode-the-smt-lib-transition-relation.md),
 whose temporal, hyper and refinement encodings retain their existing scope.
-The scalar slice does not discharge general unbounded quantification,
-induction, composition or the complete SMT/runtime differential corpus.
+This scalar slice admits the exact unbounded universal fragment specified
+below. General quantification, induction, composition and the full
+SMT/runtime differential corpus have their own admission requirements.
 
 ## Inputs
 
@@ -75,8 +78,8 @@ linear terms: literals, parameter reads, nonrecursive local `let`, integer
 negation/addition/subtraction, multiplication by an integer literal, integer
 equality/inequality/order, Boolean equality/not/and/or/implies and lazy `if`.
 Nested division in either operand or any guard, nonliteral multiplication,
-bounded result obligations and predicate claims are outside this initial
-slice. Bounded integer parameters retain their declared inclusive bounds as
+and bounded result obligations are outside this definedness slice. Bounded
+integer parameters retain their declared inclusive bounds as
 assumptions; `Integer` has no finite bound.
 
 The reachability conditions SHALL account for native evaluation order up to
@@ -97,9 +100,38 @@ the package/definition binding and native replay retain that law. An
 unreachable occurrence supplies no refuting witness. `sat` is a candidate
 counterexample and `unsat` is proof evidence for this definedness claim only.
 
-FSL SHALL refuse a form outside this declared syntax, including
-quantifiers, recursive/user function calls, rational/decimal/float/text,
-options, collections, object/state/history access and temporal constructs,
+### Universal over integer sets
+
+FSL SHALL admit a source-checked value-validity clause whose entire Boolean
+body is an unguarded universal over its only parameter, a set of mathematical
+integers. The body of the universal SHALL be a total Boolean combination of
+integer equality and order over linear expressions of its single element
+binder and integer literals. A declared inclusive element interval SHALL
+remain an exact assumption; the set's cardinality MAY be unbounded or an
+inclusive interval admitting singleton sets. The binding SHALL retain the
+original set parameter and clause occurrence.
+
+FSL SHALL use the same scalar query encoding with one integer constant `p0`
+for the checked element, the exact element-domain assumptions and the
+negation of the checked predicate. Every false universal has a falsifying
+element. A falsifying element gives an admitted singleton whose universal is
+false. An empty set makes the universal true. No collection is enumerated,
+truncated or replaced by a guessed bound.
+
+FSL SHALL decode `p0` from the authenticated model and construct the singleton
+with the existing typed set value constructor, within the existing output
+and native evaluation limits. It SHALL confirm the violation at the original
+clause with the existing value replay and persist the singleton argument in
+the ordinary witness assignment. An exact `unsat` answer SHALL establish
+native demand by evaluating that clause with an admitted singleton containing
+zero, or an element at the declared lower bound if zero is excluded. The
+singleton SHALL reproduce `holds` under the owning case and execution limits.
+A violation retains the replay-parity cause. The singleton confirms demand,
+while the solver query supplies full-domain proof evidence.
+
+FSL SHALL refuse a form outside the two declared fragments, including
+other quantifiers and collections, recursive/user function calls,
+rational/decimal/float/text, options, object/state/history access and temporal constructs,
 with typed unsupported-form and offending occurrence before execution. A
 missing or incompatible checked profile/definition, mismatched item/target or
 foreign parameter retains its typed invalid-input cause. Dead syntax outside
@@ -129,14 +161,18 @@ selection and conflicting/foreign definitions refuse before query generation.
 
 FSL SHALL expose scalar encoding through the public replay facade, retaining
 semantic encoding in the existing evaluation layer. It SHALL print SMT-LIB 2
-as UTF-8 ASCII with LF endings, one command per line and one final LF; declare
-parameters as `p0`, `p1`, ... in target declaration order; print exact integer
+as UTF-8 ASCII with LF endings, one command per line and one final LF; print exact integer
 numerals in decimal (`0`, positive digits without leading zero, negative
 values as `(- N)`); and recursively print fully parenthesized prefix terms
 in checked operand order with single separating spaces. It SHALL print
-`(set-logic QF_LIA)`, parameter declarations, one assertion of parameter-domain
-and checked-path assumptions conjoined with the zero-divisor condition, and `(check-sat)`
-in that order. Empty conjunction is `true`. Definition selection and local
+`(set-logic QF_LIA)`, declarations, one assertion and `(check-sat)` in that
+order. A definedness query declares the target's parameters as `p0`, `p1`,
+... in target declaration order and asserts the parameter-domain and
+checked-path assumptions conjoined with the zero-divisor condition. A
+universal query declares `p0` for its checked integer element binder and
+asserts its element-domain assumptions conjoined with predicate negation.
+The universal keeps the original set parameter's identity in the target
+binding and assignment. Empty conjunction is `true`. Definition selection and local
 bindings SHALL follow checked traversal order, with no solver-selected
 rewrite or host iteration order. The scalar translation SHALL be
 shared by encoding and core query reconstruction. Successful encoding of the
@@ -154,13 +190,14 @@ expected invocation. Stale, swapped, missing or changed evidence yields an
 association failure and no proved/refuted result, even if its status or model
 would suit another target. Source/package names alone cannot authorize it.
 
-For `sat`, FSL SHALL decode exactly one value for every declared parameter
+For `sat`, FSL SHALL decode exactly one value for every declared SMT constant
 from the same invocation's model. Boolean values and integer numerals,
-including unary-minus integer numerals, are decoded exactly. Solver model
-entry order does not change declaration-order assignment. Missing, duplicate,
-unknown parameter declarations, ill-sorted or non-integral values and values
-outside declared domains return typed model failures without replay or a
-partial assignment. No absent parameter receives a default, even if unused.
+including unary-minus integer numerals, are decoded exactly. The definedness
+assignment follows parameter declaration order. The universal assignment
+restores the original set parameter with the singleton of the decoded
+element. Missing, duplicate or unknown model entries, ill-sorted or
+non-integral values and values outside declared domains return typed model
+failures. An incomplete model cannot supply a replay assignment.
 
 ### Replay, proof trust and resource ownership
 
@@ -174,21 +211,21 @@ cause. Native incomplete, cancellation and fault retain their own outcomes.
 Replay of saved evidence SHALL make no live solver call and SHALL require no
 solver executable or provider registration.
 
-A successful `unsat` invocation is solver-asserted proof evidence, never a
-core certificate by itself. The arm SHALL check whether the selected site is
-demanded under the existing execution bounds and the item's case limit,
-using the descriptor default when none is supplied. One reached assignment
-suffices. Exhausting a finite admitted domain without reaching the site
-settles `inconclusive` with FSpec FR-483's vacuity cause `kani_vacuous_proof`.
-For a mathematical Integer parameter the native search probes -1, 0 and 1
-and up to eight direct integer comparison literals from the checked path
-prefixes with their immediate neighbors. A reached assignment in this
-finite subset establishes demand over the admitted domain. Exhausting the
-subset leaves demand unestablished and
-settles `inconclusive`, `solver-inconclusive`. A search stopped by a limit or
-cancellation preserves its owning outcome. The canonical zero-divisor query
-and its `unsat` status are unchanged. For a reached site, the first-party
-result is `proved, uncertified`; third-party proof trust remains `trusted`.
+A successful `unsat` invocation supplies solver-asserted proof evidence.
+The arm SHALL check demand under the original execution bounds and the
+item's case limit, using the descriptor default when none is supplied.
+The definedness check uses one reached native assignment. Exhausting its
+finite admitted domain without reaching the site settles `inconclusive`
+with FSpec FR-483's vacuity cause `kani_vacuous_proof`. For a mathematical
+Integer parameter that search probes -1, 0 and 1 and up to eight direct
+integer comparison literals from the checked path prefixes with their
+immediate neighbors. Exhausting this subset with demand unestablished
+settles `inconclusive`, `solver-inconclusive`. The universal check evaluates
+the typed singleton described above at the original clause. Demand stops
+and refusals preserve the owning cause. An accepted demand observation
+leaves the exact canonical query and its authenticated `unsat` unchanged.
+The first-party result is `proved, uncertified` when demand is established.
+Third-party proof trust remains `trusted`.
 This initial slice offers no scalar
 certificate basis and SHALL NOT settle certified. A later scalar certification
 extension requires the owning core-checker contract to accept an exact scalar
@@ -235,12 +272,16 @@ unanswered item, `Unknown`, solver failure or semantic unsupported. Existing
 model-bound refusals retain their original typed cause and locus. Encoding and
 model decoding SHALL honor cancellation before the corresponding charged
 operation and before exposing a complete result.
-Native replay retains its own meter and case/scalar limits. CG owns solver
-input, time, capture and optional memory limits and child cancellation; the
-provider deadline remains the caller's deadline, not a fresh deadline per
-phase. Linked execution does not reinterpret FR-462 process-plugin transport
-limits as semantic bounds. Any limit/cancel stop retains its original owner,
-cause and locus; it never becomes `unsat`, `refuted` or a narrower query.
+Native replay retains its own meter and case/scalar limits. CG enforces
+solver input and capture budgets, the enforceable decimal 16 GB ceiling on
+production launches, and the shared FR-315 solver run limits. Both tools
+observe `smt.max_solver_time` per query; cvc5 also observes
+`smt.max_solver_steps`. The common stop record carries the original named
+setting, bound and observed needed amount when supplied. Caller cancellation,
+backend timeout and named stops follow FR-315's precedence. The outer caller
+deadline remains absolute across probes and solving. FR-462 process-plugin
+transport limits retain their transport ownership. Limit and cancellation
+settlements retain the original owner, cause and locus.
 Solver `unknown` is inconclusive; missing provider retains ordinary pending
 or unsupported negotiation, and missing solver retains typed unavailable
 execution. No non-response proves a claim.
@@ -259,6 +300,7 @@ execution. No non-response proves a claim.
 | FR-1065-AC-8 | Unsat in the initial scalar slice is uncertified, never certified; third-party trust remains trusted. RequireCertified makes either inconclusive. A temporal/refinement certificate shape cannot certify the scalar claim; malformed/rejected evidence retains the existing rejection cause and unchecked proof evidence cannot upgrade trust despite Z3 agreement. | Test |
 | FR-1065-AC-9 | Unknown, provider absent, solver absent, deadline/cancellation, encoding/model/replay exhaustion and CG process stops retain their owning typed non-success and no proved/refuted result. An already-partially-consumed OutputAdmission reaches settle_items and ExternalProvider::settle as the same mutable owner: a request fitting fresh limits but exceeding its actual remainder returns the original OutputAdmissionFailure variant and exact limit/consumed/requested fields through AnalyzeRefusal, including through the CG adapter, without an Unknown answer or partial assignment. Exact pre-allocation model funding succeeds; one-below funding for parsing work, allocation/reservation, integer initialization, assignment/model retention or canonical result bytes fails before the corresponding operation. Oversized/deep/digit-heavy models refuse before unbounded parsing/allocation; an allocate-then-charge implementation fails these controls. One-below phase limits do not narrow Integer, reset counters or extend the caller deadline. Z3 absence warns and leaves the primary settlement under FSpec FR-349. | Test |
 | FR-1065-AC-10 | Authenticated `unsat` for a division reached by no assignment in a finite domain settles `inconclusive`, `kani_vacuous_proof`. Authenticated `unsat` for a reachable division with nonzero divisor keeps its proof settlement and certification. Over mathematical Integer, a contradictory path with no demand witness settles `inconclusive`, `solver-inconclusive`. Guards `b != 0` and `b > C` for an authored `C` above 2^100 retain a proof when the native search reaches their division. A reached fixture with the item limit `max_cases` 1 stops `incomplete` with `limit-reached` naming `value_check.max_cases` and value 1. | Test |
+| FR-1065-AC-11 | Two unbounded integer-set universals with respectively holding and violated total linear element predicates yield exact distinct queries. Real `unsat` and one native holding singleton observation settle the holding universal `proved, uncertified`. Real `sat` settles `refuted` only after the singleton assignment reproduces the original violation. The saved singleton replays through the existing native value path without a provider or solver. A bounded set variant whose domain admits a singleton carries its inclusive element interval into the same encoder. A wrong occurrence, an incompatible assignment or an unsupported predicate cannot admit a proof or counterexample. | Test |
 
 ## Dependencies
 

@@ -403,6 +403,12 @@ impl CommandLimits {
         if REMOVED_COUNTERS.contains(&setting) {
             return false;
         }
+        if matches!(
+            setting,
+            Setting::SmtMaxSolverSteps | Setting::SmtMaxSolverTime
+        ) {
+            return operation == LimitedOperation::Analyze;
+        }
         setting == Setting::EvaluationDeadlineMs
             || COMMON.contains(&setting)
             || match operation {
