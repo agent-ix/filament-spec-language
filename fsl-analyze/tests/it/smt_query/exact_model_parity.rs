@@ -11,8 +11,8 @@ use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
 use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure};
 use fsl_replay::{
-    CounterexampleKind, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceSubject, ModelTraceValue,
+    ClauseRootRefusal, CounterexampleKind, ItemRefusal, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceObservation, ModelTraceSubject, ModelTraceValue,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -22,7 +22,7 @@ use crate::counter::CounterStarts as _;
 
 use super::{subject, ModelCheckItem, ModelDocuments, SmtEncodingLimits, CONTRACT};
 
-const CASES: [(&str, &str); 5] = [
+const CASES: [(&str, &str); 6] = [
     ("holds", concat!(
         "always[0,2] holds((let d: Decimal[-30, 30; 0, 2; exact] = decimal(5, 1) in ",
         "d + d = decimal(1, 0) and d - d = decimal(0, 0) and d * d = decimal(25, 2) ",
@@ -32,13 +32,14 @@ const CASES: [(&str, &str); 5] = [
     ("false", "always[0,2] holds(let q: Rational[-4, 4; 1, 4] = 1 / (c.value + 1) in q >= rational(1, 2))"),
     ("refused", "always[0,2] holds(if c.value = 0 then true else (let d: Decimal[0, 20; 0, 2; exact] = decimal(1,0) in d / decimal(3,0) = d))"),
     ("rational-holds", concat!(
-        "always[0,2] holds((let a: Rational[-12,12;1,4] = c.rate + c.rate in a >= rational(1,1) and a <= rational(3,1)) ",
-        "and (let b: Rational[-12,12;1,4] = c.rate - c.rate in b = rational(0,1)) ",
-        "and (let p: Rational[-12,12;1,4] = c.rate * c.rate in p >= rational(1,4) and p <= rational(9,4)) ",
-        "and (let q: Rational[-8,8;1,6] = c.rate / c.rate in q = rational(1,1)) ",
-        "and (let n: Rational[-3,3;1,2] = -c.rate in n < rational(0,1)))",
+        "always[0,2] holds((let a: Rational[-24,24;1,16] = c.rate + c.rate in a >= rational(1,1) and a <= rational(3,1)) ",
+        "and (let b: Rational[-24,24;1,16] = c.rate - c.rate in b = rational(0,1)) ",
+        "and (let p: Rational[-10,9;1,16] = c.rate * c.rate in p >= rational(1,4) and p <= rational(9,4)) ",
+        "and (let q: Rational[-13,12;1,13] = c.rate / c.rate in q = rational(1,1)) ",
+        "and (let n: Rational[-3,2;1,4] = -c.rate in n < rational(0,1)))",
     )),
     ("rational-false", "always[0,2] holds(c.value = 0 or c.rate <= rational(1,2))"),
+    ("rational-repeated-denominator", "always[0,2] holds(c.rate = c.rate)"),
 ];
 
 #[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
@@ -51,10 +52,11 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
         );
     }
     for (case, formula) in CASES {
-        let rational_state = matches!(case, "rational-holds" | "rational-false");
+        let repeated_denominator = case == "rational-repeated-denominator";
+        let rational_state = case.starts_with("rational-");
         let holds = matches!(case, "holds" | "rational-holds");
         let (documents, starts) = if rational_state {
-            rational_state_inputs()
+            rational_state_inputs(if repeated_denominator { 2 } else { 4 })
         } else {
             let mut documents = ModelDocuments::new(crate::counter::document(false));
             let mut starts = vec![documents.start("s0", &[("c", 0)])];
@@ -96,6 +98,22 @@ fn exact_model_live_solver_agrees_with_independent_native_bounded_analysis() {
             smt_run: Default::default(),
         };
         let native = check_model(request(ModelCheckLimits::default()), &mut ctx);
+        if repeated_denominator {
+            // The emitted Rational type key coalesces identical endpoints.
+            // I2 independently derives the field type key with both endpoints.
+            assert!(
+                matches!(&native,
+                    Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Package(detail))))
+                    if detail.contains("code: IllTyped")
+                        && detail.contains("Some(OperatorIneligible)")
+                        && detail.contains("/body/result_type")
+                        && detail.contains("filament.op.record.project")
+                        && detail.contains("Name(\"rate\")")
+                ),
+                "the original repeated-endpoint field projection is refused by I2: {native:?}"
+            );
+            continue;
+        }
         let native_kind = check_native(case, &native);
         if case == "holds" {
             let mut quota = ModelCheckLimits::default();
@@ -278,7 +296,7 @@ fn check_native<'a>(
     }
 }
 
-fn rational_state_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
+fn rational_state_inputs(max_denominator: u8) -> (ModelDocuments, Vec<DocumentRef>) {
     let mut document: Value =
         serde_json::from_slice(&crate::counter::document(false)).expect("Counter document");
     let identity = "ix://test/counter/Ratio";
@@ -287,7 +305,7 @@ fn rational_state_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
             "generatorIdentity": identity, "generatorVersion": "1.0.0", "inputIdentities": [identity],
         }})
     };
-    let constraint = |keyword, value| {
+    let constraint = |keyword, value: u8| {
         json!({
             "identity": format!("{identity}/constraints/{keyword}"), "keyword": keyword,
             "operands": {"value": value}, "appliesTo": identity,
@@ -308,7 +326,7 @@ fn rational_state_inputs() -> (ModelDocuments, Vec<DocumentRef>) {
         "identity": identity, "displayName": identity,
         "kind": {"module": crate::counter::PACKAGE, "name": "value_type"}, "roles": [],
         "origin": origin(identity), "extensions": [], "unknownPolicy": "reject", "scalar": "rational",
-        "constraints": [constraint("minNumerator", 1), constraint("maxNumerator", 3), constraint("minDenominator", 2), constraint("maxDenominator", 2)],
+        "constraints": [constraint("minNumerator", 1), constraint("maxNumerator", 3), constraint("minDenominator", 2), constraint("maxDenominator", max_denominator)],
     }));
     let mut documents =
         ModelDocuments::new(serde_json::to_vec(&document).expect("Rational field document"));

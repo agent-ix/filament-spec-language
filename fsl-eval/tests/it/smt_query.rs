@@ -1724,6 +1724,82 @@ fn a_nonlinear_atom_is_refused_with_its_locus() {
     }
 }
 
+#[trace("FR-315-AC-68")]
+#[test]
+fn exact_model_refuses_nonlinear_int_and_checked_partial_calls() {
+    use fsl_eval::smt::encode_exact_model_candidate;
+    use fsl_semantics::check::{CheckCause, Obligation};
+
+    let mut world = counter(BOUNDED, &["always[0,1] holds(c.value * c.value <= 3)"]);
+    let nonlinear = encode_exact_model_candidate(
+        &world.subject(&["c"]),
+        &world.clauses[0],
+        1,
+        &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
+    );
+    assert!(matches!(
+        nonlinear,
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment {
+            form: "nonlinear multiplication", locus,
+        })) if locus.clause == "C0"
+    ));
+
+    let header = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile t = \"{BOUNDED}\";\n\
+         model M = \"{PACKAGE}\";\n{COUNTER_CONTRACT}",
+    );
+    let source = UnitSource {
+        authority: "agent-ix",
+        identity: "partial-model",
+        path: "partial-model.native",
+    };
+    let direct = header.clone()
+        + "temporal DirectPartial using t over (c: M::Counter) clock \"model-steps\" on origin {\n\
+           always[0,1] holds(let q: Rational[-4,4;1,4] = 1 / c.value in q = rational(1,1))\n\
+           }";
+    let refusals = World::check_unit(&direct, &source, &world.packages, CheckMode::Linked, false)
+        .err()
+        .expect("direct partiality is refused at S3");
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            refusal.cause.as_ref(),
+            CheckCause::Unproved(Obligation::Nonzero)
+        )),
+        "the direct divisor's nonzero obligation remains unproved: {refusals:?}"
+    );
+
+    let indirect = header
+        + "function q using v(x: Integer): Integer pure { 3 mod x }\n\
+           temporal UsesHelper using t over (c: M::Counter) clock \"model-steps\" on origin {\n\
+           always[0,1] holds(q(c.value) >= 0)\n\
+           }";
+    let graph = World::check_unit(
+        &indirect,
+        &source,
+        &world.packages,
+        CheckMode::Kernel,
+        false,
+    )
+    .expect("S3 admits a call to a Kernel-checked helper");
+    world.world.package = fsl_package::CheckedPackage::link(graph);
+    let clause = world.package.checked().temporal_clauses()[0].clause();
+    let result = encode_exact_model_candidate(
+        &world.subject(&["c"]),
+        clause,
+        1,
+        &SmtEncodingLimits::default(),
+        &mut crate::ctx(),
+    );
+    assert!(matches!(
+        result,
+        Err(SmtEncodingRefusal::Refused(Refusal::OutOfFragment { form: "call", locus }))
+            if locus.clause == "UsesHelper"
+    ));
+}
+
 /// The IEEE relations and the float orderings built from them are outside
 /// `QF_LIA`: the query refuses, naming the construct, and writes no script.
 #[trace("TC-900", "FR-397-AC-12")]

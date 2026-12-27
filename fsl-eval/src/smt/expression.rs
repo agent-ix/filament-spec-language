@@ -899,7 +899,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let term = match operator {
                     Arithmetic::Add => left.plus(right),
                     Arithmetic::Subtract => left.minus(right),
-                    Arithmetic::Multiply if reader.exact.is_some() => {
+                    Arithmetic::Multiply if reader.reads_exact_tuple() => {
                         Term::Product(Box::new(left), Box::new(right))
                     }
                     Arithmetic::Multiply => left
