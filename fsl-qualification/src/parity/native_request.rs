@@ -1270,7 +1270,10 @@ mod back004_tests {
         ];
         let report = report(&ids);
         assert_eq!(report.exit_code(), 0, "{report:#?}");
-        assert_eq!(report.units, 4, "all source positive cases build");
+        assert_eq!(
+            report.units, 8,
+            "four source parity units and four package outcomes are counted"
+        );
         assert_eq!(report.native_outcomes.len(), 4, "all package cases execute");
         assert!(report.unbuildable.is_empty(), "{report:#?}");
         assert!(report.native_outcomes.iter().all(|outcome| outcome.matched));
