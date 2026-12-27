@@ -279,7 +279,7 @@ fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
 fn linked_temporal_alternate_tool_survives_actual_result_and_late_deadline() {
     let property = "always[0,3] holds(c.value <= 3)";
     for caller_deadline in [false, true] {
-        let result =
+        let mut result =
             linked_temporal_result(property, LinkedTemporal::ComparisonStop { caller_deadline });
         let terminal = result.records[0].value();
         assert!(
@@ -304,6 +304,29 @@ fn linked_temporal_alternate_tool_survives_actual_result_and_late_deadline() {
             .cross_check_tool()
             .unwrap();
         assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+        if !caller_deadline {
+            result.details[0]
+                .accounting
+                .as_mut()
+                .unwrap()
+                .set_cross_check_tool(
+                    fsl_analyze::analyze::BackendTool::new("z3", "edited-version").unwrap(),
+                )
+                .unwrap();
+            let document = result.document().unwrap();
+            let original = document.items()[0].accounting().unwrap().unwrap();
+            assert_eq!(original.request_index(), 7);
+            assert_eq!(original.cross_check_tool().unwrap().version(), "4.16.0");
+
+            result.records[0] = fsl_replay::TerminalRecord::incomplete(
+                RequestIndex::new(7),
+                BackendId::new("foreign-provider"),
+                IncompleteCause::TimedOut,
+            );
+            let document = result.document().unwrap();
+            let foreign = document.items()[0].accounting().unwrap().unwrap();
+            assert!(foreign.cross_check_tool().is_none());
+        }
     }
     for reply in [
         LinkedTemporal::ProbeMismatch,

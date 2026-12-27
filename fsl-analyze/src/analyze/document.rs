@@ -7488,8 +7488,7 @@ struct SettledParts<'a> {
     diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
-    precomputed_outcomes:
-        BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
+    precomputed_outcomes: super::PrecomputedOutcomes,
     graphs: SettlementGraphs<'a>,
 }
 

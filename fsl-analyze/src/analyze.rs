@@ -90,6 +90,7 @@ use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::planner::InterfaceMismatchWire;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
@@ -1989,10 +1990,8 @@ pub struct AnalyzeOutcome {
         std::collections::BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
     /// The per-item outcomes.
     pub records: Vec<TerminalRecord>,
-    /// Native protocol items admitted before H, keyed by their request index.
-    /// The document writer consumes these instead of charging them a second time.
-    pub(crate) precomputed_outcomes:
-        std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
+    /// Original native output owners retained by request index for the document writer.
+    pub(crate) precomputed_outcomes: PrecomputedOutcomes,
     /// Actual dispatch and settlement facts before terminal record projection.
     pub(crate) diagnostic_items: Vec<fsl_replay::DiagnosticItemContext>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
@@ -2018,6 +2017,19 @@ pub struct AnalyzeOutcome {
     pub graphs: DocumentGraphs,
     /// One request-owned budget shared across every document projection.
     pub(crate) output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
+}
+
+pub(crate) type PrecomputedOutcomes = std::collections::BTreeMap<RequestIndex, PrecomputedOutcome>;
+
+#[derive(Debug)]
+pub(crate) enum PrecomputedOutcome {
+    /// A native item already admitted before H and consumed once by the writer.
+    Item(Option<Result<OutcomeItem, OutcomeItemError>>),
+    /// The original admitted accounting after first-party linked SMT settlement.
+    LinkedSmtAccounting {
+        backend: BackendId,
+        accounting: ItemAccounting,
+    },
 }
 
 /// The node graphs of the packages a run analyzed, which index the node ids of
@@ -3573,13 +3585,10 @@ fn analyze_document_routed_with_conformance<'a, A>(
     )
 }
 
-#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11", "FR-621-AC-50")]
 fn analyze_document_routed_with_precomputed<'a, A>(
     views: RoutedRecordViews<'_, '_, '_, A>,
-    precomputed_outcomes: &mut std::collections::BTreeMap<
-        RequestIndex,
-        Result<OutcomeItem, OutcomeItemError>,
-    >,
+    precomputed_outcomes: &mut PrecomputedOutcomes,
     mut conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -3604,9 +3613,24 @@ fn analyze_document_routed_with_precomputed<'a, A>(
     let mut stage = OutcomeStage::S4;
     for record in records.iter_mut() {
         let index = record.request_index();
-        let item = match precomputed_outcomes.remove(&index) {
-            Some(item) => item?,
-            None => analyze_item(record, counterexamples, exec, output_admission)?,
+        let retained = precomputed_outcomes.get_mut(&index);
+        let item = match retained {
+            Some(PrecomputedOutcome::Item(item)) => match item.take() {
+                Some(item) => item?,
+                None => analyze_item(record, counterexamples, exec, output_admission)?,
+            },
+            Some(PrecomputedOutcome::LinkedSmtAccounting {
+                backend,
+                accounting,
+            }) if record.backend() == Some(&*backend) && !record.settled_by_disposition() => {
+                analyze_item(record, counterexamples, exec, output_admission)?
+                    .with_recording_accounting(
+                        accounting
+                            .validate_identity(index, AccountingSettlement::Result)
+                            .map(|()| accounting.clone()),
+                    )
+            }
+            _ => analyze_item(record, counterexamples, exec, output_admission)?,
         };
         let item = match (
             shared_recording_outputs.get(&index),
@@ -6484,7 +6508,7 @@ type RetainedRecordSplitWithPrecomputed = (
     Vec<TerminalRecord>,
     Vec<ItemCounterexample>,
     Vec<RecordingSettlement>,
-    std::collections::BTreeMap<RequestIndex, Result<OutcomeItem, OutcomeItemError>>,
+    PrecomputedOutcomes,
 );
 
 #[implements("FR-621-AC-42")]
@@ -6501,10 +6525,14 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
     let mut precomputed_outcomes = std::collections::BTreeMap::new();
     for mut record in records {
         if let Some(outcome) = record.precomputed_outcome.take() {
-            precomputed_outcomes.insert(record.request_index, outcome);
+            precomputed_outcomes.insert(
+                record.request_index,
+                PrecomputedOutcome::Item(Some(outcome)),
+            );
         }
         if let Some(graph) = record.state_graph.take() {
-            let (terminal, retained) = into_terminal_with_recording(record);
+            let (terminal, retained) =
+                into_terminal_with_recording(record, &mut precomputed_outcomes);
             recording_settlements.extend(retained);
             if let Some(backend) = terminal.backend().cloned() {
                 counterexamples.push(ItemCounterexample {
@@ -6532,7 +6560,8 @@ pub(crate) fn split_records_over_retaining_with_precomputed(
             None => (record.spell(package, exec), None),
         };
         let counterexample = record.take_counterexample();
-        let (mut terminal, retained) = into_terminal_with_recording(record);
+        let (mut terminal, retained) =
+            into_terminal_with_recording(record, &mut precomputed_outcomes);
         recording_settlements.extend(retained);
         if matches!(terminal.value(), TerminalValue::Refuted) {
             if let (Some(Err(_)), Some(backend)) = (&wire, terminal.backend()) {
@@ -6563,8 +6592,10 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 }
 
 #[implements("FR-621-AC-42")]
+#[implements("FR-621-AC-50")]
 fn into_terminal_with_recording(
     record: AnalyzeRecord,
+    precomputed_outcomes: &mut PrecomputedOutcomes,
 ) -> (TerminalRecord, Option<RecordingSettlement>) {
     let AnalyzeRecord {
         request_index,
@@ -6574,7 +6605,20 @@ fn into_terminal_with_recording(
         ..
     } = record;
     let terminal = terminal_from_settlement(request_index, settlement);
-    let retained = recording_owner.map(|owner| RecordingSettlement {
+    let Some(owner) = recording_owner else {
+        if let (Some(backend), Ok(accounting)) = (terminal.backend(), *accounting) {
+            if accounting.cross_check_tool().is_some() && !terminal.settled_by_disposition() {
+                precomputed_outcomes.entry(request_index).or_insert(
+                    PrecomputedOutcome::LinkedSmtAccounting {
+                        backend: backend.clone(),
+                        accounting,
+                    },
+                );
+            }
+        }
+        return (terminal, None);
+    };
+    let retained = RecordingSettlement {
         native_prefixes: owner.native_prefixes,
         counterexample_owner: owner.counterexample_owner,
         preparation_refusal: owner.preparation_refusal,
@@ -6583,8 +6627,8 @@ fn into_terminal_with_recording(
         accounting: owner.accounting.record(*accounting),
         assessment: owner.assessment,
         publication: owner.publication,
-    });
-    (terminal, retained)
+    };
+    (terminal, Some(retained))
 }
 
 #[implements("FR-621-AC-10")]
@@ -6653,14 +6697,17 @@ mod terminal_from_settlement_tests {
         assert_eq!(refusal.backend(), Some(&backend));
         assert!(refusal.settled_by_disposition());
 
-        let (admission, retained) = into_terminal_with_recording(AnalyzeRecord::of(
-            RequestIndex::new(1),
-            AnalysisSettlement::Disposed(Disposed {
-                kind: DispositionKind::InvalidRequest,
-                backend: None,
-                diagnostic: diagnostic(),
-            }),
-        ));
+        let (admission, retained) = into_terminal_with_recording(
+            AnalyzeRecord::of(
+                RequestIndex::new(1),
+                AnalysisSettlement::Disposed(Disposed {
+                    kind: DispositionKind::InvalidRequest,
+                    backend: None,
+                    diagnostic: diagnostic(),
+                }),
+            ),
+            &mut PrecomputedOutcomes::new(),
+        );
         assert_eq!(admission.backend(), None);
         assert!(admission.settled_by_disposition());
         assert!(retained.is_none());
