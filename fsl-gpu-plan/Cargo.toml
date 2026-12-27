@@ -22,6 +22,7 @@ filament-semantic-value = { workspace = true }
 fsl-bench = { path = "../fsl-bench" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
+rayon = "1.12.0"
 
 [[test]]
 name = "it"
