@@ -1270,14 +1270,19 @@ mod back004_tests {
 
     #[test]
     #[trace("FR-563-AC-17", "FR-563-AC-20", "FR-563-AC-21", "FR-945-AC-4")]
-    fn fr945_back004_positive_boolean_package_vector_matches() {
-        let ids = ["V1-BACK-004-positive-boolean-package"];
+    fn fr945_back004_positive_package_vectors_match() {
+        let ids = [
+            "V1-BACK-004-positive-boolean-package",
+            "V1-BACK-004-positive-integer-package",
+            "V1-BACK-004-positive-rational-package",
+            "V1-BACK-004-positive-collection-package",
+        ];
         let report = report(&ids);
         assert_eq!(
-            report.units, 1,
-            "the one package vector is counted"
+            report.units, 4,
+            "each package value family is counted"
         );
-        assert_eq!(report.native_outcomes.len(), 1, "the package case executes");
+        assert_eq!(report.native_outcomes.len(), 4, "each package case executes");
         assert!(report.unbuildable.is_empty(), "{report:#?}");
         assert!(report.native_outcomes.iter().all(|outcome| outcome.matched));
     }

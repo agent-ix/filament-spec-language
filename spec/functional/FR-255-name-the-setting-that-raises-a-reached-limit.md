@@ -101,10 +101,12 @@ published default a caller gets when it does not configure the limit
 (ADR-014 §2, "inherited"),
 except a row marked "required caller-supplied value", which has no default
 below the outer caller.
-The parser retains its internal S1 visit allowance at its published default,
-but the command caller-limit and replay-request entry points refuse
-`s1.work_units` by that exact name. A direct `fsl_cst::SyntaxLimits` library
-caller remains separate from those command settings.
+`s1.work_units` is the S1 parser visit limit. A caller may set it through the
+command caller-limit entry points or a replay request's `stage_limits`; when
+source is parsed, the configured bound applies to significant-token
+processing. With no caller value, the parser uses the published default. A
+direct `fsl_cst::SyntaxLimits` library caller remains separate from those
+command settings.
 Every limit has no ceiling beyond the width of the quantity it bounds: a
 caller raises or lowers it, and the value is used as given (a limit over a
 `u32` quantity, `model.sequence_maximum`, takes at most `u32::MAX`; FR-506). The requirement that owns each limit defines its counter:
@@ -135,6 +137,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `s1.input_bytes` | S1 | input bytes | `fsl_cst::SyntaxLimits` source bytes | 1048576 bytes |
 | `s1.tokens` | S1 | token count | `fsl_cst::SyntaxLimits` tokens | 100000 tokens |
 | `s1.nodes` | S1 | node count | `fsl_cst::SyntaxLimits` nodes | 50000 nodes |
+| `s1.work_units` | S1 | parser visit count | `fsl_cst::SyntaxLimits` significant-token processing | 288 visits per significant token, plus 288 |
 | `s1.diagnostics` | S1 | diagnostic count | `fsl_cst::SyntaxLimits` reported syntax diagnostics (FR-762; reaching it cuts the report and keeps the refusal) | 100 diagnostics |
 | `s3.nodes` | S3 | node count | `CheckingLimits` nodes | 100000 units |
 | `s3.input_bytes` | S3 | input bytes | `CheckingLimits` declaration preimage bytes | 16777216 bytes |
@@ -493,7 +496,7 @@ When an item states an engine limit in its own member (a `simulation` item's `ma
 
 `analyze` SHALL accept these source, package, normalization, admission,
 observation, identity, I2-read, value-size and storage settings:
-`s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.diagnostics`, `s3.nodes`,
+`s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`, `s3.nodes`,
 `s3.input_bytes`, `s3.work_units`, `s3.rational_bits`, `s3.decimal_scale`,
 `s3.decimal_literal_scale`, `s3.decimal_literal_scale_total`,
 `environment.ancestor_steps`, `environment.work_units`,
@@ -537,7 +540,7 @@ the corresponding analysis items are selected. Analyze does not consume
 `smt.max_solver_steps` and `smt.max_solver_time` are not accepted by `analyze` or `monitor` and are refused as unavailable settings, because no engine reads a caller's bound for them. Accepting them, as an `analyze` and `monitor` caller limit when SMT items are selected, remains required and is pending an SMT consumer (QSL-2946); they stay accepted by the settings operation (FR-255-AC-14). FR-255-AC-24 enumerates the accepted settings and so excludes them until then.
 
 `monitor` SHALL accept the source, package, admission and evidence settings
-it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.diagnostics`,
+it uses: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`,
 `s3.nodes`, `s3.input_bytes`, `s3.work_units`, `s3.rational_bits`,
 `s3.decimal_scale`, `s3.decimal_literal_scale`,
 `s3.decimal_literal_scale_total`, `environment.ancestor_steps`,
@@ -979,7 +982,7 @@ add aliases to `StopRecord.cause`.
 | FR-255-AC-21 | The settings operation given `explore.workers=4` returns caller limits whose `workers.explore` is 4, `workers.model_check` and `workers.statistical` are 1 and every limit is at its default; likewise `model_check.workers=2` and `statistical.workers=8`. Given `explore.workers=0` it returns a usage refusal naming the operand with cause `invalid_runtime_input`/`invalid-value`; given `explore.threads=4` it refuses an unknown setting. None of the three worker names appears in the engine limit table, and `explore.workers=2` leaves `explore.states` at 10000000. | Test (TC-720) |
 | FR-255-AC-22 | The settings operation lists `export.output_bytes`, `export.nodes` and `export.work_units` with defaults 16777216, 100000 and 16777216, equal to the defaults of `emit.output_bytes`, `s3.nodes` and `s3.work_units`; given `export.nodes=7` it changes only that export limit; and an export of FR-756-AC-1's counter under `export.work_units` 1 stops `incomplete` naming `export.work_units`, bound 1, exit 22. | Test (TC-2993) |
 | FR-255-AC-23 | Native analyze probability items enforce their local `expansion.max_candidates` bound and each engine's other discrete stage counts independently. An analyze verification-plan `model_based_test` step with omitted candidate setting uses `AnalyzeLimits.expansion.max_candidates` 200000. No candidate count shares an allowance with clause or kernel visits. | Test |
-| FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, the retired `s1.work_units` is refused by its exact name through command `--limit` and replay `stage_limits`; its parser default remains internal. Monitor accepts `monitor.preparation_work_units` and `monitor.preparation_storage`; for a request with `target`, it requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. With a target, preparation visit exhaustion returns the common `StopRecord` with cause `search-limit`, setting, bound and needed count before reading records; storage exhaustion uses cause `storage-limit`. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
+| FR-255-AC-24 | The `analyze`, `monitor` and `replay` command entry points accept exactly the operation-relevant caller-limit settings enumerated in “Lifecycle caller-limit coverage”; each accepted setting changes only its corresponding bound, while recognized but operation-unavailable settings are refused before work. In particular, `s1.work_units` remains an operative caller limit for source parsing: command `--limit` and replay `stage_limits` apply its bound to S1 significant-token processing, and a reached bound reports the setting and configured count. When no caller value is supplied, the parser uses the table default. Monitor accepts `monitor.preparation_work_units` and `monitor.preparation_storage`; for a request with `target`, it requires and accepts `monitor.max_activations`, which sets only `MonitorTarget.max_activations` / plan-root `activation_capacity`; without `target`, `monitor.max_activations` is operation-unavailable and no preparation occurs. With a target, preparation visit exhaustion returns the common `StopRecord` with cause `search-limit`, setting, bound and needed count before reading records; storage exhaustion uses cause `storage-limit`. Replay accepts the stage settings it executes plus `replay.input_bytes` through its replay-reader argument, but not as a `stage_limits` member. | Test (TC-721) |
 | FR-255-AC-25 | An `analyze` request whose item states an engine limit in its own member (for example a `simulation` item with `max_steps` 5 or a probabilistic item with `limits.max_states` 5) and whose caller also passes that setting (`--limit simulation.max_steps=2`) is refused `invalid-request` naming the item and the setting, exit 20, with no item run; with the item silent, the caller's bound takes effect on the source route and the package route alike. | Test (TC-721) |
 | FR-255-AC-26 | For every setting-table row, setting its value to the maximum representable value of the bound's type is accepted and preserved unchanged by every entry point listed for that row; a setting above that type's maximum cannot be represented and is refused at the entry point's input boundary. No setting applies an additional configured ceiling. | Test (TC-720) |
 | FR-255-AC-27 | Given no setting, the settings operation returns `s1.tokens` 100000, `emit.output_bytes` 16777216, `zone_check.max_symbolic_states` 1048576, `zone_check.max_check_work` 10000000 and `analysis.retained_bytes` 4294967296. Given `analysis.retained_bytes=0` or `zone_check.max_check_work=0`, it returns a usage refusal naming the operand. | Test |
