@@ -41,11 +41,15 @@ struct Rooted {
 }
 
 fn rooted(selected: usize) -> Rooted {
+    rooted_clauses(selected, CLAUSES)
+}
+
+fn rooted_clauses(selected: usize, clauses: &str) -> Rooted {
     use super::admission_corpus::config_version_unit;
 
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages = crate::emit::tests::model_input([document]).unwrap();
-    let unit = super::clock_places::clocked_unit(CLAUSES).replace(
+    let unit = super::clock_places::clocked_unit(clauses).replace(
         "profile t = \"filament.temporal.complete/v1\";\n",
         "profile t = \"filament.temporal.complete/v1\";\nprofile tt = \"filament.temporal.timed/v1\";\n",
     );
@@ -83,6 +87,7 @@ fn rooted(selected: usize) -> Rooted {
             .expect("a rational");
     let wire_plan = MonitorPlanWire {
         clause: key,
+        clause_occurrence: clauses[selected].claim().ordinal(),
         formula,
         counter: "counter",
         counter_width_bits: 12,
@@ -187,16 +192,18 @@ fn generated_monitor_product_preserves_its_plan_and_original_clause_without_a_ro
     };
     use fsl_proof_ir::{product::ProductSubject, rule::RuleKind, term::Occurrence};
 
-    let fixture = rooted(0);
-    let document = super::admission_corpus::config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let mut evidence = fixture.rooted.evidence().clone();
-    evidence
-        .insert_domain_package_document(package_identity(document), document)
-        .unwrap();
+    let equal_clauses = CLAUSES.replace(
+        "eventually holds(c.versionNumber = 3)",
+        "always holds(c.versionNumber = 2)",
+    );
+    let fixture = rooted_clauses(1, &equal_clauses);
+    assert_eq!(fixture.subjects[0].0, fixture.subjects[1].0);
+    assert_eq!([fixture.subjects[0].1, fixture.subjects[1].1], [0, 1]);
+    let evidence = fixture.rooted.evidence();
     let read = || match CheckedPackageV2::read(
         fixture.rooted.package().bytes(),
         CheckedPackageReadLimits::bounded(),
-        &evidence,
+        evidence,
     ) {
         CheckedPackageV2ReadResult::Admitted(package) => package,
         failure => panic!("the actual emitted monitor admits: {failure:?}"),
@@ -220,7 +227,11 @@ fn generated_monitor_product_preserves_its_plan_and_original_clause_without_a_ro
         .requirement_items()
         .iter()
         .any(|row| &row.claim == generated.node()));
-    fn claim<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> Occurrence<'a> {
+    fn claim<'a>(
+        package: &'a CheckedPackageV2,
+        id: &CheckedNodeId,
+        ordinal: u64,
+    ) -> Occurrence<'a> {
         let key = package.structural_key(id).unwrap();
         let node = package
             .structural_keys()
@@ -231,15 +242,13 @@ fn generated_monitor_product_preserves_its_plan_and_original_clause_without_a_ro
         let site = node
             .occurrences
             .iter()
-            .find(|site| site.role == CheckedOccurrenceRole::Claim)
+            .find(|site| site.role == CheckedOccurrenceRole::Claim && site.ordinal == ordinal)
             .unwrap();
         Occurrence::from_checked(package, &node.node_id, site).unwrap()
     }
-    let clause = claim(&original, plan.clause());
-    let wrong = claim(
-        &original,
-        selected(&fixture.rooted, &fixture.subjects[1]).unwrap(),
-    );
+    let clause = claim(&original, plan.clause(), fixture.subjects[1].1);
+    let wrong = claim(&original, plan.clause(), fixture.subjects[0].1);
+    assert_eq!(clause.node(), wrong.node());
     let (bounds, storage) = execution();
     let subject =
         ProductSubject::from_generated_monitor(generated, clause, &bounds, &storage).unwrap();
@@ -255,7 +264,7 @@ fn generated_monitor_product_preserves_its_plan_and_original_clause_without_a_ro
     assert!(ProductSubject::from_generated_monitor(generated, wrong, &bounds, &storage).is_err());
     assert!(ProductSubject::from_generated_monitor(
         generated,
-        claim(&foreign, plan.clause()),
+        claim(&foreign, plan.clause(), fixture.subjects[1].1),
         &bounds,
         &storage
     )

@@ -301,6 +301,7 @@ pub fn emit_plan_root(
     let key = node.identity();
     let wire = MonitorPlanWire {
         clause: key,
+        clause_occurrence: node.claim().ordinal(),
         formula: plan.program().formula(),
         counter: &premises.counter,
         counter_width_bits: premises.counter_width_bits,
