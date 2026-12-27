@@ -134,6 +134,10 @@ name = "analyze_heap"
 path = "tests/it/analyze_heap.rs"
 required-features = ["test-support"]
 
+[[test]]
+name = "it_semantic_mutation"
+path = "tests/it/semantic_mutation_binary.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
