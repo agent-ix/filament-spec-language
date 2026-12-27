@@ -126,6 +126,10 @@ impl Fold for Normalizing<'_> {
         let rewrite = match &mut term {
             Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
             Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
+            // Exact tuple terms do not take part in the QF_LIA normal form.
+            Term::Real(_) | Term::Product(..) | Term::Quotient(..) => {
+                return Ok(Entered::Done(term));
+            }
             Term::Not(_) => Rewrite::Not,
             Term::And(_) => Rewrite::And,
             Term::Or(_) => Rewrite::Or,
@@ -741,7 +745,12 @@ mod walk_tests {
     fn normal_recursive(n: Normalizing<'_>, mut term: Term) -> Term {
         match &mut term {
             Term::Cond(value) => Term::Bool(*value),
-            Term::Bool(_) | Term::Int(_) | Term::Const(_) => term,
+            Term::Bool(_)
+            | Term::Int(_)
+            | Term::Const(_)
+            | Term::Real(_)
+            | Term::Product(..)
+            | Term::Quotient(..) => term,
             Term::Not(inner) => negation(normal_recursive(n, inner.take())),
             Term::And(terms) => junction(
                 true,
@@ -933,7 +942,7 @@ mod walk_tests {
 
     /// The recursive `Term::print` body replaced, kept as its oracle.
     fn print_recursive(term: &Term, out: &mut String) {
-        fn integer(value: &Integer, out: &mut String) {
+        fn number(value: &Integer, suffix: &str, out: &mut String) {
             let (bounds, storage) = crate::test_support::context();
             let text = value.to_decimal_text(&bounds, &storage).expect("spells");
             let text = text.as_str();
@@ -941,9 +950,13 @@ mod walk_tests {
                 Some(magnitude) => {
                     out.push_str("(- ");
                     out.push_str(magnitude);
+                    out.push_str(suffix);
                     out.push(')');
                 }
-                None => out.push_str(text),
+                None => {
+                    out.push_str(text);
+                    out.push_str(suffix);
+                }
             }
         }
         fn apply<'t>(head: &str, operands: impl IntoIterator<Item = &'t Term>, out: &mut String) {
@@ -959,7 +972,8 @@ mod walk_tests {
             Term::Bool(value) | Term::Cond(value) => {
                 out.push_str(if *value { "true" } else { "false" });
             }
-            Term::Int(value) => integer(value, out),
+            Term::Int(value) => number(value, "", out),
+            Term::Real(value) => number(value, ".0", out),
             Term::Const(symbol) => out.push_str(symbol),
             Term::Not(inner) => apply("not", [inner.as_ref()], out),
             Term::And(terms) => apply("and", terms, out),
@@ -977,10 +991,12 @@ mod walk_tests {
             }
             Term::Add(terms) => apply("+", terms, out),
             Term::Subtract(left, right) => apply("-", [left.as_ref(), right.as_ref()], out),
+            Term::Product(left, right) => apply("*", [left.as_ref(), right.as_ref()], out),
+            Term::Quotient(left, right) => apply("/", [left.as_ref(), right.as_ref()], out),
             Term::Negate(inner) => apply("-", [inner.as_ref()], out),
             Term::Scale(factor, inner) => {
                 out.push_str("(* ");
-                integer(factor, out);
+                number(factor, "", out);
                 out.push(' ');
                 print_recursive(inner, out);
                 out.push(')');
@@ -989,7 +1005,7 @@ mod walk_tests {
                 out.push_str("(mod ");
                 print_recursive(inner, out);
                 out.push(' ');
-                integer(divisor, out);
+                number(divisor, "", out);
                 out.push(')');
             }
             Term::If(condition, then, otherwise) => apply(

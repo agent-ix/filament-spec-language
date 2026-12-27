@@ -13,7 +13,7 @@ relationships:
 Verify that `encode_smt_query` prints the unrolling and induction queries
 in canonical order and bytes, and refuses a construct it cannot encode.
 
-Scope: FR-315-AC-1 to FR-315-AC-6, FR-315-AC-15 to FR-315-AC-32, FR-315-AC-53 to FR-315-AC-57 and FR-315-AC-62.
+Scope: FR-315-AC-1 to FR-315-AC-6, FR-315-AC-15 to FR-315-AC-32, FR-315-AC-53 to FR-315-AC-57, FR-315-AC-62 and FR-315-AC-64 to FR-315-AC-66.
 
 Steps 8, 10, 18 and 20 read scripts with a `QF_LIA` solver, steps 18 and
 20 with replay as well; step 29 reads normalized terms, and every other step
@@ -101,6 +101,16 @@ reads the printed script or the stated refusal.
     general canonical `+` forms. Rule 9's subtraction form has precedence
     only for exactly two atoms with coefficients +1 and -1 and zero constant.
 30. Encode FR-315-AC-62's three requests.
+31. Encode the exact numeric FR-179 tuple vectors with a fresh state-free
+    parity reader and evaluate each original checked tuple natively. Run both
+    emitted probes through cvc5 when a solver is supplied, keep native
+    undefinedness and typed refusal causes, and verify the verdict
+    correspondence. Mutate an emitted comparison and verify disagreement.
+32. Check an unread exact numeric field with the parity and production
+    encoders. Try the wrong package, an unsupported arithmetic mode and a
+    state read. Repeat complete bounded tuple encoding at the exact candidate
+    cap, one below it, and above it. Check candidate order, Decimal value
+    deduplication and byte equality under sufficient limits.
 
 Tag the tests `#[trace("TC-900", "FR-315-AC-n")]`.
 
