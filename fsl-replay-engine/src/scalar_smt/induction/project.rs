@@ -406,8 +406,8 @@ impl<'p, 'a, 'e> Projection<'p, 'a, 'e> {
                     .select(then.value, otherwise.role.value);
                 // The guard remains demanded even when both branches are total.
                 let defined = if role == "order"
-                    && then.defined.is_truth(true)
-                    && otherwise.role.defined.is_truth(true)
+                    && matches!(then.defined, Term::Cond(true))
+                    && matches!(otherwise.role.defined, Term::Cond(true))
                 {
                     Term::truth(true)
                 } else {
