@@ -1540,6 +1540,54 @@ evidence for refutations. Retain native refusal, resource and solver failure
 evidence with their original causes. A source-checked model whose original
 package the native route refuses supplies no qualification evidence.
 
+#### Bounded no-call candidate disposition
+
+This record supplies FR-315-AC-67 and AC-68 evidence for FSpec FR-837 and
+FR-355. The candidate covers one selected FR-125 instance of `always` or
+`eventually` over discrete TP-2 `on origin` false-extension at
+`model-steps`. Exact fields are required and immutable across all effective
+operation frames. Predicates use checked local bindings and demand-sensitive
+Boolean control without calls. Existing transition restrictions and caller
+limits apply. The depth-two corpus is a verification fixture.
+
+- **Rational.** Use reduced fractions within the checked numerator and
+  positive denominator intervals. The original field rows are `1/2` and
+  `3/2`, with numerator bounds `[1,3]` and denominator bounds `[2,4]`
+  in the registered corpus. Direct model evidence also exercises the repeated
+  denominator endpoints `[2,2]`. The predicates exercise exact equality,
+  ordering, addition, subtraction, multiplication, division, negation and
+  checked integer division into Rational. Direct Rational division retains
+  the S3 nonzero and result-domain obligations.
+- **Decimal.** Use exact rounding within the checked coefficient and scale
+  intervals. The registered field has precision three and scale two and
+  retains the original `0.5` and `1.50` payloads. The predicates exercise
+  exact equality, ordering, field-derived addition, subtraction,
+  multiplication, division and negation. The reached product
+  `1.50 × 7.02` exceeds the coefficient domain and retains
+  `DecimalOutOfDomain`. A reached `InexactDecimal` is a semantic refusal.
+
+Titan run 4980 at Codegen `0af79085` authenticated all seven ordered
+same-input members through the existing linked SMT registration under test
+authority and the independent native route. Both families' holds settled
+`Uncertified`, the original refutations reproduced through FR-128, and the
+Decimal coefficient refusal retained its cause. The require-certified and
+script-byte cap controls also passed. The helper route refused before
+solver execution, but its assertion read the wrong diagnostic member.
+Codegen `66ec8ace` corrects that assertion and adds a reached
+`InexactDecimal` registered row. Verification of those controls is pending.
+The FSL same-input Decimal mutant excluding the `1.50` row records solver
+UNSAT against the unchanged native refutation. Registered corpus accounting
+and the link to this encoding-mutant evidence remain separate controls.
+
+Production settlement stays closed pending the complete FR-837 disposition,
+including the corrected corpus verification and the typed admission
+boundaries for the enabled slice. A model-only proof may settle
+`Uncertified` where policy permits; require-certified withholds it.
+Certified exact model proofs require independently checked FR-314 evidence.
+The separate authored induction proof remains unchecked at its recorded
+`and_simplify` command. Authored proof evidence and external or persisted
+sidecar transport remain outside this bounded model disposition.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
