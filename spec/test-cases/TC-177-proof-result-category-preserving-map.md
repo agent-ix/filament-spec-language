@@ -13,8 +13,9 @@ relationships:
 Verify that the typed proof-result envelope's reader maps each of the seven
 ADR-013 O-16 outcome categories the proof column produces from its FR-331
 terminal record, with no collapsing; that a positive-check Kani `Proved`
-with `bounded-proof` basis and `Uncertified` certification maps to success;
-that zero-check, cover-unsatisfied and vacuous Kani outcomes map to
+with satisfied cover, `bounded-proof` basis and `Uncertified` certification
+maps to success; that zero-check and vacuous Kani outcomes, plus a
+positive-check Kani result with unsatisfied cover, map to
 `Inconclusive(KaniVacuousProof)` without proof basis or certification; that a
 value-validity `Inconclusive` whose premises admit no assignment carries the
 same cause; and that a `tested` backend result maps to category
@@ -37,8 +38,10 @@ of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
 
 1. Construct minimal FR-331 terminal records for each of the nine wire
    values FR-331's `results` vocabulary admits: `proved` (with at least one
-   SUCCESS check), `inconclusive` with cause `kani_vacuous_proof` (representing
-   zero-check, cover-unsatisfied or vacuous Kani), `tested`,
+   SUCCESS check and satisfied cover), `inconclusive` with cause
+   `kani_vacuous_proof` for zero-check Kani, a separate `inconclusive` with
+   that cause for positive-check Kani with unsatisfied cover, another such
+   record for vacuous Kani, `tested`,
    `refuted`, `declined` (with a typed refusal cause and an FSL catalog code),
    `declined` (with a typed refusal cause and a STD-001 registry code, one
    unregistered), `unsupported` (with a
@@ -48,7 +51,7 @@ of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
    (carrying a catalog code), `inconclusive` with cause
    `kani_vacuous_proof` (from a ValueValidity domain admitting no assignment),
    `inconclusive` with cause `scalar_agrees`, `failed`; and `measured` with
-   each of `accepted`, `rejected` and `undecided` decisions. (Seventeen
+   each of `accepted`, `rejected` and `undecided` decisions. (Nineteen
    records total: two distinct `incomplete` causes and two distinct
    success-category values, `proved` and `tested`, plus three measured
    decisions, are represented. The distinct wire-value names represented by
@@ -59,10 +62,11 @@ of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
 3. Compare the resulting category against the ADR-013 O-16 category table
    row for that FR-331 value, and separately record the resulting value
    (`proved`, `tested`, `refuted`, and so on) alongside its category.
-4. Compare the Kani `inconclusive` record with cause `kani_vacuous_proof`
+4. Compare the Kani `inconclusive` records with cause `kani_vacuous_proof`
    against the positive-check Kani `proved` record from step 1, confirming
-   the inconclusive record has no proof basis or certification and the
-   positive proof remains `bounded-proof`/`uncertified`.
+   zero-check, positive-check unsatisfied-cover and vacuous outcomes have no
+   proof basis or certification while the satisfied-cover proof remains
+   `bounded-proof`/`uncertified`.
 
 ## Expected Results
 
@@ -72,10 +76,12 @@ of keeping it distinct within the `success` category. Scope: FR-069-AC-1.
 - `measured` with `accepted`, `rejected` or `undecided` maps to `success`,
   `violation` or `inconclusive` respectively, and is never promoted to proof
   evidence.
-- The positive-check Kani `proved` record maps to category `success`, with
+- The positive-check Kani `proved` record with satisfied cover maps to
+  category `success`, with
   `bounded-proof` basis and `uncertified` certification; it remains distinct
   from `tested`, which is never rewritten to `proved`.
-- Zero-check, cover-unsatisfied and vacuous Kani results map to
+- Zero-check and vacuous Kani results, and positive-check Kani with
+  unsatisfied cover, map to
   `Inconclusive(KaniVacuousProof)` with no proof basis or certification, and
   category `inconclusive`. The value-validity no-assignment record carries
   the same cause and category.

@@ -52,10 +52,11 @@ an FR-331 terminal value.
 - The envelope's reader SHALL map every FR-331 result/disposition value to
   its ADR-013 O-16 category through one exhaustive function with no `_`
   fallback arm (ADR-013 O-16 category table).
-- A backend result `tested` SHALL remain `tested`. A verified Kani run with at
-  least one SUCCESS check SHALL settle `Proved` with the `Checks` basis,
-  certification `Uncertified` and wire basis `bounded-proof`; its category is
-  success.
+- A backend result `tested` SHALL remain `tested`. A verified Kani run with
+  at least one SUCCESS check and a satisfied cover SHALL settle `Proved` with
+  the `Checks` basis, certification `Uncertified` and wire basis
+  `bounded-proof`; its category is success. A positive-check run with an
+  unsatisfied cover is inconclusive under the next rule.
 - A Kani run with zero SUCCESS checks, a cover-unsatisfied outcome or another
   vacuous proof SHALL settle `Inconclusive(KaniVacuousProof)`, with no proof
   basis or certification and category inconclusive (ADR-013 C-09 and O-16).
@@ -81,7 +82,7 @@ an FR-331 terminal value.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-069-AC-1 | Given FR-331 terminal records for the proof column's O-16 categories, including a positive-check Kani `Proved` with `bounded-proof` basis and `Uncertified` certification (category `success`); a zero-check or cover-unsatisfied Kani `Inconclusive(KaniVacuousProof)` with no proof basis or certification; a value-validity `Inconclusive` with that cause; `Inconclusive` values with `replay_parity` and `replay_refused`; and a `tested` backend result (category `success`, distinct from and never promoted to `proved`), the reader maps each to its exact O-16 category and retains the record's cause and `request_index`. It also maps `declined` with an FSL catalog code and `declined` with a STD-001 registry code, including an unregistered one, to `refusal` without remapping the codes. | Test (TC-177) |
+| FR-069-AC-1 | Given FR-331 terminal records for the proof column's O-16 categories, including a positive-check Kani `Proved` with satisfied cover, `bounded-proof` basis and `Uncertified` certification (category `success`); a zero-check Kani and a positive-check Kani with unsatisfied cover, each `Inconclusive(KaniVacuousProof)` with no proof basis or certification; a value-validity `Inconclusive` with that cause; `Inconclusive` values with `replay_parity` and `replay_refused`; and a `tested` backend result (category `success`, distinct from and never promoted to `proved`), the reader maps each to its exact O-16 category and retains the record's cause and `request_index`. It also maps `declined` with an FSL catalog code and `declined` with a STD-001 registry code, including an unregistered one, to `refusal` without remapping the codes. | Test (TC-177) |
 | FR-069-AC-3 | Given a positive envelope, a construct → serialize → read round trip preserves the `backend` member (the backend identity) and every per-item disposition byte-for-byte. | Test (TC-179) |
 | FR-069-AC-4 | Given an envelope whose encoded size exceeds the configured reader bound, the reader refuses with a bound-exceeded cause and returns no truncated or partially-populated envelope. | Test (TC-178) |
 
