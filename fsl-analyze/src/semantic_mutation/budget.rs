@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use core::mem::size_of;
+
+use filament_exact::StorageLease;
+use fsl_engine_mutation::{Cell, WORKER_STACK_BYTES};
+use fsl_eval::execution::PrepareLimits;
+
+use super::{
+    BoundedCampaign, CampaignRefusal, CampaignResources, CampaignStop, CampaignWork, MutantReport,
+};
+
+pub(super) struct Admission {
+    pub(super) rows: usize,
+    pub(super) window: usize,
+    pub(super) possible: usize,
+    pub(super) report: StorageLease,
+    pub(super) scratch: StorageLease,
+}
+
+pub(super) fn admit(
+    request: &BoundedCampaign<'_>,
+    resources: &CampaignResources<'_>,
+) -> Result<Admission, CampaignRefusal> {
+    let limits = &resources.limits;
+    let rows = request
+        .domain
+        .rows()
+        .filter(|rows| *rows <= limits.rows)
+        .ok_or(CampaignRefusal::Domain)?;
+    if resources.workers == 0
+        || resources.workers > limits.worker_limit
+        || limits.window_rows == 0
+        || request.mutants.len() > limits.mutants
+        || request.fixed.len() > limits.fixed_rows
+    {
+        return Err(CampaignRefusal::Shape);
+    }
+    if !request
+        .mutants
+        .windows(2)
+        .all(|pair| pair[0].id < pair[1].id)
+    {
+        return Err(CampaignRefusal::MutantOrder);
+    }
+    if request.fixed.last().is_some_and(|row| row.ordinal >= rows)
+        || !request
+            .fixed
+            .windows(2)
+            .all(|pair| pair[0].ordinal < pair[1].ordinal)
+    {
+        return Err(CampaignRefusal::FixedScope);
+    }
+    let window = limits.window_rows.min(rows);
+    let possible = request
+        .mutants
+        .len()
+        .checked_add(1)
+        .and_then(|subjects| subjects.checked_mul(rows))
+        .ok_or(CampaignRefusal::Allocation)?;
+
+    let call = limits.call.bytes().ok_or(CampaignRefusal::Allocation)?;
+    // Two observations per witness, up to six retained witnesses and one
+    // stop record for a mutant; one more stop may be retained for the original.
+    let per_report = checked_sum([
+        native_bytes::<MutantReport<'_>>(1)?,
+        checked_scale(call, 13)?,
+    ])?;
+    let report = checked_sum([checked_scale(per_report, request.mutants.len())?, call])?;
+    // Retained outcome allocations remain covered after their call exits.
+    // This reservation is the same at every execution width.
+    let scratch = checked_sum([
+        native_bytes::<super::assess::Observation>(rows)?,
+        native_bytes::<Option<Cell>>(window)?,
+        native_bytes::<Option<Cell>>(window)?,
+        checked_scale(call, window)?,
+        checked_scale(call, window)?,
+        native_bytes::<u8>(
+            WORKER_STACK_BYTES
+                .checked_mul(limits.worker_limit)
+                .ok_or(CampaignRefusal::Allocation)?,
+        )?,
+    ])?;
+    let report = resources
+        .storage
+        .reserve(report)
+        .map_err(CampaignRefusal::Storage)?;
+    let scratch = resources
+        .storage
+        .reserve(scratch)
+        .map_err(CampaignRefusal::Storage)?;
+    Ok(Admission {
+        rows,
+        window,
+        possible,
+        report,
+        scratch,
+    })
+}
+
+fn native_bytes<T>(count: usize) -> Result<u64, CampaignRefusal> {
+    checked_scale(
+        u64::try_from(size_of::<T>()).map_err(|_| CampaignRefusal::Allocation)?,
+        count,
+    )
+}
+
+fn checked_scale(bytes: u64, count: usize) -> Result<u64, CampaignRefusal> {
+    bytes
+        .checked_mul(u64::try_from(count).map_err(|_| CampaignRefusal::Allocation)?)
+        .ok_or(CampaignRefusal::Allocation)
+}
+
+fn checked_sum<const N: usize>(parts: [u64; N]) -> Result<u64, CampaignRefusal> {
+    parts.into_iter().try_fold(0_u64, |sum, bytes| {
+        sum.checked_add(bytes).ok_or(CampaignRefusal::Allocation)
+    })
+}
+
+pub(super) fn buffer<T>(capacity: usize) -> Result<Vec<T>, CampaignRefusal> {
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(capacity)
+        .map_err(|_| CampaignRefusal::Allocation)?;
+    Ok(buffer)
+}
+
+pub(super) struct WorkBudget {
+    limits: super::CampaignLimits,
+    compile_left: u64,
+    pub(super) work: CampaignWork,
+}
+
+impl WorkBudget {
+    pub(super) fn new(limits: super::CampaignLimits, possible: usize) -> Self {
+        Self {
+            limits,
+            compile_left: limits.compile_steps,
+            work: CampaignWork {
+                possible,
+                ..CampaignWork::default()
+            },
+        }
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        original_resident: bool,
+    ) -> Result<PrepareLimits, CampaignStop> {
+        let ceiling = self.limits.prepare;
+        let resident = if original_resident {
+            ceiling.code_bytes
+        } else {
+            0
+        };
+        if ceiling.code_bytes > self.limits.code_bytes.saturating_sub(resident) {
+            return Err(CampaignStop::CodeBytes);
+        }
+        self.compile_left = self
+            .compile_left
+            .checked_sub(ceiling.compile_steps)
+            .ok_or(CampaignStop::CompileSteps)?;
+        self.work.preparations += 1;
+        Ok(ceiling)
+    }
+
+    pub(super) fn window(&mut self, requested: usize) -> Result<usize, CampaignStop> {
+        let proposals = self.limits.proposals - self.work.admitted;
+        let native = self.limits.native_calls - self.work.native_calls;
+        if proposals == 0 {
+            return Err(CampaignStop::ProposalCalls);
+        }
+        if native == 0 {
+            return Err(CampaignStop::NativeCalls);
+        }
+        let count = requested.min(proposals).min(native);
+        self.work.admitted += count;
+        self.work.executed += count;
+        self.work.native_calls += count;
+        Ok(count)
+    }
+
+    pub(super) fn replay_pair(&mut self) -> Result<(), CampaignStop> {
+        if self.limits.native_calls - self.work.native_calls < 2 {
+            return Err(CampaignStop::NativeCalls);
+        }
+        self.work.native_calls += 2;
+        Ok(())
+    }
+}

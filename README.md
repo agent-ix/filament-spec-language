@@ -486,6 +486,7 @@ checker and tool. The replay crates are classed file by file. `fsl-semantics`,
 | `fsl-engine-kernel` | A0 | producer | Shared engine machinery. |
 | `fsl-monitor` | A1 | producer | Runtime monitor engine. |
 | `fsl-engine-arms` | A2 | producer | Value-validity and operation-contract check arms. |
+| `fsl-engine-mutation` | A2 | producer | Bounded semantic mutation screening over prepared calls. |
 | `fsl-engine-explicit` | A2 | producer | Explicit-state model checking. |
 | `fsl-engine-plan` | A2 | producer | Plan search, and the check of its plan certificates. |
 | `fsl-engine-probabilistic` | A2 | producer | Exact probabilistic engine. |

@@ -1280,6 +1280,7 @@ dependencies = [
  "fsl-engine-arms",
  "fsl-engine-explicit",
  "fsl-engine-kernel",
+ "fsl-engine-mutation",
  "fsl-engine-plan",
  "fsl-engine-probabilistic",
  "fsl-engine-protocol",
@@ -1564,6 +1565,21 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "fsl-engine-mutation"
+version = "0.4.1"
+dependencies = [
+ "filament-eval",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-package",
+ "fsl-semantics",
+ "ix-trace-rs",
+ "rayon",
 ]
 
 [[package]]
