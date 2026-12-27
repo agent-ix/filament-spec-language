@@ -38,6 +38,7 @@ pub mod model_check {
             settle_step_simulations, StepRecordResult, StepSimulationItem, StepSimulationRecord,
             StepSimulationRecords, StepSimulationRefusal, StepSimulationSafety,
         };
+        pub use fsl_replay_settle::model_check::step_safety::settle_linked_refinement_proof;
     }
 
     /// Native task-product counterexample settlement.

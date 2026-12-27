@@ -40,3 +40,15 @@ pub use query::{encode_smt_query, SmtItem};
 pub use refinement::{encode_refinement_query, RefinementCertificateRequest, RefinementQueryKind};
 pub use refusal::{ExpressionLocus, LifecycleLocus, Measure, Refusal, SmtEncodingRefusal};
 pub use relation_query::encode_relation_tuple;
+
+/// Match a decoded model's copy zero to one initial state of the existing
+/// FR-315 symbolic subject. This identifies a candidate for native replay.
+pub fn model_initial_index<'m>(
+    system: &crate::simulation::model::ModelSystem<'_>,
+    lookup: impl Fn(&str) -> Option<&'m filament_exact::Value>,
+    ctx: &crate::context::EvalContext<'_>,
+) -> Result<Option<usize>, SmtEncodingRefusal> {
+    let subject = system.symbolic(ctx)?;
+    let layout = self::layout::StateLayout::of(&subject, ctx.bounds(), ctx.builder())?;
+    Ok(layout.model_initial_index(&subject, lookup, ctx.bounds())?)
+}

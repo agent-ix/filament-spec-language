@@ -281,16 +281,69 @@ impl StateLayout {
         &self.objects
     }
 
+    /// Match a solver model's complete initial state against the same
+    /// field and presence constants used by the initial-state predicate.
+    pub(crate) fn model_initial_index<'m>(
+        &self,
+        subject: &SymbolicSubject<'_>,
+        lookup: impl Fn(&str) -> Option<&'m Value>,
+        bounds: &Bounds,
+    ) -> Result<Option<usize>, Stop> {
+        let copy = StateCopy::at(0);
+        for (index, state) in subject.initial.iter().enumerate() {
+            bounds.poll()?;
+            let mut same = true;
+            for (object, values) in self.objects.iter().zip(state) {
+                for (field, value) in object.fields.iter().zip(values) {
+                    bounds.poll()?;
+                    if field.optional {
+                        let present = Self::constant_name(&copy, object, field, ".present");
+                        same &= matches!(lookup(&present), Some(Value::Boolean(found)) if *found == value.is_some());
+                    }
+                    let Some(value) = value else {
+                        same &= field.optional;
+                        continue;
+                    };
+                    let name = Self::constant_name(&copy, object, field, "");
+                    same &= match (value, lookup(&name)) {
+                        (Value::Boolean(expected), Some(Value::Boolean(found))) => {
+                            expected == found
+                        }
+                        (Value::Integer(expected), Some(Value::Integer(found))) => {
+                            expected == found
+                        }
+                        (Value::Enum(expected), Some(Value::Integer(found))) => {
+                            found == &Integer::from(i64::from(expected.rank()))
+                        }
+                        _ => false,
+                    };
+                }
+            }
+            if same {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
     fn constant(
         copy: &StateCopy,
         object: &ObjectLayout,
         field: &FieldLayout,
         suffix: &str,
     ) -> Term {
+        Term::constant(Self::constant_name(copy, object, field, suffix))
+    }
+
+    fn constant_name(
+        copy: &StateCopy,
+        object: &ObjectLayout,
+        field: &FieldLayout,
+        suffix: &str,
+    ) -> String {
         let plain = format!("{}.{}.{}{suffix}", copy.0, object.key, field.name);
         // The layout validated that the name prints, quoted or not.
-        let printed = symbol(&plain).unwrap_or(plain);
-        Term::constant(printed)
+        symbol(&plain).unwrap_or(plain)
     }
 
     /// The terms of `field` of `object` at `copy`.

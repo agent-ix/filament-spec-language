@@ -24,7 +24,7 @@ pub(crate) fn identity_limits(limits: &super::AnalyzeLimits) -> IdentityLimits {
 }
 
 #[implements("FR-940-AC-61")]
-pub(super) fn hyper(
+pub(crate) fn hyper(
     record: &fsl_replay::HyperRecord,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     systems: &[ModelSystem<'_>],

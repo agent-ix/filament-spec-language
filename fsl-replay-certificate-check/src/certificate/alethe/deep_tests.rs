@@ -11,7 +11,6 @@ use filament_exact::{Integer, Rational};
 use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
-use super::walks::term_nodes;
 use super::*;
 
 const DEPTH: usize = 100_000;
@@ -110,7 +109,10 @@ fn term_walks_run_on_a_small_stack() {
         let mut free = HashSet::new();
         free_symbols(&deep, &mut Vec::new(), &mut free);
         assert_eq!(free, HashSet::from([Rc::<str>::from("x")]));
-        assert_eq!(term_nodes(&deep), u64::try_from(DEPTH).unwrap() + 1);
+        assert_eq!(
+            ExpandedNodes::new(&ctx).count(&deep).unwrap(),
+            DEPTH as u128 + 1
+        );
         let map = HashMap::from([(Rc::<str>::from("x"), symbol("y"))]);
         let renamed = substitute(&deep, &map);
         assert!(alpha_equal(&renamed, &nots(DEPTH, symbol("y"))));
@@ -158,7 +160,10 @@ fn deep_text_reads_on_a_small_stack() {
             panic!("one expression");
         };
         let term = Names::new(&ctx).term(deep).expect("the term reads");
-        assert_eq!(term_nodes(&term), u64::try_from(DEPTH).unwrap() + 1);
+        assert_eq!(
+            ExpandedNodes::new(&ctx).count(&term).unwrap(),
+            DEPTH as u128 + 1
+        );
         assert_eq!(render(deep), text);
         let annotated = format!("(let ((y x)) {})", text);
         let read = read_sexprs(&annotated).expect("reads");

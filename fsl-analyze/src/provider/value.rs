@@ -172,7 +172,7 @@ impl<'r> ProviderRequest<'r> {
         }
         let target = match self.targets.get(position) {
             Some(ProviderTarget::Value(target)) => *target,
-            Some(ProviderTarget::Contract(_) | ProviderTarget::Composition(_)) => {
+            Some(_) => {
                 return Err(ScalarQuerySelectionRefusal::NonValueTarget);
             }
             None => return Err(ScalarQuerySelectionRefusal::MissingTarget),

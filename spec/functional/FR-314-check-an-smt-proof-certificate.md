@@ -455,21 +455,32 @@ The checker locally checks only these additional rule instances:
   Bool-sorted sole argument equals its double negation;
   `eq-refl` verifies that the conclusion equates an operand's reflexive
   equality with `true`.
+- In an empty anchor context, `bool-eq-false` verifies that
+  `(= p false)` equals `(not p)` for the sole argument `p`, whose
+  sort the checker establishes as Bool. In the same context, `eq-symm`
+  verifies that `(= x y)` equals `(= y x)` for exactly the two arguments
+  `x` and `y`, whose sorts the checker establishes and finds equal. Resolve
+  named abbreviations before comparing each conclusion to its expected
+  equality, modulo equality orientation.
 - `arith-elim-lt` verifies `< x k` equals `(not (>= x k))`;
   `arith-elim-leq` verifies `<= k x` equals `>= x k`; and
   `arith-leq-norm` verifies `<= x k` equals `(not (>= x (+ k 1)))`.
   `arith-eq-elim-int` verifies `(= x y)` equals
   `(and (>= x y) (<= x y))`. These arithmetic rules require Int-sorted
-  operands, and `arith-leq-norm` accepts an integer literal or a declared
-  Int constant as `k`. The checker reconstructs `(+ k 1)` exactly without
-  evaluating `k`. This rule is undecided under a nonempty anchor context,
-  where an argument can shadow a global integer declaration.
+  operands. For `arith-leq-norm`, `k` may be a compound expression when
+  the checker independently establishes its Int sort. The checker
+  reconstructs `(+ k 1)` exactly without evaluating `k`. This rule is
+  undecided under a nonempty anchor context, where an argument can shadow
+  a global integer declaration.
 - `evaluate` verifies equality of exact integer-literal expressions built
   from `+`, `-` and `*`. It also checks literal Boolean results for
-  negation of a Boolean literal and binary `<=` or `>=` of such closed
-  integer expressions. `aci_simp` verifies Boolean expressions built
-  from `and` and `or` using flattening, commutation, association,
-  idempotence, and true/false identities.
+  negation of a Boolean literal, binary `=`, `<=` or `>=` of such
+  closed integer expressions, and `and` or `or` with at least two operands
+  when every operand is a Boolean literal. The checker identifies every
+  operand as a literal before computing the conjunction or disjunction.
+  `aci_simp` verifies Boolean expressions built from `and` and `or` using
+  flattening, commutation, association, idempotence, and true/false
+  identities.
 - `and_simplify` verifies a binary Boolean conjunction with a literal
   `false` operand equals `false`; `implies_simplify` verifies a binary
   Boolean implication with literal `false` consequent equals the negation
@@ -521,7 +532,7 @@ command must discharge.
 | FR-314-AC-18 | On the row-1 refinement proof, a premise-free `poly_simp` equality is accepted exactly when both sides have equal normalized Int polynomials, including nonlinear monomials and zero by literal or cancellation. For `poly_simp_rel`, the sole premise must be such a polynomial equality; relation differences are normalized in source operand order, with equality-atom differences identified up to sign because equality is symmetric, and the conclusion must preserve the same relation operator at a positive exact rational scale. Thus the target row-1 equality-relation steps with swapped equality operands are accepted. The false equality `(= (* 2 x) (+ (* 2 x) 1))`, a non-equality `poly_simp` conclusion, a changed relation, a wrong relation operator, and a same-operator negative-scale order relation are rejected `ProofStepInvalid`. A negative-scale order relation with the corresponding reversed operator (for example `<` to `>`) is `Unverifiable`; a negative-scale equality relation is accepted only after canonicalizing its equality difference up to sign and confirming a positive scale. Real, division or modulo terms return `Unverifiable` at that command. | Test (TC-893) |
 | FR-314-AC-19 | Over AC-18's polynomial certificate, when `max_certificate_edges` is one less than the number of command, premise/discharge and polynomial-normalization charges required, the checker returns `Stopped(LimitReached{limit: MaxCertificateEdges, setting: certificate_check.max_certificate_edges})`, never `Verified`, and the item settles `incomplete`; with the full required budget it returns `Verified`. | Test (TC-893) |
 | FR-314-AC-20 | With otherwise well-formed proof commands, `hole`, `lia_generic` and `rare_rewrite` with an unknown or unsupported rewrite name return `Unverifiable` at their command; none returns `Verified`. | Test (TC-893) |
-| FR-314-AC-21 | The checker locally checks only the named `rare_rewrite` instances `bool-double-not-elim`, `arith-elim-lt`, `arith-elim-leq`, `arith-leq-norm`, `arith-eq-elim-int` and `eq-refl`, by exact equality with their respective Boolean or integer relation rewrites. Boolean double negation requires Bool and the arithmetic rewrites require Int. The bound for `arith-leq-norm` is an integer literal or a declared Int constant, and the rule requires an empty anchor context. Check `evaluate` only for exact closed integer arithmetic and the closed Boolean cases above, `aci_simp` only for the stated Boolean identities, and `and_simplify` and `implies_simplify` only for the stated binary false-operand cases. For `symm` require the same expanded singleton binary equality as the earlier visible premise, modulo orientation, without a substitution context, arguments or discharge. A false instance is `ProofStepInvalid`, while an unsupported context, expression or unknown rewrite name is `Unverifiable`. None of these checks admits `hole`, `lia_generic` or an unlisted `rare_rewrite`. | Test (TC-893) |
+| FR-314-AC-21 | The checker locally checks only the named `rare_rewrite` instances `bool-double-not-elim`, `bool-eq-false`, `eq-symm`, `arith-elim-lt`, `arith-elim-leq`, `arith-leq-norm`, `arith-eq-elim-int` and `eq-refl`, by exact equality with their stated rewrites. Boolean double negation and `bool-eq-false` require Bool. For `eq-symm` require exactly two arguments with the same known sort and preserve both operands. The arithmetic rewrites require Int operands, including an independently sort-checked compound bound for `arith-leq-norm`. Require an empty anchor context for `bool-eq-false`, `eq-symm` and `arith-leq-norm`. Check `evaluate` only for exact closed integer arithmetic and the stated Boolean cases, including closed Int equality and junctions whose operands are all Boolean literals. Check `aci_simp` only for the stated Boolean identities, and `and_simplify` and `implies_simplify` only for the stated binary false-operand cases. For `symm` require the same expanded singleton binary equality as the earlier visible premise, modulo orientation, without a substitution context, arguments or discharge. A false supported instance is `ProofStepInvalid`, while an unsupported context, sort, expression or unknown rewrite name is `Unverifiable`. None of these checks admits `hole`, `lia_generic` or an unlisted `rare_rewrite`. | Test (TC-893) |
 | FR-314-AC-22 | The checker input contains the certificate and data needed to rebuild the expected query, and contains no solver search state or result other than the certificate. | Inspection (TC-893) |
 | FR-314-AC-23 | Over FR-315-AC-1's `Counter` fixture (universe `{c}`, `value: Int[0, 3]`, initial value `0`, and `inc` with precondition `self.value < 3` and postcondition `self.value = pre(self.value) + 1`) under event-position false-extension, the TP-2 `on origin` claim `always[0,3] holds(c.value <= 3)` with an accepted `BoundedComplete{depth: 3}` certificate settles `proved`, `Certified`; its FR-621 outcome document has `certificate.checker` exactly `smt-proof` and `certificate.accepted` `true`. | Test |
 | FR-314-AC-24 | The checker accepts an `la_generic` command only when every coefficient in its `:args` is nonzero; a zero coefficient makes the command invalid. A proof of the four commands `(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))`, `(step t2 (cl (<= (abs 1) 1)) :rule la_generic :args (0))`, `(step t3 (cl (not (>= (abs 1) 2)) (not (<= (abs 1) 1))) :rule la_generic :args (1 1))` and `(step t4 (cl) :rule resolution :premises (t1 t3 t2))`, with no `assume`, is rejected `ProofStepInvalid` at command 0, and the item settles `inconclusive`, `CertificateRejected`. An `la_generic` command with positive coefficients that satisfies the rule is still accepted. | Test (TC-893) |
