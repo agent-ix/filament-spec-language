@@ -8,6 +8,8 @@ use filament_exact::{Bounds, Integer, Stop, StorageBox, StorageBudget, Value, Va
 use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
+use crate::smt::exact_tuple::{decimal_term, rational_term};
+use crate::smt::expression::ExactKind;
 use crate::smt::script::{symbol, Script, Sort, Term};
 use crate::smt::{Refusal, SmtEncodingRefusal};
 
@@ -76,6 +78,8 @@ pub(crate) enum FieldSort {
     Bool,
     /// `Int`, with the inclusive range its declared type admits.
     Int(Option<(StorageBox<Integer>, StorageBox<Integer>)>),
+    /// The exact arithmetic sort of a required immutable field.
+    Exact(ExactKind),
 }
 
 /// The name of a value type that has no SMT sort.
@@ -152,6 +156,14 @@ impl FieldLayout {
     /// The sort of the field's value constant.
     pub(crate) const fn sort(&self) -> &FieldSort {
         &self.sort
+    }
+
+    fn has_representation(&self) -> bool {
+        self.sort == FieldSort::Exact(ExactKind::Decimal)
+    }
+
+    pub(super) fn constants(&self) -> u64 {
+        1 + u64::from(self.optional || self.has_representation())
     }
 }
 
@@ -239,6 +251,15 @@ impl StateLayout {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, SmtEncodingRefusal> {
+        Self::with_exact(subject, false, bounds, storage)
+    }
+
+    pub(super) fn with_exact(
+        subject: &SymbolicSubject<'_>,
+        exact: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, SmtEncodingRefusal> {
         // Names first, then sorts, in the order of FR-315's refusal table.
         for object in &subject.objects {
             for name in std::iter::once(&object.key).chain(object.fields.iter().map(|f| &f.name)) {
@@ -254,14 +275,16 @@ impl StateLayout {
         for object in &subject.objects {
             let mut fields = Vec::new();
             for field in &object.fields {
-                let sort =
-                    sort_of(&field.value_type, bounds, storage)?.map_err(|NoSort(sort)| {
-                        Refusal::FieldSort {
-                            object: object.key.clone(),
-                            field: field.name.clone(),
-                            sort,
-                        }
-                    })?;
+                let sort = match (&field.value_type, exact && !field.optional) {
+                    (ValueType::Rational(_), true) => Ok(FieldSort::Exact(ExactKind::Rational)),
+                    (ValueType::Decimal(_), true) => Ok(FieldSort::Exact(ExactKind::Decimal)),
+                    (other, _) => sort_of(other, bounds, storage)?,
+                }
+                .map_err(|NoSort(sort)| Refusal::FieldSort {
+                    object: object.key.clone(),
+                    field: field.name.clone(),
+                    sort,
+                })?;
                 fields.push(FieldLayout {
                     name: field.name.clone(),
                     optional: field.optional,
@@ -335,7 +358,7 @@ impl StateLayout {
         Term::constant(Self::constant_name(copy, object, field, suffix))
     }
 
-    fn constant_name(
+    pub(super) fn constant_name(
         copy: &StateCopy,
         object: &ObjectLayout,
         field: &FieldLayout,
@@ -376,9 +399,11 @@ impl StateLayout {
                     match field.sort {
                         FieldSort::Bool => Sort::Bool,
                         FieldSort::Int(_) => Sort::Int,
+                        FieldSort::Exact(_) => Sort::Real,
                     },
                 ))
                 .chain(field.optional.then_some((".present", Sort::Bool)))
+                .chain(field.has_representation().then_some((".repr", Sort::Int)))
                 {
                     if let Term::Const(name) = &Self::constant(copy, object, field, suffix) {
                         script.declare(name, sort)?;
@@ -430,16 +455,35 @@ impl StateLayout {
         let mut states: Vec<Term> = Vec::new();
         for state in &subject.initial {
             let mut conjuncts = Vec::new();
-            for (object, values) in self.objects.iter().zip(state) {
-                for (field, value) in object.fields.iter().zip(values) {
+            for (object_index, (object, values)) in self.objects.iter().zip(state).enumerate() {
+                for (field_index, (field, value)) in object.fields.iter().zip(values).enumerate() {
                     let constant = Self::constant(copy, object, field, "");
                     let present = Self::constant(copy, object, field, ".present");
                     match value {
                         None => conjuncts.push(present.not()),
                         Some(value) => {
-                            let term = value_term(value, bounds, storage)?.ok_or_else(|| {
-                                SmtEncodingRefusal::fault("an initial value of no SMT sort")
-                            })?;
+                            let term = match (field.sort(), value) {
+                                (FieldSort::Exact(ExactKind::Rational), Value::Rational(value)) => {
+                                    rational_term(value, bounds, storage)?
+                                }
+                                (FieldSort::Exact(ExactKind::Decimal), Value::Decimal(value)) => {
+                                    let index = decimal_selector(
+                                        subject,
+                                        (object_index, field_index),
+                                        value,
+                                        bounds,
+                                    )?
+                                    .ok_or_else(|| {
+                                        SmtEncodingRefusal::fault("initial decimal representation")
+                                    })?;
+                                    let selector = Self::constant(copy, object, field, ".repr");
+                                    conjuncts.push(selector.equal(Term::Int(Integer::from(index))));
+                                    decimal_term(value, bounds, storage)?
+                                }
+                                _ => value_term(value, bounds, storage)?.ok_or_else(|| {
+                                    SmtEncodingRefusal::fault("an initial value of no SMT sort")
+                                })?,
+                            };
                             if field.optional {
                                 conjuncts.push(present);
                             }
@@ -465,10 +509,23 @@ impl StateLayout {
         object: usize,
         field: usize,
     ) -> Option<Term> {
+        let layout = self.objects.get(object)?;
+        let field_layout = layout.fields.get(field)?;
         let (is, was) = (
             self.terms(later, object, field)?,
             self.terms(earlier, object, field)?,
         );
+        if field_layout.has_representation() {
+            return Some(Term::all([
+                is.value.equal(was.value),
+                Self::constant(later, layout, field_layout, ".repr").equal(Self::constant(
+                    earlier,
+                    layout,
+                    field_layout,
+                    ".repr",
+                )),
+            ]));
+        }
         Some(match (is.present, was.present) {
             (Some(is_present), Some(was_present)) => Term::all([
                 self.terms(later, object, field)?
@@ -490,6 +547,36 @@ impl StateLayout {
         }
         agreements
     }
+
+    /// Every exact field is unchanged even when a copy is past the native end.
+    pub(super) fn exact_frames(&self, later: &StateCopy, earlier: &StateCopy) -> Vec<Term> {
+        let mut frames = Vec::new();
+        for (object, layout) in self.objects.iter().enumerate() {
+            for (field, entry) in layout.fields.iter().enumerate() {
+                if matches!(entry.sort(), FieldSort::Exact(_)) {
+                    frames.extend(self.unchanged(later, earlier, object, field));
+                }
+            }
+        }
+        frames
+    }
+}
+
+/// The first original row bearing this precise Decimal payload.
+pub(super) fn decimal_selector(
+    subject: &SymbolicSubject<'_>,
+    (object, field): (usize, usize),
+    value: &filament_exact::Decimal,
+    bounds: &Bounds,
+) -> Result<Option<usize>, Stop> {
+    for (row, fields) in subject.initial.iter().enumerate() {
+        bounds.poll()?;
+        if matches!(&fields[object][field], Some(Value::Decimal(original)) if original.representation() == value.representation())
+        {
+            return Ok(Some(row));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

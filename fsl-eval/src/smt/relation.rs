@@ -776,7 +776,13 @@ impl<'a> Application<'_, 'a> {
     ) -> Result<Vec<StateRef>, SmtEncodingRefusal> {
         for (index, object) in subject.objects.iter().enumerate() {
             for (field, symbolic) in object.fields.iter().enumerate() {
-                if self.writes(subject, index, field) && symbolic.domain_len.is_none() {
+                if self.writes(subject, index, field)
+                    && (symbolic.domain_len.is_none()
+                        || matches!(
+                            layout.objects()[index].fields()[field].sort(),
+                            FieldSort::Exact(_)
+                        ))
+                {
                     return Err(Refusal::FieldDomain {
                         object: object.key.clone(),
                         field: symbolic.name.clone(),
@@ -814,6 +820,11 @@ impl<'a> Application<'_, 'a> {
                 let zero = match sort {
                     FieldSort::Bool => Term::literal(false),
                     FieldSort::Int(_) => Term::int(0),
+                    FieldSort::Exact(_) => {
+                        return Err(SmtEncodingRefusal::fault(
+                            "a candidate writes an exact field",
+                        ))
+                    }
                 };
                 let mut options = Vec::new();
                 if symbolic.optional {

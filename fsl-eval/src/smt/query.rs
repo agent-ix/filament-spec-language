@@ -26,14 +26,19 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::CheckedNode;
-use filament_exact::{length_amount, Bounds, Integer, Stop, StorageBudget, StorageLease};
+use filament_exact::{
+    length_amount, Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
+};
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package_read::source_read::PackageTerminalDeclaration;
+use ix_trace_rs::implements;
 
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::context::EvalContext;
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
+use crate::smt::exact_model::ExactModelQuery;
+use crate::smt::exact_tuple::ExactBindings;
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
@@ -149,6 +154,7 @@ impl Atoms<'_, '_> {
         atom: FormulaNodeId,
         instance: usize,
         copy: &StateCopy,
+        exact: Option<&mut ExactBindings>,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         let (condition, _): (CheckedNode<'_>, usize) = self
             .node
@@ -157,7 +163,7 @@ impl Atoms<'_, '_> {
             .map(|(body, slots)| (body.root(), *slots))
             .ok_or(SmtEncodingRefusal::fault("an atom with no condition"))?;
         let views = Views::of(StateRef::Copy(copy.clone()));
-        Reader::new(
+        let mut reader = Reader::new(
             self.layout,
             self.subject,
             self.clause,
@@ -166,8 +172,11 @@ impl Atoms<'_, '_> {
             &views,
             vec![Some(Sym::Object(self.instances[instance]))],
             (self.bounds, self.storage),
-        )
-        .boolean(condition)
+        );
+        match exact {
+            Some(bindings) => reader.with_exact_model(bindings).boolean(condition),
+            None => reader.boolean(condition),
+        }
     }
 
     fn guard(&self, instance: usize, copy: &StateCopy) -> Result<(Term, Term), SmtEncodingRefusal> {
@@ -275,6 +284,7 @@ pub(super) struct Disjuncts<'r> {
     held: StorageLease,
     bounds: &'r Bounds,
     storage: &'r StorageBudget,
+    exact: bool,
 }
 
 impl<'r> Disjuncts<'r> {
@@ -290,7 +300,13 @@ impl<'r> Disjuncts<'r> {
             held: storage.reserve(0)?,
             bounds,
             storage,
+            exact: false,
         })
+    }
+
+    fn exact(mut self, enabled: bool) -> Self {
+        self.exact = enabled;
+        self
     }
 
     pub(super) fn push(&mut self, term: &Term) -> Result<(), SmtEncodingRefusal> {
@@ -298,7 +314,14 @@ impl<'r> Disjuncts<'r> {
         if term.is_truth(false) {
             return Ok(());
         }
-        let text = term.text(self.bounds, self.storage)?;
+        let (text, _temporary) = if self.exact {
+            let (text, held) = term
+                .bounded_text(self.max_bytes, self.bounds, self.storage)?
+                .ok_or_else(|| script_bytes(self.max_bytes.saturating_add(1), self.max_bytes))?;
+            (text, Some(held))
+        } else {
+            (term.text(self.bounds, self.storage)?, None)
+        };
         if self.seen.contains(&text) {
             return Ok(());
         }
@@ -331,10 +354,64 @@ pub fn encode_smt_query(
     limits: &SmtEncodingLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
+    Ok(encode_query(subject, item, kind, limits, false, ctx)?.bytes)
+}
+
+/// Encode a candidate for independent exact-model qualification. This entry
+/// supplies a query and its native model binding, with no verdict authority.
+/// # Errors
+/// The checked item or model is outside the exact fragment, or its encoding
+/// stopped under the original caller limits.
+#[implements("FR-315-AC-67")]
+pub fn encode_exact_model_candidate<'a>(
+    subject: &ModelSubject<'a>,
+    clause: &CheckedTemporalClause,
+    depth: u64,
+    limits: &SmtEncodingLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ExactModelQuery<'a>, SmtEncodingRefusal> {
+    let encoded = encode_query(
+        subject,
+        SmtItem::Clause(clause),
+        SmtQueryKind::Unrolling { depth },
+        limits,
+        true,
+        ctx,
+    )?;
+    encoded
+        .exact
+        .ok_or_else(|| SmtEncodingRefusal::fault("an exact model query has a native binding"))
+}
+
+struct EncodedQuery<'a> {
+    bytes: Vec<u8>,
+    exact: Option<ExactModelQuery<'a>>,
+}
+
+fn encode_query<'a>(
+    subject: &ModelSubject<'a>,
+    item: SmtItem<'_>,
+    kind: SmtQueryKind,
+    limits: &SmtEncodingLimits,
+    exact: bool,
+    ctx: &mut EvalContext<'_>,
+) -> Result<EncodedQuery<'a>, SmtEncodingRefusal> {
     let clause = match item {
         SmtItem::Clause(clause) => Some(clause),
         SmtItem::DeadlockFreedom => None,
     };
+    if exact
+        && !clause.is_some_and(|clause| {
+            clause.property_form() == Some(PropertyForm::BoundedMltl)
+                && clause.activation() == Activation::Origin
+                && clause.profile() == TemporalProfile::EventPositionFalseExtension
+        })
+    {
+        return Err(Refusal::ItemForm {
+            form: "an exact model item outside TP-2 `on origin` false-extension",
+        }
+        .into());
+    }
     let mut bounded = None;
     let mut monitor = None;
     if let Some(clause) = clause {
@@ -469,7 +546,7 @@ pub fn encode_smt_query(
     // Rows 9 to 13: the subject.
     let symbolic = system.symbolic(ctx)?;
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let layout = StateLayout::of(&symbolic, bounds, storage)?;
+    let layout = StateLayout::with_exact(&symbolic, exact, bounds, storage)?;
     // Row 12: parameter-domain.
     check_domains(&symbolic)?;
     // Row 13: field-domain. The copy-0 reading expands what the query
@@ -503,6 +580,12 @@ pub fn encode_smt_query(
     let mut instances = Vec::new();
     let mut node = None;
     if let (Some(clause), Some(found)) = (clause, &claimed) {
+        if exact && found.as_slice().len() != 1 {
+            return Err(Refusal::SeveralInstances {
+                count: found.as_slice().len(),
+            }
+            .into());
+        }
         let over = match &clause.over().1 {
             filament_exact::ValueType::Reference(over) => over.clone(),
             _ => return Err(SmtEncodingRefusal::fault("an `over` that is no reference")),
@@ -549,7 +632,7 @@ pub fn encode_smt_query(
         .objects()
         .iter()
         .flat_map(|object| object.fields())
-        .map(|field| 1 + u64::from(field.is_optional()))
+        .map(|field| field.constants())
         .sum::<u64>()
         + u64::try_from(if monitor.is_some() {
             instances.len().max(1)
@@ -600,7 +683,7 @@ pub fn encode_smt_query(
     let first = first?;
     let terminals = fsl_package_read::source_read::resolve_terminals(symbolic.package)
         .map_err(|_| SmtEncodingRefusal::fault("the package's terminal nodes did not resolve"))?;
-    let script = Query {
+    let query = Query {
         kind,
         layout: &layout,
         subject: &symbolic,
@@ -616,14 +699,47 @@ pub fn encode_smt_query(
         }),
         property,
         infinite,
+        exact,
+        exact_atoms: None,
         first,
         limits,
         terminals,
         bounds,
         storage,
+    };
+    let direct = match &query.property {
+        Property::Bounded(shape, upper, atom) => Some((*shape, *upper, *atom)),
+        _ => None,
+    };
+    let bytes = query.script()?.render()?;
+    if !exact {
+        return Ok(EncodedQuery { bytes, exact: None });
     }
-    .script()?;
-    Ok(script.render()?)
+    let instance = claimed
+        .as_ref()
+        .and_then(|found| found.as_slice().first())
+        .ok_or_else(|| SmtEncodingRefusal::fault("an exact bounded query has one native instance"))?
+        .clone();
+    let (shape, cover, atom) = direct
+        .ok_or_else(|| SmtEncodingRefusal::fault("an exact bounded query has its direct shape"))?;
+    let node = node.ok_or_else(|| {
+        SmtEncodingRefusal::fault("an exact bounded query has its checked clause")
+    })?;
+    Ok(EncodedQuery {
+        bytes: Vec::new(),
+        exact: Some(ExactModelQuery {
+            bytes,
+            depth,
+            cover,
+            shape,
+            atom,
+            node,
+            instance,
+            layout,
+            symbolic,
+            system,
+        }),
+    })
 }
 
 /// One query under construction.
@@ -637,6 +753,8 @@ struct Query<'q, 'a> {
     /// Whether the profile is infinite-trace. Under event-position
     /// false-extension a behaviour may end before `depth`.
     infinite: bool,
+    exact: bool,
+    exact_atoms: Option<ExactAtoms>,
     /// The facts of copy 0, read before the instances were checked.
     first: CopyFacts,
     limits: &'q SmtEncodingLimits,
@@ -645,6 +763,11 @@ struct Query<'q, 'a> {
     terminals: Vec<fsl_package_read::source_read::PackageTerminal<'a>>,
     bounds: &'q Bounds,
     storage: &'q StorageBudget,
+}
+
+struct ExactAtoms {
+    copies: Vec<(Term, Term)>,
+    _storage: StorageLease,
 }
 
 impl<'q> Query<'q, '_> {
@@ -731,11 +854,23 @@ impl<'q> Query<'q, '_> {
         instance: usize,
         position: u64,
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
+        if let Some(exact) = &self.exact_atoms {
+            let (value, defined) = exact
+                .copies
+                .get(usize::try_from(position).unwrap_or(usize::MAX))
+                .ok_or_else(|| {
+                    SmtEncodingRefusal::fault("an exact atom has its prepared position")
+                })?;
+            return Ok((
+                value.checked_copy(self.bounds, self.storage)?,
+                defined.checked_copy(self.bounds, self.storage)?,
+            ));
+        }
         let atoms = self
             .atoms
             .as_ref()
             .ok_or_else(|| SmtEncodingRefusal::fault("an item with no atoms"))?;
-        atoms.read(atom, instance, &StateCopy::at(position))
+        atoms.read(atom, instance, &StateCopy::at(position), None)
     }
 
     fn guard(&self, instance: usize, position: u64) -> Result<(Term, Term), SmtEncodingRefusal> {
@@ -783,10 +918,14 @@ impl<'q> Query<'q, '_> {
         }
     }
 
-    fn script(&self) -> Result<Script, SmtEncodingRefusal> {
+    fn script(mut self) -> Result<Script, SmtEncodingRefusal> {
         let depth = self.kind.depth();
         let (bounds, storage) = self.route();
-        let mut script = Script::with_max_bytes(self.limits.max_script_bytes, storage)?;
+        let mut script = if self.exact {
+            Script::exact_model(self.limits.max_script_bytes, storage)?
+        } else {
+            Script::with_max_bytes(self.limits.max_script_bytes, storage)?
+        };
         for position in 0..=depth {
             let copy = StateCopy::at(position);
             self.layout.declare(&copy, &mut script)?;
@@ -799,6 +938,11 @@ impl<'q> Query<'q, '_> {
                 script.declare(&format!("h{position}"), Sort::Bool)?;
             }
             self.check_size(&script)?;
+        }
+        if self.exact {
+            let (prepared, output) = self.exact_atoms(script)?;
+            self.exact_atoms = Some(prepared);
+            script = output;
         }
         for position in 0..=depth {
             for range in self
@@ -854,7 +998,14 @@ impl<'q> Query<'q, '_> {
                 self.infinite,
                 self.route(),
             )?;
-            script.assert(&self.step(step, &relation)?, bounds, storage)?;
+            let mut assertion = self.step(step, &relation)?;
+            if self.exact {
+                let frames = self
+                    .layout
+                    .exact_frames(&StateCopy::at(step + 1), &StateCopy::at(step));
+                assertion = Term::all(std::iter::once(assertion).chain(frames));
+            }
+            script.assert(&assertion, bounds, storage)?;
             self.check_size(&script)?;
         }
         if let Some(table) = self.monitor() {
@@ -883,6 +1034,43 @@ impl<'q> Query<'q, '_> {
             ));
         }
         Ok(script)
+    }
+
+    fn exact_atoms(&self, script: Script) -> Result<(ExactAtoms, Script), SmtEncodingRefusal> {
+        let Property::Bounded(_, _, atom) = &self.property else {
+            return Err(SmtEncodingRefusal::fault(
+                "an exact atom belongs to a bounded item",
+            ));
+        };
+        let atoms = self
+            .atoms
+            .as_ref()
+            .ok_or_else(|| SmtEncodingRefusal::fault("an exact item has an atom"))?;
+        let count = usize::try_from(self.horizon().saturating_add(1)).unwrap_or(usize::MAX);
+        let bytes = count
+            .checked_mul(std::mem::size_of::<(Term, Term)>())
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
+        let held = self.storage.reserve(length_amount(bytes))?;
+        let mut copies = Vec::new();
+        copies.try_reserve_exact(count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: bytes,
+            })
+        })?;
+        let mut bindings = ExactBindings::new(script, *self.limits);
+        for position in 0..=self.horizon() {
+            self.bounds.poll()?;
+            copies.push(atoms.read(*atom, 0, &StateCopy::at(position), Some(&mut bindings))?);
+        }
+        Ok((
+            ExactAtoms {
+                copies,
+                _storage: held,
+            },
+            bindings.into_script(),
+        ))
     }
 
     /// The step assertion from `step` to `step + 1`.
@@ -1157,7 +1345,8 @@ impl<'q> Query<'q, '_> {
         } else {
             0..=depth
         };
-        let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
+        let mut parts =
+            Disjuncts::new(self.limits.max_script_bytes, self.route())?.exact(self.exact);
         if let Property::Bounded(BoundedKind::Eventually, _, atom) = &self.property {
             // Per instance, the atom is false or past the end at every
             // position of the horizon.

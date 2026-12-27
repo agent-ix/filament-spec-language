@@ -1,0 +1,469 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! A bounded exact query and its original native model for qualification.
+
+use filament_checked::model::temporal::{CheckedTemporalClauseNode, FormulaNodeId};
+use filament_exact::{
+    length_amount, Integer, Needed, PhysicalStop, Rational, Stop, StorageLease, Value,
+};
+use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::diagnostic::EncodingRefusal;
+use ix_trace_rs::implements;
+
+use crate::automaton::BoundedKind;
+use crate::context::EvalContext;
+use crate::model_subject::{AtomStop, ModelInstance, ModelLetters};
+use crate::simulation::model::{
+    ClauseOutcome, LettersPreparationError, ModelFinding, ModelSimState, ModelSystem,
+    SymbolicSubject, UndefinedContract,
+};
+use crate::simulation::{
+    ExpansionFailure, StateKey, StateKeyError, SubjectSystem, TransitionSystem,
+};
+use crate::temporal::{AtomReading, UndefinedCause};
+
+use super::expression::ExactKind;
+use super::layout::{decimal_selector, FieldSort, StateCopy, StateLayout};
+
+/// One supported SMT model constant, decoded without approximation.
+#[derive(Debug)]
+pub enum ExactModelValue {
+    /// A Boolean constant, including end and presence flags.
+    Bool(bool),
+    /// An Int constant, including Decimal representation selectors.
+    Int(Integer),
+    /// An exact Real numeral represented as a reduced Rational.
+    Real(Rational),
+}
+
+/// Qualification-only query bytes and the one original model they describe.
+pub struct ExactModelQuery<'a> {
+    pub(super) bytes: Vec<u8>,
+    pub(super) depth: u64,
+    pub(super) cover: u64,
+    pub(super) shape: BoundedKind,
+    pub(super) atom: FormulaNodeId,
+    pub(super) node: &'a CheckedTemporalClauseNode,
+    pub(super) instance: ModelInstance,
+    pub(super) layout: StateLayout,
+    pub(super) symbolic: SymbolicSubject<'a>,
+    pub(super) system: ModelSystem<'a>,
+}
+
+/// A verified native step and the complete key of the reached state.
+#[derive(Debug)]
+pub struct ExactModelStep {
+    /// Native operation identity and arguments.
+    pub transition: ModelTransition,
+    /// Canonical native post-state identity.
+    pub post_state: StateKey,
+}
+
+/// State-only failure observed on the native prefix, before any formula rejection.
+#[derive(Debug)]
+pub enum ExactModelUndefined {
+    /// The checked state atom actually evaluated undefined.
+    Atom {
+        /// The live position and exact state key where the read failed.
+        position: u64,
+        /// The native state's complete identity.
+        state: StateKey,
+        /// The checked atom.
+        atom: FormulaNodeId,
+        /// Original undefinedness cause.
+        cause: UndefinedCause,
+    },
+    /// A transition contract actually evaluated undefined.
+    Contract {
+        /// The live position where the contract failed.
+        position: u64,
+        /// The native state's complete identity.
+        state: StateKey,
+        /// The native contract identity and cause.
+        contract: UndefinedContract,
+    },
+}
+
+/// A replay candidate, derived from agreement with the native operations.
+#[derive(Debug)]
+pub struct ExactModelPrefix {
+    /// The chosen original initial row.
+    pub initial_state: usize,
+    /// The one admitted claim instance.
+    pub instance: ModelInstance,
+    /// Steps to the definedness failure, cover or actual terminal.
+    pub steps: Vec<ExactModelStep>,
+    /// A native definedness failure, if it superseded formula rejection.
+    pub undefined: Option<ExactModelUndefined>,
+    _storage: StorageLease,
+}
+
+/// A solver trace could not be recovered as a native bounded candidate.
+#[derive(Debug)]
+pub enum ExactModelFailure {
+    /// An active symbol, live flag or native row disagreed with the query.
+    Model { position: u64 },
+    /// The ordinary model's preparation or expansion ended.
+    Expansion(ExpansionFailure),
+    /// Native storage, work or interruption stopped recovery.
+    Stopped(Stop),
+    /// Native observation preparation stopped or refused.
+    Letters(LettersPreparationError),
+    /// A checked atom refused, stopped or was unobservable.
+    Atom { position: u64, cause: AtomStop },
+    /// A native contract refused, preserving its source outcome.
+    Contract {
+        position: u64,
+        cause: std::sync::Arc<ClauseOutcome>,
+    },
+    /// Native state identity could not be constructed.
+    StateKey(StateKeyError),
+    /// An enabled native operation had no canonical identity.
+    TransitionKey(EncodingRefusal),
+}
+
+impl From<Stop> for ExactModelFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl ExactModelQuery<'_> {
+    /// The canonical solver input of this exact attempt.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Recover the first native bounded counterexample of the supplied model.
+    /// The lookup reads already decoded, distinct model definitions. It accepts
+    /// the canonical printed names from this query. A valid short nonterminal
+    /// trace yields no candidate. The caller must still use ordinary replay.
+    /// # Errors
+    /// A malformed live trace or a typed native failure or stop.
+    #[implements("FR-315-AC-67", "FR-315-AC-68")]
+    pub fn recover<'m>(
+        &self,
+        lookup: impl Fn(&str) -> Option<&'m ExactModelValue>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<ExactModelPrefix>, ExactModelFailure> {
+        let last = self.check_live(&lookup, ctx)?;
+        let mut initial = None;
+        for (index, state) in self
+            .system
+            .initial_states(ctx)
+            .map_err(ExactModelFailure::Expansion)?
+            .iter()
+            .enumerate()
+        {
+            if self.matches_at(0, state, &lookup, ctx)? {
+                initial = Some((index, state.clone()));
+                break;
+            }
+        }
+        let (initial_state, mut state) = initial.ok_or(ExactModelFailure::Model { position: 0 })?;
+        let count = usize::try_from(last).unwrap_or(usize::MAX);
+        let capacity = count
+            .checked_mul(std::mem::size_of::<ExactModelStep>())
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
+        let held = ctx.builder().reserve(length_amount(capacity))?;
+        let mut steps = Vec::new();
+        steps.try_reserve_exact(count).map_err(|_| {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: capacity,
+            })
+        })?;
+        let letters = self
+            .system
+            .clause_letters_with_context(self.node, ctx)
+            .map_err(ExactModelFailure::Letters)?;
+        let mut violated = matches!(self.shape, BoundedKind::Eventually);
+        for position in 0..=last {
+            ctx.bounds().poll()?;
+            if position <= self.cover {
+                let read_failure = |cause| ExactModelFailure::Atom { position, cause };
+                let observed = self.system.atom_state(&state);
+                letters
+                    .begin_position(&observed, ctx)
+                    .map_err(read_failure)?;
+                match letters
+                    .atom(self.atom, &self.instance, &observed, ctx)
+                    .map_err(read_failure)?
+                {
+                    AtomReading::Undefined(cause) => {
+                        let state = self.native_key(&state, ctx)?;
+                        let undefined = ExactModelUndefined::Atom {
+                            position,
+                            state,
+                            atom: self.atom,
+                            cause,
+                        };
+                        return Ok(Some(self.prefix(
+                            initial_state,
+                            steps,
+                            Some(undefined),
+                            held,
+                        )));
+                    }
+                    AtomReading::False if matches!(self.shape, BoundedKind::Always) => {
+                        violated = true
+                    }
+                    AtomReading::True if matches!(self.shape, BoundedKind::Eventually) => {
+                        violated = false
+                    }
+                    AtomReading::False | AtomReading::True => {}
+                }
+            }
+            ctx.begin_dispatch()?;
+            let expanded = self
+                .system
+                .successors(&state, ctx)
+                .map_err(ExactModelFailure::Expansion)?;
+            if let Some(finding) = first_contract_failure(&expanded.findings) {
+                if let Some(contract) = finding.undefined_contract() {
+                    let state = self.native_key(&state, ctx)?;
+                    let undefined = ExactModelUndefined::Contract {
+                        position,
+                        state,
+                        contract,
+                    };
+                    return Ok(Some(self.prefix(
+                        initial_state,
+                        steps,
+                        Some(undefined),
+                        held,
+                    )));
+                }
+                if let Some(cause) = finding.retained_refused_evaluation() {
+                    return Err(ExactModelFailure::Contract { position, cause });
+                }
+            }
+            if position == last {
+                let terminal = expanded.successors.is_empty();
+                if last < self.depth && !terminal {
+                    return Err(ExactModelFailure::Model {
+                        position: position + 1,
+                    });
+                }
+                if !violated || (last < self.cover && !terminal) {
+                    return Ok(None);
+                }
+                steps.truncate(usize::try_from(self.cover).unwrap_or(usize::MAX));
+                return Ok(Some(self.prefix(initial_state, steps, None, held)));
+            }
+            let next = position + 1;
+            let (following, step) = self.follow(next, expanded.successors, &lookup, ctx)?;
+            state = following;
+            steps.push(step);
+        }
+        Ok(None)
+    }
+
+    fn prefix(
+        &self,
+        initial_state: usize,
+        steps: Vec<ExactModelStep>,
+        undefined: Option<ExactModelUndefined>,
+        held: StorageLease,
+    ) -> ExactModelPrefix {
+        ExactModelPrefix {
+            initial_state,
+            instance: self.instance.clone(),
+            steps,
+            undefined,
+            _storage: held,
+        }
+    }
+
+    fn native_key(
+        &self,
+        state: &ModelSimState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<StateKey, ExactModelFailure> {
+        self.system
+            .encoded_state_key(state, self.system.identity_limits(), ctx)
+            .map_err(ExactModelFailure::StateKey)
+    }
+
+    fn check_live<'m>(
+        &self,
+        lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<u64, ExactModelFailure> {
+        let mut last = 0;
+        let mut ended = false;
+        for position in 0..=self.depth {
+            ctx.bounds().poll()?;
+            match lookup(&format!("h{position}")) {
+                Some(ExactModelValue::Bool(true)) if position > 0 => ended = true,
+                Some(ExactModelValue::Bool(false)) if !ended => last = position,
+                _ => return Err(ExactModelFailure::Model { position }),
+            }
+            if !ended && !self.complete_row(position, lookup, ctx)? {
+                return Err(ExactModelFailure::Model { position });
+            }
+        }
+        Ok(last)
+    }
+
+    fn complete_row<'m>(
+        &self,
+        position: u64,
+        lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let copy = StateCopy::at(position);
+        for object in self.layout.objects() {
+            for field in object.fields() {
+                ctx.bounds().poll()?;
+                let value =
+                    |suffix| lookup(&StateLayout::constant_name(&copy, object, field, suffix));
+                let sort_agrees = matches!(
+                    (field.sort(), value("")),
+                    (FieldSort::Bool, Some(ExactModelValue::Bool(_)))
+                        | (FieldSort::Int(_), Some(ExactModelValue::Int(_)))
+                        | (FieldSort::Exact(_), Some(ExactModelValue::Real(_)))
+                );
+                if !sort_agrees
+                    || (field.is_optional()
+                        && !matches!(value(".present"), Some(ExactModelValue::Bool(_))))
+                    || (field.sort() == &FieldSort::Exact(ExactKind::Decimal)
+                        && !matches!(value(".repr"), Some(ExactModelValue::Int(_))))
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn matches_at<'m>(
+        &self,
+        position: u64,
+        state: &ModelSimState,
+        lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        let copy = StateCopy::at(position);
+        for (object_index, (object, symbol)) in self
+            .layout
+            .objects()
+            .iter()
+            .zip(&self.symbolic.objects)
+            .enumerate()
+        {
+            let Some(held) = state
+                .state()
+                .populations
+                .get(&symbol.population)
+                .and_then(|objects| objects.get(symbol.key.as_str()))
+            else {
+                return Ok(false);
+            };
+            if held.type_identity != symbol.type_key {
+                return Ok(false);
+            }
+            for (index, (field, symbol)) in object.fields().iter().zip(&symbol.fields).enumerate() {
+                ctx.bounds().poll()?;
+                let expected = held.fields.get(&symbol.key).map(|value| &**value);
+                let value =
+                    |suffix| lookup(&StateLayout::constant_name(&copy, object, field, suffix));
+                if field.is_optional()
+                    && !matches!(value(".present"), Some(ExactModelValue::Bool(found)) if *found == expected.is_some())
+                {
+                    return Ok(false);
+                }
+                let same = match (expected, value("")) {
+                    (None, _) => field.is_optional(),
+                    (Some(Value::Boolean(expected)), Some(ExactModelValue::Bool(found))) => {
+                        expected == found
+                    }
+                    (Some(Value::Integer(expected)), Some(ExactModelValue::Int(found))) => {
+                        expected == found
+                    }
+                    (Some(Value::Enum(expected)), Some(ExactModelValue::Int(found))) => {
+                        found == &Integer::from(u64::from(expected.rank()))
+                    }
+                    (Some(Value::Rational(expected)), Some(ExactModelValue::Real(found))) => {
+                        expected == found
+                    }
+                    (Some(Value::Decimal(expected)), Some(ExactModelValue::Real(found))) => {
+                        let selector = decimal_selector(
+                            &self.symbolic,
+                            (object_index, index),
+                            expected,
+                            ctx.bounds(),
+                        )?;
+                        matches!((selector, value(".repr")), (Some(row), Some(ExactModelValue::Int(found))) if *found == Integer::from(row))
+                            && expected
+                                .normalized()
+                                .to_rational(ctx.bounds(), ctx.builder())?
+                                == *found
+                    }
+                    _ => false,
+                };
+                if !same {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    fn follow<'m>(
+        &self,
+        position: u64,
+        successors: Vec<(ModelTransition, ModelSimState)>,
+        lookup: &impl Fn(&str) -> Option<&'m ExactModelValue>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(ModelSimState, ExactModelStep), ExactModelFailure> {
+        let identity = self.system.identity_limits();
+        let mut matching: Option<(Vec<u8>, ExactModelStep, ModelSimState)> = None;
+        for (transition, state) in successors {
+            if !self.matches_at(position, &state, lookup, ctx)? {
+                continue;
+            }
+            let bytes = self
+                .system
+                .encoded_transition_key(&transition, identity)
+                .map_err(ExactModelFailure::TransitionKey)?;
+            let post_state = self.native_key(&state, ctx)?;
+            if matching.as_ref().is_none_or(|(previous, step, _)| {
+                (bytes.as_slice(), post_state.as_bytes())
+                    < (previous.as_slice(), step.post_state.as_bytes())
+            }) {
+                matching = Some((
+                    bytes,
+                    ExactModelStep {
+                        transition,
+                        post_state,
+                    },
+                    state,
+                ));
+            }
+        }
+        let (_, step, state) = matching.ok_or(ExactModelFailure::Model { position })?;
+        Ok((state, step))
+    }
+}
+
+/// Precondition disjuncts are read before postconditions, preserving native
+/// order within each class of findings.
+fn first_contract_failure(findings: &[ModelFinding]) -> Option<&ModelFinding> {
+    findings
+        .iter()
+        .find(|finding| {
+            matches!(
+                finding,
+                ModelFinding::ContractUndetermined {
+                    candidate: None,
+                    ..
+                }
+            )
+        })
+        .or_else(|| {
+            findings
+                .iter()
+                .find(|finding| matches!(finding, ModelFinding::ContractUndetermined { .. }))
+        })
+}

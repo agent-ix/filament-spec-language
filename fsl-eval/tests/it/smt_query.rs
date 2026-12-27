@@ -574,6 +574,137 @@ fn counter(profile: &str, formulas: &[&str]) -> SmtQuery {
     counter_with(COUNTER_CONTRACT, profile, formulas)
 }
 
+#[trace("FR-315-AC-67", "FR-315-AC-68")]
+#[test]
+fn exact_model_preserves_decimal_payloads_through_a_native_step() {
+    use filament_exact::{Integer, Rational};
+    use fsl_eval::smt::{encode_exact_model_candidate, ExactModelFailure, ExactModelValue};
+    use fsl_semantics::model::observation::document_reference;
+
+    let mut rate = field(
+        "Counter",
+        "rate",
+        "ix://filament/native/Decimal",
+        "required",
+    );
+    rate["decimal"] = json!({"precision": 3, "scale": 2});
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required"), rate],
+        vec![operation("Counter", "inc", &["value"])],
+    );
+    let mut world = world(
+        ("Counter", "c"),
+        &document,
+        COUNTER_CONTRACT,
+        BOUNDED,
+        &[
+            "always[0,1] holds(c.rate = c.rate and c.value = 0)",
+            "always[0,2] holds(c.rate = c.rate and c.value = 0)",
+        ],
+        &[(
+            "c",
+            json!({"value": {"integer": "0"}, "rate": {"kind": "decimal", "coefficient": "15", "scale": "1"}}),
+        )],
+    );
+    let mut second: Json =
+        serde_json::from_slice(&world.snapshots[&world.initial]).expect("a fixture snapshot");
+    second["identity"]["identity"] = json!("s1");
+    second["populations"][0]["objects"][0]["fields"]["rate"] =
+        json!({"kind": "decimal", "coefficient": "150", "scale": "2"});
+    let second = serde_json::to_vec(&second).expect("a second fixture snapshot");
+    let second_ref = document_reference(&second).expect("second snapshot identity");
+    world.world.snapshots.insert(second_ref.clone(), second);
+    let mut subject = world.subject(&["c"]);
+    subject.simulation.initial.push(second_ref);
+    let encode = |clause, limits| {
+        encode_exact_model_candidate(
+            &subject,
+            &world.clauses[clause],
+            1,
+            limits,
+            &mut crate::ctx(),
+        )
+    };
+    let query = encode(0, &SmtEncodingLimits::default()).expect("the exact candidate encodes");
+    let script = std::str::from_utf8(query.bytes()).expect("SMT-LIB UTF-8");
+    assert!(script.starts_with("(set-logic QF_NIRA)\n"));
+    assert!(script.contains("(declare-const s0.c.value Int)\n"));
+    assert!(script.contains("(declare-const s0.c.rate Real)\n"));
+    assert!(script.contains("(= s0.c.rate.repr 0)") && script.contains("(= s0.c.rate.repr 1)"));
+    assert!(script.contains("(= s1.c.rate.repr s0.c.rate.repr)"));
+    let bytes = length_of_query(query.bytes());
+    let exact_fit = SmtEncodingLimits {
+        max_constants: 8,
+        max_script_bytes: bytes,
+        ..Default::default()
+    };
+    assert_eq!(
+        encode(0, &exact_fit).expect("exact-fit limits").bytes(),
+        query.bytes()
+    );
+    assert!(matches!(
+        encode(
+            0,
+            &SmtEncodingLimits {
+                max_script_bytes: bytes - 1,
+                ..exact_fit
+            }
+        ),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::ScriptBytes,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        world.query(0, SmtQueryKind::Unrolling { depth: 1 }),
+        Err(SmtEncodingRefusal::Refused(Refusal::FieldSort { .. }))
+    ));
+
+    let real = || {
+        let ctx = crate::ctx();
+        Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(2_i64),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the exact decimal magnitude")
+    };
+    let integer = |value| ExactModelValue::Int(Integer::from(value));
+    let mut model = BTreeMap::from([
+        ("h0", ExactModelValue::Bool(false)),
+        ("h1", ExactModelValue::Bool(false)),
+        ("s0.c.value", integer(0_i64)),
+        ("s1.c.value", integer(1_i64)),
+        ("s0.c.rate", ExactModelValue::Real(real())),
+        ("s1.c.rate", ExactModelValue::Real(real())),
+        ("s0.c.rate.repr", integer(0_i64)),
+        ("s1.c.rate.repr", integer(0_i64)),
+    ]);
+    let prefix = query
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("the decoded trace agrees with native execution")
+        .expect("the real increment violates the item");
+    assert_eq!(prefix.initial_state, 0);
+    assert_eq!(prefix.steps.len(), 1);
+    assert!(prefix.undefined.is_none());
+    let short = encode(1, &SmtEncodingLimits::default()).expect("the shorter unrolling encodes");
+    assert!(short
+        .recover(|name| model.get(name), &mut crate::ctx())
+        .expect("short native trace")
+        .is_none());
+    model.insert("s1.c.rate.repr", integer(1_i64));
+    assert!(matches!(
+        query.recover(|name| model.get(name), &mut crate::ctx()),
+        Err(ExactModelFailure::Model { position: 1 })
+    ));
+}
+
+fn length_of_query(bytes: &[u8]) -> u64 {
+    u64::try_from(bytes.len()).expect("fixture SMT-LIB length fits u64")
+}
+
 /// Over `Counter` with the universe `[c]`, an initial state holding no
 /// object and `setTo(n: Integer)`: row 8 `no-instance` comes before row 9
 /// `object-lifecycle` and row 12 `parameter-domain`.

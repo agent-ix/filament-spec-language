@@ -32,7 +32,7 @@ use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
 use crate::smt::exact_domain::ExactDomain;
-use crate::smt::exact_tuple::ExactTuple;
+use crate::smt::exact_tuple::ExactBindings;
 use crate::smt::layout::{FieldSort, StateLayout, StateRef};
 use crate::smt::refusal::ExpressionLocus;
 use crate::smt::script::{Comparison, Term};
@@ -230,7 +230,7 @@ impl Components<'_, '_> {
 pub(super) struct Reader<'r, 'a> {
     components: Option<Components<'r, 'a>>,
     state: Option<ModelReads<'r, 'a>>,
-    exact: Option<&'r mut ExactTuple>,
+    exact: Option<&'r mut ExactBindings>,
     clause: &'r str,
     default: Observation,
     reads: Vec<(&'r Location, Observation)>,
@@ -283,7 +283,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     pub(super) fn exact_tuple(
         clause: &'r str,
         slots: Vec<Option<Sym>>,
-        exact: &'r mut ExactTuple,
+        exact: &'r mut ExactBindings,
         (bounds, storage): (&'r Bounds, &'r StorageBudget),
     ) -> Self {
         Self {
@@ -297,6 +297,15 @@ impl<'r, 'a> Reader<'r, 'a> {
             bounds,
             storage,
         }
+    }
+
+    pub(super) fn with_exact_model(mut self, bindings: &'r mut ExactBindings) -> Self {
+        self.exact = Some(bindings);
+        self
+    }
+
+    fn reads_exact_tuple(&self) -> bool {
+        self.exact.is_some() && self.state.is_none()
     }
 
     /// A copy of `term` under the reader's bounds and storage.
@@ -392,7 +401,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         defined: Term,
     ) -> Result<Encoded, SmtEncodingRefusal> {
         let exact = self.exact.as_deref_mut().ok_or_else(|| {
-            SmtEncodingRefusal::fault("the exact result belongs to the exact tuple reader")
+            SmtEncodingRefusal::fault("the exact result belongs to an exact expression reader")
         })?;
         let (value, in_domain) = exact.bind_result(domain, &term, self.bounds, self.storage)?;
         Ok(Encoded {
@@ -455,12 +464,17 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
-        if self.exact.is_some() {
-            return ExactTuple::value(value, self.bounds, self.storage)?
+        if self.reads_exact_tuple() {
+            return ExactBindings::tuple_value(value, self.bounds, self.storage)?
                 .map(Encoded::total)
                 .ok_or_else(|| {
                     self.refuse(node, "literal outside the exact numeric tuple fragment")
                 });
+        }
+        if self.exact.is_some() {
+            if let Some(value) = ExactBindings::exact_value(value, self.bounds, self.storage)? {
+                return Ok(Encoded::total(value));
+            }
         }
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
@@ -555,6 +569,10 @@ impl<'r, 'a> Reader<'r, 'a> {
         let value = match layout.fields()[index].sort() {
             FieldSort::Bool => Sym::Bool(terms.value),
             FieldSort::Int(_) => Sym::Int(terms.value),
+            FieldSort::Exact(kind) if self.exact.is_some() => Sym::Exact(*kind, terms.value),
+            FieldSort::Exact(_) => {
+                return Err(self.refuse(node, "exact field in a legacy SMT expression"))
+            }
         };
         let sym = match (optional, terms.present) {
             (false, _) => value,
@@ -618,7 +636,9 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 return reader.literal(node, value).map(Entered::Done)
             }
             NodeKind::Local(slot) => {
-                if reader.exact.is_some() && matches!(node.value_type(), ValueType::Reference(_)) {
+                if reader.reads_exact_tuple()
+                    && matches!(node.value_type(), ValueType::Reference(_))
+                {
                     return Err(reader.refuse(node, "reference binder in an exact numeric tuple"));
                 }
                 return reader
@@ -653,7 +673,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 left,
                 right,
                 ..
-            } if reader.exact.is_none() => [
+            } if !reader.reads_exact_tuple() => [
                 Some((*left, Wanted::Int)),
                 Some((*right, Wanted::Int)),
                 None,
@@ -735,7 +755,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             {
                 [Some((*operand, Wanted::Any)), None, None]
             }
-            NodeKind::Attribute { reference, .. } if reader.exact.is_none() => {
+            NodeKind::Attribute { reference, .. } if !reader.reads_exact_tuple() => {
                 [Some((*reference, Wanted::Any)), None, None]
             }
             NodeKind::Attribute { .. } => {
@@ -898,12 +918,24 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                     defined,
                 })
             }
-            NodeKind::Divide { domain, .. } => reader.exact_binary(
-                ArithmeticOperator::Divide,
-                ExactDomain::Rational(domain),
-                sorted(next()?)?,
-                sorted(next()?)?,
-            ),
+            NodeKind::Divide { domain, .. } => {
+                let promote = |(term, defined)| {
+                    let term = if reader.reads_exact_tuple() {
+                        term
+                    } else {
+                        Term::ToReal(Box::new(term))
+                    };
+                    (term, defined)
+                };
+                let left = promote(sorted(next()?)?);
+                let right = promote(sorted(next()?)?);
+                reader.exact_binary(
+                    ArithmeticOperator::Divide,
+                    ExactDomain::Rational(domain),
+                    left,
+                    right,
+                )
+            }
             NodeKind::Rational {
                 operator, domain, ..
             } => reader.exact_binary(

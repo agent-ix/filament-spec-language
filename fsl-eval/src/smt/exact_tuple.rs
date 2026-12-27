@@ -89,16 +89,15 @@ pub fn encode_exact_relation_tuple(
         if matches!(value_type, ValueType::Reference(_)) {
             slots.push(None);
         } else {
-            let sym = ExactTuple::value(value, bounds, storage)?
+            let sym = ExactBindings::tuple_value(value, bounds, storage)?
                 .ok_or_else(|| refused("argument sort outside the exact numeric tuple fragment"))?;
             slots.push(Some(sym));
         }
     }
-    let mut exact = ExactTuple {
-        script: Script::exact_tuple(limits.max_script_bytes, storage)?,
-        limits: *limits,
-        candidates: 0,
-    };
+    let mut exact = ExactBindings::new(
+        Script::exact_tuple(limits.max_script_bytes, storage)?,
+        *limits,
+    );
     let (predicate, defined) =
         Reader::exact_tuple(relation.name(), slots, &mut exact, (bounds, storage)).boolean(root)?;
     exact.finish(predicate, defined, bounds, storage)
@@ -113,14 +112,26 @@ impl ExactDomain<'_> {
     }
 }
 
-pub(super) struct ExactTuple {
+pub(super) struct ExactBindings {
     script: Script,
     limits: SmtEncodingLimits,
     candidates: u64,
 }
 
-impl ExactTuple {
-    pub(super) fn value(
+impl ExactBindings {
+    pub(super) const fn new(script: Script, limits: SmtEncodingLimits) -> Self {
+        Self {
+            script,
+            limits,
+            candidates: 0,
+        }
+    }
+
+    pub(super) fn into_script(self) -> Script {
+        self.script
+    }
+
+    pub(super) fn tuple_value(
         value: &Value,
         bounds: &Bounds,
         storage: &StorageBudget,
@@ -129,14 +140,26 @@ impl ExactTuple {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
             Value::Integer(value) => Sym::Int(Term::Real(value.checked_copy(bounds, storage)?)),
             Value::Enum(member) => Sym::Int(Term::Real(Integer::from(u64::from(member.rank())))),
-            Value::Rational(value) => {
-                Sym::Exact(ExactKind::Rational, rational_term(value, bounds, storage)?)
-            }
-            Value::Decimal(value) => {
-                Sym::Exact(ExactKind::Decimal, decimal_term(value, bounds, storage)?)
-            }
-            _ => return Ok(None),
+            _ => return Self::exact_value(value, bounds, storage),
         }))
+    }
+
+    pub(super) fn exact_value(
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Sym>, Stop> {
+        Ok(match value {
+            Value::Rational(value) => Some(Sym::Exact(
+                ExactKind::Rational,
+                rational_term(value, bounds, storage)?,
+            )),
+            Value::Decimal(value) => Some(Sym::Exact(
+                ExactKind::Decimal,
+                decimal_term(value, bounds, storage)?,
+            )),
+            _ => None,
+        })
     }
 
     pub(super) fn bind_result(
@@ -247,7 +270,11 @@ impl ExactTuple {
     }
 }
 
-fn rational_term(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+pub(super) fn rational_term(
+    value: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
     let numerator = Term::Real(value.numerator().checked_copy(bounds, storage)?);
     if value.denominator() == &Integer::one() {
         return Ok(numerator);
@@ -256,7 +283,11 @@ fn rational_term(value: &Rational, bounds: &Bounds, storage: &StorageBudget) -> 
     Ok(Term::Quotient(Box::new(numerator), Box::new(denominator)))
 }
 
-fn decimal_term(value: &Decimal, bounds: &Bounds, storage: &StorageBudget) -> Result<Term, Stop> {
+pub(super) fn decimal_term(
+    value: &Decimal,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Term, Stop> {
     rational_term(
         &value.normalized().to_rational(bounds, storage)?,
         bounds,
@@ -287,7 +318,7 @@ mod tests {
             max_candidates: 4098,
             ..SmtEncodingLimits::default()
         };
-        let mut exact = ExactTuple {
+        let mut exact = ExactBindings {
             script: Script::exact_tuple(limits.max_script_bytes, &storage)
                 .expect("room for header"),
             limits,

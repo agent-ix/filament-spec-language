@@ -19,6 +19,7 @@
 //!   their normal form.
 
 pub mod exact_domain;
+mod exact_model;
 mod exact_tuple;
 mod expression;
 mod hyper;
@@ -34,12 +35,16 @@ pub(crate) mod relation;
 mod relation_query;
 pub mod script;
 
+pub use exact_model::{
+    ExactModelFailure, ExactModelPrefix, ExactModelQuery, ExactModelStep, ExactModelUndefined,
+    ExactModelValue,
+};
 pub use exact_tuple::{encode_exact_relation_tuple, ExactRelationTupleQueries};
 pub use hyper::{encode_hyper_script, HyperScriptRequest};
 pub use kind::SmtQueryKind;
 pub use limits::SmtEncodingLimits;
 pub use monitor::{MonitorTable, Move};
-pub use query::{encode_smt_query, SmtItem};
+pub use query::{encode_exact_model_candidate, encode_smt_query, SmtItem};
 pub use refinement::{encode_refinement_query, RefinementCertificateRequest, RefinementQueryKind};
 pub use refusal::{ExpressionLocus, LifecycleLocus, Measure, Refusal, SmtEncodingRefusal};
 pub use relation_query::encode_relation_tuple;
