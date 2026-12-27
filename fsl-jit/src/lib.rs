@@ -31,3 +31,5 @@ pub use prepared::{CallableEntry, Jit, PreparedJit};
 
 #[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;
+#[cfg(feature = "test-support")]
+pub use population_column::with_serial_population_for_test;

@@ -8,6 +8,7 @@ mod common;
 mod coverage;
 mod differential;
 mod lifecycle;
+mod parallel_sum;
 mod parity;
 mod public_execution;
 mod recursion;

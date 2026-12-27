@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::num::NonZeroU64;
+use std::time::Instant;
+
+use filament_eval::{SessionLimits, StopAtStep};
+use filament_exact::{
+    CancelCause, CardinalityBound, CollectionKind, CollectionType, Outcome, Value, ValueType,
+};
+use filament_semantic_value::checking::CheckMode;
+use fsl_eval::execution::PreparedEntries;
+use fsl_jit::with_serial_population_for_test;
+use fsl_package::CheckedPackage;
+use ix_trace_rs::trace;
+
+use crate::common::{
+    admitted_form, int, interpreted, interval, jitted, jitted_stopping, package_with_mode, prepare,
+    ROOMY,
+};
+
+fn sums() -> CheckedPackage {
+    package_with_mode(
+        "type Item = Int[-3, 3];\n\
+         type Narrow = Int[-3, 3];\n\
+         type Total = Integer;\n\
+         type Ratio = Rational[0, 4; 1, 2];\n\
+         function sumWide using v(s: Sequence<Item>[0, 1000000]): Total pure { sum<Total>(x in s: x) }\n\
+         function sumNarrow using v(s: Sequence<Item>[0, 1000000]): Narrow pure { sum<Narrow>(x in s: x) }\n\
+         function fractions using v(): Sequence<Ratio>[2, 2] pure { sequence[1 / 2, 1 / 2] }\n\
+         function sumRatio using v(): Ratio pure { sum<Ratio>(x in fractions(): x) }\n",
+        CheckMode::Kernel,
+    )
+}
+
+fn admitted(words: impl Iterator<Item = i64>) -> Value {
+    let shape = CollectionType::new(
+        CollectionKind::Sequence,
+        ValueType::Int(interval(-3, 3)),
+        Some(CardinalityBound::at_most(1_000_000)),
+    );
+    let Outcome::Completed(input) = admitted_form(&shape, words.map(int).collect()) else {
+        panic!("the sequence must be admitted");
+    };
+    input
+}
+
+#[trace("FR-1077-AC-2", "FR-1056-AC-3")]
+#[test]
+fn parallel_sum_uses_exact_results_and_preserves_canonical_stops() {
+    let package = sums();
+    let prepared = prepare(&package, &["sumWide", "sumNarrow", "sumRatio"]);
+    assert!(
+        prepared.unsupported().is_empty(),
+        "{:?}",
+        prepared.unsupported()
+    );
+    let mixed = [admitted([2, -1].into_iter().cycle().take(4096))];
+    let intermediate_overflow = [admitted(
+        [3, 1, -1].into_iter().chain(std::iter::repeat_n(0, 4093)),
+    )];
+    for (name, input, outcome) in [
+        ("sumWide", mixed.as_slice(), "Completed"),
+        (
+            "sumNarrow",
+            intermediate_overflow.as_slice(),
+            "SumOutOfDomain",
+        ),
+        ("sumRatio", &[][..], "Completed"),
+    ] {
+        let expected = interpreted(&package, name, input, ROOMY);
+        assert!(expected.result.contains(outcome), "{}", expected.result);
+        let actual = jitted(&prepared, &package, name, input, ROOMY);
+        assert_eq!(actual.result, expected.result);
+    }
+
+    let at = Some(StopAtStep {
+        step: NonZeroU64::new(23).unwrap(),
+        cause: CancelCause::Requested,
+    });
+    let stopped = || {
+        jitted_stopping(
+            &prepared,
+            &package,
+            "sumWide",
+            &mixed,
+            ROOMY,
+            SessionLimits::default(),
+            at,
+        )
+    };
+    let expected = with_serial_population_for_test(stopped);
+    let actual = stopped();
+    assert!(actual.cancelled);
+    assert_eq!(actual.result, expected.result);
+    assert_eq!(actual.stop, expected.stop);
+}
+
+#[trace("FR-1077-AC-2")]
+#[test]
+#[ignore = "paired benchmark of the admitted FSL scalar collection route"]
+fn parallel_sum_paired_measurement() {
+    let cold = Instant::now();
+    let package = sums();
+    let prepared = prepare(&package, &["sumWide"]);
+    assert!(prepared.unsupported().is_empty());
+    eprintln!("package check and JIT prepare {:?}", cold.elapsed());
+
+    for rows in [16, 4096, 65_536, 1_000_000] {
+        let input = || [admitted([2, -1].into_iter().cycle().take(rows))];
+        let live = input();
+        let expected = interpreted(&package, "sumWide", &live, ROOMY);
+        assert!(expected.result.contains("Completed"), "{}", expected.result);
+        let cold = Instant::now();
+        let warm = jitted(&prepared, &package, "sumWide", &live, ROOMY);
+        eprintln!("{rows} rows first candidate call {:?}", cold.elapsed());
+        assert_eq!(warm.result, expected.result);
+
+        for reuse in [false, true] {
+            let run = || {
+                if reuse {
+                    jitted(&prepared, &package, "sumWide", &live, ROOMY)
+                } else {
+                    jitted(&prepared, &package, "sumWide", &input(), ROOMY)
+                }
+            };
+            let time = |serial| {
+                let start = Instant::now();
+                let actual = if serial {
+                    with_serial_population_for_test(run)
+                } else {
+                    run()
+                };
+                let elapsed = start.elapsed();
+                assert_eq!(actual.result, expected.result);
+                elapsed
+            };
+            let mut serial = Vec::new();
+            let mut parallel = Vec::new();
+            for pair in 0..11 {
+                if pair % 2 == 0 {
+                    serial.push(time(true));
+                    parallel.push(time(false));
+                } else {
+                    parallel.push(time(false));
+                    serial.push(time(true));
+                }
+            }
+            serial.sort_unstable();
+            parallel.sort_unstable();
+            eprintln!(
+                "{rows} rows, reuse {reuse}, serial {:?}, parallel {:?}",
+                serial[5], parallel[5]
+            );
+        }
+    }
+}

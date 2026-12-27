@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Ordered selection over an admitted, closed population.
+//! Parallel member selection and provably exact integer reduction.
 
 use std::sync::LazyLock;
 
 use filament_exact::{
-    length_amount, Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, Value,
+    length_amount, Bounds, EffectiveId, Integer, ObjectReference, Stop, StorageBudget, Value,
+    ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
+use fsl_plan::analysis::analysis;
+
 const MIN_PARALLEL_ROWS: usize = 4096;
+const SUM_CHUNK_ROWS: usize = 1024;
 const MAX_WORKERS: usize = 4;
 
 static POOL: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
@@ -24,6 +28,37 @@ static POOL: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
     }
     ThreadPoolBuilder::new().num_threads(workers).build().ok()
 });
+
+#[cfg(feature = "test-support")]
+std::thread_local! {
+    static SERIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Use the canonical JIT population operations for a matched test baseline.
+#[cfg(feature = "test-support")]
+pub fn with_serial_population_for_test<T>(run: impl FnOnce() -> T) -> T {
+    SERIAL.with(|serial| {
+        struct Restore<'a>(&'a std::cell::Cell<bool>, bool);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        let _restore = Restore(serial, serial.replace(true));
+        run()
+    })
+}
+
+fn population_pool(rows: usize) -> Option<&'static ThreadPool> {
+    #[cfg(feature = "test-support")]
+    if SERIAL.get() {
+        return None;
+    }
+    if rows < MIN_PARALLEL_ROWS {
+        return None;
+    }
+    POOL.as_ref()
+}
 
 /// Select the complete population's members that conform to `target`.
 ///
@@ -41,12 +76,14 @@ pub(super) fn select_named_population_members(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<Value>, Stop> {
-    let pool = if members.len() >= MIN_PARALLEL_ROWS {
-        POOL.as_ref()
-    } else {
-        None
-    };
-    select(members, target, types, bounds, storage, pool)
+    select(
+        members,
+        target,
+        types,
+        bounds,
+        storage,
+        population_pool(members.len()),
+    )
 }
 
 fn select(
@@ -112,14 +149,136 @@ fn select_parallel(
     Some(selected)
 }
 
+/// A signed machine-word sum only if every possible partial sum stays within
+/// the kernel's integer and declared result bounds. The source elements have
+/// already been admitted and the lowering proved that the body is the binder.
+pub(super) fn direct_integer_sum(
+    elements: &[Value],
+    value_type: &ValueType,
+    bounds: &Bounds,
+) -> Option<i64> {
+    prepare_integer_sum(
+        elements,
+        value_type,
+        bounds,
+        population_pool(elements.len())?,
+    )
+}
+
+#[derive(Default)]
+struct SignedSubtotals {
+    negative: i128,
+    positive: i128,
+}
+
+impl SignedSubtotals {
+    fn merge(self, other: Self) -> Option<Self> {
+        Some(Self {
+            negative: self.negative.checked_add(other.negative)?,
+            positive: self.positive.checked_add(other.positive)?,
+        })
+    }
+}
+
+#[implements("FR-1077-AC-2")]
+fn prepare_integer_sum(
+    elements: &[Value],
+    value_type: &ValueType,
+    bounds: &Bounds,
+    pool: &ThreadPool,
+) -> Option<i64> {
+    if elements.is_empty()
+        || bounds.limits().value_occurrences == 0
+        || !matches!(value_type, ValueType::Integer | ValueType::Int(_))
+    {
+        return None;
+    }
+    let subtotals = pool.install(|| {
+        elements
+            .par_chunks(SUM_CHUNK_ROWS)
+            .map(|chunk| {
+                // The canonical shim reports cancellation at its own dispatch.
+                if bounds.cancel().cause().is_some() {
+                    return None;
+                }
+                chunk
+                    .iter()
+                    .try_fold(SignedSubtotals::default(), |subtotal, value| {
+                        let Value::Integer(integer) = value else {
+                            return None;
+                        };
+                        let word = i128::from(analysis().to_i64(integer)?);
+                        subtotal.merge(SignedSubtotals {
+                            negative: word.min(0),
+                            positive: word.max(0),
+                        })
+                    })
+            })
+            .try_reduce(SignedSubtotals::default, SignedSubtotals::merge)
+    })?;
+    let low = Integer::from(i64::try_from(subtotals.negative).ok()?);
+    let high = Integer::from(i64::try_from(subtotals.positive).ok()?);
+    if low.magnitude_bits().max(high.magnitude_bits()) > bounds.limits().integer_bits {
+        return None;
+    }
+    if let ValueType::Int(interval) = value_type {
+        if interval.lower() > &low || &high > interval.upper() {
+            return None;
+        }
+    }
+    i64::try_from(subtotals.negative.checked_add(subtotals.positive)?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use filament_exact::{
-        Cancel, CancelCause, NodeKey, ObjectId, PathSegment, StorageClass, UniverseId,
+        Cancel, CancelCause, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, StorageClass,
+        UniverseId,
     };
     use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
+
+    #[trace("FR-1077-AC-2")]
+    #[test]
+    fn parallel_sum_proves_every_partial_bound() {
+        let bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 4096);
+        let bounded = ValueType::Int(
+            filament_exact::IntegerInterval::construct(
+                Integer::from(-3_i64),
+                Integer::from(3_i64),
+                &bounds,
+                &storage,
+            )
+            .unwrap(),
+        );
+        let integers = |words: &[i64]| {
+            words
+                .iter()
+                .copied()
+                .map(|word| Value::Integer(Integer::from(word)))
+                .collect::<Vec<_>>()
+        };
+        let input = (0..4096)
+            .map(|position| if position % 2 == 0 { 3 } else { -2 })
+            .collect::<Vec<_>>();
+        let cases: [(&[i64], &ValueType, Option<i64>); 6] = [
+            (&input, &ValueType::Integer, Some(2048)),
+            (&[i64::MIN, i64::MAX], &ValueType::Integer, Some(-1)),
+            (&[i64::MAX, 1, -1], &ValueType::Integer, None),
+            (&[3, 1, -1], &bounded, None),
+            (&[2, -1, 1], &bounded, Some(2)),
+            (&[], &bounded, None),
+        ];
+        for lanes in [2, 4] {
+            let pool = ThreadPoolBuilder::new().num_threads(lanes).build().unwrap();
+            for (words, value_type, expected) in cases {
+                let actual = prepare_integer_sum(&integers(words), value_type, &bounds, &pool);
+                assert_eq!(actual, expected);
+            }
+        }
+    }
 
     #[trace("FR-1077-AC-1", "FR-1077-AC-3")]
     #[test]
@@ -138,8 +297,14 @@ mod tests {
             .unwrap()
         };
         let universe = UniverseId::construct(node("root"), &bounds, &storage).unwrap();
-        let target = EffectiveId::construct(None, node("target"), &bounds, &storage).unwrap();
-        let other = EffectiveId::construct(None, node("other"), &bounds, &storage).unwrap();
+        let effective = |name: &str| {
+            let original =
+                OriginalDeclarationKey::construct("example".into(), name.into(), &bounds, &storage)
+                    .unwrap();
+            EffectiveId::construct(None, original, &bounds, &storage).unwrap()
+        };
+        let target = effective("target");
+        let other = effective("other");
         let rows: Vec<_> = (0..1025)
             .map(|position| {
                 let object =

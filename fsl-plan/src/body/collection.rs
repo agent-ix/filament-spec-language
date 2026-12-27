@@ -271,12 +271,18 @@ impl<'g> Lower<'g, '_, '_> {
         let identity_value = identity.map(|_| self.pop()).transpose()?;
         let source_value = self.pop()?;
         let element_boolean = matches!(source.value_type(), ValueType::Collection(ty) if ty.element() == &ValueType::Boolean);
+        let direct_integer_sum = shape == Shape::Query(Visit::Sum)
+            && matches!(step.kind(), NodeKind::Local(slot) if *slot == binder)
+            && matches!(source.value_type(), ValueType::Collection(ty)
+                if matches!(ty.element(), ValueType::Integer | ValueType::Int(_)))
+            && matches!(owner.value_type(), ValueType::Integer | ValueType::Int(_));
         let identity_rep = identity_value.map(|value| self.builder.rep(value));
         let state = self.kernel(
             owner,
             KernelOp::IterationStart {
                 shape,
                 value_type: owner.value_type(),
+                direct_integer_sum,
                 reduce: accumulator.is_some() && identity.is_none(),
                 has_identity: identity.is_some(),
                 identity_boolean: identity_rep == Some(Rep::Boolean),

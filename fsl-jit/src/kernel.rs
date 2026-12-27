@@ -238,7 +238,7 @@ fn store_admitted_reference(
     Ok(handle)
 }
 
-fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usize, Halt> {
+fn iteration_index(iterations: &[Option<ActiveIteration>], handle: i64) -> Result<usize, Halt> {
     usize::try_from(handle)
         .ok()
         .filter(|index| iterations.get(*index).is_some_and(Option::is_some))
@@ -411,9 +411,14 @@ pub(crate) struct KernelState<'a, 'e> {
     live_occurrence_limit: u64,
     /// The most value occurrences live at once.
     pub(crate) peak_live_occurrences: u64,
-    iterations: Vec<Option<Iteration>>,
+    iterations: Vec<Option<ActiveIteration>>,
     /// The loss records produced by completed kernel operations.
     losses: Vec<LocatedLoss>,
+}
+
+struct ActiveIteration {
+    canonical: Iteration,
+    exact_total: Option<i64>,
 }
 
 struct ContinuationRecord {
@@ -1295,6 +1300,7 @@ impl KernelState<'_, '_> {
             ShimOp::Kernel(OpKind::IterationStart {
                 shape,
                 value_type,
+                direct_integer_sum,
                 reduce,
                 has_identity,
                 identity_boolean,
@@ -1313,11 +1319,23 @@ impl KernelState<'_, '_> {
                 } else {
                     None
                 };
-                let state = Iteration::start(&spec, source.clone(), identity, *reduce, exec)
+                let canonical = Iteration::start(&spec, source.clone(), identity, *reduce, exec)
                     .map_err(iteration_halt)?;
+                let exact_total = if *direct_integer_sum {
+                    crate::population_column::direct_integer_sum(
+                        source.elements(),
+                        value_type,
+                        bounds,
+                    )
+                } else {
+                    None
+                };
                 let index = i64::try_from(iterations.len())
                     .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
-                iterations.push(Some(state));
+                iterations.push(Some(ActiveIteration {
+                    canonical,
+                    exact_total,
+                }));
                 Ok(index)
             }
             ShimOp::Kernel(OpKind::IterationNext {
@@ -1328,7 +1346,7 @@ impl KernelState<'_, '_> {
                 let state = iterations[index]
                     .as_mut()
                     .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-                match state.next(exec).map_err(iteration_halt)? {
+                match state.canonical.next(exec).map_err(iteration_halt)? {
                     Flow::Exhausted => Ok(-1),
                     Flow::Visit { element, .. } => {
                         if *element_boolean {
@@ -1354,7 +1372,7 @@ impl KernelState<'_, '_> {
                 let index = iteration_index(iterations, a)?;
                 let accumulator = iterations[index]
                     .as_ref()
-                    .and_then(Iteration::accumulator)
+                    .and_then(|state| state.canonical.accumulator())
                     .ok_or(Halt::Fault("jit-fold-accumulator-is-present"))?;
                 if *boolean {
                     match accumulator {
@@ -1385,10 +1403,21 @@ impl KernelState<'_, '_> {
                         .into_owned(exec)?;
                 let spec = Spec::new(*shape, value_type);
                 let mut decimal_loss = None;
-                let absorbed = iterations[index]
+                let state = iterations[index]
                     .as_mut()
-                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?
-                    .absorb(&spec, result, |total, summand| {
+                    .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
+                if state.exact_total.is_some() {
+                    // The checked binder already ran at this position. All
+                    // prefixes are admissible and the native sum arithmetic
+                    // uses no workspace on this fixed-width input.
+                    bounds.poll()?;
+                    if !state.canonical.awaiting || !matches!(result, Value::Integer(_)) {
+                        return Err(Halt::Fault("jit-direct-sum-summand-is-ready"));
+                    }
+                    state.canonical.awaiting = false;
+                    return Ok(0);
+                }
+                let absorbed = state.canonical.absorb(&spec, result, |total, summand| {
                     if matches!(shape, IterationShape::Query(Visit::Sum)) {
                         let Some(sum) = fsl_eval::value::collections::sum_exact(
                             value_type, total, summand, exec,
@@ -1414,7 +1443,7 @@ impl KernelState<'_, '_> {
                     } else {
                         Ok(summand)
                     }
-                    })?;
+                })?;
                 if matches!(absorbed, Absorbed::Exit { .. }) {
                     iterations[index].take();
                 }
@@ -1433,11 +1462,17 @@ impl KernelState<'_, '_> {
                 result_integer,
             }) => {
                 let index = iteration_index(iterations, a)?;
-                let state = iterations[index]
+                let mut state = iterations[index]
                     .take()
                     .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
                 let spec = Spec::new(*shape, value_type);
-                let finished = state.finish(&spec, false, exec).map_err(iteration_halt)?;
+                if let Some(total) = state.exact_total {
+                    state.canonical.accumulator = Some(Value::Integer(Integer::from(total)));
+                }
+                let finished = state
+                    .canonical
+                    .finish(&spec, false, exec)
+                    .map_err(iteration_halt)?;
                 if *result_boolean {
                     match finished.value {
                         Value::Boolean(value) => Ok(i64::from(value)),
