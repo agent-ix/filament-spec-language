@@ -130,7 +130,7 @@ impl<'a, 'ctx> ExpandedNodes<'a, 'ctx> {
     }
 }
 
-struct NodesFrame<'t> {
+pub(super) struct NodesFrame<'t> {
     term: &'t Rc<Term>,
     rest: slice::Iter<'t, Rc<Term>>,
     sum: u128,
