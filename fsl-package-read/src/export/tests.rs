@@ -681,9 +681,7 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     drop(retained);
     assert_eq!(storage.live(), baseline);
 
-    let identities =
-        crate::source_read::identity_rows::identity_rows(&emission, &checked, &bounds, &storage)
-            .unwrap();
+    let identities = crate::identity_rows(&emission, &checked, &bounds, &storage).unwrap();
     let bare = super::PreparedProof::select(
         &checked,
         &item,

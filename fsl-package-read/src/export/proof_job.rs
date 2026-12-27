@@ -209,24 +209,22 @@ impl<'a> ProofSource<'a> {
     ) -> Result<Option<std::borrow::Cow<'a, crate::ReadIdentityRows>>, ProofSelectionRefusal> {
         match self {
             Self::Admitted(rows) => Ok(rows.map(std::borrow::Cow::Borrowed)),
-            Self::Emitted(emission) => {
-                crate::source_read::identity_rows::identity_rows(emission, package, bounds, storage)
-                    .map(|rows| Some(std::borrow::Cow::Owned(rows)))
-                    .map_err(|refusal| match refusal {
-                        crate::IdentityFileRefusal::Stopped(stop) => {
-                            ProofSelectionRefusal::Stopped(stop)
-                        }
-                        crate::IdentityFileRefusal::Rows(error) => error.into_stop().map_or(
-                            ProofSelectionRefusal::SourceCensus,
-                            ProofSelectionRefusal::Stopped,
-                        ),
-                        crate::IdentityFileRefusal::Native(error) => error.stop.map_or(
-                            ProofSelectionRefusal::SourceCensus,
-                            ProofSelectionRefusal::Stopped,
-                        ),
-                        _ => ProofSelectionRefusal::SourceCensus,
-                    })
-            }
+            Self::Emitted(emission) => crate::identity_rows(emission, package, bounds, storage)
+                .map(|rows| Some(std::borrow::Cow::Owned(rows)))
+                .map_err(|refusal| match refusal {
+                    crate::IdentityFileRefusal::Stopped(stop) => {
+                        ProofSelectionRefusal::Stopped(stop)
+                    }
+                    crate::IdentityFileRefusal::Rows(error) => error.into_stop().map_or(
+                        ProofSelectionRefusal::SourceCensus,
+                        ProofSelectionRefusal::Stopped,
+                    ),
+                    crate::IdentityFileRefusal::Native(error) => error.stop.map_or(
+                        ProofSelectionRefusal::SourceCensus,
+                        ProofSelectionRefusal::Stopped,
+                    ),
+                    _ => ProofSelectionRefusal::SourceCensus,
+                }),
         }
     }
 }
