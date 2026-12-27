@@ -81,6 +81,34 @@ fn canonical_result_member_stays_funded_through_typed_admission() {
     assert_eq!(empty.storage.live(), 0);
 }
 
+#[trace("FR-1059-AC-4")]
+#[test]
+fn native_leaf_spelling_stays_funded_for_its_original_reader() {
+    let text = r#"["filament.native-result-leaf/v1","stop",["cancelled","requested"]]"#;
+    let document = filament_canonical::read(text.as_bytes(), text.len() as u64).unwrap();
+    let funded = Budget::new(1 << 20);
+    let read = super::with_canonical_member_text(
+        document.root(),
+        text.len() as u64,
+        funded.resources(),
+        |observed| {
+            assert_eq!(observed, text);
+            assert!(funded.storage.live() >= text.len() as u64);
+            observed.len()
+        },
+    );
+    assert_eq!(read.unwrap(), text.len());
+    assert_eq!(funded.storage.live(), 0);
+    let denied: Result<(), ModelKeyError> = super::with_canonical_member_text(
+        document.root(),
+        text.len() as u64 - 1,
+        funded.resources(),
+        |_| panic!("an overlong leaf never reaches its reader"),
+    );
+    assert!(denied.is_err());
+    assert_eq!(funded.storage.live(), 0);
+}
+
 /// The least byte allowance under which `succeeds` holds, found by search.
 fn least_storage(succeeds: impl Fn(usize) -> bool) -> usize {
     let mut high = 1_usize;
