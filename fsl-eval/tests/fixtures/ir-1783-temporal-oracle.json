@@ -7,25 +7,29 @@
       {
         "body": "eventually[0,2] holds(c.level = 2)",
         "atom": "c.level = 2",
-        "expected": "holds"
+        "expected": "holds",
+        "first_bad_prefix": null
       },
       {
         "body": "eventually[0,1] holds(c.level = 2)",
         "atom": "c.level = 2",
         "expected": "violated",
-        "at": 0
+        "at": 0,
+        "first_bad_prefix": 1
       },
       {
         "body": "always[0,3] holds(c.level <= 2)",
         "atom": "c.level <= 2",
         "expected": "violated",
-        "at": 0
+        "at": 0,
+        "first_bad_prefix": null
       },
       {
         "body": "always[0,3] not holds(c.level > 2)",
         "atom": "c.level > 2",
         "negated": true,
-        "expected": "holds"
+        "expected": "holds",
+        "first_bad_prefix": null
       }
     ]
   },

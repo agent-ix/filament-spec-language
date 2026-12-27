@@ -263,7 +263,7 @@ fn oracle_levels(case: &serde_json::Value) -> Vec<i64> {
 /// monitor for both finite false-extension profiles. The final all-true
 /// prefix only fails when closed, which distinguishes terminal extension
 /// from a bad prefix already observed by the monitor.
-#[trace("IR-1783")]
+#[trace("TC-1299", "FR-504-AC-7")]
 #[test]
 fn published_profile_boundary_vectors_match_temporal_trace() {
     let oracle = published_oracle();
@@ -416,9 +416,11 @@ fn published_fr327_ac1_vector_matches_the_event_position_automaton() {
             expected == "violated",
             "{body}: first bad prefix {first_bad:?}, terminal rejects {terminal_rejects}"
         );
-        if expected == "violated" {
-            assert_eq!(first_bad.unwrap_or(0), 0, "{body}: first failing origin");
-        }
+        let expected_first_bad = case["first_bad_prefix"].as_u64();
+        assert_eq!(
+            first_bad, expected_first_bad,
+            "{body}: monitor first bad prefix differs from its oracle"
+        );
     }
 }
 
