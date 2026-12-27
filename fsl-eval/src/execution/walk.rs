@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The sample-only execution boundary beside the scalar entry backends.
 //!
-//! The simulator supplies ranks and draws from its checked model and canonical
-//! sampler. A backend proposes packed paths. The simulator settles and checks
-//! them in native trace order under the original request's bounds.
+//! The evaluator supplies ranks and choices from its checked model or event
+//! monitor. A backend proposes packed paths for native settlement and checking
+//! in trace order under the original request's bounds.
 
 use filament_exact::Cancel;
 
@@ -12,7 +12,7 @@ pub use crate::simulation::model::{
 };
 
 /// The number of ranks representable by the bounded walk layout.
-pub(crate) const WALK_STATES: usize = 4;
+pub const WALK_STATES: usize = 4;
 /// Bits in a packed state rank.
 pub const WALK_RANK_BITS: usize = 2;
 /// Number of post-state ranks in one output word.
@@ -57,6 +57,18 @@ impl<'a> WalkChunk<'a> {
         }
     }
 
+    /// Admit a checked four-rank table and a bounded number of choices per
+    /// lane. All destinations must be valid packed ranks.
+    #[must_use]
+    pub fn from_rows(rows: [[u32; 2]; WALK_STATES], input: &'a [u32], steps: u32) -> Option<Self> {
+        if !(1..=WALK_WORD_STEPS as u32).contains(&steps)
+            || rows.iter().flatten().any(|&rank| rank > RANK_MASK)
+        {
+            return None;
+        }
+        Some(Self::new(WalkTable::new(rows), input, steps))
+    }
+
     /// The input words in trace-index order.
     pub fn input(self) -> &'a [u32] {
         self.input
@@ -70,6 +82,31 @@ impl<'a> WalkChunk<'a> {
     /// The low-to-high packed row destinations.
     pub fn packed_rows(self) -> u32 {
         self.table.0
+    }
+
+    /// Read the rank at the given zero-based output position.
+    #[must_use]
+    pub fn output_rank(self, word: u32, position: usize) -> Option<usize> {
+        (position < self.steps as usize).then(|| {
+            let offset = position * WALK_RANK_BITS;
+            ((word >> offset) & RANK_MASK) as usize
+        })
+    }
+
+    /// Check the full reply against the lane count, word widths and used ranks.
+    #[must_use]
+    pub fn valid_output(self, output: &[u32], ranks: usize) -> bool {
+        let steps = self.steps as usize;
+        output.len() == self.input.len()
+            && output.iter().all(|&word| {
+                word.checked_shr((steps * WALK_RANK_BITS) as u32)
+                    .unwrap_or(0)
+                    == 0
+                    && (0..steps).all(|position| {
+                        self.output_rank(word, position)
+                            .is_some_and(|rank| rank < ranks)
+                    })
+            })
     }
 
     /// Execute a lane on the CPU. All lanes are independent.

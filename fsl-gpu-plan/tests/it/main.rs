@@ -4,4 +4,5 @@
 mod integer_sum;
 mod lowering;
 mod signed;
+mod statistical_event;
 mod walk;

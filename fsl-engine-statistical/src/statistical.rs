@@ -67,8 +67,8 @@ pub use claim::{
 #[cfg(feature = "test-support")]
 pub use model::idle_clock::{monotone, Monotone};
 pub use model::{
-    check_statistical, witness_reader, witness_reader_with_timed_sampling, ModelWitnessReader,
-    StatisticalRequest,
+    check_statistical, check_statistical_with_sample_backend, witness_reader,
+    witness_reader_with_timed_sampling, ModelWitnessReader, StatisticalRequest,
 };
 pub use model::{check_statistical_with_references, StatisticalOutput, StatisticalOutputRefusal};
 #[cfg(feature = "test-support")]
@@ -1526,14 +1526,8 @@ impl Plan<'_> {
                     return Ok(undecided_successor(run.estimate(claim.timed, &n)?));
                 }
                 Ok(WalkStep::Terminal { .. } | WalkStep::TimeLocked) => {
-                    return self.terminal_behaviours(
-                        index,
-                        subject,
-                        sampler,
-                        tally,
-                        witnesses,
-                        &budget,
-                    );
+                    return self
+                        .terminal_behaviours(index, subject, sampler, tally, witnesses, &budget);
                 }
                 Ok(WalkStep::Position {
                     holds,
