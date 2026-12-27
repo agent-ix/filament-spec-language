@@ -39,7 +39,7 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1044
     type: references
-  - target: ix://agent-ix/filament-spec-language/FR-1061
+  - target: ix://agent-ix/filament-spec-language/FR-1086
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1051
     type: references
@@ -126,7 +126,7 @@ including step 7 for a discharge record.
 ### Pairable producer output
 
 FSL SHALL use the immutable three-member envelope declared by
-[`quire.planner-result/v1`](./FR-1061-quire-planner-result-v1-paired-envelope.md),
+[`quire.planner-result/v1`](./FR-1086-quire-planner-result-v1-paired-envelope.md),
 with the exact admitted request and the exact FSpec FR-492 result produced
 from that request. The inner FR-492 result carries its complete producing
 request as specified by FSpec FR-492; that value SHALL equal the outer
