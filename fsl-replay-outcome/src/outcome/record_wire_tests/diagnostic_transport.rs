@@ -305,7 +305,7 @@ fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority()
     assert!(item.get("verdict_cancellation").is_none());
 }
 
-#[trace("FSpec-FR-331-AC-79", "FSpec-FR-331-AC-81", "FR-226-AC-13")]
+#[trace("FSpec-FR-331-AC-81", "FR-226-AC-13")]
 #[test]
 fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant() {
     let mut record = with_stop(DiagnosticStop::Budget(

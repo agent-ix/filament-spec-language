@@ -8,7 +8,7 @@ use fsl_foundation::budget::{
 };
 use ix_trace_rs::trace;
 
-#[trace("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
+#[trace("FR-226-AC-13", "FSpec-FR-331-AC-82")]
 #[test]
 fn native_model_terminal_handoff_keeps_stream_storage_and_verdict_phase() {
     let outcome = ModelCheckOutcome::<ModelTransition>::BoundReached {

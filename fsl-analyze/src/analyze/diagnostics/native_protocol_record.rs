@@ -69,7 +69,6 @@ pub type RecordedProtocolRecord = (
 #[implements(
     "FR-226-AC-13",
     "FR-226-AC-16",
-    "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
 #[cfg_attr(not(any(test, feature = "test-support")), allow(unreachable_pub))]
@@ -108,7 +107,6 @@ pub fn try_project_native_protocol_record(
 #[implements(
     "FR-226-AC-13",
     "FR-226-AC-16",
-    "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-80"
 )]
 #[cfg(any(test, feature = "test-support"))]

@@ -314,7 +314,7 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
     );
 }
 
-#[trace("FR-226-AC-6", "FSpec-FR-331-AC-79")]
+#[trace("FR-226-AC-6")]
 #[test]
 fn projected_record_capabilities_and_absence_are_preserved() {
     fn serializable<T: serde::Serialize>() {}

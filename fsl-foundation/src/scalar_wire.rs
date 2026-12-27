@@ -58,7 +58,7 @@ pub struct U64String(
 impl U64String {
     /// The one reading of canonical u64 text: ASCII digits, no sign and no
     /// leading zero. Every reader of a counter string uses this.
-    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
+    #[implements("FSpec-FR-331-AC-81")]
     #[must_use]
     pub fn parse(text: &str) -> Option<u64> {
         text.parse::<u64>()
@@ -68,14 +68,14 @@ impl U64String {
 }
 
 impl Serialize for U64String {
-    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
+    #[implements("FSpec-FR-331-AC-81")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0.to_string())
     }
 }
 
 impl<'de> Deserialize<'de> for U64String {
-    #[implements("FSpec-FR-331-AC-78", "FSpec-FR-331-AC-79")]
+    #[implements("FSpec-FR-331-AC-81")]
     fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         let text = String::deserialize(decoder)?;
         Self::parse(&text)

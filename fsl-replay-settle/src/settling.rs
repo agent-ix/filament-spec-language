@@ -438,7 +438,6 @@ pub(crate) fn protocol_metadata(
 #[implements(
     "FR-226-AC-6",
     "FR-226-AC-13",
-    "FSpec-FR-331-AC-79",
     "FSpec-FR-331-AC-82",
     "FSpec-FR-331-AC-87"
 )]
