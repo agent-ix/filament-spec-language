@@ -25,7 +25,7 @@ use super::{
     matches_source,
 };
 use crate::settling::{
-    LinkedMemberLaunch, LinkedMemberReport, LinkedProperty, LinkedPropertyRole,
+    LinkedMemberLaunch, LinkedMemberObservation, LinkedMemberReport, LinkedProperty, LinkedPropertyRole,
     LinkedPropertyStatus,
 };
 
@@ -58,6 +58,8 @@ pub struct KaniLaunchResult {
     pub memory_bytes: NonZeroU64,
     /// The bytes and sole parse of this launch's actual report.
     pub report: Result<Option<KaniCapturedReport>, KaniReportRefusal>,
+    /// Observed members of this exact launch, including falsified and unproved members.
+    pub observations: Vec<LinkedMemberObservation>,
     /// Successful members only when the whole selected group's evidence joins.
     pub proofs: Vec<LinkedMemberReport>,
 }
@@ -159,34 +161,49 @@ pub fn run_kani_members(
         Ok(None)
     };
     let _ = fs::remove_file(selection.report_path);
-    let proofs = if launch.started
+    let authentic = launch.started
         && launch.memory_stop.is_none()
         && launch.memory.enforcement_error.is_none()
-        && matches!(
-            launch.outcome,
-            LaunchOutcome::Completed {
-                exited_successfully: true,
-                ..
-            }
-        )
+        && matches!(launch.outcome, LaunchOutcome::Completed { .. })
         && budget.poll().is_ok()
         && matches_source(&library_path, selection.library.as_bytes(), budget)
-        && manifest.matches(budget)
-    {
+        && manifest.matches(budget);
+    let observed = if authentic {
         report
             .as_ref()
             .ok()
             .and_then(Option::as_ref)
             .and_then(|capture| capture.members.as_ref().ok())
-            .and_then(|observed| certify_members(members, observed, budget))
+            .filter(|observed| observed.len() == members.len())
+    } else {
+        None
+    };
+    let observations = observed
+        .map(|_| members.iter().map(|entry| entry.member.observed()).collect())
+        .unwrap_or_default();
+    let proofs = if matches!(
+        launch.outcome,
+        LaunchOutcome::Completed {
+            exited_successfully: true,
+            ..
+        }
+    ) {
+        observed
+            .and_then(|members_report| certify_members(members, members_report, budget))
             .unwrap_or_default()
     } else {
         Vec::new()
+    };
+    let (proofs, observations) = if budget.poll().is_ok() {
+        (proofs, observations)
+    } else {
+        (Vec::new(), Vec::new())
     };
     Ok(KaniLaunchResult {
         launch,
         memory_bytes,
         report,
+        observations,
         proofs,
     })
 }

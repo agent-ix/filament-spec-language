@@ -10,7 +10,7 @@ use fsl_replay_base::proof_result::VerusProofTool;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::{LinkedMemberLaunch, LinkedMemberReport};
+use super::{LinkedMemberLaunch, LinkedMemberObservation, LinkedMemberReport};
 
 mod kani;
 pub mod kani_report;
@@ -37,6 +37,8 @@ pub enum VerusLaunchRefusal {
 pub struct VerusLaunchResult {
     /// The actual record, including typed refusal and diagnostics.
     pub run: ProcessRun,
+    /// Custody of this member's completed report, including unproved outcomes.
+    pub observation: Option<LinkedMemberObservation>,
     /// Proof evidence exists only for the expected function under the checked release.
     pub proof: Option<LinkedMemberReport>,
 }
@@ -73,22 +75,19 @@ pub fn run_verus_member(
     let run = child
         .run_process(request, &[OsStr::new("RUSTUP_TOOLCHAIN")])
         .map_err(VerusLaunchRefusal::Process)?;
-    let mut proof = None;
-    if run.started
+    let observed = run.started
         && run.memory_enforcement_error.is_none()
-        && matches!(
-            run.outcome,
-            ProcessOutcome::Completed {
-                success: true,
-                exit_code: Some(0),
-                ..
-            }
-        )
+        && matches!(run.outcome, ProcessOutcome::Completed { exit_code: Some(_), .. })
         && budget.poll().is_ok()
         && run.arguments.first().is_some_and(|source| {
             matches_source(Path::new(source), member.source.as_bytes(), budget)
-        })
-    {
+        });
+    let observation = observed.then(|| member.observed());
+    let mut proof = None;
+    if observed && matches!(
+        run.outcome,
+        ProcessOutcome::Completed { success: true, exit_code: Some(0), .. }
+    ) {
         let function: Vec<String> = function.iter().map(|part| part.to_string()).collect();
         let target = function.join("::");
         if let Some(summary) = run
@@ -118,7 +117,12 @@ pub fn run_verus_member(
             }
         }
     }
-    Ok(VerusLaunchResult { run, proof })
+    let (proof, observation) = if budget.poll().is_ok() {
+        (proof, observation)
+    } else {
+        (None, None)
+    };
+    Ok(VerusLaunchResult { run, proof, observation })
 }
 
 fn verus_options_match(options: &[std::ffi::OsString], module: &str, method: &str) -> bool {

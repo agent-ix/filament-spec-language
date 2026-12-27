@@ -199,7 +199,10 @@ pub type BackendProviderSource =
 /// Envelope retaining the exact settled record owner.
 pub type ProofResultEnvelope<'a> =
     fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
-pub use settling::{settle_linked_proof, LinkedInvocation, LinkedMemberLaunch, LinkedMemberReport};
+pub use settling::{
+    settle_linked_proof, LinkedInvocation, LinkedMemberLaunch, LinkedMemberObservation,
+    LinkedMemberReport,
+};
 pub mod statistical;
 
 #[cfg(test)]

@@ -84,6 +84,13 @@ impl<'a> LinkedInvocation<'a> {
     pub const fn scope(&self) -> &fsl_package::AdmittedProofScope<'a> {
         &self.scope
     }
+
+    /// Check that an actual monitor observation is for this member of this invocation.
+    pub fn observed_member(&self, position: usize, observation: &LinkedMemberObservation) -> bool {
+        position < self.scope.member_count()
+            && position == observation.position
+            && std::sync::Arc::ptr_eq(&self.identity, &observation.identity)
+    }
 }
 
 /// The single-use member selector captured with the actual tool run.
@@ -130,6 +137,13 @@ struct LinkedProperty<'a> {
 }
 
 impl<'a> LinkedMemberLaunch<'a> {
+    fn observed(&self) -> LinkedMemberObservation {
+        LinkedMemberObservation {
+            identity: self.identity.clone(),
+            position: self.position,
+        }
+    }
+
     fn uses_original_budget(&self, actual: &filament_exact::StorageBudget) -> bool {
         let mut original = self
             .storage
@@ -280,6 +294,15 @@ pub struct LinkedMemberReport {
     identity: std::sync::Arc<()>,
     position: usize,
     success: LinkedMemberSuccess,
+}
+
+/// Custody of a report captured from one issued member, including an unproved outcome.
+///
+/// Only the monitored launch can issue this evidence. The tool adapters retain
+/// it alongside the exact report they classify.
+pub struct LinkedMemberObservation {
+    identity: std::sync::Arc<()>,
+    position: usize,
 }
 
 /// Consume all successful reports from the linked execution and settle once.

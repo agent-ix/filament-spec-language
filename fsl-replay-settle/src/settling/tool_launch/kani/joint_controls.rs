@@ -526,6 +526,16 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             }
             let launched = launched.unwrap();
             assert!(launched.launch.started, "{:?}", launched.launch.outcome);
+            assert_eq!(launched.observations.len(), SELECTORS.len());
+            for (position, observation) in launched.observations.iter().enumerate() {
+                assert!(invocation.observed_member(position, observation));
+                assert!(!invocation.observed_member(1 - position, observation));
+            }
+            with_members(case, |other, _, _, _| {
+                for (position, observation) in launched.observations.iter().enumerate() {
+                    assert!(!other.observed_member(position, observation));
+                }
+            });
             let confirmed = launched
                 .launch
                 .memory
