@@ -14,11 +14,10 @@
 
 use crate::refinement_fixture;
 
-use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::analyze_cli_support::{analyze_under, request_members, Workspace};
+use crate::analyze_cli_support::{analyze, request_members, Workspace};
 use crate::stack_safe_support::on_small_stack;
 
 /// The depth is 400, not 100,000 (QSL-4039 arch ruling: the smallest depth
@@ -155,9 +154,7 @@ fn run(depth: usize) -> Value {
             .to_string()
             .as_bytes(),
     );
-    // The package over the deep operation reads back past the default
-    // strict-read bytes.
-    analyze_under(&path, &[(Setting::I2ReadStorageBytes, 1 << 32)]).document()
+    analyze(&path).document()
 }
 
 /// FR-356-AC-9: the operation-contract simulation reads an operation whose
