@@ -43,6 +43,7 @@ pub(super) fn scalar_domain(
 pub(super) fn admit(
     package: &CheckedPackageV2,
     target: &Target<'_>,
+    arguments: &fsl_semantics::check::OperationArgumentSites,
     emitted: &[EmittedMemberScope<'_>],
     bounds: &Bounds,
     storage: &StorageBudget,
@@ -74,7 +75,7 @@ pub(super) fn admit(
         joined.admit_member(scope, initial, None, None)?;
         for (call, emitted) in members.operations().iter().zip(emitted_calls) {
             let mut scope = fresh()?;
-            scope.operation_entry(call)?;
+            scope.operation_entry(call, arguments)?;
             joined.admit_member(scope, emitted, Some(call.anchor()), constraint.as_ref())?;
         }
         return joined.finish(constraint);
@@ -127,7 +128,7 @@ pub(super) fn admit(
             anchor = Some(call.anchor());
         }
         Target::Frame(call) => {
-            scope.operation_entry(call)?;
+            scope.operation_entry(call, arguments)?;
             anchor = Some(call.anchor());
         }
         Target::Invariant { .. } | Target::Model(_) => return Err(Refusal::Form),
@@ -478,9 +479,13 @@ impl<'p, 'b> Scope<'p, 'b> {
         self.receiver_fields(receiver.ok_or(Refusal::Binding)?)
     }
 
-    fn operation_entry(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
+    fn operation_entry(
+        &mut self,
+        call: &OperationBinding<'_>,
+        arguments: &fsl_semantics::check::OperationArgumentSites,
+    ) -> Result<(), Refusal> {
         self.fields(call)?;
-        if !self.operation_parameters(call)? && !self.historical_operation_parameters(call)? {
+        if !self.operation_parameters(call, arguments)? {
             // Earlier packages without a parameter occurrence can still prove
             // an operation that needs no effective-range entry at that site.
             for parameter in &call.frame().parameters {
@@ -497,49 +502,34 @@ impl<'p, 'b> Scope<'p, 'b> {
         self.authored_preconditions(call.anchor())
     }
 
-    fn historical_operation_parameters(
+    fn operation_parameters(
         &mut self,
         call: &OperationBinding<'_>,
+        arguments: &fsl_semantics::check::OperationArgumentSites,
     ) -> Result<bool, Refusal> {
-        for requirement in self.package.requirement_items() {
-            self.poll()?;
-            let Some(clause @ CheckedTerm::Application { operation, .. }) =
-                self.package.term(&requirement.claim)
-            else {
-                continue;
-            };
-            let first = match operation.state_clause_kind() {
-                Ok(Some(StateClauseKind::Precondition)) => 0,
-                Ok(Some(StateClauseKind::Postcondition)) => {
-                    usize::from(call.frame().result_view.is_some())
-                }
-                _ => continue,
-            };
-            let (parameters, anchor) = clause_entry(clause)?;
-            let anchor = crate::BarePackage::new(self.package)
-                .operation_anchor_ref(anchor, self.bounds, self.storage)
-                .map_err(Refusal::Stopped)?;
-            if anchor != Some((&call.frame().context, call.frame().operation.as_ref())) {
-                continue;
-            }
-            let parameters = parameters.get(first..).ok_or(Refusal::Binding)?;
-            self.check_parameters(call, parameters)?;
-            self.parameters(parameters, Some(call))?;
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    fn operation_parameters(&mut self, call: &OperationBinding<'_>) -> Result<bool, Refusal> {
         if call.frame().parameters.is_empty() {
             return Ok(true);
         }
-        let (context, operation) = crate::BarePackage::new(self.package)
+        if arguments.is_empty() {
+            return Ok(false);
+        }
+        let bare = crate::BarePackage::new(self.package);
+        let (context, operation) = bare
             .operation_anchor_ref(call.anchor(), self.bounds, self.storage)
             .map_err(Refusal::Stopped)?
             .ok_or(Refusal::Binding)?;
         let anchor =
             super::operation_anchor(self.package, context, operation, self.bounds, self.storage)?;
+        let anchor_key = bare
+            .node_key(anchor, self.bounds, self.storage)
+            .map_err(Refusal::Stopped)?
+            .ok_or(Refusal::Binding)?;
+        let Some(declarations) = arguments.arguments(&anchor_key) else {
+            return Ok(false);
+        };
+        if declarations.len() != call.frame().parameters.len() {
+            return Err(Refusal::Binding);
+        }
         let model_operations = if matches!(
             super::read_node(self.package, context, self.bounds)?
                 .and_then(|node| node.owner.as_ref()),
@@ -556,7 +546,7 @@ impl<'p, 'b> Scope<'p, 'b> {
         } else {
             None
         };
-        let parameters = model_operations
+        let signature = model_operations
             .as_ref()
             .map(|census| {
                 let operation = census
@@ -564,7 +554,7 @@ impl<'p, 'b> Scope<'p, 'b> {
                     .iter()
                     .find(|candidate| candidate.name() == operation)
                     .ok_or(Refusal::Binding)?;
-                if operation.parameters().len() != call.frame().parameters.len()
+                if operation.parameters().len() != declarations.len()
                     || operation.result().is_some() != call.frame().result_view.is_some()
                 {
                     return Err(Refusal::Binding);
@@ -572,76 +562,44 @@ impl<'p, 'b> Scope<'p, 'b> {
                 Ok(operation.parameters())
             })
             .transpose()?;
-        let mut held = self.storage.reserve(0).map_err(Refusal::Stopped)?;
-        let mut sites = Vec::new();
-        reserve(&mut sites, call.frame().parameters.len(), &mut held)?;
-        sites.resize(call.frame().parameters.len(), None);
-        for row in self.package.source_map() {
+        for (position, (parameter_key, origin)) in declarations.iter().enumerate() {
             self.poll()?;
-            if row.role != CheckedOccurrenceRole::Declaration
-                || row.regions.is_empty()
-                || self.package.node_kind(&row.node_id)
-                    != Some(CheckedNodeKind::Value(ValueForm::Parameter))
-            {
-                continue;
-            }
+            let parameter =
+                super::try_structural_id_bounded(parameter_key, self.bounds, self.storage)
+                    .map_err(|error| match error {
+                        super::BoundedStructuralIdError::Stopped(stop) => Refusal::Stopped(stop),
+                        super::BoundedStructuralIdError::Allocation(source) => {
+                            Refusal::Allocation(source)
+                        }
+                    })?;
             let binder = self
                 .package
-                .parameter_declaration(&row.node_id)
+                .parameter_declaration(&parameter)
                 .map_err(|_| Refusal::Binding)?;
-            let Some(position) = binder
-                .level
-                .parse::<usize>()
-                .ok()
-                .and_then(|level| level.checked_sub(1))
-            else {
-                continue;
-            };
-            let node = super::read_node(self.package, &row.node_id, self.bounds)?
-                .ok_or(Refusal::Binding)?;
-            let mut mappings = call.frame().parameters.iter().filter(|mapping| {
+            let node =
+                super::read_node(self.package, &parameter, self.bounds)?.ok_or(Refusal::Binding)?;
+            if binder.level.parse::<usize>().ok() != position.checked_add(1)
+                || signature
+                    .is_some_and(|parameters| parameters[position].name() != binder.name.as_ref())
+                || !node.occurrences.iter().any(|occurrence| {
+                    occurrence.role == CheckedOccurrenceRole::Declaration
+                        && occurrence.ordinal == origin.ordinal()
+                })
+            {
+                return Err(Refusal::ArgumentOccurrence);
+            }
+            let mut matching = call.frame().parameters.iter().filter(|mapping| {
                 mapping.name == binder.name && mapping.view.type_id == node.semantic_type
             });
-            let Some(mapping) = mappings.next() else {
-                continue;
-            };
-            if let Some(parameters) = parameters {
-                if !parameters
-                    .get(position)
-                    .is_some_and(|parameter| parameter.name() == mapping.name.as_ref())
-                {
-                    continue;
-                }
-            }
-            let mut owned = false;
-            for frame_site in self.package.source_map() {
-                self.poll()?;
-                if frame_site.node_id == *anchor
-                    && frame_site.role == CheckedOccurrenceRole::Anchor
-                    && frame_site.regions == row.regions
-                {
-                    owned = true;
-                    break;
-                }
-            }
-            if !owned {
-                continue;
-            }
-            let slot = sites.get_mut(position).ok_or(Refusal::Binding)?;
-            if mappings.next().is_some() || slot.replace((row, mapping)).is_some() {
+            let mapping = matching.next().ok_or(Refusal::Binding)?;
+            if matching.next().is_some() {
                 return Err(Refusal::Binding);
             }
-        }
-        if sites.iter().all(Option::is_none) {
-            return Ok(false);
-        }
-        for site in sites {
-            let (row, mapping) = site.ok_or(Refusal::Binding)?;
             self.field_at(
-                Some(&row.node_id),
+                Some(&parameter),
                 &mapping.view,
                 None,
-                Some(row.ordinal),
+                Some(origin.ordinal()),
                 |view| {
                     (
                         &view.type_id,
@@ -860,7 +818,7 @@ impl<'p, 'b> Scope<'p, 'b> {
             Some(_) | None => return Ok(()),
         };
         self.record_range_at(
-            declaration.ok_or(Refusal::SourceCensus)?,
+            declaration.ok_or(Refusal::ArgumentOccurrence)?,
             members,
             range.lower(),
             range.upper(),
@@ -984,6 +942,7 @@ mod tests {
             artifact: "deposit.rs",
             artifact_source: "fn deposit() {}",
             contracts: &[],
+            kani: None,
             entries: &rows,
         };
         assert!(check_member(&scope, Some(&deposit), &rows).is_ok());

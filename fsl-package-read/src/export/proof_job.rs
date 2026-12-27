@@ -20,6 +20,10 @@ pub use contract_calls::{
     function_helper_name, ContractArtifact, ContractCallSite, ContractProof,
     ContractProofSelection, ContractSiteProperty,
 };
+mod kani_emission;
+pub use kani_emission::{
+    AdmittedKaniProperties, EmittedKaniProperties, EmittedKaniProperty, LinkedPropertyRole,
+};
 
 const LOCUS: NativeJoinLocus = NativeJoinLocus {
     source: NativeJoinLocusSource::Package,
@@ -162,6 +166,7 @@ pub struct PreparedProof<'p> {
     obligation: ObligationIdentity,
     target: Target<'p>,
     selected_types: SelectedExactIdentities,
+    operation_arguments: fsl_semantics::check::OperationArgumentSites,
     contracts: Vec<ContractProof<'p>>,
     _contract_storage: Option<StorageLease>,
 }
@@ -189,6 +194,13 @@ pub enum ProofSource<'a> {
 }
 
 impl<'a> ProofSource<'a> {
+    fn operation_arguments(&self) -> fsl_semantics::check::OperationArgumentSites {
+        match self {
+            Self::Admitted(_) => Default::default(),
+            Self::Emitted(emission) => emission.operation_argument_occurrences().clone(),
+        }
+    }
+
     fn identity_rows(
         self,
         package: &CheckedPackageV2,
@@ -238,6 +250,7 @@ struct AdmittedArtifact<'a> {
     path: &'a str,
     source: &'a str,
     contracts: &'a [ContractArtifact<'a>],
+    kani: Option<std::sync::Arc<AdmittedKaniProperties<'a>>>,
 }
 
 /// The linked proof's exact ordered restrictions and their retained storage.
@@ -272,6 +285,8 @@ pub struct EmittedMemberScope<'a> {
     pub artifact_source: &'a str,
     /// Exact generated contracts shared by this harness and its linked members.
     pub contracts: &'a [ContractArtifact<'a>],
+    /// Renderer-issued Kani properties, when issuing a proof for execution.
+    pub kani: Option<EmittedKaniProperties<'a>>,
     /// The ranges and predicates actually assumed by this member.
     pub entries: &'a [serde_json::Value],
 }
@@ -339,6 +354,14 @@ impl<'a> AdmittedProofScope<'a> {
             .map(|artifact| artifact.contracts)
     }
 
+    /// Retain the admitted Kani sites with the single-use launch member.
+    pub fn member_kani(
+        &self,
+        position: usize,
+    ) -> Option<std::sync::Arc<AdmittedKaniProperties<'a>>> {
+        self.artifacts.get(position)?.kani.clone()
+    }
+
     /// Borrow the original checked caller and callee associations for this invocation.
     pub const fn contract_proofs(&self) -> &'a [ContractProof<'a>] {
         self.contract_proofs
@@ -375,6 +398,7 @@ impl<'a> AdmittedProofScope<'a> {
                     path,
                     source: "fixture",
                     contracts: &[],
+                    kani: None,
                 })
                 .collect(),
             contract_proofs: &[],
@@ -561,7 +585,14 @@ impl<'a> ProofJob<'a> {
             _ => return Err(ProofSelectionRefusal::EmittedScope),
         };
         let (base, contracts) = emitted.split_at(self.base_member_count());
-        let mut scope = scope::admit(self.package(), self.target(), base, bounds, storage)?;
+        let mut scope = scope::admit(
+            self.package(),
+            self.target(),
+            &self.0.operation_arguments,
+            base,
+            bounds,
+            storage,
+        )?;
         for (contract, member) in self.0.contracts.iter().zip(contracts) {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
             if member.artifact != contract.proof_harness()
@@ -573,6 +604,7 @@ impl<'a> ProofJob<'a> {
             let callee_scope = scope::admit(
                 callee.package(),
                 callee.target(),
+                &callee.0.operation_arguments,
                 std::slice::from_ref(member),
                 bounds,
                 storage,
@@ -608,7 +640,7 @@ impl<'a> ProofJob<'a> {
         artifacts
             .try_reserve_exact(emitted.len())
             .map_err(ProofSelectionRefusal::Allocation)?;
-        for member in emitted {
+        for (position, member) in emitted.iter().enumerate() {
             bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
             if member.artifact.is_empty()
                 || member.artifact_source.is_empty()
@@ -618,10 +650,25 @@ impl<'a> ProofJob<'a> {
             {
                 return Err(ProofSelectionRefusal::EmittedScope);
             }
+            let kani = match member.kani {
+                Some(properties) if backend.as_str() == "kani" => {
+                    Some(AdmittedKaniProperties::admit(
+                        member.artifact_source,
+                        properties,
+                        self.0.contracts.as_slice(),
+                        position,
+                        bounds,
+                        storage,
+                    )?)
+                }
+                Some(_) => return Err(ProofSelectionRefusal::EmittedScope),
+                None => None,
+            };
             artifacts.push(AdmittedArtifact {
                 path: member.artifact,
                 source: member.artifact_source,
                 contracts: member.contracts,
+                kani,
             });
         }
         Ok(AdmittedProofScope {
@@ -662,6 +709,11 @@ pub enum ProofSelectionRefusal {
     /// The selected source operation census could not be read in full.
     #[error("the invariant has no complete selected source operation census")]
     SourceCensus,
+    /// A restricted parameter has no original checked operation argument occurrence.
+    #[error(
+        "the checked operation has no original declaration occurrence for a restricted argument"
+    )]
+    ArgumentOccurrence,
     /// The rendered proof's ordered restrictions differ from this admitted target.
     #[error("the restrictions emitted for this proof differ from the admitted target")]
     EmittedScope,
@@ -762,6 +814,7 @@ impl<'p> PreparedProof<'p> {
             }
         }
         let row = selected.ok_or(ProofSelectionRefusal::Requirement)?;
+        let operation_arguments = source.operation_arguments();
         let identities = source.identity_rows(package, bounds, storage)?;
         let target = target(
             package,
@@ -786,6 +839,7 @@ impl<'p> PreparedProof<'p> {
             obligation,
             target,
             selected_types,
+            operation_arguments,
             contracts: Vec::new(),
             _contract_storage: None,
         })
@@ -833,6 +887,7 @@ impl<'p> PreparedProof<'p> {
         {
             return Err(ProofSelectionRefusal::Form);
         }
+        let operation_arguments = source.operation_arguments();
         let identities = source.identity_rows(package, bounds, storage)?;
         let selected_types = selected_types(package, identities.as_deref(), bounds, storage)?;
         Ok(Self {
@@ -846,6 +901,7 @@ impl<'p> PreparedProof<'p> {
                 record: None,
             },
             selected_types,
+            operation_arguments,
             contracts: Vec::new(),
             _contract_storage: None,
         })

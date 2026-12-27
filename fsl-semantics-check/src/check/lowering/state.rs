@@ -584,15 +584,69 @@ impl Lowering<'_> {
             OccurrenceRole::Anchor,
             location.clone(),
         )?;
-        // The declared operation owns its argument sites even if no clause
-        // gives the arguments a separate lexical binding.
-        for (position, (name, value_type)) in anchor.operation.parameters().iter().enumerate() {
+        if self
+            .graph
+            .operation_arguments
+            .arguments(&binding.anchor)
+            .is_none()
+        {
+            self.record_operation_arguments(&binding.anchor, anchor, location)?;
+        }
+        Ok(binding)
+    }
+
+    fn record_operation_arguments(
+        &mut self,
+        operation: &NodeKey,
+        anchor: &AnchorInput<'_>,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let parameters = anchor.operation.parameters();
+        let bytes = parameters
+            .len()
+            .saturating_mul(std::mem::size_of::<(NodeKey, super::OccurrenceOrigin)>())
+            .saturating_add(
+                std::mem::size_of::<super::OperationArgumentOccurrences>()
+                    + std::mem::size_of::<NodeKey>()
+                    + 3 * std::mem::size_of::<usize>(),
+            );
+        let storage = self
+            .exec
+            .storage()
+            .reserve(filament_exact::length_amount(bytes))
+            .map_err(super::stopped(location))?;
+        let mut declarations = Vec::new();
+        declarations
+            .try_reserve_exact(parameters.len())
+            .map_err(|_| {
+                super::stopped(location)(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::Allocation {
+                        requested_bytes: bytes,
+                    },
+                ))
+            })?;
+        for (position, (name, value_type)) in parameters.iter().enumerate() {
             self.poll(location)?;
             let type_node = self.type_node(value_type, location)?;
             let parameter = self.parameter(name, position + 1, type_node, location)?;
-            self.record(parameter, OccurrenceRole::Declaration, location.clone())?;
+            let origin = self
+                .record_capture(
+                    parameter.clone().into(),
+                    OccurrenceRole::Declaration,
+                    location.clone(),
+                    None,
+                )?
+                .expect("an admitted parameter records its declaration immediately");
+            declarations.push((parameter, origin));
         }
-        Ok(binding)
+        std::sync::Arc::make_mut(&mut self.graph.operation_arguments.0).insert(
+            operation.clone(),
+            std::sync::Arc::new(super::OperationArgumentOccurrences {
+                declarations,
+                _storage: storage,
+            }),
+        );
+        Ok(())
     }
 
     /// `anchor`'s declaring object type node and its `frame` node: content-

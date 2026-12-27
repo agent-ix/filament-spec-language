@@ -72,8 +72,12 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 
 /// The unit with `clauses` against the fixture package, checked and linked.
 fn package(clauses: &str) -> CheckedPackage {
+    package_with_document(clauses, &fixture::document())
+}
+
+fn package_with_document(clauses: &str, document: &serde_json::Value) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let document = serde_json::to_vec(document).expect("the fixture serializes");
     let (bounds, storage) = limits();
     let packages =
         fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
@@ -453,20 +457,40 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
 #[test]
 #[trace("FR-307-AC-7", "FSpec-FR-331-AC-95", "FSpec-FR-833-AC-27")]
 fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
+    use serde_json::json;
+
     let (bounds, storage) = limits();
-    let package = package(
+    let mut document = fixture::document();
+    let mut digit = fixture::base::declaration("Digit", "bounded", json!({}));
+    digit["scalar"] = json!("integer");
+    let constraint = |keyword: &str, value: &str| {
+        json!({
+            "identity": fixture::id(&format!("Digit/{keyword}")), "keyword": keyword,
+            "operands": {"value": value}, "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"), "origin": fixture::base::origin("Digit"),
+        })
+    };
+    digit["constraints"] = json!([constraint("min", "0"), constraint("max", "9")]);
+    document["types"][0]["operations"][0]["params"][0]["typeRef"] = json!(fixture::id("Digit"));
+    document["types"].as_array_mut().unwrap().push(digit);
+    document["constructs"].as_array_mut().unwrap().push(json!({
+        "kind": {"module": fixture::base::BUSINESS, "name": "bounded"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {}, "meaning": "filament.meaning.model.value-type/v1"},
+    }));
+    let package = package_with_document(
         "invariant Versioned using v on M::ConfigVersion at current { true }\n\
          abstraction A using v {\n\
            type M::ConfigVersion to \"store::Version\" { version to \"number\"; };\n\
-           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means M::Digit, m to \"limit\" means Integer);\n\
          }\n",
+        &document,
     );
     let emission = fsl_package_write::emit(
         &package,
         &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
     )
     .expect("the checked frame and its argument declarations emit");
-    let document = fixture::document();
     let identity = document["package"]["identity"].as_str().unwrap().to_owned();
     let mut evidence = emission.evidence().clone();
     evidence
@@ -494,12 +518,29 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     let Some(super::ProofMember::Call(member)) = job.member(1) else {
         panic!("the initial obligation and parameterized call must both be present");
     };
+    let operation = crate::BarePackage::new(&checked)
+        .node_key(member.anchor(), &bounds, &storage)
+        .unwrap()
+        .unwrap();
+    let arguments = emission
+        .operation_argument_occurrences()
+        .arguments(&operation)
+        .unwrap();
+    let [(parameter, origin), _] = arguments else {
+        panic!("the source declared two ordered parameters")
+    };
+    let parameter = fsl_package_base::wire_id::structural_id(parameter);
+    let rows = [json!({
+        "kind": "effective-range", "locus": {"node": parameter, "occurrence": {"role": "declaration", "ordinal": origin.ordinal()}},
+        "lower": "0", "upper": "9",
+    })];
     let emitted = [
         super::EmittedMemberScope {
             anchor: None,
             artifact: "initial.rs",
             artifact_source: "fn initial() {}",
             contracts: &[],
+            kani: None,
             entries: &[],
         },
         super::EmittedMemberScope {
@@ -507,7 +548,8 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
             artifact: "update.rs",
             artifact_source: "fn update() {}",
             contracts: &[],
-            entries: &[],
+            kani: None,
+            entries: &rows,
         },
     ];
     let backend = fsl_foundation::BackendId::new("kani");
@@ -519,9 +561,28 @@ fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
     assert_eq!(scope.member_count(), 2);
     assert!(storage.live() > baseline);
     let (_, _, retained) = scope.into_parts();
+    assert_eq!(retained.as_slice(), rows);
     assert!(storage.live() > baseline);
     drop(retained);
     assert_eq!(storage.live(), baseline);
+
+    let identities =
+        crate::source_read::identity_rows::identity_rows(&emission, &checked, &bounds, &storage)
+            .unwrap();
+    let bare = super::PreparedProof::select(
+        &checked,
+        &item,
+        filament_contract_model::CapabilityKind::OperationContract,
+        Some(&identities),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    assert!(matches!(
+        bare.job()
+            .admit_emitted_scope(index, &backend, &emitted, &bounds, &storage),
+        Err(super::ProofSelectionRefusal::ArgumentOccurrence)
+    ));
 
     let tight = StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     assert!(matches!(
@@ -815,6 +876,7 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
             artifact: "submit.rs",
             artifact_source: "fn submit() {}",
             contracts: &artifacts,
+            kani: None,
             entries: &[],
         },
         super::EmittedMemberScope {
@@ -822,6 +884,7 @@ fn joint_contract_members_keep_the_checked_call_occurrence_and_generated_contrac
             artifact: "eligible.rs",
             artifact_source: "fn eligible() {}",
             contracts: &artifacts,
+            kani: None,
             entries: &[],
         },
     ];

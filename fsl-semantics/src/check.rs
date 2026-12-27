@@ -3,6 +3,7 @@
 
 pub use fsl_semantics_check::check::admit_with_original_union_keys;
 pub use fsl_semantics_check::check::synthesis_domain_converts;
+pub use fsl_semantics_check::check::OperationArgumentSites;
 pub use fsl_semantics_check::check::{
     admit_confidence, admit_integer_division, admit_integer_division_with, bare_always_holds,
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,

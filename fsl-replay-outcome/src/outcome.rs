@@ -1135,7 +1135,10 @@ impl ItemCause {
     }
     /// The original attempted or observed value.
     pub fn value(&self) -> Option<u64> {
-        self.value
+        match self.value.as_ref()? {
+            CauseLimitValue::Count(value) => Some(*value),
+            CauseLimitValue::Decimal(value) => value.parse().ok(),
+        }
     }
     /// The original accounting field.
     pub fn field(&self) -> Option<&str> {
@@ -3439,7 +3442,10 @@ fn shared_prefix_cause_payload<M: fsl_eval::simulation::protocol::MemoryModel>(
         member!("limit", name);
     }
     if let Some(value) = value {
-        let projected = shared_prefix_unsigned_payload(u128::from(*value), owner)?;
+        let projected = match value {
+            CauseLimitValue::Count(value) => shared_prefix_unsigned_payload(u128::from(*value), owner)?,
+            CauseLimitValue::Decimal(value) => owner.project(value.as_str())?,
+        };
         shared_prefix_payload_member(&mut output, "value", projected, owner)?;
     }
     if let Some(setting) = setting {
@@ -4919,7 +4925,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             Some(ItemCause {
                 code: Some(record.catalog.code().to_owned()),
                 limit: Some(CauseLimit::Name("input-bytes-exceeded")),
-                value: bound.parse().ok(),
+                value: bound.parse().ok().map(CauseLimitValue::Count),
                 counter: Some(actual.clone()),
                 setting: Some("observation.input_bytes"),
                 bound: Some(bound.clone()),
@@ -4940,7 +4946,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             Some(ItemCause {
                 code: Some(record.catalog.code().to_owned()),
                 limit: Some(CauseLimit::Name("input-bytes-exceeded")),
-                value: bound.parse().ok(),
+                value: bound.parse().ok().map(CauseLimitValue::Count),
                 counter: Some(actual.clone()),
                 setting: Some("observation.input_bytes"),
                 bound: Some(bound.clone()),

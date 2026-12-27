@@ -27,10 +27,11 @@ use crate::CheckedPackage;
 mod proof_job;
 
 pub use proof_job::{
-    function_helper_name, AdmittedProofScope, ContractArtifact, ContractCallSite, ContractProof,
-    ContractProofSelection, ContractSiteProperty, EmittedMemberScope, InvariantMembers,
-    OperationBinding, PreparedProof, ProofJob, ProofMember, ProofScope, ProofSelectionRefusal,
-    ProofSource, SelectedConstraint, Target,
+    function_helper_name, AdmittedKaniProperties, AdmittedProofScope, ContractArtifact,
+    ContractCallSite, ContractProof, ContractProofSelection, ContractSiteProperty,
+    EmittedKaniProperties, EmittedKaniProperty, EmittedMemberScope, InvariantMembers,
+    LinkedPropertyRole, OperationBinding, PreparedProof, ProofJob, ProofMember, ProofScope,
+    ProofSelectionRefusal, ProofSource, SelectedConstraint, Target,
 };
 
 /// An item with every binding it references, in ascending key order.

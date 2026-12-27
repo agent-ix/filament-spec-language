@@ -3,6 +3,7 @@
 
 use crate::TerminalRecord;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_package::LinkedPropertyRole;
 use fsl_replay_base::proof_result::settling::SettlementWrite;
 use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
@@ -73,6 +74,7 @@ impl<'a> LinkedInvocation<'a> {
             source,
             contracts,
             contract_proofs,
+            kani: self.scope.member_kani(position),
             verus_function: self.scope.verus_function(),
             storage: self.storage.clone(),
         })
@@ -89,7 +91,7 @@ impl<'a> LinkedInvocation<'a> {
 /// ```compile_fail,E0624
 /// use fsl_replay_settle::LinkedMemberLaunch;
 /// fn forge(member: LinkedMemberLaunch<'_>) {
-///     let _ = member.complete_kani(&[], &[]);
+///     let _ = member.complete_kani(&[]);
 /// }
 /// ```
 pub struct LinkedMemberLaunch<'a> {
@@ -101,23 +103,9 @@ pub struct LinkedMemberLaunch<'a> {
     source: &'a str,
     contracts: &'a [fsl_package::ContractArtifact<'a>],
     contract_proofs: &'a [fsl_package::ContractProof<'a>],
+    kani: Option<std::sync::Arc<fsl_package::AdmittedKaniProperties<'a>>>,
     verus_function: Option<&'a [Box<str>]>,
     storage: filament_exact::StorageBudget,
-}
-
-/// Role of one emitted verifier property attributed to a reported property.
-#[derive(Clone, Copy)]
-pub enum LinkedPropertyRole<'a> {
-    /// An assertion of the proof member's goal.
-    Goal,
-    /// A required reachability cover.
-    Cover,
-    /// Coverage of the joint caller-reachable domain at this exact abstracted site.
-    CallerDomain(fsl_package::ContractCallSite<'a>),
-    /// The callee's preconditions at this exact abstracted site.
-    CalleePreconditions(fsl_package::ContractCallSite<'a>),
-    /// The original abstracted call is reachable under admitted inputs.
-    CallReachability(fsl_package::ContractCallSite<'a>),
 }
 
 /// Actual classified status of a tool property.
@@ -156,6 +144,18 @@ impl<'a> LinkedMemberLaunch<'a> {
     /// Read this member's position in the checked invocation.
     pub const fn position(&self) -> usize {
         self.position
+    }
+
+    /// Borrow this member's authorized Kani selector when it has emitted properties.
+    pub fn kani_selector(&self) -> Option<&'a str> {
+        self.kani.as_ref().map(|properties| properties.selector())
+    }
+
+    /// Match the admitted member goal and cover to the original renderer output.
+    pub fn matches_kani_member_statements(&self, goal: &str, cover: &str) -> bool {
+        self.kani
+            .as_ref()
+            .is_some_and(|properties| properties.matches_member_statements(goal, cover))
     }
 
     /// Whether the generator's exact obligation belongs to the selected member.
@@ -205,17 +205,8 @@ impl<'a> LinkedMemberLaunch<'a> {
     /// Consume the launch selector with the attributed properties of its Kani report.
     fn complete_kani(
         self,
-        observed_contracts: &[fsl_package::ContractArtifact<'_>],
         properties: &[LinkedProperty<'_>],
     ) -> Result<LinkedMemberReport, fsl_replay_base::proof_result::TerminalRecordRefusal> {
-        let expected_calls = self
-            .contract_proofs
-            .iter()
-            .filter(|proof| proof.caller_position() == self.position)
-            .flat_map(fsl_package::ContractProof::call_sites);
-        if self.contracts != observed_contracts || !exact_call_checks(expected_calls, properties) {
-            return Err(fsl_replay_base::proof_result::TerminalRecordRefusal::WrongLinkedBasis);
-        }
         let mut goals = 0u32;
         let mut covers = 0u32;
         for (index, property) in properties.iter().enumerate() {
@@ -275,35 +266,6 @@ impl<'a> LinkedMemberLaunch<'a> {
             success,
         }
     }
-}
-
-fn exact_call_checks<'a, 'site: 'a>(
-    mut expected: impl Iterator<Item = &'a fsl_package::ContractCallSite<'site>>,
-    observed: &[LinkedProperty<'_>],
-) -> bool {
-    let mut observed = observed.iter().filter(|property| {
-        matches!(
-            property.role,
-            LinkedPropertyRole::CallerDomain(_)
-                | LinkedPropertyRole::CalleePreconditions(_)
-                | LinkedPropertyRole::CallReachability(_)
-        )
-    });
-    expected.all(|expected| {
-        let matches = |site: fsl_package::ContractCallSite<'_>| {
-            expected.node == site.node && expected.occurrence == site.occurrence
-        };
-        observed.next().is_some_and(|property| matches!(
-            (property.role, property.status),
-            (LinkedPropertyRole::CallerDomain(site), LinkedPropertyStatus::Held) if matches(site)
-        )) && observed.next().is_some_and(|property| matches!(
-            (property.role, property.status),
-            (LinkedPropertyRole::CalleePreconditions(site), LinkedPropertyStatus::Held) if matches(site)
-        )) && observed.next().is_some_and(|property| matches!(
-            (property.role, property.status),
-            (LinkedPropertyRole::CallReachability(site), LinkedPropertyStatus::Reached) if matches(site)
-        ))
-    }) && observed.next().is_none()
 }
 
 /// Successful report sealed with the actual invocation and member selector.
@@ -851,72 +813,6 @@ mod tests {
     use super::*;
     use fsl_replay_base::result::WitnessArmResult;
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FSpec-FR-196-AC-12")]
-    fn linked_caller_owes_domain_and_preconditions_at_each_original_call_site() {
-        use filament_contract_model::{
-            CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence, CheckedOccurrenceRole,
-        };
-        let node = CheckedNodeId {
-            package: "caller".into(),
-            path: vec![CheckedNodePathSegment::Name("eligible".into())],
-            ordinal: 0,
-        };
-        let occurrence = CheckedOccurrence {
-            role: CheckedOccurrenceRole::Expression,
-            ordinal: 4,
-        };
-        let other = CheckedOccurrence {
-            role: CheckedOccurrenceRole::Expression,
-            ordinal: 5,
-        };
-        let site = fsl_package::ContractCallSite {
-            node: &node,
-            occurrence: &occurrence,
-        };
-        let checks = |site, domain, preconditions| {
-            [
-                LinkedProperty {
-                    report_id: 1,
-                    role: LinkedPropertyRole::CallerDomain(site),
-                    status: domain,
-                },
-                LinkedProperty {
-                    report_id: 2,
-                    role: LinkedPropertyRole::CalleePreconditions(site),
-                    status: preconditions,
-                },
-                LinkedProperty {
-                    report_id: 3,
-                    role: LinkedPropertyRole::CallReachability(site),
-                    status: LinkedPropertyStatus::Reached,
-                },
-            ]
-        };
-        use LinkedPropertyStatus::{Held, Unproved};
-        assert!(exact_call_checks(
-            std::iter::once(&site),
-            &checks(site, Held, Held)
-        ));
-        assert!(!exact_call_checks(
-            std::iter::once(&site),
-            &checks(site, Unproved, Held)
-        ));
-        assert!(!exact_call_checks(
-            std::iter::once(&site),
-            &checks(site, Held, Unproved)
-        ));
-        assert!(!exact_call_checks(std::iter::once(&site), &[]));
-        let foreign = fsl_package::ContractCallSite {
-            node: &node,
-            occurrence: &other,
-        };
-        assert!(!exact_call_checks(
-            std::iter::once(&site),
-            &checks(foreign, Held, Held)
-        ));
-    }
 
     fn violating_replay() -> ReplayResult {
         ReplayResult::Witness(WitnessArmResult::settle_range_violation(None, Vec::new()))

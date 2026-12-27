@@ -916,6 +916,8 @@ pub struct Emission {
     /// The exact source correspondence emitted with these package bytes.
     pub(crate) source_map: Arc<PackageSourceMap>,
     pub(crate) model_aliases: Vec<(String, String)>,
+    /// Original argument declaration ownership retained by source checking.
+    pub(crate) operation_arguments: fsl_semantics::check::OperationArgumentSites,
     /// FSL's selected model-operation witnesses, keyed by the admitted anchor
     /// identities written in these bytes.
     pub(crate) selected_operation_member_rows:
@@ -1308,6 +1310,7 @@ impl DebugWith for Emission {
             capability_report,
             source_map,
             model_aliases,
+            operation_arguments: _,
             selected_operation_member_rows,
             selected_tuple_declaration_rows,
             selected_source_unit_rows,
@@ -1681,6 +1684,13 @@ impl EqualityFactWitnessRow {
 }
 
 impl Emission {
+    /// Borrow the original operation argument sites carried by the source producer.
+    pub const fn operation_argument_occurrences(
+        &self,
+    ) -> &fsl_semantics::check::OperationArgumentSites {
+        &self.operation_arguments
+    }
+
     /// The v2 bytes and their manifest package name.
     pub fn package(&self) -> &EmittedPackage {
         &self.package

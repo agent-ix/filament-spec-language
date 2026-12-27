@@ -657,6 +657,8 @@ pub struct SemanticGraph {
     integer_intervals: HashMap<filament_exact::IntegerInterval, NodeKey>,
     /// Selected model operation identities keyed by their lowered anchor.
     selected_operation_members: BTreeMap<NodeKey, model::SelectedOperationMember>,
+    /// Original argument declarations, in checked signature order, keyed by their operation.
+    operation_arguments: OperationArgumentSites,
     /// Selected model enum declarations keyed by their lowered declaration.
     selected_model_enum_declarations: BTreeMap<NodeKey, SelectedModelEnumDeclaration>,
     /// Selected model enum members keyed by their lowered member node.
@@ -678,6 +680,32 @@ pub struct SemanticGraph {
     clock_size_places: BTreeSet<NodeKey>,
     /// `nodes`' keys ascending, once ranked.
     order: Vec<NodeKey>,
+}
+
+#[derive(Debug)]
+struct OperationArgumentOccurrences {
+    declarations: Vec<(NodeKey, OccurrenceOrigin)>,
+    _storage: filament_exact::StorageLease,
+}
+
+/// Original checked operation arguments retained with an in-memory source emission.
+#[derive(Clone, Debug, Default)]
+pub struct OperationArgumentSites(
+    std::sync::Arc<BTreeMap<NodeKey, std::sync::Arc<OperationArgumentOccurrences>>>,
+);
+
+impl OperationArgumentSites {
+    /// Whether this source check retained any bound operation argument sites.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The original argument declarations, in the checked operation signature order.
+    pub fn arguments(&self, operation: &NodeKey) -> Option<&[(NodeKey, OccurrenceOrigin)]> {
+        self.0
+            .get(operation)
+            .map(|arguments| arguments.declarations.as_slice())
+    }
 }
 
 impl DebugWith for SemanticGraph {
@@ -779,6 +807,7 @@ impl SemanticGraph {
             nodes,
             integer_intervals,
             selected_operation_members: self.selected_operation_members.clone(),
+            operation_arguments: self.operation_arguments.clone(),
             selected_model_enum_declarations: self.selected_model_enum_declarations.clone(),
             selected_model_enum_members: self.selected_model_enum_members.clone(),
             selected_model_unions,
@@ -807,6 +836,11 @@ impl SemanticGraph {
         &self,
     ) -> impl Iterator<Item = (&NodeKey, &SelectedOperationMember)> {
         self.selected_operation_members.iter()
+    }
+
+    /// The binding operation and its original argument declarations in signature order.
+    pub const fn operation_argument_occurrences(&self) -> &OperationArgumentSites {
+        &self.operation_arguments
     }
 
     pub(crate) fn select_operation_member(

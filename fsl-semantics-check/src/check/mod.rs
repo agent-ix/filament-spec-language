@@ -526,7 +526,8 @@ pub use claims::{
 pub use family::{CheckedDeclaration, ValueDeclarations, ValueFunctionFamily};
 pub use lowering::{
     model_root_key, AdmittedModel, DeclaringForm, ForeignView, ModelAdmissionFailure, ModelClause,
-    SemanticGraph, SemanticNode, SourceCollection, SourceEnumDeclaration, SourceEnumMember,
+    OperationArgumentSites, SemanticGraph, SemanticNode, SourceCollection, SourceEnumDeclaration,
+    SourceEnumMember,
 };
 pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use node_key::quantity_spelling;

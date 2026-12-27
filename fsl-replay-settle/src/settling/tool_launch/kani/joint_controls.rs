@@ -12,7 +12,8 @@ use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::{
     function_helper_name, AnalysisView, BarePackage, CheckedPackage, ContractArtifact,
     ContractCallSite, ContractProofSelection, ContractSiteProperty, EmitLimits, EmitRequest,
-    EmittedMemberScope, PreparedProof, ProofMember, ProofSource, ProofTarget,
+    EmittedKaniProperties, EmittedKaniProperty, EmittedMemberScope, PreparedProof, ProofMember,
+    ProofSource, ProofTarget,
 };
 use fsl_semantics::check::{test_support::ZeroRewardEvaluator, PackageDeclarations};
 use ix_trace_rs::trace;
@@ -39,7 +40,7 @@ enum Case {
 
 fn with_members(
     case: Case,
-    check: impl FnOnce(LinkedInvocation<'_>, Vec<KaniLaunchMember<'_>>, &str, &ProofBudget),
+    check: impl FnOnce(LinkedInvocation<'_>, Vec<LinkedMemberLaunch<'_>>, &str, &ProofBudget),
 ) {
     let cancel = Cancel::new();
     let budget = ProofBudget::new(Instant::now(), Default::default(), None, None, &cancel);
@@ -189,8 +190,7 @@ fn with_members(
     let mut caller_rust = format!(
         "#[kani::proof]\n#[kani::stub_verified(crate::{target})]\nfn submit() {{\n    let flag: bool = kani::any();\n"
     );
-    let offset = u32::try_from(contract.lines().count() + 1).unwrap();
-    let mut caller_sites = Vec::new();
+    let mut caller_statements = Vec::new();
     for (index, &site) in sites.iter().enumerate() {
         for (property, role, macro_name, condition) in [
             (
@@ -221,13 +221,9 @@ fn with_members(
             ),
         ] {
             let label = proof.property_label(site, property).unwrap();
-            let line = offset + u32::try_from(caller_rust.lines().count()).unwrap();
-            caller_sites.push((line, role));
-            writeln!(
-                &mut caller_rust,
-                "    {macro_name}!({condition}, \"{label}\");"
-            )
-            .unwrap();
+            let statement = format!("{macro_name}!({condition}, \"{label}\");");
+            writeln!(&mut caller_rust, "    {statement}").unwrap();
+            caller_statements.push((role, statement));
         }
         if index == 0 {
             writeln!(
@@ -239,22 +235,60 @@ fn with_members(
             writeln!(&mut caller_rust, "        !{helper}(flag)\n    }};").unwrap();
         }
     }
-    let goal = offset + u32::try_from(caller_rust.lines().count()).unwrap();
-    caller_sites.insert(0, (goal, LinkedPropertyRole::Goal));
-    caller_sites.insert(1, (goal + 1, LinkedPropertyRole::Cover));
-    caller_rust.push_str("    assert!(result, \"checked caller\");\n    kani::cover!(true, \"caller reached\");\n}\n");
+    let caller_goal = "assert!(result, \"checked caller\");";
+    let caller_cover = "kani::cover!(true, \"caller reached\");";
+    let callee_goal = "assert!(result == flag, \"checked callee\");";
+    let callee_cover = "kani::cover!(true, \"callee reached\");";
+    writeln!(
+        &mut caller_rust,
+        "    {caller_goal}\n    {caller_cover}\n}}"
+    )
+    .unwrap();
     let callee_rust = format!(
-        "#[kani::proof_for_contract(crate::{helper})]\nfn eligible() {{\n    let flag: bool = kani::any();\n    let result = {helper}(flag);\n    assert!(result == flag, \"checked callee\");\n    kani::cover!(true, \"callee reached\");\n}}\n"
+        "#[kani::proof_for_contract(crate::{helper})]\nfn eligible() {{\n    let flag: bool = kani::any();\n    let result = {helper}(flag);\n    {callee_goal}\n    {callee_cover}\n}}\n"
     );
-    let callee_goal = offset + u32::try_from(caller_rust.lines().count()).unwrap() + 4;
     let library = format!("{contract}{caller_rust}{callee_rust}");
     let artifacts = [artifact];
-    let members = [
+    let mut caller_properties = vec![
+        EmittedKaniProperty {
+            role: LinkedPropertyRole::Goal,
+            statement: caller_goal,
+        },
+        EmittedKaniProperty {
+            role: LinkedPropertyRole::Cover,
+            statement: caller_cover,
+        },
+    ];
+    caller_properties.extend(caller_statements.iter().map(|(role, statement)| {
+        EmittedKaniProperty {
+            role: *role,
+            statement,
+        }
+    }));
+    let callee_properties = [
+        EmittedKaniProperty {
+            role: LinkedPropertyRole::Goal,
+            statement: callee_goal,
+        },
+        EmittedKaniProperty {
+            role: LinkedPropertyRole::Cover,
+            statement: callee_cover,
+        },
+    ];
+    let first_domain_goal = &caller_statements[0].1;
+    let (_, label) = first_domain_goal.rsplit_once(", ").unwrap();
+    let substituted_goal = format!("assert!(false, {label}");
+    let mutated_source = caller_rust.replacen(first_domain_goal, &substituted_goal, 1);
+    let mut members = [
         EmittedMemberScope {
             anchor: None,
             artifact: "submit.rs",
             artifact_source: &caller_rust,
             contracts: &artifacts,
+            kani: Some(EmittedKaniProperties {
+                selector: SELECTORS[0],
+                properties: &caller_properties,
+            }),
             entries: &[],
         },
         EmittedMemberScope {
@@ -262,34 +296,27 @@ fn with_members(
             artifact: "eligible.rs",
             artifact_source: &callee_rust,
             contracts: &artifacts,
+            kani: Some(EmittedKaniProperties {
+                selector: SELECTORS[1],
+                properties: &callee_properties,
+            }),
             entries: &[],
         },
     ];
+    let backend = BackendId::new("kani");
+    let request = RequestIndex::new(0);
+    members[0].artifact_source = &mutated_source;
+    assert!(job
+        .admit_emitted_scope(request, &backend, &members, &bounds, storage)
+        .is_err());
+    members[0].artifact_source = &caller_rust;
     let scope = job
-        .admit_emitted_scope(
-            RequestIndex::new(0),
-            &BackendId::new("kani"),
-            &members,
-            &bounds,
-            storage,
-        )
+        .admit_emitted_scope(request, &backend, &members, &bounds, storage)
         .unwrap();
     let mut invocation = LinkedInvocation::start(scope, &bounds, storage).unwrap();
-    let expected = [
-        caller_sites,
-        vec![
-            (callee_goal, LinkedPropertyRole::Goal),
-            (callee_goal + 1, LinkedPropertyRole::Cover),
-        ],
-    ];
     let authorized = SELECTORS
-        .into_iter()
-        .zip(expected)
-        .map(|(selector, sites)| KaniLaunchMember {
-            member: invocation.next_member().unwrap(),
-            selector: selector.to_owned(),
-            sites,
-        })
+        .iter()
+        .map(|_| invocation.next_member().unwrap())
         .collect();
     check(invocation, authorized, &library, &budget);
 }
@@ -331,15 +358,18 @@ fn checked_joint_contract_joins_both_members_and_every_call_site() {
             assert!(whole_invocation(&entries));
             assert!(!whole_invocation(&entries[..1]));
             assert!(!whole_invocation(&entries[1..]));
+            entries.swap(0, 1);
+            assert!(!whole_invocation(&entries));
+            entries.swap(0, 1);
+            let entries: Vec<_> = entries
+                .into_iter()
+                .map(|member| bind_emission(source, member).unwrap())
+                .collect();
             if matches!(case, Case::WrongTarget) {
                 assert!(!targets::match_all(source, &entries));
                 return;
             }
             assert!(targets::match_all(source, &entries));
-            assert!(entries.iter().all(|entry| contains_emission(source, entry)));
-            entries.swap(0, 1);
-            assert!(!whole_invocation(&entries));
-            entries.swap(0, 1);
             let selected = SELECTORS.map(str::to_owned);
             let observed = mocked_report(&entries, case);
             let evidence =
@@ -370,6 +400,29 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
     let timeout = Duration::from_secs(60);
     for case in [Case::Healthy, Case::CallerDomain, Case::CalleePreconditions] {
         with_members(case, |invocation, entries, source, budget| {
+            let intended_failure = match case {
+                Case::CallerDomain | Case::CalleePreconditions => {
+                    let caller = invocation.scope().member_source(0).unwrap();
+                    let offset = source[..source.find(caller).unwrap()].lines().count();
+                    let properties = invocation.scope().member_kani(0).unwrap();
+                    let (line, _) = properties
+                        .sites()
+                        .iter()
+                        .find(|(_, role)| {
+                            matches!(
+                                (case, role),
+                                (Case::CallerDomain, LinkedPropertyRole::CallerDomain(_))
+                                    | (
+                                        Case::CalleePreconditions,
+                                        LinkedPropertyRole::CalleePreconditions(_)
+                                    )
+                            )
+                        })
+                        .unwrap();
+                    Some(*line + u32::try_from(offset).unwrap())
+                }
+                Case::Healthy | Case::WrongTarget => None,
+            };
             let project = tempfile::tempdir().unwrap();
             let directory = project.path();
             fs::create_dir(directory.join("src")).unwrap();
@@ -415,11 +468,32 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
             )
             .unwrap();
             assert!(launched.launch.started, "{:?}", launched.launch.outcome);
-            assert!(
-                launched.report.is_ok_and(|report| report.is_some()),
-                "{:?}",
-                launched.launch.outcome
-            );
+            let (_, report) = launched
+                .report
+                .unwrap()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Kani did not export a report: {:?}",
+                        launched.launch.outcome
+                    )
+                })
+                .into_parts();
+            let report = report.expect("the actual report parses for both original selectors");
+            assert_eq!(report.len(), SELECTORS.len());
+            let caller = &report[0].report;
+            if let Some(line) = intended_failure {
+                assert_eq!(caller.status, KaniHarnessStatus::Failure);
+                let failures: Vec<_> = caller.checks.iter().filter(|check| {
+                    check.status == KaniCheckStatus::Failure
+                        && matches!(&check.class, KaniCheckClass::Other(class) if class == "assertion")
+                }).collect();
+                assert_eq!(failures.len(), 1);
+                assert_eq!(failures[0].location.file, "src/lib.rs");
+                assert_eq!(failures[0].location.line, Some(line));
+            } else {
+                assert_eq!(caller.status, KaniHarnessStatus::Success);
+            }
+            assert_eq!(report[1].report.status, KaniHarnessStatus::Success);
             assert_eq!(
                 settle_linked_proof(invocation, launched.proofs).is_ok(),
                 matches!(case, Case::Healthy),

@@ -1045,6 +1045,7 @@ pub fn emission(parts: EmissionParts) -> crate::Emission {
         capability_report: parts.capability_report,
         source_map: parts.source_map,
         model_aliases: parts.model_aliases,
+        operation_arguments: Default::default(),
         selected_operation_member_rows: parts.selected_operation_member_rows,
         selected_tuple_declaration_rows: parts.selected_tuple_declaration_rows,
         selected_source_unit_rows: parts.selected_source_unit_rows,
@@ -1071,6 +1072,16 @@ pub fn emission(parts: EmissionParts) -> crate::Emission {
         temporal_binding_rows: parts.temporal_binding_rows,
         temporal_rows: parts.temporal_rows,
     }
+}
+
+/// Preserve the checker-owned argument declarations on the original source emission.
+#[doc(hidden)]
+pub fn with_operation_arguments(
+    mut emission: crate::Emission,
+    graph: &fsl_semantics::check::SemanticGraph,
+) -> crate::Emission {
+    emission.operation_arguments = graph.operation_argument_occurrences().clone();
+    emission
 }
 
 /// Split the writer's final carrier into the same private-field input used to

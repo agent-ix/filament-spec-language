@@ -14,9 +14,7 @@ use super::{LinkedMemberLaunch, LinkedMemberReport};
 
 mod kani;
 pub mod kani_report;
-pub use kani::{
-    run_kani_members, KaniCapturedReport, KaniLaunchMember, KaniLaunchResult, KaniLaunchSelection,
-};
+pub use kani::{run_kani_members, KaniCapturedReport, KaniLaunchResult, KaniLaunchSelection};
 mod registration;
 pub mod versions;
 pub use registration::{RegisteredProofTool, CBMC_RELEASE, KANI_RELEASE, VERUS_TOOLCHAIN};
