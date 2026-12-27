@@ -118,14 +118,14 @@ impl PreparedEntries for RunFieldPrepared {
         })
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
         _limits: &CallLimits,
         _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
         Err(CallFailure::Fault(InternalFault::new(
             "execution-test",
             "unexpected-clause-entry",
@@ -416,20 +416,22 @@ impl PreparedEntries for StubPrepared<'_> {
         })
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
         if let Some((_, unsupported)) = self
             .unsupported
             .iter()
             .find(|(listed, _)| listed.name() == Some(clause))
         {
-            return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
+            return Err(CallFailure::Unsupported(copy_unsupported_entry(
+                unsupported,
+            )));
         }
         self.interpreted.set(self.interpreted.get() + 1);
         self.inner.evaluate(clause, input, limits, ctx, cancel)

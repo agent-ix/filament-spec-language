@@ -234,15 +234,15 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         Ok(evaluation)
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.0.evaluate_clause(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -323,15 +323,16 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         Ok(result)
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.inner
+            .evaluate_clause(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -478,15 +479,16 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         self.inner.call(request)
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.inner
+            .evaluate_clause(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -638,15 +640,16 @@ impl PreparedEntries for MutationPrepared<'_> {
         Ok(evaluation)
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.inner
+            .evaluate_clause(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -716,15 +719,16 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         self.inner.call(request)
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.inner
+            .evaluate_clause(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -2071,15 +2075,15 @@ impl PreparedEntries for CompletingPrepared<'_> {
         })
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
         limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, limits, ctx, cancel)
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
+        self.0.evaluate_clause(clause, input, limits, ctx, cancel)
     }
 }
 

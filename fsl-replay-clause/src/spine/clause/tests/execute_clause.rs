@@ -393,14 +393,14 @@ impl PreparedEntries for RefusesPrepared {
         unreachable!("only clauses are selected")
     }
 
-    fn evaluate(
+    fn evaluate_clause(
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
         _limits: &CallLimits,
         _context: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
-    ) -> Result<filament_eval::Evaluation, CallFailure> {
+    ) -> Result<fsl_eval::value::ClauseEvaluation, CallFailure> {
         let entry = self
             .0
             .iter()
