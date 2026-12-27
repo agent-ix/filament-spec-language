@@ -1852,6 +1852,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "ix-trace-rs",
  "proptest",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

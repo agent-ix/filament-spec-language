@@ -142,18 +142,16 @@ reproducibility to the admitted inputs.
   parent SHALL validate the entire response against the original request
   before accepting the result. The child boundary exposes no Rust layout
   or Cranelift calling convention.
-- The parent SHALL own cumulative supplied-value usage, live-storage
-  reservations and caller bounds across calls. The parent SHALL pass the
-  current remaining limits and reservation state with every request. The
-  child SHALL report typed supplied-value consumption and any result
-  storage retained, including with a typed semantic stop or refusal. The
-  parent SHALL validate the deltas against the request and output, reserve
-  returned values against the same storage owner and apply validated deltas
-  once before publishing the typed result. Child-local temporary storage
-  is released with the child. The parent SHALL leave shared accounts free
-  of partial transfers on invalid transport or when discarding a cancelled
-  response. The parent SHALL reap the child and release transient
-  reservations before returning.
+- The parent SHALL retain its existing storage owner and caller bounds across
+  calls. Before starting a child, the parent SHALL derive the child's byte
+  limit and deadline from its remaining allowance and reserve the child byte
+  limit with that owner. The reservation SHALL remain live until the child is
+  reaped. The child SHALL enforce its assigned byte limit and deadline and
+  observe the request's semantic value and search bounds and cancellation.
+  Child-reported resource use is diagnostic. The parent SHALL release the
+  child reservation after reaping and admit the returned result using the
+  existing owner before publication. A failed or cancelled exchange SHALL
+  publish no result and release its transient reservations before returning.
 - While a call is running, the parent SHALL propagate cancellation to the child. The
   parent SHALL terminate and reap a cancelled child before
   returning, and SHALL NOT reuse its partial response as a value.
@@ -179,7 +177,7 @@ reproducibility to the admitted inputs.
 | FR-1059-AC-5 | The same admitted package bytes, selected occurrences and generator inputs produce the same archive bytes, plan and crate digests and occurrence map from source and checked-package handoff. A changed plan or archive changes its corresponding digest. Each mapped archive range points into the expected regular file's payload and resolves to the same checked occurrence. | Test |
 | FR-1059-AC-6 | The materializer refuses a version, identity, digest or archive-path violation before invoking the toolchain. A matching version, archive and package builds through the named toolchain with the locked dependency inputs offline. A child with a mismatched package, plan or request identity yields Fault and no evaluation. | Test |
 | FR-1059-AC-7 | The production generator's focused qualification target checks the archive's Rust formatting, offline build and interpreter parity for each supported construct, including typed stops and refusals. Its coverage matrix lists each checked construct as emitted and exercised or refused by name with no artifact. Each change to the generator, shared executor or crate contract records that gate's result as pull-request evidence. | Test |
-| FR-1059-AC-8 | Two calls using the same parent supplied-value run and live-storage owner reach the same cumulative limit at the same call as the interpreter. With a malformed, duplicate or cancelled response, the parent publishes no evaluation or partial accounting transfer and reaps the child. | Test |
+| FR-1059-AC-8 | With an existing parent storage reservation and an active deadline, the child receives a byte limit and deadline within the parent's remaining allowance. The parent holds those bytes in the same owner until it reaps the child, then releases them and admits any returned result against that owner. The child's reported use is diagnostic. A malformed, duplicate or cancelled response produces no evaluation and the parent reaps the child and releases its reservation. | Test |
 | FR-1059-AC-9 | A crate generated from an admitted package-only handoff builds and executes with no source files or source resolver, matching the interpreter for the same entry. A selected entry whose runtime data requires unavailable import or extension authority returns a typed unsupported refusal naming the construct and checked location, without emitting a crate for that entry. | Test |
 | FR-1059-AC-10 | Preparing an otherwise admitted crate with a toolchain target incompatible with the host returns a typed preparation failure before publishing an executable. No evaluation child launches. | Test |
 
