@@ -748,6 +748,7 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
 #[trace("FR-315-AC-68", "FSpec-FR-837-AC-2")]
 #[test]
 fn integer_state_temporal_order_distinguishes_exact_and_other_operands() {
+    use crate::counter::CounterStarts as _;
     use fsl_eval::smt::{ExactModelFamily, Refusal};
     use fsl_replay::{SmtEncodingLimits, SmtEncodingRefusal};
 
