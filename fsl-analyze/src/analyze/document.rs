@@ -4092,6 +4092,8 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         );
         set(limits.max_walk_steps, &mut item.limits.max_walk_steps);
         item.max_clocks = limits.max_clocks;
+        item.smt_max_solver_steps = limits.max_solver_steps;
+        item.smt_max_solver_time = limits.max_solver_time;
         item.max_check_work = limits.max_check_work;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
@@ -5984,7 +5986,7 @@ fn settle_run_for_operation<'a>(
         operation,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, execute| execute(),
+        |_, _, _, _, _, _, _, execute| execute(None),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6118,7 +6120,7 @@ fn with_settlement<'a, R>(
         BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::Emission>,
         fsl_eval::simulation::model::ReferenceBudget,
-        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
+        admitted::ExecuteAnalyze<'_, AnalyzeDocumentError>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
@@ -6348,7 +6350,7 @@ fn with_settlement<'a, R>(
         |emission, source_input, analyze| {
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
-            let execute = Box::new(move || {
+            let execute: admitted::ExecuteAnalyze<'_, AnalyzeDocumentError> = Box::new(move |mut walk| {
                 let mut outcome = analyze()
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
@@ -6560,6 +6562,29 @@ fn with_settlement<'a, R>(
                         })?
                     } else {
                         match non_proof_status {
+                            Some(SolverStatus::MemoryEnforcementUnavailable) => {
+                                crate::provider::solver_unavailable_record(
+                                    index,
+                                    backend.clone(),
+                                    "memory-enforcement-unavailable",
+                                )
+                            }
+                            Some(
+                                status @ (SolverStatus::StoppedAtStepLimit { .. }
+                                | SolverStatus::StoppedAtQueryTimeLimit { .. }),
+                            ) => {
+                                let stop = status.request_limit_stop().ok_or_else(|| {
+                                    TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                        request_index: index,
+                                        status,
+                                    }
+                                })?;
+                                fsl_replay::TerminalRecord::incomplete(
+                                    index,
+                                    backend.clone(),
+                                    fsl_replay::IncompleteCause::Stopped { stop: Box::new(stop) },
+                                )
+                            }
                             Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
                                 fsl_replay::TerminalRecord::inconclusive(
                                     index,
@@ -6668,6 +6693,7 @@ fn with_settlement<'a, R>(
                         item,
                         &execution_cancel,
                         &mut output_admission,
+                        &mut walk,
                     ) {
                         Ok(written) => simulated.push(written),
                         Err(super::simulation_item::SimulationFault::NativeConstruction(
@@ -7463,8 +7489,7 @@ struct SettledParts<'a> {
     diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
     item_diagnostics: BTreeMap<RequestIndex, Vec<fsl_replay::OutcomeDiagnostic>>,
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
-    precomputed_outcomes:
-        BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
+    precomputed_outcomes: super::PrecomputedOutcomes,
     graphs: SettlementGraphs<'a>,
 }
 

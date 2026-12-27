@@ -4,7 +4,7 @@ org: agent-ix
 title: "Preserve EN-1 safety settlement on a GPU"
 type: FR
 relationships:
-  - { target: ix://agent-ix/filament-spec-language/FR-1070, type: depends_on }
+  - { target: ix://agent-ix/filament-spec-language/FR-1095, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-127, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-951, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/ADR-021, type: depends_on }
@@ -45,7 +45,7 @@ count, collision bound and inconclusive record of FR-126-AC-33.
 
 ## Dependencies
 
-- [FR-1070](./FR-1070-qualify-packed-finite-gpu-exploration.md)
+- [FR-1095](./FR-1095-qualify-packed-finite-gpu-exploration.md)
 - [FR-124](./FR-124-declare-intended-terminal-states-and-derive-deadlock-freedom.md)
 - [FR-127](./FR-127-settle-a-model-check-verdict-as-a-terminal-record.md)
 - [FR-951](./FR-951-certify-and-replay-an-en-1-invariant-item.md)

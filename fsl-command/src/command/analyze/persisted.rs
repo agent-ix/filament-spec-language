@@ -15,8 +15,11 @@ use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
 use fsl_eval::context::EvalContext;
 use fsl_replay::planner::{read_analyze_record, ResultEntryRefusal};
-use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
-use fsl_route::ProviderOrigin;
+use fsl_replay::{
+    Certification, CrossCheck, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue,
+};
+use fsl_replay_base::proof_result::TerminalRecord as ObservedTerminalRecord;
+use fsl_route::{BackendDescriptor, ProviderOrigin, ProviderParty};
 use serde::{Deserialize, Serialize};
 use serde_json::{value::RawValue, Value};
 
@@ -841,6 +844,33 @@ struct ReadItem {
     notes: Option<Value>,
 }
 
+/// Retain the comparison only after the persisted primary result has passed
+/// its own request binding and any required certificate check.
+#[implements("FR-621-AC-49", "FR-290-AC-16")]
+fn retain_cross_check(
+    record: ObservedTerminalRecord,
+    provider: &BackendDescriptor,
+    wire: &Value,
+) -> Result<ObservedTerminalRecord, AnalyzeReadError> {
+    const POINTER: &str = "/items/record/cross_check";
+    if !is_linked_smt_provider(provider) {
+        return Err(AnalyzeReadError::Unsupported(POINTER));
+    }
+    if !wire.is_object() {
+        return Err(AnalyzeReadError::Context(POINTER));
+    }
+    let check = CrossCheck::deserialize(wire)?;
+    record
+        .with_observed_smt_cross_check(check)
+        .ok_or(AnalyzeReadError::Context(POINTER))
+}
+
+fn is_linked_smt_provider(provider: &BackendDescriptor) -> bool {
+    provider.origin() == ProviderOrigin::Linked
+        && provider.party() == ProviderParty::FirstParty
+        && !provider.obligation_forms().is_empty()
+}
+
 /// Finalize from actual retained engine owners before exposing a command failure.
 /// The caller prepared `storage` before executing the original computation.
 #[implements("FR-621-AC-42")]
@@ -1495,6 +1525,7 @@ impl<'a> AnalyzeReadContext<'a> {
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-33", "FR-621-AC-36")]
     #[implements("FR-621-AC-38")]
+    #[implements("FR-621-AC-50")]
     #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
     fn validate(
         &self,
@@ -1573,7 +1604,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .enumerate()
         {
             self.check_cancel()?;
-            let read: ReadItem = serde_json::from_value(item.clone())?;
+            let mut read: ReadItem = serde_json::from_value(item.clone())?;
             if expected["request_index"].as_u64() != Some(read.request_index)
                 || read.claim_name.as_ref() != self.selection.claim_names().get(position)
                 || graph.structural_value_bounded(&read.request, ctx.bounds(), ctx.builder())?
@@ -1599,6 +1630,22 @@ impl<'a> AnalyzeReadContext<'a> {
             let kind = expected["kind"]
                 .as_str()
                 .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
+            let accounting = document.accounting(position);
+            if accounting.is_some_and(|accounting| accounting.cross_check_tool().is_some())
+                && !(is_linked_smt_provider(provider)
+                    && matches!(
+                        kind,
+                        "value-validity" | "temporal-satisfaction" | "refinement"
+                    ))
+            {
+                return Err(AnalyzeReadError::Unsupported(
+                    "/items/accounting/cross_check_tool",
+                ));
+            }
+            let cross_check = read
+                .record
+                .as_object_mut()
+                .and_then(|members| members.remove("cross_check"));
             let entry = read_analyze_record(
                 &read.record,
                 read.request_index,
@@ -1620,7 +1667,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 search,
                 record.value(),
                 &item["accounting"],
-                document.accounting(position),
+                accounting,
             )?;
             if record.value().category().as_str() != read.category {
                 return Err(AnalyzeReadError::Context("/items/category"));
@@ -1669,6 +1716,10 @@ impl<'a> AnalyzeReadContext<'a> {
                     return Err(AnalyzeReadError::Context("/items/record/result"));
                 }
             }
+            let record = match cross_check {
+                Some(wire) => retain_cross_check(record, provider, &wire)?,
+                None => record,
+            };
             if let TerminalValue::Refuted = record.value() {
                 if kind != "value-validity"
                     || read
@@ -1856,7 +1907,7 @@ impl<'a> AnalyzeReadContext<'a> {
             if assignment.parameter != parameter.node() {
                 return Err(AnalyzeReadError::Context("/items/counterexample/parameter"));
             }
-            values.push(assignment_value(&assignment.value, ctx)?);
+            values.push(assignment_value(&assignment.value, parameter, ctx)?);
         }
         let (verdict, cases) = target
             .evaluate_with_case_budget(&values, ctx, *remaining)
@@ -1908,22 +1959,64 @@ pub(super) fn replay_stop(stop: fsl_replay_base::outcome::Stop) -> AnalyzeReadEr
     }
 }
 
+#[implements("FR-1065-AC-11")]
 fn assignment_value(
     value: &fsl_replay::WitnessValue,
+    parameter: &fsl_replay::value_check::TargetParameter,
     ctx: &EvalContext<'_>,
 ) -> Result<filament_exact::Value, AnalyzeReadError> {
-    match value {
-        fsl_replay::WitnessValue::Boolean(value) => Ok(filament_exact::Value::Boolean(*value)),
-        fsl_replay::WitnessValue::Integer(value) => Ok(filament_exact::Value::Integer(
-            filament_exact::Integer::parse_canonical(
+    use filament_exact::{Integer, Outcome, Value};
+    use fsl_replay::WitnessValue;
+
+    let invalid = || AnalyzeReadError::Context("/items/counterexample/value");
+    let integer = |value: &WitnessValue| -> Result<Integer, AnalyzeReadError> {
+        match value {
+            WitnessValue::Integer(value) => Ok(Integer::parse_canonical(
                 &value.to_string(),
                 ctx.bounds(),
                 ctx.builder(),
-            )?,
-        )),
-        fsl_replay::WitnessValue::ExactInteger(value) => Ok(filament_exact::Value::Integer(
-            value.checked_copy(ctx.bounds(), ctx.builder())?,
-        )),
+            )?),
+            WitnessValue::ExactInteger(value) => {
+                Ok(value.checked_copy(ctx.bounds(), ctx.builder())?)
+            }
+            _ => Err(invalid()),
+        }
+    };
+    if let Some(declared) = parameter.integer_set() {
+        let WitnessValue::Set(values) = value else {
+            return Err(invalid());
+        };
+        let [element] = values.as_slice() else {
+            return Err(invalid());
+        };
+        let element = Value::Integer(integer(element)?);
+        if declared
+            .bound()
+            .is_some_and(|bound| bound.violation(1).is_some())
+            || !declared
+                .element()
+                .admits(&element, ctx.bounds(), ctx.builder())?
+        {
+            return Err(invalid());
+        }
+        let _elements = ctx
+            .builder()
+            .reserve(filament_exact::length_amount(std::mem::size_of::<Value>()))?;
+        return match filament_exact::form_collection(
+            declared,
+            vec![element],
+            ctx.bounds(),
+            ctx.builder(),
+        ) {
+            Outcome::Completed(value) => Ok(value),
+            Outcome::Stopped(stop) => Err(stop.into()),
+        };
+    }
+    match value {
+        WitnessValue::Boolean(value) => Ok(Value::Boolean(*value)),
+        WitnessValue::Integer(_) | WitnessValue::ExactInteger(_) => {
+            integer(value).map(Value::Integer)
+        }
         _ => Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
     }
 }
@@ -1938,6 +2031,76 @@ struct ExpectedGap {
 struct ExpectedAggregate {
     status: &'static str,
     gaps: Vec<ExpectedGap>,
+}
+
+#[cfg(test)]
+mod cross_check_tests {
+    use super::*;
+    use filament_checked::model::capability::Capability;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay::{CrossCheckVerdict, ProofBasis};
+    use fsl_route::{Candidate, Mode, ObligationForm};
+
+    #[test]
+    #[ix_trace_rs::trace("FR-621-AC-49")]
+    fn persisted_uncertified_comparison_preserves_the_agreeing_primary() {
+        let backend = BackendId::new("linked-smt");
+        let provider = BackendDescriptor::new(
+            Candidate::new(backend.clone()),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [(Capability::ValueValidity, Mode::Unbounded)],
+            None,
+            None,
+        )
+        .unwrap()
+        .with_obligation_forms([ObligationForm::Quantification]);
+        let index = RequestIndex::new(4);
+        let proved = || {
+            ObservedTerminalRecord::proved_by_provider(
+                index, backend.clone(), Certification::Uncertified,
+            )
+        };
+        let agreeing = serde_json::json!({"tool": "z3", "verdict": "proved"});
+        let checked = retain_cross_check(proved(), &provider, &agreeing).unwrap();
+        assert_eq!(checked.request_index(), index);
+        assert_eq!(checked.backend(), Some(&backend));
+        assert_eq!(
+            checked.value().proof_view(),
+            Some((
+                &ProofBasis::Inductive { depth: 0 },
+                Certification::Uncertified,
+            )),
+        );
+        assert_eq!(
+            checked.cross_check(),
+            Some(&CrossCheck {
+                tool: "z3".to_owned(),
+                verdict: CrossCheckVerdict::Proved,
+            }),
+        );
+
+        for wire in [
+            serde_json::json!({"tool": "z3", "verdict": "refuted"}),
+            serde_json::json!({"tool": "z3", "verdict": "inconclusive"}),
+            serde_json::json!({"tool": "z3", "verdict": "unsupported"}),
+            serde_json::json!({"tool": "cvc5", "verdict": "proved"}),
+            serde_json::json!({"tool": "z3"}),
+            serde_json::json!({"tool": "z3", "verdict": "proved", "version": "4.16.0"}),
+            serde_json::json!(["z3", "proved"]),
+            Value::Null,
+        ] {
+            assert!(
+                retain_cross_check(proved(), &provider, &wire).is_err(),
+                "{wire}",
+            );
+        }
+        let failed = ObservedTerminalRecord::failed(index, backend.clone());
+        assert!(retain_cross_check(failed, &provider, &agreeing).is_err());
+        assert!(
+            retain_cross_check(proved(), &provider.with_obligation_forms([]), &agreeing).is_err(),
+        );
+    }
 }
 
 #[cfg(test)]

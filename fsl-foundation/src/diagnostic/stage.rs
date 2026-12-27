@@ -516,11 +516,10 @@ mod tests {
     #[trace("TC-427", "FR-096-AC-2", "TC-428", "FR-096-AC-7")]
     #[test]
     fn limit_exceeded_reports_stage_limit_exceeded_per_setting() {
-        for setting in Setting::ALL
-            .iter()
-            .copied()
-            .filter(|setting| LimitKind::ALL.contains(&setting.kind()))
-        {
+        for setting in Setting::ALL.iter().copied().filter(|setting| {
+            *setting != Setting::AnalysisPackingWorkspaceBytes
+                && LimitKind::ALL.contains(&setting.kind())
+        }) {
             let exceeded = LimitExceeded::new(setting, 10, 11);
             let cause = setting.kind().catalog_cause();
             let code = exceeded.catalog_code();

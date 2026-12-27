@@ -1101,6 +1101,68 @@ enum ModelLiveReconstruction {
     CanonicalKey(Vec<u8>),
 }
 
+#[cfg(test)]
+mod checkpoint_tests {
+    use super::*;
+    use crate::counter::{self, CounterStarts as _};
+    use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::test_route::with_ctx;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-1417", "FR-126-AC-32", "FR-101-AC-22")]
+    fn anchored_legacy_checkpoints_keep_provenance_with_a_tight_identity_allowance() {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = documents.start("initial", &[("a", 1)]);
+        let subject = counter::subject(&package, &documents, vec![initial], &["a"]);
+
+        with_ctx(|ctx| {
+            let system = ModelSystem::new(subject.simulation, ctx).expect("admitted model");
+            let state = system.try_initial(ctx).expect("admitted anchor").remove(0);
+            let identity = IdentityLimits::default();
+            let (bytes, key) = system
+                .state_key(&state, identity, ctx)
+                .expect("canonical key");
+            let tight = IdentityLimits {
+                input_bytes: u64::try_from(bytes.len() - 1).expect("fixture key length"),
+                ..identity
+            };
+            assert!(
+                system
+                    .restore_state_key_for_reconstruction(&bytes, tight, ctx)
+                    .is_err(),
+                "the ordinary canonical decoder is denied at this boundary",
+            );
+
+            let spill = RetainedTransitionSystem::reconstruction_with_identity(
+                &system, &state, identity, ctx,
+            )
+            .expect("the exact spill hook captures its checkpoint");
+            assert!(matches!(
+                spill,
+                super::super::graph::ModelReconstruction::Packed(_)
+            ));
+            let liveness = LiveSubject::reconstruction(&system, &state, &key, ctx)
+                .expect("the liveness hook captures its checkpoint");
+            assert!(matches!(liveness, ModelLiveReconstruction::Packed(_)));
+            for restored in [
+                RetainedTransitionSystem::restore_with_identity(&system, &spill, tight, ctx),
+                LiveSubject::restore_reconstruction(&system, &liveness, &key, tight, ctx),
+            ] {
+                let restored = restored.expect("the original checkpoint restores");
+                assert_eq!(restored.provenance(), state.provenance());
+                assert_eq!(
+                    restored.required_anchor().unwrap(),
+                    state.required_anchor().unwrap()
+                );
+                assert_eq!(system.state_key(&restored, identity, ctx).unwrap().0, bytes);
+            }
+        });
+    }
+}
+
 impl<M> LiveSubject for ProtocolSystem<'_, M>
 where
     M: MemoryModel + Sync,

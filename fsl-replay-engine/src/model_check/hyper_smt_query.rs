@@ -3,7 +3,10 @@
 //! query it returns. Its request and the identity of the product a query
 //! encodes are in `hyper_smt_outcome`.
 
-use fsl_eval::smt::{encode_hyper_script, HyperScriptRequest, SmtEncodingRefusal, SmtQueryKind};
+use fsl_eval::{
+    context::EvalContext,
+    smt::{encode_hyper_script, HyperScriptRequest, SmtEncodingRefusal, SmtQueryKind},
+};
 
 use fsl_replay_base::model_check::hyper_smt_outcome::{HyperProductIdentity, HyperQueryRequest};
 
@@ -37,7 +40,25 @@ pub fn encode_hyper_query(
 ) -> Result<HyperQuery, SmtEncodingRefusal> {
     let mut ctx =
         fsl_replay_spine::route::route_ctx(request.bounds, filament_eval::StorageLimits::default());
-    let product = HyperProductIdentity::of(&request, &mut ctx)?;
+    encode_hyper_query_in(request, kind, &mut ctx)
+}
+
+/// Encode the same FR-315 query under an existing admitted execution owner.
+///
+/// # Errors
+///
+/// Returns the original native refusal without a partial query.
+pub fn encode_hyper_query_in(
+    request: HyperQueryRequest<'_>,
+    kind: SmtQueryKind,
+    ctx: &mut EvalContext<'_>,
+) -> Result<HyperQuery, SmtEncodingRefusal> {
+    if !std::ptr::eq(request.bounds, ctx.bounds()) {
+        return Err(SmtEncodingRefusal::fault(
+            "the hyper query uses its admitted bounds",
+        ));
+    }
+    let product = HyperProductIdentity::of(&request, ctx)?;
     let HyperQueryRequest {
         clause,
         subjects,
@@ -50,7 +71,7 @@ pub fn encode_hyper_query(
         clause: evaluator_clause,
         subjects,
         instance,
-        ctx: &mut ctx,
+        ctx,
         encoding,
         kind,
     })?;

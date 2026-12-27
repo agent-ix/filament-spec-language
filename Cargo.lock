@@ -992,7 +992,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-model"
 version = "0.1.3"
-source = "git+https://github.com/agent-ix/filament-contract-ir?rev=2e6525160771427e29b069112d42284f45d5de66#2e6525160771427e29b069112d42284f45d5de66"
+source = "git+https://github.com/agent-ix/filament-contract-ir?rev=3fa43996a7ff58abd5fe9ff7c1e58924b9c7ca66#3fa43996a7ff58abd5fe9ff7c1e58924b9c7ca66"
 dependencies = [
  "filament-canonical",
  "filament-exact",
@@ -1156,7 +1156,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.2.2"
-source = "git+https://github.com/agent-ix/filament-specification?rev=a204d7d00338904ef3b81ed2a778341b4e3dea64#a204d7d00338904ef3b81ed2a778341b4e3dea64"
+source = "git+https://github.com/agent-ix/filament-specification?rev=be182ea885637e6cea5152fb66f8a3693a717bc7#be182ea885637e6cea5152fb66f8a3693a717bc7"
 dependencies = [
  "ix-trace-rs",
  "serde_json",
@@ -1165,7 +1165,7 @@ dependencies = [
 [[package]]
 name = "filament-verification-contracts"
 version = "0.3.2"
-source = "git+https://github.com/agent-ix/filament-verification-contracts?rev=e0ce4ffcb2f9e04d857ed0d664ae712216e7aab4#e0ce4ffcb2f9e04d857ed0d664ae712216e7aab4"
+source = "git+https://github.com/agent-ix/filament-verification-contracts?rev=29389d6335599f8eabb20b78009e0fa4e31899fd#29389d6335599f8eabb20b78009e0fa4e31899fd"
 dependencies = [
  "filament-canonical",
  "filament-specification-qualification",
@@ -1823,6 +1823,36 @@ dependencies = [
  "serde_json",
  "thiserror",
  "toml",
+]
+
+[[package]]
+name = "fsl-gpu"
+version = "0.1.0"
+dependencies = [
+ "filament-exact",
+ "ix-trace-rs",
+ "libloading",
+ "rayon",
+ "thiserror",
+]
+
+[[package]]
+name = "fsl-gpu-plan"
+version = "0.1.0"
+dependencies = [
+ "filament-eval",
+ "filament-exact",
+ "filament-semantic-value",
+ "fsl-bench",
+ "fsl-cst",
+ "fsl-eval",
+ "fsl-foundation",
+ "fsl-gpu",
+ "fsl-plan",
+ "fsl-semantics",
+ "ix-trace-rs",
+ "rayon",
+ "thiserror",
 ]
 
 [[package]]

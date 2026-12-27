@@ -43,8 +43,10 @@ settlement, not the solver.
    Repeat each call.
 2. Hand CG's SMT map, for `always holds(c.value <= 3)` over `Counter`: step
    1's `max_constants` 7 refusal as the item's next query; an
-   `InductionBase{depth: 1}` stop at `max_solver_steps` 1; one at
-   `max_solver_time` 1; the step-limit stop with the cancellation handle
+   `InductionBase{depth: 1}` step stop at `max_solver_steps` 1 with a
+   measured needed count of 2; the same stop with no measured count; a
+   time stop at `max_solver_time` 1 with no measured needed duration;
+   the step-limit stop with the cancellation handle
    tripped; the step-limit stop with the backend's own wall clock expired;
    and a solver `unknown` with no limit reached. Compute the request
    identity of two requests that differ only in `max_solver_time`, and of
@@ -81,8 +83,10 @@ Tag the tests `#[trace("TC-1250", "<criterion id>")]`.
 - Step 2: `Incomplete(LimitReached{SmtMaxConstants, 7,
   smt_encoding.max_constants})`, not `unsupported`, with the encoding limits
   stated on the record; `LimitReached{max_solver_steps, 1,
-  smt.max_solver_steps}`; `LimitReached{max_solver_time, 1,
-  smt.max_solver_time}`; `Cancelled{source}`; `TimedOut`;
+  smt.max_solver_steps}` with exact needed count 2; the same result with
+  `needed` omitted when no count was observed;
+  `LimitReached{max_solver_time, 1, smt.max_solver_time}` with `needed`
+  omitted; `Cancelled{source}`; `TimedOut`;
   `InductionNotClosed{depth: 1}`. The `max_solver_time` pair has equal
   identities and the `max_solver_steps` pair different ones (FR-315-AC-41).
 - Step 3: `LimitReached{max_solver_steps, 1000, smt.max_solver_steps}` and

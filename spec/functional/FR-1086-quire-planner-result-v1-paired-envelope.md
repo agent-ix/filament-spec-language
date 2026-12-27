@@ -1,10 +1,10 @@
 ---
-id: FR-1061
+id: FR-1086
 title: "Pair a planner settlement request with its result"
 type: data_schema
 object: data_schema
 ---
-# [FR-1061] quire.planner-result/v1
+# [FR-1086] quire.planner-result/v1
 
 ## Properties
 

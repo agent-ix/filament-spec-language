@@ -91,50 +91,85 @@ pub(super) fn free_symbols(term: &Term, bound: &mut Vec<Rc<str>>, free: &mut Has
 }
 
 // ---------------------------------------------------------------------
-// term_nodes
+// ExpandedNodes
 // ---------------------------------------------------------------------
 
-struct Nodes;
-
-struct NodesFrame<'t> {
-    rest: slice::Iter<'t, Rc<Term>>,
-    sum: u64,
+/// Expanded term sizes without walking a shared alias once per occurrence.
+/// Keep each cached term alive so its allocation identity cannot be reused.
+pub(super) struct ExpandedNodes<'a, 'ctx> {
+    ctx: &'a EvalContext<'ctx>,
+    counts: HashMap<*const Term, (Rc<Term>, u128)>,
 }
 
-impl<'t> Fold<'t> for Nodes {
-    type Node = &'t Term;
-    type Frame = NodesFrame<'t>;
-    type Out = u64;
-
-    fn enter(&mut self, term: &'t Term) -> Entered<NodesFrame<'t>, u64> {
-        match term {
-            Term::App(..) | Term::Binder { .. } => Entered::Node(NodesFrame {
-                rest: kids(term),
-                sum: 0,
-            }),
-            Term::Symbol(_) | Term::Number { .. } | Term::Other(_) => Entered::Leaf(1),
+impl<'a, 'ctx> ExpandedNodes<'a, 'ctx> {
+    pub(super) fn new(ctx: &'a EvalContext<'ctx>) -> Self {
+        Self {
+            ctx,
+            counts: HashMap::new(),
         }
+    }
+
+    /// Each reference contributes the full size of the term it names.
+    #[implements("FR-314-AC-21", "FR-356-AC-5")]
+    pub(super) fn count(&mut self, term: &Rc<Term>) -> Result<u128, Interrupt> {
+        run(self, term)
+    }
+
+    fn retain(&mut self, term: &Rc<Term>, count: u128) -> Result<u128, Interrupt> {
+        self.counts.try_reserve(1).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes: self
+                    .counts
+                    .len()
+                    .saturating_add(1)
+                    .saturating_mul(size_of::<(*const Term, (Rc<Term>, u128))>()),
+            })
+        })?;
+        self.counts.insert(Rc::as_ptr(term), (term.clone(), count));
+        Ok(count)
+    }
+}
+
+pub(super) struct NodesFrame<'t> {
+    term: &'t Rc<Term>,
+    rest: slice::Iter<'t, Rc<Term>>,
+    sum: u128,
+}
+
+impl<'t> Fold<'t> for ExpandedNodes<'_, '_> {
+    type Node = &'t Rc<Term>;
+    type Frame = NodesFrame<'t>;
+    type Out = Result<u128, Interrupt>;
+
+    fn enter(&mut self, term: Self::Node) -> Entered<Self::Frame, Self::Out> {
+        if let Err(stop) = poll(self.ctx) {
+            return Entered::Leaf(Err(stop));
+        }
+        if let Some((_, count)) = self.counts.get(&Rc::as_ptr(term)) {
+            return Entered::Leaf(Ok(*count));
+        }
+        Entered::Node(NodesFrame {
+            term,
+            rest: kids(term),
+            sum: 1,
+        })
     }
 
     fn advance(
         &mut self,
-        frame: &mut NodesFrame<'t>,
-        child: Option<u64>,
-    ) -> Advance<&'t Term, u64> {
-        if let Some(count) = child {
-            frame.sum = frame.sum.saturating_add(count);
+        frame: &mut Self::Frame,
+        child: Option<Self::Out>,
+    ) -> Advance<Self::Node, Self::Out> {
+        match child {
+            Some(Ok(count)) => frame.sum = frame.sum.saturating_add(count),
+            Some(Err(stop)) => return Advance::Return(Err(stop)),
+            None => {}
         }
         match frame.rest.next() {
-            Some(child) => Advance::Descend(&**child),
-            None => Advance::Return(frame.sum.saturating_add(1)),
+            Some(child) => Advance::Descend(child),
+            None => Advance::Return(self.retain(frame.term, frame.sum)),
         }
     }
-}
-
-/// The number of nodes of `term`, saturating.
-#[implements("FR-356-AC-5")]
-pub(super) fn term_nodes(term: &Term) -> u64 {
-    run(&mut Nodes, term)
 }
 
 // ---------------------------------------------------------------------
@@ -897,7 +932,7 @@ pub(super) fn evaluate_integer(term: &Term, route: &dyn Route) -> Result<Option<
     run(&mut Evaluate { route }, term)
 }
 
-/// Evaluate Boolean literals, their negation and closed non-strict integer comparisons.
+/// Evaluate the checked Boolean literal expressions and closed integer relations.
 #[implements("FR-314-AC-21")]
 pub(super) fn evaluate_boolean(term: &Term, route: &dyn Route) -> Result<Option<bool>, Stop> {
     let literal = |term: &Term| match term {
@@ -909,18 +944,33 @@ pub(super) fn evaluate_boolean(term: &Term, route: &dyn Route) -> Result<Option<
     };
     match (op(operator), arguments.as_slice()) {
         (Some(Op::Not), [operand]) => Ok(literal(operand).map(|value| !value)),
-        (Some(operator @ (Op::Le | Op::Ge)), [left, right]) => {
+        (Some(operator @ (Op::Eq | Op::Le | Op::Ge)), [left, right]) => {
             let Some(left) = evaluate_integer(left, route)? else {
                 return Ok(None);
             };
             let Some(right) = evaluate_integer(right, route)? else {
                 return Ok(None);
             };
-            Ok(Some(if operator == Op::Le {
-                left <= right
-            } else {
-                left >= right
+            Ok(Some(match operator {
+                Op::Eq => left == right,
+                Op::Le => left <= right,
+                _ => left >= right,
             }))
+        }
+        (Some(operator @ (Op::And | Op::Or)), [_, _, ..]) => {
+            let conjunction = operator == Op::And;
+            let mut result = conjunction;
+            for argument in arguments {
+                let Some(value) = literal(argument) else {
+                    return Ok(None);
+                };
+                result = if conjunction {
+                    result && value
+                } else {
+                    result || value
+                };
+            }
+            Ok(Some(result))
         }
         _ => Ok(None),
     }

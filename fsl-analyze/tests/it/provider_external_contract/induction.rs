@@ -226,7 +226,7 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
     ));
     assert!(matches!(
         result.records[7].value(),
-        TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
     ));
     assert!(matches!(
         result.records[8].value(),

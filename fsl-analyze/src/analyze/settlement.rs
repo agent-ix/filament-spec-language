@@ -83,6 +83,8 @@ pub(crate) fn settle_product_refusal(
             },
             refusal @ (NotSimulated::GeneratorMismatch { .. }
             | NotSimulated::EmptyInitial
+            | NotSimulated::Workers
+            | NotSimulated::ParallelWorkspace { .. }
             | NotSimulated::KeyEncoding(_)) => {
                 ExactProbBuildIssue::Failed(refusal.catalog_code().unwrap_or(CatalogCode::new(
                     "runtime_invariant",

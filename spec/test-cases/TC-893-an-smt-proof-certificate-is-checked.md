@@ -66,17 +66,25 @@ Scope: FR-314-AC-1 to FR-314-AC-4, FR-314-AC-9, FR-314-AC-10 to FR-314-AC-21, an
    total.
 9. Check `hole`, `lia_generic` and `rare_rewrite` with an unknown name and
    confirm each is `Unverifiable`. Check each of the FR-314-AC-21 named
-   rewrites with a valid instance and a false instance; additionally check
-   `arith-leq-norm` with a declared Int bound, a different bound on the
-   incremented side, a compound bound, and a Real bound. Also check that an
-   active anchor shadowing either global Int operand as Real leaves the
-   rewrite undecided at its command. Check another
+   rewrites with a valid instance and a false instance. For
+   `bool-eq-false`, forge the polarity, substitute an Int operand, and
+   supply an unknown argument. For `eq-symm`, exercise named operands and
+   reversed orientation, then substitute an operand, mismatch the argument
+   sorts, and supply an unknown argument. Check both rules in a nonempty
+   anchor context. Check `arith-leq-norm` with a declared Int bound and
+   compound Int bounds such as `(+ x 1)` and `(* -1 x)`, then give an
+   incorrect incremented bound, a compound Real bound, and an unknown
+   operand. Check that an active anchor shadowing either global Int operand
+   as Real leaves the rewrite undecided at its command. Check another
    arithmetic rewrite over Real, and `bool-double-not-elim` with an Int-sorted
    argument. Check `evaluate` with exact
    integer-literal `+`, `-` and `*` expressions, a false equality and an
    unsupported non-literal expression. Check both outcomes of closed
-   comparison and literal Boolean negation under `evaluate`. Check
-   `aci_simp` with an accepted associative/commutative/idempotent/identity
+   comparison, closed Int equality, literal Boolean negation and literal
+   `and` and `or` under `evaluate`. Alter the claimed literal result, mix
+   a numeric operand into a junction, and replace a Boolean literal with
+   an unevaluated symbol even if an earlier operand determines the truth.
+   Check `aci_simp` with an accepted associative/commutative/idempotent/identity
    example and a false example. Check the binary false-operand cases of
    `and_simplify` and `implies_simplify`, then alter their result.
    Exercise `symm` with a named equality alias, a changed operand, a
@@ -158,6 +166,14 @@ existing `TC-893` and criterion tags on the checker and settlement tests.
   Neither wrong assumptions nor truncated proof bytes establish a refutation.
   Changing a padded closing clause or its discharge is `ProofStepInvalid`
   at that closing command.
+- Step 9: the new exact rewrite and evaluation instances are checked.
+  Forged polarity, an operand substitution within the supported sort,
+  an incorrect incremented bound and an incorrect literal result are
+  `ProofStepInvalid` at their commands. Reversing a valid equality's
+  orientation preserves acceptance. Unsupported sorts, symbols and anchor
+  contexts never establish verification. A junction containing an
+  unevaluated operand remains unchecked even when its truth would follow
+  from another operand.
 - Step 10: the Counter item is `proved`, `Certified`; its `certificate` member
   has `checker` exactly `smt-proof` and `accepted` `true`.
 - Step 11: the four-command proof is `ProofStepInvalid` at command 0 and its
