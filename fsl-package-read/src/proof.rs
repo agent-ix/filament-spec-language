@@ -2,13 +2,17 @@
 //! Reader-owned proof selections and authenticated local protocol targets.
 
 use filament_contract_model::{
-    CapabilityKind, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2,
-    CheckedSemanticNodeV2, CheckedTerm, FunctionForm, ProtocolForm, RequirementItemRow,
+    CapabilityKind, CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole,
+    CheckedOperationReadErrorCode, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    FunctionForm, ProtocolForm, RequirementItemRow,
 };
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 pub use fsl_proof_ir::term::Occurrence;
+pub use invariant_members::{InvariantProofMember, InvariantProofMembers};
+
+mod invariant_members;
 mod protocol_targets;
 
 /// The authenticated checked subject of a proof. The request owner lends
@@ -226,6 +230,26 @@ pub enum ProofSelectionRefusal {
     /// This row does not select the supplied original claim and capability.
     #[error("the requirement row does not match the original occurrence and capability")]
     WrongRequirement,
+    /// The checked requirement does not name an operation-contract invariant.
+    #[error("the proof occurrence is not an operation-contract invariant")]
+    WrongInvariantOccurrence,
+    /// The selected occurrence is not an authored state-constraint claim.
+    #[error("the selected occurrence is not a state-constraint claim")]
+    WrongConstraintOccurrence,
+    /// The selected state constraint belongs to another state context.
+    #[error("the selected state constraint has a different context from the invariant")]
+    WrongConstraintContext,
+    /// A state constraint used in invariant preservation cannot name an execution point.
+    #[error("the selected state constraint names an execution point")]
+    ConstraintExecutionPoint,
+    /// The original checked model could not supply the complete operation census.
+    #[error("the invariant operation census for {context:?} was refused: {code:?}")]
+    InvariantOperationCensus {
+        /// The reader's typed reason for refusing the census.
+        code: CheckedOperationReadErrorCode,
+        /// The context the checked reader attempted to inspect.
+        context: CheckedNodeId,
+    },
     /// The original occurrence does not select a checked protocol carrier.
     #[error("the proof occurrence is not a protocol-reference carrier")]
     WrongProtocolOccurrence,

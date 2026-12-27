@@ -28,6 +28,7 @@ use super::{BoundItem, ExportRefusal, InvariantOperationBinding};
 use crate::CheckedPackage;
 
 mod backend_routes;
+mod proof_members;
 
 /// Bounds and a storage owner generous enough for every test input.
 fn limits() -> (Bounds, StorageBudget) {
@@ -72,8 +73,12 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 
 /// The unit with `clauses` against the fixture package, checked and linked.
 fn package(clauses: &str) -> CheckedPackage {
+    package_in_domain(clauses, &fixture::document())
+}
+
+fn package_in_domain(clauses: &str, domain: &serde_json::Value) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let document = serde_json::to_vec(domain).expect("the fixture serializes");
     let (bounds, storage) = limits();
     let packages =
         fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
