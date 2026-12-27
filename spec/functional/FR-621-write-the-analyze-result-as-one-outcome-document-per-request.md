@@ -475,6 +475,26 @@ certification nor replace any primary check or request binding. A comparison
 on a result or provider outside this scope SHALL refuse through the same
 reader.
 
+The writer SHALL retain FR-950's admitted alternate tool in the result-settled
+item's existing FSpec FR-331 `accounting.cross_check_tool`. This member uses
+the closed `ToolRecord` object. The recorded name SHALL be `z3`, with the
+actual checked version. The member SHALL remain on an eligible result when
+the comparison disagrees, a solver stops or fails after launch, or a later
+caller cancellation replaces the terminal result after that execution. An
+item with no admitted alternate query start or a disposition SHALL omit the
+member. Its presence neither establishes a comparison verdict nor changes
+the primary tool, terminal category, certification or evidence checks.
+
+The strict reader SHALL retain a present `cross_check_tool` value after
+admitting the existing accounting identity and the closed object. A
+persisted reader SHALL also require the original item to select an admitted
+first-party linked SMT provider as in FR-950. It SHALL treat the recorded
+tool as an observation of that invocation and SHALL require the same
+independent primary checks that apply to the document without the member.
+It SHALL accept an otherwise supported older document that omits the
+member. A null, array, malformed object, foreign provider or attribution
+on disposition accounting SHALL refuse.
+
 ### Authored integer induction
 
 A certified proof of the mathematical integer induction in FR-1064 SHALL
@@ -686,6 +706,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-47 | An explicit-state item that its deadline cuts off gives record `incomplete` with cause `cancelled` and source `deadline`, and `exploration` with the states and transitions its engine had reached. A candidate-limited item keeps its typed limit and its own counts, including when another claim shares its model expansions. An item whose engine returned no counts has no `exploration`. | Test (TC-1581) |
 | FR-621-AC-48 | An accepted authored induction certificate round-trips from checked source and compiled package with basis `inductive` depth zero. Removing either part or substituting the scope, another query, a malformed proof, extra fields, or an unchecked rule does not authorize a certified result. | Test |
 | FR-621-AC-49 | A supported first-party linked SMT proof round-trips with its exact `cross_check` and primary proof basis and certification. Cover an uncertified proof with Z3 agreement and a certified authored induction from checked source and compiled package with a Z3 `inconclusive` comparison. An extra or missing member, another tool, an unknown verdict, an uncertified proved result with a disagreeing verdict, a comparison on a non-proved result, or a foreign provider refuses. A changed request or rejected primary certificate continues to refuse with the comparison present. | Test |
+| FR-621-AC-50 | Native result accounting exposes the exact alternate tool name and version when the selected linked SMT item starts a Z3 query. A checked proof, a disagreement and a post-launch stop retain it without changing the primary terminal or certification. An otherwise supported stored result reads back with the same typed tool record. Omitted older values remain absent. A null, positional array, extra or missing member, empty version, another tool, process provider, or disposition attribution refuses. A later caller cancellation retains the alternate tool only for an admitted query start. | Test |
 
 ## Dependencies
 

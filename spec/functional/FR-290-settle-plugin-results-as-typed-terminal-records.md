@@ -132,6 +132,13 @@ member and `CrossCheckDisagreement` as its `cross-check-disagreement{tool,
 primary, cross_check}` cause (STD-423). The cross-check never changes a
 certification.
 
+The admitted alternate tool identity from FR-950 SHALL remain in the item's
+FR-621 accounting when a query starts, including a query that stops or whose
+comparison has no terminal verdict. Its presence SHALL leave the table's
+verdict, certification and evidence checks intact. A later query failing to
+start can leave the comparison absent while accounting preserves an earlier
+query's actual tool.
+
 ### Reading a plugin result member
 
 The driver holds a plugin's FR-331 result as wire JSON. `fsl-replay` gives it
