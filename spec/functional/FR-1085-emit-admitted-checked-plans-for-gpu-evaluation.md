@@ -26,6 +26,10 @@ retain signed 64-bit values. Integer ordering accepts two defined register
 operands and writes a Boolean. Each transfer preserves its slot kinds and
 places an integer only in an interval containing its source interval. Branches
 and returns read defined Boolean slots.
+For the signed target, the shared lowerer may place an exact integer literal
+that fits signed 64 bits in a singleton register when it supplies a checked
+integer ordering operand, directly or through a conditional arm. Other exact
+values retain their ordinary representations and the target refuses handles.
 A rejected root names its unsupported plan construct before any device
 module is loaded. Plan transfers preserve the order and parallel assignment
 of block arguments.

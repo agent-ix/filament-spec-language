@@ -251,12 +251,14 @@ impl WordKernel {
         if graph.function_identity_at(function).is_none() {
             return Err(PlanRefusal::UnknownFunction(function).into());
         }
-        let lowered = fsl_plan::lower(
-            graph,
-            &[Root::Function(function)],
-            fsl_plan::coverage(),
-            meter,
-        )?;
+        let roots = [Root::Function(function)];
+        let coverage = fsl_plan::coverage();
+        let lowered = match mode {
+            InputMode::Boolean => fsl_plan::lower(graph, &roots, coverage, meter),
+            InputMode::Signed => {
+                fsl_plan::lower_with_signed_order_literals(graph, &roots, coverage, meter)
+            }
+        }?;
         let result = lowered
             .roots
             .into_iter()
@@ -338,10 +340,11 @@ impl PreparedWordKernel {
             max_device_bytes,
             cancel,
         )?;
+        let output = validate_output(input.len(), output)?;
         if let Some(cause) = cancel.cause() {
             return Err(GpuError::Cancelled(cause).into());
         }
-        validate_output(input.len(), output)
+        Ok(output)
     }
 }
 

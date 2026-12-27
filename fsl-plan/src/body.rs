@@ -62,6 +62,18 @@ pub fn lower_body<'g>(
     ops: &mut Vec<Operation<KernelOp<'g>>>,
     meter: &mut PrepareSteps<'_>,
 ) -> Result<Function, BodyFailure> {
+    lower_body_with_order_literals(body, params, result, call_target, ops, meter, false)
+}
+
+pub(crate) fn lower_body_with_order_literals<'g>(
+    body: CheckedNode<'g>,
+    params: &[Option<Rep>],
+    result: Rep,
+    call_target: &dyn Fn(usize) -> Option<CallTarget>,
+    ops: &mut Vec<Operation<KernelOp<'g>>>,
+    meter: &mut PrepareSteps<'_>,
+    signed_order_literals: bool,
+) -> Result<Function, BodyFailure> {
     let mut builder = Builder::new();
     let params = params
         .iter()
@@ -79,6 +91,7 @@ pub fn lower_body<'g>(
         ops,
         meter,
         call_target,
+        signed_order_literals,
         work: Vec::new(),
         values: Vec::new(),
     }
@@ -91,6 +104,7 @@ pub fn lower_body<'g>(
 
 enum Work<'g> {
     Visit(CheckedNode<'g>),
+    VisitOrderOperand(CheckedNode<'g>),
     Bind {
         local: Slot,
         body: CheckedNode<'g>,
@@ -103,11 +117,13 @@ enum Work<'g> {
         owner: CheckedNode<'g>,
         yes: CheckedNode<'g>,
         no: CheckedNode<'g>,
+        order_operand: bool,
     },
     SelectOtherwise {
         owner: CheckedNode<'g>,
         body: CheckedNode<'g>,
         block: BlockId,
+        order_operand: bool,
     },
     SelectJoin {
         owner: CheckedNode<'g>,
@@ -203,6 +219,7 @@ struct Lower<'g, 'm, 'limits> {
     ops: &'m mut Vec<Operation<KernelOp<'g>>>,
     meter: &'m mut PrepareSteps<'limits>,
     call_target: &'m dyn Fn(usize) -> Option<CallTarget>,
+    signed_order_literals: bool,
     work: Vec<Work<'g>>,
     values: Vec<SlotId>,
 }
@@ -237,7 +254,8 @@ impl<'g> Lower<'g, '_, '_> {
 
     fn step(&mut self, work: Work<'g>) -> Result<(), BodyFailure> {
         match work {
-            Work::Visit(node) => self.visit(node)?,
+            Work::Visit(node) => self.visit(node, false)?,
+            Work::VisitOrderOperand(node) => self.visit(node, true)?,
             Work::Bind { local, body } => {
                 let value = self.pop()?;
                 let old = self.locals.insert(local, value);
@@ -251,7 +269,12 @@ impl<'g> Lower<'g, '_, '_> {
                     self.locals.remove(&local);
                 }
             }
-            Work::Select { owner, yes, no } => {
+            Work::Select {
+                owner,
+                yes,
+                no,
+                order_operand,
+            } => {
                 let on = self.pop()?;
                 self.require_boolean(owner, on)?;
                 let then = self.builder.block();
@@ -262,10 +285,16 @@ impl<'g> Lower<'g, '_, '_> {
                     owner,
                     body: no,
                     block: otherwise,
+                    order_operand,
                 });
-                self.work.push(Work::Visit(yes));
+                self.visit_operand(yes, order_operand);
             }
-            Work::SelectOtherwise { owner, body, block } => {
+            Work::SelectOtherwise {
+                owner,
+                body,
+                block,
+                order_operand,
+            } => {
                 let first_value = self.pop()?;
                 self.work.push(Work::SelectJoin {
                     owner,
@@ -273,7 +302,7 @@ impl<'g> Lower<'g, '_, '_> {
                     first_value,
                 });
                 self.builder.switch(block);
-                self.work.push(Work::Visit(body));
+                self.visit_operand(body, order_operand);
             }
             Work::SelectJoin {
                 owner,
@@ -527,13 +556,15 @@ impl<'g> Lower<'g, '_, '_> {
         Ok(())
     }
 
-    fn visit(&mut self, node: CheckedNode<'g>) -> Result<(), BodyFailure> {
+    fn visit(&mut self, node: CheckedNode<'g>, order_operand: bool) -> Result<(), BodyFailure> {
         self.meter.visit_node()?;
         match node.kind() {
             NodeKind::Literal(literal) => {
                 let value = match &literal.0 {
                     Value::Boolean(flag) => self.constant(i64::from(*flag), Rep::Boolean),
-                    Value::Integer(integer) if matches!(node.value_type(), ValueType::Int(_)) => {
+                    Value::Integer(integer)
+                        if order_operand || matches!(node.value_type(), ValueType::Int(_)) =>
+                    {
                         if let Some(word) = analysis().to_i64(integer) {
                             self.constant(
                                 word,
@@ -576,6 +607,7 @@ impl<'g> Lower<'g, '_, '_> {
                     owner: node,
                     yes: node.at(*then),
                     no: node.at(*otherwise),
+                    order_operand,
                 });
                 self.work.push(Work::Visit(node.at(*condition)));
             }
@@ -870,10 +902,23 @@ impl<'g> Lower<'g, '_, '_> {
     }
 
     fn computation(&mut self, node: CheckedNode<'g>, operands: [Option<CheckedNode<'g>>; 2]) {
+        let order_operand = self.signed_order_literals
+            && matches!(
+                node.kind(),
+                NodeKind::Order(_, filament_checked::node::OrderedKind::Integers, ..)
+            );
         self.work.push(Work::Compute { node, operands });
         for operand in operands.into_iter().rev().flatten() {
-            self.work.push(Work::Visit(operand));
+            self.visit_operand(operand, order_operand);
         }
+    }
+
+    fn visit_operand(&mut self, operand: CheckedNode<'g>, order_operand: bool) {
+        self.work.push(if order_operand {
+            Work::VisitOrderOperand(operand)
+        } else {
+            Work::Visit(operand)
+        });
     }
 
     fn compute(

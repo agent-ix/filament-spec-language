@@ -26,8 +26,9 @@ fn signed_world() -> World {
         function Restricted using val(x: Int[0, 10]): Boolean pure { x < 5 }
         function Equivalent using val(x: Int[0, 10]): Boolean pure { x < 6 }
         function Small using val(x: Int[-2, 2]): Boolean pure { x >= 0 }
-        function Unsupported using val(x: Int[-2, 2]): Boolean pure { x = 0 }
+        function Unsupported using val(x: Int[-2, 2]): Boolean pure { x = x }
         function OutsideAbi using val(x: Int[-2147483648, 2147483648]): Boolean pure { x < 0 }
+        function OutsideRegister using val(x: Int[-2, 2]): Boolean pure { x < 9223372036854775808 }
     "#,
     )
 }
@@ -37,7 +38,7 @@ fn lowered<'a>(
     name: &str,
     meter: &mut PrepareSteps<'_>,
 ) -> (Lowered<'a>, FunctionId) {
-    let lowered = fsl_plan::lower(
+    let lowered = fsl_plan::lower_with_signed_order_literals(
         world.package.checker_record(),
         &[Root::Function(function_index(world, name))],
         fsl_plan::coverage(),
@@ -140,7 +141,18 @@ fn signed_admission_checks_order_operands_and_declared_input() {
     let (mut lowered, entry) = lowered(&world, "Small", &mut meter());
     let emits = |plan: &fsl_plan::Plan<'_>| SignedKernel::from_plan(plan, entry, &mut meter());
     assert!(emits(&lowered.plan).is_ok());
-    for name in ["Unsupported", "OutsideAbi"] {
+    let ordinary = fsl_plan::lower(
+        world.package.checker_record(),
+        &[Root::Function(function_index(&world, "Small"))],
+        fsl_plan::coverage(),
+        &mut meter(),
+    )
+    .unwrap();
+    let ordinary_entry = *ordinary.roots[0].as_ref().unwrap();
+    assert!(ordinary.plan.functions[ordinary_entry.0]
+        .slots
+        .contains(&Rep::Handle));
+    for name in ["Unsupported", "OutsideAbi", "OutsideRegister"] {
         let result = SignedKernel::lower_function(
             world.package.checker_record(),
             function_index(&world, name),
@@ -154,7 +166,14 @@ fn signed_admission_checks_order_operands_and_declared_input() {
                     ..
                 }))
             ),
-            _ => matches!(result, Err(GpuPlanError::Refused(PlanRefusal::Signature))),
+            "OutsideAbi" => matches!(result, Err(GpuPlanError::Refused(PlanRefusal::Signature))),
+            _ => matches!(
+                result,
+                Err(GpuPlanError::Refused(PlanRefusal::SlotRepresentation {
+                    representation: Rep::Handle,
+                    ..
+                }))
+            ),
         });
     }
 
