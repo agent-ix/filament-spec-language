@@ -61,6 +61,7 @@ use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
 pub(crate) mod operation;
+pub use operation::checked_local_call_target;
 mod record;
 mod record_projection;
 mod refinement;
@@ -685,6 +686,11 @@ impl ReaderProtocolProjection {
     /// entry function.
     pub fn selected_function(&self) -> Option<ReaderProtocolFunction<'_>> {
         self.function(self.selected_function?)
+    }
+
+    /// The selected callable's index in this projection's original function table.
+    pub fn selected_function_index(&self) -> Option<usize> {
+        self.selected_function
     }
 
     /// Structural key of the selected top-level function, when present.

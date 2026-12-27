@@ -1864,7 +1864,7 @@ pub(super) fn package_stop(stop: Stop) -> CallFailure {
 
 /// The selected function's parameters as argument admission reads them, each
 /// type a bounded copy under `ctx`; a stop names the parameter it copied.
-pub(super) fn selected_parameters(
+pub fn selected_parameters(
     parameters: &[fsl_package_read::reader_protocol_projection::ReaderProtocolParameter],
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<(String, filament_exact::ValueType)>, CallFailure> {

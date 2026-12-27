@@ -551,6 +551,11 @@ impl AdmittedPackageRead<'_> {
         self.emission.package().bytes()
     }
 
+    /// Borrow the original artifact and its admitted graph as one authority.
+    pub fn canonical_binding(&self) -> crate::CanonicalPackageBinding<'_> {
+        crate::CanonicalPackageBinding::from_source(self)
+    }
+
     #[implements("FR-1051-AC-43")]
     pub(crate) fn dependency_read(
         &self,

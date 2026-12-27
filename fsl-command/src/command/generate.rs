@@ -640,6 +640,12 @@ pub enum GeneratePackageItemError {
         /// The requested capability kind without an admitted row.
         kind: String,
     },
+    /// The requested kind does not apply to the selected native AOT entry.
+    #[error("the requested kind does not apply to the checked AOT entry")]
+    AotKindInapplicable {
+        /// The resolved checked occurrence.
+        occurrence: Box<semantic_value::provenance::OccurrenceKey>,
+    },
     /// No admitted requirement row exists at the requested row index.
     #[error("no admitted package requirement row at index {row_index}")]
     MissingRow {
@@ -884,6 +890,12 @@ impl GeneratePackageItemError {
                 "the requested claim is absent or ambiguous in the admitted package",
                 serde_json::Map::from_iter([("claim".to_owned(), json!(claim))]),
             ),
+            Self::AotKindInapplicable { .. } => (
+                "invalid_capability",
+                "inapplicable-kind",
+                "the requested kind does not apply to the checked AOT entry",
+                serde_json::Map::from_iter([("capability".to_owned(), json!(item.kind))]),
+            ),
             Self::RouteContextUnavailable { row_index, field }
             | Self::RouteContextRefused { row_index, field }
             | Self::NativeJoin {
@@ -938,13 +950,19 @@ impl GeneratePackageItemError {
             "locus".to_owned(),
             json!(format!("/request/items/{request_index}/claim")),
         );
-        if let Some(claim) = claim {
+        let occurrence = claim
+            .map(GenerateClaimContext::occurrence)
+            .or_else(|| match self {
+                Self::AotKindInapplicable { occurrence } => Some(occurrence.as_ref()),
+                _ => None,
+            });
+        if let Some(occurrence) = occurrence {
             detail.insert(
                 "claim_occurrence".to_owned(),
                 json!({
-                    "node": claim.occurrence().node().to_identity_text(bounds, storage)?.as_str(),
-                    "role": claim.occurrence().origin().role().as_str(),
-                    "ordinal": claim.occurrence().origin().ordinal(),
+                    "node": occurrence.node().to_identity_text(bounds, storage)?.as_str(),
+                    "role": occurrence.origin().role().as_str(),
+                    "ordinal": occurrence.origin().ordinal(),
                 }),
             );
         }
@@ -953,7 +971,9 @@ impl GeneratePackageItemError {
         }
         let terminal = if matches!(
             &self,
-            Self::ClaimNameUnresolved { .. } | Self::ClaimKindUnresolved { .. }
+            Self::ClaimNameUnresolved { .. }
+                | Self::ClaimKindUnresolved { .. }
+                | Self::AotKindInapplicable { .. }
         ) {
             GenerateTerminal::InvalidRequest
         } else if matches!(&self, Self::FunctionNotAForm { .. }) {
@@ -1472,6 +1492,57 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 Ok((context, unsupported))
             }
         }
+    }
+
+    /// Resolve a native AOT request to its admitted executable occurrence.
+    ///
+    /// # Errors
+    ///
+    /// The name must resolve to a checked function for value-validity or a
+    /// checked state clause with an operation-contract row for operation-contract.
+    #[implements("FSpec-FR-834-AC-32")]
+    pub fn aot_claim_context(
+        &self,
+        name: &str,
+        kind: filament_checked::model::capability::Capability,
+    ) -> Result<GenerateClaimContext, GeneratePackageItemError> {
+        use filament_checked::model::capability::Capability;
+        use filament_contract_model::{CheckedNodeKind, StateForm};
+        use fsl_package::AnalysisView;
+
+        let view = fsl_package::BarePackage::new(self.package);
+        if let Some(claim) = view.claim_name(name) {
+            let context = self.context_of_occurrence(&claim)?;
+            let state = self.package.node_kind(&claim.declaration)
+                == Some(CheckedNodeKind::State(StateForm::StateClause));
+            if !state || kind != Capability::OperationContract {
+                return Err(GeneratePackageItemError::AotKindInapplicable {
+                    occurrence: Box::new(context.occurrence),
+                });
+            }
+            self.claim_route(name, kind)?;
+            return Ok(context);
+        }
+        let function = view.value_function(name).ok_or_else(|| {
+            GeneratePackageItemError::ClaimNameUnresolved {
+                claim: name.to_owned(),
+            }
+        })?;
+        let node = self.required_node_key(&function.node)?;
+        let occurrence = self.occurrence(
+            node,
+            function.declaration.role.as_wire(),
+            function.declaration.ordinal,
+        )?;
+        if kind != Capability::ValueValidity {
+            return Err(GeneratePackageItemError::AotKindInapplicable {
+                occurrence: Box::new(occurrence),
+            });
+        }
+        Ok(GenerateClaimContext {
+            occurrence,
+            aot_function: Some(function.node),
+        })
     }
 
     /// The occurrence a function claim is carried at: the clause for a form,
@@ -3244,6 +3315,24 @@ pub trait GeneratePrepared {
 pub type GeneratePreparation<P> =
     Result<(P, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement>;
 
+/// One selected native AOT item backed by the same inputs admitted for preparation.
+pub struct GenerateAotRequest<'a> {
+    /// The original admitted source or package inputs, with their retained authority.
+    pub inputs: &'a GenerateAdmittedInputs,
+    /// The exact selected backend and occurrence context.
+    pub dispatch: &'a GenerateDispatch<'a>,
+    /// The item's original request index.
+    pub request_index: usize,
+    /// The selected AOT request item.
+    pub item: &'a GenerateRequestItem,
+    /// The exact backend selected through native FR-290 negotiation.
+    pub backend: &'a str,
+    /// The checked executable occurrence selected for this item.
+    pub claim: &'a GenerateClaimContext,
+    /// The original invocation cancellation handle.
+    pub cancel: &'a Cancel,
+}
+
 /// The FSL-owned callback boundary implemented by the driver.
 pub trait GenerateExecutor {
     /// Driver-owned lowered package and complete ordered FR-290 plan.
@@ -3265,6 +3354,17 @@ pub trait GenerateExecutor {
         prepared: &Self::Prepared,
         dispatch: &GenerateDispatch<'_>,
     ) -> GenerateExecution;
+
+    /// Generate a selected AOT item with the retained invocation authority.
+    ///
+    /// Older adapters retain their existing target disposition.
+    fn generate_aot_item(
+        &mut self,
+        prepared: &Self::Prepared,
+        request: GenerateAotRequest<'_>,
+    ) -> GenerateExecution {
+        self.generate_item(prepared, request.dispatch)
+    }
 }
 
 /// Effective request limits for the FSL lifecycle adapter.
@@ -3374,6 +3474,89 @@ impl GenerateRunFailure {
     }
 }
 
+fn aot_body_source_map(
+    package: &filament_contract_model::CheckedPackageV2,
+    claim: &GenerateClaimContext,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<std::collections::BTreeMap<String, String>, GenerateRunFailure> {
+    use filament_contract_model::CheckedBodyLocationCursorError as CursorError;
+
+    let Some(function) = claim.aot_function.as_ref() else {
+        return Ok(std::collections::BTreeMap::new());
+    };
+    let rows = GeneratePackageRequirementRows::new(package, bounds, storage);
+    let collect = || {
+        let mut allowed = std::collections::BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut pending = vec![function];
+        while let Some(function) = pending.pop() {
+            bounds.poll()?;
+            if !seen.insert(function) {
+                continue;
+            }
+            let mut cursor =
+                package.body_locations_with_native_budget(function, bounds, storage)?;
+            while let Some(location) = cursor.next_location()? {
+                let row = location.row;
+                let node = rows.required_node_key(&row.application)?;
+                let occurrence =
+                    rows.occurrence(node, row.occurrence.role.as_wire(), row.occurrence.ordinal)?;
+                allowed.insert(
+                    occurrence.render(bounds, storage)?,
+                    occurrence
+                        .node()
+                        .to_identity_text(bounds, storage)?
+                        .as_str()
+                        .to_owned(),
+                );
+                if let Some(callee) =
+                    fsl_package_read::reader_protocol_projection::checked_local_call_target(
+                        package,
+                        &row.application,
+                    )
+                {
+                    pending.push(callee);
+                }
+            }
+        }
+        Ok(allowed)
+    };
+    match collect() {
+        Ok(allowed) => Ok(allowed),
+        Err(AotMapError::Cursor(CursorError::Budget(stop))) => Err(stop.into()),
+        Err(AotMapError::Cursor(_)) => Ok(std::collections::BTreeMap::new()),
+        Err(AotMapError::Lifecycle(failure)) => Err(failure),
+    }
+}
+
+enum AotMapError {
+    Cursor(filament_contract_model::CheckedBodyLocationCursorError<filament_exact::Stop>),
+    Lifecycle(GenerateRunFailure),
+}
+
+impl From<filament_contract_model::CheckedBodyLocationCursorError<filament_exact::Stop>>
+    for AotMapError
+{
+    fn from(
+        error: filament_contract_model::CheckedBodyLocationCursorError<filament_exact::Stop>,
+    ) -> Self {
+        Self::Cursor(error)
+    }
+}
+
+impl From<GeneratePackageItemError> for AotMapError {
+    fn from(error: GeneratePackageItemError) -> Self {
+        Self::Lifecycle(error.into())
+    }
+}
+
+impl From<filament_exact::Stop> for AotMapError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Lifecycle(stop.into())
+    }
+}
+
 /// Run the ordered FSL lifecycle over an already-read native-generate
 /// document. The driver adapter supplies preparation, the ordered provider
 /// registry and generation only.
@@ -3476,7 +3659,13 @@ fn generate_admitted<E: GenerateExecutor>(
             poll()?;
             let kind = fsl_semantics::check::capability_from_wire(&item.kind)
                 .map_err(|_| GenerateRunFailure::SelectionPlan)?;
-            match rows.claim_target(&item.claim, kind) {
+            let claim = match item.target {
+                GenerateTarget::AotCrate => rows
+                    .aot_claim_context(&item.claim, kind)
+                    .map(|context| (context, None)),
+                _ => rows.claim_target(&item.claim, kind),
+            };
+            match claim {
                 Ok((context, unsupported)) => Ok((Some(context), unsupported)),
                 Err(error) => {
                     selections[index] = GenerateSelection::Settled(
@@ -3548,7 +3737,31 @@ fn generate_admitted<E: GenerateExecutor>(
                         proof_source,
                         caller_limits,
                     )?;
-                    let execution = executor.generate_item(&prepared, &dispatch);
+                    let execution = match (item.target, &inputs) {
+                        (GenerateTarget::AotCrate, GenerateAdmittedInputs::Package(package))
+                            if !prepared.checked_package().retains(&package.package().admission_binding()) =>
+                        {
+                            GenerateExecution {
+                                settlement: internal_invariant_settlement(
+                                    "native AOT preparation did not retain the original checked package admission",
+                                ),
+                                artifacts: Vec::new(),
+                            }
+                        }
+                        (GenerateTarget::AotCrate, _) => executor.generate_aot_item(
+                            &prepared,
+                            GenerateAotRequest {
+                                inputs: &inputs,
+                                dispatch: &dispatch,
+                                request_index: index,
+                                item,
+                                backend: &backend,
+                                claim,
+                                cancel,
+                            },
+                        ),
+                        _ => executor.generate_item(&prepared, &dispatch),
+                    };
                     poll()?;
                     let successful = execution.settlement.result() == GenerateItemResult::Generated;
                     let invalid_source_map =
@@ -3560,6 +3773,14 @@ fn generate_admitted<E: GenerateExecutor>(
                     } else {
                         None
                     };
+                    if invalid.is_none()
+                        && successful
+                        && item.target == GenerateTarget::AotCrate
+                        && !matches!(execution.artifacts.as_slice(), [artifact] if artifact.kind == "aot-crate")
+                    {
+                        invalid = Some("a generated AOT item must own one AOT crate archive");
+                    }
+                    let mut body_map = None;
                     if invalid.is_none() {
                         'artifacts: for artifact in &execution.artifacts {
                             poll()?;
@@ -3569,8 +3790,25 @@ fn generate_admitted<E: GenerateExecutor>(
                             }
                             for entry in &artifact.source_map {
                                 poll()?;
-                                if entry.node != source_node.as_str()
-                                    || entry.occurrence != source_occurrence
+                                let root = entry.node == source_node.as_str()
+                                    && entry.occurrence == source_occurrence;
+                                let nested = if !root && item.target == GenerateTarget::AotCrate {
+                                    if body_map.is_none() {
+                                        body_map = Some(aot_body_source_map(
+                                            prepared.checked_package(),
+                                            claim,
+                                            bounds,
+                                            storage,
+                                        )?);
+                                    }
+                                    body_map.as_ref().is_some_and(|map| {
+                                        map.get(entry.occurrence.as_str())
+                                            .is_some_and(|node| node == &entry.node)
+                                    })
+                                } else {
+                                    false
+                                };
+                                if !(root || nested)
                                     || entry.start > entry.end
                                     || entry.end
                                         > u64::try_from(artifact.bytes.len()).unwrap_or(u64::MAX)
@@ -4184,10 +4422,14 @@ mod tests {
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function Offset using v(n: Int[0, 9]): Int[1, 10] pure { CoreOffset(n) }\n\
+        function CoreOffset using v(n: Int[0, 9]): Int[1, 10] pure { n + 1 }\n\
+        function OtherOffset using v(n: Int[0, 9]): Int[2, 11] pure { n + 2 }\n\
         record Sample { ok: Boolean; }\n\
         temporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
 
-    const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/1","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
+    const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/1","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Offset","kind":"value-validity","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
 
     #[test]
     #[trace("FR-276-AC-7", "FR-280-AC-12")]
@@ -4613,6 +4855,155 @@ mod tests {
                     )
                     .expect("the test artifact has a canonical source map")],
                 }],
+            }
+        }
+    }
+
+    struct AotMapExecutor {
+        inner: FakeExecutor<'static>,
+        mapped_function: &'static str,
+    }
+
+    impl GenerateExecutor for AotMapExecutor {
+        type Prepared = FakePrepared;
+
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            self.inner.prepare(inputs, items, cancel)
+        }
+
+        fn generate_item(
+            &mut self,
+            _: &mut Self::Prepared,
+            _: usize,
+            _: &GenerateRequestItem,
+            _: &str,
+            _: &GenerateClaimContext,
+        ) -> GenerateExecution {
+            panic!("the AOT item uses the typed native callback");
+        }
+
+        fn generate_aot_item(
+            &mut self,
+            prepared: &mut Self::Prepared,
+            request: GenerateAotRequest<'_>,
+        ) -> GenerateExecution {
+            let GenerateAotRequest {
+                inputs,
+                request_index,
+                item,
+                backend,
+                claim,
+                cancel,
+            } = request;
+            let GenerateAdmittedInputs::Package(handoff) = inputs else {
+                panic!("the native callback retains the original strict handoff");
+            };
+            assert!(prepared
+                .checked_package()
+                .retains(&handoff.package().admission_binding()));
+            assert!(!handoff.package_bytes().is_empty());
+            assert!(!handoff.identity_bytes().is_empty());
+            assert!(cancel.cause().is_none());
+            assert!(
+                claim.aot_function().is_some(),
+                "callback requires a checked function"
+            );
+            let mut execution =
+                self.inner
+                    .generate_item(prepared, request_index, item, backend, claim);
+            let package = prepared.checked_package();
+            let context = FixtureContext::new();
+            let (bounds, storage) = (context.bounds(), context.storage());
+            let rows = GeneratePackageRequirementRows::new(package, bounds, storage);
+            let mapped = rows
+                .aot_claim_context(
+                    self.mapped_function,
+                    filament_checked::model::capability::Capability::ValueValidity,
+                )
+                .expect("fixture has an admitted value function");
+            let (occurrence, node) = aot_body_source_map(package, &mapped, bounds, storage)
+                .expect("valid checked body location rows")
+                .into_iter()
+                .next()
+                .expect("the checked addition has a nested occurrence");
+            execution.artifacts[0]
+                .source_map
+                .push(GenerateSourceMapEntry::new(node, occurrence, 2, 5));
+            execution
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-32", "FR-1059-AC-5")]
+    fn aot_lifecycle_requires_the_checked_entry_and_its_body_occurrences() {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let request = package_request(directory.path());
+        for (claim, kind, mapped, calls, expected) in [
+            ("Offset", "value-validity", "Offset", 1, "generated"),
+            ("Offset", "value-validity", "CoreOffset", 1, "generated"),
+            (
+                "Offset",
+                "value-validity",
+                "OtherOffset",
+                1,
+                "internal-failure",
+            ),
+            ("Absent", "value-validity", "Offset", 0, "invalid-request"),
+            (
+                "Offset",
+                "operation-contract",
+                "Offset",
+                0,
+                "invalid-request",
+            ),
+        ] {
+            let mut document: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+            let items = document["request"]["items"].as_array_mut().unwrap();
+            items.truncate(1);
+            items[0]["claim"] = json!(claim);
+            items[0]["kind"] = json!(kind);
+            std::fs::write(&request, serde_json::to_vec(&document).unwrap()).expect("test request");
+            let mut executor = AotMapExecutor {
+                inner: FakeExecutor {
+                    cancel_in_callback: None,
+                    calls: 0,
+                },
+                mapped_function: mapped,
+            };
+            let result = generate_from_path(
+                &request,
+                None,
+                &mut executor,
+                &super::super::limits::CommandLimits::generate(),
+                super::RunLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("typed generate result");
+            assert_eq!(executor.inner.calls, calls);
+            let item = &result.outcome.items()[0];
+            assert_eq!(item["result"], expected, "{item}");
+            if kind == "operation-contract" {
+                let diagnostic = &item["diagnostics"][0];
+                assert_eq!(diagnostic["code"], "invalid_capability");
+                assert_eq!(diagnostic["cause"], "inapplicable-kind");
+                assert_eq!(diagnostic["details"]["capability"], "operation-contract");
+                assert_eq!(diagnostic["details"]["locus"], "/request/items/0/claim");
+                assert!(diagnostic["details"]["claim_occurrence"].is_object());
+            }
+            let artifacts = item["artifacts"].as_array().expect("artifact list");
+            if expected == "generated" {
+                let map = artifacts[0]["source_map"]
+                    .as_array()
+                    .expect("source-map entries");
+                assert_eq!(map.len(), 2);
+                assert_ne!(map[0]["occurrence"], map[1]["occurrence"]);
+            } else {
+                assert!(artifacts.is_empty(), "{item}");
             }
         }
     }

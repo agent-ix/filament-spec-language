@@ -89,7 +89,7 @@ pub enum KernelOp<'g> {
     },
     BuildRecord {
         declaration: NodeKey,
-        slots: Vec<RecordSlot<filament_checked::node::NodeId>>,
+        slots: Vec<RecordSlot<()>>,
     },
     BuildTuple {
         declaration: NodeKey,

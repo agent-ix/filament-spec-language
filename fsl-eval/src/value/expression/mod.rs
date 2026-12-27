@@ -20,6 +20,7 @@ mod application_observation;
 use application_observation::ApplicationObserver;
 pub use application_observation::{ApplicationObservation, ApplicationObservationOptions};
 mod bare;
+pub use bare::selected_parameters as reader_callable_parameters;
 mod population;
 pub(crate) use bare::call_prepared_package_function;
 pub use bare::call_prepared_package_function_with_run;
