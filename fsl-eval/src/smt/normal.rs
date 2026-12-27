@@ -127,7 +127,7 @@ impl Fold for Normalizing<'_> {
             Term::Cond(value) => return Ok(Entered::Done(Term::Bool(*value))),
             Term::Bool(_) | Term::Int(_) | Term::Const(_) => return Ok(Entered::Done(term)),
             // Exact tuple terms do not take part in the QF_LIA normal form.
-            Term::Real(_) | Term::Product(..) | Term::Quotient(..) => {
+            Term::Real(_) | Term::Product(..) | Term::Quotient(..) | Term::ToReal(_) => {
                 return Ok(Entered::Done(term));
             }
             Term::Not(_) => Rewrite::Not,
@@ -750,7 +750,8 @@ mod walk_tests {
             | Term::Const(_)
             | Term::Real(_)
             | Term::Product(..)
-            | Term::Quotient(..) => term,
+            | Term::Quotient(..)
+            | Term::ToReal(_) => term,
             Term::Not(inner) => negation(normal_recursive(n, inner.take())),
             Term::And(terms) => junction(
                 true,
@@ -993,6 +994,7 @@ mod walk_tests {
             Term::Subtract(left, right) => apply("-", [left.as_ref(), right.as_ref()], out),
             Term::Product(left, right) => apply("*", [left.as_ref(), right.as_ref()], out),
             Term::Quotient(left, right) => apply("/", [left.as_ref(), right.as_ref()], out),
+            Term::ToReal(inner) => apply("to_real", [inner.as_ref()], out),
             Term::Negate(inner) => apply("-", [inner.as_ref()], out),
             Term::Scale(factor, inner) => {
                 out.push_str("(* ");

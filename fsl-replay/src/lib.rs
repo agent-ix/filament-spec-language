@@ -1075,6 +1075,8 @@ pub use certificate::smt::{
     AuthoredInductionSmtCertificate, ProofFormat, RefinementSmtCertificate, RefinementSmtRequest,
     RefutedQuery, SmtProofBasis, SmtProofCertificate, SmtProofCheck, SmtProofOutcome,
 };
+#[cfg(feature = "test-support")]
+pub use certificate::smt::check_exact_authored_induction_candidate_proof;
 pub use certificate::state_graph::{check_state_graph, StateGraphCertificateRequest};
 pub use certificate::subject::{
     checked_subject, subject_binding, CheckedProductSubject, CheckedSubject, ModelTraceSubject,
@@ -1400,6 +1402,8 @@ pub use scalar_smt::{
     encode_induction_queries, encode_scalar_smt_query, InductionEncodingRefusal, InductionQueries,
     InductionQueryPart, ScalarSmtEncodingRefusal, ScalarSmtOperation, ScalarSmtQuery,
 };
+#[cfg(feature = "test-support")]
+pub use scalar_smt::encode_exact_induction_candidate;
 
 // FR-492: the refinement simulation query, its request and kind, as
 // replay-owned wrappers (FR-100-AC-8), so CG names neither `spine` nor

@@ -13,7 +13,8 @@ use super::{
 use crate::analyze::document::{DocumentSelection, SubjectSelection};
 use crate::analyze::{AnalyzeLimits, AnalyzeRefusal, ClaimItem, ClauseSubject, Engines, ItemForm};
 use crate::model_check::smt::{
-    BoundSmtProofRequest, TemporalSmtEvidenceError, TemporalSmtOutcomeEvidence,
+    BoundSmtProofRequest, PreparedLegacyTemporalQueries, TemporalSmtEvidenceError,
+    TemporalSmtOutcomeEvidence,
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Bounds, StorageBudget};
@@ -32,12 +33,31 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod exact_model;
+mod exact_proof;
+pub use exact_model::{
+    ExactTemporalModelAttempt, ExactTemporalModelFailure, ExactTemporalModelInvocation,
+    ExactTemporalSolverObservation, ExactTemporalSolverResult,
+};
+pub use exact_proof::capture_exact_temporal_proof;
+
 /// The existing temporal clause subject paired with its checked analyze item.
 pub struct TemporalSmtSelection<'a> {
     selected: TemporalProviderItem<'a>,
     subject: ClauseSubject<'a>,
     basis: SmtProofBasis,
     certificate_limits: CertificateCheckLimits,
+    trusted_linked_smt_grant: bool,
+    exact_model_claimed: std::sync::atomic::AtomicBool,
+}
+
+/// The solver input prepared by FSL for one linked temporal item.
+#[allow(clippy::large_enum_variant)] // Keep the ordinary legacy path allocation-free here.
+pub enum PreparedLinkedTemporalQueries<'a> {
+    /// The existing legacy query group and its bound contribution owner.
+    Legacy(BoundSmtProofRequest<'a>, PreparedLegacyTemporalQueries),
+    /// One authorized bounded exact model attempt.
+    Exact(Box<ExactTemporalModelAttempt<'a>>),
 }
 
 /// The native envelope projection shared by linked temporal-family targets.
@@ -106,6 +126,22 @@ impl TemporalSmtSelection<'_> {
 
     pub(super) fn projection(&self) -> &TemporalProviderItem<'_> {
         &self.selected
+    }
+
+    fn prepare_legacy_temporal_queries(
+        &self,
+        bounds: &Bounds,
+        storage: StorageBudget,
+    ) -> Result<(BoundSmtProofRequest<'_>, PreparedLegacyTemporalQueries), TemporalSmtFailure> {
+        let mut exec = EvalContext::route_root_with_owner(bounds, storage);
+        let mut bound = self
+            .bind(&exec)
+            .map_err(TemporalSmtFailure::Subject)?
+            .ok_or(TemporalSmtFailure::NoSubject)?;
+        let prepared = bound
+            .prepare_legacy_temporal_queries(&mut exec)
+            .map_err(TemporalSmtFailure::Encoding)?;
+        Ok((bound, prepared))
     }
 
     fn accepts(&self, evidence: &TemporalSmtOutcomeEvidence) -> bool {
@@ -181,17 +217,24 @@ pub enum TemporalSmtAnswerRefusal {
 pub enum TemporalSmtFailure {
     /// The owner could not bind an evaluable model subject.
     NoSubject,
+    /// The selected provider was registered without the application's grant.
+    ExactModelRegistration,
     /// Native subject or identity preparation stopped or refused.
     Subject(PolicyStateError),
     /// FR-315 refused or stopped before printing a solver query.
     Encoding(SmtEncodingRefusal),
+    /// The selected bounded exact fragment refused or stopped before printing.
+    ExactEncoding(SmtEncodingRefusal),
     /// FR-314 settlement stopped before admitting a result.
     Evidence(TemporalSmtEvidenceError),
+    /// A native model observation refused during recovery of an exact trace.
+    ExactRecovery(Box<fsl_eval::smt::ExactModelFailure>),
 }
 
 #[derive(Debug)]
 pub(super) enum Contribution {
     Outcome(TemporalSmtOutcomeEvidence),
+    ExactOutcome(TemporalSmtOutcomeEvidence),
     Failure {
         binding: Arc<()>,
         cause: TemporalSmtFailure,
@@ -199,16 +242,116 @@ pub(super) enum Contribution {
     InductionNotClosed {
         binding: Arc<()>,
         cross_check: CrossCheckRun,
+        legacy_prepared: bool,
     },
     Counterexample {
         binding: Arc<()>,
         candidate: Box<TemporalCounterexample>,
         method: SmtMethod,
         cross_check: CrossCheckRun,
+        authorization: CounterexampleAuthorization,
     },
 }
 
+#[derive(Debug)]
+pub(super) enum CounterexampleAuthorization {
+    Legacy {
+        prepared: bool,
+    },
+    ExactModel,
+    #[cfg(feature = "test-support")]
+    ExactQualification,
+}
+
+impl Contribution {
+    fn needs_legacy_preparation(&self) -> bool {
+        match self {
+            Self::Outcome(evidence) => evidence.needs_legacy_temporal_preparation(),
+            Self::InductionNotClosed {
+                legacy_prepared, ..
+            } => !legacy_prepared,
+            Self::Counterexample {
+                authorization: CounterexampleAuthorization::Legacy { prepared },
+                ..
+            } => !prepared,
+            _ => false,
+        }
+    }
+}
+
 impl ProviderRequest<'_> {
+    /// Prepare the canonical legacy queries and bound evidence owner for this
+    /// request item under the caller's bounds, cancellation and storage.
+    ///
+    /// # Errors
+    /// The index has no checked temporal selection, or binding or encoding
+    /// refused or stopped under the original execution owner.
+    #[implements("FR-950-AC-6")]
+    pub fn prepare_legacy_temporal_queries(
+        &self,
+        index: RequestIndex,
+    ) -> Result<(BoundSmtProofRequest<'_>, PreparedLegacyTemporalQueries), TemporalSmtFailure> {
+        let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
+            return Err(TemporalSmtFailure::NoSubject);
+        };
+        let caller = self.exec();
+        selected.prepare_legacy_temporal_queries(caller.bounds(), caller.builder().clone())
+    }
+
+    /// Prepare the linked solver query under the caller's execution owner.
+    /// The host grant admits the supported bounded exact fragment when
+    /// legacy encoding refuses the selected exact family.
+    ///
+    /// # Errors
+    /// The original binding or selected encoding refused or stopped.
+    #[implements("FR-315-AC-68", "FR-950-AC-6")]
+    pub fn prepare_linked_temporal_queries(
+        &self,
+        index: RequestIndex,
+    ) -> Result<PreparedLinkedTemporalQueries<'_>, TemporalSmtFailure> {
+        let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
+            return Err(TemporalSmtFailure::NoSubject);
+        };
+        let caller = self.exec();
+        let mut exec =
+            EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
+        let mut bound = selected
+            .bind(&exec)
+            .map_err(TemporalSmtFailure::Subject)?
+            .ok_or(TemporalSmtFailure::NoSubject)?;
+        let refusal = match bound.prepare_legacy_temporal_queries(&mut exec) {
+            Ok(prepared) => return Ok(PreparedLinkedTemporalQueries::Legacy(bound, prepared)),
+            Err(refusal) => refusal,
+        };
+        let SmtProofBasis::BoundedComplete { depth } = selected.basis else {
+            return Err(TemporalSmtFailure::Encoding(refusal));
+        };
+        if !selected.trusted_linked_smt_grant
+            || !exact_model::eligible_legacy_refusal(&refusal)
+            || selected
+                .exact_model_claimed
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(TemporalSmtFailure::Encoding(refusal));
+        }
+        let invocation = selected
+            .exact_model_invocation(bound, &mut exec)
+            .map_err(|cause| match cause {
+                TemporalSmtFailure::Encoding(refusal) => TemporalSmtFailure::ExactEncoding(refusal),
+                original => original,
+            })?;
+        if !invocation.uses_exact_family(&refusal)
+            || selected
+                .exact_model_claimed
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(TemporalSmtFailure::Encoding(refusal));
+        }
+        Ok(PreparedLinkedTemporalQueries::Exact(Box::new(
+            ExactTemporalModelAttempt::new(invocation, index, depth),
+        )))
+    }
+
     /// Join the existing FSL-checked SMT outcome to its provider-local item.
     #[implements("FR-950-AC-6")]
     pub fn temporal_smt_answer(
@@ -264,6 +407,7 @@ impl ProviderRequest<'_> {
             Contribution::InductionNotClosed {
                 binding: Arc::clone(&selected.selected.binding),
                 cross_check,
+                legacy_prepared: bound.legacy_temporal_prepared(),
             },
         )
     }
@@ -278,6 +422,27 @@ impl ProviderRequest<'_> {
         role: SmtQueryKind,
         candidate: Box<TemporalCounterexample>,
         cross_check: CrossCheckRun,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        self.attach_temporal_smt_counterexample(
+            index,
+            bound,
+            role,
+            candidate,
+            cross_check,
+            CounterexampleAuthorization::Legacy {
+                prepared: bound.legacy_temporal_prepared(),
+            },
+        )
+    }
+
+    fn attach_temporal_smt_counterexample(
+        &self,
+        index: RequestIndex,
+        bound: &BoundSmtProofRequest<'_>,
+        role: SmtQueryKind,
+        candidate: Box<TemporalCounterexample>,
+        cross_check: CrossCheckRun,
+        authorization: CounterexampleAuthorization,
     ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
         let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
             return Err(TemporalSmtAnswerRefusal::Association);
@@ -313,6 +478,7 @@ impl ProviderRequest<'_> {
                 candidate,
                 method,
                 cross_check,
+                authorization,
             },
         )
     }
@@ -328,6 +494,21 @@ impl ProviderRequest<'_> {
         ) {
             (Some(ProviderTarget::Temporal(selected)), Some(Contribution::Outcome(evidence))) => {
                 selected.accepts(evidence)
+            }
+            (
+                Some(ProviderTarget::Temporal(selected)),
+                Some(Contribution::ExactOutcome(evidence)),
+            ) => selected.trusted_linked_smt_grant && selected.accepts(evidence),
+            (
+                Some(ProviderTarget::Temporal(selected)),
+                Some(Contribution::Counterexample {
+                    binding,
+                    authorization: CounterexampleAuthorization::ExactModel,
+                    ..
+                }),
+            ) => {
+                selected.trusted_linked_smt_grant
+                    && Arc::ptr_eq(&selected.selected.binding, binding)
             }
             (
                 Some(ProviderTarget::Temporal(selected)),
@@ -474,7 +655,7 @@ pub(crate) fn item<'a>(
     package: &'a CheckedPackage,
     item: &'a ClaimItem,
     subject: ClauseSubject<'a>,
-    backend: &BackendId,
+    engine: &Engine,
     binding: &SubjectBinding<'a>,
     engines: &Engines,
     (limits, shared): (&AnalyzeLimits, Option<Shared<'a>>),
@@ -507,15 +688,17 @@ pub(crate) fn item<'a>(
         },
         _ => return None,
     };
-    let selected = checked_projection(item, backend, binding, limits);
+    let selected = checked_projection(item, engine.id(), binding, limits);
     let selected = TemporalSmtSelection {
         selected,
         subject,
         basis,
         certificate_limits: super::induction_check_limits(&limits.engines),
+        trusted_linked_smt_grant: engine.has_trusted_linked_smt_grant(),
+        exact_model_claimed: std::sync::atomic::AtomicBool::new(false),
     };
     work(
-        (package, item, backend),
+        (package, item, engine.id()),
         binding,
         engines,
         (limits, shared),
@@ -646,8 +829,21 @@ pub(super) fn finish(
             answer.accounting,
         ));
     };
-    let evidence = match *evidence {
-        Contribution::Outcome(evidence) => evidence,
+    let mut evidence = *evidence;
+    // Older linked providers encode outside the bound request. Recheck only
+    // their positive contributions with the caller's bounds and storage.
+    if evidence.needs_legacy_preparation() {
+        if let Err(cause) =
+            target.prepare_legacy_temporal_queries(exec.bounds(), exec.builder().clone())
+        {
+            evidence = Contribution::Failure {
+                binding: Arc::clone(&target.selected.binding),
+                cause,
+            };
+        }
+    }
+    let evidence = match evidence {
+        Contribution::Outcome(evidence) | Contribution::ExactOutcome(evidence) => evidence,
         Contribution::Counterexample {
             candidate,
             method,
@@ -710,6 +906,9 @@ pub(super) fn finish(
         Contribution::Failure { cause, .. } => {
             let refusal = match cause {
                 TemporalSmtFailure::NoSubject => unsupported("solver-subject"),
+                TemporalSmtFailure::ExactModelRegistration => {
+                    unsupported("exact-model-registration")
+                }
                 TemporalSmtFailure::Subject(PolicyStateError::Stopped(stop))
                 | TemporalSmtFailure::Evidence(TemporalSmtEvidenceError::Subject(
                     PolicyStateError::Stopped(stop),
@@ -742,6 +941,16 @@ pub(super) fn finish(
                     }
                 }
                 TemporalSmtFailure::Encoding(refusal) => encoding_refusal(refusal),
+                TemporalSmtFailure::ExactEncoding(refusal) => exact_refusal(refusal),
+                TemporalSmtFailure::ExactRecovery(refusal) => {
+                    return exact_model::recovery_report(
+                        *refusal,
+                        target,
+                        engine,
+                        exec,
+                        answer.accounting,
+                    );
+                }
                 _ => Refusal::Failed(
                     InternalFault::new("external-provider", "temporal-smt-evidence").catalog_code(),
                 ),
@@ -827,6 +1036,55 @@ pub(super) fn encoding_refusal(refusal: SmtEncodingRefusal) -> Refusal {
             crate::analyze::items::kernel_stop_refusal(setting.stop_record(limit, None))
         }
         SmtEncodingRefusal::Refused(SmtRefusal::ItemForm { form }) => unsupported(form),
+        SmtEncodingRefusal::Refused(SmtRefusal::FieldSort {
+            object,
+            field,
+            sort,
+        }) if matches!(sort, "a Rational" | "a Decimal") => exact_encoding_refusal(
+            "field-sort",
+            json!({ "object": object, "field": field, "sort": sort }),
+        ),
+        SmtEncodingRefusal::Refused(SmtRefusal::ExactScalar {
+            family,
+            operation,
+            locus,
+        }) => exact_encoding_refusal(
+            "out-of-fragment",
+            json!({
+                "operation": operation,
+                "family": format!("{family:?}"),
+                "clause": locus.clause,
+                "node": locus.node,
+                "component": locus.component,
+            }),
+        ),
         SmtEncodingRefusal::Refused(refusal) => unsupported(refusal.code()),
     }
+}
+
+fn exact_refusal(refusal: SmtEncodingRefusal) -> Refusal {
+    use fsl_eval::smt::Refusal as SmtRefusal;
+    if let SmtEncodingRefusal::Refused(SmtRefusal::OutOfFragment { form, locus }) = refusal {
+        return exact_encoding_refusal(
+            "out-of-fragment",
+            json!({
+                "operation": form,
+                "clause": locus.clause,
+                "node": locus.node,
+                "component": locus.component,
+            }),
+        );
+    }
+    encoding_refusal(refusal)
+}
+
+fn exact_encoding_refusal(form: &'static str, locus: Value) -> Refusal {
+    Refusal::unsupported_with_detail(
+        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+        serde_json::Map::from_iter([
+            ("kind".to_owned(), "temporal-satisfaction".into()),
+            ("form".to_owned(), form.into()),
+            ("locus".to_owned(), locus),
+        ]),
+    )
 }

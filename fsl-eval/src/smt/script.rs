@@ -33,6 +33,8 @@ pub enum Sort {
     Bool,
     /// `Int`.
     Int,
+    /// `Real`, for an exact numeric model field.
+    Real,
 }
 
 impl Sort {
@@ -40,6 +42,7 @@ impl Sort {
         match self {
             Self::Bool => "Bool",
             Self::Int => "Int",
+            Self::Real => "Real",
         }
     }
 }
@@ -86,6 +89,8 @@ pub enum Term {
     Int(Integer),
     /// A real literal with an integral value, for the exact tuple encoding.
     Real(Integer),
+    /// An explicit promotion of an Int term to an exact Real.
+    ToReal(Box<Term>),
     /// A declared constant, by its printed symbol.
     Const(String),
     /// `(not t)`.
@@ -294,6 +299,28 @@ impl Term {
         Ok(out)
     }
 
+    pub(super) fn bounded_text(
+        &self,
+        max_bytes: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(String, StorageLease)>, Stop> {
+        let mut text = String::new();
+        let mut held = storage.reserve(0)?;
+        let mut exceeded = false;
+        self.print(bounds, storage, Some(storage.reserve(0)?), |piece| {
+            let length = text.len().saturating_add(piece.len());
+            if length_amount(length) > max_bytes {
+                exceeded = true;
+                return Ok(false);
+            }
+            grow_text(&mut text, &mut held, piece.len())?;
+            text.push_str(piece);
+            Ok(true)
+        })?;
+        Ok((!exceeded).then_some((text, held)))
+    }
+
     /// Print the term from an explicit stack of pending pieces, in the order
     /// the canonical printing writes them.
     fn print(
@@ -408,6 +435,7 @@ impl Term {
             Self::Scale(..) => "*",
             Self::Product(..) => "*",
             Self::Quotient(..) => "/",
+            Self::ToReal(_) => "to_real",
             Self::Modulo(..) => "mod",
             Self::If(..) => "ite",
             Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => "",
@@ -434,6 +462,7 @@ impl Term {
             Self::Scale(..) => "Scale",
             Self::Product(..) => "Product",
             Self::Quotient(..) => "Quotient",
+            Self::ToReal(_) => "ToReal",
             Self::Modulo(..) => "Modulo",
             Self::If(..) => "If",
         }
@@ -447,6 +476,7 @@ impl Term {
             }
             Self::Not(inner)
             | Self::Negate(inner)
+            | Self::ToReal(inner)
             | Self::Scale(_, inner)
             | Self::Modulo(inner, _) => ([Some(inner.as_ref()), None, None], &[]),
             Self::Implies(left, right)
@@ -482,6 +512,7 @@ impl Term {
             Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Real(_) | Self::Const(_) => {}
             Self::Not(inner)
             | Self::Negate(inner)
+            | Self::ToReal(inner)
             | Self::Scale(_, inner)
             | Self::Modulo(inner, _) => {
                 out.extend([inner.take()]);
@@ -522,6 +553,7 @@ impl Term {
             | (Self::Subtract(..), Self::Subtract(..))
             | (Self::Product(..), Self::Product(..))
             | (Self::Quotient(..), Self::Quotient(..))
+            | (Self::ToReal(_), Self::ToReal(_))
             | (Self::Negate(_), Self::Negate(_))
             | (Self::If(..), Self::If(..)) => true,
             _ => false,
@@ -545,6 +577,7 @@ impl Term {
             Self::Const(symbol) => Self::Const(symbol.clone()),
             Self::Not(_) => Self::Not(Self::boxed(next)),
             Self::Negate(_) => Self::Negate(Self::boxed(next)),
+            Self::ToReal(_) => Self::ToReal(Self::boxed(next)),
             Self::Scale(factor, _) => {
                 Self::Scale(factor.checked_copy(bounds, storage)?, Self::boxed(next))
             }
@@ -724,7 +757,7 @@ impl fmt::Debug for Term {
                     DebugNode::tuple(name, [DebugField::Value(value)])
                 }
                 Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(symbol)]),
-                Term::Not(inner) | Term::Negate(inner) => {
+                Term::Not(inner) | Term::Negate(inner) | Term::ToReal(inner) => {
                     DebugNode::tuple(name, [DebugField::Node(&**inner)])
                 }
                 Term::And(terms) | Term::Or(terms) | Term::Add(terms) => {
@@ -865,6 +898,7 @@ pub struct Script {
     declared: usize,
     max_bytes: u64,
     exceeded: bool,
+    stream_terms: bool,
 }
 
 impl Script {
@@ -889,6 +923,12 @@ impl Script {
         Self::with_prelude("(set-logic QF_NRA)\n", max_bytes, storage)
     }
 
+    pub(super) fn exact_model(max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut script = Self::with_prelude("(set-logic QF_NIRA)\n", max_bytes, storage)?;
+        script.stream_terms = true;
+        Ok(script)
+    }
+
     fn with_prelude(prelude: &str, max_bytes: u64, storage: &StorageBudget) -> Result<Self, Stop> {
         let mut script = Self {
             text: String::new(),
@@ -896,6 +936,7 @@ impl Script {
             declared: 0,
             max_bytes,
             exceeded: false,
+            stream_terms: false,
         };
         script.push(&[prelude])?;
         Ok(script)
@@ -905,6 +946,7 @@ impl Script {
         let mut script = Self::with_prelude(&self.text, self.max_bytes, storage)?;
         script.declared = self.declared;
         script.exceeded = self.exceeded;
+        script.stream_terms = self.stream_terms;
         Ok(script)
     }
 
@@ -1009,6 +1051,9 @@ impl Script {
     ) -> Result<(), Stop> {
         if self.exceeded {
             return Ok(());
+        }
+        if self.stream_terms {
+            return self.assert_tuple(term, bounds, storage);
         }
         self.assert_text(&term.text(bounds, storage)?)
     }
@@ -1211,6 +1256,7 @@ mod tests {
         Scale(Shown<'t>, Box<Derived<'t>>),
         Product(Box<Derived<'t>>, Box<Derived<'t>>),
         Quotient(Box<Derived<'t>>, Box<Derived<'t>>),
+        ToReal(Box<Derived<'t>>),
         Modulo(Box<Derived<'t>>, Shown<'t>),
         If(Box<Derived<'t>>, Box<Derived<'t>>, Box<Derived<'t>>),
     }
@@ -1236,6 +1282,7 @@ mod tests {
             Term::Scale(factor, inner) => Derived::Scale(shown(factor), boxed(inner)),
             Term::Product(left, right) => Derived::Product(boxed(left), boxed(right)),
             Term::Quotient(left, right) => Derived::Quotient(boxed(left), boxed(right)),
+            Term::ToReal(inner) => Derived::ToReal(boxed(inner)),
             Term::Modulo(inner, divisor) => Derived::Modulo(boxed(inner), shown(divisor)),
             Term::If(condition, then, otherwise) => {
                 Derived::If(boxed(condition), boxed(then), boxed(otherwise))

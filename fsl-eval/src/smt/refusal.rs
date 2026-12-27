@@ -209,6 +209,16 @@ pub enum Refusal {
         /// Where it is.
         locus: ExpressionLocus,
     },
+    /// The checked exact scalar operation has no legacy representation.
+    #[error("the {family:?} {operation} at {locus} has no QF_LIA form")]
+    ExactScalar {
+        /// The checked operand family.
+        family: super::ExactModelFamily,
+        /// The checked operation being encoded.
+        operation: &'static str,
+        /// The original checked node.
+        locus: ExpressionLocus,
+    },
     /// `refinement-any-row`: a refinement step row maps to `any`, so it has
     /// no per-step query (FR-146).
     #[error("refinement step row {row} maps to `any`, which has no per-step query")]
@@ -300,7 +310,7 @@ impl Refusal {
             Self::FieldDomain { .. } => "field-domain",
             Self::SeveralInstances { .. } => "several-instances",
             Self::TooLarge { .. } => "too-large",
-            Self::OutOfFragment { .. } => "out-of-fragment",
+            Self::OutOfFragment { .. } | Self::ExactScalar { .. } => "out-of-fragment",
             Self::RefinementAnyRow { .. } => "refinement-any-row",
             Self::RefinementOpenArgument { .. } => "refinement-open-argument",
             Self::HyperForm { .. } => "hyper-form",
@@ -342,7 +352,7 @@ impl Refusal {
                 ..
             } => 17,
             Self::TooLarge { .. } => 15,
-            Self::OutOfFragment { .. } => 16,
+            Self::OutOfFragment { .. } | Self::ExactScalar { .. } => 16,
             Self::HyperForm { .. } => 18,
             Self::SubjectBinding { .. } => 19,
             Self::InstanceBinding { .. } => 20,

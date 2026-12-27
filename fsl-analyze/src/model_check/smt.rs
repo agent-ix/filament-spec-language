@@ -20,7 +20,10 @@ use fsl_route::request::ItemKind;
 
 #[derive(Debug)]
 enum TemporalSmtEvidenceValue {
-    Proof(Box<SmtProofSettlement>),
+    Proof {
+        basis: fsl_replay::SmtProofBasis,
+        settlement: Box<SmtProofSettlement>,
+    },
     NonProof(SolverStatus),
 }
 
@@ -36,6 +39,18 @@ pub struct BoundSmtProofRequest<'a> {
     smt_encoding: fsl_replay::SmtEncodingLimits,
     certificate_request: CertificateRequest<'a>,
     provider_binding: Option<(Arc<()>, fsl_replay::SmtProofBasis)>,
+    legacy_temporal_prepared: bool,
+}
+
+/// The canonical legacy query group prepared for one linked temporal item.
+pub struct PreparedLegacyTemporalQueries(Vec<(fsl_replay::SmtQueryKind, Vec<u8>)>);
+
+impl PreparedLegacyTemporalQueries {
+    /// The requested roles and canonical solver input, in execution order.
+    #[must_use]
+    pub fn queries(&self) -> &[(fsl_replay::SmtQueryKind, Vec<u8>)] {
+        &self.0
+    }
 }
 
 impl<'a> BoundSmtProofRequest<'a> {
@@ -104,6 +119,7 @@ impl<'a> BoundSmtProofRequest<'a> {
             smt_encoding: certificate_request.smt_encoding,
             certificate_request,
             provider_binding,
+            legacy_temporal_prepared: false,
         }))
     }
 
@@ -113,10 +129,80 @@ impl<'a> BoundSmtProofRequest<'a> {
         &self.certificate_request
     }
 
+    /// Prepare every legacy FR-315 query of this linked request and authorize
+    /// its proof and counterexample contribution. Use these bytes for the run.
+    ///
+    /// # Errors
+    /// The request is unlinked, or a required query refused or stopped. A
+    /// partial group supplies no authorization.
+    #[implements("FR-950-AC-6")]
+    pub(crate) fn prepare_legacy_temporal_queries(
+        &mut self,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<PreparedLegacyTemporalQueries, fsl_replay::SmtEncodingRefusal> {
+        use fsl_replay::{SmtProofBasis, SmtQueryKind};
+
+        self.legacy_temporal_prepared = false;
+        let Some((_, basis)) = &self.provider_binding else {
+            return Err(fsl_eval::smt::Refusal::ItemForm {
+                form: "an unlinked temporal SMT request",
+            }
+            .into());
+        };
+        let roles = match *basis {
+            SmtProofBasis::BoundedComplete { depth } => vec![SmtQueryKind::Unrolling { depth }],
+            SmtProofBasis::Inductive { depth } => vec![
+                SmtQueryKind::InductionBase { depth },
+                SmtQueryKind::InductionStep { depth },
+            ],
+        };
+        let request = self.certificate_request();
+        let queries = roles
+            .into_iter()
+            .map(|role| {
+                fsl_replay::encode_smt_query(
+                    &request.subject,
+                    request.item,
+                    role,
+                    &request.smt_encoding,
+                    exec,
+                )
+                .map(|bytes| (role, bytes))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.legacy_temporal_prepared = true;
+        Ok(PreparedLegacyTemporalQueries(queries))
+    }
+
+    pub(crate) fn legacy_temporal_prepared(&self) -> bool {
+        self.legacy_temporal_prepared
+    }
+
     pub(crate) fn belongs_to_provider_selection(&self, selection: &Arc<()>) -> bool {
         self.provider_binding
             .as_ref()
             .is_some_and(|(binding, _)| Arc::ptr_eq(binding, selection))
+    }
+
+    /// Retain the subject identity already admitted for this linked attempt.
+    pub(crate) fn into_nonproof_evidence(
+        self,
+        status: SolverStatus,
+        cross_check_runs: Vec<CrossCheckRun>,
+    ) -> TemporalSmtOutcomeEvidence {
+        TemporalSmtOutcomeEvidence {
+            request_index: self.request_index,
+            backend: self.backend,
+            claim: self.claim,
+            subject: self.subject,
+            item_kind: ItemKind::Formula,
+            temporal_clock_selections: self.temporal_clock_selections,
+            smt_encoding: self.smt_encoding,
+            value: TemporalSmtEvidenceValue::NonProof(status),
+            cross_check_runs,
+            provider_binding: self.provider_binding.map(|(binding, _)| binding),
+            legacy_temporal_prepared: self.legacy_temporal_prepared,
+        }
     }
 }
 
@@ -168,6 +254,7 @@ pub struct TemporalSmtOutcomeEvidence {
     value: TemporalSmtEvidenceValue,
     cross_check_runs: Vec<CrossCheckRun>,
     provider_binding: Option<Arc<()>>,
+    legacy_temporal_prepared: bool,
 }
 
 /// A stop while copying the subject, or the later certificate settlement.
@@ -188,6 +275,10 @@ pub enum TemporalSmtEvidenceError {
 }
 
 impl TemporalSmtOutcomeEvidence {
+    pub(crate) fn needs_legacy_temporal_preparation(&self) -> bool {
+        !self.legacy_temporal_prepared && self.conclusive_proof_basis().is_some()
+    }
+
     pub(crate) fn belongs_to_provider_selection(&self, binding: &Arc<()>) -> bool {
         self.provider_binding
             .as_ref()
@@ -224,8 +315,22 @@ impl TemporalSmtOutcomeEvidence {
 
     pub(crate) fn non_proof_status(&self) -> Option<SolverStatus> {
         match &self.value {
-            TemporalSmtEvidenceValue::Proof(_) => None,
+            TemporalSmtEvidenceValue::Proof { .. } => None,
             TemporalSmtEvidenceValue::NonProof(status) => Some(*status),
+        }
+    }
+
+    pub(crate) fn conclusive_proof_basis(&self) -> Option<fsl_replay::SmtProofBasis> {
+        match &self.value {
+            TemporalSmtEvidenceValue::Proof { basis, settlement }
+                if matches!(
+                    settlement.value().native_value(),
+                    fsl_replay::TerminalValue::Proved { .. }
+                ) =>
+            {
+                Some(*basis)
+            }
+            _ => None,
         }
     }
 
@@ -238,7 +343,7 @@ impl TemporalSmtOutcomeEvidence {
         self,
     ) -> (Option<SmtProofSettlement>, Vec<CrossCheckRun>) {
         let settlement = match self.value {
-            TemporalSmtEvidenceValue::Proof(settlement) => Some(*settlement),
+            TemporalSmtEvidenceValue::Proof { settlement, .. } => Some(*settlement),
             TemporalSmtEvidenceValue::NonProof(_) => None,
         };
         (settlement, self.cross_check_runs)
@@ -279,14 +384,17 @@ pub fn temporal_smt_outcome_evidence(
             {
                 return Err(TemporalSmtEvidenceError::BasisMismatch);
             }
-            TemporalSmtEvidenceValue::Proof(Box::new(fsl_replay::settle_smt_proof_with_evidence(
-                &request.certificate_request,
-                outcome,
-                None,
-                limits,
-                output_owner,
-                exec,
-            )?))
+            TemporalSmtEvidenceValue::Proof {
+                basis: outcome.basis,
+                settlement: Box::new(fsl_replay::settle_smt_proof_with_evidence(
+                    &request.certificate_request,
+                    outcome,
+                    None,
+                    limits,
+                    output_owner,
+                    exec,
+                )?),
+            }
         }
         Err(status) => TemporalSmtEvidenceValue::NonProof(status),
     };
@@ -309,5 +417,6 @@ pub fn temporal_smt_outcome_evidence(
             .provider_binding
             .as_ref()
             .map(|(binding, _)| Arc::clone(binding)),
+        legacy_temporal_prepared: request.legacy_temporal_prepared,
     })
 }

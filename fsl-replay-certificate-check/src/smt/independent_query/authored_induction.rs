@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reconstruct the two FR-1064 proof obligations from the admitted V2 selection.
 
+#[cfg(feature = "test-support")]
+mod exact;
+#[cfg(feature = "test-support")]
+mod exact_domain;
 mod read;
 
 use super::script::{Comparison, Script, Sort, Term, MAX_SCRIPT_BYTES};
@@ -32,6 +36,9 @@ pub(crate) struct AuthoredQueries {
     pub(crate) parts: [Vec<u8>; 2],
     _held: StorageLease,
 }
+
+#[cfg(feature = "test-support")]
+pub(crate) use exact::encode as encode_exact_authored_queries;
 
 #[implements("FR-1051-AC-20", "FR-1064-AC-12")]
 pub(crate) fn encode_authored_queries(

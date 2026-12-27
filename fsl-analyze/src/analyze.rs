@@ -115,6 +115,7 @@ use ix_trace_rs::implements;
 use crate::engine_kernel::admission_refusal::admission_refusal;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
+pub use clause_item::temporal_mutation;
 pub(crate) use clause_item::{
     clock_selections, read_package, request_and_envelope, request_and_envelope_model_subject,
     trace_replay_data, ReplayShape, WireParts,
@@ -123,7 +124,6 @@ pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
     CLAUSE_TRANSCRIPT,
 };
-pub use clause_item::temporal_mutation;
 pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};
 #[cfg(feature = "test-support")]
@@ -197,6 +197,8 @@ pub struct Engine {
     /// The external provider an [`Engine::external`] engine decides items
     /// with; absent for the in-process engines.
     provider: Option<std::sync::Arc<dyn ExternalProvider>>,
+    /// The application host selected this provider as its linked SMT adapter.
+    trusted_linked_smt_grant: bool,
     /// The in-process hybrid provider an [`Engine::hybrid`] engine decides
     /// hybrid items with (FR-750).
     hybrid: Option<std::sync::Arc<dyn fsl_replay::HybridProvider>>,
@@ -268,6 +270,7 @@ impl Engine {
             descriptor,
             tool: linked_tool(),
             provider: None,
+            trusted_linked_smt_grant: false,
             hybrid: None,
             hybrid_exchange: None,
         }
@@ -299,6 +302,7 @@ impl Engine {
             descriptor,
             tool: linked_tool(),
             provider: None,
+            trusted_linked_smt_grant: false,
             hybrid: Some(provider.into()),
             hybrid_exchange: None,
         })
@@ -317,6 +321,7 @@ impl Engine {
             descriptor,
             tool: linked_tool(),
             provider: None,
+            trusted_linked_smt_grant: false,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
         })
@@ -335,6 +340,7 @@ impl Engine {
             descriptor: combined_value_hybrid_descriptor()?,
             tool: linked_tool(),
             provider: None,
+            trusted_linked_smt_grant: false,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
         })
@@ -373,6 +379,7 @@ impl Engine {
             descriptor,
             tool,
             provider: None,
+            trusted_linked_smt_grant: false,
             hybrid: None,
             hybrid_exchange: Some(exchange.into()),
         })
@@ -430,10 +437,39 @@ impl Engine {
         Ok(Self {
             descriptor,
             provider: Some(provider.into()),
+            trusted_linked_smt_grant: false,
             hybrid: None,
             hybrid_exchange: None,
             tool,
         })
+    }
+
+    /// Register the application's installed linked SMT adapter under the
+    /// ordinary external-provider contract. The trusted host grants exact
+    /// model admission authority to this specific first-party linked
+    /// provider for the supported bounded temporal fragment. FSL prepares
+    /// the selected query and owns its settlement and replay.
+    ///
+    /// # Errors
+    /// Returns the same registration refusals as [`Self::external`].
+    pub fn trusted_linked_smt(
+        descriptor: BackendDescriptor,
+        tool: BackendTool,
+        provider: Box<dyn ExternalProvider>,
+    ) -> Result<Self, ProviderRegistrationRefusal> {
+        let mut engine = Self::external(descriptor, tool, provider)?;
+        engine.trusted_linked_smt_grant = engine.descriptor.origin() == ProviderOrigin::Linked
+            && engine.descriptor.party() == fsl_route::ProviderParty::FirstParty
+            && engine
+                .descriptor
+                .advertises()
+                .any(|pair| pair == (Capability::TemporalSatisfaction, Mode::Bounded));
+        Ok(engine)
+    }
+
+    /// Whether the application host granted this engine exact model admission.
+    pub(crate) fn has_trusted_linked_smt_grant(&self) -> bool {
+        self.trusted_linked_smt_grant
     }
 
     /// The external provider this engine decides items with, if any.
