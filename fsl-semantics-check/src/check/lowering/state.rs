@@ -264,11 +264,11 @@ struct OperationArgumentOccurrences {
     _storage: filament_exact::StorageLease,
 }
 
+type OperationArgumentRows = BTreeMap<String, std::sync::Arc<OperationArgumentOccurrences>>;
+
 /// Original checked operation arguments retained with an in-memory source emission.
 #[derive(Clone, Debug, Default)]
-pub struct OperationArgumentSites(
-    std::sync::Arc<BTreeMap<NodeKey, std::sync::Arc<OperationArgumentOccurrences>>>,
-);
+pub struct OperationArgumentSites(std::sync::Arc<BTreeMap<NodeKey, OperationArgumentRows>>);
 
 impl OperationArgumentSites {
     /// Whether this source check retained any bound operation argument sites.
@@ -277,8 +277,13 @@ impl OperationArgumentSites {
     }
 
     /// The original argument declarations, in the checked operation signature order.
-    pub fn arguments(&self, operation: &NodeKey) -> Option<&[(NodeKey, OccurrenceOrigin)]> {
+    pub fn arguments(
+        &self,
+        declaring: &NodeKey,
+        operation: &str,
+    ) -> Option<&[(NodeKey, OccurrenceOrigin)]> {
         self.0
+            .get(declaring)?
             .get(operation)
             .map(|arguments| arguments.declarations.as_slice())
     }
@@ -618,49 +623,53 @@ impl Lowering<'_> {
         })
     }
 
-    /// Lower a checked abstraction binding's original argument sites. A
-    /// binding that supplies the operation link also owns its anchor site.
+    /// Lower an operation link supplied by a checked abstraction binding.
     pub(crate) fn abstraction_operation_anchor(
         &mut self,
         anchor: &AnchorInput<'_>,
         location: &Location,
-        record_anchor: bool,
     ) -> Result<OperationBinding, SemanticCheckRefusal> {
         let binding = self.operation_anchor(anchor, None, location)?;
-        if record_anchor {
-            self.record(
-                binding.anchor.clone(),
-                OccurrenceRole::Anchor,
-                location.clone(),
-            )?;
-        }
-        if !anchor.operation.parameters().is_empty()
-            && self
-                .graph
-                .operation_arguments
-                .arguments(&binding.anchor)
-                .is_none()
-        {
-            self.record_operation_arguments(&binding.anchor, anchor, location)?;
-        }
+        self.record(
+            binding.anchor.clone(),
+            OccurrenceRole::Anchor,
+            location.clone(),
+        )?;
         Ok(binding)
     }
 
-    fn record_operation_arguments(
+    /// Keep original argument occurrences by the effective operation's
+    /// checked declaring type and member name, independent of its use point.
+    pub(crate) fn record_operation_arguments(
         &mut self,
-        operation: &NodeKey,
         anchor: &AnchorInput<'_>,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let parameters = anchor.operation.parameters();
+        if parameters.is_empty() {
+            return Ok(());
+        }
+        let declaring = self.object_node(anchor.declaring.clone(), location)?;
+        let operation = anchor.operation.name();
+        if self
+            .graph
+            .operation_arguments
+            .arguments(&declaring, operation)
+            .is_some()
+        {
+            return Ok(());
+        }
         let bytes = parameters
             .len()
             .saturating_mul(std::mem::size_of::<(NodeKey, OccurrenceOrigin)>())
             .saturating_add(
                 std::mem::size_of::<OperationArgumentOccurrences>()
                     + std::mem::size_of::<NodeKey>()
-                    + 3 * std::mem::size_of::<usize>(),
-            );
+                    + std::mem::size_of::<OperationArgumentRows>()
+                    + std::mem::size_of::<String>()
+                    + 6 * std::mem::size_of::<usize>(),
+            )
+            .saturating_add(operation.len());
         let storage = self
             .exec
             .storage()
@@ -690,13 +699,16 @@ impl Lowering<'_> {
                 .expect("an admitted parameter records its declaration immediately");
             declarations.push((parameter, origin));
         }
-        std::sync::Arc::make_mut(&mut self.graph.operation_arguments.0).insert(
-            operation.clone(),
-            std::sync::Arc::new(OperationArgumentOccurrences {
-                declarations,
-                _storage: storage,
-            }),
-        );
+        std::sync::Arc::make_mut(&mut self.graph.operation_arguments.0)
+            .entry(declaring)
+            .or_default()
+            .insert(
+                operation.to_owned(),
+                std::sync::Arc::new(OperationArgumentOccurrences {
+                    declarations,
+                    _storage: storage,
+                }),
+            );
         Ok(())
     }
 

@@ -584,13 +584,11 @@ impl<'p, 'b> Scope<'p, 'b> {
             .operation_anchor_ref(call.anchor(), self.bounds, self.storage)
             .map_err(Refusal::Stopped)?
             .ok_or(Refusal::Binding)?;
-        let anchor =
-            super::operation_anchor(self.package, context, operation, self.bounds, self.storage)?;
-        let anchor_key = bare
-            .node_key(anchor, self.bounds, self.storage)
+        let declaring = bare
+            .node_key(context, self.bounds, self.storage)
             .map_err(Refusal::Stopped)?
             .ok_or(Refusal::Binding)?;
-        let Some(declarations) = arguments.arguments(&anchor_key) else {
+        let Some(declarations) = arguments.arguments(&declaring, operation) else {
             return Ok(false);
         };
         if declarations.len() != call.frame().parameters.len() {

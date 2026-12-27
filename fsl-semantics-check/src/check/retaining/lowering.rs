@@ -1415,11 +1415,12 @@ fn lower_anchors(
                 reference: location,
             };
             let copied = lowering
-                .abstraction_operation_anchor(&anchor, location, *needs_frame)
-                .and_then(|binding| {
+                .record_operation_arguments(&anchor, location)
+                .and_then(|()| {
                     if !*needs_frame {
                         return Ok(None);
                     }
+                    let binding = lowering.abstraction_operation_anchor(&anchor, location)?;
                     let exact = lowering.exact();
                     let operation = operation
                         .checked_copy(exact.bounds(), exact.storage())

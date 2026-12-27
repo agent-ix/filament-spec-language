@@ -76,6 +76,14 @@ fn package(clauses: &str) -> CheckedPackage {
 }
 
 fn package_with_document(clauses: &str, document: &serde_json::Value) -> CheckedPackage {
+    package_with_points(clauses, document, BTreeMap::new())
+}
+
+fn package_with_points(
+    clauses: &str,
+    document: &serde_json::Value,
+    execution_points: BTreeMap<String, fsl_semantics::value::AcceptedPoint>,
+) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let document = serde_json::to_vec(document).expect("the fixture serializes");
     let (bounds, storage) = limits();
@@ -106,14 +114,18 @@ fn package_with_document(clauses: &str, document: &serde_json::Value) -> Checked
         &storage,
     )
     .expect("the package admits");
-    let graph = PackageDeclarations::assemble(
+    let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
         raw,
         "pkg".to_owned(),
         built,
         models,
         Vec::new(),
-        &bounds,
-        &storage,
+        Default::default(),
+        fsl_semantics::check::AssemblyRun {
+            bounds: &bounds,
+            storage: &storage,
+            execution_points,
+        },
     )
     .expect("the unit assembles")
     .check(
@@ -494,8 +506,19 @@ fn emitted_operation_scope(
 ) {
     let source = format!("{VERSIONED_SCOPE}{precondition}\nabstraction A using v {{\n{UPDATE_SCOPE_BINDING}{other_binding}\n}}\n");
     let package = package_with_document(&source, document);
+    let (emission, checked) = emit_operation_scope(&package, document);
+    (package, emission, checked)
+}
+
+fn emit_operation_scope(
+    package: &CheckedPackage,
+    document: &serde_json::Value,
+) -> (
+    std::sync::Arc<fsl_package_base::Emission>,
+    Box<filament_contract_model::CheckedPackageV2>,
+) {
     let emission = fsl_package_write::emit(
-        &package,
+        package,
         &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
     )
     .expect("the checked frame and its argument declarations emit");
@@ -512,7 +535,7 @@ fn emitted_operation_scope(
         filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
         failure => panic!("the parameterized checked package must admit: {failure:?}"),
     };
-    (package, emission, checked)
+    (emission, checked)
 }
 
 fn original_argument_range(
@@ -524,13 +547,15 @@ fn original_argument_range(
 ) -> serde_json::Value {
     use serde_json::json;
 
-    let operation = crate::BarePackage::new(checked)
-        .node_key(member.anchor(), bounds, storage)
+    let bare = crate::BarePackage::new(checked);
+    let (context, operation) = bare
+        .operation_anchor_ref(member.anchor(), bounds, storage)
         .unwrap()
         .unwrap();
+    let declaring = bare.node_key(context, bounds, storage).unwrap().unwrap();
     let arguments = emission
         .operation_argument_occurrences()
-        .arguments(&operation)
+        .arguments(&declaring, operation)
         .unwrap();
     let [(parameter, origin), _] = arguments else {
         panic!("the source declared two ordered parameters")
@@ -740,6 +765,82 @@ fn admitted_clause_parameters_require_the_same_operation_and_unique_declarations
             );
         }
     }
+}
+
+#[test]
+#[trace("FR-105-AC-12", "FR-307-AC-7", "FSpec-FR-331-AC-95")]
+fn explicit_point_member_retains_the_original_argument_without_a_point_free_anchor() {
+    use filament_contract_model::{AnchorName, CapabilityKind, CheckedTerm, ExecutionPoint};
+    use fsl_foundation::{BackendId, RequestIndex};
+
+    let (bounds, storage) = limits();
+    let document = bounded_operation_document();
+    let source = format!(
+        "post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}\n\
+         abstraction A using v {{\n{UPDATE_SCOPE_BINDING}}}\n"
+    );
+    let point = fsl_semantics::value::AcceptedPoint::new(ExecutionPoint::Post {
+        operation: AnchorName::new("attemptUpdate").unwrap().into(),
+    });
+    let package = package_with_points(
+        &source,
+        &document,
+        BTreeMap::from([("Updated".to_owned(), point)]),
+    );
+    let (emission, checked) = emit_operation_scope(&package, &document);
+    let bare = crate::BarePackage::new(&checked);
+    let anchors: Vec<_> = checked
+        .resolved_graph()
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let CheckedTerm::OperationAnchorBody(body) = &node.body else {
+                return None;
+            };
+            let (_, operation) = bare
+                .operation_anchor_ref(&node.node_id, &bounds, &storage)
+                .unwrap()?;
+            (operation == "attemptUpdate").then_some((&node.node_id, body.members.len()))
+        })
+        .collect();
+    let [(original_anchor, 4)] = anchors.as_slice() else {
+        panic!("only the original explicit-point anchor can be emitted: {anchors:?}");
+    };
+    let item = clause_item(&package, "Updated");
+    let proof = super::PreparedProof::select_from_source(
+        &checked,
+        &emission,
+        &item,
+        CapabilityKind::OperationContract,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let job = proof.job();
+    let Some(super::ProofMember::Call(member)) = job.member(0) else {
+        panic!("the explicit-point postcondition must select its original operation member");
+    };
+    assert_eq!(member.anchor(), *original_anchor);
+    let rows = [original_argument_range(
+        &checked, &emission, member, &bounds, &storage,
+    )];
+    let scope = job
+        .admit_emitted_scope(
+            RequestIndex::new(0),
+            &BackendId::new("kani"),
+            &[super::EmittedMemberScope {
+                anchor: Some(member.anchor()),
+                artifact: "update.rs",
+                artifact_source: "fn update() {}",
+                contracts: &[],
+                kani: None,
+                entries: &rows,
+            }],
+            &bounds,
+            &storage,
+        )
+        .unwrap();
+    assert_eq!(scope.scope(), rows);
 }
 
 #[test]
