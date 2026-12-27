@@ -21,7 +21,8 @@ fn prepared_protocol_targets_follow_both_visits_of_the_checked_imported_callee()
     );
     let root_source = format!(
         "{COMPLETE_V1_HEADER}import \"test/protocol-dependency\" as lib;\n\
-         function invoke using v(): Boolean pure {{ lib::twice() }}\n"
+         function middle using v(): Boolean pure {{ lib::twice() }}\n\
+         function invoke using v(): Boolean pure {{ middle() and middle() }}\n"
     );
     let ProtocolDependency {
         library,
@@ -99,8 +100,8 @@ fn prepared_protocol_targets_follow_both_visits_of_the_checked_imported_callee()
             .unwrap()
     }
     let targets = targets_for(&original, &bounds, &storage);
-    let [first, second] = targets.as_slice() else {
-        panic!("both checked callee visits must reach their target");
+    let [first, second, other_path, other_path_second] = targets.as_slice() else {
+        panic!("both callee visits are reached through each original caller path");
     };
     let dependency = original.direct_dependencies().next().unwrap();
     for (rank, target) in targets.as_slice().iter().enumerate() {
@@ -123,7 +124,8 @@ fn prepared_protocol_targets_follow_both_visits_of_the_checked_imported_callee()
                 .as_ref(),
             "twice"
         );
-        assert_eq!(term_ordinal as usize, rank);
+        assert_eq!(term_ordinal as usize, rank % 2);
+        assert_eq!(target.calls().len(), 2);
         assert!(std::ptr::eq(
             target.caller().unwrap().occurrence().package(),
             original.as_ref()
@@ -144,6 +146,18 @@ fn prepared_protocol_targets_follow_both_visits_of_the_checked_imported_callee()
     assert_eq!(first.carrier().node(), second.carrier().node());
     assert_ne!(first.carrier().site(), second.carrier().site());
     assert!(!first.same_visit(second));
+    assert_eq!(first.carrier().site(), other_path.carrier().site());
+    assert_eq!(second.carrier().site(), other_path_second.carrier().site());
+    assert_eq!(
+        first.caller().unwrap().occurrence().site(),
+        other_path.caller().unwrap().occurrence().site()
+    );
+    assert_ne!(
+        first.calls()[0].occurrence().site(),
+        other_path.calls()[0].occurrence().site()
+    );
+    assert!(!first.same_visit(other_path));
+    assert!(!second.same_visit(other_path_second));
     let other_targets = targets_for(&independent, &bounds, &storage);
     let other = &other_targets.as_slice()[0];
     assert_eq!(first.carrier().node(), other.carrier().node());

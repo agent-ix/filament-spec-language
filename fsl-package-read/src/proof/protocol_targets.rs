@@ -175,14 +175,7 @@ impl<'a> Reached<'a, '_> {
                     visit: row.visit,
                     term_ordinal: row.term_ordinal,
                 };
-                self.term(
-                    package,
-                    &row.application,
-                    &row.occurrence,
-                    visit,
-                    None,
-                    None,
-                )?;
+                self.term(package, &row.application, &row.occurrence, visit, None)?;
             }
         }
         Ok(())
@@ -204,7 +197,6 @@ impl<'a> Reached<'a, '_> {
                 &row.application,
                 &row.occurrence,
                 visit,
-                body.call,
                 Some(index),
             )?;
         }
@@ -217,7 +209,6 @@ impl<'a> Reached<'a, '_> {
         node: &CheckedNodeId,
         site: &CheckedOccurrence,
         visit: ProtocolVisit<'a>,
-        caller: Option<ProtocolCall<'a>>,
         parent: Option<usize>,
     ) -> Result<(), ProofSelectionRefusal> {
         if package.node_kind(node)
@@ -225,13 +216,14 @@ impl<'a> Reached<'a, '_> {
         {
             let original = Occurrence::from_checked(package, node, site)
                 .ok_or(ProofSelectionRefusal::WrongProtocolOccurrence)?;
+            let calls = self.call_path(parent)?;
             return self
                 .targets
                 .push(ProtocolTarget::select(
                     package,
                     original,
                     visit,
-                    caller,
+                    calls,
                     self.bounds,
                 )?)
                 .map_err(ProofSelectionRefusal::Stopped);
@@ -296,6 +288,25 @@ impl<'a> Reached<'a, '_> {
                 parent,
             })
             .map_err(ProofSelectionRefusal::Stopped)
+    }
+
+    #[implements("FR-531-AC-86")]
+    fn call_path(
+        &self,
+        mut ancestor: Option<usize>,
+    ) -> Result<LeasedVec<ProtocolCall<'a>>, ProofSelectionRefusal> {
+        let owner = StorageOwner::new(self.storage.clone(), Setting::I2NativeJoinStorage.name());
+        let mut calls = LeasedVec::new(&owner).map_err(ProofSelectionRefusal::Stopped)?;
+        while let Some(index) = ancestor {
+            self.bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            let body = self.bodies.as_slice()[index];
+            if let Some(call) = body.call {
+                calls.push(call).map_err(ProofSelectionRefusal::Stopped)?;
+            }
+            ancestor = body.parent;
+        }
+        calls.as_mut_slice().reverse();
+        Ok(calls)
     }
 }
 

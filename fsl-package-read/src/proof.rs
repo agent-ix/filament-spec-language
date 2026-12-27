@@ -170,7 +170,7 @@ pub struct ProtocolTarget<'a> {
     carrier: Occurrence<'a>,
     target: &'a CheckedSemanticNodeV2,
     visit: ProtocolVisit<'a>,
-    caller: Option<ProtocolCall<'a>>,
+    calls: fsl_foundation::eval_storage::LeasedVec<ProtocolCall<'a>>,
 }
 
 impl<'a> ProtocolTarget<'a> {
@@ -180,7 +180,7 @@ impl<'a> ProtocolTarget<'a> {
         package: &'a CheckedPackageV2,
         carrier: Occurrence<'a>,
         visit: ProtocolVisit<'a>,
-        caller: Option<ProtocolCall<'a>>,
+        calls: fsl_foundation::eval_storage::LeasedVec<ProtocolCall<'a>>,
         bounds: &Bounds,
     ) -> Result<Self, ProofSelectionRefusal> {
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
@@ -215,7 +215,7 @@ impl<'a> ProtocolTarget<'a> {
                 carrier,
                 target: node,
                 visit,
-                caller,
+                calls,
             });
         }
         Err(ProofSelectionRefusal::MissingProtocolTarget)
@@ -237,8 +237,13 @@ impl<'a> ProtocolTarget<'a> {
     }
 
     /// The checked call that selected this callee, if reached through a call.
-    pub const fn caller(&self) -> Option<ProtocolCall<'a>> {
-        self.caller
+    pub fn caller(&self) -> Option<ProtocolCall<'a>> {
+        self.calls.last().copied()
+    }
+
+    /// The checked invocation chain from the selected subject to this carrier.
+    pub fn calls(&self) -> &[ProtocolCall<'a>] {
+        self.calls.as_slice()
     }
 
     /// Whether another loan has this exact checked carrier and visit authority.
@@ -246,11 +251,12 @@ impl<'a> ProtocolTarget<'a> {
     pub fn same_visit(&self, other: &Self) -> bool {
         same_occurrence(self.carrier, other.carrier)
             && self.visit.same(other.visit)
-            && match (self.caller, other.caller) {
-                (None, None) => true,
-                (Some(caller), Some(other)) => caller.same(other),
-                _ => false,
-            }
+            && self.calls.len() == other.calls.len()
+            && self
+                .calls()
+                .iter()
+                .zip(other.calls())
+                .all(|(left, right)| left.same(*right))
     }
 }
 

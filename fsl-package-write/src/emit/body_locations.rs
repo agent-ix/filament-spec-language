@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedBodyLocation, CheckedBodyLocationOrigin,
     CheckedBodySemanticLocation, CheckedDispatchCandidateTable, CheckedNodeId, CheckedNodeKind,
-    CheckedNodeTag, CheckedSelectedFunctionName, CheckedSemanticNodeV2, CheckedTerm,
-    ExpressionForm, ProtocolForm, ValueForm,
+    CheckedNodeTag, CheckedOccurrenceRole, CheckedSelectedFunctionName, CheckedSemanticNodeV2,
+    CheckedTerm, ExpressionForm, ProtocolForm, ValueForm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -244,6 +244,9 @@ pub(super) fn checked_body_locations(
             while let Some(node) = walk.pop() {
                 let carrier = is_carrier(node);
                 let capture = if carrier {
+                    let (_, carrier_key) = nodes
+                        .get(&node.node_id)
+                        .ok_or(EmitRefusal::SourceMapInvariant)?;
                     let cursor = match &mut captures {
                         Some(cursor) => cursor,
                         empty @ None => empty.insert(
@@ -253,12 +256,14 @@ pub(super) fn checked_body_locations(
                         ),
                     };
                     let original = next_carrier(graph, cursor, budget)?
-                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                        .ok_or_else(|| unlocated_carrier(node, carrier_key))?;
                     if emitted_node_ids.get(original.application) != Some(&node.node_id) {
-                        return Err(EmitRefusal::SourceMapInvariant);
+                        return Err(unlocated_carrier(node, carrier_key));
                     }
-                    let occurrence = super::checked_occurrence(original.occurrence)
-                        .ok_or(EmitRefusal::SourceMapInvariant)?;
+                    let occurrence =
+                        super::checked_occurrence(original.occurrence).ok_or_else(|| {
+                            missing_region(original.application, original.occurrence.ordinal())
+                        })?;
                     Some((occurrence, original.location))
                 } else if is_term(node) {
                     Some(application_capture(node, &by_application, &mut visits)?)
@@ -324,8 +329,11 @@ pub(super) fn checked_body_locations(
                 );
             }
             if let Some(mut cursor) = captures {
-                if next_carrier(graph, &mut cursor, budget)?.is_some() {
-                    return Err(EmitRefusal::SourceMapInvariant);
+                if let Some(original) = next_carrier(graph, &mut cursor, budget)? {
+                    return Err(missing_region(
+                        original.application,
+                        original.occurrence.ordinal(),
+                    ));
                 }
             }
         }
@@ -368,17 +376,39 @@ fn next_carrier<'g>(
         .next_location(budget)
         .map_err(super::source_use_refusal)?
     {
-        if graph
-            .semantic_graph()
-            .node(capture.application.clone())
-            .is_some_and(|node| {
-                node.node_tag() == NodeTag::Protocol && node.semantic_form() == "protocol_reference"
-            })
-        {
+        if is_carrier_key(graph, capture.application) {
             return Ok(Some(capture));
         }
     }
     Ok(None)
+}
+
+pub(super) fn is_carrier_key(graph: &SourceCheckedGraph, key: &NodeKey) -> bool {
+    graph
+        .semantic_graph()
+        .node(key.clone())
+        .is_some_and(|node| {
+            node.node_tag() == NodeTag::Protocol && node.semantic_form() == "protocol_reference"
+        })
+}
+
+#[implements("FR-531-AC-85")]
+fn unlocated_carrier(node: &CheckedSemanticNodeV2, key: &NodeKey) -> EmitRefusal {
+    node.occurrences
+        .iter()
+        .find(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression)
+        .map_or(EmitRefusal::SourceMapInvariant, |site| {
+            missing_region(key, site.ordinal)
+        })
+}
+
+#[implements("FR-531-AC-85")]
+pub(super) fn missing_region(key: &NodeKey, ordinal: u64) -> EmitRefusal {
+    EmitRefusal::UnlocatedOccurrence {
+        node: key.clone(),
+        role: CheckedOccurrenceRole::Expression,
+        ordinal,
+    }
 }
 
 type ApplicationCaptures<'a> = BTreeMap<

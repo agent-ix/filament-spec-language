@@ -175,8 +175,16 @@ pub(super) fn checked_use_locations(
         {
             let locus = selected.locus;
             budget.visit(1, locus)?;
-            let selected_region = regions(selected.location)
-                .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
+            let selected_region = regions(selected.location).ok_or_else(|| {
+                if super::body_locations::is_carrier_key(graph, selected.application) {
+                    super::body_locations::missing_region(
+                        selected.application,
+                        selected.occurrence.ordinal(),
+                    )
+                } else {
+                    EmitRefusal::SourceMapInvariant
+                }
+            })?;
             admit_text(budget, selected_region.source().authority())?;
             admit_text(budget, selected_region.source().identity())?;
             let region = CheckedSourceRegion {
@@ -765,6 +773,3 @@ mod tests {
         );
     }
 }
-
-
-
