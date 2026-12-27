@@ -434,7 +434,7 @@ impl PreparedEntries for StubPrepared<'_> {
             )));
         }
         self.interpreted.set(self.interpreted.get() + 1);
-        self.inner.evaluate(clause, input, limits, ctx, cancel)
+        self.inner.evaluate_clause(clause, input, limits, ctx, cancel)
     }
 
     fn evaluate_expression(
