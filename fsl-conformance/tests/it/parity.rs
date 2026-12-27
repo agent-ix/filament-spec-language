@@ -432,9 +432,9 @@ impl ExecutionBackend for LetUnsupportedBackend {
                         backend: ExecutionBackendChoice::Jit,
                         cause: filament_eval::UnsupportedCause::Untranslatable {
                             construct: outside.construct,
-                            location: filament_eval::UntranslatableLocation::Expression(
-                                outside.location,
-                            ),
+                            location: outside
+                                .location
+                                .into_untranslatable_location(package.checked())?,
                         },
                     },
                 ))
@@ -827,6 +827,8 @@ fn generated_decimal_probe_is_admitted_and_compared() {
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -850,6 +852,8 @@ fn generated_units_are_reproducible_for_the_default_seed() {
         count: 1,
         #[cfg(feature = "test-support")]
         clauses: Vec::new(),
+        #[cfg(feature = "test-support")]
+        functions: Vec::new(),
     };
     let first = run_parity(&backends, &inputs, &ParityLimits::default(), &Cancel::new())
         .expect("generated source is admitted");
@@ -1000,6 +1004,8 @@ fn run_vector_is_selected_with_its_single_decoded_tuple() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -1035,6 +1041,8 @@ fn multiple_source_files_are_checked_as_distinct_units_and_retained() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -1066,6 +1074,8 @@ fn alternating_backend_is_reported_nondeterministic() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -1119,6 +1129,8 @@ fn comparison_member_differences_are_named_and_reproducible() {
             count,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         };
         let cancel = Cancel::new();
         let report = run_parity(&backends, &inputs, &limits, &cancel)
@@ -1161,6 +1173,8 @@ fn prepare_failure_and_all_unsupported_are_reported() {
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -1190,6 +1204,8 @@ fn prepare_failure_and_all_unsupported_are_reported() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -1245,6 +1261,8 @@ fn coverage_gap_depends_on_declared_forms() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -1271,6 +1289,8 @@ fn coverage_gap_depends_on_declared_forms() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -2195,6 +2215,8 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -2223,6 +2245,8 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -2251,6 +2275,8 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
             count: 1,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),
@@ -2311,6 +2337,8 @@ fn finding_retention_is_bounded_without_stopping_the_run() {
             count: 0,
             #[cfg(feature = "test-support")]
             clauses: Vec::new(),
+            #[cfg(feature = "test-support")]
+            functions: Vec::new(),
         },
         &ParityLimits::default(),
         &Cancel::new(),

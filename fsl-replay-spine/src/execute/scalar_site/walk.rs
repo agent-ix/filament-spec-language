@@ -6,7 +6,10 @@
 use std::borrow::Borrow;
 
 use filament_exact::NodeKey;
-use fsl_semantics::check::{LeafTerm, NodeTag, SemanticGraph, SemanticNode};
+use fsl_semantics::{
+    check::{LawRole, LeafTerm, NodeTag, SemanticGraph, SemanticNode},
+    value::DefinitionRole,
+};
 
 use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
 
@@ -14,11 +17,7 @@ use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
 /// follows every node a body names through its leaves, and stops at another
 /// function's node: a call to another function is not that function's body.
 #[doc(hidden)]
-pub fn in_body(
-    graph: &SemanticGraph,
-    function: &NodeKey,
-    target: impl Borrow<NodeKey>,
-) -> bool {
+pub fn in_body(graph: &SemanticGraph, function: &NodeKey, target: impl Borrow<NodeKey>) -> bool {
     let target = target.borrow();
     let mut seen = std::collections::BTreeSet::from([function.clone()]);
     let mut pending = vec![function.clone()];
@@ -45,7 +44,29 @@ pub fn in_body(
 /// identity is the operator's catalog identity.
 #[doc(hidden)]
 pub fn applies(node: &SemanticNode, operator: ScalarOperator) -> bool {
-    node.body()
-        .application_term()
-        .is_some_and(|term| term.operation.identity() == operator.catalog_identity())
+    let Some(term) = node.body().application_term() else {
+        return false;
+    };
+    if term.operation.identity() != operator.catalog_identity() {
+        return false;
+    }
+    match operator {
+        ScalarOperator::Divide(profile) | ScalarOperator::Remainder(profile) => {
+            let [law] = term.operation.laws() else {
+                return false;
+            };
+            law.role == LawRole::IntegerDivision
+                && DefinitionRole::ALL.into_iter().any(|role| {
+                    let (authority, identity) = role.reference_parts();
+                    role.division_profile() == Some(profile)
+                        && law.definition.authority == authority
+                        && law.definition.identity == identity
+                })
+        }
+        ScalarOperator::Modulo => term.operation.laws().is_empty(),
+        ScalarOperator::Add
+        | ScalarOperator::Subtract
+        | ScalarOperator::Multiply
+        | ScalarOperator::Negate => true,
+    }
 }

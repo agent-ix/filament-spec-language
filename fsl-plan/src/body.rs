@@ -3,13 +3,13 @@
 
 use std::collections::HashMap;
 
-use filament_checked::node::{Arithmetic, Connective, NodeKind, Slot};
+use filament_checked::node::{Arithmetic, CaseArm, Connective, NodeId, NodeKind, Slot};
 use filament_checked::CheckedNode;
 use filament_eval::UntranslatableConstruct;
 use filament_exact::{
     NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, Value, ValueType,
 };
-use fsl_eval::execution::coverage::OutsideCoverage;
+use fsl_eval::execution::coverage::{CoverageLocation, OutsideCoverage};
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use ix_trace_rs::implements;
 
@@ -142,6 +142,59 @@ enum Work<'g> {
         operands: [Option<CheckedNode<'g>>; 2],
     },
     Collection(CollectionWork<'g>),
+    CaseStart {
+        owner: CheckedNode<'g>,
+        declaration: &'g filament_exact::NodeKey,
+        arms: &'g [CaseArm<NodeId>],
+    },
+    CaseCheck {
+        owner: CheckedNode<'g>,
+        scrutinee: SlotId,
+        declaration: &'g filament_exact::NodeKey,
+        arms: &'g [CaseArm<NodeId>],
+        index: usize,
+        join: BlockId,
+    },
+    CaseArmFinish {
+        owner: CheckedNode<'g>,
+        scrutinee: SlotId,
+        declaration: &'g filament_exact::NodeKey,
+        next: Option<BlockId>,
+        arms: &'g [CaseArm<NodeId>],
+        index: usize,
+        join: BlockId,
+    },
+    CaseFinalize {
+        join: BlockId,
+        output: SlotId,
+    },
+    SequenceLow {
+        owner: CheckedNode<'g>,
+        low: CheckedNode<'g>,
+        high: CheckedNode<'g>,
+        body: CheckedNode<'g>,
+        binder: Slot,
+    },
+    SequenceHigh {
+        owner: CheckedNode<'g>,
+        high: CheckedNode<'g>,
+        body: CheckedNode<'g>,
+        binder: Slot,
+        low_value: SlotId,
+    },
+    SequenceStart {
+        owner: CheckedNode<'g>,
+        high: CheckedNode<'g>,
+        body: CheckedNode<'g>,
+        binder: Slot,
+        low_value: SlotId,
+    },
+    SequenceBack {
+        owner: CheckedNode<'g>,
+        state: SlotId,
+        head: BlockId,
+        finish: BlockId,
+    },
 }
 
 struct Lower<'g, 'm, 'limits> {
@@ -324,6 +377,152 @@ impl<'g> Lower<'g, '_, '_> {
                 self.values.push(value);
             }
             Work::Collection(work) => self.collection(work)?,
+            Work::CaseStart {
+                owner,
+                declaration,
+                arms,
+            } => {
+                let scrutinee = self.pop()?;
+                let result =
+                    Rep::for_type(owner.value_type()).ok_or_else(|| outside(owner, "case"))?;
+                let join = self.builder.block();
+                let output = self.builder.param(join, result);
+                if arms.is_empty() {
+                    return Err(outside(owner, "case"));
+                }
+                self.work.push(Work::CaseFinalize { join, output });
+                self.work.push(Work::CaseCheck {
+                    owner,
+                    scrutinee,
+                    declaration,
+                    arms,
+                    index: 0,
+                    join,
+                });
+            }
+            Work::CaseCheck {
+                owner,
+                scrutinee,
+                declaration,
+                arms,
+                index,
+                join,
+            } => self.case_check(owner, scrutinee, declaration, arms, index, join)?,
+            Work::CaseArmFinish {
+                owner,
+                scrutinee,
+                declaration,
+                next,
+                arms,
+                index,
+                join,
+            } => {
+                let value = self.pop()?;
+                let result =
+                    Rep::for_type(owner.value_type()).ok_or_else(|| outside(owner, "case"))?;
+                let value = self.convert(owner, value, result)?;
+                self.jump(join, vec![value])?;
+                if let Some(next) = next {
+                    self.builder.switch(next);
+                    self.work.push(Work::CaseCheck {
+                        owner,
+                        scrutinee,
+                        declaration,
+                        arms,
+                        index: index + 1,
+                        join,
+                    });
+                }
+            }
+            Work::CaseFinalize { join, output } => {
+                self.builder.switch(join);
+                self.values.push(output);
+            }
+            Work::SequenceLow {
+                owner,
+                low,
+                high,
+                body,
+                binder,
+            } => {
+                let low_value = self.pop()?;
+                self.kernel(
+                    low,
+                    KernelOp::SequenceBound,
+                    [Some(low_value), None],
+                    Rep::Handle,
+                );
+                self.work.push(Work::SequenceHigh {
+                    owner,
+                    high,
+                    body,
+                    binder,
+                    low_value,
+                });
+            }
+            Work::SequenceHigh {
+                owner,
+                high,
+                body,
+                binder,
+                low_value,
+            } => {
+                self.work.push(Work::SequenceStart {
+                    owner,
+                    high,
+                    body,
+                    binder,
+                    low_value,
+                });
+                self.work.push(Work::Visit(high));
+            }
+            Work::SequenceStart {
+                owner,
+                high,
+                body,
+                binder,
+                low_value,
+            } => {
+                let high_value = self.pop()?;
+                self.kernel(
+                    high,
+                    KernelOp::SequenceBound,
+                    [Some(high_value), None],
+                    Rep::Handle,
+                );
+                self.sequence_start(owner, low_value, high_value, body, binder)?;
+            }
+            Work::SequenceBack {
+                owner,
+                state,
+                head,
+                finish,
+            } => {
+                let value = self.pop()?;
+                self.kernel(
+                    owner,
+                    KernelOp::SequencePush {
+                        boolean: self.builder.rep(value) == Rep::Boolean,
+                        integer: matches!(self.builder.rep(value), Rep::Int { .. }),
+                    },
+                    [Some(state), Some(value)],
+                    Rep::Handle,
+                );
+                self.jump(head, vec![])?;
+                self.builder.switch(finish);
+                let result = self.kernel(
+                    owner,
+                    KernelOp::SequenceFinish {
+                        collection_type: match owner.value_type() {
+                            ValueType::Collection(collection) => collection,
+                            _ => return Err(outside(owner, "seq")),
+                        },
+                    },
+                    [Some(state), None],
+                    Rep::Handle,
+                );
+                self.values.push(result);
+            }
         }
         Ok(())
     }
@@ -380,6 +579,34 @@ impl<'g> Lower<'g, '_, '_> {
                 });
                 self.work.push(Work::Visit(node.at(*condition)));
             }
+            NodeKind::Case {
+                scrutinee,
+                declaration,
+                arms,
+            } => {
+                self.work.push(Work::CaseStart {
+                    owner: node,
+                    declaration,
+                    arms,
+                });
+                self.work.push(Work::Visit(node.at(*scrutinee)));
+            }
+            NodeKind::Seq {
+                slot,
+                low,
+                high,
+                body,
+                ..
+            } => {
+                self.work.push(Work::SequenceLow {
+                    owner: node,
+                    low: node.at(*low),
+                    high: node.at(*high),
+                    body: node.at(*body),
+                    binder: *slot,
+                });
+                self.work.push(Work::Visit(node.at(*low)));
+            }
             NodeKind::Connective(connective, _, left, right) => {
                 self.work.push(Work::ShortCircuit {
                     owner: node,
@@ -409,6 +636,7 @@ impl<'g> Lower<'g, '_, '_> {
             | NodeKind::Fold { .. }
             | NodeKind::AllInstances { .. }
             | NodeKind::PopulationObjects { .. } => self.collection_node(node)?,
+            NodeKind::UnionValue { .. } => self.collection_node(node)?,
             NodeKind::Not(operand) => self.apply(
                 node,
                 KernelOp::Not,
@@ -466,7 +694,6 @@ impl<'g> Lower<'g, '_, '_> {
                 return Err(outside(node, "call"))
             }
             NodeKind::NamedPopulation { .. } => return Err(outside(node, "population")),
-            NodeKind::Case { .. } => return Err(outside(node, "case")),
             NodeKind::ReferenceLiteral { .. }
             | NodeKind::Ieee(..)
             | NodeKind::IeeeSquareRoot(..)
@@ -498,12 +725,147 @@ impl<'g> Lower<'g, '_, '_> {
             | NodeKind::ProtocolReference { .. }
             | NodeKind::StepRead { .. }
             | NodeKind::StepIdentityProject { .. }
-            | NodeKind::UnionValue { .. }
-            | NodeKind::History { .. }
-            | NodeKind::Seq { .. } => return Err(outside(node, "operator")),
+            | NodeKind::History { .. } => return Err(outside(node, "operator")),
             #[cfg(seam_probe)]
             NodeKind::__SeamProbe => return Err(outside(node, "seam-probe")),
         }
+        Ok(())
+    }
+
+    #[implements("FR-560-AC-5", "FR-560-AC-8")]
+    fn case_check(
+        &mut self,
+        owner: CheckedNode<'g>,
+        scrutinee: SlotId,
+        declaration: &'g filament_exact::NodeKey,
+        arms: &'g [CaseArm<NodeId>],
+        index: usize,
+        join: BlockId,
+    ) -> Result<(), BodyFailure> {
+        let arm = arms.get(index).ok_or_else(|| outside(owner, "case"))?;
+        let (body_block, next) = if index + 1 == arms.len() {
+            let body_block = self.builder.block();
+            self.jump(body_block, vec![])?;
+            (body_block, None)
+        } else {
+            let selected = self.kernel(
+                owner,
+                KernelOp::UnionIsMember {
+                    declaration,
+                    member: arm.member,
+                },
+                [Some(scrutinee), None],
+                Rep::Boolean,
+            );
+            let body_block = self.builder.block();
+            let next = self.builder.block();
+            self.branch(selected, body_block, next)?;
+            (body_block, Some(next))
+        };
+        self.builder.switch(body_block);
+        let arm_body = owner.at(arm.body);
+        let binder_types = self.binder_types(arm_body, &arm.binders)?;
+        self.work.push(Work::CaseArmFinish {
+            owner,
+            scrutinee,
+            declaration,
+            next,
+            arms,
+            index,
+            join,
+        });
+        for (position, binder) in arm.binders.iter().copied().enumerate() {
+            let Some(value_type) = binder_types.get(&binder).copied() else {
+                continue;
+            };
+            let rep = Rep::for_type(value_type).ok_or_else(|| outside(owner, "case"))?;
+            let value = self.kernel(
+                owner,
+                KernelOp::UnionPayload {
+                    declaration,
+                    member: arm.member,
+                    position,
+                    boolean: rep == Rep::Boolean,
+                    integer: matches!(rep, Rep::Int { .. }),
+                },
+                [Some(scrutinee), None],
+                rep,
+            );
+            let old = self.locals.insert(binder, value);
+            self.work.push(Work::Restore { local: binder, old });
+        }
+        self.work.push(Work::Visit(arm_body));
+        Ok(())
+    }
+
+    fn binder_types(
+        &mut self,
+        root: CheckedNode<'g>,
+        binders: &[Slot],
+    ) -> Result<HashMap<Slot, &'g ValueType>, BodyFailure> {
+        let wanted = binders
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut found = HashMap::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            self.meter.visit_node()?;
+            if let NodeKind::Local(slot) = node.kind() {
+                if wanted.contains(slot) {
+                    found.entry(*slot).or_insert(node.value_type());
+                }
+            }
+            for child in node.children_iter().rev() {
+                pending.push(child);
+            }
+        }
+        Ok(found)
+    }
+
+    #[implements("FR-560-AC-5")]
+    fn sequence_start(
+        &mut self,
+        owner: CheckedNode<'g>,
+        low_value: SlotId,
+        high_value: SlotId,
+        body: CheckedNode<'g>,
+        binder: Slot,
+    ) -> Result<(), BodyFailure> {
+        let state = self.kernel(
+            owner,
+            KernelOp::SequenceStart,
+            [Some(low_value), Some(high_value)],
+            Rep::Handle,
+        );
+        let head = self.builder.block();
+        let visit = self.builder.block();
+        let finish = self.builder.block();
+        self.jump(head, vec![])?;
+        self.builder.switch(head);
+        let available = self.kernel(
+            owner,
+            KernelOp::SequenceHasNext,
+            [Some(state), None],
+            Rep::Boolean,
+        );
+        self.branch(available, visit, finish)?;
+        self.builder.switch(visit);
+        let item = self.kernel(
+            owner,
+            KernelOp::SequenceAdvance,
+            [Some(state), None],
+            Rep::Handle,
+        );
+        let old = self.locals.insert(binder, item);
+        self.work.push(Work::SequenceBack {
+            owner,
+            state,
+            head,
+            finish,
+        });
+        self.work.push(Work::Restore { local: binder, old });
+        self.work.push(Work::Visit(body));
         Ok(())
     }
 
@@ -846,6 +1208,6 @@ fn native_arithmetic(
 fn outside(node: CheckedNode<'_>, form: &str) -> BodyFailure {
     BodyFailure::Outside(OutsideCoverage {
         construct: UntranslatableConstruct::ExpressionForm(form.to_owned()),
-        location: node.location().clone(),
+        location: CoverageLocation::expression(node.location().clone()),
     })
 }

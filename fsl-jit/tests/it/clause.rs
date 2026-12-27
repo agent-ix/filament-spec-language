@@ -234,8 +234,12 @@ fn reach_package() -> (CheckedPackage, Vec<u8>) {
          profile v = \"quire.value.complete/v1\";\n\
          model M = {identity:?};\n\
          bound B on M::nodes [2]\n\
+         function seqHighFailure using v(): Integer pure {{ 1 + 3 }}\n\
          invariant Reach using v on M::Node at current {{ reaches(self, self, next) }}\n\
          invariant ReachEnd using v on M::Node at current {{ reaches(self, self, outgoing) }}\n\
+         invariant Seq using v on M::Node at current {{ size(seq(i in 0 .. 2: i)) = 3 }}\n\
+         invariant SeqHighLimit using v on M::Node at current {{ size(seq(i in 0 .. 4: i)) = 0 }}\n\
+         invariant SeqLowBeforeHigh using v on M::Node at current {{ size(seq(i in 4 .. seqHighFailure(): i)) = 0 }}\n\
          pre PreReach using v on M::Node::reroute {{ reaches(self, target, next) }}\n"
     )
     .into_bytes();
@@ -381,7 +385,7 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
 
 #[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-5")]
 #[test]
-fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
+fn reaches_and_seq_match_the_interpreter_on_cycles_and_a_sequence() {
     let (package, source) = reach_package();
     let package = Arc::new(package);
     let cases = [("cycle", true), ("chain", false)];
@@ -419,6 +423,29 @@ fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
             observations: Arc::new(observations),
         });
     }
+    let mut sequence_observations = reach_observations(&package, true);
+    let sequence_clause = package
+        .checker_record()
+        .checked()
+        .state_clause("Seq")
+        .expect("the sequence clause is checked");
+    sequence_observations.clause = fsl_foundation::node_wire::node_key_from_view(
+        sequence_clause.identity().view(),
+        &crate::common::bounds(crate::common::ROOMY),
+        crate::common::fixture_storage(),
+    )
+    .expect("the sequence clause identity is admitted");
+    inputs.clauses.push(ParityClauseCase {
+        id: "seq-in-invariant".to_owned(),
+        source: source.clone(),
+        source_files: vec![SourceFile {
+            path: "unit.native".to_owned(),
+            bytes: source.clone(),
+        }],
+        package: Arc::clone(&package),
+        clause: "Seq".to_owned(),
+        observations: Arc::new(sequence_observations),
+    });
     let jit = Jit;
     let backends = [(
         ExecutionBackendChoice::Jit,
@@ -434,9 +461,113 @@ fn reaches_matches_the_interpreter_on_a_cycle_and_a_non_reaching_cycle() {
     )
     .expect("the reaches parity cases run");
     assert_eq!(report.exit_code(), 0, "{:#?}", report.backends[0].findings);
-    assert_eq!(report.backends[0].compared, 2);
+    assert_eq!(report.backends[0].compared, 3);
     assert!(report.backends[0].unsupported.is_empty());
     assert!(report.backends[0].findings.is_empty());
+}
+
+#[trace("FR-560-AC-5", "FR-295-AC-2", "TC-780")]
+#[test]
+fn seq_checks_bounds_at_the_source_child_in_order() {
+    let (package, _) = reach_package();
+    let package = Arc::new(package);
+    let prepared = Jit
+        .prepare(
+            &package,
+            &[
+                EntrySelection::clause(crate::common::name("SeqHighLimit")),
+                EntrySelection::clause(crate::common::name("SeqLowBeforeHigh")),
+            ],
+            &PrepareLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the sequence clauses prepare");
+    let mut limits = crate::common::ROOMY;
+    limits.integer_bits = 2;
+    let bounds = crate::common::bounds(limits);
+
+    for (clause_name, offending_bound) in [("SeqHighLimit", "high"), ("SeqLowBeforeHigh", "low")] {
+        let mut input = reach_observations(&package, true);
+        let clause = package
+            .checker_record()
+            .checked()
+            .state_clause(clause_name)
+            .expect("the sequence clause is checked");
+        input.clause = fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            &bounds,
+            crate::common::fixture_storage(),
+        )
+        .expect("the sequence clause identity is admitted");
+
+        let mut pending = vec![clause.body().root()];
+        let (seq_location, low_kind, low_location, high_kind, high_location) = loop {
+            let node = pending.pop().expect("the clause contains seq");
+            if let NodeKind::Seq { low, high, .. } = node.kind() {
+                let low_node = node.at(*low);
+                let high_node = node.at(*high);
+                break (
+                    node.location().clone(),
+                    format!("{:?}", low_node.kind()),
+                    low_node.location().clone(),
+                    format!("{:?}", high_node.kind()),
+                    high_node.location().clone(),
+                );
+            }
+            pending.extend(node.children());
+        };
+        let expected_location = match offending_bound {
+            "low" => low_location.clone(),
+            _ => high_location.clone(),
+        };
+        let expected = crate::common::with_ctx(&bounds, None, |ctx| {
+            package.evaluate_clause(&crate::common::name(clause_name), &input, ctx)
+        })
+        .expect("the interpreter returns the bounded sequence stop");
+        let actual = crate::common::with_ctx(&bounds, None, |ctx| {
+            prepared.evaluate(
+                &crate::common::name(clause_name),
+                &input,
+                &fsl_eval::execution::CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                ctx,
+                bounds.cancel(),
+            )
+        })
+        .expect("the JIT returns the bounded sequence stop");
+        let (
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: expected_limit,
+                bound: expected_bound,
+                needed: expected_needed,
+            })),
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: actual_limit,
+                bound: actual_bound,
+                needed: actual_needed,
+            })),
+        ) = (&expected.evaluation.outcome, &actual.outcome)
+        else {
+            panic!(
+                "both backends return the same deterministic integer-bit limit: interpreter {:?}, JIT {:?}",
+                expected.evaluation.outcome, actual.outcome
+            );
+        };
+        assert_eq!(expected_limit, actual_limit);
+        assert_eq!(expected_bound, actual_bound);
+        assert_eq!(expected_needed, actual_needed);
+        assert_eq!(
+            actual.location,
+            expected.evaluation.location,
+            "{clause_name}: Seq location {seq_location:?}; low kind/location {low_kind}/{low_location:?}; high kind/location {high_kind}/{high_location:?}; interpreter outcome/location {:?}/{:?}; JIT outcome/location {:?}/{:?}",
+            expected.evaluation.outcome,
+            expected.evaluation.location,
+            actual.outcome,
+            actual.location,
+        );
+        assert_eq!(actual.location.as_ref(), Some(&expected_location));
+    }
 }
 
 #[trace("FR-560-AC-5", "FR-107-AC-3", "TC-466")]

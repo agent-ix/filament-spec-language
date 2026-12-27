@@ -53,7 +53,7 @@ pub use parity::{
     UnbuildableCase, UnbuildableCause, UnsupportedRecord, DEFAULT_PARITY_SEED,
 };
 #[cfg(feature = "test-support")]
-pub use parity::{run_parity_with_reference, ParityClauseCase};
+pub use parity::{run_parity_with_reference, ParityClauseCase, ParityFunctionCase};
 pub use run::{run_case, run_case_with, CaseError, CaseOutcome, CaseStage, Report};
 
 /// Shared native request subset used by corpus execution and parity.

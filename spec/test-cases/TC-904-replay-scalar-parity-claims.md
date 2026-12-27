@@ -14,7 +14,7 @@ Verify `fsl_replay::replay_operator_parity` and
 `fsl_replay::replay_value_parity` settle each outcome of FR-357, and that the
 predicate arm of `replay` still refuses a non-`Boolean` function.
 
-Scope: FR-357-AC-1 to FR-357-AC-11, FR-357-AC-13, FR-357-AC-19, FR-357-AC-20.
+Scope: FR-357-AC-1 to FR-357-AC-11, FR-357-AC-13, FR-357-AC-19 to FR-357-AC-21.
 
 ## Test Procedure
 
@@ -68,6 +68,18 @@ Claim identity, at both levels:
 19. Replay a function request and an operator request with the replay
     target replaced by `frame_operation` (`Config::ConfigVersion`,
     `attemptUpdate`), and by `state_clause` (`VersionAdvances`).
+20. Replay admitted integer `div` and `rem` applications under their authored
+    laws, and lawless `mod`. Distinguish completed values, the selected
+    member outside the result range, and a zero divisor. Substitute a
+    different checked law or operation at the same claim node. For a native
+    domain refusal, vary its kind, member and either endpoint independently
+    and omit the structured payload. Replay a missing or changed refusal
+    payload with an out-of-range draw. Replay completed quotients under
+    Euclidean, Floor and Truncating.
+21. Replay a division whose original compilation selected its law outside
+    the source header. Vary the retained lock by removing the law, placing it
+    under another selection role, changing its owner, or adding a conflicting
+    law. Supply an explicit source header that conflicts with the lock.
 
 Read an envelope carrying a `ScalarAgrees` cause, and one whose cause is over
 the encoded-size bound.
@@ -100,3 +112,11 @@ the encoded-size bound.
 - Step 17: none; retired.
 - Step 18: bounds ordered `[0, 0]` before `[0]`, `[10]` before `[2]`; a repeat refuses.
 - Step 19: `invalid_runtime_input`/`unknown-member` at `/replay/frame_operation` and `/replay/state_clause`, naming the entry and `function`, before the recompile; the function claim holds no `function` (FR-357-AC-20).
+- Step 20: Matching observations agree. A changed value or treating a zero
+  divisor as completion diverges. A different operation or law refuses before
+  arithmetic. With admitted operands, a missing or mismatched native refusal
+  payload settles as `GeneratedFault(ExecutionFault)`. An out-of-range draw
+  settles as `RefusedInput` even when the refusal payload is invalid.
+- Step 21: The original authority and identity reproduce the admitted law.
+  Missing, wrongly scoped, foreign and conflicting selections refuse before
+  arithmetic.

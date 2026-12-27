@@ -8,12 +8,12 @@ use filament_checked::node::{
 };
 use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
-use filament_eval::UntranslatableConstruct;
+use filament_eval::{UntranslatableConstruct, UntranslatableLocation};
 use filament_exact::ArithmeticOperator;
 use filament_exact::{OrderingOperator, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, EqualityOperator};
-use filament_semantic_value::location::ExpressionLocation;
+use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
@@ -29,7 +29,85 @@ pub struct OutsideCoverage {
     /// FR-294's typed unsupported cause.
     pub construct: UntranslatableConstruct,
     /// Source location of the first uncovered construct.
-    pub location: ExpressionLocation,
+    pub location: CoverageLocation,
+}
+
+/// A coverage failure's location, including parameter declarations that are
+/// not expression nodes.
+#[derive(Clone, Debug)]
+pub enum CoverageLocation {
+    /// A checked expression node.
+    Expression(ExpressionLocation),
+    /// A function parameter, identified by its function body owner and slot.
+    /// The existing expression-only unsupported-result API can expose only
+    /// the body root until it carries this parameter location directly.
+    FunctionParameter {
+        /// The owning function body root.
+        body: ExpressionLocation,
+        /// The declared function name.
+        function: String,
+        /// The zero-based parameter slot.
+        slot: usize,
+    },
+}
+
+impl CoverageLocation {
+    /// Wrap an ordinary expression node location.
+    #[must_use]
+    pub fn expression(location: ExpressionLocation) -> Self {
+        Self::Expression(location)
+    }
+
+    /// The expression-only compatibility location used by existing
+    /// unsupported-cause APIs. A parameter result currently maps to its body
+    /// root; callers needing the parameter slot must retain this enum.
+    #[implements("FR-560-AC-8")]
+    #[must_use]
+    pub fn expression_location(&self) -> ExpressionLocation {
+        match self {
+            Self::Expression(location) => location.clone(),
+            Self::FunctionParameter { body, .. } => body.clone(),
+        }
+    }
+
+    /// Project the checked location into the prepared backend refusal.
+    ///
+    /// # Errors
+    /// A parameter owner or slot that disagrees with the checked function is
+    /// an internal preparation fault.
+    #[implements("FR-560-AC-8")]
+    pub fn into_untranslatable_location(
+        self,
+        graph: &CheckedGraph,
+    ) -> Result<UntranslatableLocation, PrepareFailure> {
+        match self {
+            Self::Expression(location) => Ok(UntranslatableLocation::Expression(location)),
+            Self::FunctionParameter {
+                body,
+                function,
+                slot,
+            } => {
+                let invalid_owner = || {
+                    PrepareFailure::Fault(InternalFault::new(
+                        "execution-coverage",
+                        "function-parameter-location-matches-checked-function",
+                    ))
+                };
+                let functions = graph.functions();
+                let callable = functions.callable(&function).ok_or_else(invalid_owner)?;
+                let state = functions
+                    .function_by_identity(callable.identity())
+                    .ok_or_else(invalid_owner)?;
+                if state.body().location() != &body || callable.parameters().get(slot).is_none() {
+                    return Err(invalid_owner());
+                }
+                Ok(UntranslatableLocation::FunctionParameter {
+                    function: callable.identity().clone(),
+                    slot,
+                })
+            }
+        }
+    }
 }
 
 /// Find the first function parameter, form, type or operator outside coverage.
@@ -86,7 +164,7 @@ fn first_outside_body(
 /// # Errors
 /// Returns an internal fault if a checked operation has lost its semantic key,
 /// or the stop of a declaration read or type copy.
-#[implements("FR-560-AC-3")]
+#[implements("FR-560-AC-3", "FR-560-AC-8")]
 pub fn first_outside_body_with_calls<'a>(
     graph: &CheckedGraph,
     parameters: &[(String, ValueType)],
@@ -96,13 +174,27 @@ pub fn first_outside_body_with_calls<'a>(
     storage: &StorageBudget,
     mut visit_call: impl FnMut(usize, CheckedNode<'a>),
 ) -> Result<Option<OutsideCoverage>, PrepareFailure> {
-    for (_, value_type) in parameters {
+    for (slot, (_, value_type)) in parameters.iter().enumerate() {
         bounds.poll()?;
-        if !coverage.lists_type(graph, value_type, bounds, storage)? {
-            let value_type = value_type.checked_copy(bounds, storage)?;
+        if let Some(value_type) =
+            first_unlisted_type(graph, &coverage.value_types, value_type, bounds, storage)?
+        {
+            let function = match &body.location().origin {
+                ExpressionOwner::Body { function, .. } => function.clone(),
+                _ => {
+                    return Err(PrepareFailure::Fault(InternalFault::new(
+                        "execution-coverage",
+                        "function-parameter-location-has-body-owner",
+                    )));
+                }
+            };
             return Ok(Some(OutsideCoverage {
                 construct: UntranslatableConstruct::ValueType(Box::new(value_type)),
-                location: body.location().clone(),
+                location: CoverageLocation::FunctionParameter {
+                    body: body.location().clone(),
+                    function,
+                    slot,
+                },
             }));
         }
     }
@@ -112,7 +204,7 @@ pub fn first_outside_body_with_calls<'a>(
         if let Some(construct) = outside_node(graph, node, coverage, bounds, storage)? {
             return Ok(Some(OutsideCoverage {
                 construct,
-                location: node.location().clone(),
+                location: CoverageLocation::Expression(node.location().clone()),
             }));
         }
         if let NodeKind::Call { function, .. } = node.kind() {
@@ -266,14 +358,27 @@ fn lists_type_inner(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<bool, Stop> {
+    Ok(first_unlisted_type(graph, coverage, value_type, bounds, storage)?.is_none())
+}
+
+/// Return the first unlisted type reached through a collection or composite.
+/// Composite members are visited in declaration and position order so a
+/// diagnostic can retain the first offending member type.
+fn first_unlisted_type(
+    graph: &CheckedGraph,
+    coverage: &std::collections::BTreeSet<CoverageValueType>,
+    value_type: &ValueType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<ValueType>, Stop> {
     let mut visited = std::collections::BTreeSet::<filament_exact::NodeKey>::new();
     let mut pending = vec![value_type];
     while let Some(value_type) = pending.pop() {
         bounds.poll()?;
-        if !coverage.contains(&coverage_type(graph, value_type, bounds, storage)?) {
-            return Ok(false);
+        if !coverage.contains(&coverage_type(graph, &value_type, bounds, storage)?) {
+            return Ok(Some(value_type.checked_copy(bounds, storage)?));
         }
-        match value_type {
+        match &value_type {
             ValueType::Collection(collection) => pending.push(collection.element()),
             ValueType::Composite(key) => {
                 if !visited.insert(key.clone()) {
@@ -281,28 +386,34 @@ fn lists_type_inner(
                 }
                 let Some(declaration) = graph.scope().types().composite(key, bounds, storage)?
                 else {
-                    return Ok(false);
+                    return Ok(Some(value_type.checked_copy(bounds, storage)?));
                 };
                 match declaration.shape() {
                     CompositeShape::Record(fields) => {
-                        for field in fields.iter() {
+                        for field in fields.iter().rev() {
                             bounds.poll()?;
                             pending.push(field.value_type());
                         }
                     }
                     CompositeShape::Tuple(elements) => {
-                        for element in elements.iter() {
-                            bounds.poll()?;
+                        for element in elements.iter().rev() {
                             pending.push(element);
                         }
                     }
-                    CompositeShape::Union(_) => return Ok(false),
+                    CompositeShape::Union(members) => {
+                        for member in members.iter().rev() {
+                            for position in member.positions().iter().rev() {
+                                bounds.poll()?;
+                                pending.push(position);
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
         }
     }
-    Ok(true)
+    Ok(None)
 }
 
 fn coverage_type(
@@ -366,23 +477,33 @@ fn outside_node(
     // name and the declaration's single member type directly. Backends that
     // publish the population form without supporting union member types must
     // not claim coverage for multi-member populations.
-    if !covered_named_population(node)
-        && !coverage.lists_type(graph, node.value_type(), bounds, storage)?
-    {
-        let value_type = node.value_type().checked_copy(bounds, storage)?;
-        return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
-            value_type,
-        ))));
-    }
-    for child in node.children_iter() {
-        bounds.poll()?;
-        if !covered_named_population(child)
-            && !coverage.lists_type(graph, child.value_type(), bounds, storage)?
-        {
-            let value_type = child.value_type().checked_copy(bounds, storage)?;
+    if !covered_named_population(node) {
+        if let Some(value_type) = first_unlisted_type(
+            graph,
+            &coverage.value_types,
+            node.value_type(),
+            bounds,
+            storage,
+        )? {
             return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
                 value_type,
             ))));
+        }
+    }
+    for child in node.children_iter() {
+        bounds.poll()?;
+        if !covered_named_population(child) {
+            if let Some(value_type) = first_unlisted_type(
+                graph,
+                &coverage.value_types,
+                child.value_type(),
+                bounds,
+                storage,
+            )? {
+                return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
+                    value_type,
+                ))));
+            }
         }
     }
     let Some(operation) = operation_of(graph, node, bounds, storage)? else {
@@ -471,6 +592,8 @@ fn form_name(
         }
         NodeKind::Reaches { .. } | NodeKind::ReachesEnd { .. } => "reaches",
         NodeKind::Case { .. } => "case",
+        NodeKind::UnionValue { .. } => "union",
+        NodeKind::Seq { .. } => "seq",
         other => return Ok(Some(variant_name(other))),
     };
     Ok(Some(name.to_owned()))
@@ -612,7 +735,9 @@ fn operation_of(
         | NodeKind::Attribute { .. }
         | NodeKind::Navigate { .. }
         | NodeKind::Field { .. }
-        | NodeKind::Case { .. } => return Ok(None),
+        | NodeKind::Case { .. }
+        | NodeKind::UnionValue { .. }
+        | NodeKind::Seq { .. } => return Ok(None),
         other => CoverageOperator::Other(variant_name(other)),
     };
     let operand_types = node

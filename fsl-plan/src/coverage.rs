@@ -28,6 +28,9 @@ pub fn coverage() -> &'static BackendCoverage {
             "forall",
             "exists",
             "reaches",
+            "union",
+            "case",
+            "seq",
         ]
         .into_iter()
         .map(str::to_owned)
@@ -295,7 +298,16 @@ pub fn coverage() -> &'static BackendCoverage {
         BackendCoverage {
             expression_forms: std::mem::take(&mut forms),
             value_types: [
-                integer, boolean, rational, decimal, text, record, tuple, collection, reference,
+                integer,
+                boolean,
+                rational,
+                decimal,
+                text,
+                record,
+                tuple,
+                collection,
+                reference,
+                Ty::Union,
             ]
             .into_iter()
             .collect(),

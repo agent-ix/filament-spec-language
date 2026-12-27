@@ -1065,6 +1065,12 @@ enum Task<'a, N> {
     ObserveSkipped(N),
     EndObservationContext(Option<usize>),
     Apply(N),
+    /// Check a sequence's lower integer bound before evaluating its upper
+    /// bound, preserving source order and the child's location.
+    CheckSequenceBound(N, Option<Location>),
+    /// Check a literal sequence bound before evaluating it, preserving the
+    /// bound's child location when the reader projection omits the literal.
+    CheckSequenceLiteralBound(N, Option<Location>),
     /// Apply a division operator against the bounded consumer domain of a
     /// direct `Coerce` wrapper, so the kernel refuses before retaining it.
     ApplyDivisionInDomain(N, IntegerInterval),
@@ -2612,6 +2618,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 Task::Eval(node)
                 | Task::ObserveSkipped(node)
                 | Task::Apply(node)
+                | Task::CheckSequenceBound(node, _)
+                | Task::CheckSequenceLiteralBound(node, _)
                 | Task::ApplyDivisionInDomain(node, _)
                 | Task::Branch(node)
                 | Task::Short(node, _)
@@ -3601,6 +3609,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FR-295-AC-2")]
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
@@ -3616,6 +3625,58 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 Ok(())
             }
             Task::Apply(node) => self.apply(node),
+            Task::CheckSequenceBound(node, location) => {
+                let Some(Value::Integer(integer)) = self.values.last() else {
+                    return Err(invariant("seq-lower-bound-integer-value-expected"));
+                };
+                match self
+                    .ctx
+                    .bounds()
+                    .check(LimitKind::IntegerBits, integer.magnitude_bits())
+                {
+                    Ok(()) => Ok(()),
+                    Err(stop) => Err(Halt::Located(Box::new(LocatedStop {
+                        stop,
+                        location: location.or_else(|| node.location().cloned()),
+                    }))),
+                }
+            }
+            Task::CheckSequenceLiteralBound(node, location) => {
+                // Checked integer literals can be wrapped in a direct Coerce
+                // node. Inspect only that admitted wrapper so the bound is
+                // enforced before evaluating the coercion (and before any
+                // later bound expression), while retaining the Seq child's
+                // source location.
+                let literal_node = match node.kind() {
+                    NodeKind::Literal(_) => node,
+                    NodeKind::Coerce(operand, _) => {
+                        let operand = node.at(*operand);
+                        if matches!(operand.kind(), NodeKind::Literal(_)) {
+                            operand
+                        } else {
+                            return Ok(());
+                        }
+                    }
+                    _ => return Ok(()),
+                };
+                let NodeKind::Literal(literal) = literal_node.kind() else {
+                    return Ok(());
+                };
+                let Value::Integer(integer) = N::literal(literal) else {
+                    return Ok(());
+                };
+                match self
+                    .ctx
+                    .bounds()
+                    .check(LimitKind::IntegerBits, integer.magnitude_bits())
+                {
+                    Ok(()) => Ok(()),
+                    Err(stop) => Err(Halt::Located(Box::new(LocatedStop {
+                        stop,
+                        location: location.or_else(|| node.location().cloned()),
+                    }))),
+                }
+            }
             Task::ApplyDivisionInDomain(node, domain) => {
                 self.apply_division_in_domain(node, domain)
             }
@@ -3924,6 +3985,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     #[implements("FR-1040-AC-10")]
     #[implements("FR-755-AC-2")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    #[implements("FR-295-AC-2")]
     #[implements("FR-262-AC-14")]
     #[implements("FSpec-FR-144-AC-35", "FSpec-FR-322-AC-659")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
@@ -4084,9 +4146,22 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             // FR-139: only the bounds are children to evaluate now; the
             // body is reached once per integer through `Task::IterateSeq`.
             NodeKind::Seq { low, high, .. } => {
+                let low_node = node.at(*low);
+                let high_node = node.at(*high);
+                let low_location = node.child_location(*low);
+                let high_location = node.child_location(*high);
                 self.push_task(Task::Apply(node))?;
-                self.push_task(Task::Eval(node.at(*high)))?;
-                self.push_task(Task::Eval(node.at(*low)))?;
+                self.push_task(Task::Eval(high_node))?;
+                self.push_task(Task::CheckSequenceLiteralBound(
+                    high_node,
+                    high_location,
+                ))?;
+                self.push_task(Task::CheckSequenceBound(
+                    low_node,
+                    low_location.clone(),
+                ))?;
+                self.push_task(Task::CheckSequenceLiteralBound(low_node, low_location))?;
+                self.push_task(Task::Eval(low_node))?;
                 return Ok(());
             }
             // FR-322: only the scrutinee is a child to evaluate now; the arm
@@ -6531,10 +6606,24 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     }
 
     /// FR-139: start `seq(i in low .. high: e)` over its evaluated bounds.
+    #[implements("FR-295-AC-2")]
     fn start_seq(&mut self, node: N) -> Result<(), Halt> {
         let (Value::Integer(high), Value::Integer(low)) = (self.pop()?, self.pop()?) else {
             return Err(invariant("seq-integer-bounds-expected"));
         };
+        let NodeKind::Seq { high: high_node, .. } = node.kind() else {
+            return Err(invariant("seq-node-expected"));
+        };
+        if let Err(stop) = self
+            .ctx
+            .bounds()
+            .check(LimitKind::IntegerBits, high.magnitude_bits())
+        {
+            return Err(Halt::Located(Box::new(LocatedStop {
+                stop,
+                location: node.child_location(*high_node),
+            })));
+        }
         self.iterations = self.iterations.saturating_add(1);
         self.iterate_seq(Box::new(SeqIteration {
             node,

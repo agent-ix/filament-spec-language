@@ -275,7 +275,10 @@ impl Jit {
                     functions.push(id);
                     requested.push((name, index));
                 }
-                Err(outside) => unsupported.push((selection.clone(), untranslatable(outside))),
+                Err(outside) => unsupported.push((
+                    selection.clone(),
+                    untranslatable(outside, graph.checked())?,
+                )),
             }
         }
         let emitted = crate::emit_plan::emit(
@@ -415,14 +418,17 @@ impl ExecutionBackend for Jit {
     }
 }
 
-fn untranslatable(outside: Outside) -> UnsupportedEntry {
-    UnsupportedEntry {
+fn untranslatable(
+    outside: Outside,
+    graph: &filament_checked::CheckedGraph,
+) -> Result<UnsupportedEntry, PrepareFailure> {
+    Ok(UnsupportedEntry {
         backend: ExecutionBackendChoice::Jit,
         cause: UnsupportedCause::Untranslatable {
             construct: outside.construct,
-            location: filament_eval::UntranslatableLocation::Expression(outside.location),
+            location: outside.location.into_untranslatable_location(graph)?,
         },
-    }
+    })
 }
 
 /// The evaluation a stop gives, as the interpreter gives it: the kernel's stop
