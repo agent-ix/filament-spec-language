@@ -145,7 +145,7 @@ fn reduce_range<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::LimitKind;
+    use filament_exact::StorageClass;
     use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
 
