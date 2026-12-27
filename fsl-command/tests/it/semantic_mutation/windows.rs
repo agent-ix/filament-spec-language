@@ -142,7 +142,7 @@ impl MutationWindowProvider for DecliningProvider<'_> {
         self.attempts += 1;
         self.limits.push(*limits);
         if let Some(storage) = self.storage {
-            self.reserved_on_attempt.push(storage.reserved_bytes());
+            self.reserved_on_attempt.push(storage.live());
         }
         Ok(None)
     }
