@@ -228,8 +228,11 @@ fn visit_code(
     allowed_imports: &[FuncId],
     meter: &mut PrepareSteps<'_>,
 ) -> Result<(), Failed> {
-    audit_relocations(context, function, allowed_functions, allowed_imports)
-        .map_err(|failure| fault(failure.reason))?;
+    audit_relocations(context, function, allowed_functions, allowed_imports).map_err(|failure| {
+        #[cfg(feature = "test-support")]
+        eprintln!("JIT relocation audit failure: {failure}");
+        fault(failure.reason)
+    })?;
     let code = context
         .compiled_code()
         .ok_or_else(|| fault("jit-plan-code-present"))?;
