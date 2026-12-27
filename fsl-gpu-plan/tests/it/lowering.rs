@@ -2,13 +2,13 @@
 //! Checked model fixtures for the admitted device target.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Cancel, Outcome, Value};
+use filament_exact::{Cancel, CancelCause, Outcome, Value};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_bench::mc::ring;
 use fsl_bench::route;
 use fsl_bench::world::{World, AMPLE};
 use fsl_eval::context::EvalContext;
-use fsl_eval::execution::{PrepareLimits, PrepareSteps};
+use fsl_eval::execution::{PrepareFailure, PrepareLimits, PrepareSteps};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -276,4 +276,69 @@ fn unsupported_words_operations_and_transfers_fail_before_device_load() {
     let native =
         [false, true].map(|input| invoke_native(&world, "Negate", &objects, &mut ctx, input));
     assert_eq!(native, [1, 0]);
+}
+
+#[test]
+#[trace("FR-1085-AC-2")]
+fn preparation_bounds_slot_definitions_across_transfers() {
+    let world = toggle_world();
+    let cancel = Cancel::new();
+    let limits = PrepareLimits::default();
+    let mut lowered = fsl_plan::lower(
+        world.package.checker_record(),
+        &[Root::Function(function_index(&world, "Next"))],
+        fsl_plan::coverage(),
+        &mut PrepareSteps::new(&limits, &cancel),
+    )
+    .expect("the named branch lowers");
+    let entry = *lowered.roots[0].as_ref().expect("the checked root admits");
+    let function = &mut lowered.plan.functions[entry.0];
+    function.params = vec![Some(SlotId(0))];
+    function.slots = vec![Rep::Boolean; 32];
+    function.blocks = (1..=16)
+        .map(|next| Block {
+            params: vec![],
+            instrs: Vec::new(),
+            end: if next < 16 {
+                Terminator::Jump(Edge {
+                    to: BlockId(next),
+                    args: vec![],
+                })
+            } else {
+                Terminator::Return(SlotId(0))
+            },
+        })
+        .collect();
+    function.blocks[0].instrs = (1..32)
+        .map(|index| Instr::Const {
+            dst: SlotId(index),
+            word: 0,
+        })
+        .collect();
+
+    // This covers the blocks and immediate instructions, but not the cost of
+    // propagating 32 definitions across 15 edges.
+    let bounded = PrepareLimits {
+        compile_steps: 256,
+        ..limits
+    };
+    let emit = |limits| {
+        BooleanKernel::from_plan(
+            &lowered.plan,
+            entry,
+            &mut PrepareSteps::new(limits, &cancel),
+        )
+    };
+    assert!(matches!(
+        emit(&bounded),
+        Err(GpuPlanError::Preparation(PrepareFailure::Limit(_)))
+    ));
+    assert!(emit(&limits).is_ok());
+    cancel.cancel(CancelCause::Requested);
+    assert!(matches!(
+        emit(&limits),
+        Err(GpuPlanError::Preparation(PrepareFailure::Cancelled(
+            CancelCause::Requested
+        )))
+    ));
 }
