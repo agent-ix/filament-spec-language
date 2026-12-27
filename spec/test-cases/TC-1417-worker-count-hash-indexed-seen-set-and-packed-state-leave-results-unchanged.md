@@ -90,12 +90,15 @@ results, except where it says otherwise.
      replay path with the other mode's model inputs. Check both
      producers' holding certificates with the ordinary checker.
    - Repeat Auto with the setting absent, with an explicit zero, with
-     a positive capacity one byte below a required backing reservation,
-     and with an injected optional allocation refusal after a nonzero
-     workspace reservation.
+     and a positive capacity one byte below a required backing
+     reservation. Under sufficient capacity, inject a conversion refusal
+     after actual backing is available and layout admission succeeds.
+     An implementation with an optional allocator injects its allocation
+     refusal. An inline implementation declines the prepared row before
+     consuming the native directory.
      Observe the original state retained after that refusal and the
-     abandoned reservation returned. Make a later eligible state
-     require the returned capacity and observe typed retention and
+     abandoned reservation or inline row returned. Make a later eligible
+     state use the same capacity and observe typed retention and
      restore for that state. Exercise an out-of-layout state and a
      mixed product branch with no admitted restoration.
    - Independently set an ordinary caller budget to the first denied
@@ -127,8 +130,11 @@ results, except where it says otherwise.
 11. Use `ParallelWorkspace::from_buffer` with a buffer of exactly one
     envelope and again with one byte less. Include a later head whose
     staging demand reaches the envelope, and verify the same
-    reusable slot covers it. Observe peak reserved staging and exact
-    caller charges. Under the smaller buffer also check an empty
+    reusable slot covers it. Observe peak reserved staging, including
+    job descriptors, and exact caller charges. With several backed slots,
+    observe the active runtime worker count separately. Decline the first
+    optional launch and compare the result and caller charges with the
+    serial reference. Under the smaller buffer also check an empty
     frontier and a no-expand horizon, which take no slot.
 
 Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
@@ -168,7 +174,7 @@ Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
   holding certificates and canonical key bytes. The ordinary replay
   path accepts both producers' evidence and the ordinary certificate
   checker accepts both certificates.
-  Insufficient backing, optional allocation refusal, out-of-layout
+  Insufficient backing, optional conversion refusal, out-of-layout
   states and the mixed branch retain the native state without an
   additional stop. A later state reuses the capacity released by the
   failed conversion. Peak backing stays within the resolved capacity.
@@ -188,7 +194,10 @@ Tag each test `#[trace("TC-1417", "<AC id>")]` with its AC.
   control compiles. The serial system still reads its original budget.
 - Step 11: the one-slot run has the serial result and logical charges.
   Its live reservations never exceed the workspace, including the
-  later head. At one byte short, `NotSimulated::ParallelWorkspace`
+  later head and each job descriptor. Runtime workers remain within the
+  active optional width. An optional launch refusal reduces that width
+  without changing the result or caller charges. At one byte short,
+  `NotSimulated::ParallelWorkspace`
   reports `available = needed - 1` and the full envelope as `needed`
   with the expected catalog fields and code. No expansion starts or
   charges a caller budget. Empty and horizon results take precedence

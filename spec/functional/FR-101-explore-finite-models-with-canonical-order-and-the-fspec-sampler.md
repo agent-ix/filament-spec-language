@@ -540,7 +540,11 @@ capacity. Workspace bytes remain owned by that request and cannot alias
 the caller's logical expansion or search budget. A fixed slot envelope
 derived from the whole subject applies to every state, including the
 head after any earlier merge. It bounds each private log, provisional
-result, job control data and variable-size scratch. After a slot starts,
+result, job descriptor and variable-size scratch. The engine SHALL keep
+each job descriptor in its caller-backed slot. Thread stacks and join
+handles are runtime infrastructure. The engine SHALL bound their number
+by the active width, with at most one runtime worker per active optional
+slot. After a slot starts,
 the closed rule scan and log writer SHALL use its reserved bytes and
 fixed-size locals without growing the slot, allocating or waiting on
 another job. Matching rules and effect records are finite ordered lists.
@@ -567,7 +571,8 @@ capacity remain available after every head settles, so a later head
 cannot incur a new mandatory staging refusal. Additional slots are
 optional and can never borrow the head's reservation. If reserving an
 optional slot or launching its thread fails, the engine reduces the
-active width before dispatch. One slot can always execute on the caller
+active width before dispatch without a caller charge or stop. One slot
+can always execute on the caller
 thread. Worker execution cannot incur an allocation refusal after
 admission. Physical failures in ordinary canonical processing still
 follow that processing's existing refusal rules.
@@ -779,7 +784,7 @@ repository (this repository's TC-210 is a witness-envelope case).
 | FR-101-AC-22 | For each of the FR-126 and FR-142 typed product explorers, adequately backed Auto retains and restores a typed record and preserves original ownership and provenance through a native copy-on-write update. Off uses native retention. Both modes return byte-equal violating witnesses and holding certificates with canonical state keys, and the ordinary consumers replay both producers' evidence and check both certificates. Auto uses native retention when backing or restoration is unavailable and reuses capacity returned after a refused allocation. Tight caller allowances give the same ordered charges and first refusal. Cancellation at the same ordinary boundary gives the same stop and prefix, with equal caller poll and observer sequences. The opaque serial and closed scalar parallel subjects use native retention in both modes. | Test |
 | FR-101-AC-23 | For the same bounded system, sampler, seed, trace index and step ceiling, `sample_request_observed` with an observer that always returns `Continue` returns `Completed` byte-equal to `sample_request`, including findings and provenance, and makes the same draws. An observer that returns `Stop` at step `k` receives that state's expansion result (the complete canonical expansion and findings, or its stop cause) and returns `ObserverStopped` with the exact prefix through `k`, including incoming edges and available findings, and no `Trace` or `SampleProvenance`; no successor after `k` is selected and no further draw is made. | Test (TC-454) |
 | FR-101-AC-24 | The public constructor admits valid guarded scalar rules and refuses out-of-domain initials, invalid guard intervals, duplicate rule IDs, out-of-domain updates, unbalanced effects and unrepresentable staging size with the prescribed typed diagnostics. Public type controls reject an arbitrary `Sync` transition-system implementation, a callback with a captured owner, an owner supplied as rule data and an owner wrapped in a nested input. A fixture that reads the original evaluator budget remains usable through the serial entry. | Test |
-| FR-101-AC-25 | At the exact per-subject slot envelope, a wide subject runs with one slot, including a later head with the largest expansion, with the same results and logical charges as the eager serial reference. Peak reserved staging is within the supplied buffer. At one byte below the envelope no expansion starts or contributes a logical charge, and every positive worker count receives the same typed staging refusal with the exact available and needed byte fields and catalog data. | Test |
+| FR-101-AC-25 | At the exact per-subject slot envelope, a wide subject runs with one slot, including a later head with the largest expansion, with the same results and logical charges as the eager serial reference. Peak reserved staging, including job descriptors, is within the supplied buffer. Active runtime workers never outnumber active optional slots. An optional launch refusal leaves the same result and ordered caller charges at reduced width. At one byte below the envelope no expansion starts or contributes a logical charge, and every positive worker count receives the same typed staging refusal with the exact available and needed byte fields and catalog data. | Test |
 
 FR-101-AC-5 withdrawn clause: the `KeyMismatch` refusal (recorded key compared with the recomputed successor key), retired because no FSL check could fail on it.
 
