@@ -5,7 +5,7 @@ use cranelift_codegen::binemit::Reloc;
 use cranelift_codegen::ir::{
     types, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Type, Value,
 };
-use cranelift_codegen::ir::{ExternalName, Opcode};
+use cranelift_codegen::ir::{ExternalName, InstructionData, Opcode};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::{MachReloc, RelocTarget};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
@@ -231,6 +231,7 @@ fn audit_relocations(
     allowed_imports: &[FuncId],
 ) -> Result<(), Failed> {
     audit_indirect_calls(context)?;
+    let direct_call_targets = direct_call_targets(context)?;
     let Some(code) = context.compiled_code() else {
         return Err(fault("jit-relocation-code-is-compiled"));
     };
@@ -247,20 +248,47 @@ fn audit_relocations(
         context.func.params.user_named_funcs(),
         &allowed,
         &allowed_imports,
+        &direct_call_targets,
         code.buffer.call_sites().count(),
     )
 }
 
 fn audit_indirect_calls(context: &cranelift_codegen::Context) -> Result<(), Failed> {
-    if context.func.dfg.insts.values().any(|instruction| {
-        matches!(
-            instruction.opcode(),
-            Opcode::CallIndirect | Opcode::ReturnCallIndirect | Opcode::TryCallIndirect
-        )
-    }) {
-        return Err(fault("jit-plan-call-is-direct"));
+    for block in context.func.layout.blocks() {
+        for inst in context.func.layout.block_insts(block) {
+            if matches!(
+                context.func.dfg.insts[inst].opcode(),
+                Opcode::CallIndirect
+                    | Opcode::ReturnCallIndirect
+                    | Opcode::TryCallIndirect
+                    | Opcode::FuncAddr
+            ) {
+                return Err(fault("jit-plan-call-is-direct"));
+            }
+        }
     }
     Ok(())
+}
+
+fn direct_call_targets(context: &cranelift_codegen::Context) -> Result<Vec<u32>, Failed> {
+    let mut targets = Vec::new();
+    for block in context.func.layout.blocks() {
+        for inst in context.func.layout.block_insts(block) {
+            let func_ref = match &context.func.dfg.insts[inst] {
+                InstructionData::Call { func_ref, .. }
+                | InstructionData::TryCall { func_ref, .. } => *func_ref,
+                _ => continue,
+            };
+            let ExternalName::User(name) = &context.func.dfg.ext_funcs[func_ref].name else {
+                return Err(fault("jit-direct-call-target-is-module-function"));
+            };
+            let Some(target) = context.func.params.user_named_funcs().get(*name) else {
+                return Err(fault("jit-direct-call-target-is-declared"));
+            };
+            targets.push(target.index);
+        }
+    }
+    Ok(targets)
 }
 
 fn audit_relocation_records(
@@ -271,9 +299,13 @@ fn audit_relocation_records(
     >,
     allowed: &std::collections::BTreeSet<u32>,
     allowed_imports: &std::collections::BTreeSet<u32>,
+    direct_call_targets: &[u32],
     call_sites: usize,
 ) -> Result<(), Failed> {
-    let mut relocatable_calls = 0;
+    if call_sites != direct_call_targets.len() {
+        return Err(fault("jit-call-site-has-direct-relocation"));
+    }
+    let mut unrelocated_calls = direct_call_targets.to_vec();
     for relocation in relocations {
         let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
             return Err(fault(
@@ -287,10 +319,7 @@ fn audit_relocation_records(
             if !allowed_imports.contains(&target.index) {
                 return Err(fault("jit-relocation-absolute-target-is-shim-import"));
             }
-            relocatable_calls += 1;
-            continue;
-        }
-        if matches!(
+        } else if matches!(
             relocation.kind,
             Reloc::X86CallPCRel4
                 | Reloc::X86CallPLTRel4
@@ -305,12 +334,18 @@ fn audit_relocation_records(
                     "jit-relocation-target-is-prepared-function-or-import",
                 ));
             }
-            relocatable_calls += 1;
         } else {
             return Err(fault("jit-relocation-is-direct-call-only"));
         }
+        let Some(index) = unrelocated_calls
+            .iter()
+            .position(|call_target| *call_target == target.index)
+        else {
+            return Err(fault("jit-relocation-matches-direct-call-target"));
+        };
+        unrelocated_calls.swap_remove(index);
     }
-    if call_sites != relocatable_calls {
+    if !unrelocated_calls.is_empty() {
         return Err(fault("jit-call-site-has-direct-relocation"));
     }
     Ok(())
@@ -346,6 +381,7 @@ mod relocation_tests {
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
+            &[7],
             1,
         )
         .is_ok());
@@ -359,6 +395,7 @@ mod relocation_tests {
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
+            &[7],
             1,
         )
         .is_ok());
@@ -367,6 +404,7 @@ mod relocation_tests {
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
+            &[],
             0,
         )
         .is_err());
@@ -380,6 +418,7 @@ mod relocation_tests {
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
+            &[8],
             1,
         )
         .is_err());
@@ -389,6 +428,7 @@ mod relocation_tests {
             context.func.params.user_named_funcs(),
             &allowed,
             &imported_ids,
+            &[],
             1,
         );
         assert!(indirect_call_without_relocation.is_err());
@@ -399,7 +439,7 @@ mod relocation_tests {
     fn indirect_instruction_audit_rejects_a_frame_loaded_target() {
         let builder = cranelift_jit::JITBuilder::new(cranelift_module::default_libcall_names())
             .expect("host JIT is available for this IR contract test");
-        let module = cranelift_jit::JITModule::new(builder);
+        let mut module = cranelift_jit::JITModule::new(builder);
         let pointer = module.target_config().pointer_type();
         let mut context = module.make_context();
         let mut signature = module.make_signature();
@@ -438,9 +478,46 @@ mod relocation_tests {
             context.func.params.user_named_funcs(),
             &[function.as_u32()].into_iter().collect(),
             &std::collections::BTreeSet::new(),
+            &[],
             call_sites,
         )
         .is_err());
+    }
+
+    #[trace("FR-561-AC-3")]
+    #[test]
+    fn relocation_audit_rejects_a_compiled_direct_call_outside_the_prepared_set() {
+        let builder = cranelift_jit::JITBuilder::new(cranelift_module::default_libcall_names())
+            .expect("host JIT is available for this relocation control");
+        let mut module = cranelift_jit::JITModule::new(builder);
+        let mut signature = module.make_signature();
+        signature.returns.push(AbiParam::new(types::I64));
+        let outside = module
+            .declare_function(
+                "qsl1939_outside",
+                cranelift_module::Linkage::Import,
+                &signature,
+            )
+            .expect("outside function is declared as an import");
+        let local = module
+            .declare_anonymous_function(&signature)
+            .expect("control function is declared");
+        let mut context = module.make_context();
+        context.func.signature.clone_from(&signature);
+        let outside_ref = module.declare_func_in_func(outside, &mut context.func);
+        let mut builder_context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let entry = builder.create_block();
+        builder.switch_to_block(entry);
+        let call = builder.ins().call(outside_ref, &[]);
+        let result = builder.inst_results(call)[0];
+        builder.ins().return_(&[result]);
+        builder.seal_all_blocks();
+        builder.finalize(module.target_config());
+        module
+            .define_function(local, &mut context)
+            .expect("control direct call compiles");
+        assert!(audit_relocations(&context, &[local], &[]).is_err());
     }
 }
 

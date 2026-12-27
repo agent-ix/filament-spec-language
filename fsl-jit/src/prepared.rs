@@ -3,6 +3,7 @@
 //! the safe wrapper that upholds the contract of the `exec` module.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
@@ -63,6 +64,9 @@ struct Compiled {
 /// What [`Jit`] prepared: the translated functions and the unsupported
 /// entries, with the executable memory behind the former.
 ///
+/// Workers can share this value. Each call uses its own execution context and
+/// frame, and the published code is immutable.
+///
 /// A callable entry borrows the value that holds its code:
 ///
 /// ```compile_fail,E0505
@@ -97,9 +101,9 @@ pub struct PreparedJit<'p> {
     compiled: BTreeMap<QualifiedName, Compiled>,
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
-    // The pool is last so executable memory is released before its embedded
-    // record addresses can become invalid.
-    _machine: Option<Machine>,
+    // Keep executable memory before the operand pool in declaration order so
+    // the machine is freed before embedded record addresses can be invalidated.
+    _machine: Option<Mutex<Machine>>,
     pool: OperandPool<'p>,
 }
 
@@ -171,7 +175,7 @@ fn refused_prepared<'p>(
 }
 
 impl Jit {
-    #[implements("FR-279-AC-6", "FR-294-AC-3", "FR-560-AC-3")]
+    #[implements("FR-279-AC-6", "FR-294-AC-3", "FR-560-AC-3", "FR-1054-AC-2")]
     fn prepare_using<'p>(
         &self,
         package: &'p CheckedPackage,
@@ -371,7 +375,7 @@ impl Jit {
             compiled_clauses,
             pool,
             unsupported,
-            _machine: Some(machine),
+            _machine: Some(Mutex::new(machine)),
         })
     }
 
