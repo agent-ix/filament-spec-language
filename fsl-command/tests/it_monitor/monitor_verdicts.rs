@@ -323,17 +323,12 @@ fn a_satisfied_on_each_rule_succeeds_only_over_a_closed_scope() {
     }
 }
 
-/// PLAT-3309 S4 positive1, as delivered in QSL-5005. The complete closure
-/// assertion makes the lone answered activation conclusive.
-#[trace("FR-643-AC-16")]
-#[test]
-fn a_complete_closed_event_stream_settles_the_answered_capture() {
-    const SOURCE: &str = r#"language "ix:native" edition "1-draft";
+const S4_SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile t = "filament.temporal.event-position.false-extension/v1";
 record Event { id: Int[0, 10001]; start: Boolean; answer: Boolean; }
 temporal Check using t over (r: Event) clock "records" on each (e: Event) when (e.start) { capture saved: Int[0, 10001] = e.id; eventually[0,20001] holds(r.answer and r.id = saved) }
 "#;
-    const REQUEST: &str = r#"{
+const S4_REQUEST: &str = r#"{
       "format": "native-monitor/1",
       "request": {
         "models": [],
@@ -346,18 +341,28 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
           "parameters": {"kind": "event_position", "sequence_authority": "wind-stress-events"}}}
       }
     }"#;
-    const INPUT: &str = r#"{"observation":{"sample":{"id":{"integer":"1"},"start":{"boolean":true},"answer":{"boolean":false}}}}
+const S4_INPUT: &str = r#"{"observation":{"sample":{"id":{"integer":"1"},"start":{"boolean":true},"answer":{"boolean":false}}}}
 {"observation":{"sample":{"id":{"integer":"1"},"start":{"boolean":false},"answer":{"boolean":true}}}}
 {"progress":{"watermark":1,"completeness":{"complete":{"through":1}},"scope":"closed","execution":"closed"}}
 {"end":true}
 "#;
+fn s4_request(directory: &std::path::Path) -> std::path::PathBuf {
+    std::fs::write(directory.join("case.fsl"), S4_SOURCE).expect("the Lab source is written");
+    let path = directory.join("request.json");
+    std::fs::write(&path, S4_REQUEST).expect("the Lab request is written");
+    path
+}
+
+/// PLAT-3309 S4 positive1, as delivered in QSL-5005. The complete closure
+/// assertion makes the lone answered activation conclusive.
+#[trace("FR-643-AC-16")]
+#[test]
+fn a_complete_closed_event_stream_settles_the_answered_capture() {
     let directory = tempfile::tempdir().expect("a private working directory");
-    std::fs::write(directory.path().join("case.fsl"), SOURCE).expect("the Lab source is written");
-    let path = directory.path().join("request.json");
-    std::fs::write(&path, REQUEST).expect("the Lab request is written");
+    let path = s4_request(directory.path());
     let progress = json!({"watermark": 1, "completeness": {"complete": {"through": 1}},
         "scope": "closed", "execution": "closed"});
-    let (exit, summary, events) = monitor_request(&path, INPUT.as_bytes());
+    let (exit, summary, events) = monitor_request(&path, S4_INPUT.as_bytes());
     assert_eq!(exit, 0, "{summary}");
     assert_admitted_progress(&summary, 4, 2, &progress);
     assert_eq!(
@@ -389,7 +394,7 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
         "{events:?}"
     );
 
-    let wrong_id = INPUT.replace(
+    let wrong_id = S4_INPUT.replace(
         r#""id":{"integer":"1"},"start":{"boolean":false}"#,
         r#""id":{"integer":"2"},"start":{"boolean":false}"#,
     );
@@ -420,7 +425,7 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
     assert_eq!(event["settlement"]["basis"], "closed-scope", "{events:?}");
     assert_eq!(event["settlement"]["horizon"], "1", "{events:?}");
 
-    let mut observations = INPUT.lines();
+    let mut observations = S4_INPUT.lines();
     let start = observations.next().expect("the start record");
     let answer = observations.next().expect("the answer record");
     let prior = json!({"watermark": 0, "completeness": {"complete": {"through": 0}},
@@ -463,6 +468,114 @@ temporal Check using t over (r: Event) clock "records" on each (e: Event) when (
     let diagnostic = &refusal["disposition"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
     assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");
+}
+
+#[trace("FR-643-AC-5", "FR-643-AC-16")]
+#[test]
+fn closure_refuses_a_later_event_that_would_breach_the_rule() {
+    const LATE: &str = r#"{"observation":{"sample":{"id":{"integer":"2"},"start":{"boolean":true},"answer":{"boolean":false}}}}"#;
+    let directory = tempfile::tempdir().expect("a private working directory");
+    let path = s4_request(directory.path());
+    let records: Vec<_> = S4_INPUT.lines().collect();
+    let [start, answer, closure, end] = records.as_slice() else {
+        panic!("the Lab input has two observations, closure, and end");
+    };
+
+    let open = progress(1, "open");
+    let complete = progress(2, "closed");
+    let opened = [
+        *start,
+        *answer,
+        open.as_str(),
+        LATE,
+        complete.as_str(),
+        *end,
+    ];
+    let (exit, summary, events) = monitor_request(&path, opened.join("\n").as_bytes());
+    assert_eq!(exit, 10, "{summary}");
+    assert_eq!(summary["records"], 6, "{summary}");
+    assert_eq!(summary["checked"], 3, "{summary}");
+    assert_eq!(summary["refused"], 0, "{summary}");
+    assert_eq!(summary["gaps"], 0, "{summary}");
+    assert_eq!(summary["violations"], 1, "{summary}");
+    let clauses = summary["clauses"]
+        .as_array()
+        .expect("the stream reports its clauses");
+    let [violation] = clauses.as_slice() else {
+        panic!("the stream reports only Check: {summary}");
+    };
+    assert_eq!(violation["clause"], "Check", "{summary}");
+    assert_eq!(violation["category"], "violation", "{summary}");
+    assert_eq!(violation["settled"], true, "{summary}");
+    assert_eq!(violation["breaches"], 1, "{summary}");
+    assert_eq!(violation["breaches_complete"], true, "{summary}");
+    let (decision, earlier) = events.split_last().expect("closure decides the breach");
+    assert!(
+        earlier.iter().all(|event| event["settled"] == false),
+        "{events:?}"
+    );
+    assert_eq!(decision["record"], 4, "{events:?}");
+    assert_eq!(decision["position"], 2, "{events:?}");
+    assert_eq!(decision["category"], "violation", "{events:?}");
+    assert_eq!(decision["settled"], true, "{events:?}");
+    assert_eq!(
+        decision["settlement"], violation["settlement"],
+        "{events:?}"
+    );
+    assert_eq!(
+        violation["settlement"],
+        json!({"step": "5", "trigger": "decided",
+        "basis": "closed-scope", "horizon": "2", "position": "2"}),
+        "{summary}"
+    );
+
+    let (exit, original, original_events) = monitor_request(&path, S4_INPUT.as_bytes());
+    assert_eq!(exit, 0, "{original}");
+    assert_admitted_progress(
+        &original,
+        4,
+        2,
+        &json!({"watermark": 1,
+        "completeness": {"complete": {"through": 1}}, "scope": "closed", "execution": "closed"}),
+    );
+    let closed = [*start, *answer, *closure, LATE, *end];
+    let (exit, summary, events) = monitor_request(&path, closed.join("\n").as_bytes());
+    assert_eq!(exit, 0, "{summary}");
+    assert_eq!(summary["records"], 5, "{summary}");
+    assert_eq!(summary["checked"], 2, "{summary}");
+    assert_eq!(summary["refused"], 1, "{summary}");
+    assert_eq!(summary["gaps"], 1, "{summary}");
+    assert_eq!(summary["ledger"], original["ledger"], "{summary}");
+    assert_eq!(summary["clauses"], original["clauses"], "{summary}");
+    let clause = &summary["clauses"][0];
+    assert_eq!(clause["clause"], "Check", "{summary}");
+    assert_eq!(clause["category"], "success", "{summary}");
+    assert_eq!(clause["settled"], true, "{summary}");
+    assert_eq!(clause["breaches"], 0, "{summary}");
+    assert_eq!(clause["breaches_complete"], true, "{summary}");
+    let (refusal, prior) = events
+        .split_last()
+        .expect("the late record emits its refusal");
+    assert_eq!(prior, original_events.as_slice(), "{events:?}");
+    let decision = prior
+        .last()
+        .expect("closed progress settles before the refusal");
+    assert_eq!(decision["record"], 2, "{events:?}");
+    assert_eq!(decision["category"], "success", "{events:?}");
+    assert_eq!(decision["settled"], true, "{events:?}");
+    assert_eq!(decision["settlement"], clause["settlement"], "{events:?}");
+    assert_eq!(refusal["record"], 3, "{refusal}");
+    assert_eq!(refusal["position"], 1, "{refusal}");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
+    assert_eq!(refusal["clause"], Value::Null, "{refusal}");
+    let diagnostic = &refusal["disposition"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
+    assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");
+    assert_eq!(
+        diagnostic["message"],
+        "the supplied progress contradicts the retained ledger",
+        "{refusal}"
+    );
 }
 
 /// FR-501-AC-33: completeness must reach the last observation and the window
