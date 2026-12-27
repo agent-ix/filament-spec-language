@@ -421,6 +421,32 @@ fn published_fr327_ac1_vector_matches_the_event_position_automaton() {
             first_bad, expected_first_bad,
             "{body}: monitor first bad prefix differs from its oracle"
         );
+        if case.get("closure_mutation").is_some() {
+            assert_eq!(
+                oracle_text(case, "closure_mutation"),
+                "true_extension",
+                "the vector names the closure mutation"
+            );
+            let evaluator_violates = case["expected"] == "violated";
+            assert!(evaluator_violates, "the closure control must be observable");
+            let mut mutated_monitor =
+                Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+            let mut mutated_state = mutated_monitor.initial().expect("the initial state fits");
+            for observed in &word {
+                mutated_state = mutated_monitor
+                    .step(mutated_state, *observed)
+                    .expect("the monitor reads the observed prefix");
+            }
+            mutated_state = mutated_monitor
+                .step(mutated_state, Letter::default().with(atom(0)))
+                .expect("the mutated closure appends a true letter");
+            assert!(
+                !mutated_monitor
+                    .is_rejecting(mutated_state)
+                    .expect("the mutated state exists"),
+                "true-extension mutant must miss the closure-only violation"
+            );
+        }
     }
 }
 
@@ -1879,8 +1905,17 @@ fn randomized_untimed_lassos_match_the_temporal_evaluator() {
 /// translation for a safety formula with a false lasso.
 #[test]
 fn randomized_lasso_oracle_rejects_an_all_accepting_mutation() {
-    let subject = infinite("always holds(a0)");
-    let word = [Letter::from_bits(0)];
+    let oracle = published_oracle();
+    let vector = &oracle["mutation_control"];
+    assert_eq!(oracle_text(vector, "mutant"), "all_accepting");
+    let subject = infinite(oracle_text(vector, "body"));
+    let word: Vec<Letter> = oracle_levels(vector)
+        .iter()
+        .map(|level| Letter::from_bits(u64::try_from(*level).expect("letter bits")))
+        .collect();
+    let prefix =
+        usize::try_from(vector["prefix"].as_u64().expect("loop prefix")).expect("small prefix");
+    let loop_len = vector["loop_len"].as_u64().expect("loop length");
     let mut mutated = GbaBuilder::new();
     mutated
         .add_transition(Gba::INITIAL, Guard::always(), Gba::INITIAL)
@@ -1890,12 +1925,13 @@ fn randomized_lasso_oracle_rejects_an_all_accepting_mutation() {
         &subject,
         &word,
         TemporalTrace::Lasso {
-            prefix: 0,
-            loop_len: 1,
+            prefix: u64::try_from(prefix).expect("small prefix"),
+            loop_len,
         },
     );
+    assert_eq!(oracle_text(vector, "expected"), "violated");
     assert!(!expected_acceptance, "the false atom makes always false");
-    assert_ne!(accepts(&mutated, &word, 0), expected_acceptance);
+    assert_ne!(accepts(&mutated, &word, prefix), expected_acceptance);
 }
 
 /// The randomized differential also covers finite closed traces under both

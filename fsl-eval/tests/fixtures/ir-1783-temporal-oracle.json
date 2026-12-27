@@ -22,7 +22,8 @@
         "atom": "c.level <= 2",
         "expected": "violated",
         "at": 0,
-        "first_bad_prefix": null
+        "first_bad_prefix": null,
+        "closure_mutation": "true_extension"
       },
       {
         "body": "always[0,3] not holds(c.level > 2)",
@@ -50,6 +51,14 @@
     "prefix": 0,
     "loop_len": 3,
     "violation_at": 0
+  },
+  "mutation_control": {
+    "body": "always holds(a0)",
+    "levels": [0],
+    "prefix": 0,
+    "loop_len": 1,
+    "expected": "violated",
+    "mutant": "all_accepting"
   },
   "tied_timestamp_lasso": {
     "body": "eventually[0 ms, 1 ms] holds(c.level = 2)",
