@@ -1,5 +1,5 @@
 ---
-id: FR-1070
+id: FR-1095
 org: agent-ix
 title: "Qualify packed finite GPU exploration"
 type: FR
@@ -8,7 +8,7 @@ relationships:
   - { target: ix://agent-ix/filament-spec-language/FR-126, type: depends_on }
   - { target: ix://agent-ix/filament-spec-language/FR-255, type: depends_on }
 ---
-# FR-1070: Qualify packed finite GPU exploration
+# FR-1095: Qualify packed finite GPU exploration
 
 ## Description
 
@@ -50,7 +50,7 @@ before another request.
 - [FR-101](./FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md)
 - [FR-126](./FR-126-check-a-temporal-clause-over-every-behaviour-of-a-model.md)
 - [FR-255](./FR-255-name-the-setting-that-raises-a-reached-limit.md)
-- [ADR-046](../decisions/ADR-046-accelerate-packed-finite-workloads-on-the-gpu.md)
+- [ADR-047](../decisions/ADR-047-accelerate-packed-finite-workloads-on-the-gpu.md)
 - Proposed compiled CPU explorer layout, ordered transition and stop contracts,
   and first-parent reconstruction. This requirement is dormant pending that
   contract and the resident-exploration decision gate.
@@ -59,8 +59,8 @@ before another request.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-1070-AC-1 | A finite bounded fixture with optional scalar fields, collections, two typed references and boundary integer values round-trips to identical canonical keys. Every pair of fixture states with different keys has different packed words. An absent required domain bound names that domain, and a bounded layout with an unsupported value refuses before device execution. | Test |
-| FR-1070-AC-2 | A diamond graph with converging equal keys and distinct equal-hash keys chooses the same first parent, frontier, findings and statistics as the interpreter when later workers finish first. An injected collision preserves both unequal states. | Test |
-| FR-1070-AC-3 | On the same wide-level fixture, a state, transition, candidate or retained-byte limit produces the interpreter's stop and ordered committed prefix. Cancellation settles a valid canonical prefix with the existing cancelled cause. Device work beyond the stop contributes no findings or logical counts. | Test |
-| FR-1070-AC-4 | Missing driver, incompatible device, explicit spill or fingerprint mode each produce an identifiable GPU admission result before kernel launch, with no model verdict. The ordinary EN-1 route still runs with no driver and applies its existing spill and fingerprint rules. | Test |
-| FR-1070-AC-5 | Equal logical exploration prefixes charge the same retained-entry costs with differing host/device allocations. A physical reservation beyond the target ceiling fails admission. A failed launch or readback, truncated result or out-of-range ordinal yields an operational failure and no verdict or evidence. A deadline or cancellation during an uncommitted segment yields the existing typed stop from a committed prefix. | Test |
+| FR-1095-AC-1 | A finite bounded fixture with optional scalar fields, collections, two typed references and boundary integer values round-trips to identical canonical keys. Every pair of fixture states with different keys has different packed words. An absent required domain bound names that domain, and a bounded layout with an unsupported value refuses before device execution. | Test |
+| FR-1095-AC-2 | A diamond graph with converging equal keys and distinct equal-hash keys chooses the same first parent, frontier, findings and statistics as the interpreter when later workers finish first. An injected collision preserves both unequal states. | Test |
+| FR-1095-AC-3 | On the same wide-level fixture, a state, transition, candidate or retained-byte limit produces the interpreter's stop and ordered committed prefix. Cancellation settles a valid canonical prefix with the existing cancelled cause. Device work beyond the stop contributes no findings or logical counts. | Test |
+| FR-1095-AC-4 | Missing driver, incompatible device, explicit spill or fingerprint mode each produce an identifiable GPU admission result before kernel launch, with no model verdict. The ordinary EN-1 route still runs with no driver and applies its existing spill and fingerprint rules. | Test |
+| FR-1095-AC-5 | Equal logical exploration prefixes charge the same retained-entry costs with differing host/device allocations. A physical reservation beyond the target ceiling fails admission. A failed launch or readback, truncated result or out-of-range ordinal yields an operational failure and no verdict or evidence. A deadline or cancellation during an uncommitted segment yields the existing typed stop from a committed prefix. | Test |
