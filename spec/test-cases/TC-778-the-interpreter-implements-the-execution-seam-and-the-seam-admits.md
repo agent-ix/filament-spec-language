@@ -38,8 +38,8 @@ Tag the tests `#[trace("TC-778", "<AC id>")]`.
 - Step 2: the doctests fail to compile and the controls compile.
 - Step 3: `prepare` returns `Ok`; `unsupported` lists the third entry alone with `UnsupportedEntry { backend: Jit, cause: Untranslatable { construct, location } }`; the first two calls return their interpreter results and the third returns `CallFailure::Unsupported` with the same `UnsupportedEntry`.
 - Step 4: `PrepareFailure::Cancelled`, `CallFailure::Cancelled` and `CallFailure::Cancelled`.
-- Step 5: defaults 16777216 compile work units and 67108864 bytes; `PrepareFailure::Limit` naming `prepare.compile_work_units`, configured value 2, needed count 3; then `Ok`; the interpreter returns `Ok`.
-- Step 6: one discrete compile-work-unit visit per translated body node before it, and each kept block's byte length counts against `code_bytes` before retention; `PrepareFailure::Limit` names `prepare.compile_work_units` or `prepare.code_bytes`, with its bound and needed amount; `Ok` at exactly each bound; `PrepareFailure::Cancelled(Requested)`, no prepared value, and no further node visits after cancellation is observed.
+- Step 5: defaults 16777216 compile work units and 67108864 bytes; `PrepareFailure::Limit` naming `prepare.compile_steps`, configured value 2, needed count 3; then `Ok`; the interpreter returns `Ok`.
+- Step 6: one discrete compile-work-unit visit per translated body node before it, and each kept block's byte length counts against `code_bytes` before retention; `PrepareFailure::Limit` names `prepare.compile_steps` or `prepare.code_bytes`, with its bound and needed amount; `Ok` at exactly each bound; `PrepareFailure::Cancelled(Requested)`, no prepared value, and no further node visits after cancellation is observed.
 - Step 7: `Untranslatable` with `ExpressionForm("let")`, `ValueType(Decimal)` and `Operation(k)`, each with its construct's `location`; the mixed entry names the operation.
 - Step 8: the two entry points agree. The exact session bound admits; one
   below returns `live-frames` with the setting, configured bound and needed
