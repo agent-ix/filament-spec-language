@@ -361,7 +361,7 @@ pub(super) fn recovery_report(
             ..
         } => match encoding {
             EncodingRefusal::Allocation { requested } => super::Refusal::Allocation {
-                requested: u64::try_from(requested).unwrap_or(u64::MAX),
+                requested,
                 location: None,
             },
             original => super::Refusal::Identity(original),
