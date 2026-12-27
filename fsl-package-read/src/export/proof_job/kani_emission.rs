@@ -10,7 +10,7 @@ use super::{
 };
 
 /// The checked role of an emitted Kani statement.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LinkedPropertyRole<'a> {
     /// An assertion of the original member's goal.
     Goal,
@@ -30,7 +30,8 @@ impl<'a> LinkedPropertyRole<'a> {
         matches!(self, Self::Cover | Self::CallReachability(_))
     }
 
-    fn call(self) -> Option<(ContractCallSite<'a>, ContractSiteProperty)> {
+    /// The checked call occurrence and its required assertion or cover.
+    pub const fn contract_site(self) -> Option<(ContractCallSite<'a>, ContractSiteProperty)> {
         use ContractSiteProperty as Site;
         match self {
             Self::CallerDomain(site) => Some((site, Site::CallerDomain)),
@@ -90,6 +91,13 @@ impl<'a> AdmittedKaniProperties<'a> {
         goals.eq([goal.trim()]) && covers.eq([cover.trim()])
     }
 
+    /// Compare a retained call site statement with its sealed renderer output.
+    pub fn matches_property(&self, emitted: EmittedKaniProperty<'_>) -> bool {
+        self.properties.iter().any(|property| {
+            property.role == emitted.role && property.statement.trim() == emitted.statement.trim()
+        })
+    }
+
     #[implements("FSpec-FR-196-AC-12", "FSpec-FR-331-AC-91")]
     pub(super) fn admit(
         source: &str,
@@ -138,7 +146,7 @@ impl<'a> AdmittedKaniProperties<'a> {
                 LinkedPropertyRole::Cover => cover = true,
                 role => {
                     let (contract, site, kind) = expected.next().ok_or_else(invalid)?;
-                    let (original, actual_kind) = role.call().ok_or_else(invalid)?;
+                    let (original, actual_kind) = role.contract_site().ok_or_else(invalid)?;
                     if kind != actual_kind
                         || site.node != original.node
                         || site.occurrence != original.occurrence

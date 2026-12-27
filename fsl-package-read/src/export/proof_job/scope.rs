@@ -3,7 +3,7 @@
 use filament_contract_model::{
     BoundedDomainForm, CheckedMemberType, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
     CheckedOccurrenceRole, CheckedOperationReadBoundedError, CheckedPackageV2, CheckedTerm,
-    ScalarTypeForm, StateClauseKind, ValueForm,
+    ScalarTypeForm, StateClauseKind,
 };
 use filament_exact::{
     Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType,
@@ -485,7 +485,9 @@ impl<'p, 'b> Scope<'p, 'b> {
         arguments: &fsl_semantics::check::OperationArgumentSites,
     ) -> Result<(), Refusal> {
         self.fields(call)?;
-        if !self.operation_parameters(call, arguments)? {
+        if !self.operation_parameters(call, arguments)?
+            && !self.historical_operation_parameters(call)?
+        {
             // Earlier packages without a parameter occurrence can still prove
             // an operation that needs no effective-range entry at that site.
             for parameter in &call.frame().parameters {
@@ -500,6 +502,70 @@ impl<'p, 'b> Scope<'p, 'b> {
             }
         }
         self.authored_preconditions(call.anchor())
+    }
+
+    /// Recover an original clause-owned binder only when the checked term and
+    /// that binder's declaration uniquely name the same operation parameter.
+    fn historical_operation_parameters(
+        &mut self,
+        call: &OperationBinding<'_>,
+    ) -> Result<bool, Refusal> {
+        let bare = crate::BarePackage::new(self.package);
+        let target = bare
+            .operation_anchor_ref(call.anchor(), self.bounds, self.storage)
+            .map_err(Refusal::Stopped)?
+            .ok_or(Refusal::Binding)?;
+        let mut selected: Option<&[CheckedTerm]> = None;
+        for requirement in self.package.requirement_items() {
+            self.poll()?;
+            let Some(clause @ CheckedTerm::Application { operation, .. }) =
+                self.package.term(&requirement.claim)
+            else {
+                continue;
+            };
+            let first = match operation.state_clause_kind() {
+                Ok(Some(StateClauseKind::Precondition)) => 0,
+                Ok(Some(StateClauseKind::Postcondition)) => {
+                    usize::from(call.frame().result_view.is_some())
+                }
+                _ => continue,
+            };
+            let (parameters, anchor) = clause_entry(clause)?;
+            let owner = bare
+                .operation_anchor_ref(anchor, self.bounds, self.storage)
+                .map_err(Refusal::Stopped)?;
+            if owner != Some(target) {
+                continue;
+            }
+            let parameters = parameters.get(first..).ok_or(Refusal::Binding)?;
+            self.check_parameters(call, parameters)?;
+            let mut unique = true;
+            for parameter in parameters {
+                self.poll()?;
+                let CheckedTerm::Reference { target } = parameter else {
+                    return Err(Refusal::Binding);
+                };
+                let node =
+                    super::read_node(self.package, target, self.bounds)?.ok_or(Refusal::Binding)?;
+                let mut declarations = node
+                    .occurrences
+                    .iter()
+                    .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Declaration);
+                unique &= declarations.next().is_some() && declarations.next().is_none();
+            }
+            if !unique {
+                continue;
+            }
+            if selected.is_some_and(|original| original != parameters) {
+                return Ok(false);
+            }
+            selected = Some(parameters);
+        }
+        let Some(parameters) = selected else {
+            return Ok(false);
+        };
+        self.parameters(parameters, Some(call))?;
+        Ok(true)
     }
 
     fn operation_parameters(

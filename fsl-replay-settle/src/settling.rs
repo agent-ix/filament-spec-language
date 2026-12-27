@@ -158,6 +158,13 @@ impl<'a> LinkedMemberLaunch<'a> {
             .is_some_and(|properties| properties.matches_member_statements(goal, cover))
     }
 
+    /// Compare a retained call site statement with its renderer-owned source statement.
+    pub fn matches_kani_property(&self, emitted: fsl_package::EmittedKaniProperty<'_>) -> bool {
+        self.kani
+            .as_ref()
+            .is_some_and(|properties| properties.matches_property(emitted))
+    }
+
     /// Whether the generator's exact obligation belongs to the selected member.
     pub fn matches_obligation(&self, emitted: &fsl_package::ObligationIdentity) -> bool {
         &self.obligation == emitted

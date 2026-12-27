@@ -25,7 +25,7 @@ pub fn function_helper_name(name: &str, ordinal: u64) -> String {
 }
 
 /// One exact call occurrence that uses the generated contract.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContractCallSite<'a> {
     /// Checked application node reached by the caller.
     pub node: &'a CheckedNodeId,

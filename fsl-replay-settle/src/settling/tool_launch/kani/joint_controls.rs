@@ -485,7 +485,7 @@ fn checked_joint_contract_monitors_healthy_and_mutant_launches() {
                 assert_eq!(caller.status, KaniHarnessStatus::Failure);
                 let failures: Vec<_> = caller.checks.iter().filter(|check| {
                     check.status == KaniCheckStatus::Failure
-                        && matches!(&check.class, KaniCheckClass::Other(class) if class == "assertion")
+                        && matches!(&check.class, KaniCheckClass::Other(class) if class.as_str() == "assertion")
                 }).collect();
                 assert_eq!(failures.len(), 1);
                 assert_eq!(failures[0].location.file, "src/lib.rs");
