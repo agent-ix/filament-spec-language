@@ -156,12 +156,8 @@ impl NativeKernelPreparationMeter for UnlimitedNativePreparation {
 
 #[test]
 fn actual_model_successor_order_matches_native_for_two_receivers_and_parameter_values() {
-    let body = format!(
-        "{}\
-         pre CanSet using v on M::Counter::setTo {{ true }}\n\
-         post SetValue using v on M::Counter::setTo {{ self.value = n }}\n",
-        counter::CONTRACT
-    );
+    let body = "pre CanSet using v on M::Counter::setTo { true }\n\
+        post SetValue using v on M::Counter::setTo { self.value = n }\n";
     let document = counter::document_with_ranged_parameter();
     let package = counter::package_with_mode(&document, &body, CheckMode::Linked);
     let mut documents = ModelDocuments::new(document);
