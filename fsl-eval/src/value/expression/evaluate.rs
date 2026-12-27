@@ -243,17 +243,18 @@ pub(crate) fn native_protocol_session_policy() -> SessionLimits {
     }
 }
 
-/// Find an admitted object without invoking recursive ordering of its
-/// structural universe identity on the evaluator's bounded stack.
+/// Find the first matching object in the admitted reference order. The
+/// kernel's structural universe ordering is stack-safe.
 #[implements("FR-106-AC-12")]
 fn admitted_reference<'a>(
     environment: &'a ObjectEnvironment,
     requested: &ObjectReference,
 ) -> Option<&'a ObjectReference> {
-    environment
-        .references()
-        .iter()
-        .find(|candidate| same_object_reference(candidate, requested))
+    let references = environment.references();
+    let first = references.partition_point(|candidate| candidate < requested);
+    references
+        .get(first)
+        .filter(|candidate| same_object_reference(candidate, requested))
 }
 
 #[implements("FR-106-AC-12")]
@@ -8052,6 +8053,8 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
 mod carried_sum;
 #[cfg(test)]
 mod invariants;
+#[cfg(test)]
+mod reference_lookup_tests;
 #[cfg(feature = "test-support")]
 mod recursive_chains;
 mod text_conversion;

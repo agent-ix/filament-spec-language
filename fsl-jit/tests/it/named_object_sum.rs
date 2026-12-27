@@ -349,14 +349,7 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
     assert_eq!(actual.completed_boolean(), reference.completed_boolean());
     assert_eq!(ordered_reads(&actual), ordered_reads(&reference));
     assert_eq!(column_reads.reads(), reference_reads.reads());
-    assert_eq!(
-        column_reads
-            .reads()
-            .iter()
-            .filter(|read| matches!(read, ObservedRead::Field { .. }))
-            .count(),
-        4096
-    );
+    assert_counter_field_reads(&column_reads, 4096);
 
     // The normal CPU entry remains opt-in and may have a one-worker host.
     // Supply an exact certificate directly to exercise the same host seam
@@ -370,13 +363,15 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
         step: std::num::NonZeroU64::new(150).unwrap(),
         cause: CancelCause::Requested,
     });
-    let reference = with_ctx(&bounds, at, |ctx| {
+    let (mut observations, reference_reads) = attach_read_log(observations);
+    let reference = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
         assessment
             .package
             .evaluate_clause(&clause, &observations, ctx)
     })
     .unwrap();
-    let actual = with_ctx(&bounds, at, |ctx| {
+    let column_reads = reset_read_log(&mut observations);
+    let actual = with_ctx(&crate::common::bounds(ROOMY), at, |ctx| {
         fsl_eval::value::evaluate_clause_with_named_integer_sum(
             &assessment.package,
             &clause,
@@ -390,6 +385,29 @@ fn named_object_sum_keeps_field_reads_and_native_result() {
     assert!(reference.evaluation.stop.is_some());
     assert_eq!(actual.evaluation.stop, reference.evaluation.stop);
     assert_eq!(ordered_reads(&actual), ordered_reads(&reference));
+    assert_eq!(column_reads.reads(), reference_reads.reads());
+    let fields = column_reads
+        .reads()
+        .iter()
+        .filter(|read| matches!(read, ObservedRead::Field { .. }))
+        .count();
+    assert!((1..4096).contains(&fields));
+    assert_counter_field_reads(&column_reads, fields);
+}
+
+fn assert_counter_field_reads(log: &ReadLog, expected: usize) {
+    let reads = log.reads();
+    let fields = reads.iter().filter_map(|read| match read {
+        ObservedRead::Field { object, name, .. } => Some((object.object().as_str(), name.as_str())),
+        ObservedRead::Membership { .. } => None,
+    });
+    let mut count = 0;
+    for (row, (key, field)) in fields.enumerate() {
+        assert_eq!(key, format!("r{row:06}"));
+        assert_eq!(field, "v");
+        count += 1;
+    }
+    assert_eq!(count, expected);
 }
 
 #[trace("FR-1077-AC-1", "FR-1077-AC-2")]
