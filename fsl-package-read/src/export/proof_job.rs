@@ -7,7 +7,7 @@ use filament_contract_model::{
     ExactTypeProjectionBoundedError, NativeJoinLocus, NativeJoinLocusSource, RequirementItemRow,
     RequirementRecord, SelectedExactIdentities, StateClauseKind, StateForm, ValueValidityRecord,
 };
-use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::obligation_identity::{ObligationIdentity, ObligationIdentityError};
@@ -189,41 +189,126 @@ impl<'a> ProofSource<'a> {
 
 /// The package reader's receipt for the exact emitted restrictions of one obligation.
 #[derive(Debug)]
-pub struct AdmittedProofScope {
+pub struct AdmittedProofScope<'a> {
     obligation: ObligationIdentity,
     index: RequestIndex,
     backend: BackendId,
-    member_count: usize,
-    scope: Vec<serde_json::Value>,
+    kind: CapabilityKind,
+    verus_function: Option<&'a [Box<str>]>,
+    artifacts: Vec<&'a str>,
+    scope: std::sync::Arc<ProofScope>,
+    _artifacts_storage: Option<StorageLease>,
 }
+
+/// The linked proof's exact ordered restrictions and their retained storage.
+#[derive(Debug)]
+pub struct ProofScope {
+    rows: Vec<serde_json::Value>,
+    _storage: Option<StorageLease>,
+}
+
+impl ProofScope {
+    /// Borrow the admitted rows in wire order.
+    pub fn as_slice(&self) -> &[serde_json::Value] {
+        &self.rows
+    }
+}
+
+impl PartialEq for ProofScope {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+    }
+}
+
+impl Eq for ProofScope {}
 
 /// One member's restrictions, in the original checked proof order.
 pub struct EmittedMemberScope<'a> {
     /// The original operation anchor, absent for an input-only member.
     pub anchor: Option<&'a CheckedNodeId>,
+    /// The primary Rust artifact issued for this member.
+    pub artifact: &'a str,
     /// The ranges and predicates actually assumed by this member.
     pub entries: &'a [serde_json::Value],
 }
 
-impl AdmittedProofScope {
+impl AdmittedProofScope<'_> {
     /// Borrow the original obligation that authorized these restrictions.
     pub const fn obligation(&self) -> &ObligationIdentity {
         &self.obligation
     }
 
+    /// Read the original request index.
+    pub const fn index(&self) -> RequestIndex {
+        self.index
+    }
+
+    /// Borrow the backend admitted for that original item.
+    pub const fn backend(&self) -> &BackendId {
+        &self.backend
+    }
+
+    /// Read the original checked requirement kind.
+    pub const fn kind(&self) -> CapabilityKind {
+        self.kind
+    }
+
+    /// Test whether a reported Verus function is the original checked Rust binding.
+    pub fn matches_verus_function(&self, reported: &[String]) -> bool {
+        self.verus_function.is_some_and(|function| {
+            function
+                .iter()
+                .map(|part| part.as_ref())
+                .eq(reported.iter().map(String::as_str))
+        })
+    }
+
     /// Borrow the ordered restrictions admitted at emission.
     pub fn scope(&self) -> &[serde_json::Value] {
-        &self.scope
+        self.scope.as_slice()
     }
 
     /// Number of original members whose emission the package reader checked.
     pub const fn member_count(&self) -> usize {
-        self.member_count
+        self.artifacts.len()
+    }
+
+    /// Read a member's admitted primary artifact in the original census order.
+    pub fn member_artifact(&self, position: usize) -> Option<&str> {
+        self.artifacts.get(position).copied()
     }
 
     /// Consume the receipt with its original request item and linked backend.
-    pub fn into_parts(self) -> (RequestIndex, BackendId, Vec<serde_json::Value>) {
+    pub fn into_parts(self) -> (RequestIndex, BackendId, std::sync::Arc<ProofScope>) {
         (self.index, self.backend, self.scope)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl<'a> AdmittedProofScope<'a> {
+    /// Fixture receipt for controls on the linked result reader.
+    #[doc(hidden)]
+    pub fn for_reader_test(
+        obligation: ObligationIdentity,
+        index: RequestIndex,
+        backend: BackendId,
+        kind: CapabilityKind,
+        verus_function: Option<&'a [Box<str>]>,
+        scope: Vec<serde_json::Value>,
+    ) -> Self {
+        Self {
+            obligation,
+            index,
+            backend,
+            kind,
+            verus_function,
+            artifacts: vec!["proof.rs"],
+            scope: std::sync::Arc::new(ProofScope {
+                rows: scope,
+                _storage: None,
+            }),
+            _artifacts_storage: None,
+        }
     }
 }
 
@@ -357,10 +442,10 @@ impl<'a> ProofJob<'a> {
         &self,
         index: RequestIndex,
         backend: &BackendId,
-        emitted: &[EmittedMemberScope<'_>],
+        emitted: &[EmittedMemberScope<'a>],
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<AdmittedProofScope, ProofSelectionRefusal> {
+    ) -> Result<AdmittedProofScope<'a>, ProofSelectionRefusal> {
         let constrained = matches!(
             self.target(),
             Target::Invariant {
@@ -376,13 +461,46 @@ impl<'a> ProofJob<'a> {
         if emitted.is_empty() || emitted.len() != self.member_count() {
             return Err(ProofSelectionRefusal::EmittedScope);
         }
+        let kind = self
+            .requirement()
+            .map_or(CapabilityKind::ValueValidity, |row| row.kind);
+        let verus_function = match (backend.as_str(), kind, self.member(0)) {
+            ("kani", CapabilityKind::ValueValidity | CapabilityKind::OperationContract, _) => None,
+            ("verus", CapabilityKind::OperationContract, Some(ProofMember::Call(binding)))
+                if emitted.len() == 1 =>
+            {
+                Some(binding.frame().function.as_slice())
+            }
+            _ => return Err(ProofSelectionRefusal::EmittedScope),
+        };
         let scope = scope::admit(self.package(), self.target(), emitted, bounds, storage)?;
+        let artifact_bytes = emitted
+            .len()
+            .checked_mul(std::mem::size_of::<&str>())
+            .ok_or(ProofSelectionRefusal::EmittedScope)?;
+        let artifacts_storage = storage
+            .reserve(filament_exact::length_amount(artifact_bytes))
+            .map_err(ProofSelectionRefusal::Stopped)?;
+        let mut artifacts = Vec::new();
+        artifacts
+            .try_reserve_exact(emitted.len())
+            .map_err(ProofSelectionRefusal::Allocation)?;
+        for member in emitted {
+            bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
+            if member.artifact.is_empty() || artifacts.contains(&member.artifact) {
+                return Err(ProofSelectionRefusal::EmittedScope);
+            }
+            artifacts.push(member.artifact);
+        }
         Ok(AdmittedProofScope {
             obligation: self.obligation().clone(),
             index,
             backend: backend.clone(),
-            member_count: emitted.len(),
-            scope,
+            kind,
+            verus_function,
+            artifacts,
+            scope: std::sync::Arc::new(scope),
+            _artifacts_storage: Some(artifacts_storage),
         })
     }
 }
@@ -906,14 +1024,13 @@ fn operation_anchor<'p>(
     let mut anchor = None;
     for node in &package.resolved_graph().nodes {
         bounds.poll().map_err(ProofSelectionRefusal::Stopped)?;
-        if package.node_kind(&node.node_id)
-            != Some(CheckedNodeKind::State(StateForm::OperationAnchor))
+        if !matches!(&node.body, CheckedTerm::OperationAnchorBody(body) if body.members.len() == 3)
         {
             continue;
         }
-        let observed =
-            crate::BarePackage::read_operation_anchor(package, &node.node_id, bounds, storage)
-                .map_err(ProofSelectionRefusal::Stopped)?;
+        let observed = crate::BarePackage::new(package)
+            .operation_anchor_ref(&node.node_id, bounds, storage)
+            .map_err(ProofSelectionRefusal::Stopped)?;
         if observed == Some((declaring, operation)) && anchor.replace(&node.node_id).is_some() {
             return Err(ProofSelectionRefusal::Binding);
         }
@@ -927,10 +1044,10 @@ fn operation_binding<'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<OperationBinding<'p>, ProofSelectionRefusal> {
-    let (context, operation) =
-        crate::BarePackage::read_operation_anchor(package, anchor, bounds, storage)
-            .map_err(ProofSelectionRefusal::Stopped)?
-            .ok_or(ProofSelectionRefusal::Binding)?;
+    let (context, operation) = crate::BarePackage::new(package)
+        .operation_anchor_ref(anchor, bounds, storage)
+        .map_err(ProofSelectionRefusal::Stopped)?
+        .ok_or(ProofSelectionRefusal::Binding)?;
     let Some(CheckedTerm::OperationAnchorBody(body)) = package.term(anchor) else {
         return Err(ProofSelectionRefusal::Binding);
     };

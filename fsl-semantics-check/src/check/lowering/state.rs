@@ -584,6 +584,14 @@ impl Lowering<'_> {
             OccurrenceRole::Anchor,
             location.clone(),
         )?;
+        // The declared operation owns its argument sites even if no clause
+        // gives the arguments a separate lexical binding.
+        for (position, (name, value_type)) in anchor.operation.parameters().iter().enumerate() {
+            self.poll(location)?;
+            let type_node = self.type_node(value_type, location)?;
+            let parameter = self.parameter(name, position + 1, type_node, location)?;
+            self.record(parameter, OccurrenceRole::Declaration, location.clone())?;
+        }
         Ok(binding)
     }
 

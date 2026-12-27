@@ -193,6 +193,7 @@ pub type CrossCheckRefused = fsl_replay_base::proof_result::CrossCheckRefused<se
 pub type BackendProviderSource = fsl_replay_base::proof_result::BackendProviderSource<settling::Authority>;
 /// Envelope retaining the exact settled record owner.
 pub type ProofResultEnvelope<'a> = fsl_replay_base::proof_result::ProofResultEnvelope<'a, settling::Authority>;
+pub use settling::{settle_linked_proof, LinkedMemberReport, LinkedMemberSuccess};
 pub mod statistical;
 
 #[cfg(test)]

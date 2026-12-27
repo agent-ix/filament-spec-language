@@ -7,6 +7,82 @@ use fsl_replay_base::proof_result::settling::SettlementWrite;
 use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 
+/// A successful verdict already classified by the linked runtime.
+pub enum LinkedMemberSuccess {
+    /// Kani completed the member with positive goal evidence.
+    Kani(std::num::NonZeroU32),
+    /// Verus verified the member with the selected executable and arguments.
+    Verus {
+        function: Vec<String>,
+        tool: fsl_replay_base::proof_result::VerusProofTool,
+    },
+}
+
+/// Report tied to the linked invocation's original request and emitted member.
+pub struct LinkedMemberReport<'a> {
+    pub index: fsl_foundation::RequestIndex,
+    pub obligation: &'a fsl_package::ObligationIdentity,
+    pub position: usize,
+    pub artifact: &'a str,
+    pub success: LinkedMemberSuccess,
+}
+
+/// Consume all successful reports from the linked execution and settle once.
+#[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
+pub fn settle_linked_proof(
+    scope: fsl_package::AdmittedProofScope<'_>,
+    reports: Vec<LinkedMemberReport<'_>>,
+) -> Result<TerminalRecord, fsl_replay_base::proof_result::TerminalRecordRefusal> {
+    use fsl_replay_base::proof_result::{
+        Certification, ProofBasis, TerminalRecordRefusal::WrongLinkedBasis,
+    };
+
+    if reports.is_empty() || reports.len() != scope.member_count() {
+        return Err(WrongLinkedBasis);
+    }
+    let mut checks = 0u32;
+    let mut verus = None;
+    for (position, report) in reports.into_iter().enumerate() {
+        if scope.index() != report.index
+            || scope.obligation() != report.obligation
+            || position != report.position
+            || scope.member_artifact(position) != Some(report.artifact)
+        {
+            return Err(WrongLinkedBasis);
+        }
+        match (scope.backend().as_str(), report.success) {
+            ("kani", LinkedMemberSuccess::Kani(success)) => {
+                checks = checks.checked_add(success.get()).ok_or(WrongLinkedBasis)?;
+            }
+            ("verus", LinkedMemberSuccess::Verus { function, tool })
+                if scope.member_count() == 1
+                    && scope.matches_verus_function(&function)
+                    && tool.name == "verus"
+                    && !tool.version.is_empty() =>
+            {
+                verus = Some(ProofBasis::Verus { function, tool });
+            }
+            _ => return Err(WrongLinkedBasis),
+        }
+    }
+    let basis = verus.unwrap_or(ProofBasis::Checks {
+        success_checks: checks,
+    });
+    let (index, backend, scope) = scope.into_parts();
+    Ok(settled_record(
+        index,
+        backend,
+        TerminalValue::Proved {
+            basis: ProofBasis::Linked {
+                basis: Box::new(basis),
+                scope,
+            },
+            certification: Certification::Uncertified,
+        },
+        SettledEvidence::default(),
+    ))
+}
+
 /// Preserve deadline and caller cancellation in the common stop shape.
 pub(crate) fn cancellation_stop(
     cause: filament_exact::CancelCause,

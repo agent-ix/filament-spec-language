@@ -700,10 +700,13 @@ fn serialize_shared_proof_basis<S: serde::Serializer>(
 }
 
 fn serialize_linked_scope<S: serde::Serializer>(
-    scope: &Option<std::sync::Arc<Vec<serde_json::Value>>>,
+    scope: &Option<std::sync::Arc<fsl_package::ProofScope>>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    scope.as_deref().serialize(serializer)
+    scope
+        .as_deref()
+        .map(fsl_package::ProofScope::as_slice)
+        .serialize(serializer)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -1491,7 +1494,7 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
         skip_serializing_if = "Option::is_none",
         serialize_with = "serialize_linked_scope"
     )]
-    scope: Option<std::sync::Arc<Vec<serde_json::Value>>>,
+    scope: Option<std::sync::Arc<fsl_package::ProofScope>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's

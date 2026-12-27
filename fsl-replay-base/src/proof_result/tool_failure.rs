@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-291: the typed cause of a `failed` record that settles a plugin-run
-//! failure, one variant per `defect` of FSpec FR-462's failure table.
+//! Typed failures from the plugin protocol and linked tool execution.
 
 use serde_json::Value;
 
-/// A plugin-run failure (FR-291): the `defect` of FR-462's failure table.
-/// Only the two byte-limit variants carry a payload: the caller's configured
+/// A tool failure from FR-462 or a linked FR-331 tool run.
+/// The byte-limit variants carry the caller's configured
 /// maximum and the byte count that crossed it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ToolFailure {
@@ -29,6 +28,13 @@ pub enum ToolFailure {
         /// The configured maximum, in bytes.
         limit: u64,
         /// The run's running total, in bytes.
+        value: u64,
+    },
+    /// Observed peak memory exceeded the linked tool's applied limit.
+    ObservedMemoryLimit {
+        /// The applied process limit, in bytes.
+        limit: u64,
+        /// The observed peak, in bytes.
         value: u64,
     },
     /// `unknown-protocol`.
@@ -59,6 +65,7 @@ impl ToolFailure {
             Self::NoncanonicalFrame => "noncanonical-frame",
             Self::FrameLength { .. } => "frame-length",
             Self::TotalBytes { .. } => "total-bytes",
+            Self::ObservedMemoryLimit { .. } => "observed-memory-limit",
             Self::UnknownProtocol => "unknown-protocol",
             Self::UnknownFrameKind => "unknown-frame-kind",
             Self::EnvelopeMember => "envelope-member",
@@ -70,12 +77,12 @@ impl ToolFailure {
         }
     }
 
-    /// The `limit` and `value` members of the two byte-limit variants.
+    /// The `limit` and `value` members of a byte-limit variant.
     pub const fn byte_counts(self) -> Option<(u64, u64)> {
         match self {
-            Self::FrameLength { limit, value } | Self::TotalBytes { limit, value } => {
-                Some((limit, value))
-            }
+            Self::FrameLength { limit, value }
+            | Self::TotalBytes { limit, value }
+            | Self::ObservedMemoryLimit { limit, value } => Some((limit, value)),
             _ => None,
         }
     }

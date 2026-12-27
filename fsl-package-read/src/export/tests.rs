@@ -451,6 +451,83 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
 }
 
 #[test]
+#[trace("FR-307-AC-7", "FSpec-FR-331-AC-95", "FSpec-FR-833-AC-27")]
+fn parameterized_clauseless_member_keeps_its_scope_under_the_original_budget() {
+    let (bounds, storage) = limits();
+    let package = package(
+        "invariant Versioned using v on M::ConfigVersion at current { true }\n\
+         abstraction A using v {\n\
+           type M::ConfigVersion to \"store::Version\" { version to \"number\"; };\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"self\" (n to \"count\" means Integer, m to \"limit\" means Integer);\n\
+         }\n",
+    );
+    let emission = fsl_package_write::emit(
+        &package,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 23)),
+    )
+    .expect("the checked frame and its argument declarations emit");
+    let document = fixture::document();
+    let identity = document["package"]["identity"].as_str().unwrap().to_owned();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(identity, serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    let checked = match filament_contract_model::CheckedPackageV2::read(
+        emission.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the parameterized checked package must admit: {failure:?}"),
+    };
+    let item = clause_item(&package, "Versioned");
+    let proof = super::PreparedProof::select_from_source(
+        &checked,
+        &emission,
+        &item,
+        filament_contract_model::CapabilityKind::OperationContract,
+        &bounds,
+        &storage,
+    )
+    .expect("retain the original operation census");
+    let job = proof.job();
+    let Some(super::ProofMember::Call(member)) = job.member(1) else {
+        panic!("the initial obligation and parameterized call must both be present");
+    };
+    let emitted = [
+        super::EmittedMemberScope {
+            anchor: None,
+            artifact: "initial.rs",
+            entries: &[],
+        },
+        super::EmittedMemberScope {
+            anchor: Some(member.anchor()),
+            artifact: "update.rs",
+            entries: &[],
+        },
+    ];
+    let backend = fsl_foundation::BackendId::new("kani");
+    let index = fsl_foundation::RequestIndex::new(0);
+    let baseline = storage.live();
+    let scope = job
+        .admit_emitted_scope(index, &backend, &emitted, &bounds, &storage)
+        .expect("check scope from the operation declaration with no sibling clauses");
+    assert_eq!(scope.member_count(), 2);
+    assert!(storage.live() > baseline);
+    let (_, _, retained) = scope.into_parts();
+    assert!(storage.live() > baseline);
+    drop(retained);
+    assert_eq!(storage.live(), baseline);
+
+    let tight = StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    assert!(matches!(
+        job.admit_emitted_scope(index, &backend, &emitted, &bounds, &tight),
+        Err(super::ProofSelectionRefusal::Stopped(_))
+    ));
+    assert_eq!(tight.live(), 0);
+}
+
+#[test]
 #[trace("FR-105-AC-8", "FR-305-AC-1", "FR-307-AC-7")]
 fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
     let (bounds, storage) = limits();
@@ -577,9 +654,7 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         .as_array()
         .expect("the package has a source map")
         .iter()
-        .find(|entry| {
-            entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated"
-        })
+        .find(|entry| entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated")
         .expect("the operation frame has a generated source entry");
     let frame_region = &frame_source["regions"][0];
     assert_eq!(frame_region["start"], binding_start);

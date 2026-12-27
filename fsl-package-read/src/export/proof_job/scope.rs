@@ -2,16 +2,18 @@
 
 use filament_contract_model::{
     BoundedDomainForm, CheckedMemberType, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedOccurrenceRole, CheckedPackageV2, CheckedTerm, CheckedValueView, ScalarTypeForm,
-    StateClauseKind,
+    CheckedOccurrenceRole, CheckedOperationReadBoundedError, CheckedPackageV2, CheckedTerm,
+    CheckedValueView, ScalarTypeForm, StateClauseKind, ValueForm,
 };
-use filament_exact::{Bounds, Integer, StorageBudget, ValueType};
+use filament_exact::{
+    Bounds, Integer, Needed, PhysicalStop, Stop, StorageBudget, StorageLease, ValueType,
+};
 use fsl_foundation::identity_text::WireLimits;
 use serde_json::{json, Value};
 
 use super::{
-    EmittedMemberScope, OperationBinding, ProofSelectionRefusal as Refusal, SelectedConstraint,
-    Target,
+    EmittedMemberScope, OperationBinding, ProofScope, ProofSelectionRefusal as Refusal,
+    SelectedConstraint, Target,
 };
 use crate::reader_protocol_projection::{integer_range_type, TypeError};
 
@@ -44,14 +46,8 @@ pub(super) fn admit(
     emitted: &[EmittedMemberScope<'_>],
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Vec<Value>, Refusal> {
-    let fresh = || Scope {
-        package,
-        bounds,
-        storage,
-        ranges: Vec::new(),
-        premises: Vec::new(),
-    };
+) -> Result<ProofScope, Refusal> {
+    let fresh = || Scope::new(package, bounds, storage);
     if let Target::Invariant {
         context,
         members,
@@ -65,25 +61,29 @@ pub(super) fn admit(
         if emitted_calls.len() != members.operations().len() {
             return Err(Refusal::EmittedScope);
         }
-        let constraint = constraint.as_ref().map(constraint_entry);
-        let mut joined = fresh();
-        let mut scope = fresh();
+        let mut joined = fresh()?;
+        let constraint = constraint
+            .as_ref()
+            .map(|constraint| {
+                joined.fund_row(constraint.node(), 0)?;
+                Ok::<_, Refusal>(constraint_entry(constraint))
+            })
+            .transpose()?;
+        let mut scope = fresh()?;
         scope.initial_fields(context)?;
         joined.admit_member(scope, initial, None, None)?;
         for (call, emitted) in members.operations().iter().zip(emitted_calls) {
-            let mut scope = fresh();
+            let mut scope = fresh()?;
             scope.operation_entry(call)?;
             joined.admit_member(scope, emitted, Some(call.anchor()), constraint.as_ref())?;
         }
-        let mut scope = joined.finish()?;
-        scope.extend(constraint);
-        return Ok(scope);
+        return joined.finish(constraint);
     }
 
     let [emitted] = emitted else {
         return Err(Refusal::EmittedScope);
     };
-    let mut scope = fresh();
+    let mut scope = fresh()?;
     let mut anchor = None;
     match target {
         Target::Value { declaration, .. } => {
@@ -94,10 +94,10 @@ pub(super) fn admit(
         }
         Target::Definedness(clause) => {
             let (parameters, anchor) = clause_entry(clause)?;
-            let (context, _) =
-                crate::BarePackage::read_operation_anchor(package, anchor, bounds, storage)
-                    .map_err(Refusal::Stopped)?
-                    .ok_or(Refusal::Form)?;
+            let (context, _) = crate::BarePackage::new(package)
+                .operation_anchor_ref(anchor, bounds, storage)
+                .map_err(Refusal::Stopped)?
+                .ok_or(Refusal::Form)?;
             let node = package.node(context).ok_or(Refusal::Form)?;
             if matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. })) {
                 scope.model_receiver_fields(context)?;
@@ -110,16 +110,11 @@ pub(super) fn admit(
             }
         }
         Target::Post { clause, call } => {
-            let (parameters, anchor) = clause_entry(clause)?;
+            let (_, anchor) = clause_entry(clause)?;
             if anchor != call.anchor() {
                 return Err(Refusal::Binding);
             }
-            let first_parameter = usize::from(call.frame().result_view.is_some());
-            let parameters = parameters.get(first_parameter..).ok_or(Refusal::Form)?;
-            scope.check_parameters(call, parameters)?;
-            scope.fields(call)?;
-            scope.parameters(parameters, Some(call))?;
-            scope.authored_preconditions(call.anchor())?;
+            scope.operation_entry(call)?;
             anchor = Some(call.anchor());
         }
         Target::Frame(call) => {
@@ -128,8 +123,8 @@ pub(super) fn admit(
         }
         Target::Invariant { .. } | Target::Model(_) => return Err(Refusal::Form),
     }
-    let scope = scope.finish()?;
-    check_member(emitted, anchor, &scope)?;
+    let scope = scope.finish(None)?;
+    check_member(emitted, anchor, scope.as_slice())?;
     Ok(scope)
 }
 
@@ -157,6 +152,135 @@ fn constraint_entry(constraint: &SelectedConstraint<'_>) -> Value {
     })
 }
 
+fn capacity() -> Refusal {
+    Refusal::Stopped(Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Unrepresentable,
+    }))
+}
+
+fn fund(held: &mut StorageLease, bytes: usize) -> Result<(), Refusal> {
+    let requested = held
+        .bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or_else(capacity)?;
+    held.resize(requested).map_err(Refusal::Stopped)
+}
+
+fn reserve<T>(
+    rows: &mut Vec<T>,
+    additional: usize,
+    held: &mut StorageLease,
+) -> Result<(), Refusal> {
+    let needed = rows.len().checked_add(additional).ok_or_else(capacity)?;
+    if needed > rows.capacity() {
+        fund(
+            held,
+            needed
+                .checked_mul(std::mem::size_of::<T>())
+                .ok_or_else(capacity)?,
+        )?;
+        rows.try_reserve_exact(additional)
+            .map_err(Refusal::Allocation)?;
+    }
+    Ok(())
+}
+
+struct Discard;
+
+impl filament_canonical::Sink for Discard {
+    fn write_bytes(&mut self, _: &[u8]) -> Result<(), filament_canonical::Error> {
+        Ok(())
+    }
+}
+
+struct WriterFunding<'a> {
+    bounds: &'a Bounds,
+    held: StorageLease,
+    stopped: Option<Refusal>,
+}
+
+impl filament_canonical::Reservation for WriterFunding<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_canonical::ReservationDenied> {
+        self.request(filament_canonical::ReservationRequest::Capacity { bytes })
+    }
+
+    fn request(
+        &mut self,
+        request: filament_canonical::ReservationRequest,
+    ) -> Result<(), filament_canonical::ReservationDenied> {
+        let result = self
+            .bounds
+            .poll()
+            .map_err(Refusal::Stopped)
+            .and_then(|()| match request {
+                filament_canonical::ReservationRequest::Capacity { bytes } => {
+                    fund(&mut self.held, bytes)
+                }
+                _ => Ok(()),
+            });
+        result.map_err(|refusal| {
+            self.stopped = Some(refusal);
+            filament_canonical::ReservationDenied
+        })
+    }
+}
+
+fn canonical(
+    value: &impl filament_canonical::Encode,
+    sink: &mut impl filament_canonical::Sink,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<u64, Refusal> {
+    let mut budget = WriterFunding {
+        bounds,
+        held: storage.reserve(0).map_err(Refusal::Stopped)?,
+        stopped: None,
+    };
+    filament_canonical::encode_with_reservation(
+        sink,
+        value,
+        filament_canonical::Limits::new(bounds.limits().text_input_bytes),
+        &mut budget,
+    )
+    .map_err(|_| budget.stopped.unwrap_or(Refusal::Form))
+}
+
+fn canonical_rows(
+    rows: &mut Vec<Value>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<(), Refusal> {
+    let mut held = storage.reserve(0).map_err(Refusal::Stopped)?;
+    let mut keyed = Vec::new();
+    reserve(&mut keyed, rows.len(), &mut held)?;
+    for row in rows.drain(..) {
+        let locus = &row["locus"];
+        let bytes = canonical(locus, &mut Discard, bounds, storage)?;
+        let mut key = Vec::new();
+        reserve(
+            &mut key,
+            usize::try_from(bytes).map_err(|_| capacity())?,
+            &mut held,
+        )?;
+        canonical(locus, &mut key, bounds, storage)?;
+        keyed.push((key, row));
+    }
+    keyed.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let mut previous = None;
+    for (key, row) in keyed {
+        bounds.poll().map_err(Refusal::Stopped)?;
+        if previous.as_ref() == Some(&key) {
+            if rows.last() != Some(&row) {
+                return Err(Refusal::Form);
+            }
+        } else {
+            rows.push(row);
+        }
+        previous = Some(key);
+    }
+    Ok(())
+}
+
 pub(super) fn clause_entry(
     term: &CheckedTerm,
 ) -> Result<(&[CheckedTerm], &CheckedNodeId), Refusal> {
@@ -180,31 +304,53 @@ struct Scope<'p, 'b> {
     storage: &'b StorageBudget,
     ranges: Vec<Value>,
     premises: Vec<Value>,
+    held: StorageLease,
 }
 
-impl Scope<'_, '_> {
+impl<'p, 'b> Scope<'p, 'b> {
+    fn new(
+        package: &'p CheckedPackageV2,
+        bounds: &'b Bounds,
+        storage: &'b StorageBudget,
+    ) -> Result<Self, Refusal> {
+        Ok(Self {
+            package,
+            bounds,
+            storage,
+            ranges: Vec::new(),
+            premises: Vec::new(),
+            held: storage.reserve(0).map_err(Refusal::Stopped)?,
+        })
+    }
+
     fn poll(&self) -> Result<(), Refusal> {
         self.bounds.poll().map_err(Refusal::Stopped)
     }
 
     fn canonicalize(&mut self) -> Result<(), Refusal> {
         for rows in [&mut self.ranges, &mut self.premises] {
-            rows.sort_by_cached_key(|row| row["locus"].to_string());
-            rows.dedup();
-            if rows
-                .windows(2)
-                .any(|rows| rows[0]["locus"] == rows[1]["locus"])
-            {
-                return Err(Refusal::Form);
-            }
+            canonical_rows(rows, self.bounds, self.storage)?;
         }
         self.poll()
     }
 
-    fn finish(mut self) -> Result<Vec<Value>, Refusal> {
+    fn finish(mut self, constraint: Option<Value>) -> Result<ProofScope, Refusal> {
         self.canonicalize()?;
+        reserve(
+            &mut self.ranges,
+            self.premises.len() + usize::from(constraint.is_some()),
+            &mut self.held,
+        )?;
         self.ranges.append(&mut self.premises);
-        Ok(self.ranges)
+        self.ranges.extend(constraint);
+        fund(
+            &mut self.held,
+            std::mem::size_of::<ProofScope>() + 2 * std::mem::size_of::<usize>(),
+        )?;
+        Ok(ProofScope {
+            rows: self.ranges,
+            _storage: Some(self.held),
+        })
     }
 
     fn admit_member(
@@ -221,9 +367,35 @@ impl Scope<'_, '_> {
             .chain(&expected.premises)
             .chain(constraint);
         check_member(emitted, anchor, entries)?;
-        self.ranges.append(&mut expected.ranges);
-        self.premises.append(&mut expected.premises);
+        let Self {
+            ranges,
+            premises,
+            held,
+            ..
+        } = expected;
+        reserve(&mut self.ranges, ranges.len(), &mut self.held)?;
+        reserve(&mut self.premises, premises.len(), &mut self.held)?;
+        self.held.merge(held).map_err(|_| capacity())?;
+        self.ranges.extend(ranges);
+        self.premises.extend(premises);
         self.poll()
+    }
+
+    fn fund_row(&mut self, node: &CheckedNodeId, extra_text: usize) -> Result<(), Refusal> {
+        self.poll()?;
+        let bytes = canonical(node, &mut Discard, self.bounds, self.storage)?;
+        let text = usize::try_from(bytes)
+            .map_err(|_| capacity())?
+            .checked_add(extra_text)
+            .and_then(|bytes| bytes.checked_add(128))
+            .ok_or_else(capacity)?;
+        // A scoped JSON row retains keys, values and UTF-8 text from its structural locus.
+        // Prepay an entry for each byte that could denote a member or an array slot.
+        let layout = std::mem::size_of::<(String, Value)>();
+        fund(
+            &mut self.held,
+            text.checked_mul(layout + 1).ok_or_else(capacity)?,
+        )
     }
 
     fn initial_fields(&mut self, context: &CheckedNodeId) -> Result<(), Refusal> {
@@ -249,41 +421,99 @@ impl Scope<'_, '_> {
 
     fn operation_entry(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
         self.fields(call)?;
-        let mut signature = None;
-        for row in self.package.requirement_items() {
+        self.operation_parameters(call)?;
+        self.authored_preconditions(call.anchor())
+    }
+
+    fn operation_parameters(&mut self, call: &OperationBinding<'_>) -> Result<(), Refusal> {
+        if call.frame().parameters.is_empty() {
+            return Ok(());
+        }
+        let (context, operation) = crate::BarePackage::new(self.package)
+            .operation_anchor_ref(call.anchor(), self.bounds, self.storage)
+            .map_err(Refusal::Stopped)?
+            .ok_or(Refusal::Binding)?;
+        let anchor =
+            super::operation_anchor(self.package, context, operation, self.bounds, self.storage)?;
+        let mut held = self.storage.reserve(0).map_err(Refusal::Stopped)?;
+        let mut sites = Vec::new();
+        reserve(&mut sites, call.frame().parameters.len(), &mut held)?;
+        sites.resize(call.frame().parameters.len(), None);
+        for row in self.package.source_map() {
             self.poll()?;
-            let Some(term @ CheckedTerm::Application { operation, .. }) =
-                self.package.term(&row.claim)
-            else {
-                continue;
-            };
-            let first = match operation.state_clause_kind() {
-                Ok(Some(StateClauseKind::Precondition)) => 0,
-                Ok(Some(StateClauseKind::Postcondition)) => {
-                    usize::from(call.frame().result_view.is_some())
-                }
-                _ => continue,
-            };
-            let (parameters, anchor) = clause_entry(term)?;
-            if anchor != call.anchor() {
+            if row.role != CheckedOccurrenceRole::Declaration
+                || row.regions.is_empty()
+                || self.package.node_kind(&row.node_id)
+                    != Some(CheckedNodeKind::Value(ValueForm::Parameter))
+            {
                 continue;
             }
-            let parameters = parameters.get(first..).ok_or(Refusal::Form)?;
-            match self.check_parameters(call, parameters) {
-                Ok(()) => {
-                    signature = Some(parameters);
+            let mut owned = false;
+            for frame_site in self.package.source_map() {
+                self.poll()?;
+                if frame_site.node_id == *anchor
+                    && frame_site.role == CheckedOccurrenceRole::Anchor
+                    && frame_site.regions == row.regions
+                {
+                    owned = true;
                     break;
                 }
-                Err(Refusal::Binding) => {}
-                Err(error) => return Err(error),
+            }
+            if !owned {
+                continue;
+            }
+            let binder = self
+                .package
+                .parameter_declaration(&row.node_id)
+                .map_err(|_| Refusal::Binding)?;
+            let position = binder
+                .level
+                .parse::<usize>()
+                .ok()
+                .and_then(|level| level.checked_sub(1))
+                .ok_or(Refusal::Binding)?;
+            let node = self.package.node(&row.node_id).ok_or(Refusal::Binding)?;
+            let mut mappings = call.frame().parameters.iter().filter(|mapping| {
+                mapping.name == binder.name && mapping.view.type_id == node.semantic_type
+            });
+            let mapping = mappings.next().ok_or(Refusal::Binding)?;
+            let slot = sites.get_mut(position).ok_or(Refusal::Binding)?;
+            if mappings.next().is_some() || slot.replace((row, mapping)).is_some() {
+                return Err(Refusal::Binding);
             }
         }
-        match signature {
-            Some(parameters) => self.parameters(parameters, Some(call))?,
-            None if call.frame().parameters.is_empty() => {}
-            None => return Err(Refusal::Form),
+        if matches!(
+            self.package
+                .node(context)
+                .and_then(|node| node.owner.as_ref()),
+            Some(CheckedNodeOwner::Model { .. })
+        ) {
+            let operations = self
+                .package
+                .model_operations_bounded(context, self.bounds, self.storage)
+                .map_err(|error| match error {
+                    CheckedOperationReadBoundedError::Stopped(stop) => Refusal::Stopped(stop),
+                    _ => Refusal::Binding,
+                })?;
+            let selected = operations
+                .operations()
+                .iter()
+                .find(|candidate| candidate.name() == operation)
+                .ok_or(Refusal::Binding)?;
+            if selected.parameters().len() != sites.len() {
+                return Err(Refusal::Binding);
+            }
+            for (expected, site) in selected.parameters().iter().zip(&sites) {
+                if !site.is_some_and(|(_, binding)| binding.name.as_ref() == expected.name()) {
+                    return Err(Refusal::Binding);
+                }
+            }
         }
-        self.authored_preconditions(call.anchor())
+        for site in sites {
+            let (row, mapping) = site.ok_or(Refusal::Binding)?;
+            self.field_at(&row.node_id, &mapping.view, None, Some(row.ordinal))?;
+        }
+        Ok(())
     }
 
     fn check_parameters(
@@ -338,7 +568,7 @@ impl Scope<'_, '_> {
                         mapping.name == formal.name && mapping.view.type_id == node.semantic_type
                     })
                     .ok_or(Refusal::Binding)?;
-                self.field(target, &mapping.view, &mut Vec::new())?;
+                self.field_at(target, &mapping.view, None, None)?;
             } else {
                 self.range(target, &node.semantic_type, &[])?;
             }
@@ -375,7 +605,7 @@ impl Scope<'_, '_> {
                     .declaring_node_id(),
                 None => &receiver.type_id,
             };
-            self.field(declaring, &field.view, &mut vec![field.name.as_ref()])?;
+            self.field_at(declaring, &field.view, Some(field.name.as_ref()), None)?;
         }
         Ok(())
     }
@@ -401,20 +631,46 @@ impl Scope<'_, '_> {
         Ok(())
     }
 
-    fn field<'p>(
+    fn field_at<'p>(
         &mut self,
         receiver: &CheckedNodeId,
         view: &'p CheckedValueView,
-        path: &mut Vec<&'p str>,
+        prefix: Option<&'p str>,
+        ordinal: Option<u64>,
     ) -> Result<(), Refusal> {
-        self.poll()?;
-        if view.members.is_empty() {
-            return self.range(receiver, &view.type_id, path);
+        enum Task<'p> {
+            Visit(&'p CheckedValueView, Option<&'p str>),
+            Leave(usize),
         }
-        for member in &view.members {
-            path.push(member.name.as_ref());
-            self.field(receiver, &member.view, path)?;
-            path.pop();
+        let mut scratch = self.storage.reserve(0).map_err(Refusal::Stopped)?;
+        let mut pending = Vec::new();
+        reserve(&mut pending, 1, &mut scratch)?;
+        pending.push(Task::Visit(view, prefix));
+        let mut path = Vec::new();
+        while let Some(task) = pending.pop() {
+            self.poll()?;
+            match task {
+                Task::Visit(view, field) => {
+                    let depth = path.len();
+                    if let Some(field) = field {
+                        reserve(&mut path, 1, &mut scratch)?;
+                        path.push(field);
+                    }
+                    if view.members.is_empty() {
+                        self.range_at(receiver, &view.type_id, &path, ordinal)?;
+                        path.truncate(depth);
+                    } else {
+                        let count = view.members.len().checked_add(1).ok_or_else(capacity)?;
+                        reserve(&mut pending, count, &mut scratch)?;
+                        pending.push(Task::Leave(depth));
+                        for member in view.members.iter().rev() {
+                            self.poll()?;
+                            pending.push(Task::Visit(&member.view, Some(&member.name)));
+                        }
+                    }
+                }
+                Task::Leave(depth) => path.truncate(depth),
+            }
         }
         Ok(())
     }
@@ -425,11 +681,21 @@ impl Scope<'_, '_> {
         type_id: &CheckedNodeId,
         members: &[&str],
     ) -> Result<(), Refusal> {
+        self.range_at(declaration, type_id, members, None)
+    }
+
+    fn range_at(
+        &mut self,
+        declaration: &CheckedNodeId,
+        type_id: &CheckedNodeId,
+        members: &[&str],
+        ordinal: Option<u64>,
+    ) -> Result<(), Refusal> {
         let range = match scalar_domain(self.package, type_id, self.bounds, self.storage)? {
             Some(ValueType::Int(range)) => range,
             Some(_) | None => return Ok(()),
         };
-        self.record_range(declaration, members, range.lower(), range.upper())
+        self.record_range_at(declaration, members, range.lower(), range.upper(), ordinal)
     }
 
     fn record_range(
@@ -439,8 +705,22 @@ impl Scope<'_, '_> {
         lower: &Integer,
         upper: &Integer,
     ) -> Result<(), Refusal> {
+        self.record_range_at(declaration, members, lower, upper, None)
+    }
+
+    fn record_range_at(
+        &mut self,
+        declaration: &CheckedNodeId,
+        members: &[&str],
+        lower: &Integer,
+        upper: &Integer,
+        selected_ordinal: Option<u64>,
+    ) -> Result<(), Refusal> {
         let owner = &self.package.node(declaration).ok_or(Refusal::Form)?.owner;
-        let role = if !members.is_empty() && matches!(owner, Some(CheckedNodeOwner::Model { .. })) {
+        let role = if selected_ordinal.is_none()
+            && !members.is_empty()
+            && matches!(owner, Some(CheckedNodeOwner::Model { .. }))
+        {
             CheckedOccurrenceRole::Generated
         } else {
             CheckedOccurrenceRole::Declaration
@@ -450,19 +730,31 @@ impl Scope<'_, '_> {
             self.poll()?;
             if &row.node_id == declaration
                 && row.role == role
+                && selected_ordinal.is_none_or(|ordinal| row.ordinal == ordinal)
                 && occurrence.replace(row.ordinal).is_some()
             {
                 return Err(Refusal::Form);
             }
         }
         let ordinal = occurrence.ok_or(Refusal::Form)?;
+        let text = WireLimits::new(self.bounds, self.storage);
+        let lower = text.integer_text(lower).map_err(Refusal::Stopped)?;
+        let upper = text.integer_text(upper).map_err(Refusal::Stopped)?;
+        let member_bytes = members.iter().try_fold(0usize, |total, member| {
+            total.checked_add(member.len()).ok_or_else(capacity)
+        })?;
+        self.fund_row(
+            declaration,
+            member_bytes
+                .checked_add(lower.len())
+                .and_then(|bytes| bytes.checked_add(upper.len()))
+                .ok_or_else(capacity)?,
+        )?;
+        reserve(&mut self.ranges, 1, &mut self.held)?;
         let mut locus = json!({"node": declaration, "occurrence": {"role": role.as_wire(), "ordinal": ordinal}});
         if !members.is_empty() {
             locus["members"] = json!(members);
         }
-        let text = WireLimits::new(self.bounds, self.storage);
-        let lower = text.integer_text(lower).map_err(Refusal::Stopped)?;
-        let upper = text.integer_text(upper).map_err(Refusal::Stopped)?;
         self.ranges.push(
             json!({"kind": "effective-range", "locus": locus, "lower": lower, "upper": upper}),
         );
@@ -485,6 +777,8 @@ impl Scope<'_, '_> {
             let clause = self.package.term(&row.claim).ok_or(Refusal::Form)?;
             let (_, declared_anchor) = clause_entry(clause)?;
             if declared_anchor == anchor && row.occurrence.role == CheckedOccurrenceRole::Claim {
+                self.fund_row(&row.claim, 0)?;
+                reserve(&mut self.premises, 1, &mut self.held)?;
                 self.premises.push(json!({"kind": "authored-precondition", "locus": {"node": row.claim, "occurrence": row.occurrence}}));
             }
         }
@@ -515,6 +809,7 @@ mod tests {
         ];
         let scope = EmittedMemberScope {
             anchor: Some(&deposit),
+            artifact: "deposit.rs",
             entries: &rows,
         };
         assert!(check_member(&scope, Some(&deposit), &rows).is_ok());

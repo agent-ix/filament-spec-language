@@ -163,7 +163,7 @@ pub enum ProofBasis {
         /// The actual Kani or Verus proof basis.
         basis: Box<ProofBasis>,
         /// The exact ordered restrictions the emitted proof used.
-        scope: std::sync::Arc<Vec<serde_json::Value>>,
+        scope: std::sync::Arc<fsl_package_read::export::ProofScope>,
     },
     /// Every reachable product state was explored.
     Exhaustive,
@@ -2424,41 +2424,42 @@ impl TerminalStorage<std::convert::Infallible> {
         self.cross_check = Some(CrossCheckRun::Ran(check));
         Some(self)
     }
-}
-
-impl<A> TerminalStorage<A> {
-    /// Record a checked linked proof and its authenticated restrictions.
-    /// The linked result reader must compare the scope before calling this.
+    /// Retain a decoded linked proof and its authenticated restrictions as an observation.
+    /// The read has no settlement write authority.
     #[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-99")]
-    pub fn from_linked_proof(
+    pub fn observe_linked_proof(
         basis: ProofBasis,
-        scope: fsl_package_read::export::AdmittedProofScope,
+        scope: fsl_package_read::export::AdmittedProofScope<'_>,
     ) -> Result<Self, TerminalRecordRefusal> {
-        let (index, backend, scope) = scope.into_parts();
-        if !matches!(
-            (backend.as_str(), &basis),
+        let authorized = match (scope.backend().as_str(), &basis) {
             (
                 "kani",
                 ProofBasis::Checks {
-                    success_checks: 1..
-                }
-            ) | ("verus", ProofBasis::Verus { .. })
-        ) {
+                    success_checks: 1..,
+                },
+            ) => true,
+            ("verus", ProofBasis::Verus { function, .. }) => scope.matches_verus_function(function),
+            _ => false,
+        };
+        if !authorized {
             return Err(TerminalRecordRefusal::WrongLinkedBasis);
         }
+        let (index, backend, scope) = scope.into_parts();
         Ok(Self::with_backend(
             index,
             backend,
             TerminalValue::Proved {
                 basis: ProofBasis::Linked {
                     basis: Box::new(basis),
-                    scope: std::sync::Arc::new(scope),
+                    scope,
                 },
                 certification: Certification::Uncertified,
             },
         ))
     }
+}
 
+impl<A> TerminalStorage<A> {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
     #[implements("FR-940-AC-61")]
