@@ -7,6 +7,8 @@ use cranelift_codegen::ir::{
 };
 use cranelift_codegen::ir::{ExternalName, InstructionData, Opcode};
 use cranelift_codegen::isa::CallConv;
+#[cfg(feature = "test-support")]
+use cranelift_codegen::MachSrcLoc;
 use cranelift_codegen::{MachReloc, RelocTarget};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 use cranelift_jit::JITModule;
@@ -188,6 +190,8 @@ pub(crate) fn emit<'g>(
             return_record: None,
         }
         .body()?;
+        #[cfg(feature = "test-support")]
+        mark_direct_call_source_locations(&mut context);
         module
             .define_function(current, &mut context)
             .map_err(|_| fault("jit-define-plan-function"))?;
@@ -270,7 +274,211 @@ fn audit_relocations(
         &allowed_imports,
         &direct_calls,
         &call_sites,
+    )?;
+    #[cfg(feature = "test-support")]
+    {
+        audit_compiled_x86_call_associations(context, function, &direct_calls, &allowed_imports)?;
+        AUDITED_FUNCTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        AUDITED_SHIM_CALLS.fetch_add(
+            direct_calls
+                .iter()
+                .filter(|call| allowed_imports.contains(&call.target))
+                .count(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+static AUDITED_FUNCTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(feature = "test-support")]
+static AUDITED_SHIM_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(feature = "test-support")]
+/// Returns and clears compiled-function and imported-shim call audit counts.
+pub fn take_call_audit_counts_for_test() -> (usize, usize) {
+    (
+        AUDITED_FUNCTIONS.swap(0, std::sync::atomic::Ordering::Relaxed),
+        AUDITED_SHIM_CALLS.swap(0, std::sync::atomic::Ordering::Relaxed),
     )
+}
+
+#[cfg(feature = "test-support")]
+fn mark_direct_call_source_locations(context: &mut cranelift_codegen::Context) {
+    use cranelift_codegen::ir::SourceLoc;
+
+    for block in context.func.layout.blocks() {
+        for inst in context.func.layout.block_insts(block) {
+            let Some(marker) = inst.as_u32().checked_add(1) else {
+                continue;
+            };
+            context.func.set_srcloc(inst, SourceLoc::new(marker));
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+fn audit_compiled_x86_call_associations(
+    context: &cranelift_codegen::Context,
+    function: &str,
+    direct_calls: &[DirectCallTarget],
+    allowed_imports: &[FuncId],
+) -> Result<(), AuditFailure> {
+    if !cfg!(target_arch = "x86_64") {
+        return Ok(());
+    }
+    let Some(code) = context.compiled_code() else {
+        return Err(AuditFailure::new(
+            function,
+            None,
+            None,
+            "jit-relocation-code-is-compiled",
+        ));
+    };
+    let imported = allowed_imports
+        .iter()
+        .map(|id| id.as_u32())
+        .collect::<std::collections::BTreeSet<_>>();
+    let bytes = code.code_buffer();
+    let source_ranges = code.buffer.get_srclocs_sorted();
+    let call_sites = code
+        .buffer
+        .call_sites()
+        .map(|call_site| call_site.ret_addr)
+        .collect::<Vec<_>>();
+    for call in direct_calls {
+        let marker = call.source_location;
+        let matching_sites = call_sites
+            .iter()
+            .copied()
+            .filter(|site| {
+                site.checked_sub(1)
+                    .is_some_and(|offset| source_marker_at(source_ranges, offset) == Some(marker))
+            })
+            .collect::<Vec<_>>();
+        let matching_relocations = code
+            .buffer
+            .relocs()
+            .iter()
+            .filter(|relocation| source_marker_at(source_ranges, relocation.offset) == Some(marker))
+            .collect::<Vec<_>>();
+        if matching_sites.len() != 1 || matching_relocations.len() != 1 {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("function-id-{} marker-{marker}", call.target)),
+                "jit-source-marker-uniquely-identifies-call-and-relocation",
+            ));
+        }
+        let relocation = matching_relocations[0];
+        let site = matching_sites[0];
+        let RelocTarget::ExternalName(ExternalName::User(name)) = &relocation.target else {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("non-user-external:{:?}", relocation.target)),
+                "jit-relocation-target-is-prepared-function-or-import",
+            ));
+        };
+        let Some(target) = context.func.params.user_named_funcs().get(*name) else {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("user-name-{}", name.as_u32())),
+                "jit-relocation-user-function-is-declared",
+            ));
+        };
+        if target.index != call.target {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("function-id-{}", target.index)),
+                "jit-relocation-matches-direct-call-target",
+            ));
+        }
+        if matches!(relocation.kind, Reloc::Abs4 | Reloc::Abs8) && !imported.contains(&target.index)
+        {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("function-id-{}", target.index)),
+                "jit-relocation-absolute-target-is-shim-import",
+            ));
+        }
+        let valid_encoding = match relocation.kind {
+            Reloc::X86CallPCRel4 | Reloc::X86CallPLTRel4 => {
+                relocation
+                    .offset
+                    .checked_sub(1)
+                    .and_then(|start| bytes.get(usize::try_from(start).ok()?))
+                    .copied()
+                    .is_some_and(|opcode| matches!(opcode, 0xe8 | 0xe9))
+                    && relocation.offset.checked_add(4) == Some(site)
+            }
+            Reloc::Abs8 => x86_abs8_call_matches(bytes, relocation.offset, site),
+            _ => false,
+        };
+        if !valid_encoding {
+            return Err(AuditFailure::new(
+                function,
+                Some(call.block),
+                Some(format!("function-id-{} marker-{marker}", call.target)),
+                "jit-x86-relocation-feeds-matching-direct-call-register",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+fn source_marker_at(source_ranges: &[MachSrcLoc], offset: u32) -> Option<u32> {
+    let index = source_ranges.partition_point(|range| range.start <= offset);
+    let range = source_ranges.get(index.checked_sub(1)?)?;
+    (offset < range.end && range.loc.is_abs()).then(|| range.loc.as_abs().bits())
+}
+
+#[cfg(feature = "test-support")]
+fn x86_abs8_call_matches(bytes: &[u8], relocation: u32, site: u32) -> bool {
+    let Some(start) = relocation
+        .checked_sub(2)
+        .and_then(|value| usize::try_from(value).ok())
+    else {
+        return false;
+    };
+    let Some(immediate_end) = relocation
+        .checked_add(8)
+        .and_then(|value| usize::try_from(value).ok())
+    else {
+        return false;
+    };
+    let Some(prefix) = bytes.get(start).copied() else {
+        return false;
+    };
+    let Some(opcode) = bytes.get(start + 1).copied() else {
+        return false;
+    };
+    if !matches!(prefix, 0x48 | 0x49) || !(0xb8..=0xbf).contains(&opcode) {
+        return false;
+    }
+    let loaded_register = (opcode & 0x07) | ((prefix & 0x01) << 3);
+    let (call_prefix, call_opcode_index) = match bytes.get(immediate_end).copied() {
+        Some(rex @ 0x40..=0x4f) => (rex, immediate_end + 1),
+        Some(_) => (0x40, immediate_end),
+        None => return false,
+    };
+    let Some(call_opcode) = bytes.get(call_opcode_index).copied() else {
+        return false;
+    };
+    let Some(modrm) = bytes.get(call_opcode_index + 1).copied() else {
+        return false;
+    };
+    if call_opcode != 0xff || modrm >> 6 != 0b11 || ((modrm >> 3) & 0x07) != 0b010 {
+        return false;
+    }
+    let called_register = (modrm & 0x07) | ((call_prefix & 0x01) << 3);
+    let call_end = call_opcode_index + 2;
+    called_register == loaded_register && u32::try_from(call_end).ok() == Some(site)
 }
 
 #[derive(Debug)]
@@ -314,6 +522,7 @@ impl std::fmt::Display for AuditFailure {
 struct DirectCallTarget {
     block: u32,
     target: u32,
+    source_location: u32,
 }
 
 fn audit_indirect_calls(
@@ -374,6 +583,7 @@ fn direct_calls(
             targets.push(DirectCallTarget {
                 block: block.as_u32(),
                 target: target.index,
+                source_location: context.func.srcloc(inst).bits(),
             });
         }
     }
@@ -497,6 +707,67 @@ mod relocation_tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
+    #[trace("FR-561-AC-3")]
+    #[test]
+    fn compiled_import_call_has_a_marker_matched_relocation_and_register_target() {
+        let builder = cranelift_jit::JITBuilder::new(cranelift_module::default_libcall_names())
+            .expect("host JIT is available for the imported-call witness");
+        let mut module = cranelift_jit::JITModule::new(builder);
+        let mut signature = module.make_signature();
+        signature.returns.push(AbiParam::new(types::I64));
+        let shim = module
+            .declare_function(
+                "qsl1939_test_shim",
+                cranelift_module::Linkage::Import,
+                &signature,
+            )
+            .expect("test shim import is declared");
+        let caller = module
+            .declare_anonymous_function(&signature)
+            .expect("caller is declared");
+        let mut context = module.make_context();
+        context.func.signature.clone_from(&signature);
+        let shim_ref = module.declare_func_in_func(shim, &mut context.func);
+        let mut builder_context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+        let entry = builder.create_block();
+        builder.switch_to_block(entry);
+        let call = builder.ins().call(shim_ref, &[]);
+        let result = builder.inst_results(call)[0];
+        builder.ins().return_(&[result]);
+        builder.seal_all_blocks();
+        builder.finalize(module.target_config());
+        mark_direct_call_source_locations(&mut context);
+        module
+            .define_function(caller, &mut context)
+            .expect("caller with direct imported shim call compiles");
+        let code = context
+            .compiled_code()
+            .expect("compiled shim caller has machine code");
+        assert_eq!(code.buffer.relocs().len(), 1);
+        assert_eq!(code.buffer.call_sites().count(), 1);
+        audit_relocations(&context, "compiled-imported-shim", &[caller], &[shim])
+            .expect("relocation and call instruction share their direct-call marker");
+    }
+
+    #[cfg(all(feature = "test-support", target_arch = "x86_64"))]
+    #[trace("FR-561-AC-3")]
+    #[test]
+    fn abs8_relocation_must_feed_the_register_used_by_the_adjacent_call() {
+        let call_rax = [
+            0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, // movabs rax, imm64
+            0xff, 0xd0, // call rax
+        ];
+        assert!(x86_abs8_call_matches(&call_rax, 2, 12));
+
+        let call_rcx = [
+            0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, // movabs rax, imm64
+            0xff, 0xd1, // call rcx
+        ];
+        assert!(!x86_abs8_call_matches(&call_rcx, 2, 12));
+    }
+
     #[trace("FR-561-AC-3")]
     #[test]
     fn relocation_audit_matches_each_import_relocation_to_its_call_site() {
@@ -522,6 +793,7 @@ mod relocation_tests {
             &[DirectCallTarget {
                 block: 3,
                 target: 7,
+                source_location: 0,
             }],
             &[4],
         )
@@ -553,10 +825,12 @@ mod relocation_tests {
                 DirectCallTarget {
                     block: 2,
                     target: 7,
+                    source_location: 0,
                 },
                 DirectCallTarget {
                     block: 5,
                     target: 8,
+                    source_location: 0,
                 },
             ],
             &[4, 20],
@@ -579,6 +853,7 @@ mod relocation_tests {
             &[DirectCallTarget {
                 block: 4,
                 target: 7,
+                source_location: 0,
             }],
             &[12],
         )
@@ -593,6 +868,7 @@ mod relocation_tests {
             &[DirectCallTarget {
                 block: 9,
                 target: 8,
+                source_location: 0,
             }],
             &[12],
         )
@@ -719,6 +995,8 @@ mod relocation_tests {
         builder.ins().return_(&[result]);
         builder.seal_all_blocks();
         builder.finalize(module.target_config());
+        #[cfg(feature = "test-support")]
+        mark_direct_call_source_locations(&mut context);
         module
             .define_function(local, &mut context)
             .expect("control direct call compiles");
@@ -794,6 +1072,8 @@ fn emit_resume_dispatch(
     }
     builder.seal_all_blocks();
     builder.finalize(module.target_config());
+    #[cfg(feature = "test-support")]
+    mark_direct_call_source_locations(&mut context);
     module
         .define_function(dispatch, &mut context)
         .map_err(|_| fault("jit-define-resume-dispatch"))?;
@@ -847,6 +1127,8 @@ fn wrapper(
     builder.ins().return_(&[status]);
     builder.seal_all_blocks();
     builder.finalize(target);
+    #[cfg(feature = "test-support")]
+    mark_direct_call_source_locations(&mut context);
     module
         .define_function(id, &mut context)
         .map_err(|_| fault("jit-define-entry"))?;
