@@ -765,7 +765,6 @@ fn encode_query<'a>(
             atom,
             node,
             instance,
-            #[cfg(feature = "test-support")]
             footprint,
             layout,
             symbolic,

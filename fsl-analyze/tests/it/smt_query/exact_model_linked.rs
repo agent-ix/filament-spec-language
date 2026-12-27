@@ -13,7 +13,8 @@ use fsl_analyze::analyze::{
 use fsl_analyze::model_check::smt::temporal_smt_outcome_evidence;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::provider::{
-    ExactTemporalModelFailure, ExactTemporalModelInvocation, ExternalProvider, ProviderAnswer,
+    ExactTemporalModelFailure, ExactTemporalModelInvocation, ExactTemporalSolverObservation,
+    ExactTemporalSolverResult, ExternalProvider, PreparedLinkedTemporalQueries, ProviderAnswer,
     ProviderRequest, ProviderTarget, TemporalSmtFailure,
 };
 use fsl_eval::context::EvalContext;
@@ -26,7 +27,8 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CounterexampleKind, CrossCheckRun, InconclusiveCause, ModelCheckItem, ModelCheckOutcome,
     ModelTraceObservation, ModelTraceSubject, ModelTraceValue, ProofFormat, RefutedQuery,
-    SmtProofCertificate, SmtProofOutcome, SmtQueryKind, TemporalCounterexample, TerminalValue,
+    SmtProofCertificate, SmtProofOutcome, SmtQueryKind, SolverStatus, TemporalCounterexample,
+    TerminalValue,
 };
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, BackendDescriptor, Candidate, Mode,
@@ -58,6 +60,67 @@ struct ExactProvider {
 #[derive(Debug)]
 struct UnpreparedLegacyProvider {
     supplied_certificate: bool,
+}
+
+#[derive(Debug)]
+struct ExactUnrollingProof {
+    proof: Option<&'static [u8]>,
+    stdout: &'static [u8],
+}
+
+impl ExternalProvider for ExactUnrollingProof {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+        owner: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        let tool = BackendTool::new("cvc5", "1.4.2").unwrap();
+        Ok(request
+            .items()
+            .iter()
+            .enumerate()
+            .map(|(position, item)| {
+                let PreparedLinkedTemporalQueries::Exact(attempt) = request
+                    .prepare_linked_temporal_queries(item.index())
+                    .expect("the host opt-in admits the bounded exact attempt")
+                else {
+                    panic!("the exact Decimal field does not admit legacy preparation");
+                };
+                assert!(request
+                    .prepare_linked_temporal_queries(item.index())
+                    .is_err());
+                let role = attempt.role();
+                let query = attempt.query().to_vec();
+                attempt
+                    .settle(
+                        request,
+                        ExactTemporalSolverResult {
+                            completion: SolverStatus::Unsat,
+                            primary: Some(ExactTemporalSolverObservation {
+                                role,
+                                query: &query,
+                                attempt: std::num::NonZeroU64::new(
+                                    u64::try_from(position).unwrap() + 1,
+                                )
+                                .unwrap(),
+                                tool: Some(&tool),
+                                status: SolverStatus::Unsat,
+                                started: true,
+                                stdout: Some(self.stdout),
+                            }),
+                            alternate: None,
+                            cross_check: CrossCheckRun::Absent {
+                                tool: "z3".to_owned(),
+                            },
+                            proof: self.proof,
+                        },
+                        owner,
+                    )
+                    .expect("the original attempt is consumed at settlement")
+            })
+            .collect())
+    }
 }
 
 impl ExternalProvider for UnpreparedLegacyProvider {
@@ -472,6 +535,48 @@ fn exact_model_linked_contribution_checks_the_original_attempt_and_replays() {
         TerminalValue::Unsupported(_)
     ));
     assert!(rejected.counterexamples.is_empty());
+
+    for (proof, stdout) in [
+        (None, b"unsat\n".as_slice()),
+        (Some(b"".as_slice()), b"unsat\n()"),
+        (
+            Some(b"(assume a0 false)".as_slice()),
+            b"unsat\n((assume a0 false))",
+        ),
+    ] {
+        let engine = Engine::trusted_linked_smt(
+            descriptor.clone(),
+            tool.clone(),
+            Box::new(ExactUnrollingProof { proof, stdout }),
+        )
+        .unwrap()
+        .qualify_linked_exact_model_for_test();
+        let outcomes = run(engine);
+        assert_eq!(outcomes.records.len(), 2);
+        for record in outcomes.records {
+            let value = record.value().native_value();
+            if proof.is_none() {
+                assert!(
+                    matches!(
+                        value,
+                        TerminalValue::Proved {
+                            certification: fsl_replay::Certification::Uncertified,
+                            ..
+                        }
+                    ),
+                    "model-only UNSAT uses the original bounded proof policy: {value:?}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        value,
+                        TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { .. })
+                    ),
+                    "a supplied proof container reaches FR-314: {value:?}"
+                );
+            }
+        }
+    }
 
     let result = run(trusted);
     assert_eq!(result.records.len(), 2);

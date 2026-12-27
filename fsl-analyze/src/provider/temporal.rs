@@ -34,7 +34,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod exact_model;
-pub use exact_model::{ExactTemporalModelFailure, ExactTemporalModelInvocation};
+pub use exact_model::{
+    ExactTemporalModelAttempt, ExactTemporalModelFailure, ExactTemporalModelInvocation,
+    ExactTemporalSolverObservation, ExactTemporalSolverResult,
+};
 
 /// The existing temporal clause subject paired with its checked analyze item.
 pub struct TemporalSmtSelection<'a> {
@@ -43,6 +46,17 @@ pub struct TemporalSmtSelection<'a> {
     basis: SmtProofBasis,
     certificate_limits: CertificateCheckLimits,
     trusted_linked_smt_grant: bool,
+    exact_model_qualification_enabled: bool,
+    exact_model_claimed: std::sync::atomic::AtomicBool,
+}
+
+/// The solver input prepared by FSL for one linked temporal item.
+#[allow(clippy::large_enum_variant)] // Keep the ordinary legacy path allocation-free here.
+pub enum PreparedLinkedTemporalQueries<'a> {
+    /// The existing legacy query group and its bound contribution owner.
+    Legacy(BoundSmtProofRequest<'a>, PreparedLegacyTemporalQueries),
+    /// One authorized bounded exact model attempt.
+    Exact(Box<ExactTemporalModelAttempt<'a>>),
 }
 
 /// The native envelope projection shared by linked temporal-family targets.
@@ -208,13 +222,18 @@ pub enum TemporalSmtFailure {
     Subject(PolicyStateError),
     /// FR-315 refused or stopped before printing a solver query.
     Encoding(SmtEncodingRefusal),
+    /// The selected bounded exact fragment refused or stopped before printing.
+    ExactEncoding(SmtEncodingRefusal),
     /// FR-314 settlement stopped before admitting a result.
     Evidence(TemporalSmtEvidenceError),
+    /// A native model observation refused during recovery of an exact trace.
+    ExactRecovery(Box<fsl_eval::smt::ExactModelFailure>),
 }
 
 #[derive(Debug)]
 pub(super) enum Contribution {
     Outcome(TemporalSmtOutcomeEvidence),
+    ExactOutcome(TemporalSmtOutcomeEvidence),
     Failure {
         binding: Arc<()>,
         cause: TemporalSmtFailure,
@@ -238,6 +257,7 @@ pub(super) enum CounterexampleAuthorization {
     Legacy {
         prepared: bool,
     },
+    ExactModel,
     #[cfg(feature = "test-support")]
     ExactQualification,
 }
@@ -275,6 +295,59 @@ impl ProviderRequest<'_> {
         };
         let caller = self.exec();
         selected.prepare_legacy_temporal_queries(caller.bounds(), caller.builder().clone())
+    }
+
+    /// Select the linked solver route under the caller's execution owner.
+    ///
+    /// # Errors
+    /// The original binding or selected encoding refused or stopped. The
+    /// exact route remains closed outside explicit product qualification.
+    #[implements("FR-315-AC-68", "FR-950-AC-6")]
+    pub fn prepare_linked_temporal_queries(
+        &self,
+        index: RequestIndex,
+    ) -> Result<PreparedLinkedTemporalQueries<'_>, TemporalSmtFailure> {
+        let Some(ProviderTarget::Temporal(selected)) = self.targets().get(index.get()) else {
+            return Err(TemporalSmtFailure::NoSubject);
+        };
+        let caller = self.exec();
+        let mut exec =
+            EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
+        let mut bound = selected
+            .bind(&exec)
+            .map_err(TemporalSmtFailure::Subject)?
+            .ok_or(TemporalSmtFailure::NoSubject)?;
+        let refusal = match bound.prepare_legacy_temporal_queries(&mut exec) {
+            Ok(prepared) => return Ok(PreparedLinkedTemporalQueries::Legacy(bound, prepared)),
+            Err(refusal) => refusal,
+        };
+        let SmtProofBasis::BoundedComplete { depth } = selected.basis else {
+            return Err(TemporalSmtFailure::Encoding(refusal));
+        };
+        if !selected.exact_model_qualification_enabled
+            || !exact_model::eligible_legacy_refusal(&refusal)
+            || selected
+                .exact_model_claimed
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(TemporalSmtFailure::Encoding(refusal));
+        }
+        let invocation = selected
+            .exact_model_invocation(bound, &mut exec)
+            .map_err(|cause| match cause {
+                TemporalSmtFailure::Encoding(refusal) => TemporalSmtFailure::ExactEncoding(refusal),
+                original => original,
+            })?;
+        if !invocation.uses_exact_family()
+            || selected
+                .exact_model_claimed
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(TemporalSmtFailure::Encoding(refusal));
+        }
+        Ok(PreparedLinkedTemporalQueries::Exact(Box::new(
+            ExactTemporalModelAttempt::new(invocation, index, depth),
+        )))
     }
 
     /// Join the existing FSL-checked SMT outcome to its provider-local item.
@@ -419,6 +492,21 @@ impl ProviderRequest<'_> {
         ) {
             (Some(ProviderTarget::Temporal(selected)), Some(Contribution::Outcome(evidence))) => {
                 selected.accepts(evidence)
+            }
+            (
+                Some(ProviderTarget::Temporal(selected)),
+                Some(Contribution::ExactOutcome(evidence)),
+            ) => selected.exact_model_qualification_enabled && selected.accepts(evidence),
+            (
+                Some(ProviderTarget::Temporal(selected)),
+                Some(Contribution::Counterexample {
+                    binding,
+                    authorization: CounterexampleAuthorization::ExactModel,
+                    ..
+                }),
+            ) => {
+                selected.exact_model_qualification_enabled
+                    && Arc::ptr_eq(&selected.selected.binding, binding)
             }
             (
                 Some(ProviderTarget::Temporal(selected)),
@@ -605,6 +693,8 @@ pub(crate) fn item<'a>(
         basis,
         certificate_limits: super::induction_check_limits(&limits.engines),
         trusted_linked_smt_grant: engine.has_trusted_linked_smt_grant(),
+        exact_model_qualification_enabled: engine.allows_exact_model_qualification(),
+        exact_model_claimed: std::sync::atomic::AtomicBool::new(false),
     };
     work(
         (package, item, engine.id()),
@@ -752,7 +842,7 @@ pub(super) fn finish(
         }
     }
     let evidence = match evidence {
-        Contribution::Outcome(evidence) => evidence,
+        Contribution::Outcome(evidence) | Contribution::ExactOutcome(evidence) => evidence,
         Contribution::Counterexample {
             candidate,
             method,
@@ -850,6 +940,15 @@ pub(super) fn finish(
                     }
                 }
                 TemporalSmtFailure::Encoding(refusal) => encoding_refusal(refusal),
+                TemporalSmtFailure::ExactEncoding(refusal) => exact_refusal(refusal),
+                TemporalSmtFailure::ExactRecovery(refusal) => {
+                    return exact_model::recovery_report(
+                        *refusal,
+                        target,
+                        engine,
+                        answer.accounting,
+                    );
+                }
                 _ => Refusal::Failed(
                     InternalFault::new("external-provider", "temporal-smt-evidence").catalog_code(),
                 ),
@@ -935,6 +1034,41 @@ pub(super) fn encoding_refusal(refusal: SmtEncodingRefusal) -> Refusal {
             crate::analyze::items::kernel_stop_refusal(setting.stop_record(limit, None))
         }
         SmtEncodingRefusal::Refused(SmtRefusal::ItemForm { form }) => unsupported(form),
+        SmtEncodingRefusal::Refused(SmtRefusal::FieldSort {
+            object,
+            field,
+            sort,
+        }) if matches!(sort, "a Rational" | "a Decimal") => exact_encoding_refusal(
+            "field-sort",
+            json!({ "object": object, "field": field, "sort": sort }),
+        ),
         SmtEncodingRefusal::Refused(refusal) => unsupported(refusal.code()),
     }
+}
+
+fn exact_refusal(refusal: SmtEncodingRefusal) -> Refusal {
+    use fsl_eval::smt::Refusal as SmtRefusal;
+    if let SmtEncodingRefusal::Refused(SmtRefusal::OutOfFragment { form, locus }) = refusal {
+        return exact_encoding_refusal(
+            "out-of-fragment",
+            json!({
+                "operation": form,
+                "clause": locus.clause,
+                "node": locus.node,
+                "component": locus.component,
+            }),
+        );
+    }
+    encoding_refusal(refusal)
+}
+
+fn exact_encoding_refusal(form: &'static str, locus: Value) -> Refusal {
+    Refusal::unsupported_with_detail(
+        fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+        serde_json::Map::from_iter([
+            ("kind".to_owned(), "temporal-satisfaction".into()),
+            ("form".to_owned(), form.into()),
+            ("locus".to_owned(), locus),
+        ]),
+    )
 }

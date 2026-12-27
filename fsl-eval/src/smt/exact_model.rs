@@ -2,10 +2,8 @@
 //! A bounded exact query and its original native model for qualification.
 
 use filament_checked::model::temporal::{CheckedTemporalClauseNode, FormulaNodeId};
-#[cfg(feature = "test-support")]
-use filament_exact::ValueType;
 use filament_exact::{
-    length_amount, Integer, Needed, PhysicalStop, Rational, Stop, StorageLease, Value,
+    length_amount, Integer, Needed, PhysicalStop, Rational, Stop, StorageLease, Value, ValueType,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -27,7 +25,6 @@ use super::expression::ExactKind;
 use super::layout::{decimal_selector, FieldSort, StateCopy, StateLayout};
 
 /// An exact numerical family used by a checked model query.
-#[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExactModelFamily {
     /// A reduced numerator and positive denominator.
@@ -36,7 +33,6 @@ pub enum ExactModelFamily {
     Decimal,
 }
 
-#[cfg(feature = "test-support")]
 impl ExactModelFamily {
     const fn kind(self) -> ExactKind {
         match self {
@@ -53,12 +49,11 @@ impl ExactModelFamily {
     }
 }
 
-/// Exact-frame use and test-only qualification evidence for a rendered query.
+/// Exact-frame use and family evidence for a rendered query.
 /// Provider admission owns translation authorization.
 #[derive(Default)]
 pub(super) struct ExactModelFootprint {
     has_exact_fields: bool,
-    #[cfg(feature = "test-support")]
     predicate_nodes: [Option<usize>; 2],
 }
 
@@ -67,7 +62,6 @@ impl ExactModelFootprint {
         self.has_exact_fields = true;
     }
 
-    #[cfg(feature = "test-support")]
     pub(super) fn record_predicate(&mut self, kind: &ValueType, node: usize) {
         let family = match kind {
             ValueType::Rational(_) => ExactModelFamily::Rational,
@@ -102,7 +96,6 @@ pub struct ExactModelQuery<'a> {
     pub(super) atom: FormulaNodeId,
     pub(super) node: &'a CheckedTemporalClauseNode,
     pub(super) instance: ModelInstance,
-    #[cfg(feature = "test-support")]
     pub(super) footprint: ExactModelFootprint,
     pub(super) layout: StateLayout,
     pub(super) symbolic: SymbolicSubject<'a>,
@@ -213,7 +206,6 @@ impl ExactModelQuery<'_> {
 
     /// Qualification evidence naming the first rendered state field of this
     /// family in canonical layout order.
-    #[cfg(feature = "test-support")]
     pub fn first_exact_field(&self, family: ExactModelFamily) -> Option<(&str, &str)> {
         self.layout
             .objects()
@@ -230,7 +222,6 @@ impl ExactModelQuery<'_> {
 
     /// Qualification evidence naming the first rendered predicate node of this
     /// family in reader order.
-    #[cfg(feature = "test-support")]
     pub fn first_exact_predicate_node(&self, family: ExactModelFamily) -> Option<usize> {
         self.footprint.predicate_nodes[family.index()]
     }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked association between a bounded exact query and its native decoder.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU64};
 
 use filament_exact::{length_amount, Integer, Rational, Stop, Value};
 use fsl_eval::smt::{
-    encode_exact_model_candidate, ExactModelFailure, ExactModelQuery, ExactModelUndefined,
-    ExactModelValue,
+    encode_exact_model_candidate, ExactModelFailure, ExactModelFamily, ExactModelQuery,
+    ExactModelUndefined, ExactModelValue,
 };
 use fsl_replay::{
     CheckItem, CounterexampleKind, ModelStep, SmtProofBasis, SubjectPackage,
@@ -16,8 +16,11 @@ use ix_trace_rs::implements;
 
 use super::super::{parse_scalar_value, read_smt_model, ScalarSexp, SCALAR_MODEL_MAX_DIGITS};
 use super::{
-    model_symbol, BoundSmtProofRequest, EvalContext, TemporalSmtFailure, TemporalSmtSelection,
+    model_symbol, temporal_answer, BoundSmtProofRequest, Contribution, CounterexampleAuthorization,
+    CrossCheckRun, EvalContext, ProviderAnswer, ProviderRequest, ProviderTarget, RequestIndex,
+    SmtQueryKind, SolverStatus, TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection,
 };
+use crate::analyze::BackendTool;
 use crate::model_check::smt::certificate_model_subject;
 
 /// One qualification-only exact temporal attempt made from the checked selection.
@@ -25,6 +28,269 @@ pub struct ExactTemporalModelInvocation<'a> {
     bound: BoundSmtProofRequest<'a>,
     basis: SmtProofBasis,
     query: ExactModelQuery<'a>,
+}
+
+/// A one-use bounded attempt authorized by the linked request owner.
+pub struct ExactTemporalModelAttempt<'a> {
+    invocation: ExactTemporalModelInvocation<'a>,
+    index: RequestIndex,
+    depth: u64,
+}
+
+/// The checked linked host's observation of one solver invocation.
+pub struct ExactTemporalSolverObservation<'a> {
+    /// The actual submitted query role and bound.
+    pub role: SmtQueryKind,
+    /// The exact bytes supplied as process input.
+    pub query: &'a [u8],
+    /// The distinct solver invocation identity.
+    pub attempt: NonZeroU64,
+    /// The authenticated tool version, when the probe completed.
+    pub tool: Option<&'a BackendTool>,
+    /// The typed process response.
+    pub status: SolverStatus,
+    /// Whether the query child started.
+    pub started: bool,
+    /// The bounded raw solver response.
+    pub stdout: Option<&'a [u8]>,
+}
+
+/// One exact attempt's outcome, including any same-query cross-check.
+pub struct ExactTemporalSolverResult<'a> {
+    /// Result after the shared invocation stop and response framing checks.
+    pub completion: SolverStatus,
+    /// The primary query run, if there is a process record.
+    pub primary: Option<ExactTemporalSolverObservation<'a>>,
+    /// The independent optional solver invocation.
+    pub alternate: Option<ExactTemporalSolverObservation<'a>>,
+    /// The existing FR-290 cross-check projection.
+    pub cross_check: CrossCheckRun,
+    /// The supplied proof commands, including an explicitly empty container.
+    pub proof: Option<&'a [u8]>,
+}
+
+impl<'a> ExactTemporalModelAttempt<'a> {
+    pub(super) fn new(
+        invocation: ExactTemporalModelInvocation<'a>,
+        index: RequestIndex,
+        depth: u64,
+    ) -> Self {
+        Self {
+            invocation,
+            index,
+            depth,
+        }
+    }
+
+    /// The canonical solver input for this attempt.
+    pub fn query(&self) -> &[u8] {
+        self.invocation.query()
+    }
+
+    /// The bounded query role, including the original negotiated depth.
+    pub fn role(&self) -> SmtQueryKind {
+        SmtQueryKind::Unrolling { depth: self.depth }
+    }
+
+    /// The provider-local index of the originally selected item.
+    pub fn request_index(&self) -> RequestIndex {
+        self.index
+    }
+
+    /// Consume this authorization and admit only its originally selected
+    /// item, solver bytes and role. A SAT candidate still requires FR-128.
+    ///
+    /// # Errors
+    /// An observation did not answer the bound attempt or the typed result
+    /// could not be attached to the linked request.
+    #[implements("FR-315-AC-68", "FR-950-AC-6")]
+    pub fn settle(
+        self,
+        request: &ProviderRequest<'_>,
+        result: ExactTemporalSolverResult<'_>,
+        output: &mut super::OutputAdmission,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        use crate::model_check::smt::temporal_smt_outcome_evidence;
+        use fsl_replay::{
+            CrossCheckVerdict, ProofFormat, RefutedQuery, SmtProofCertificate, SmtProofOutcome,
+        };
+        let Some(ProviderTarget::Temporal(selected)) = request.targets().get(self.index.get())
+        else {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        };
+        let same_query = |run: &ExactTemporalSolverObservation<'_>| {
+            run.role == self.role() && run.query == self.query()
+        };
+        let valid_completed = |run: &ExactTemporalSolverObservation<'_>, tool: &str, status| {
+            let tag = match status {
+                SolverStatus::Sat => b"sat".as_slice(),
+                SolverStatus::Unsat => b"unsat".as_slice(),
+                _ => return false,
+            };
+            run.started
+                && run.status == status
+                && run.tool.is_some_and(|tool_row| tool_row.name() == tool)
+                && run.stdout.and_then(|stdout| {
+                    stdout
+                        .split(|byte| *byte == b'\n')
+                        .map(<[u8]>::trim_ascii)
+                        .find(|line| {
+                            !line.is_empty() && !line.starts_with(b";") && *line != b"success"
+                        })
+                }) == Some(tag)
+        };
+        if !selected.exact_model_qualification_enabled
+            || !self
+                .invocation
+                .bound
+                .belongs_to_provider_selection(&selected.selected.binding)
+            || result.primary.as_ref().is_some_and(|run| !same_query(run))
+            || result
+                .alternate
+                .as_ref()
+                .is_some_and(|run| !same_query(run))
+            || matches!((&result.primary, &result.alternate), (Some(primary), Some(z3)) if primary.attempt == z3.attempt)
+            || (result.proof.is_some() && result.completion != SolverStatus::Unsat)
+            || match &result.cross_check {
+                CrossCheckRun::Ran(run) => {
+                    run.tool != "z3"
+                        || match run.verdict {
+                            CrossCheckVerdict::Proved => !result
+                                .alternate
+                                .as_ref()
+                                .is_some_and(|z3| valid_completed(z3, "z3", SolverStatus::Unsat)),
+                            CrossCheckVerdict::Refuted => !result
+                                .alternate
+                                .as_ref()
+                                .is_some_and(|z3| valid_completed(z3, "z3", SolverStatus::Sat)),
+                            CrossCheckVerdict::Inconclusive => false,
+                        }
+                }
+                CrossCheckRun::Absent { tool } => tool != "z3",
+            }
+        {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        if matches!(result.completion, SolverStatus::Sat | SolverStatus::Unsat)
+            && !result
+                .primary
+                .as_ref()
+                .is_some_and(|run| valid_completed(run, "cvc5", result.completion))
+        {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        let caller = request.exec();
+        let mut exec =
+            EvalContext::route_root_with_owner(caller.bounds(), caller.builder().clone());
+        let failure = |cause| request.temporal_smt_failure(self.index, cause);
+        if let Err(stop) = caller.bounds().poll() {
+            return failure(TemporalSmtFailure::Encoding(stop.into()));
+        }
+        let mut completion = result.completion;
+        if completion == SolverStatus::Sat {
+            let raw = result
+                .primary
+                .as_ref()
+                .and_then(|run| run.stdout)
+                .unwrap_or_default();
+            match self.invocation.counterexample(raw, &mut exec) {
+                Ok(Some(candidate)) => {
+                    if let Err(stop) = caller.bounds().poll() {
+                        return failure(TemporalSmtFailure::Encoding(stop.into()));
+                    }
+                    return request.attach_temporal_smt_counterexample(
+                        self.index,
+                        &self.invocation.bound,
+                        self.role(),
+                        candidate,
+                        result.cross_check,
+                        CounterexampleAuthorization::ExactModel,
+                    );
+                }
+                Ok(None) => {}
+                Err(ExactTemporalModelFailure::DecodeStopped(stop)) => {
+                    return failure(TemporalSmtFailure::Encoding(stop.into()))
+                }
+                Err(ExactTemporalModelFailure::Recovery(cause))
+                    if matches!(*cause, ExactModelFailure::Model { .. }) => {}
+                Err(ExactTemporalModelFailure::Recovery(cause)) => {
+                    return failure(TemporalSmtFailure::ExactRecovery(cause))
+                }
+                Err(ExactTemporalModelFailure::Selection(cause)) => return failure(cause),
+                Err(_) => completion = SolverStatus::MalformedResponse,
+            }
+        }
+        let proof = (completion == SolverStatus::Unsat).then(|| SmtProofOutcome {
+            basis: self.invocation.basis(),
+            certificate: result
+                .proof
+                .map(|proof| SmtProofCertificate::BoundedComplete {
+                    format: ProofFormat::Alethe,
+                    unrolling: RefutedQuery {
+                        query: self.query().to_vec(),
+                        proof: proof.to_vec(),
+                    },
+                }),
+        });
+        let evidence = match temporal_smt_outcome_evidence(
+            &self.invocation.bound,
+            proof.as_ref().ok_or(completion),
+            vec![result.cross_check],
+            selected.certificate_limits(),
+            output,
+            &mut exec,
+        ) {
+            Ok(evidence) => evidence,
+            Err(cause) => return failure(TemporalSmtFailure::Evidence(cause)),
+        };
+        if let Err(stop) = caller.bounds().poll() {
+            return failure(TemporalSmtFailure::Encoding(stop.into()));
+        }
+        temporal_answer(self.index, Contribution::ExactOutcome(evidence))
+    }
+}
+
+pub(super) fn recovery_report(
+    failure: ExactModelFailure,
+    target: &TemporalSmtSelection<'_>,
+    engine: &super::Engine,
+    accounting: fsl_replay::outcome::accounting::ItemAccounting,
+) -> Result<super::EngineReport, super::AnalyzeRefusal> {
+    use crate::analyze::items::kernel_stop_refusal;
+    use fsl_eval::model_subject::AtomStop;
+    use fsl_eval::simulation::model::{LettersPreparationError, LettersRefusal};
+    let refusal = match failure {
+        ExactModelFailure::Stopped(stop) => kernel_stop_refusal(stop),
+        ExactModelFailure::Expansion(stop)
+        | ExactModelFailure::Atom {
+            cause: AtomStop::Unobservable(stop),
+            ..
+        } => kernel_stop_refusal(stop),
+        ExactModelFailure::Atom {
+            cause: AtomStop::Stopped(stop),
+            ..
+        }
+        | ExactModelFailure::Letters(LettersPreparationError::Admission(
+            LettersRefusal::Stopped(stop),
+        ))
+        | ExactModelFailure::Letters(LettersPreparationError::Policy(
+            fsl_eval::automaton::PolicyStateError::Stopped(stop),
+        )) => kernel_stop_refusal(stop),
+        _ => {
+            let record = super::replay_parity_record(
+                target.selected.item.request_index,
+                engine.id().clone(),
+            );
+            return Ok(super::account_report(
+                super::admitted_owner_result(record, None),
+                accounting,
+            ));
+        }
+    };
+    Ok(super::account_engine_report(
+        super::EngineReport::Refused(refusal),
+        accounting,
+    ))
 }
 
 /// Why a selected exact attempt could not supply a model candidate.
@@ -62,38 +328,46 @@ impl TemporalSmtSelection<'_> {
         if !self.trusted_linked_smt_grant {
             return Err(selection(TemporalSmtFailure::ExactModelRegistration));
         }
-        let basis = self.proof_basis();
-        let SmtProofBasis::BoundedComplete { depth } = basis else {
-            return Err(selection(TemporalSmtFailure::Encoding(
-                fsl_eval::smt::Refusal::ItemForm {
-                    form: "an exact model item without the bounded-complete proof basis",
-                }
-                .into(),
-            )));
-        };
         let bound = self
             .bind(exec)
             .map_err(|cause| selection(TemporalSmtFailure::Subject(cause)))?
             .ok_or_else(|| selection(TemporalSmtFailure::NoSubject))?;
+        self.exact_model_invocation(bound, exec).map_err(selection)
+    }
+
+    pub(super) fn exact_model_invocation<'a>(
+        &self,
+        bound: BoundSmtProofRequest<'a>,
+        exec: &mut EvalContext<'_>,
+    ) -> Result<ExactTemporalModelInvocation<'a>, TemporalSmtFailure> {
+        let basis = self.proof_basis();
+        let SmtProofBasis::BoundedComplete { depth } = basis else {
+            return Err(TemporalSmtFailure::Encoding(
+                fsl_eval::smt::Refusal::ItemForm {
+                    form: "an exact model item without the bounded-complete proof basis",
+                }
+                .into(),
+            ));
+        };
         let request = bound.certificate_request();
         let (SubjectPackage::Source { package, .. }, CheckItem::Clause { claim }) =
             (request.subject.package, request.item)
         else {
-            return Err(selection(TemporalSmtFailure::NoSubject));
+            return Err(TemporalSmtFailure::NoSubject);
         };
         let node = package
             .checked()
             .temporal_clauses()
             .iter()
             .find(|node| node.identity() == claim.node() && node.claim() == claim.origin())
-            .ok_or_else(|| selection(TemporalSmtFailure::NoSubject))?;
+            .ok_or(TemporalSmtFailure::NoSubject)?;
         if !event_position_selection(package, node, request.temporal_clock_selections) {
-            return Err(selection(TemporalSmtFailure::Encoding(
+            return Err(TemporalSmtFailure::Encoding(
                 fsl_eval::smt::Refusal::Profile.into(),
-            )));
+            ));
         }
         let subject = certificate_model_subject(&request.subject, exec)
-            .map_err(|cause| selection(TemporalSmtFailure::Subject(cause)))?;
+            .map_err(TemporalSmtFailure::Subject)?;
         let query = encode_exact_model_candidate(
             &subject,
             node.clause(),
@@ -101,13 +375,32 @@ impl TemporalSmtSelection<'_> {
             &request.smt_encoding,
             exec,
         )
-        .map_err(|cause| selection(TemporalSmtFailure::Encoding(cause)))?;
+        .map_err(TemporalSmtFailure::Encoding)?;
         Ok(ExactTemporalModelInvocation {
             bound,
             basis,
             query,
         })
     }
+}
+
+pub(super) fn eligible_legacy_refusal(refusal: &fsl_replay::SmtEncodingRefusal) -> bool {
+    use fsl_eval::smt::Refusal;
+    use fsl_replay::SmtEncodingRefusal::Refused;
+    matches!(
+        refusal,
+        Refused(Refusal::FieldSort {
+            sort: "a Rational" | "a Decimal",
+            ..
+        }) | Refused(Refusal::OutOfFragment {
+            form: "rational arithmetic"
+                | "decimal arithmetic"
+                | "division"
+                | "exact field in a legacy SMT expression"
+                | "literal of an unsupported sort",
+            ..
+        })
+    )
 }
 
 fn event_position_selection(
@@ -173,6 +466,15 @@ mod tests {
 }
 
 impl ExactTemporalModelInvocation<'_> {
+    pub(super) fn uses_exact_family(&self) -> bool {
+        [ExactModelFamily::Rational, ExactModelFamily::Decimal]
+            .into_iter()
+            .any(|family| {
+                self.query.first_exact_field(family).is_some()
+                    || self.query.first_exact_predicate_node(family).is_some()
+            })
+    }
+
     /// Canonical bytes for this model-only solver attempt.
     pub fn query(&self) -> &[u8] {
         self.query.bytes()
