@@ -28,6 +28,7 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
                 consequent_limits: None,
                 cancel_override: None,
                 model_activation: None,
+                finite_window_probe: None,
             },
             &mut binding,
         )
