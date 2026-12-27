@@ -36,7 +36,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use crate::kernel::{Halt as KernelHalt, KernelState};
-use crate::operand_pool::OperandRecord;
+use crate::operand_pool::{OperandMeta, OperandRecord};
 use crate::shim::Op;
 
 /// Why the backend stopped a run.
@@ -285,10 +285,18 @@ type LiteralRecord = OperandRecord<&'static filament_exact::Value>;
 /// shim; this shared path only preserves the kernel's typed result.
 fn invoke_operation(
     frame: &mut EntryFrame<'_, '_>,
-    location: ExpressionLocation,
+    meta: &OperandMeta,
+    (a, b): (i64, i64),
     operation: impl FnOnce(&mut KernelState<'_, '_>) -> Result<i64, KernelHalt>,
 ) -> i64 {
+    let location = meta.location.clone();
     if let Err(stop) = frame.state.dispatch() {
+        let stop_record = frame.state.stop_record(Some(&stop));
+        frame.halt = Some(Halt::Stop(stop, location, stop_record));
+        frame.failed = 1;
+        return 0;
+    }
+    if let Some((stop, location)) = frame.state.operand_refusal_meta(meta, (a, b)) {
         let stop_record = frame.state.stop_record(Some(&stop));
         frame.halt = Some(Halt::Stop(stop, location, stop_record));
         frame.failed = 1;
@@ -337,15 +345,15 @@ fn invoke_operation(
 unsafe extern "C" fn literal_shim(
     frame: *mut c_void,
     record: *const LiteralRecord,
-    _a: i64,
-    _b: i64,
+    a: i64,
+    b: i64,
 ) -> i64 {
     // SAFETY: upheld by this shim's caller: the frame is unique for this call
     // and the record address is embedded from the prepared value's pool.
     let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
     // SAFETY: the pool allocation outlives the generated code and is immutable.
     let record = unsafe { &*record };
-    invoke_operation(frame, record.meta.location.clone(), |state| {
+    invoke_operation(frame, &record.meta, (a, b), |state| {
         state.run_literal(record.data)
     })
 }
@@ -363,7 +371,7 @@ macro_rules! typed_shim {
             let frame = unsafe { &mut *frame.cast::<EntryFrame<'_, '_>>() };
             // SAFETY: the record is retained by PreparedJit after Machine.
             let record = unsafe { &*record };
-            invoke_operation(frame, record.meta.location.clone(), |state| {
+            invoke_operation(frame, &record.meta, (a, b), |state| {
                 ($operation)(state, record, a, b)
             })
         }
@@ -426,12 +434,20 @@ typed_shim!(frame_leave_shim, (), |state: &mut KernelState<'_, '_>,
                                    _| {
     state.leave_frame(a)
 });
+typed_shim!(
+    check_native_shim,
+    fsl_plan::NativeArithmetic,
+    |state: &mut KernelState<'_, '_>, record: &OperandRecord<fsl_plan::NativeArithmetic>, a, b| {
+        state.run_check_native(&record.data, a, b)
+    }
+);
 
 /// The declared kernel shim of a module.
 #[derive(Clone, Copy)]
 pub(crate) struct Shim {
     dispatch: FuncId,
     literal: FuncId,
+    check_native: FuncId,
     frame_start: FuncId,
     frame_argument: FuncId,
     frame_enter: FuncId,
@@ -450,6 +466,10 @@ impl Shim {
 
     pub(crate) fn literal(&self) -> FuncId {
         self.literal
+    }
+
+    pub(crate) fn check_native(&self) -> FuncId {
+        self.check_native
     }
 
     pub(crate) fn frame_start(&self) -> FuncId {
@@ -517,6 +537,7 @@ impl Machine {
         let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
         builder.symbol("fsl_jit_shim", KernelTable { shim }.shim() as *const u8);
         builder.symbol("fsl_jit_literal", literal_shim as *const u8);
+        builder.symbol("fsl_jit_check_native", check_native_shim as *const u8);
         builder.symbol("fsl_jit_frame_start", frame_start_shim as *const u8);
         builder.symbol("fsl_jit_frame_argument", frame_argument_shim as *const u8);
         builder.symbol("fsl_jit_frame_enter", frame_enter_shim as *const u8);
@@ -555,6 +576,9 @@ impl Machine {
         literal_signature.returns.push(AbiParam::new(types::I64));
         let literal = module
             .declare_function("fsl_jit_literal", Linkage::Import, &literal_signature)
+            .map_err(|_| MachineError::Unavailable)?;
+        let check_native = module
+            .declare_function("fsl_jit_check_native", Linkage::Import, &literal_signature)
             .map_err(|_| MachineError::Unavailable)?;
         let frame_start = module
             .declare_function("fsl_jit_frame_start", Linkage::Import, &literal_signature)
@@ -610,6 +634,7 @@ impl Machine {
             Shim {
                 dispatch: id,
                 literal,
+                check_native,
                 frame_start,
                 frame_argument,
                 frame_enter,
@@ -802,7 +827,6 @@ impl Entry {
 #[cfg(test)]
 mod exit_tests {
     use super::*;
-    use crate::shim::{FrameOp, ShimOp};
     use filament_eval::{CallFailure, FamilyOutcome, FamilyResult, StorageLimits};
     use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
     use filament_semantic_value::catalog::InternalFault;
@@ -814,7 +838,6 @@ mod exit_tests {
     };
     use fsl_eval::context::StorageSettings;
     use fsl_eval::value::S6aRewardEvaluator;
-    use fsl_plan::Repr;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
 
@@ -891,23 +914,11 @@ mod exit_tests {
             );
             let mut frame = EntryFrame::new(&mut exec, &[], graph, None, 0, 16);
             let location = ExpressionLocation::at(ExpressionOwner::Expression, &[2, 1]);
-            let op = |kind| Op {
-                kind: ShimOp::Frame(kind),
-                operands: [Repr::Register; 2],
-                location: location.clone(),
-                sites: [None, None],
-            };
-            let index = match frame.state.run(
-                &op(FrameOp::FrameStart {
-                    callee: callee.clone(),
-                }),
-                0,
-                0,
-            ) {
+            let index = match frame.state.run_frame_start(&callee) {
                 Ok(index) => index,
                 Err(_) => panic!("real frame start succeeds"),
             };
-            assert!(frame.state.run(&op(FrameOp::FrameEnter), index, 0).is_ok());
+            assert!(frame.state.enter_frame(index).is_ok());
             assert_eq!(
                 frame.stop_record(None).frames.len(),
                 1,

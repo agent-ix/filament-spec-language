@@ -29,8 +29,8 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
 
 use crate::invariant::JitInvariant;
-use crate::operand_pool::OperandRecord;
-use crate::shim::{divide, FrameArgumentData, FrameOp, Op, ShimOp};
+use crate::operand_pool::{OperandMeta, OperandRecord};
+use crate::shim::{divide, FrameArgumentData, Op, ShimOp};
 use filament_checked::node::{Arithmetic, Connective, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{
@@ -495,10 +495,25 @@ impl<'a, 'e> KernelState<'a, 'e> {
         op: &Op<'_>,
         (a, b): (i64, i64),
     ) -> Option<(Stop, ExpressionLocation)> {
+        self.operand_refusal_meta(
+            &OperandMeta {
+                operands: op.operands,
+                location: op.location.clone(),
+                sites: op.sites.clone(),
+            },
+            (a, b),
+        )
+    }
+
+    pub(crate) fn operand_refusal_meta(
+        &self,
+        meta: &OperandMeta,
+        (a, b): (i64, i64),
+    ) -> Option<(Stop, ExpressionLocation)> {
         [a, b]
             .into_iter()
-            .zip(&op.sites)
-            .zip(op.operands)
+            .zip(&meta.sites)
+            .zip(meta.operands)
             .find_map(|((word, site), repr)| {
                 let site = site.as_ref().filter(|_| repr == Repr::Register)?;
                 self.exec
@@ -684,6 +699,34 @@ impl KernelState<'_, '_> {
         store(&mut self.values, self.exec, value)
     }
 
+    pub(crate) fn run_check_native(
+        &mut self,
+        operation: &NativeArithmetic,
+        a: i64,
+        b: i64,
+    ) -> Result<i64, Halt> {
+        let operands = if operation.unary {
+            NativeIntegerOperands::Unary {
+                operand: NativeInteger::new(i128::from(a)),
+            }
+        } else {
+            NativeIntegerOperands::Binary {
+                left: NativeInteger::new(i128::from(a)),
+                right: NativeInteger::new(i128::from(b)),
+            }
+        };
+        let admitted = operation
+            .plan
+            .admit(operands)
+            .map_err(|_| Halt::Fault("jit-native-operands-fit-checked-intervals"))?;
+        completed(evaluate_native_integer_arithmetic(
+            admitted,
+            self.exec.bounds(),
+            self.exec.builder(),
+        ))?;
+        Ok(0)
+    }
+
     pub(crate) fn run_frame_start(&mut self, callee: &NodeKey) -> Result<i64, Halt> {
         let index = self.call_argument_occurrences.len();
         self.call_callees.push(callee.clone());
@@ -827,12 +870,6 @@ impl KernelState<'_, '_> {
         "NFR-130-AC-5"
     )]
     pub(crate) fn run(&mut self, op: &Op<'_>, a: i64, b: i64) -> Result<i64, Halt> {
-        match &op.kind {
-            ShimOp::Frame(FrameOp::FrameEnter) => return self.enter_frame(a),
-            ShimOp::Frame(FrameOp::FrameLeave) => return self.leave_frame(a),
-            ShimOp::Frame(FrameOp::ContinuationRelease) => return self.release_continuation(a),
-            _ => {}
-        }
         let Self {
             exec,
             types,
@@ -841,11 +878,6 @@ impl KernelState<'_, '_> {
             values,
             builders,
             sequences,
-            call_callees,
-            call_argument_occurrences,
-            call_slots,
-            call_frames,
-            continuations,
             iterations,
             losses,
             ..
@@ -886,119 +918,6 @@ impl KernelState<'_, '_> {
                     .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
                 _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
             },
-            ShimOp::Frame(FrameOp::FrameStart { callee }) => {
-                let index = call_argument_occurrences.len();
-                call_callees.push(callee.clone());
-                call_argument_occurrences.push(Vec::new());
-                call_slots.push(Vec::new());
-                Ok(i64::try_from(index).unwrap_or(i64::MAX))
-            }
-            ShimOp::Frame(FrameOp::FrameArgument {
-                boolean,
-                integer: is_integer,
-                target_boolean,
-                target_integer,
-                count_occurrence,
-            }) => {
-                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-                let argument =
-                    scalar_operand(op.operands, values, (b, 1), (*boolean, *is_integer))?;
-                let slot = if *target_boolean {
-                    match argument.get() {
-                        Value::Boolean(value) => i64::from(*value),
-                        _ => return Err(Halt::Fault("jit-call-boolean-argument-kind")),
-                    }
-                } else if *target_integer {
-                    match argument.get() {
-                        Value::Integer(value) => analysis()
-                            .to_i64(value)
-                            .ok_or(Halt::Fault("jit-call-integer-argument-fits"))?,
-                        _ => return Err(Halt::Fault("jit-call-integer-argument-kind")),
-                    }
-                } else if matches!(op.operands[1], Repr::Handle) {
-                    b
-                } else {
-                    store(values, exec, argument.get())?
-                };
-                let occurrences = if *count_occurrence {
-                    argument
-                        .get()
-                        .occ(bounds, exec.builder())
-                        .map_err(Halt::Stop)?
-                        .to_u64()
-                } else {
-                    Some(0)
-                };
-                call_argument_occurrences
-                    .get_mut(index)
-                    .ok_or(Halt::Fault("jit-call-frame-index"))?
-                    .push(occurrences);
-                call_slots
-                    .get_mut(index)
-                    .ok_or(Halt::Fault("jit-call-frame-index"))?
-                    .push(slot);
-                Ok(0)
-            }
-            ShimOp::Frame(FrameOp::FrameAddress) => {
-                let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
-                let slots = call_slots
-                    .get_mut(index)
-                    .ok_or(Halt::Fault("jit-call-frame-index"))?;
-                Ok(i64::try_from(slots.as_mut_ptr() as usize)
-                    .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
-            }
-            ShimOp::Frame(FrameOp::ContinuationStart) => {
-                let count = usize::try_from(a).map_err(|_| continuation_capacity())?;
-                let slot_bytes = count
-                    .checked_mul(std::mem::size_of::<i64>())
-                    .ok_or_else(continuation_capacity)?;
-                let record_bytes = std::mem::size_of::<ContinuationRecord>();
-                let bytes = slot_bytes
-                    .checked_add(record_bytes)
-                    .and_then(|bytes| u64::try_from(bytes).ok())
-                    .ok_or_else(continuation_capacity)?;
-                let lease = exec.builder().reserve(bytes)?;
-                let index =
-                    i64::try_from(continuations.len()).map_err(|_| continuation_capacity())?;
-                let total = continuations
-                    .len()
-                    .checked_add(1)
-                    .and_then(|count| count.checked_mul(record_bytes))
-                    .ok_or_else(continuation_capacity)?;
-                continuations
-                    .try_reserve(1)
-                    .map_err(|_| continuation_allocation(total))?;
-                let mut slots = Vec::new();
-                slots
-                    .try_reserve_exact(count)
-                    .map_err(|_| continuation_allocation(slot_bytes))?;
-                slots.resize(count, 0);
-                continuations.push(ContinuationRecord {
-                    base_call_depth: call_frames.len(),
-                    slots,
-                    _lease: lease,
-                });
-                Ok(index)
-            }
-            ShimOp::Frame(FrameOp::ContinuationStore { slot }) => {
-                let index =
-                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
-                let slot = continuations
-                    .get_mut(index)
-                    .and_then(|record| record.slots.get_mut(*slot))
-                    .ok_or(Halt::Fault("jit-continuation-slot-present"))?;
-                *slot = b;
-                Ok(0)
-            }
-            ShimOp::Frame(FrameOp::ContinuationLoad { slot }) => {
-                let index =
-                    usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-index"))?;
-                continuations
-                    .get(index)
-                    .and_then(|record| record.slots.get(*slot))
-                    .copied()
-                    .ok_or(Halt::Fault("jit-continuation-slot-present"))
-            }
             ShimOp::Kernel(OpKind::PopulationObjects {
                 population,
                 value_type,
@@ -1933,11 +1852,7 @@ impl KernelState<'_, '_> {
                     ))))
                 }
             }
-            ShimOp::Frame(FrameOp::FrameEnter)
-            | ShimOp::Frame(FrameOp::FrameLeave)
-            | ShimOp::Frame(FrameOp::ContinuationRelease) => {
-                Err(Halt::Fault("jit-frame-operation-is-handled"))
-            }
+            ShimOp::Frame(_) => Err(Halt::Fault("jit-frame-operation-has-typed-shim")),
         }
     }
 

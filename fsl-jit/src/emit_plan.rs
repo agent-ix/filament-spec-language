@@ -86,6 +86,7 @@ pub(crate) fn emit<'g>(
             targets,
             shim: shim.id(),
             literal_shim: shim.literal(),
+            check_native_shim: shim.check_native(),
             frame_start_shim: shim.frame_start(),
             frame_argument_shim: shim.frame_argument(),
             frame_enter_shim: shim.frame_enter(),
@@ -198,6 +199,7 @@ struct Emit<'b, 'm, 'g> {
     targets: SigRef,
     shim: FuncId,
     literal_shim: FuncId,
+    check_native_shim: FuncId,
     frame_start_shim: FuncId,
     frame_argument_shim: FuncId,
     frame_enter_shim: FuncId,
@@ -686,6 +688,21 @@ impl<'b, 'm, 'g> Emit<'b, 'm, 'g> {
         }) = self.ops.get(id)
         {
             return self.typed_call(self.literal_shim, *value, operands, location, sites, a, b);
+        }
+        if let Some(Operation {
+            kind: ShimOp::Kernel(fsl_plan::KernelOp::CheckNative(operation)),
+            ..
+        }) = self.ops.get(id)
+        {
+            return self.typed_call(
+                self.check_native_shim,
+                *operation,
+                operands,
+                location,
+                sites,
+                a,
+                b,
+            );
         }
         if let Some(Operation {
             kind: ShimOp::Frame(kind),
