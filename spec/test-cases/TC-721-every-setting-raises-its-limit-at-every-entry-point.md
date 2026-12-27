@@ -89,6 +89,10 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     requests `global-conformance` with `deadlock-freedom`. Repeat with
     TC-3245's `Bounded` temporal search before `Review`.
     Trace this step to TC-721 and FR-255-AC-71.
+16. Through the original-result reader, read a mixed recording result with
+    ordinary items at its measured storage allowance S and at S − 1. Exercise
+    requested cancellation and deadline on both the original and read-back
+    contexts. Tag this step `#[trace("TC-721", "FR-255-AC-67")]`.
 
 Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-AC-4")]`, `#[trace("TC-721", "FR-255-AC-5")]`, `#[trace("TC-721", "FR-255-AC-6")]`, `#[trace("TC-721", "FR-255-AC-15")]`, `#[trace("TC-721", "FR-255-AC-16")]`, `#[trace("TC-721", "FR-255-AC-17")]`, `#[trace("TC-721", "FR-255-AC-18")]`, `#[trace("TC-721", "FR-255-AC-19")]`, `#[trace("TC-721", "FR-255-AC-24")]`, `#[trace("TC-721", "FR-255-AC-25")]`, `#[trace("TC-721", "FR-255-AC-51")]`, `#[trace("TC-721", "FR-644-AC-15")]`, `#[trace("TC-721", "FR-644-AC-16")]`, `#[trace("TC-721", "FR-644-AC-17")]`, `#[trace("TC-721", "FR-644-AC-18")]` and `#[trace("TC-721", "FR-644-AC-19")]`. Step 14 is tagged `#[trace("TC-721", "FR-255-AC-49")]`. Step 9 is tagged `#[trace("TC-721", "FR-255-AC-80")]`.
 
@@ -140,3 +144,6 @@ Tag the tests `#[trace("TC-721", "FR-255-AC-20")]`, `#[trace("TC-721", "FR-255-A
   With the ceiling each search stops as `incomplete`, exit 22. Each stop
   names `spill_memory_bytes`, `model_check.spill_memory_ceiling_bytes` and
   the caller's value 1.
+- Step 16: the exact storage allowance admits the read. At one unit less,
+  the typed stop retains the read-back owner's storage class, configured bound
+  and needed amount. Both contexts retain their original cancellation causes.
