@@ -200,7 +200,7 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationDeclaration;
 use filament_checked::model::operation::OperationKey;
 use filament_exact::{
-    Bounds, ClockPlaceReference, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey,
+    Bounds, EffectiveId, Integer, IntegerArithmetic, IntegerInterval, NodeKey,
     ObjectReference, Refusal, Stop, StorageBox, StorageBudget, Undefined, UniverseId, Value,
     ValueType,
 };
@@ -1652,7 +1652,7 @@ impl From<AdmissionFailure> for ProbabilityAdmissionFailure {
 type ClockCandidateCache = std::sync::Mutex<
     BTreeMap<
         Option<domain::ClockSelectorMaxima>,
-        Result<std::sync::Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal>,
+        Result<clock_domain::CachedClockCandidates, ClockDomainRefusal>,
     >,
 >;
 
