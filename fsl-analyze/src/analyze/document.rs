@@ -5670,7 +5670,7 @@ fn bounded_overlay_encoding_failure(
             stopped_record(Box::new(setting.stop_record(
                 limit,
                 Some(StopNeeded {
-                    amount: value,
+                    amount: filament_exact::Needed::Exact(value),
                     unit,
                 }),
             )))

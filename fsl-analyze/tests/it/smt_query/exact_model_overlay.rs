@@ -15,8 +15,8 @@ use fsl_analyze::model_check::smt::{temporal_smt_outcome_evidence, BoundSmtProof
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     CertificateCheckLimits, CertificateRequest, Certification, CheckItem, CheckedSubject,
-    ProofBasis, SmtEncodingLimits, SmtProofBasis, SmtProofOutcome, SmtQueryKind, SubjectPackage,
-    TerminalValue,
+    IncompleteCause, ModelCheckLimit, ProofBasis, SmtEncodingLimits, SmtProofBasis,
+    SmtProofOutcome, SmtQueryKind, SubjectPackage, TerminalValue,
 };
 use fsl_route::{request::ExtentClassification, CandidateOutcome, ItemEvidence, Registry};
 use ix_trace_rs::trace;
@@ -213,11 +213,36 @@ fn exact_model_overlay_requires_legacy_preparation_even_when_en1_is_selected() {
                     certification: Certification::Uncertified,
                 }
             ));
+            let native = settle_run_with_temporal_smt_outcomes_for_test(
+                run(true, encoding),
+                &mut Fr290,
+                &cancel,
+                Vec::new(),
+            )
+            .expect("EN-1 settles its own state limit");
+            let Some(IncompleteCause::Stopped { stop: native_stop }) =
+                native.records[0].value().incomplete_cause()
+            else {
+                panic!(
+                    "expected the original EN-1 state stop: {:?}",
+                    native.records[0]
+                );
+            };
+            assert_eq!(
+                native_stop.setting,
+                Some(ModelCheckLimit::MaxStates.setting())
+            );
+            assert_eq!(native_stop.bound, Some(1));
             let stopped = overlay(true, encoding).expect("the original native stop is retained");
-            assert!(matches!(
-                stopped.records[0].value(),
-                TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_)
-            ));
+            let Some(IncompleteCause::Stopped { stop: overlay_stop }) =
+                stopped.records[0].value().incomplete_cause()
+            else {
+                panic!(
+                    "expected the retained EN-1 state stop: {:?}",
+                    stopped.records[0]
+                );
+            };
+            assert_eq!(overlay_stop, native_stop);
 
             let original =
                 crate::counter::subject(&package, &documents, binding.initial.clone(), &["c"]);
@@ -243,7 +268,7 @@ fn exact_model_overlay_requires_legacy_preparation_even_when_en1_is_selected() {
             assert_eq!(
                 record.needed,
                 Some(fsl_foundation::stop_record::StopNeeded {
-                    amount: one_short + 1,
+                    amount: filament_exact::Needed::Exact(one_short + 1),
                     unit: fsl_foundation::stop_record::StopUnit::Bytes,
                 })
             );
