@@ -9,8 +9,10 @@ use fsl_analyze::provider::{
 };
 use fsl_eval::context::EvalContext;
 use fsl_foundation::Setting;
+use fsl_package::{AnalysisView, BarePackage};
 use fsl_replay::{
-    CrossCheck, CrossCheckRun, CrossCheckVerdict, IncompleteCause, SmtEncodingLimits,
+    check_authored_induction_smt_proof, AuthoredInductionSmtCertificate, CertificateRule,
+    CrossCheck, CrossCheckRun, CrossCheckVerdict, IncompleteCause, RefutedQuery, SmtEncodingLimits,
     SmtProofCheck, SolverStatus,
 };
 use std::io::Write;
@@ -24,6 +26,16 @@ predicate B using values(b: Integer): Boolean { b <= 0 }
 predicate S using values(x: Integer, y: Integer): Boolean { 0 <= x and y = x + 1 }
 function O using values(x: Integer): Integer pure { if 0 <= x then x else 0 }
 induction Nontrivial of P { base B; step S; order O; }
+";
+
+const NEGATIVE_STEP: &str = "
+predicate Q using values(n: Integer): Boolean { n <= 0 or 1 <= n }
+predicate QB using values(b: Integer): Boolean { 0 <= b }
+predicate QS using values(x: Integer, y: Integer): Boolean { x <= 0 and y = x + -1 }
+function QR using values(x: Integer): Integer pure { if x <= 0 then 0 - x else 0 }
+induction Reversed of Q { base QB; step QS; order QR; }
+predicate FalseProperty using values(n: Integer): Boolean { 0 < n }
+induction FalseBase of FalseProperty { base B; step S; order O; }
 ";
 
 struct ProofRun<'s, 'r> {
@@ -107,6 +119,7 @@ impl ExternalProvider for Certified {
             StorageBudget::new(StorageClass::Workspace, 67_108_864),
         );
         let mut answers = Vec::new();
+        let mut proof_parts = Vec::new();
         for item in request.items() {
             let selected = request.induction_selection(item.index()).unwrap();
             let limits = SmtEncodingLimits::default();
@@ -148,6 +161,14 @@ impl ExternalProvider for Certified {
                 })
             };
             if self.limit.is_none() {
+                let part = |run: &ProofRun<'_, '_>| RefutedQuery {
+                    query: run.invocation.query_bytes().to_vec(),
+                    proof: run.proof().unwrap().to_vec(),
+                };
+                proof_parts.push(AuthoredInductionSmtCertificate {
+                    base: part(&base),
+                    step: part(&step),
+                });
                 let second = |part, attempt| ProofRun {
                     invocation: selected
                         .invocation(&queries, part, NonZeroU64::new(attempt).unwrap())
@@ -205,7 +226,69 @@ impl ExternalProvider for Certified {
             }
             answers.push(answer);
         }
+        if let [_, sibling] = proof_parts.as_slice() {
+            check_foreign_obligation(request, sibling, &mut exec);
+        }
         Ok(answers)
+    }
+}
+
+fn check_foreign_obligation(
+    request: &ProviderRequest<'_>,
+    sibling: &AuthoredInductionSmtCertificate,
+    exec: &mut EvalContext<'_>,
+) {
+    let checked = fsl_package::admit_checked_package_with_catalog(
+        request.package().bytes(),
+        &filament_contract_model::CheckedPackageEvidence::new(),
+        &Default::default(),
+        Default::default(),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .unwrap();
+    let [selected, other] = request.items() else {
+        panic!("both checked occurrences are in this request");
+    };
+    let limits = fsl_replay::CertificateCheckLimits::default();
+    assert!(matches!(
+        check_authored_induction_smt_proof(&checked, other.occurrence(), sibling, &limits, exec),
+        Ok(SmtProofCheck::Verified)
+    ));
+    let wrong_query = |occurrence, exec: &mut EvalContext<'_>| {
+        let refused =
+            check_authored_induction_smt_proof(&checked, occurrence, sibling, &limits, exec)
+                .expect_err("a valid sibling refutation must fail at a foreign occurrence");
+        assert_eq!(refused.rule, CertificateRule::QueryMismatch);
+    };
+    wrong_query(selected.occurrence(), exec);
+    // R-65 corpus control. At n = 0, B is true and FalseProperty is
+    // false, so the checked Base violation formula is satisfiable.
+    let view = BarePackage::new(&checked);
+    let declaration = view.value_function("FalseProperty").unwrap();
+    let clause = view
+        .value_function_clause(&declaration, exec.bounds(), exec.builder())
+        .unwrap()
+        .unwrap();
+    let occurrence = clause
+        .occurrences
+        .iter()
+        .find(|key| matches!(key.origin().role().as_str(), "claim" | "declaration"))
+        .unwrap();
+    wrong_query(occurrence, exec);
+}
+
+#[derive(Debug)]
+struct ColdOnly;
+
+impl ExternalProvider for ColdOnly {
+    fn settle(
+        &self,
+        _: &ProviderRequest<'_>,
+        _: &Cancel,
+        _: &mut OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
+        panic!("cold readback must not run the provider")
     }
 }
 
@@ -389,7 +472,14 @@ fn check_caller_limits(case: &Case, input: &Value, stored: &Value, solver: &Path
 
 #[test]
 #[ignore = "requires the qualification cvc5 in QSL_4480_CVC5"]
-#[trace("FR-1064-AC-12", "FR-621-AC-48", "FR-621-AC-49", "FR-621-AC-50")]
+#[trace(
+    "FR-1051-AC-16",
+    "FR-1051-AC-20",
+    "FR-1064-AC-12",
+    "FR-621-AC-48",
+    "FR-621-AC-49",
+    "FR-621-AC-50"
+)]
 fn checked_induction_round_trips_from_source_and_package() {
     let solver = PathBuf::from(std::env::var_os("QSL_4480_CVC5").unwrap());
     let engine = || {
@@ -398,14 +488,20 @@ fn checked_induction_round_trips_from_source_and_package() {
             limit: None,
         }))
     };
-    let (case, inputs) = paths_for_source(
-        POSITIVE,
-        json!([{"claim":"P","kind":"value-validity","backend":BACKEND}]),
-    );
+    let source = format!("language \"ix:native\" edition \"1-draft\";\nprofile values = \"filament.value.complete/v1\";\n{POSITIVE}\n{NEGATIVE_STEP}");
+    let mut input = request(json!([
+        {"claim":"P","kind":"value-validity","backend":BACKEND},
+        {"claim":"Q","kind":"value-validity","backend":BACKEND},
+    ]));
+    let provision = input["request"].as_object_mut().unwrap();
+    provision.remove("models");
+    provision.remove("documents");
+    let (case, inputs) = checked_source_and_package(&source, input);
     let mut exact_queries = None;
     for input in inputs {
         let document = prove(&case, &input, vec![engine()]);
         check_certificate(&document["items"][0]);
+        check_certificate(&document["items"][1]);
         let stored = command::with_analyze_execution(
             &case.json("analyze.json", &input),
             RunLimits::default(),
@@ -426,9 +522,7 @@ fn checked_induction_round_trips_from_source_and_package() {
                     .cross_check_tool()
                     .unwrap();
                 assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
-                let [record] = replayed.facts().records.as_slice() else {
-                    panic!("the single original proof was retained");
-                };
+                let record = &replayed.facts().records[0];
                 assert_eq!(
                     record.value().certification(),
                     Some(fsl_replay::Certification::Certified),
@@ -531,6 +625,44 @@ fn checked_induction_round_trips_from_source_and_package() {
             },
         )
         .unwrap();
+        check_cold_readback(&case, &input, &stored);
         check_caller_limits(&case, &input, &stored, &solver);
     }
+}
+
+fn check_cold_readback(case: &Case, input: &Value, original: &Value) {
+    command::with_analyze_execution(
+        &case.json("analyze.json", input),
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &mut crate::negotiation::Fr290,
+        vec![induction_engine(Box::new(ColdOnly))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            let (reader, _) = execution.into_parts();
+            let bytes = serde_json::to_vec(original).unwrap();
+            let accepted = reader.read(&bytes, LIMITS).unwrap();
+            for record in &accepted.facts().records {
+                assert_eq!(
+                    record.value().certification(),
+                    Some(fsl_replay::Certification::Certified)
+                );
+            }
+
+            let mut foreign = original.clone();
+            let sibling = &original["outcome"]["items"][1]["certificate"]["document"];
+            let selected = &mut foreign["outcome"]["items"][0]["certificate"]["document"];
+            for role in ["base", "step"] {
+                assert_ne!(selected[role]["query"], sibling[role]["query"]);
+                selected[role] = sibling[role].clone();
+            }
+            let bytes = serde_json::to_vec(&foreign).unwrap();
+            assert!(matches!(reader.read(&bytes, LIMITS),
+                Err(command::AnalyzeReadError::InductionCertificate(refusal))
+                    if matches!(refusal.as_ref(), InductionEvidenceRefusal::Rejected(rejection)
+                        if rejection.rule == CertificateRule::QueryMismatch)));
+        },
+    )
+    .unwrap();
 }

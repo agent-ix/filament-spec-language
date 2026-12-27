@@ -31,14 +31,18 @@ use std::cell::Cell;
 
 #[path = "../smt/independent_query/mod.rs"]
 mod independent_query;
-use independent_query::{encode_refinement_query, encode_smt_query};
+use independent_query::{
+    encode_authored_queries, encode_refinement_query, encode_smt_query, AuthoredQueryFailure,
+};
 
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::TemporalProfile;
+use filament_contract_model::CheckedPackageV2;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::BoundedKind;
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelSubject;
@@ -126,16 +130,16 @@ pub struct AuthoredInductionSmtCertificate {
     pub step: RefutedQuery,
 }
 
-/// Check both refutations against bytes independently rebuilt from the
-/// admitted authored induction. This entry does not infer a temporal query
-/// from a depth or accept a provider's claim about what a query represents.
+/// Check the refutations against the independently rebuilt FR-1064 obligations
+/// at the requested occurrence in the original strictly admitted package.
 ///
 /// # Errors
-/// A carried query differs or its proof is not a checked refutation.
-#[implements("FR-621-AC-48")]
+/// Selection is missing or ambiguous, a carried query differs, or a proof
+/// fails the checker rules.
+#[implements("FR-1051-AC-20", "FR-621-AC-48")]
 pub fn check_authored_induction_smt_proof(
-    expected_base: &[u8],
-    expected_step: &[u8],
+    package: &CheckedPackageV2,
+    occurrence: &OccurrenceKey,
     certificate: &AuthoredInductionSmtCertificate,
     limits: &CertificateCheckLimits,
     exec: &mut EvalContext<'_>,
@@ -147,12 +151,26 @@ pub fn check_authored_induction_smt_proof(
         exec: LentRoute::new(exec),
     };
     let check = || {
+        let base = QueryPart::Base;
+        let expected =
+            encode_authored_queries(package, occurrence, &budget.exec).map_err(|failure| {
+                match failure {
+                    AuthoredQueryFailure::Selection => reject(
+                        CertificateRule::ShapeMismatch,
+                        CertificateLocus::Query { part: base },
+                    ),
+                    AuthoredQueryFailure::Unencodable => {
+                        Halt::Check(SmtProofCheck::Unencodable { part: base })
+                    }
+                    AuthoredQueryFailure::Stopped(stop) => budget.kernel(stop),
+                }
+            })?;
         let mut parts = Vec::with_capacity(2);
         for (part, expected, carried) in [
-            (QueryPart::Base, expected_base, &certificate.base),
+            (base, expected.parts[0].as_slice(), &certificate.base),
             (
                 QueryPart::Step { row: None },
-                expected_step,
+                expected.parts[1].as_slice(),
                 &certificate.step,
             ),
         ] {

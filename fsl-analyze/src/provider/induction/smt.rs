@@ -319,8 +319,13 @@ impl<'s, 'r> InductionSelection<'s, 'r> {
                 proof: step_proof.to_vec(),
             },
         };
-        let expected = self.encode(&SmtEncodingLimits::default(), owner, exec)?;
-        check(&expected, &certificate, limits, exec)?;
+        check(
+            request.checked,
+            self.item().occurrence(),
+            &certificate,
+            limits,
+            exec,
+        )?;
         let scope = AuthoredInductionScope::new(
             self.target(),
             self.original_index(),
@@ -552,19 +557,14 @@ fn certificate_byte_limit(bound: u64, bytes: u64) -> InductionEvidenceRefusal {
 }
 
 fn check(
-    expected: &InductionQueries,
+    package: &filament_contract_model::CheckedPackageV2,
+    occurrence: &filament_semantic_value::provenance::OccurrenceKey,
     certificate: &AuthoredInductionSmtCertificate,
     limits: &CertificateCheckLimits,
     exec: &mut EvalContext<'_>,
 ) -> Result<(), InductionEvidenceRefusal> {
-    match check_authored_induction_smt_proof(
-        expected.bytes(InductionQueryPart::Base),
-        expected.bytes(InductionQueryPart::Step),
-        certificate,
-        limits,
-        exec,
-    )
-    .map_err(InductionEvidenceRefusal::Rejected)?
+    match check_authored_induction_smt_proof(package, occurrence, certificate, limits, exec)
+        .map_err(InductionEvidenceRefusal::Rejected)?
     {
         SmtProofCheck::Verified => Ok(()),
         SmtProofCheck::Kernel(stop) => Err(InductionEvidenceRefusal::Stopped(stop)),
@@ -799,9 +799,9 @@ impl AuthoredInductionDocument {
     pub fn verify(
         &self,
         scope: &AuthoredInductionScope,
-        target: &ValueTarget<'_>,
+        package: &filament_contract_model::CheckedPackageV2,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
         limits: &CertificateCheckLimits,
-        owner: &mut OutputAdmission,
         exec: &mut EvalContext<'_>,
     ) -> Result<(), InductionEvidenceRefusal> {
         if self.format != FORMAT || self.encoding != ENCODING {
@@ -831,13 +831,7 @@ impl AuthoredInductionDocument {
             base: self.base.read()?,
             step: self.step.read()?,
         };
-        let expected = fsl_replay::encode_induction_queries(
-            target,
-            &SmtEncodingLimits::default(),
-            owner,
-            exec,
-        )?;
-        check(&expected, &parts, limits, exec)
+        check(package, occurrence, &parts, limits, exec)
     }
 }
 

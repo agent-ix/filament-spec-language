@@ -112,6 +112,7 @@ mod retained_authority_tests {
             AnalyzeSelection {
                 registry: &registry,
                 emission: None,
+                source_admitted: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),
@@ -147,6 +148,7 @@ mod retained_authority_tests {
 pub struct AnalyzeSelection<'a> {
     pub(super) registry: &'a Registry,
     pub(super) emission: Option<&'a fsl_package_base::Emission>,
+    pub(super) source_admitted: Option<&'a filament_contract_model::CheckedPackageV2>,
     pub(super) selected: Vec<(RequestIndex, BackendId, bool)>,
     pub(super) requests: Vec<Value>,
     pub(super) claim_names: Vec<String>,
@@ -353,6 +355,11 @@ impl<'a> AnalyzeSelection<'a> {
     #[implements("FR-620-AC-19")]
     pub fn source_emission(&self) -> Option<&fsl_package_base::Emission> {
         self.emission
+    }
+
+    /// The strict read of that emission retained by the source route.
+    pub fn source_admitted_package(&self) -> Option<&filament_contract_model::CheckedPackageV2> {
+        self.source_admitted
     }
 
     /// The selected descriptors, in negotiated item order, preserving origins.
@@ -866,6 +873,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             AnalyzeSelection {
                 registry,
                 emission: None,
+                source_admitted: None,
                 selected: Vec::new(),
                 requests: Vec::new(),
                 claim_names: Vec::new(),

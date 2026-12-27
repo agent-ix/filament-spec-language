@@ -1462,7 +1462,7 @@ fn with_package_settlement<R>(
             };
             let admitted = negotiated.iter().any(provider_decides).then(|| {
                 std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
-                    name: input.package().package().name().to_owned(),
+                    checked: input.package().package(),
                     bytes: package_bytes.to_vec(),
                     dependencies: supply
                         .dependencies
@@ -1692,6 +1692,7 @@ fn with_package_settlement<R>(
                 )),
                 cancel: Some(cancel.clone()),
                 source_owner: None,
+                source_admitted: None,
                 admitted_owner: Some(package),
                 certification,
             },
@@ -4371,7 +4372,7 @@ struct WorkInputs<'w, 'a> {
     exec: &'w EvalContext<'w>,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
-    admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
+    admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage<'a>>>,
     input: &'a PackageModelInput<'a>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,

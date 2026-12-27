@@ -5986,7 +5986,7 @@ fn settle_run_for_operation<'a>(
         operation,
         checkpoint,
         &ledger,
-        |_, _, _, _, _, _, _, execute| execute(),
+        |_, _, _, _, _, _, _, _, execute| execute(),
     )
     .and_then(std::convert::identity);
     match settled {
@@ -6072,11 +6072,12 @@ pub fn with_admitted_source_and_checkpoint<'a, R>(
         operation,
         checkpoint,
         ledger,
-        |selected, requests, claim_names, routes, required, emission, reference_budget, execute| {
+        |selected, requests, claim_names, routes, required, emission, source_admitted, reference_budget, execute| {
             visit(AdmittedAnalyze::new(
                 AnalyzeSelection {
                     registry,
                     emission,
+                    source_admitted,
                     selected,
                     requests,
                     claim_names,
@@ -6119,6 +6120,7 @@ fn with_settlement<'a, R>(
         BTreeMap<RequestIndex, super::ItemRoute>,
         BTreeMap<RequestIndex, bool>,
         Option<&fsl_package::Emission>,
+        Option<&filament_contract_model::CheckedPackageV2>,
         fsl_eval::simulation::model::ReferenceBudget,
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
@@ -6348,6 +6350,7 @@ fn with_settlement<'a, R>(
             checkpoint,
         },
         |emission, source_input, analyze| {
+            let source_admitted = source_input.source_read.map(|read| read.admitted());
             let mut execute_exec = &mut *exec;
             let execution_cancel = cancel.clone();
             let execute = Box::new(move || {
@@ -6779,6 +6782,7 @@ fn with_settlement<'a, R>(
                 admitted_routes,
                 facts.required,
                 emission,
+                source_admitted,
                 reference_budget,
                 execute,
             )
