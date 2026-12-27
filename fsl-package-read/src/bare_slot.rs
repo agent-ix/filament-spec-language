@@ -1757,7 +1757,7 @@ impl<'p> BarePackage<'p> {
             &empty,
             self.equality_decisions(),
             self.exact_type_projections(),
-            &[],
+            self.dependency_views(),
             bounds,
             storage,
         )
