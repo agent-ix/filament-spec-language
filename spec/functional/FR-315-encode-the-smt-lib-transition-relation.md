@@ -1494,7 +1494,8 @@ Rational and Decimal fields SHALL be required and immutable under every
 effective operation frame. The ordinary transition fragment continues to
 govern the operation contracts, parameters, results and writes. The checked
 state predicate admits the exact arithmetic and nonstrict control above.
-Other shapes SHALL produce a typed refusal. Production settlement remains
+Integer multiplication still requires a literal factor. Other shapes SHALL
+produce a typed refusal. Production settlement remains
 unavailable until the model route and families have their FSpec FR-837
 qualification disposition. The legacy encoding continues to use QF_LIA.
 
