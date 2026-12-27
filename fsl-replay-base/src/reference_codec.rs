@@ -2420,6 +2420,26 @@ pub fn with_canonical_member_text<T>(
     Ok(receive(text))
 }
 
+/// Borrow a canonical node from a native Exact leaf's owned JSON spelling.
+///
+/// The original Exact writer and the enclosing output writer retain their
+/// owners. The temporary arena stays charged here until the callback returns.
+///
+/// # Errors
+/// The original reader or caller resource refusal.
+#[implements("FR-1059-AC-3")]
+pub fn with_exact_leaf_member<T>(
+    leaf: &filament_exact::JsonObject,
+    max_bytes: u64,
+    resources: ReferenceResources<'_>,
+    receive: impl for<'d> FnOnce(filament_canonical::NodeRef<'d>) -> T,
+) -> Result<T, ModelKeyError> {
+    let held = RefCell::new(None);
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
+    let document = admission.admit_document(leaf.canonical_text().as_bytes(), max_bytes)?;
+    Ok(receive(document.root()))
+}
+
 /// Materialize one already-admitted canonical document with privately held
 /// original number ownership hints. Hints confer no result/native authority.
 #[implements("FR-895-AC-57", "FR-895-AC-58")]

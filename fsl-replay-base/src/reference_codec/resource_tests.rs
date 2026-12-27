@@ -109,6 +109,30 @@ fn native_leaf_spelling_stays_funded_for_its_original_reader() {
     assert_eq!(funded.storage.live(), 0);
 }
 
+#[trace("FR-1059-AC-3")]
+#[test]
+fn owned_exact_leaf_emits_a_nested_value_instead_of_quoted_json() {
+    use filament_canonical::{Encode, Limits, Writer};
+
+    let text = r#"["filament.native-result-leaf/v1","stop",["cancelled","requested"]]"#;
+    let funded = Budget::new(1 << 20);
+    let value = filament_exact::JsonObject::from_json_text(text, &funded.bounds, &funded.storage)
+        .unwrap();
+    let original = funded.storage.live();
+    let mut bytes = Vec::new();
+    let mut writer = Writer::new(&mut bytes, Limits::new(1 << 10));
+    writer.begin_array().unwrap();
+    super::with_exact_leaf_member(&value, 1 << 10, funded.resources(), |node| {
+        assert!(funded.storage.live() > original);
+        node.encode_into(&mut writer).unwrap();
+    })
+    .unwrap();
+    assert_eq!(funded.storage.live(), original);
+    writer.end_array().unwrap();
+    writer.finish().unwrap();
+    assert_eq!(bytes, format!("[{text}]").into_bytes());
+}
+
 /// The least byte allowance under which `succeeds` holds, found by search.
 fn least_storage(succeeds: impl Fn(usize) -> bool) -> usize {
     let mut high = 1_usize;
