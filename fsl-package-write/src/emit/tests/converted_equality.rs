@@ -364,9 +364,13 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
         assert_eq!(decision["left"]["operand"], json!(0));
         assert_eq!(decision["right"]["operand"], json!(1));
         assert_eq!(decision["left"]["conversion_target"], Value::Null);
-        assert_eq!(decision["left"]["source_type"], decision["right"]["source_type"]);
+        assert_eq!(
+            decision["left"]["source_type"], decision["right"]["source_type"]
+        );
     }
     assert_ne!(serialized_occurrences[0], serialized_occurrences[1]);
+    let read = read_back(&emission);
+    assert!(matches!(read, Read::Verified { .. }), "{read:?}");
 }
 
 /// IR FR-353 AC-1 and FSpec FR-322 AC-288: exact witness joins are emitted.
@@ -1319,13 +1323,15 @@ fn an_elided_decimal_conversion_leaves_the_emitted_equality_operand_unconverted(
     let product_equality = applications(&emitted_wire, "filament.op.decimal.eq")
         .into_iter()
         .find(|equality| {
-            referenced(&emitted_wire, &equality["body"]["arguments"][0])
-                ["body"]["operation"]["identity"] == "filament.op.decimal.mul"
+            let left = referenced(&emitted_wire, &equality["body"]["arguments"][0]);
+            left["body"]["operation"]["identity"] == "filament.op.decimal.mul"
         })
         .expect("the equality compares the product directly");
     let decisions = emitted_wire["checked_term_data"]["equality_decisions"]
-        .as_array().expect("the equality decisions are emitted");
-    let decision = decisions.iter()
+        .as_array()
+        .expect("the equality decisions are emitted");
+    let decision = decisions
+        .iter()
         .find(|decision| decision["application"] == product_equality["node_id"])
         .expect("the product equality has a decision");
     assert_eq!(decision["left"]["conversion_target"], Value::Null);

@@ -171,7 +171,7 @@ fn a_field_projection_keeps_both_equal_ordered_set_bounds() {
 
     let mut evidence = read_evidence(&emission);
     evidence
-        .insert_domain_package_document(package_identity(&document), &document)
+        .insert_domain_package_document(package_identity(&document), document)
         .expect("the selected domain document is retained");
     let read = read_with(&emission, &evidence);
     assert!(matches!(read, Read::Verified { .. }), "{read:?}");
