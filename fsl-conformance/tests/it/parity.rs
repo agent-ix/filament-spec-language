@@ -428,7 +428,7 @@ impl ExecutionBackend for LetUnsupportedBackend {
                         backend: ExecutionBackendChoice::Jit,
                         cause: filament_eval::UnsupportedCause::Untranslatable {
                             construct: outside.construct,
-                            location: outside.location,
+                            location: outside.location.expression_location(),
                         },
                     },
                 ))
