@@ -51,6 +51,29 @@ use fsl_eval::value::composite::{
     construct_record, construct_tuple, CompositeFault, CompositeHalt,
 };
 use fsl_semantics::model::key::PopulationKey;
+
+/// Select a named population's members that conform to `target` in canonical
+/// population order. Callers must admit population closure and coverage first.
+///
+/// This serial selection is shared by the JIT and portable executor paths so
+/// polling and conformance failures retain the same order.
+#[ix_trace_rs::implements("FR-1077-AC-1", "FR-1077-AC-3")]
+pub fn select_named_population_members(
+    members: &[ObjectReference],
+    target: &filament_exact::EffectiveId,
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<Value>, Stop> {
+    let mut selected = Vec::new();
+    for reference in members {
+        bounds.poll()?;
+        if types.conforms(reference.object_type(), target, bounds, storage)? {
+            selected.push(Value::Reference(reference.clone()));
+        }
+    }
+    Ok(selected)
+}
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
@@ -1386,18 +1409,13 @@ impl Executor<'_, '_> {
         let listed = environment
             .population_members(&key)
             .ok_or(Halt::Fault("executor-population-members-are-observed"))?;
-        let mut selected = Vec::new();
-        for reference in listed {
-            self.exec.bounds().poll()?;
-            if self.types.conforms(
-                reference.object_type(),
-                data.target,
-                self.exec.bounds(),
-                self.exec.builder(),
-            )? {
-                selected.push(Value::Reference(reference.clone()));
-            }
-        }
+        let selected = select_named_population_members(
+            listed,
+            data.target,
+            &self.types,
+            self.exec.bounds(),
+            self.exec.builder(),
+        )?;
         let result_type = filament_exact::CollectionType::new(
             data.kind,
             ValueType::Reference(data.target.clone()),
@@ -2571,6 +2589,11 @@ impl Executor<'_, '_> {
 #[cfg(test)]
 mod backend_conformance {
     use super::*;
+    use filament_exact::{
+        Cancel, CancelCause, EffectiveId, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
+        StorageBudget, StorageClass, UniverseId,
+    };
+    use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
 
     #[trace("FR-294-AC-8", "NFR-130-AC-5")]
@@ -2597,5 +2620,109 @@ mod backend_conformance {
             })
         );
         assert_eq!(admit_live_frame(3, Some(4), 7), Ok(7));
+    }
+
+    #[trace("FR-1077-AC-1", "FR-1077-AC-3")]
+    #[test]
+    fn named_population_members_keep_canonical_polls() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let bounds = Bounds::new(default_value_limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
+        let types = TypeEnvironment::default();
+        let node = |name: &str| {
+            NodeKey::construct(
+                "example".into(),
+                vec![PathSegment::Text(name.into())],
+                1,
+                &bounds,
+                &storage,
+            )
+            .unwrap()
+        };
+        let universe = UniverseId::construct(node("root"), &bounds, &storage).unwrap();
+        let effective = |name: &str| {
+            let original =
+                OriginalDeclarationKey::construct("example".into(), name.into(), &bounds, &storage)
+                    .unwrap();
+            EffectiveId::construct(None, original, &bounds, &storage).unwrap()
+        };
+        let target = effective("target");
+        let other = effective("other");
+        let rows: Vec<_> = (0..4096)
+            .map(|position| {
+                let object =
+                    ObjectId::construct(format!("object-{position:04}"), &bounds, &storage)
+                        .unwrap();
+                let object_type = if position % 3 == 0 { &target } else { &other };
+                ObjectReference::construct(
+                    universe.clone(),
+                    object_type.clone(),
+                    object,
+                    &bounds,
+                    &storage,
+                )
+                .unwrap()
+            })
+            .collect();
+        let expected: Vec<_> = rows.iter().step_by(3).collect();
+        let assert_members = |actual: Vec<Value>| {
+            let actual: Vec<_> = actual
+                .iter()
+                .map(|value| match value {
+                    Value::Reference(reference) => reference,
+                    _ => panic!("population contains a non-reference"),
+                })
+                .collect();
+            assert_eq!(actual, expected);
+        };
+        let select =
+            |rows, bounds| select_named_population_members(rows, &target, &types, bounds, &storage);
+        assert_members(select(&rows, &bounds).unwrap());
+        assert!(select(&[], &bounds).unwrap().is_empty());
+
+        let run = |rows: &[ObjectReference], stop_at: Option<usize>| {
+            let owner = std::thread::current().id();
+            let held = Arc::new(OnceLock::<Cancel>::new());
+            let polls = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&polls);
+            let observed = Arc::downgrade(&held);
+            let baseline_live = storage.live();
+            let budget = storage.clone();
+            let cancel = Cancel::observing(move || {
+                assert_eq!(std::thread::current().id(), owner);
+                assert_eq!(budget.live(), baseline_live);
+                let poll = counted.fetch_add(1, Ordering::SeqCst) + 1;
+                if stop_at == Some(poll) {
+                    observed
+                        .upgrade()
+                        .unwrap()
+                        .get()
+                        .unwrap()
+                        .cancel(CancelCause::Requested);
+                }
+            });
+            assert!(held.set(cancel.clone()).is_ok());
+            let observed_bounds = Bounds::new(default_value_limits(), cancel);
+            let result =
+                select_named_population_members(rows, &target, &types, &observed_bounds, &storage);
+            (result, polls.load(Ordering::SeqCst))
+        };
+        let (_, first_row_polls) = run(&rows[..1], None);
+        let (_, second_row_polls) = run(&rows[..2], None);
+        let mid_second_row = first_row_polls + 2;
+        assert!(
+            mid_second_row < second_row_polls,
+            "stop falls inside conformance"
+        );
+        let (stopped, polls) = run(&rows, Some(mid_second_row));
+        assert!(matches!(
+            stopped,
+            Err(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ));
+        assert_eq!(polls, mid_second_row);
     }
 }
