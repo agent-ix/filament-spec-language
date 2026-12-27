@@ -95,6 +95,7 @@ pub fn coverage() -> &'static BackendCoverage {
             collection.clone(),
             reference.clone(),
             option.clone(),
+            Ty::Union,
         ] {
             add(
                 Op::Other("value".to_owned()),

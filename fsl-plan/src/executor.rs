@@ -9,7 +9,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::node::Visit;
-use filament_eval::{FrameRecord, StateModelUndefined, StopRecord};
+use filament_eval::{FamilyResult, FrameRecord, ReferenceUnresolved, StopRecord};
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
@@ -20,7 +20,7 @@ use filament_exact::{
     RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
     Undefined, UnionValue, Value, ValueType,
 };
-use filament_semantic_value::catalog::{render_identity, CatalogCoded, UndefinedCoded};
+use filament_semantic_value::catalog::{CatalogCoded, UndefinedCoded};
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
 use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::location::ExpressionLocation;
@@ -29,8 +29,8 @@ use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::relationship_extent::Resolution;
 use fsl_eval::context::EvalContext;
 use fsl_eval::value::{
-    convert_exact_scalar, NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped,
-    ScalarConversionStop,
+    admitted_attribute_slot, convert_exact_scalar, AdmittedAttributeSlotError,
+    NamedPopulationIncomplete, NavigationRefusal, ScalarConversionStop,
 };
 use fsl_semantics::check::SourceCheckedGraph;
 
@@ -1762,48 +1762,21 @@ impl Executor<'_, '_> {
         let environment = self
             .environment
             .ok_or(Halt::Fault("executor-attribute-environment-is-present"))?;
-        let admitted_reference = environment
-            .references()
-            .iter()
-            .find(|candidate| *candidate == reference)
-            .or_else(|| {
-                (environment.references().is_empty() && environment.objects().contains(reference))
-                    .then_some(reference)
-            });
-        let Some(admitted_reference) = admitted_reference else {
-            let binding = environment
-                .population_completeness()
-                .keys()
-                .find(|identity| {
-                    environment
-                        .population_node(identity)
-                        .and_then(|node| environment.population_provenance(node))
-                        .is_some_and(|population| {
-                            population.member_types().iter().any(|(member, universe)| {
-                                member == reference.object_type()
-                                    && universe == reference.universe()
-                            })
-                        })
-                        || environment
-                            .population_binding(identity)
-                            .is_some_and(|binding| binding.universe() == reference.universe())
-                })
-                .ok_or(Halt::Fault("executor-attribute-slot-is-admitted"))?;
-            return Err(Halt::FamilyUndefined(Box::new(
-                StateModelUndefined::AbsentKey {
-                    binding: binding.as_str().to_owned(),
-                    key: render_identity(reference.object().as_str().as_bytes()),
-                },
-            )));
-        };
-        let slot = environment
-            .attribute(self.types, admitted_reference, data.field)
-            .ok_or_else(|| {
-                Halt::FamilyRefused(Box::new(ObjectFieldIllTyped {
-                    field: data.field.name.clone(),
-                }))
-            })?;
-        let witnessed = environment.is_witnessed(self.types, reference, data.field);
+        if environment.references_are_unresolved() && !environment.objects().contains(reference) {
+            return Err(Halt::FamilyRefused(Box::new(ReferenceUnresolved)));
+        }
+        let (slot, witnessed) =
+            admitted_attribute_slot(self.types, environment, reference, data.field, self.exec)
+                .map_err(|failure| match failure {
+                    AdmittedAttributeSlotError::Stop(stop) => Halt::Stop(stop),
+                    AdmittedAttributeSlotError::Family(FamilyResult::Refused(cause)) => {
+                        Halt::FamilyRefused(cause)
+                    }
+                    AdmittedAttributeSlotError::Family(FamilyResult::Undefined(cause)) => {
+                        Halt::FamilyUndefined(cause)
+                    }
+                    AdmittedAttributeSlotError::Fault(fault) => Halt::Fault(fault.invariant()),
+                })?;
         let value = fsl_eval::value::composite::project(
             self.types,
             slot,

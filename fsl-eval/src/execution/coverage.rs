@@ -534,7 +534,11 @@ fn form_name(
     storage: &StorageBudget,
 ) -> Result<Option<String>, Stop> {
     let name = match node.kind() {
-        NodeKind::Local(0) => "self",
+        NodeKind::Local(0)
+            if matches!(&node.location().origin, ExpressionOwner::StateClause { .. }) =>
+        {
+            "self"
+        }
         NodeKind::Local(_) => "name",
         NodeKind::Literal(_) => "literal",
         NodeKind::Let { .. } => "let",

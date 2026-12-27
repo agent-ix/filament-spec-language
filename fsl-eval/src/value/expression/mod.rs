@@ -57,6 +57,7 @@ pub(crate) use diagnostic::PreparedDiagnosticPointOwner;
 pub use diagnostic::PreparedDiagnosticPoints;
 pub(crate) use diagnostic::PreparedDiagnosticSelection;
 mod evaluate;
+pub use evaluate::attribute_slot::{admitted_attribute_slot, AdmittedAttributeSlotError};
 pub use evaluate::{convert_exact_scalar, ScalarConversionStop};
 mod family;
 mod imported;
