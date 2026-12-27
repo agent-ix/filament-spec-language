@@ -5,6 +5,8 @@ use super::*;
 use crate::support::route;
 #[path = "model_based_run/frame_authority.rs"]
 mod frame_authority;
+#[path = "model_based_run/seeded_proposals.rs"]
+mod seeded_proposals;
 use filament_exact::ValueType;
 use unicode_normalization::UnicodeNormalization;
 
@@ -2766,114 +2768,10 @@ fn a_precondition_run_over_the_bound_alone_is_incomplete() {
 /// `eventually[0,5] holds(c.value >= 4)` over the counter, requested at 8
 /// steps under `simulation.max_steps` `max_steps`.
 fn stepped_temporal_run(max_steps: u64) -> fsl_eval::simulation::model::ModelBasedTestResult {
-    stepped_temporal_run_with_proposals(max_steps, None).0
-}
-
-fn stepped_temporal_run_with_proposals(
-    max_steps: u64,
-    proposals: Option<fsl_eval::simulation::model::SeededProposalLimits>,
-) -> (
-    fsl_eval::simulation::model::ModelBasedTestResult,
-    fsl_eval::simulation::model::SeededProposalStats,
-) {
-    let mut world = counter_temporal_world("eventually[0,5] holds(c.value >= 4)");
-    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let request = ModelBasedTestRequest {
-        clause: Some(
-            world.package.checked().temporal_clauses()[0]
-                .identity()
-                .clone(),
-        ),
-        profile: sampler(),
-        seed: 7,
-        max_cases: 4,
-        max_trace_length: Some(8),
-        max_steps,
-        max_value_bits: None,
-        subject: Some(ModelBasedTestSubject {
-            packages: &world.packages,
-            snapshots: &world.snapshots,
-            initial: vec![initial],
-            universes: universe(&["c1"]),
-        }),
-        expansion: ExpansionLimits {
-            max_candidates: 1_000_000,
-        },
-        normalization: ModelNormalizationLimits::default(),
-        observation: ObservationLimits::default(),
-        emit: fsl_package::EmitLimits::fixture(),
-        exploration: ExplorationLimits::default()
-            .with_max_states(100)
-            .with_max_transitions(1_000),
-        position_limit: 10_000,
-    };
-    let input = fsl_eval::simulation::model::ModelBasedTestInput::Source(Box::new(
-        fsl_eval::simulation::model::ModelCheckInput::source(&world.package),
-    ));
-    let bounds = route::bounds();
-    let ctx = &mut route::root(&bounds);
-    if let Some(limits) = proposals {
-        fsl_eval::simulation::model::run_model_based_test_with_cpu_proposals(
-            input,
-            &request,
-            &NativeAdmission,
-            limits,
-            ctx,
-        )
-        .expect("the CPU proposal run settles")
-    } else {
-        let record = fsl_eval::simulation::model::run_model_based_test(
-            input,
-            &request,
-            &NativeAdmission,
-            ctx,
-        )
-        .expect("the run settles");
-        (record, Default::default())
-    }
-}
-
-#[trace("FR-1074-AC-1", "FR-1074-AC-3")]
-#[test]
-fn seeded_proposals_keep_the_native_truncated_temporal_record_at_each_width() {
-    use fsl_eval::simulation::model::SeededProposalLimits;
-    use std::num::NonZeroUsize;
-
-    let native = stepped_temporal_run(2);
-    for workers in [1, 2, 4] {
-        let limits = SeededProposalLimits {
-            workers: NonZeroUsize::new(workers).unwrap(),
-            window_cases: NonZeroUsize::new(2).unwrap(),
-            scratch_bytes: 128 * 1024 * 1024,
-            return_bytes: 1024 * 1024,
-            candidate_visits: 8_000_000,
-        };
-        let (sampled, stats) = stepped_temporal_run_with_proposals(2, Some(limits));
-        assert_eq!(sampled.counts, native.counts);
-        assert_eq!(sampled.provenance, native.provenance);
-        assert_eq!(sampled.result, native.result);
-        assert_eq!(sampled.cause, native.cause);
-        assert_eq!(sampled.partition_coverage, native.partition_coverage);
-        assert_eq!(sampled.coverage, native.coverage);
-        assert!(sampled.counterexample.is_none());
-        assert_eq!(stats.matching_cases, native.counts.generated);
-        assert_eq!(stats.validated_windows, native.counts.generated.div_ceil(2));
-        assert_eq!(stats.discarded_windows, 0);
-        assert_eq!(stats.mismatched_cases, 0);
-
-        let (fallback, stats) = stepped_temporal_run_with_proposals(
-            2,
-            Some(SeededProposalLimits {
-                return_bytes: 1,
-                ..limits
-            }),
-        );
-        assert_eq!(fallback.counts, native.counts);
-        assert_eq!(fallback.provenance, native.provenance);
-        assert_eq!(fallback.cause, native.cause);
-        assert_eq!(stats.matching_cases, 0);
-        assert_eq!(stats.discarded_windows, native.counts.generated.div_ceil(2));
-    }
+    seeded_proposals::Fixture::cut(max_steps)
+        .run(4, None, &route::bounds())
+        .expect("the run settles")
+        .0
 }
 
 /// FR-752-AC-19: two steps cannot reach `value >= 4`, but the setting cut the
