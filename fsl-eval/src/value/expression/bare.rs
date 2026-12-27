@@ -2077,19 +2077,47 @@ fn evaluate_state_clause_observed(
     session: SessionLimits,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let clause = state_clause(package, name, observations, types, ctx)?;
-    run_state_clause(package, &clause, observations, types, ctx, limits, session)
+    run_state_clause(package, &clause, observations, ctx, limits, |frame, ctx| {
+        interpret_state_clause(frame, types, session, ctx)
+    })
 }
 
-#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
-#[implements("FR-1039-AC-14")]
+/// The package authority and reporting state for one admitted clause body.
+struct BoundStateClause<'a> {
+    clause: &'a fsl_package_read::BareStateClause,
+    world: &'a BareWorld,
+    current: &'a ObjectEnvironment,
+    pre: Option<&'a ObjectEnvironment>,
+    bindings: Vec<Value>,
+    reference_origins: Vec<ReferenceOrigins>,
+    trail: super::s6a::separation::Trail,
+    population_bounds: population::CheckedBounds<'a>,
+    reads: BTreeMap<
+        filament_semantic_value::location::ExpressionLocation,
+        filament_checked::model::observation::Observation,
+    >,
+    declarations: fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+}
+
+/// Bind the admitted observations, preflight the clause, and finalize the
+/// original recorder returned by the body. The body runs only after preflight.
+#[implements(
+    "FR-1040-AC-13",
+    "FR-262-AC-14",
+    "FR-107-AC-23",
+    "FR-380-AC-7",
+    "FR-1039-AC-14"
+)]
 fn run_state_clause(
     package: &BarePackage<'_>,
     clause: &fsl_package_read::BareStateClause,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
-    types: &filament_semantic_value::declaration::TypeEnvironment,
     ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
-    session: SessionLimits,
+    run_body: impl FnOnce(
+        BoundStateClause<'_>,
+        &mut EvalContext<'_>,
+    ) -> Result<(Evaluation, super::s6a::separation::Trail), CallFailure>,
 ) -> Result<ClauseEvaluation, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
@@ -2129,30 +2157,60 @@ fn run_state_clause(
         ctx,
     )?;
     trail.consequents = limits.map(super::ConsequentObservation::new);
-    let bounds = match population::projected(clause, observations).map_err(CallFailure::Fault)? {
-        Preflight::Passed(bounds) => bounds,
-        Preflight::Refused(refusal) => {
-            return Ok(population::clause_refusal(
-                ctx,
-                refusal,
-                trail,
-                receiver_path,
-            ))
-        }
+    let population_bounds =
+        match population::projected(clause, observations).map_err(CallFailure::Fault)? {
+            Preflight::Passed(bounds) => bounds,
+            Preflight::Refused(refusal) => {
+                return Ok(population::clause_refusal(
+                    ctx,
+                    refusal,
+                    trail,
+                    receiver_path,
+                ))
+            }
+        };
+    let reads = clause
+        .projection()
+        .pre_read_locations()
+        .into_iter()
+        .map(|location| (location, Observation::Pre))
+        .collect();
+    let frame = BoundStateClause {
+        clause,
+        world: &world,
+        current,
+        pre,
+        bindings,
+        reference_origins,
+        trail,
+        population_bounds,
+        reads,
+        declarations: clock_declarations(package, ctx.bounds(), ctx.builder())?,
     };
-    let reads: BTreeMap<filament_semantic_value::location::ExpressionLocation, Observation> =
-        clause
-            .projection()
-            .pre_read_locations()
-            .into_iter()
-            .map(|location| (location, Observation::Pre))
-            .collect();
-    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
-    let (evaluation, trail) = Machine::with_world(
-        World::BytesWithTypes {
-            world: &world,
-            types,
-        },
+    let (evaluation, trail) = run_body(frame, ctx)?;
+    Ok(ClauseEvaluation::new(evaluation, trail, receiver_path))
+}
+
+fn interpret_state_clause(
+    frame: BoundStateClause<'_>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    session: SessionLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(Evaluation, super::s6a::separation::Trail), CallFailure> {
+    let BoundStateClause {
+        clause,
+        world,
+        current,
+        pre,
+        bindings,
+        reference_origins,
+        trail,
+        population_bounds,
+        reads,
+        declarations,
+    } = frame;
+    Machine::with_world(
+        World::BytesWithTypes { world, types },
         current,
         pre,
         Some(&reads),
@@ -2161,7 +2219,7 @@ fn run_state_clause(
     )
     .with_session_limits(session)
     .with_clock_declarations(declarations)
-    .with_checked_population_bounds(Some(bounds))
+    .with_checked_population_bounds(Some(population_bounds))
     .with_reference_origins(reference_origins)
     .with_trail(trail)
     .run_traced(
@@ -2169,8 +2227,7 @@ fn run_state_clause(
         clause.projection().frame_slots(),
         bindings,
     )
-    .map_err(CallFailure::Fault)?;
-    Ok(ClauseEvaluation::new(evaluation, trail, receiver_path))
+    .map_err(CallFailure::Fault)
 }
 
 /// FR-940: the state-graph predicate of `role` of the claim at `claim` on

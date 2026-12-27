@@ -32,15 +32,9 @@ pub fn evaluate_funded_state_clause(
         storage,
     )?;
     let world = package.world(ctx.bounds(), ctx.builder())?;
-    let result = run_state_clause(
-        package,
-        &clause,
-        observations,
-        world.types(),
-        ctx,
-        None,
-        filament_eval::SessionLimits::default(),
-    )
-        .expect("funded clause reaches evaluation");
+    let result = run_state_clause(package, &clause, observations, ctx, None, |frame, ctx| {
+        interpret_state_clause(frame, world.types(), SessionLimits::default(), ctx)
+    })
+    .expect("funded clause reaches evaluation");
     Ok((clause, result.evaluation))
 }
