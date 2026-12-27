@@ -2357,7 +2357,10 @@ fn function_type_position(
     parameter_position: Option<usize>,
     body_is_node: bool,
 ) -> Option<FunctionTypePosition> {
-    if !matches!(reason, UnsupportedReason::MissingTypeRepresentation) {
+    if !matches!(
+        reason,
+        UnsupportedReason::MissingTypeRepresentation | UnsupportedReason::MissingIdentityWitness
+    ) {
         return None;
     }
     parameter_position
