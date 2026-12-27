@@ -1675,7 +1675,7 @@ fn unsupported_owner_result_forms_remain_typed_failed_refusals() {
         .is_some_and(|message| message.contains("zone-certified")));
 }
 
-#[trace("TC-1337", "FR-281-AC-19", "TC-763", "FR-281-AC-12")]
+#[trace("TC-757", "FR-276-AC-1", "TC-1337", "FR-281-AC-19")]
 #[test]
 fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
     let fixture = Fixture::new(UNBOUNDED);
@@ -1720,15 +1720,19 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let analyzed = analyze(&fixture.package, &request, &engines, &limits, &cancel);
-    assert!(matches!(
-        analyzed,
-        Err(fsl_foundation::diagnostic::StageFailure::Stopped(
-            filament_exact::Stop::Cancelled {
-                cause: CancelCause::Requested
-            }
-        ))
-    ));
+    let analyzed = analyze(&fixture.package, &request, &engines, &limits, &cancel)
+        .expect("the decoded request settles its items")
+        .into_value();
+    assert_eq!(analyzed.records.len(), request.items.len());
+    for (record, item) in analyzed.records.iter().zip(&request.items) {
+        assert_eq!(record.request_index(), item.item.request_index);
+        assert!(matches!(
+            record.value(),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Requested
+        ));
+    }
+    assert!(analyzed.counterexamples.is_empty());
     let served = provider::run(
         &fixture.package,
         &request.binding,
