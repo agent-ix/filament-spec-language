@@ -346,6 +346,8 @@ const S4_INPUT: &str = r#"{"observation":{"sample":{"id":{"integer":"1"},"start"
 {"progress":{"watermark":1,"completeness":{"complete":{"through":1}},"scope":"closed","execution":"closed"}}
 {"end":true}
 "#;
+const S4_LATE: &str = r#"{"observation":{"sample":{"id":{"integer":"2"},"start":{"boolean":true},"answer":{"boolean":false}}}}"#;
+
 fn s4_request(directory: &std::path::Path) -> std::path::PathBuf {
     std::fs::write(directory.join("case.fsl"), S4_SOURCE).expect("the Lab source is written");
     let path = directory.join("request.json");
@@ -468,12 +470,12 @@ fn a_complete_closed_event_stream_settles_the_answered_capture() {
     let diagnostic = &refusal["disposition"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
     assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");
+    assert_eq!(diagnostic["details"]["member"], "completeness", "{refusal}");
 }
 
 #[trace("FR-643-AC-5", "FR-643-AC-16")]
 #[test]
 fn closure_refuses_a_later_event_that_would_breach_the_rule() {
-    const LATE: &str = r#"{"observation":{"sample":{"id":{"integer":"2"},"start":{"boolean":true},"answer":{"boolean":false}}}}"#;
     let directory = tempfile::tempdir().expect("a private working directory");
     let path = s4_request(directory.path());
     let records: Vec<_> = S4_INPUT.lines().collect();
@@ -487,7 +489,7 @@ fn closure_refuses_a_later_event_that_would_breach_the_rule() {
         *start,
         *answer,
         open.as_str(),
-        LATE,
+        S4_LATE,
         complete.as_str(),
         *end,
     ];
@@ -538,7 +540,7 @@ fn closure_refuses_a_later_event_that_would_breach_the_rule() {
         &json!({"watermark": 1,
         "completeness": {"complete": {"through": 1}}, "scope": "closed", "execution": "closed"}),
     );
-    let closed = [*start, *answer, *closure, LATE, *end];
+    let closed = [*start, *answer, *closure, S4_LATE, *end];
     let (exit, summary, events) = monitor_request(&path, closed.join("\n").as_bytes());
     assert_eq!(exit, 0, "{summary}");
     assert_eq!(summary["records"], 5, "{summary}");
@@ -568,6 +570,74 @@ fn closure_refuses_a_later_event_that_would_breach_the_rule() {
     assert_eq!(refusal["position"], 1, "{refusal}");
     assert_eq!(refusal["category"], "refusal", "{refusal}");
     assert_eq!(refusal["clause"], Value::Null, "{refusal}");
+    let diagnostic = &refusal["disposition"]["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
+    assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");
+    assert_eq!(
+        diagnostic["message"], "the supplied progress contradicts the retained ledger",
+        "{refusal}"
+    );
+}
+
+#[trace("FR-643-AC-5", "FR-643-AC-16")]
+#[test]
+fn complete_event_closure_settles_above_the_retained_watermark() {
+    let directory = tempfile::tempdir().expect("a private working directory");
+    let path = s4_request(directory.path());
+    let mut observations = S4_INPUT.lines();
+    let start = observations.next().expect("the start record");
+    let answer = observations.next().expect("the answer record");
+    let closure = json!({"watermark": 0, "completeness": {"complete": {"through": 1}},
+        "scope": "closed", "execution": "closed"});
+    let progress = json!({"progress": closure}).to_string();
+    let end = r#"{"end":true}"#;
+
+    let original_input = [start, answer, &progress, end].join("\n");
+    let (exit, original, original_events) = monitor_request(&path, original_input.as_bytes());
+    assert_eq!(exit, 0, "{original}");
+    assert_admitted_progress(&original, 4, 2, &closure);
+    let covered = original["ledger"]["entries"][0]["covered"]
+        .as_array()
+        .expect("the ledger retains both observations");
+    assert_eq!(covered.len(), 2, "{original}");
+    assert_eq!(covered[0]["stamp"], 0, "{original}");
+    assert_eq!(covered[1]["stamp"], 1, "{original}");
+    let clauses = original["clauses"].as_array().expect("the clause report");
+    let [clause] = clauses.as_slice() else {
+        panic!("the stream reports only Check: {original}");
+    };
+    assert_eq!(clause["clause"], "Check", "{original}");
+    assert_eq!(clause["category"], "success", "{original}");
+    assert_eq!(clause["settled"], true, "{original}");
+    assert_eq!(clause["breaches"], 0, "{original}");
+    assert_eq!(clause["breaches_complete"], true, "{original}");
+    let settlement = &clause["settlement"];
+    assert_eq!(settlement["step"], "3", "{original}");
+    assert_eq!(settlement["trigger"], "decided", "{original}");
+    assert_eq!(settlement["basis"], "closed-scope", "{original}");
+    assert_eq!(settlement["horizon"], "1", "{original}");
+    let decision = original_events.last().expect("closure settles the clause");
+    assert_eq!(decision["record"], 2, "{decision}");
+    assert_eq!(decision["category"], "success", "{decision}");
+    assert_eq!(decision["settled"], true, "{decision}");
+    assert_eq!(&decision["settlement"], settlement, "{decision}");
+
+    let late_input = [start, answer, &progress, S4_LATE, end].join("\n");
+    let (exit, summary, events) = monitor_request(&path, late_input.as_bytes());
+    assert_eq!(exit, 0, "{summary}");
+    assert_eq!(summary["records"], 5, "{summary}");
+    assert_eq!(summary["checked"], 2, "{summary}");
+    assert_eq!(summary["refused"], 1, "{summary}");
+    assert_eq!(summary["gaps"], 1, "{summary}");
+    assert_eq!(summary["ledger"], original["ledger"], "{summary}");
+    assert_eq!(summary["clauses"], original["clauses"], "{summary}");
+    let (refusal, prior) = events
+        .split_last()
+        .expect("the late record writes a refusal");
+    assert_eq!(prior, original_events.as_slice(), "{events:?}");
+    assert_eq!(refusal["record"], 3, "{refusal}");
+    assert_eq!(refusal["position"], 1, "{refusal}");
+    assert_eq!(refusal["category"], "refusal", "{refusal}");
     let diagnostic = &refusal["disposition"]["diagnostics"][0];
     assert_eq!(diagnostic["code"], "invalid_runtime_input", "{refusal}");
     assert_eq!(diagnostic["cause"], "invalid-value", "{refusal}");

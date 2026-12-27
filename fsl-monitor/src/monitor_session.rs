@@ -1565,8 +1565,8 @@ impl<'a> MonitorSession<'a> {
                 scope: ProgressClosure::Closed,
                 execution: ProgressClosure::Closed,
                 completeness: ProgressCompleteness::Complete { through },
-                watermark,
-            }) if through >= last && watermark >= last);
+                ..
+            }) if through >= last);
         for index in 0..self.slots.len() {
             cancelled(cancel)?;
             let name = self.request.clauses[index].name.as_str();
