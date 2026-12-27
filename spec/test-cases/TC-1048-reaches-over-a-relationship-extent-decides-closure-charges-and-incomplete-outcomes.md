@@ -43,7 +43,7 @@ Base extent **chain**: `o1`-`o2`, `o2`-`o3` (a link is source-target).
 | 9 | variant **bag** (both ends `unique: false`): repeated `o1`-`o2` links and `o2`-`o3`; then repeated links alone and `reaches(o1, o5)` | `true`, then `false`; repeated links are distinct occurrences and expand a destination once |
 | 10 | **bidirectional** `Order/link` extent `o1`-`o2`, `o2`-`o3`; traverse `incoming` and `outgoing` from `o3` to `o1` | `true` for `incoming`; `false` for `outgoing` |
 | 11 | row 1 with graph-search visit bound at 5, then 4 | `true` at 5; then a `search-limit` stop naming the visit setting, bound 4 and needed count 5; no Boolean |
-| 12 | row 1 with live-occurrence bound 2, then 1 | `true` at 2; then a `live-frames` stop naming the setting, bound and needed count; no Boolean |
+| 12 | row 1 with `evaluation.live_occurrences` 2, then 3 over the same checked package and observations | At 2, a `live-frames` stop naming `evaluation.live_occurrences`, bound 2 and exact needed count 3, with no Boolean. The evaluator holds one root frame and two bound reference values. At 3, `true`. |
 | 13 | row 1 with retained graph storage at its exact byte requirement, then one byte below | `true` at the exact bound; then a `storage-limit` stop naming setting, bound and needed bytes |
 | 14 | row 1 with graph-search visit bound 0 | `search-limit` stop before the start is discovered; no Boolean |
 | 15 | row 1 twice, then row 11's insufficient-bound run, then row 1 again; compare the observation with a clone taken before | complete runs return equal results; the observation is unchanged and the stopped run does not change the later result |
