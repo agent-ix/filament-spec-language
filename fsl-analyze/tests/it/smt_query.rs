@@ -11,6 +11,10 @@ use ix_trace_rs::trace;
 
 use crate::counter::{package_with_clauses, subject, Letters, CONTRACT};
 
+#[cfg(feature = "test-support")]
+#[path = "smt_query/exact_model_parity.rs"]
+mod exact_model_parity;
+
 fn world(
     formula: &'static str,
 ) -> (
