@@ -425,6 +425,12 @@ fn checked_induction_round_trips_from_source_and_package() {
                 let stored: Value = serde_json::from_slice(&bytes).unwrap();
                 let item = &stored["outcome"]["items"][0];
                 check_certificate(item);
+                let mut positional = stored.clone();
+                positional["outcome"]["items"][0]["record"]["cross_check"] =
+                    json!(["z3", "inconclusive"]);
+                assert!(reader
+                    .read(&serde_json::to_vec(&positional).unwrap(), LIMITS)
+                    .is_err());
                 let certificate = &item["certificate"]["document"];
                 let queries = [
                     certificate["base"]["query"].clone(),

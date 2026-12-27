@@ -146,12 +146,7 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
     };
 
-    let refinement: Vec<_> = cas_refines_counter()
-        .lines()
-        .filter(|line| !line.contains("fair weak each"))
-        .map(str::to_owned)
-        .collect();
-    let refinement = refinement.join("\n");
+    let refinement = cas_without_fairness();
     let world = World::new(&refinement);
     let package = world.package();
     let claim = world
@@ -240,6 +235,257 @@ fn selected_linked_refinement_requires_a_complete_group_and_reports_its_checker(
         result.details[0].checker,
         Some(fsl_replay::CertificateChecker::SmtProof)
     );
+}
+
+fn cas_without_fairness() -> String {
+    cas_refines_counter()
+        .lines()
+        .filter(|line| !line.contains("fair weak each"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[derive(Debug)]
+struct RecordMixedSmt {
+    claims: Vec<OccurrenceKey>,
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl fsl_analyze::provider::ExternalProvider for RecordMixedSmt {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _: &Cancel,
+        _: &mut OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        use fsl_analyze::provider::{ProviderTarget, SmtToolUnavailable};
+        use std::sync::atomic::Ordering;
+
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        assert!(matches!(
+            request.targets(),
+            [
+                ProviderTarget::Value(_),
+                ProviderTarget::Temporal(_),
+                ProviderTarget::Refinement(_),
+                ProviderTarget::Hyper(_)
+            ]
+        ));
+        let wire = serde_json::to_value(request).unwrap();
+        let rows = wire["items"].as_array().unwrap();
+        assert_eq!(rows.len(), self.claims.len());
+        let schema = crate::provider_schema_support::provider_definition("RequestItem");
+        for (position, (row, claim)) in rows.iter().zip(&self.claims).enumerate() {
+            crate::provider_schema_support::assert_valid(&schema, row, "mixed SMT item");
+            let local = RequestIndex::new(position);
+            assert_eq!(request.items()[position].index(), local);
+            assert_eq!(request.items()[position].occurrence(), claim);
+            assert_eq!(request.targets()[position].claim(), claim);
+            let steps = [9, 2, 3, 4][position];
+            assert_eq!(
+                request.smt_run_limits(local).unwrap().max_solver_steps,
+                steps
+            );
+            if position != 0 {
+                assert_eq!(row["temporal"]["limits"]["max_solver_steps"], steps);
+                assert_eq!(
+                    row["temporal"]["subject"]["initial_states"]
+                        .as_array()
+                        .unwrap()
+                        .len(),
+                    1,
+                );
+            }
+        }
+        assert!(request.scalar_query_selection(RequestIndex::new(0)).is_ok());
+        assert!(request
+            .scalar_query_selection(RequestIndex::new(1))
+            .is_err());
+        Ok((0..self.claims.len())
+            .rev()
+            .map(|position| {
+                request
+                    .smt_tool_unavailable(
+                        RequestIndex::new(position),
+                        SmtToolUnavailable::VersionUnlisted {
+                            observed_version: format!("0.0.{position}"),
+                        },
+                        None,
+                    )
+                    .unwrap()
+            })
+            .collect())
+    }
+}
+
+#[test]
+#[trace("FR-950-AC-6")]
+fn selected_linked_smt_routes_four_checked_forms_in_one_batch() {
+    use crate::refinement_fixture::unit_text;
+    use filament_checked::model::capability::Capability;
+    use fsl_analyze::analyze::{
+        analyze, AnalyzeLimits, AnalyzeRequest, BackendTool, ClaimItem, DeadlineSupply, Engine,
+        Engines, ItemForm, NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
+    };
+    use fsl_route::request::{ExtentClassification, ItemKind};
+    use fsl_route::{
+        BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let declaration = format!(
+        "{}\nfunction Scalar using v(s: Set<Integer>): Boolean pure {{ forall(x in s: x + 1 > x) }}
+         temporal Safety using inf over (c: Impl::Counter) clock \"model-steps\" on origin {{ always holds(c.value <= 2) }}
+         hyper TwoRun using inf over behaviours () forall trace a of Impl forall trace b of Impl {{ always holds(true) }}",
+        cas_without_fairness(),
+    );
+    let world = World::new(&declaration);
+    let package = world.package();
+    let graph = package.checker_record();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let scalar = graph.checked().functions().callable("Scalar").unwrap();
+    let body = graph
+        .semantic_graph()
+        .node(scalar.identity().clone())
+        .unwrap()
+        .function_body()
+        .unwrap();
+    let (node, origin, _) = graph
+        .occurrences(exec.bounds(), exec.builder())
+        .unwrap()
+        .find(|(node, origin, _)| {
+            node == &body && matches!(origin.role().as_str(), "declaration" | "claim")
+        })
+        .expect("checked scalar occurrence");
+    let claims = vec![
+        OccurrenceKey::new(node, origin),
+        fsl_replay::node_occurrence(&package.checked().temporal_clauses()[0]),
+        world
+            .refinement()
+            .facts()
+            .requirement_occurrence()
+            .unwrap()
+            .clone(),
+        package.checked().hyper_clauses()[0]
+            .occurrence()
+            .unwrap()
+            .clone(),
+    ];
+    let backend = BackendId::new("mixed-smt-forms");
+    let candidate = Candidate::new(backend.clone());
+    let descriptor = BackendDescriptor::new(
+        candidate.clone(),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::ValueValidity, Mode::Unbounded),
+            (Capability::TemporalSatisfaction, Mode::Unbounded),
+        ],
+        None,
+        None,
+    )
+    .unwrap()
+    .with_obligation_forms([ObligationForm::Quantification, ObligationForm::Induction]);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut engines = Engines::fsl().unwrap();
+    engines
+        .with(
+            Engine::external(
+                descriptor,
+                BackendTool::new(backend.as_str(), "1").unwrap(),
+                Box::new(RecordMixedSmt {
+                    claims: claims.clone(),
+                    calls: Arc::clone(&calls),
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let indices = [7, 13, 26, 52];
+    let items = claims
+        .into_iter()
+        .zip(indices)
+        .enumerate()
+        .map(|(position, (claim, index))| {
+            let refinement = position == 2;
+            NegotiatedItem {
+                item: ClaimItem {
+                    request_index: RequestIndex::new(index),
+                    claim,
+                    kind: if position == 0 {
+                        Capability::ValueValidity
+                    } else {
+                        Capability::TemporalSatisfaction
+                    },
+                    extent: ExtentClassification::Unbounded {
+                        finite_bound_available: position != 0,
+                    },
+                    backend: Some(backend.clone()),
+                    candidates: vec![candidate.clone()],
+                    options: Default::default(),
+                    form: (position != 0).then(|| {
+                        ItemForm::Temporal(TemporalItem {
+                            item_kind: if refinement {
+                                ItemKind::Refinement
+                            } else {
+                                ItemKind::Formula
+                            },
+                            abstract_initial: refinement.then(|| vec![world.abstract_initial()]),
+                            smt_max_solver_steps: std::num::NonZeroU64::new(position as u64 + 1),
+                            ..TemporalItem::default()
+                        })
+                    }),
+                },
+                disposition: fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+                diagnostic: None,
+            }
+        })
+        .collect();
+    let concrete = world.concrete_request();
+    let source = unit_text(world.package_provision(), &declaration, Variant::CAS);
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    assert!(limits
+        .engines
+        .set(fsl_foundation::Setting::SmtMaxSolverSteps, 9));
+    let result = analyze(
+        package,
+        &AnalyzeRequest {
+            binding: SubjectBinding {
+                universe_selectors: Vec::new(),
+                packages: concrete.packages,
+                snapshots: concrete.snapshots,
+                initial: concrete.initial,
+                universes: concrete.universes,
+            },
+            provision: SourceProvision::single(graph.source(), source.as_bytes()),
+            items,
+            certification: Default::default(),
+            invocation: None,
+        },
+        &engines,
+        &limits,
+        &Cancel::new(),
+    )
+    .unwrap()
+    .into_value();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(result.records.len(), indices.len());
+    for (position, (record, index)) in result.records.iter().zip(indices).enumerate() {
+        assert_eq!(record.request_index(), RequestIndex::new(index));
+        assert!(matches!(record.value(), TerminalValue::Unsupported(_)));
+        assert_eq!(record.diagnostic().unwrap().cause(), "tool-unavailable");
+        assert_eq!(
+            record.diagnostic_detail().unwrap()["observed_version"],
+            format!("0.0.{position}")
+        );
+    }
 }
 
 fn copy_occurrence(key: &OccurrenceKey, bounds: &Bounds, storage: &StorageBudget) -> OccurrenceKey {

@@ -867,6 +867,9 @@ fn retain_cross_check(
     {
         return Err(AnalyzeReadError::Unsupported(POINTER));
     }
+    if !wire.is_object() {
+        return Err(AnalyzeReadError::Context(POINTER));
+    }
     let check = CrossCheck::deserialize(wire)?;
     let compatible = match certification {
         Certification::Certified => true,
@@ -2081,6 +2084,7 @@ mod cross_check_tests {
             serde_json::json!({"tool": "cvc5", "verdict": "proved"}),
             serde_json::json!({"tool": "z3"}),
             serde_json::json!({"tool": "z3", "verdict": "proved", "version": "4.16.0"}),
+            serde_json::json!(["z3", "proved"]),
             Value::Null,
         ] {
             assert!(
