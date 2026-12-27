@@ -708,7 +708,12 @@ fn induction_engines() -> Engines {
 }
 
 #[test]
-#[trace("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-3", "FR-968-AC-6")]
+#[trace(
+    "FSpec-FR-347-AC-2",
+    "FSpec-FR-347-AC-3",
+    "FR-968-AC-6",
+    "FR-1065-AC-9"
+)]
 fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
     let engines = induction_engines();
     let fixture = induction_fixture(true, true);
@@ -758,7 +763,7 @@ fn induction_evidence_cannot_move_between_repeated_items_or_invocations() {
     ));
     assert!(matches!(
         result.records[7].value(),
-        TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive { .. })
+        TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
     ));
     assert!(matches!(
         result.records[8].value(),
