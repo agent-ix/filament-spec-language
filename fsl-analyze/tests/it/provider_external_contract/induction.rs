@@ -11,13 +11,17 @@ const EXTENT: ExtentClassification = ExtentClassification::Unbounded {
 
 fn induction_fixture(property: bool, base: bool) -> Fixture {
     let property = if property { "x = x" } else { "x != x" };
-    let (package, source) = crate::value_validity_support::package_with_source(&format!(
+    induction_fixture_from_source(&format!(
         "predicate P using v(x: Integer): Boolean {{ {property} }}
          predicate B using v(x: Integer): Boolean {{ {base} }}
          predicate S using v(x: Integer, y: Integer): Boolean {{ false }}
          function O using v(x: Integer): Integer pure {{ 0 }}
          induction I of P {{ base B; step S; order O; }}"
-    ));
+    ))
+}
+
+fn induction_fixture_from_source(declaration: &str) -> Fixture {
+    let (package, source) = crate::value_validity_support::package_with_source(declaration);
     let property = package.checked().functions().callable("P").unwrap();
     let body = package
         .checker_record()
@@ -36,6 +40,129 @@ fn induction_fixture(property: bool, base: bool) -> Fixture {
         package,
         source,
         claim,
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+struct ExactInductionCandidate;
+
+#[cfg(feature = "test-support")]
+impl ExternalProvider for ExactInductionCandidate {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+        output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        use fsl_replay::{InductionEncodingRefusal, InductionQueryPart, SmtEncodingLimits};
+
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                let selection = request
+                    .induction_selection(item.index())
+                    .expect("bounded induction");
+                let limits = SmtEncodingLimits::default();
+                assert!(matches!(
+                    selection.encode(&limits, output, &exec),
+                    Err(InductionEncodingRefusal::Domain),
+                ));
+                let candidate = fsl_replay::encode_exact_induction_candidate(
+                    selection.target(),
+                    &limits,
+                    output,
+                    &exec,
+                )
+                .expect("finite exact induction candidate encodes");
+                let step = std::str::from_utf8(candidate.bytes(InductionQueryPart::Step)).unwrap();
+                assert!(step.starts_with("(set-logic QF_LIA)\n"));
+                let offset = step
+                    .split_once("(= p1 (+ p0 ")
+                    .expect("affine edge")
+                    .1
+                    .split_once(')')
+                    .expect("encoded affine offset")
+                    .0;
+                let offset =
+                    filament_exact::Integer::parse_canonical(offset, exec.bounds(), exec.builder())
+                        .expect("canonical positive offset");
+                let coordinate = candidate
+                    .decode_exact_coordinate(&offset, &exec)
+                    .expect("a checked coordinate lookup");
+                match (selection.obligation().domain(), coordinate) {
+                    (ValueType::Rational(_), Some(Value::Rational(value))) => {
+                        assert_eq!(value.numerator(), &filament_exact::Integer::one());
+                        assert_eq!(value.denominator(), &filament_exact::Integer::from(2_u32));
+                    }
+                    (ValueType::Decimal(_), Some(Value::Decimal(value))) => {
+                        assert_eq!(value.normalized().scale(), 1);
+                    }
+                    (domain, value) => panic!("incorrect inverse for {domain:?}: {value:?}"),
+                }
+                assert!(candidate
+                    .decode_exact_coordinate(&filament_exact::Integer::from(999_u32), &exec)
+                    .expect("coordinate lookup finishes")
+                    .is_none());
+                Ok(selection
+                    .inconclusive_answer()
+                    .expect("the candidate test proposes no verdict"))
+            })
+            .collect()
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+#[trace("FR-1064-AC-12", "FSpec-FR-837-AC-5")]
+fn exact_induction_candidate_keeps_production_gate_closed_and_decodes_original_types() {
+    let descriptor = fsl_route::BackendDescriptor::new(
+        Candidate::new(BackendId::new(EXTERNAL)),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::ValueValidity, Mode::Bounded)],
+        None,
+        None,
+    )
+    .unwrap()
+    .with_induction();
+    let mut engines = Engines::fsl().unwrap();
+    engines
+        .with(
+            Engine::external(
+                descriptor,
+                fsl_analyze::analyze::BackendTool::new("exact-induction-test", "1").unwrap(),
+                Box::new(ExactInductionCandidate),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    for (domain, offset) in [
+        ("Rational[0, 1; 1, 2]", "rational(1, 2)"),
+        ("Decimal[0, 2; 1, 1; exact]", "decimal(1, 1)"),
+    ] {
+        let fixture = induction_fixture_from_source(&format!(
+            "predicate P using v(x: {domain}): Boolean {{ x = x }}
+             predicate B using v(x: {domain}): Boolean {{ true }}
+             predicate S using v(x: {domain}, y: {domain}): Boolean {{ y = x + {offset} }}
+             function O using v(x: {domain}): Integer pure {{ 0 }}
+             induction I of P {{ base B; step S; order O; }}"
+        ));
+        let extent = ExtentClassification::Bounded;
+        let (outcome, _) = both_entries_with_items(
+            &fixture,
+            &engines,
+            extent,
+            false,
+            vec![fixture.item(&engines, extent)],
+        );
+        assert!(matches!(
+            outcome.records[0].value(),
+            TerminalValue::Inconclusive(_)
+        ));
     }
 }
 
