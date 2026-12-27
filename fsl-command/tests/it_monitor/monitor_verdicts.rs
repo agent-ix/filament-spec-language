@@ -65,14 +65,19 @@ fn stream_in(
     std::fs::write(&path, request.to_string()).expect("the request is written");
     let mut lines = records.join("\n");
     lines.push_str("\n{\"end\":true}\n");
+    monitor_request(&path, lines.as_bytes())
+}
+
+/// Run an authored request and its JSONL stream through the native command.
+fn monitor_request(path: &std::path::Path, lines: &[u8]) -> (u8, Value, Vec<Value>) {
     let caller = command::CommandLimits::monitor(command::MonitorPreparationLimits {
         work: 16_777_216,
         storage: 268_435_456,
     });
     let mut events = Vec::new();
     let result = command::monitor(
-        &path,
-        std::io::Cursor::new(lines.into_bytes()).split(b'\n'),
+        path,
+        std::io::Cursor::new(lines).split(b'\n'),
         &mut |event| events.push(event.as_value().clone()),
         MonitorProviders {
             negotiate: &mut crate::negotiation::Fr290,
@@ -157,6 +162,16 @@ fn progress(through: u64, scope: &str) -> String {
     .to_string()
 }
 
+fn assert_admitted_progress(summary: &Value, records: usize, checked: usize, progress: &Value) {
+    assert_eq!(summary["records"], records, "{summary}");
+    assert_eq!(summary["checked"], checked, "{summary}");
+    assert_eq!(summary["refused"], 0, "{summary}");
+    let retained = &summary["ledger"]["entries"][0];
+    for field in ["watermark", "completeness", "scope", "execution"] {
+        assert_eq!(retained[field], progress[field], "{summary}");
+    }
+}
+
 const EVENTS: &str = "filament.temporal.event-position.false-extension/v1";
 const TIMESTAMPED: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
@@ -236,19 +251,37 @@ fn answered(profile: &str) -> String {
     )
 }
 
-/// FR-643-AC-16: a satisfied `on each` rule is pending while observations
-/// arrive, never settles at a step, and succeeds only once the scope is closed and the records are complete through
-/// the window of the newest position.
+/// A whole event-position success requires both closures and coverage of
+/// admitted records. A later watermark supplies no new positions.
 #[trace("FR-643-AC-16")]
 #[test]
 fn a_satisfied_on_each_rule_succeeds_only_over_a_closed_scope() {
-    for (through, scope, expected) in [
-        (5, "open", "pending"),
-        (4, "closed", "pending"),
-        (5, "closed", "success"),
+    for (watermark, complete, scope, execution, scope_closed_first, expected) in [
+        (5, true, "open", "closed", false, "pending"),
+        (5, true, "closed", "open", false, "pending"),
+        (5, false, "closed", "closed", false, "pending"),
+        (0, true, "closed", "closed", false, "success"),
+        (5, true, "closed", "closed", false, "success"),
+        (5, true, "closed", "closed", true, "success"),
     ] {
+        let completeness = if complete {
+            json!({"complete": {"through": watermark}})
+        } else {
+            json!("incomplete")
+        };
+        let progress = json!({"watermark": watermark, "completeness": completeness,
+            "scope": scope, "execution": execution});
+        let mut records = vec![record(1, 1, false, None)];
+        if scope_closed_first {
+            records.push(
+                json!({"progress": {"watermark": 0, "completeness": {"complete": {"through": 0}},
+                    "scope": "closed", "execution": "open"}})
+                .to_string(),
+            );
+        }
+        records.push(json!({"progress": progress}).to_string());
         let directory = tempfile::tempdir().expect("a private working directory");
-        let (_, document, events) = stream_in(
+        let (exit, document, events) = stream_in(
             directory.path(),
             &answered(EVENTS),
             "Answered",
@@ -257,24 +290,148 @@ fn a_satisfied_on_each_rule_succeeds_only_over_a_closed_scope() {
                 "binding": {"profile": EVENTS, "clock": "c",
                     "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
             json!({}),
-            &[record(1, 1, false, None), progress(through, scope)],
+            &records,
         );
+        assert_eq!(exit, 0, "{document}");
+        assert_admitted_progress(&document, records.len() + 1, 1, &progress);
         assert_eq!(
             document["clauses"][0]["category"], expected,
-            "{through} {scope} {document}"
+            "{progress} {document}"
         );
-        // The observation's step is pending: a later position may still
-        // activate the rule. The progress step writes an event only where it
-        // changes the status, reporting the batch result over the records so
-        // far, and no step settles the clause.
         assert_eq!(events[0]["category"], "pending", "{events:?}");
-        let last = events.last().expect("the observation writes a step event");
-        assert_eq!(last["category"], expected, "{events:?}");
+        let (last, earlier) = events
+            .split_last()
+            .expect("the observation writes a step event");
         assert!(
-            events.iter().all(|event| event["settled"] == false),
+            earlier.iter().all(|event| event["settled"] == false),
             "{events:?}"
         );
+        assert_eq!(last["category"], expected, "{events:?}");
+        let settled = expected == "success";
+        assert_eq!(last["settled"], settled, "{events:?}");
+        assert_eq!(document["clauses"][0]["settled"], settled, "{document}");
+        if settled {
+            assert_eq!(
+                last["settlement"]["step"],
+                records.len().to_string(),
+                "{events:?}"
+            );
+            assert_eq!(last["settlement"]["trigger"], "decided", "{events:?}");
+            assert_eq!(last["settlement"]["basis"], "closed-scope", "{events:?}");
+            assert_eq!(last["settlement"]["horizon"], "0", "{events:?}");
+        }
     }
+}
+
+/// PLAT-3309 S4 positive1, as delivered in QSL-5005. The complete closure
+/// assertion makes the lone answered activation conclusive.
+#[trace("FR-643-AC-16")]
+#[test]
+fn a_complete_closed_event_stream_settles_the_answered_capture() {
+    const SOURCE: &str = r#"language "ix:native" edition "1-draft";
+profile t = "filament.temporal.event-position.false-extension/v1";
+record Event { id: Int[0, 10001]; start: Boolean; answer: Boolean; }
+temporal Check using t over (r: Event) clock "records" on each (e: Event) when (e.start) { capture saved: Int[0, 10001] = e.id; eventually[0,20001] holds(r.answer and r.id = saved) }
+"#;
+    const REQUEST: &str = r#"{
+      "format": "native-monitor/1",
+      "request": {
+        "models": [],
+        "program": {"source": {"file": "case.fsl", "authority": "wind-reference-lab",
+          "identity": "case.fsl", "document": "Stress", "formal_revision": 1}},
+        "clauses": [{"name": "Check"}],
+        "clocks": {"records": {"kind": "event_position", "sequence_authority": "wind-stress-events"}},
+        "trace": {"kind": "progressed", "lower_boundary": "authoritative-origin", "binding": {
+          "profile": "filament.temporal.event-position.false-extension/v1", "clock": "records",
+          "parameters": {"kind": "event_position", "sequence_authority": "wind-stress-events"}}}
+      }
+    }"#;
+    const INPUT: &str = r#"{"observation":{"sample":{"id":{"integer":"1"},"start":{"boolean":true},"answer":{"boolean":false}}}}
+{"observation":{"sample":{"id":{"integer":"1"},"start":{"boolean":false},"answer":{"boolean":true}}}}
+{"progress":{"watermark":1,"completeness":{"complete":{"through":1}},"scope":"closed","execution":"closed"}}
+{"end":true}
+"#;
+    let directory = tempfile::tempdir().expect("a private working directory");
+    std::fs::write(directory.path().join("case.fsl"), SOURCE).expect("the Lab source is written");
+    let path = directory.path().join("request.json");
+    std::fs::write(&path, REQUEST).expect("the Lab request is written");
+    let progress = json!({"watermark": 1, "completeness": {"complete": {"through": 1}},
+        "scope": "closed", "execution": "closed"});
+    let (exit, summary, events) = monitor_request(&path, INPUT.as_bytes());
+    assert_eq!(exit, 0, "{summary}");
+    assert_admitted_progress(&summary, 4, 2, &progress);
+    assert_eq!(
+        summary["clauses"].as_array().map(Vec::len),
+        Some(1),
+        "{summary}"
+    );
+    let clause = &summary["clauses"][0];
+    assert_eq!(clause["clause"], "Check", "{summary}");
+    assert_eq!(clause["category"], "success", "{summary}");
+    assert_eq!(clause["settled"], true, "{summary}");
+    assert_eq!(clause["breaches"], 0, "{summary}");
+    assert_eq!(clause["breaches_complete"], true, "{summary}");
+    assert_eq!(clause["settlement"]["step"], "3", "{summary}");
+    assert_eq!(clause["settlement"]["trigger"], "decided", "{summary}");
+    assert_eq!(clause["settlement"]["basis"], "closed-scope", "{summary}");
+    assert_eq!(clause["settlement"]["horizon"], "1", "{summary}");
+    let (deciding_event, observations) = events.split_last().expect("progress settles the clause");
+    assert_eq!(observations[0]["category"], "pending", "{events:?}");
+    assert!(
+        observations.iter().all(|event| event["settled"] == false),
+        "{events:?}"
+    );
+    assert_eq!(deciding_event["record"], 2, "{events:?}");
+    assert_eq!(deciding_event["category"], "success", "{events:?}");
+    assert_eq!(deciding_event["settled"], true, "{events:?}");
+    assert_eq!(
+        deciding_event["settlement"], clause["settlement"],
+        "{events:?}"
+    );
+
+    let wrong_id = INPUT.replace(
+        r#""id":{"integer":"1"},"start":{"boolean":false}"#,
+        r#""id":{"integer":"2"},"start":{"boolean":false}"#,
+    );
+    let (exit, summary, _) = monitor_request(&path, wrong_id.as_bytes());
+    assert_eq!(exit, 10, "{summary}");
+    assert_admitted_progress(&summary, 4, 2, &progress);
+    assert_eq!(
+        summary["clauses"].as_array().map(Vec::len),
+        Some(1),
+        "{summary}"
+    );
+    let violation = &summary["clauses"][0];
+    assert_eq!(violation["clause"], "Check", "{summary}");
+    assert_eq!(violation["category"], "violation", "{summary}");
+    assert_eq!(violation["breaches"], 1, "{summary}");
+    assert_eq!(violation["breaches_complete"], true, "{summary}");
+
+    let mut observations = INPUT.lines();
+    let start = observations.next().expect("the start record");
+    let answer = observations.next().expect("the answer record");
+    let prior = json!({"watermark": 0, "completeness": {"complete": {"through": 0}},
+        "scope": "open", "execution": "open"});
+    let too_short = json!({"watermark": 1, "completeness": {"complete": {"through": 0}},
+        "scope": "closed", "execution": "closed"});
+    let short_input = format!(
+        "{start}\n{}\n{answer}\n{}\n{{\"end\":true}}\n",
+        json!({"progress": prior}),
+        json!({"progress": too_short}),
+    );
+    let (exit, summary, events) = monitor_request(&path, short_input.as_bytes());
+    assert_eq!(exit, 20, "{summary}");
+    assert_admitted_progress(&summary, 5, 2, &prior);
+    assert!(
+        events.iter().all(|event| event["settled"] == false),
+        "{events:?}"
+    );
+    let refused = &summary["clauses"][0];
+    assert_eq!(refused["settled"], false, "{summary}");
+    let refusal = &refused["disposition"]["refusal"];
+    assert_eq!(refusal["code"], "invalid_runtime_input", "{summary}");
+    assert_eq!(refusal["cause"], "invalid-value", "{summary}");
+    assert_eq!(refusal["fields"]["member"], "completeness", "{summary}");
 }
 
 /// FR-501-AC-33: completeness must reach the last observation and the window
