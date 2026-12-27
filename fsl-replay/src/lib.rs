@@ -1284,7 +1284,7 @@ pub use model_check::hyper_smt_outcome::{
     HyperProductIdentity, HyperQueryRequest, HyperSmtOutcome, HyperSmtResult, ProductMember,
     SmtMethod,
 };
-pub use model_check::hyper_smt_query::{encode_hyper_query, HyperQuery};
+pub use model_check::hyper_smt_query::{encode_hyper_query, encode_hyper_query_in, HyperQuery};
 pub use spine::compile::{CompileRequest, CompileUnit};
 pub use spine::EmittedUnit;
 /// The SMT replay API for HP-2 products, kept together as the replay module's

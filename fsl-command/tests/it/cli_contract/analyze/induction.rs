@@ -6,7 +6,7 @@ use fsl_analyze::analyze::BackendTool;
 use fsl_analyze::provider::{ExternalProvider, ProviderAnswer, ProviderRequest};
 use fsl_command::command::{self, AnalyzeReadContext, AnalyzeReadLimits, CommandLimits};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
-use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+use fsl_route::{BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty};
 use std::sync::{Arc, OnceLock};
 
 const BACKEND: &str = "inductive-values";
@@ -163,7 +163,7 @@ fn induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
         None,
     )
     .unwrap()
-    .with_induction();
+    .with_obligation_forms([ObligationForm::Induction]);
     Engine::external(
         descriptor,
         BackendTool::new(BACKEND, "1").unwrap(),

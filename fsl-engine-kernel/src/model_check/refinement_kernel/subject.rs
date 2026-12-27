@@ -84,6 +84,29 @@ impl<S: InitialStream<ModelSimState, ExpansionFailure>>
     }
 }
 
+/// Give each mapped abstract population its checked concrete source's universe.
+///
+/// # Errors
+/// [`SubjectRefusal::NoUniverse`] when a mapped concrete population has no
+/// universe in the admitted subject.
+pub fn abstract_universes(
+    refinement: &dyn RefinementRead,
+    concrete: &[PopulationUniverse],
+) -> Result<Vec<PopulationUniverse>, SubjectRefusal> {
+    super::read::population_mappings(refinement)
+        .map(|row| {
+            concrete
+                .iter()
+                .find(|universe| &universe.population == row.concrete_population())
+                .map(|universe| PopulationUniverse {
+                    population: row.abstract_population().clone(),
+                    keys: universe.keys.clone(),
+                })
+                .ok_or(SubjectRefusal::NoUniverse)
+        })
+        .collect()
+}
+
 #[implements("FR-940-AC-61")]
 /// Open the concrete and abstract model systems for one refinement subject.
 pub fn open_systems_inner<'a>(
@@ -103,19 +126,7 @@ pub fn open_systems_inner<'a>(
     }
     let (concrete_model, abstract_model) =
         subject_models(refinement).ok_or(SubjectRefusal::NoModels)?;
-    let universes = super::read::population_mappings(refinement)
-        .map(|row| {
-            concrete
-                .universes
-                .iter()
-                .find(|universe| &universe.population == row.concrete_population())
-                .map(|universe| PopulationUniverse {
-                    population: row.abstract_population().clone(),
-                    keys: universe.keys.clone(),
-                })
-                .ok_or(SubjectRefusal::NoUniverse)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let universes = abstract_universes(refinement, &concrete.universes)?;
     let mut concrete_request = concrete.clone();
     concrete_request
         .input

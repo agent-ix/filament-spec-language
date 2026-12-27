@@ -2,10 +2,17 @@
 //! FR-280's in-process provider boundary over the same admitted analyze request.
 
 mod emission;
+mod hyper;
 mod induction;
+mod refinement;
+mod temporal;
 mod value;
 pub(crate) use emission::{
     emit_selected, emit_selected_for_analysis, package_provision_for_analysis,
+};
+pub(crate) use hyper::item as hyper_smt_item;
+pub use hyper::{
+    BoundHyperSmt, HyperSmtFailure, HyperSmtInvocationEvidence, HyperSmtQuery, HyperSmtSelection,
 };
 pub(crate) use induction::RetainedAuthoredInduction;
 pub use induction::{
@@ -14,6 +21,14 @@ pub use induction::{
     InductionInvocationEvidence, InductionQueries, InductionQueryPart, InductionSelection,
     InductionSelectionRefusal,
 };
+pub(crate) use refinement::item as refinement_smt_item;
+pub use refinement::{
+    RefinementSmtFailure, RefinementSmtInvocationEvidence, RefinementSmtQuery,
+    RefinementSmtSelection,
+};
+pub(crate) use temporal::item as temporal_smt_item;
+pub(crate) use temporal::unsupported as unsupported_temporal_smt_form;
+pub use temporal::{TemporalSmtAnswerRefusal, TemporalSmtFailure, TemporalSmtSelection};
 
 use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
@@ -27,7 +42,7 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordCrossCheck;
 use fsl_replay::CertificationPolicy;
 use fsl_replay::ToolFailure;
-use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
+use fsl_replay::{DeclineCode, ProofRefusalCause, SolverStatus, TerminalRecord};
 pub use fsl_replay::{
     HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, OptionRefusal,
     UnsupportedConstruct,
@@ -590,12 +605,14 @@ impl WorkPackage<'_> {
 /// build its query, and what a reported counterexample is replayed at.
 pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
+    batch: std::sync::Arc<()>,
     package: PackageBytes<'r>,
     graph: &'r WireGraph,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
     /// Caller's explicit case ceiling for each value item, by local index.
     value_max_cases: BTreeMap<RequestIndex, std::num::NonZeroU64>,
+    smt_run: Vec<fsl_replay::SmtRunLimits>,
     /// Original native checker ceilings for selected induction items.
     induction_check: BTreeMap<RequestIndex, fsl_replay::CertificateCheckLimits>,
     manifest: Vec<&'r BackendDescriptor>,
@@ -665,9 +682,144 @@ impl<'r> ProviderRequest<'r> {
         self.descriptor.id()
     }
 
+    /// Report an existing FR-272 tool diagnostic for a supported linked SMT item.
+    /// An executable that did not run contributes no execution accounting.
+    #[implements("FSpec-FR-331-AC-102")]
+    pub fn smt_tool_unavailable(
+        &self,
+        index: RequestIndex,
+        cause: SmtToolUnavailable,
+        cross_check: Option<fsl_replay::CrossCheckRun>,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        self.smt_tool_refusal(index, cause, None, cross_check)
+    }
+
+    /// Report launch-time loss after an earlier query of this item started
+    /// with the checked primary tool. The earlier tool remains in accounting.
+    #[implements("FSpec-FR-331-AC-102")]
+    pub fn smt_tool_lost_after_queries(
+        &self,
+        index: RequestIndex,
+        prior_tool: crate::analyze::BackendTool,
+        cross_check: Option<fsl_replay::CrossCheckRun>,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        if prior_tool.name() != "cvc5" {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        self.smt_tool_refusal(
+            index,
+            SmtToolUnavailable::ToolLost,
+            Some(prior_tool),
+            cross_check,
+        )
+    }
+
+    fn smt_tool_refusal(
+        &self,
+        index: RequestIndex,
+        cause: SmtToolUnavailable,
+        prior_tool: Option<crate::analyze::BackendTool>,
+        cross_check: Option<fsl_replay::CrossCheckRun>,
+    ) -> Result<ProviderAnswer, TemporalSmtAnswerRefusal> {
+        let Some(item) = self
+            .items
+            .get(index.get())
+            .filter(|_| self.linked_smt_target(index))
+        else {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        };
+        let mut answer = ProviderAnswer::new(index, item.kind(), ProviderVerdict::Unknown)?;
+        if let Some(tool) = &prior_tool {
+            answer.set_tool(tool.clone())?;
+        }
+        answer.smt_tool_unavailable = Some(SmtToolRefusal {
+            index,
+            cause,
+            prior_tool,
+        });
+        answer.cross_check = cross_check;
+        Ok(answer)
+    }
+
+    fn linked_smt_target(&self, index: RequestIndex) -> bool {
+        self.descriptor.origin() == fsl_route::ProviderOrigin::Linked
+            && !self.descriptor.obligation_forms().is_empty()
+            && matches!(
+                self.targets.get(index.get()),
+                Some(
+                    ProviderTarget::Value(_)
+                        | ProviderTarget::Temporal(_)
+                        | ProviderTarget::Refinement(_)
+                        | ProviderTarget::Hyper(_)
+                )
+            )
+    }
+
+    /// Attribute an actual started Z3 query to this linked provider answer.
+    /// Pass the tool version confirmed by both probes for the original
+    /// attempt. The accounting member is installed at result admission.
+    ///
+    /// # Errors
+    /// Refuses a nonmatching answer, unsupported provider or non-Z3 tool.
+    #[implements("FR-950-AC-7")]
+    pub fn attach_smt_cross_check_tool(
+        &self,
+        index: RequestIndex,
+        answer: &mut ProviderAnswer,
+        tool: crate::analyze::BackendTool,
+    ) -> Result<(), TemporalSmtAnswerRefusal> {
+        use fsl_replay::outcome::accounting::AccountingSettlement;
+
+        if self.descriptor.party() != ProviderParty::FirstParty
+            || !self.linked_smt_target(index)
+            || self.items.get(index.get()).map(RequirementItem::kind) != Some(answer.kind)
+            || answer.smt_cross_check_tool.is_some()
+            || answer.accounting.cross_check_tool().is_some()
+            || fsl_replay::SmtCrossCheckTool::from_name(tool.name()).is_none()
+        {
+            return Err(TemporalSmtAnswerRefusal::Association);
+        }
+        answer
+            .accounting
+            .validate_identity(index, AccountingSettlement::Result)?;
+        answer.smt_cross_check_tool = Some(SmtCrossCheckToolAttribution {
+            batch: std::sync::Arc::clone(&self.batch),
+            index,
+            tool,
+        });
+        Ok(())
+    }
+
+    #[implements("FR-950-AC-7")]
+    fn admit_smt_cross_check_tool(
+        &self,
+        index: RequestIndex,
+        answer: &mut ProviderAnswer,
+    ) -> Result<(), fsl_replay::outcome::accounting::AccountingError> {
+        use fsl_replay::outcome::accounting::AccountingError;
+
+        if answer.accounting.cross_check_tool().is_some() {
+            return Err(AccountingError::CrossCheckTool);
+        }
+        if let Some(attribution) = answer.smt_cross_check_tool.take() {
+            if attribution.index != index || !std::sync::Arc::ptr_eq(&attribution.batch, &self.batch)
+            {
+                return Err(AccountingError::CrossCheckTool);
+            }
+            answer.accounting.set_cross_check_tool(attribution.tool)?;
+        }
+        Ok(())
+    }
+
     /// The caller's FSpec FR-462 limits for this provider.
     pub fn limits(&self) -> ProviderLimits {
         self.limits
+    }
+
+    /// The selected item's FR-315 run limits in the existing provider-local
+    /// request index space.
+    pub fn smt_run_limits(&self, index: RequestIndex) -> Option<fsl_replay::SmtRunLimits> {
+        self.smt_run.get(index.get()).copied()
     }
 
     /// The provider deadline: FR-331 `request.deadline_ms`.
@@ -1004,7 +1156,7 @@ pub fn settle_scalar_smt_query(
                 });
             };
             let (assignment, assignment_storage) =
-                match decode_scalar_model(selection, model, exec)? {
+                match decode_scalar_model(selection, query, model, exec)? {
                     Ok(assignment) => assignment,
                     Err(failure) => {
                         if matches!(&failure, ScalarSmtModelFailure::Cancelled) {
@@ -1091,6 +1243,9 @@ fn settle_scalar_smt_unsat(
 ) -> Result<ScalarQuerySettlement, Stop> {
     use crate::value_check::{ValueOutcome, ValueRefusal};
 
+    if query.operation() == fsl_replay::ScalarSmtOperation::IntegerSetUniversal {
+        return settle_universal_smt_unsat(selection, query, z3, exec);
+    }
     let demand = crate::value_check::check_proved_value_target(
         selection.target(),
         selection.case_budget(),
@@ -1114,6 +1269,44 @@ fn settle_scalar_smt_unsat(
         Err(ValueRefusal::KernelStop(stop)) => return Err(stop),
         Err(ValueRefusal::Fault(_)) => ScalarQueryInconclusiveCause::ReplayFault,
         Ok(_) | Err(ValueRefusal::Unsupported(..)) => ScalarQueryInconclusiveCause::ReplayParity,
+    };
+    Ok(ScalarQuerySettlement::Inconclusive { cause, z3 })
+}
+
+#[implements("FR-1065-AC-11")]
+fn settle_universal_smt_unsat(
+    selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
+    z3: Option<fsl_replay::SolverStatus>,
+    exec: &mut EvalContext<'_>,
+) -> Result<ScalarQuerySettlement, Stop> {
+    use fsl_replay::value_check::ValueCheckVerdict;
+
+    let target = selection.target();
+    let demand = query.singleton_demand(target, exec)?;
+    let Some(singleton) = demand else {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::DemandUnestablished,
+            z3,
+        });
+    };
+    let limit = selection.case_budget().get();
+    let verdict = target.evaluate_with_case_budget(&[singleton], exec, limit);
+    if let Some(source) = exec.bounds().cancel().cause() {
+        return Ok(ScalarQuerySettlement::Inconclusive {
+            cause: ScalarQueryInconclusiveCause::Cancelled(source),
+            z3,
+        });
+    }
+    let cause = match verdict {
+        Ok((ValueCheckVerdict::Holds, _)) => return Ok(ScalarQuerySettlement::Proved { z3 }),
+        Ok((ValueCheckVerdict::CaseLimit, _)) => {
+            ScalarQueryInconclusiveCause::DemandCaseLimit(limit)
+        }
+        Ok((ValueCheckVerdict::Stopped(stop), _)) => ScalarQueryInconclusiveCause::Stopped(stop),
+        Ok((ValueCheckVerdict::Violated(_), _)) => ScalarQueryInconclusiveCause::ReplayParity,
+        Ok(_) => ScalarQueryInconclusiveCause::DemandUnestablished,
+        Err(_) => ScalarQueryInconclusiveCause::ReplayFault,
     };
     Ok(ScalarQuerySettlement::Inconclusive { cause, z3 })
 }
@@ -1348,24 +1541,48 @@ enum ScalarSexp<'a> {
 
 fn decode_scalar_model(
     selection: &ScalarQuerySelection<'_, '_>,
+    query: &fsl_replay::ScalarSmtQuery,
     bytes: &[u8],
     exec: &EvalContext<'_>,
 ) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
-    let result = decode_parameter_model(selection.target().parameters(), bytes, false, exec)?;
-    if let Ok((assignment, _)) = &result {
-        if !selection.target().admits(assignment) {
+    let target = selection.target();
+    let singleton = query.operation() == fsl_replay::ScalarSmtOperation::IntegerSetUniversal;
+    let shape = if singleton {
+        ModelShape::SetElement
+    } else {
+        ModelShape::Parameters
+    };
+    let (mut assignment, storage) =
+        match decode_parameter_model(target.parameters(), bytes, shape, exec)? {
+            Ok(found) => found,
+            Err(failure) => return Ok(Err(failure)),
+        };
+    if singleton {
+        let Some(element) = assignment.pop() else {
+            return Ok(Err(ScalarSmtModelFailure::MissingParameter));
+        };
+        let Some(value) = query.singleton_witness(target, element, exec)? else {
             return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
-        }
+        };
+        assignment.push(value);
     }
-    Ok(result)
+    if !target.admits(&assignment) {
+        return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
+    }
+    Ok(Ok((assignment, storage)))
 }
 
-fn decode_parameter_model(
-    parameters: &[fsl_replay::value_check::TargetParameter],
-    bytes: &[u8],
-    exact_integer_symbols: bool,
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ModelShape {
+    Parameters,
+    ExactIntegers,
+    SetElement,
+}
+
+fn read_smt_model<'a>(
+    bytes: &'a [u8],
     exec: &EvalContext<'_>,
-) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
+) -> Result<Result<(Vec<ScalarSexp<'a>>, StorageLease), ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
         return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
     }
@@ -1378,7 +1595,7 @@ fn decode_parameter_model(
         return Ok(Err(ScalarSmtModelFailure::TooComplex));
     };
     let tree_bytes = node_bound.saturating_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3);
-    let _tree_storage = exec.builder().reserve(tree_bytes as u64)?;
+    let tree_storage = exec.builder().reserve(tree_bytes as u64)?;
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
@@ -1402,11 +1619,42 @@ fn decode_parameter_model(
         Err(ScalarSmtModelFailure::ExecutionStopped(stop)) => return Err(stop),
         Err(failure) => return Ok(Err(failure)),
     };
-    let ScalarSexp::List(entries) = root else {
+    let ScalarSexp::List(mut entries) = root else {
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
     };
-    let is_model = matches!(entries.first(), Some(ScalarSexp::Atom("model")));
-    let entries = entries.into_iter().skip(if is_model { 1 } else { 0 });
+    if matches!(entries.first(), Some(ScalarSexp::Atom("model"))) {
+        entries.remove(0);
+    }
+    Ok(Ok((entries, tree_storage)))
+}
+
+fn model_definition<'a, 'r>(
+    entry: &'r ScalarSexp<'a>,
+) -> Option<(&'a str, Option<&'a str>, &'r ScalarSexp<'a>)> {
+    let ScalarSexp::List(pair) = entry else {
+        return None;
+    };
+    match pair.as_slice() {
+        [ScalarSexp::Atom(name), value] => Some((*name, None, value)),
+        [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
+            if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
+        {
+            Some((*name, Some(*sort), value))
+        }
+        _ => None,
+    }
+}
+
+fn decode_parameter_model(
+    parameters: &[fsl_replay::value_check::TargetParameter],
+    bytes: &[u8],
+    shape: ModelShape,
+    exec: &EvalContext<'_>,
+) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
+    let (entries, _tree_storage) = match read_smt_model(bytes, exec)? {
+        Ok(model) => model,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let assignment_bytes = parameters
         .len()
         .saturating_mul(std::mem::size_of::<Value>());
@@ -1414,19 +1662,10 @@ fn decode_parameter_model(
     let _seen_storage = exec.builder().reserve(parameters.len() as u64)?;
     let mut assignment = Vec::with_capacity(parameters.len());
     let mut seen = vec![false; parameters.len()];
-    for entry in entries {
+    for entry in &entries {
         exec.bounds().poll()?;
-        let ScalarSexp::List(pair) = entry else {
+        let Some((name, sort, value_sexp)) = model_definition(entry) else {
             return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
-        };
-        let (name, sort, value_sexp) = match pair.as_slice() {
-            [ScalarSexp::Atom(name), value] => (*name, None, value),
-            [ScalarSexp::Atom("define-fun"), ScalarSexp::Atom(name), ScalarSexp::List(args), ScalarSexp::Atom(sort), value]
-                if args.is_empty() && matches!(*sort, "Int" | "Bool") =>
-            {
-                (*name, Some(*sort), value)
-            }
-            _ => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
         };
         let Some(index) = name.strip_prefix('p').and_then(|n| n.parse::<usize>().ok()) else {
             return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
@@ -1434,7 +1673,7 @@ fn decode_parameter_model(
         if index >= parameters.len() {
             return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
         }
-        if exact_integer_symbols {
+        if shape != ModelShape::Parameters {
             if name != format!("p{index}") {
                 return Ok(Err(ScalarSmtModelFailure::UnknownParameter));
             }
@@ -1449,15 +1688,18 @@ fn decode_parameter_model(
             Ok(value) => value,
             Err(failure) => return Ok(Err(failure)),
         };
-        match (parameters[index].domain(), &value) {
-            (fsl_replay::value_check::ParameterDomain::Boolean, Value::Boolean(_))
-            | (fsl_replay::value_check::ParameterDomain::Unbounded, Value::Integer(_))
-            | (fsl_replay::value_check::ParameterDomain::Integers(Some(_)), Value::Integer(_)) => {}
-            (fsl_replay::value_check::ParameterDomain::Integers(None), _) => {
+        use fsl_replay::value_check::ParameterDomain;
+        match (shape, parameters[index].domain(), &value) {
+            (ModelShape::SetElement, _, Value::Integer(_))
+            | (ModelShape::Parameters, ParameterDomain::Boolean, Value::Boolean(_))
+            | (
+                _,
+                ParameterDomain::Unbounded | ParameterDomain::Integers(Some(_)),
+                Value::Integer(_),
+            ) => {}
+            (_, ParameterDomain::Integers(None), _) => {
                 return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
             }
-            (_, Value::Boolean(_)) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
-            (_, Value::Integer(_)) => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
             _ => return Ok(Err(ScalarSmtModelFailure::WrongSort)),
         }
         seen[index] = true;
@@ -1570,6 +1812,19 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
             }
         }
         let start = self.offset;
+        if self.text.as_bytes()[start] == b'|' {
+            self.offset += 1;
+            while self.offset < self.text.len() {
+                self.bounds
+                    .poll()
+                    .map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+                self.offset += 1;
+                if self.text.as_bytes()[self.offset - 1] == b'|' {
+                    return Ok(Some(ScalarSexp::Atom(&self.text[start..self.offset])));
+                }
+            }
+            return Err(ScalarSmtModelFailure::TooComplex);
+        }
         while self.offset < self.text.len()
             && !self.text.as_bytes()[self.offset].is_ascii_whitespace()
             && !matches!(self.text.as_bytes()[self.offset], b'(' | b')')
@@ -1619,6 +1874,23 @@ pub enum ProviderTarget<'r> {
     Value(&'r ValueTarget<'r>),
     /// An operation-contract claim selected by FR-485.
     Contract(&'r fsl_replay::contract_check::ContractClaim),
+    /// An authored temporal formula over its already selected model subject.
+    Temporal(&'r TemporalSmtSelection<'r>),
+    /// A checked model refinement with its concrete and abstract subjects.
+    Refinement(&'r RefinementSmtSelection<'r>),
+    /// A checked universal two-run item over the exact selected subjects.
+    Hyper(&'r HyperSmtSelection<'r>),
+}
+
+impl ProviderTarget<'_> {
+    fn temporal_projection(&self) -> Option<&temporal::TemporalProviderItem<'_>> {
+        match self {
+            Self::Temporal(selected) => Some(selected.projection()),
+            Self::Refinement(selected) => Some(selected.projection()),
+            Self::Hyper(selected) => Some(selected.projection()),
+            _ => None,
+        }
+    }
 }
 
 /// The members of a `composition` provider item beside its claim (FSpec
@@ -1679,6 +1951,9 @@ impl ProviderTarget<'_> {
             Self::Value(target) => target.claim(),
             Self::Contract(target) => target.claim(),
             Self::Composition(target) => target.claim(),
+            Self::Temporal(target) => target.claim(),
+            Self::Refinement(target) => &target.projection().item.claim,
+            Self::Hyper(target) => &target.projection().item.claim,
         }
     }
 }
@@ -1799,7 +2074,7 @@ fn provider_wire_storage_bound(
     package: PackageBytes<'_>,
     dependencies: &[fsl_replay::HybridProcessDependency],
     items: &[RequirementItem],
-    compositions: usize,
+    projected_rows: usize,
     bounds: &filament_exact::Bounds,
 ) -> Result<u64, filament_exact::Stop> {
     fn add(total: &mut u64, amount: u64) -> Result<(), filament_exact::Stop> {
@@ -1838,9 +2113,9 @@ fn provider_wire_storage_bound(
         .text_input_bytes
         .checked_mul(6)
         .ok_or_else(provider_capacity_stop)?;
-    // A composition item also writes its components' premises and
-    // assumptions, whose size is not read from the item.
-    for _ in 0..compositions {
+    // The checked temporal projection and composition premises can carry
+    // subject identities and proof bounds beyond the base requirement row.
+    for _ in 0..projected_rows {
         add(&mut total, text_json)?;
         add(&mut total, integer_text)?;
     }
@@ -2059,6 +2334,12 @@ fn request_item_wire(
                 serde_json::json!(composition.assumptions()),
             );
         }
+        if let Some(temporal) = target.temporal_projection() {
+            members.insert(
+                "temporal".to_owned(),
+                temporal.wire(graph, bounds, storage)?,
+            );
+        }
     }
     Ok(wire)
 }
@@ -2186,6 +2467,11 @@ pub enum ProviderPluginInput {
 #[derive(Debug)]
 pub struct ProviderAnswer {
     induction: Option<induction::Evidence>,
+    temporal_smt: Option<Box<temporal::Contribution>>,
+    refinement_smt: Option<Box<refinement::Contribution>>,
+    hyper_smt: Option<Box<hyper::Contribution>>,
+    smt_tool_unavailable: Option<SmtToolRefusal>,
+    smt_cross_check_tool: Option<SmtCrossCheckToolAttribution>,
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
@@ -2193,6 +2479,77 @@ pub struct ProviderAnswer {
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
     _storage: Option<StorageLease>,
     _assignment_storage: Option<StorageLease>,
+}
+
+#[derive(Debug)]
+struct SmtCrossCheckToolAttribution {
+    batch: std::sync::Arc<()>,
+    index: RequestIndex,
+    tool: crate::analyze::BackendTool,
+}
+
+#[derive(Debug)]
+struct SmtToolRefusal {
+    index: RequestIndex,
+    cause: SmtToolUnavailable,
+    prior_tool: Option<crate::analyze::BackendTool>,
+}
+
+/// Why the linked primary SMT executable produced no query execution.
+#[derive(Debug)]
+pub enum SmtToolUnavailable {
+    /// The configured primary executable was unavailable at a probe.
+    MissingTool,
+    /// A selection or final version probe failed or exhausted its own limit.
+    ProbeFailed,
+    /// The probe printed a version outside the qualified list.
+    VersionUnlisted {
+        /// The exact version observation.
+        observed_version: String,
+    },
+    /// The final probe did not confirm the admitted version.
+    VersionMismatch {
+        /// The selection probe's exact observation.
+        expected_version: String,
+        /// The final probe's exact observation.
+        observed_version: String,
+    },
+    /// The executable was lost during launch after both probes passed.
+    ToolLost,
+    /// The host could not enforce the required memory ceiling.
+    MemoryEnforcementUnavailable,
+}
+
+impl SmtToolUnavailable {
+    fn terminal(self, index: RequestIndex, kind: Capability, backend: BackendId) -> TerminalRecord {
+        let mut detail = serde_json::Map::from_iter([
+            ("kind".to_owned(), capability_wire(kind).into()),
+            ("backend".to_owned(), backend.as_str().into()),
+        ]);
+        let lost = matches!(self, Self::ToolLost);
+        match self {
+            Self::MissingTool | Self::ToolLost => {
+                detail.insert("absent".to_owned(), "cvc5".into());
+            }
+            Self::ProbeFailed => {
+                detail.insert("reason".to_owned(), "version-probe-failed".into());
+            }
+            Self::VersionUnlisted { observed_version } => {
+                detail.insert("observed_version".to_owned(), observed_version.into());
+            }
+            Self::VersionMismatch {
+                expected_version,
+                observed_version,
+            } => {
+                detail.insert("expected_version".to_owned(), expected_version.into());
+                detail.insert("observed_version".to_owned(), observed_version.into());
+            }
+            Self::MemoryEnforcementUnavailable => {
+                detail.insert("reason".to_owned(), "memory-enforcement-unavailable".into());
+            }
+        }
+        TerminalRecord::linked_tool_unavailable(index, backend, detail, lost)
+    }
 }
 
 impl ProviderAnswer {
@@ -2208,6 +2565,11 @@ impl ProviderAnswer {
             kind,
             verdict,
             induction: None,
+            temporal_smt: None,
+            refinement_smt: None,
+            hyper_smt: None,
+            smt_tool_unavailable: None,
+            smt_cross_check_tool: None,
             plugin: None,
             cross_check: None,
             _storage: None,
@@ -2239,6 +2601,25 @@ impl ProviderAnswer {
     fn with_cross_check(mut self, cross_check: fsl_replay::CrossCheckRun) -> Self {
         self.cross_check = Some(cross_check);
         self
+    }
+
+    /// Retain the actual tool that produced this item's result in its
+    /// existing accounting record.
+    pub fn set_tool(
+        &mut self,
+        tool: crate::analyze::BackendTool,
+    ) -> Result<(), fsl_replay::outcome::accounting::AccountingError> {
+        self.accounting.set_tool(tool)
+    }
+
+    /// Keep already admitted execution accounting when the caller interrupts
+    /// before the ordinary terminal projection.
+    #[implements("FR-621-AC-50")]
+    pub(crate) fn into_cross_check_accounting(
+        self,
+    ) -> Option<fsl_replay::outcome::accounting::ItemAccounting> {
+        self.accounting.cross_check_tool()?;
+        Some(self.accounting)
     }
 
     fn with_storage(mut self, storage: StorageLease, assignment: Option<StorageLease>) -> Self {
@@ -2413,6 +2794,8 @@ pub(crate) enum ProviderReport {
         record: Box<TerminalRecord>,
         /// The owner diagnostic associated with this item.
         diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
+        /// The qualified-core certificate checker that actually accepted the proof.
+        checker: Option<fsl_replay::CertificateChecker>,
     },
     /// A provider outcome together with its admitted, provider-local accounting.
     Accounted {
@@ -2479,7 +2862,34 @@ pub(crate) fn admitted_owner_result(
     ProviderReport::Admitted {
         record: Box::new(record),
         diagnostic: diagnostic.map(Box::new),
+        checker: None,
     }
+}
+
+fn admitted_smt_result(
+    record: TerminalRecord,
+    checker: Option<fsl_replay::CertificateChecker>,
+) -> ProviderReport {
+    ProviderReport::Admitted {
+        record: Box::new(record),
+        diagnostic: None,
+        checker,
+    }
+}
+
+fn completed_smt_response(status: SolverStatus, stdout: Option<&[u8]>) -> bool {
+    let expected: &[u8] = match status {
+        SolverStatus::Sat => b"sat",
+        SolverStatus::Unsat => b"unsat",
+        _ => return true,
+    };
+    stdout.is_some_and(|stdout| {
+        stdout
+            .split(|byte| *byte == b'\n')
+            .map(<[u8]>::trim_ascii)
+            .find(|line| !line.is_empty())
+            == Some(expected)
+    })
 }
 
 /// Settle a refusal from the plugin result reader without translating its
@@ -2542,6 +2952,7 @@ pub(crate) struct SettledProviderItem {
     pub(crate) accounting:
         Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
     pub(crate) authored_induction: Option<Box<RetainedAuthoredInduction>>,
+    pub(crate) checker: Option<fsl_replay::CertificateChecker>,
 }
 
 pub(crate) fn settle_report(
@@ -2552,6 +2963,7 @@ pub(crate) fn settle_report(
 ) -> SettledProviderItem {
     let mut diagnostic = None;
     let mut accounting = None;
+    let mut cross_check = None;
     loop {
         match report {
             ProviderReport::Accounted {
@@ -2568,18 +2980,24 @@ pub(crate) fn settle_report(
                 diagnostic = Some(found);
                 report = *inner;
             }
+            ProviderReport::CrossChecked { report: inner, run } => {
+                cross_check = Some(run);
+                report = *inner;
+            }
             ProviderReport::Admitted {
                 record,
                 diagnostic: found,
+                checker,
             } => {
                 diagnostic = found.map(|diagnostic| *diagnostic).or(diagnostic);
                 return SettledProviderItem {
-                    record: *record,
+                    record: apply_optional_cross_check(*record, cross_check),
                     counterexample: None,
                     diagnostic,
                     contract_refusal: None,
                     accounting,
                     authored_induction: None,
+                    checker,
                 };
             }
             ProviderReport::Contract(report) => {
@@ -2596,24 +3014,40 @@ pub(crate) fn settle_report(
                     accounting,
                     contract_refusal,
                     authored_induction: None,
+                    checker: None,
                 };
             }
             ProviderReport::AuthoredInduction(certificate) => {
                 return SettledProviderItem {
-                    record: TerminalRecord::proved_by_provider(
-                        index,
-                        backend,
-                        Certification::Certified,
+                    record: apply_optional_cross_check(
+                        TerminalRecord::proved_by_provider(
+                            index,
+                            backend,
+                            Certification::Certified,
+                        ),
+                        cross_check,
                     ),
                     counterexample: None,
                     diagnostic,
                     contract_refusal: None,
                     accounting,
                     authored_induction: Some(certificate),
+                    checker: None,
                 };
             }
             base => {
                 let (record, counterexample) = settle_record(base, index, backend, party);
+                let record = apply_optional_cross_check(record, cross_check);
+                let counterexample = if matches!(
+                    record.value(),
+                    fsl_replay::TerminalValue::Inconclusive(
+                        InconclusiveCause::CrossCheckDisagreement { .. }
+                    )
+                ) {
+                    None
+                } else {
+                    counterexample
+                };
                 return SettledProviderItem {
                     record,
                     counterexample,
@@ -2621,9 +3055,20 @@ pub(crate) fn settle_report(
                     contract_refusal: None,
                     accounting,
                     authored_induction: None,
+                    checker: None,
                 };
             }
         }
+    }
+}
+
+fn apply_optional_cross_check(
+    record: TerminalRecord,
+    run: Option<fsl_replay::CrossCheckRun>,
+) -> TerminalRecord {
+    match run {
+        Some(run) => apply_cross_check(record, run),
+        None => record,
     }
 }
 
@@ -2800,6 +3245,7 @@ pub(crate) struct ProviderWork<'a> {
     emit: EmitLimits,
     read: fsl_package_base::V2ReadLimits,
     value_max_cases: Option<std::num::NonZeroU64>,
+    smt_run: fsl_replay::SmtRunLimits,
     induction_check: fsl_replay::CertificateCheckLimits,
     selection: ProviderSelection<'a>,
 }
@@ -2821,6 +3267,9 @@ enum ProviderSelection<'a> {
         &'a [fsl_semantics::model::observation::DocumentRef],
         filament_exact::ValueLimits,
     ),
+    Temporal(Box<TemporalSmtSelection<'a>>),
+    Refinement(Box<RefinementSmtSelection<'a>>),
+    Hyper(Box<HyperSmtSelection<'a>>),
 }
 
 struct PackageCompositionScope<'a> {
@@ -2838,6 +3287,7 @@ impl ProviderSelection<'_> {
     fn is_err(&self) -> bool {
         match self {
             Self::Composition(_, _) => false,
+            Self::Temporal(_) | Self::Refinement(_) | Self::Hyper(_) => false,
             Self::Value(selection, _) => selection.is_err(),
             Self::Contract(selection, _, _) => selection.is_err(),
         }
@@ -2848,8 +3298,63 @@ impl ProviderSelection<'_> {
             Self::Composition(target, _) => Some(ProviderTarget::Composition(target)),
             Self::Value(Ok(target), _) => Some(ProviderTarget::Value(target)),
             Self::Contract(Ok(request), _, _) => Some(ProviderTarget::Contract(&request.claim)),
+            Self::Temporal(target) => Some(ProviderTarget::Temporal(target)),
+            Self::Refinement(target) => Some(ProviderTarget::Refinement(target)),
+            Self::Hyper(target) => Some(ProviderTarget::Hyper(target)),
             Self::Value(Err(_), _) | Self::Contract(Err(_), _, _) => None,
         }
+    }
+
+    #[implements("FR-075-AC-25", "FSpec-FR-349-AC-2")]
+    fn obligation_refusal(&self, descriptor: &BackendDescriptor) -> Option<Refusal> {
+        use fsl_route::ObligationForm;
+
+        let allowed = descriptor.obligation_forms();
+        if allowed.is_empty() {
+            return None;
+        }
+        let (form, kind) = match self {
+            Self::Composition(_, _) => (Some(ObligationForm::Composition), Capability::Composition),
+            Self::Value(Ok(target), _) => {
+                (target.solver_obligation_form(), Capability::ValueValidity)
+            }
+            Self::Contract(_, _, _) => (None, Capability::OperationContract),
+            Self::Temporal(target)
+                if matches!(
+                    target.proof_basis(),
+                    fsl_replay::SmtProofBasis::Inductive { .. }
+                ) =>
+            {
+                (
+                    Some(ObligationForm::Induction),
+                    Capability::TemporalSatisfaction,
+                )
+            }
+            Self::Refinement(_) => (
+                Some(ObligationForm::Induction),
+                Capability::TemporalSatisfaction,
+            ),
+            Self::Hyper(target) if target.method() == fsl_replay::SmtMethod::KInduction => (
+                Some(ObligationForm::Induction),
+                Capability::TemporalSatisfaction,
+            ),
+            Self::Value(Err(_), _) | Self::Temporal(_) | Self::Hyper(_) => return None,
+        };
+        if form.is_some_and(|form| allowed.contains(&form)) {
+            return None;
+        }
+        let kind = capability_wire(kind);
+        let detail = serde_json::Map::from_iter([
+            ("kind".to_owned(), kind.into()),
+            (
+                "form".to_owned(),
+                form.map_or(kind, ObligationForm::as_str).into(),
+            ),
+        ]);
+        Some(Refusal::unsupported_with_detail(
+            fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+            detail,
+        ))
     }
 }
 
@@ -2864,7 +3369,15 @@ pub fn provider_item<'a>(
     backend: &BackendId,
     input: ProviderItemInput<'a>,
 ) -> AnalyzeItem<'a> {
-    provider_item_over(index, backend, input, None, None, Default::default())
+    provider_item_over(
+        index,
+        backend,
+        input,
+        None,
+        None,
+        Default::default(),
+        Default::default(),
+    )
 }
 
 /// [`provider_item`] over the run's one strict read of its package, when the
@@ -2876,6 +3389,7 @@ pub(crate) fn provider_item_over<'a>(
     shared: Option<Shared<'a>>,
     value_max_cases: Option<std::num::NonZeroU64>,
     induction_check: fsl_replay::CertificateCheckLimits,
+    smt_run: fsl_replay::SmtRunLimits,
 ) -> AnalyzeItem<'a> {
     let family = claim_family(input.package, ItemKind::Formula, input.claim);
     AnalyzeItem::new_with_provider(
@@ -2891,6 +3405,7 @@ pub(crate) fn provider_item_over<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases,
+            smt_run,
             induction_check,
             selection: ProviderSelection::Value(input.selection.map(Box::new), input.value),
         },
@@ -2921,6 +3436,7 @@ pub(crate) fn package_provider_item<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases: input.max_cases,
+            smt_run: Default::default(),
             induction_check: input.induction_check,
             selection: ProviderSelection::Value(Ok(Box::new(input.target)), input.value),
         },
@@ -2950,6 +3466,7 @@ pub(crate) fn package_composition_provider_item<'a>(
             emit: input.emit,
             read: input.read,
             value_max_cases: None,
+            smt_run: Default::default(),
             induction_check: Default::default(),
             selection: ProviderSelection::Composition(
                 input.target,
@@ -3026,6 +3543,7 @@ pub(crate) fn contract_provider_item_over<'a>(
             emit,
             read,
             value_max_cases: None,
+            smt_run: Default::default(),
             induction_check: Default::default(),
             selection: ProviderSelection::Contract(
                 selection.map(Box::new),
@@ -3066,6 +3584,7 @@ pub(crate) fn composition_provider_item_over<'a>(
             emit,
             read,
             value_max_cases: None,
+            smt_run: Default::default(),
             induction_check: Default::default(),
             selection: ProviderSelection::Composition(target, None),
         },
@@ -3364,6 +3883,10 @@ pub(crate) fn settle_items(
         if work.selection.is_err() {
             continue;
         }
+        if let Some(refusal) = work.selection.obligation_refusal(engine.descriptor()) {
+            settled.insert(index, Err(refusal));
+            continue;
+        }
         let same = |group: &&mut (&Engine, &WorkPackage<'_>, _)| {
             group.0.id() == engine.id() && group.1.same(&work.package)
         };
@@ -3379,6 +3902,7 @@ pub(crate) fn settle_items(
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut value_max_cases = BTreeMap::new();
+        let mut smt_run = Vec::new();
         let mut induction_check = BTreeMap::new();
         let mut indices = Vec::new();
         for (index, work) in &members {
@@ -3405,6 +3929,7 @@ pub(crate) fn settle_items(
                     }
                     routed.push(local);
                     targets.push(target);
+                    smt_run.push(work.smt_run);
                     indices.push(*index);
                 }
                 _ => {
@@ -3555,18 +4080,20 @@ pub(crate) fn settle_items(
             }
         };
         let limits = engines.options().provider_limits;
-        let compositions = targets
-            .iter()
-            .filter(|target| matches!(target, ProviderTarget::Composition(_)))
-            .count();
-        let wire_storage = match provider_wire_storage_bound(
-            bytes,
-            &dependencies,
-            &routed,
-            compositions,
-            exec.bounds(),
-        )
-        .and_then(|bytes| exec.builder().reserve(bytes))
+        let projected_rows = targets.iter().try_fold(0usize, |total, target| {
+            let rows = match target {
+                ProviderTarget::Composition(_) => 1,
+                _ => target
+                    .temporal_projection()
+                    .map_or(0, temporal::TemporalProviderItem::projected_rows),
+            };
+            total.checked_add(rows).ok_or_else(provider_capacity_stop)
+        });
+        let wire_storage = match projected_rows
+            .and_then(|rows| {
+                provider_wire_storage_bound(bytes, &dependencies, &routed, rows, exec.bounds())
+            })
+            .and_then(|bytes| exec.builder().reserve(bytes))
         {
             Ok(lease) => lease,
             Err(stop) => {
@@ -3614,12 +4141,14 @@ pub(crate) fn settle_items(
         };
         let request = ProviderRequest {
             induction,
+            batch: std::sync::Arc::new(()),
             dependencies,
             package: bytes,
             graph: &graph,
             items: routed,
             targets,
             value_max_cases,
+            smt_run,
             induction_check,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
@@ -3665,6 +4194,28 @@ pub(crate) fn settle_items(
                         defect(ToolFailure::UnroutedItem)
                     }
                     Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
+                    Some(answer) if answer.smt_tool_unavailable.is_some() => {
+                        let admitted =
+                            answer
+                                .smt_tool_unavailable
+                                .as_ref()
+                                .is_some_and(|evidence| {
+                                    evidence.index == local_index
+                                        && answer.accounting.tool() == evidence.prior_tool.as_ref()
+                                });
+                        if request.linked_smt_target(local_index) && admitted {
+                            Ok(answer)
+                        } else {
+                            defect(ToolFailure::UnroutedItem)
+                        }
+                    }
+                    Some(answer)
+                        if !request.accepts_temporal_smt(local_index, &answer)
+                            || !request.accepts_refinement_smt(local_index, &answer)
+                            || !request.accepts_hyper_smt(local_index, &answer) =>
+                    {
+                        defect(ToolFailure::UnroutedItem)
+                    }
                     Some(answer) if !request.accepts_evidence(local_index, index, &answer) => {
                         defect(ToolFailure::UnroutedItem)
                     }
@@ -3673,6 +4224,15 @@ pub(crate) fn settle_items(
             } else {
                 defect(ToolFailure::UnroutedItem)
             };
+            let admitted = admitted.and_then(|mut answer| {
+                if request
+                    .admit_smt_cross_check_tool(local_index, &mut answer)
+                    .is_err()
+                {
+                    return defect(ToolFailure::UnroutedItem);
+                }
+                Ok(answer)
+            });
             let answer = match admitted {
                 Ok(answer) => answer,
                 Err(_) => {
@@ -3742,11 +4302,47 @@ pub(crate) fn finish(
     exec: &fsl_eval::context::EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
+    let settled = match settled {
+        Some(Ok(ProviderAnswer {
+            smt_tool_unavailable: Some(cause),
+            cross_check,
+            accounting,
+            kind,
+            ..
+        })) => {
+            let Ok(index) = usize::try_from(accounting.request_index()) else {
+                return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                    "invalid_result",
+                    "invalid-value",
+                ))));
+            };
+            let terminal = apply_optional_cross_check(
+                cause
+                    .cause
+                    .terminal(RequestIndex::new(index), kind, engine.id().clone()),
+                cross_check,
+            );
+            return Ok(account_report(
+                admitted_owner_result(terminal, None),
+                accounting,
+            ));
+        }
+        settled => settled,
+    };
     let composition = matches!(work.selection, ProviderSelection::Composition(_, _));
     let mut contract = None;
     let mut composition_scope = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
+        ProviderSelection::Temporal(target) => {
+            return temporal::finish(&target, settled, engine, exec, output)
+        }
+        ProviderSelection::Refinement(target) => {
+            return refinement::finish(&target, settled, engine, exec)
+        }
+        ProviderSelection::Hyper(target) => {
+            return hyper::finish(&target, settled, engine, exec, output)
+        }
         ProviderSelection::Value(Ok(target), value) => Some((*target, value)),
         ProviderSelection::Value(Err(ValueCheckSelection::NoForm), _)
         | ProviderSelection::Contract(
@@ -3831,7 +4427,10 @@ pub(crate) fn finish(
                     index,
                     engine.id().clone(),
                 ) {
-                    Ok(report) => account_report(report, accounting),
+                    Ok(report) => account_engine_report(
+                        with_cross_check(EngineReport::Provider(Box::new(report)), cross_check),
+                        accounting,
+                    ),
                     Err(refusal) => EngineReport::Refused(*refusal),
                 }
             }
@@ -3938,6 +4537,7 @@ fn account_report(
     }))
 }
 
+#[implements("FR-621-AC-50")]
 fn account_engine_report(
     report: EngineReport,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
@@ -3951,7 +4551,59 @@ fn account_engine_report(
         EngineReport::Provider(report) => {
             EngineReport::Provider(Box::new(ProviderReport::Accounted { report, accounting }))
         }
+        report @ EngineReport::Refused(
+            Refusal::Incomplete(_)
+            | Refusal::Failed(_)
+            | Refusal::Allocation { .. }
+            | Refusal::NativeReplayAllocation(_),
+        ) if accounting.cross_check_tool().is_some() => report.with_accounting(Ok(accounting)),
         refusal => refusal,
+    }
+}
+
+#[cfg(test)]
+mod late_alternate_accounting_tests {
+    use super::*;
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-50")]
+    fn native_checker_stop_retains_attributed_alternate_and_primary_stop() {
+        let index = RequestIndex::new(7);
+        let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result).unwrap();
+        accounting
+            .set_cross_check_tool(crate::analyze::BackendTool::new("z3", "4.16.0").unwrap())
+            .unwrap();
+        assert!(matches!(
+            account_engine_report(
+                EngineReport::Refused(unsupported_temporal_smt_form("solver-subject")),
+                accounting.clone(),
+            ),
+            EngineReport::Refused(Refusal::UnsupportedWithDetail(_, _))
+        ));
+        let stopped = crate::analyze::items::kernel_stop_refusal(Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        });
+        let EngineReport::Accounted {
+            original,
+            accounting,
+            ..
+        } = account_engine_report(EngineReport::Refused(stopped), accounting)
+        else {
+            panic!("checked execution accounting must accompany the native stop");
+        };
+        assert!(matches!(
+            *original,
+            EngineReport::Refused(Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+        ));
+        let accounting = accounting.unwrap();
+        let cross_check = accounting.cross_check_tool().unwrap();
+        assert_eq!(
+            (accounting.request_index(), cross_check.version()),
+            (7, "4.16.0")
+        );
     }
 }
 
@@ -3968,7 +4620,10 @@ fn with_cross_check(
 }
 
 #[implements("FR-1065-AC-6", "FR-1065-AC-8")]
-fn apply_cross_check(record: TerminalRecord, run: fsl_replay::CrossCheckRun) -> TerminalRecord {
+pub(crate) fn apply_cross_check(
+    record: TerminalRecord,
+    run: fsl_replay::CrossCheckRun,
+) -> TerminalRecord {
     match TerminalRecordCrossCheck::with_cross_check(record, run) {
         Ok(record) => record,
         Err(refused) => refused.record,
@@ -4001,6 +4656,9 @@ fn scalar_smt_inconclusive_record(
                 fsl_replay::UnavailabilityCause::SolverAbsent,
             )
         }
+        ScalarQueryInconclusiveCause::Solver(SolverStatus::MemoryEnforcementUnavailable) => {
+            solver_unavailable_record(index, backend, "memory-enforcement-unavailable")
+        }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::ProcessFailed) => {
             TerminalRecord::tool_failed(index, backend, fsl_replay::ToolFailure::Crash)
         }
@@ -4010,6 +4668,19 @@ fn scalar_smt_inconclusive_record(
         ScalarQueryInconclusiveCause::Solver(
             SolverStatus::StoppedAtInputLimit | SolverStatus::StoppedAtOutputLimit,
         ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
+        ScalarQueryInconclusiveCause::Solver(
+            status @ (SolverStatus::StoppedAtStepLimit { .. }
+            | SolverStatus::StoppedAtQueryTimeLimit { .. }),
+        ) => match status.request_limit_stop() {
+            Some(stop) => TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::Stopped {
+                    stop: Box::new(stop),
+                },
+            ),
+            None => TerminalRecord::failed(index, backend),
+        },
         ScalarQueryInconclusiveCause::Solver(SolverStatus::Cancelled) => {
             TerminalRecord::incomplete(
                 index,
@@ -4055,6 +4726,23 @@ fn scalar_smt_inconclusive_record(
             },
         ),
     }
+}
+
+pub(super) fn solver_unavailable_record(
+    index: RequestIndex,
+    backend: BackendId,
+    reason: &'static str,
+) -> TerminalRecord {
+    let detail = serde_json::Map::from_iter([
+        ("backend".to_owned(), backend.as_str().into()),
+        ("reason".to_owned(), reason.into()),
+    ]);
+    TerminalRecord::disposition_unsupported_by(
+        index,
+        Some(backend),
+        CatalogCode::new("unsupported_projection", "tool-unavailable"),
+        detail,
+    )
 }
 
 /// Settle owner-validated plugin input using FSL's routed item identity and
