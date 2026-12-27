@@ -2,8 +2,9 @@
 //! Concrete coverage controls over the checked native counter relation.
 
 use fsl_eval::simulation::model::{
-    assess_bounded_model_coverage, sample_model_walk, BoundedCoverageClosure, BoundedCoverageError,
-    BoundedCoverageLimits, BoundedCoverageStop, CoverageReplayPath,
+    assess_bounded_model_coverage, run_guided_model_suite, sample_model_walk,
+    BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits, BoundedCoverageStop,
+    CoverageReplayPath, GuidedSuiteRequest, GuidedSuiteStop, SeededProposalLimits,
 };
 
 use super::*;
@@ -194,4 +195,170 @@ fn native_closure_retains_both_incoming_edges_and_rejects_a_forged_endpoint() {
         assess_bounded_model_coverage(&system, &forged, limits(), ctx),
         Err(BoundedCoverageError::Coordinate(0))
     ));
+}
+
+#[trace("FR-1074-AC-2")]
+#[test]
+fn guided_windows_keep_the_same_selected_native_pairs_at_each_width() {
+    use std::num::NonZeroUsize;
+
+    use fsl_eval::simulation::SimulationTraceStep;
+
+    let clauses = format!(
+        "{INC}\n{RESET}\n\
+        pre CanAlso using v on M::Counter::also {{ self.value < 5 }}\n\
+        post Also using v on M::Counter::also {{ self.value = pre(self.value) + 1 }}"
+    );
+    let mut fixture = scalar_counter(&["inc", "also", "reset"], &clauses);
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let profile = sampler();
+    let window = NonZeroUsize::new(4).unwrap();
+    let run = |proposals| {
+        run_guided_model_suite(
+            &system,
+            GuidedSuiteRequest {
+                sampler: &profile,
+                seed: 7,
+                candidate_cases: 12,
+                window_cases: window,
+                coverage: limits(),
+                proposals,
+            },
+            &mut route::root(&route::bounds()),
+        )
+        .unwrap()
+    };
+    let serial = run(None);
+    assert!(serial.stopped.is_none());
+    assert_eq!(serial.coverage.feasible_pairs.len(), 4);
+    assert_eq!(
+        serial.selected.first().unwrap().ordinal,
+        0,
+        "an equal score keeps the first native ordinal"
+    );
+    assert!(!serial.coverage.observed_pairs.is_empty());
+    assert!(serial
+        .selected
+        .windows(2)
+        .all(|cases| cases[0].ordinal / 4 < cases[1].ordinal / 4));
+
+    let replay_steps: Vec<Vec<_>> = serial
+        .selected
+        .iter()
+        .map(|case| {
+            case.steps
+                .iter()
+                .map(|edge| SimulationTraceStep {
+                    transition: edge.transition.clone(),
+                    ordinal: edge.ordinal,
+                    key: edge.target.clone(),
+                })
+                .collect()
+        })
+        .collect();
+    let replay: Vec<_> = serial
+        .selected
+        .iter()
+        .zip(&replay_steps)
+        .map(|(case, steps)| CoverageReplayPath {
+            initial: &case.initial,
+            steps,
+        })
+        .collect();
+    let independently_replayed = assess_bounded_model_coverage(
+        &system,
+        &replay,
+        limits(),
+        &mut route::root(&route::bounds()),
+    )
+    .unwrap();
+    assert_eq!(serial.coverage, independently_replayed);
+    assert_eq!(run(None).selected, serial.selected);
+
+    for width in [1, 2, 4] {
+        let scratch = SeededProposalLimits {
+            workers: NonZeroUsize::new(width).unwrap(),
+            window_cases: NonZeroUsize::MIN,
+            scratch_bytes: 256 << 20,
+            return_bytes: 1 << 20,
+            candidate_visits: 16_000_000,
+        };
+        let proposed = run(Some(scratch));
+        assert!(proposed.stopped.is_none());
+        assert_eq!(proposed.selected, serial.selected);
+        assert_eq!(proposed.coverage, serial.coverage);
+        assert_eq!(proposed.proposal_stats.validated_windows, 3);
+        assert_eq!(proposed.proposal_stats.matching_cases, 12);
+        assert_eq!(proposed.proposal_stats.discarded_windows, 0);
+
+        let fallback = run(Some(SeededProposalLimits {
+            return_bytes: 1,
+            ..scratch
+        }));
+        assert_eq!(fallback.selected, serial.selected);
+        assert_eq!(fallback.coverage, serial.coverage);
+        assert_eq!(fallback.proposal_stats.discarded_windows, 3);
+        assert_eq!(fallback.proposal_stats.matching_cases, 0);
+    }
+}
+
+#[trace("FR-1074-AC-2")]
+#[test]
+fn guided_failures_preserve_feasibility_without_crediting_unreplayed_paths() {
+    use std::num::NonZeroUsize;
+
+    let mut fixture = scalar_counter(&["inc", "reset"], &format!("{INC}\n{RESET}"));
+    let root = scalar_root(&mut fixture, "s0", 0);
+    let system = system(&fixture, vec![root], &["c1"]);
+    let invalid_sampler = DefinitionRef::new("test", "unknown-sampler").unwrap();
+    let valid_sampler = sampler();
+    let run = |sampler, coverage| {
+        run_guided_model_suite(
+            &system,
+            GuidedSuiteRequest {
+                sampler,
+                seed: 7,
+                candidate_cases: 4,
+                window_cases: NonZeroUsize::new(2).unwrap(),
+                coverage,
+                proposals: None,
+            },
+            &mut route::root(&route::bounds()),
+        )
+        .unwrap()
+    };
+
+    let refused = run(&invalid_sampler, limits());
+    assert_eq!(
+        refused.coverage.closure,
+        BoundedCoverageClosure::ClosedWithinBound
+    );
+    assert!(matches!(
+        refused.stopped,
+        Some(GuidedSuiteStop::Replay { ordinal: 0, .. })
+    ));
+    assert_eq!(refused.coverage.feasible_pairs.len(), 1);
+    assert!(refused.coverage.observed_edges.is_empty());
+    assert!(refused.coverage.observed_pairs.is_empty());
+    assert!(refused.selected.is_empty());
+
+    let partial = run(
+        &valid_sampler,
+        BoundedCoverageLimits {
+            max_transition_visits: 1,
+            ..limits()
+        },
+    );
+    assert_eq!(
+        partial.coverage.closure,
+        BoundedCoverageClosure::Undetermined(BoundedCoverageStop::TransitionLimit(1))
+    );
+    assert!(matches!(
+        partial.stopped,
+        Some(GuidedSuiteStop::Denominator)
+    ));
+    assert_eq!(partial.coverage.feasible_edges.len(), 1);
+    assert!(partial.coverage.observed_edges.is_empty());
+    assert!(partial.selected.is_empty());
 }

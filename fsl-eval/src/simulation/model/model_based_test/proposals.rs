@@ -306,6 +306,26 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
         max_steps: usize,
         omitted: Option<&'s NodeKey>,
     ) -> Self {
+        Self::with_run(
+            system,
+            sampler,
+            seed,
+            position_limit,
+            max_steps,
+            omitted,
+            system.seeded_proposals.as_deref(),
+        )
+    }
+
+    pub(super) fn with_run(
+        system: &'s ModelSystem<'a>,
+        sampler: &'s DefinitionRef,
+        seed: u64,
+        position_limit: u64,
+        max_steps: usize,
+        omitted: Option<&'s NodeKey>,
+        run: Option<&'s ProposalRun>,
+    ) -> Self {
         Self {
             system,
             draw: Draw {
@@ -315,10 +335,7 @@ impl<'s, 'a> ProposalCursor<'s, 'a> {
                 max_steps,
                 omitted,
             },
-            run: system
-                .seeded_proposals
-                .as_deref()
-                .filter(|_| supports_explicit_snapshots(system)),
+            run: run.filter(|_| supports_explicit_snapshots(system)),
             buffered: VecDeque::new(),
             next_window: 0,
         }

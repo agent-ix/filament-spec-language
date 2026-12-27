@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Guided selection against immutable boundaries of native suite coverage.
+
+use std::collections::BTreeSet;
+use std::mem::size_of;
+use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::sync::Arc;
+
+use filament_exact::CancelCause;
+use filament_semantic_value::{catalog::CatalogCode, selection::DefinitionRef};
+use ix_trace_rs::implements;
+
+use super::super::super::{sample_model, ModelSampleError, ModelTrace};
+use super::super::proposals::{
+    ProposalCursor, ProposalRun, SeededProposalLimits, SeededProposalStats,
+};
+use super::{
+    assess_with_remaining, BoundedCoverageClosure, BoundedCoverageError, BoundedCoverageLimits,
+    BoundedCoverageReport, ConcreteModelEdge, ConcreteModelPair, ModelSystem,
+};
+use crate::context::EvalContext;
+use crate::simulation::{StateKey, StopReason};
+
+/// An opt-in finite suite using the native seeded walker and concrete coverage.
+pub struct GuidedSuiteRequest<'a> {
+    /// Native seeded-walk profile.
+    pub sampler: &'a DefinitionRef,
+    /// Native deterministic seed.
+    pub seed: u64,
+    /// Number of canonical candidate positions to examine across all windows.
+    pub candidate_cases: usize,
+    /// Number of positions sharing one frozen committed coverage set.
+    pub window_cases: NonZeroUsize,
+    /// The exact closure horizon and complete-suite limits.
+    pub coverage: BoundedCoverageLimits,
+    /// Optional scratch-only CPU proposals. The suite's window size applies.
+    pub proposals: Option<SeededProposalLimits>,
+}
+
+/// One selected, natively replayed walk in the guided suite.
+#[derive(Debug, Eq, PartialEq)]
+pub struct GuidedCoverageCase {
+    /// Position of this candidate in the prescribed seeded draw sequence.
+    pub ordinal: u64,
+    /// Exact admitted root of the walk.
+    pub initial: StateKey,
+    /// Ordered concrete replay evidence, including every successor ordinal.
+    pub steps: Vec<Arc<ConcreteModelEdge>>,
+    /// The native walk's observed termination.
+    pub stopped: StopReason,
+}
+
+/// The native suite prefix committed before a window or denominator stopped.
+#[derive(Debug)]
+pub struct GuidedModelSuite {
+    /// Exact bounded feasibility and independent replay observations.
+    pub coverage: BoundedCoverageReport,
+    /// Selected cases in fixed logical window order.
+    pub selected: Vec<GuidedCoverageCase>,
+    /// Typed interruption, with earlier windows retained.
+    pub stopped: Option<GuidedSuiteStop>,
+    /// Scratch diagnostics, separate from admitted coverage.
+    pub proposal_stats: SeededProposalStats,
+}
+
+/// Why the suite could not continue to select cases.
+#[derive(Debug)]
+pub enum GuidedSuiteStop {
+    /// The separate bounded denominator was undetermined (see `coverage`).
+    Denominator,
+    /// The original caller cancellation cause.
+    Cancelled(CancelCause),
+    /// Bounded output admission denied the selected row of this window.
+    ReportBytes(usize),
+    /// The native sampler reported a stopped prefix.
+    StoppedWalk {
+        /// Native seeded case ordinal.
+        ordinal: u64,
+        /// Original native expansion stop code.
+        cause: CatalogCode,
+    },
+    /// The native walker refused before returning a replayed trace.
+    Replay {
+        /// Native seeded case ordinal.
+        ordinal: u64,
+        /// Original native walker failure.
+        cause: Box<ModelSampleError>,
+    },
+    /// Native sampling did not agree with the admitted coordinates or closure.
+    InconsistentCase(u64),
+}
+
+/// Select one improving path per logical window of prescribed seeded walks.
+/// Rank by newly observed consecutive pairs, then newly observed edges, then
+/// lowest case ordinal. Only a fully replayed native path enters this ranking.
+/// A stopped window contributes no coverage and earlier windows retain theirs.
+///
+/// # Errors
+/// Refuses out-of-scope subjects and oversized candidate admission as for
+/// [`super::assess_bounded_model_coverage`].
+#[implements("FR-1074-AC-2")]
+pub fn run_guided_model_suite(
+    system: &ModelSystem<'_>,
+    request: GuidedSuiteRequest<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<GuidedModelSuite, BoundedCoverageError> {
+    let count =
+        u64::try_from(request.candidate_cases).map_err(|_| BoundedCoverageError::SuiteLimit)?;
+    let window =
+        u64::try_from(request.window_cases.get()).map_err(|_| BoundedCoverageError::SuiteLimit)?;
+    let worst_steps = request
+        .candidate_cases
+        .checked_mul(request.coverage.horizon);
+    if request.candidate_cases > request.coverage.max_suite_paths
+        || worst_steps.is_none_or(|steps| steps > request.coverage.max_suite_steps)
+    {
+        return Err(BoundedCoverageError::SuiteLimit);
+    }
+    let (coverage, mut remaining) = assess_with_remaining(system, &[], request.coverage, ctx)?;
+    let mut suite = GuidedModelSuite {
+        stopped: match coverage.closure {
+            BoundedCoverageClosure::ClosedWithinBound => None,
+            BoundedCoverageClosure::Undetermined(_) => Some(GuidedSuiteStop::Denominator),
+        },
+        coverage,
+        selected: Vec::new(),
+        proposal_stats: SeededProposalStats::default(),
+    };
+    let run = request.proposals.map(|limits| {
+        ProposalRun::new(SeededProposalLimits {
+            window_cases: request.window_cases,
+            ..limits
+        })
+    });
+    let mut proposals = ProposalCursor::with_run(
+        system,
+        request.sampler,
+        request.seed,
+        request.coverage.position_limit,
+        request.coverage.horizon,
+        None,
+        run.as_ref(),
+    );
+    let mut start = 0_u64;
+    while start < count && suite.stopped.is_none() {
+        let end = start.saturating_add(window).min(count);
+        let selected = select_window(
+            system,
+            &request,
+            start..end,
+            count,
+            &suite.coverage,
+            &mut proposals,
+            ctx,
+        );
+        match selected {
+            Ok(Some(candidate)) => {
+                if !candidate.commit(&mut suite, &mut remaining) {
+                    suite.stopped = Some(GuidedSuiteStop::ReportBytes(
+                        request.coverage.max_report_bytes,
+                    ));
+                }
+            }
+            Ok(None) => {}
+            Err(stop) => suite.stopped = Some(stop),
+        }
+        start = end;
+    }
+    suite.proposal_stats = run.as_ref().map(ProposalRun::stats).unwrap_or_default();
+    Ok(suite)
+}
+
+fn check_cancel(ctx: &EvalContext<'_>) -> Result<(), GuidedSuiteStop> {
+    ctx.bounds()
+        .cancel()
+        .cause()
+        .map_or(Ok(()), |cause| Err(GuidedSuiteStop::Cancelled(cause)))
+}
+
+fn select_window(
+    system: &ModelSystem<'_>,
+    request: &GuidedSuiteRequest<'_>,
+    range: Range<u64>,
+    count: u64,
+    snapshot: &BoundedCoverageReport,
+    proposals: &mut ProposalCursor<'_, '_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<ReplayedCandidate>, GuidedSuiteStop> {
+    let mut best = None::<ReplayedCandidate>;
+    for ordinal in range {
+        check_cancel(ctx)?;
+        let proposal = proposals.next(ordinal, count, ctx);
+        check_cancel(ctx)?;
+        let trace = sample_model(
+            system,
+            request.coverage.position_limit,
+            request.sampler,
+            request.seed,
+            ordinal,
+            request.coverage.horizon,
+            ctx,
+        );
+        check_cancel(ctx)?;
+        let trace = trace.map_err(|cause| GuidedSuiteStop::Replay {
+            ordinal,
+            cause: Box::new(cause),
+        })?;
+        proposals.confirm(proposal, &trace.trace);
+        let candidate = ReplayedCandidate::over(ordinal, trace, snapshot)?;
+        // The entire window borrows the same committed coverage. Walks enter
+        // in ordinal order, so a tie keeps the earlier candidate.
+        if candidate.gain() > (0, 0)
+            && best
+                .as_ref()
+                .is_none_or(|prior| candidate.gain() > prior.gain())
+        {
+            best = Some(candidate);
+        }
+    }
+    check_cancel(ctx)?;
+    Ok(best)
+}
+
+struct ReplayedCandidate {
+    case: GuidedCoverageCase,
+    new_edges: BTreeSet<Arc<ConcreteModelEdge>>,
+    new_pairs: BTreeSet<ConcreteModelPair>,
+}
+
+impl ReplayedCandidate {
+    fn over(
+        ordinal: u64,
+        model: ModelTrace,
+        snapshot: &BoundedCoverageReport,
+    ) -> Result<Self, GuidedSuiteStop> {
+        let trace = model.trace;
+        let stopped = trace
+            .provenance
+            .filter(|provenance| provenance.trace == ordinal)
+            .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?
+            .stopped;
+        match stopped {
+            StopReason::Stopped(cause) => {
+                return Err(GuidedSuiteStop::StoppedWalk { ordinal, cause })
+            }
+            StopReason::Reached => return Err(GuidedSuiteStop::InconsistentCase(ordinal)),
+            StopReason::StepLimit | StopReason::NoSuccessors => {}
+        }
+        let mut steps = Vec::<Arc<ConcreteModelEdge>>::with_capacity(trace.steps.len());
+        let mut new_edges = BTreeSet::new();
+        let mut new_pairs = BTreeSet::new();
+        for step in trace.steps {
+            let source = steps
+                .last()
+                .map_or(&trace.initial, |edge| &edge.target)
+                .clone();
+            let edge = ConcreteModelEdge {
+                source,
+                transition: step.transition,
+                ordinal: step.ordinal,
+                target: step.key,
+            };
+            let edge = snapshot
+                .feasible_edges
+                .get(&edge)
+                .ok_or(GuidedSuiteStop::InconsistentCase(ordinal))?;
+            if !snapshot.observed_edges.contains(edge) {
+                new_edges.insert(edge.clone());
+            }
+            if let Some(previous) = steps.last() {
+                let pair = ConcreteModelPair {
+                    first: previous.clone(),
+                    second: edge.clone(),
+                };
+                if !snapshot.feasible_pairs.contains(&pair) {
+                    return Err(GuidedSuiteStop::InconsistentCase(ordinal));
+                }
+                if !snapshot.observed_pairs.contains(&pair) {
+                    new_pairs.insert(pair);
+                }
+            }
+            steps.push(edge.clone());
+        }
+        Ok(Self {
+            case: GuidedCoverageCase {
+                ordinal,
+                initial: trace.initial,
+                steps,
+                stopped,
+            },
+            new_edges,
+            new_pairs,
+        })
+    }
+
+    fn gain(&self) -> (usize, usize) {
+        (self.new_pairs.len(), self.new_edges.len())
+    }
+
+    fn commit(self, suite: &mut GuidedModelSuite, remaining: &mut usize) -> bool {
+        let bytes = || {
+            let edge_handles = self
+                .case
+                .steps
+                .capacity()
+                .checked_add(self.new_edges.len())?;
+            let pair_bytes = self
+                .new_pairs
+                .len()
+                .checked_mul(size_of::<ConcreteModelPair>())?;
+            size_of::<GuidedCoverageCase>()
+                .checked_add(self.case.initial.as_bytes().len())?
+                .checked_add(edge_handles.checked_mul(size_of::<Arc<ConcreteModelEdge>>())?)?
+                .checked_add(pair_bytes)
+        };
+        let Some(after) = bytes().and_then(|bytes| remaining.checked_sub(bytes)) else {
+            return false;
+        };
+        *remaining = after;
+        suite.coverage.observed_edges.extend(self.new_edges);
+        suite.coverage.observed_pairs.extend(self.new_pairs);
+        suite.selected.push(self.case);
+        true
+    }
+}

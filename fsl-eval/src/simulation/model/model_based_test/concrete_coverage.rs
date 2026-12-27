@@ -17,6 +17,12 @@ use super::super::{
 use crate::context::EvalContext;
 use crate::simulation::{order, ExpansionFailure, NotSimulated, SimulationTraceStep, StateKey};
 
+mod guided;
+pub use guided::{
+    run_guided_model_suite, GuidedCoverageCase, GuidedModelSuite, GuidedSuiteRequest,
+    GuidedSuiteStop,
+};
+
 /// An enabled native application with its exact endpoints and coordinate.
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConcreteModelEdge {
@@ -211,6 +217,15 @@ pub fn assess_bounded_model_coverage(
     limits: BoundedCoverageLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<BoundedCoverageReport, BoundedCoverageError> {
+    assess_with_remaining(system, suite, limits, ctx).map(|(report, _)| report)
+}
+
+fn assess_with_remaining(
+    system: &ModelSystem<'_>,
+    suite: &[CoverageReplayPath<'_>],
+    limits: BoundedCoverageLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(BoundedCoverageReport, usize), BoundedCoverageError> {
     let scalar = |ty: &ValueType| matches!(ty, ValueType::Boolean | ValueType::Int(_));
     if !super::proposals::supports_explicit_snapshots(system)
         || system.max_value_bits.load(Ordering::Relaxed) != 0
@@ -289,14 +304,17 @@ pub fn assess_bounded_model_coverage(
         Ok(()) => return Err(BoundedCoverageError::ClosureInconsistent),
         Err(stop) => BoundedCoverageClosure::Undetermined(stop),
     };
-    Ok(BoundedCoverageReport {
-        horizon: limits.horizon,
-        closure,
-        feasible_edges: feasible.edges,
-        feasible_pairs: feasible.pairs,
-        observed_edges: observed.edges,
-        observed_pairs: observed.pairs,
-    })
+    Ok((
+        BoundedCoverageReport {
+            horizon: limits.horizon,
+            closure,
+            feasible_edges: feasible.edges,
+            feasible_pairs: feasible.pairs,
+            observed_edges: observed.edges,
+            observed_pairs: observed.pairs,
+        },
+        remaining,
+    ))
 }
 
 struct Continuation {
