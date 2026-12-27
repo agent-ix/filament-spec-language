@@ -25,6 +25,13 @@ impl<'p> GenerateClaimContext<'p> {
         self.request_index
     }
 
+    /// Verify that preparation borrows the exact checked package and requested occurrence.
+    pub fn owns_prepared_proof(&self, proof: &fsl_package::PreparedProof<'_>) -> bool {
+        let job = proof.job();
+        std::ptr::eq(self.package, job.package())
+            && std::ptr::eq(&self.occurrence, job.occurrence())
+    }
+
     /// Prepare the checked proof of this exact selected generate occurrence.
     pub fn prepare_proof(
         &self,

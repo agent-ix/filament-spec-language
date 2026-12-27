@@ -51,19 +51,7 @@ impl<'r> ProviderRequest<'r> {
         use filament_contract_model::CapabilityKind;
         use fsl_package::ProofSelectionRefusal;
 
-        let mut matching = self
-            .items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| item.index() == index);
-        let (position, item) = matching.next().ok_or(ProofSelectionRefusal::Requirement)?;
-        let target = self
-            .targets
-            .get(position)
-            .ok_or(ProofSelectionRefusal::Requirement)?;
-        if matching.next().is_some() || target.claim() != item.occurrence() {
-            return Err(ProofSelectionRefusal::Requirement);
-        }
+        let (item, target) = self.proof_item(index).ok_or(ProofSelectionRefusal::Requirement)?;
         let kind = match item.kind() {
             Capability::ValueValidity => CapabilityKind::ValueValidity,
             Capability::OperationContract => CapabilityKind::OperationContract,
@@ -111,5 +99,29 @@ impl<'r> ProviderRequest<'r> {
             bounds,
             storage,
         )
+    }
+
+    /// Verify that a prepared proof still borrows the original negotiated item.
+    pub fn owns_prepared_proof(
+        &self,
+        index: RequestIndex,
+        proof: &fsl_package::PreparedProof<'_>,
+    ) -> bool {
+        let job = proof.job();
+        std::ptr::eq(self.checked, job.package())
+            && self.proof_item(index).is_some_and(|(item, _)| {
+                std::ptr::eq(item.occurrence(), job.occurrence())
+            })
+    }
+
+    fn proof_item(&self, index: RequestIndex) -> Option<(&RequirementItem, &ProviderTarget<'r>)> {
+        let mut matching = self
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.index() == index);
+        let (position, item) = matching.next()?;
+        let target = self.targets.get(position)?;
+        (matching.next().is_none() && target.claim() == item.occurrence()).then_some((item, target))
     }
 }
