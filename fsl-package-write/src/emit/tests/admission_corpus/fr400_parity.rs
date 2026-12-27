@@ -96,8 +96,8 @@ impl Recording {
                     .iter()
                     .position(|other| other.clause() == node.clause());
                 format!(
-                    "{:?}|found={found:?}|claim={}|{}",
-                    node.identity(),
+                    "{}|found={found:?}|claim={}|{}",
+                    crate::emit::tests::key_text(node.identity()),
                     node.claim().role().as_str(),
                     node.claim().ordinal(),
                 )
