@@ -30,6 +30,7 @@ struct NamedField<'a> {
 /// Exact bounds for a contiguous range of the column. The fields are private
 /// so a consumer can only obtain a subtotal by reading the column or joining
 /// adjacent subtotals.
+#[derive(Clone)]
 pub struct IntegerSubtotal<'a> {
     column: IntegerColumn<'a>,
     rows: Range<usize>,
@@ -90,6 +91,16 @@ impl<'a> IntegerColumn<'a> {
     /// Read a range without semantic side effects. A missing, non-integer or
     /// out-of-word cell declines the proposal.
     pub fn subtotal(self, rows: Range<usize>) -> Option<IntegerSubtotal<'a>> {
+        self.project_subtotal(rows, |_| {})
+    }
+
+    /// Feed the projected signed words to staging while proving the same rows.
+    /// A failed projection can leave a prefix in staging. Discard it on failure.
+    pub fn project_subtotal(
+        self,
+        rows: Range<usize>,
+        mut stage_word: impl FnMut(i64),
+    ) -> Option<IntegerSubtotal<'a>> {
         let mut negative = 0_i128;
         let mut positive = 0_i128;
         for value in self.rows.get(rows.clone())? {
@@ -112,9 +123,10 @@ impl<'a> IntegerColumn<'a> {
             let Value::Integer(integer) = value else {
                 return None;
             };
-            let word = i128::from(integer_word(integer)?);
-            negative = negative.checked_add(word.min(0))?;
-            positive = positive.checked_add(word.max(0))?;
+            let word = integer_word(integer)?;
+            negative = negative.checked_add(i128::from(word.min(0)))?;
+            positive = positive.checked_add(i128::from(word.max(0)))?;
+            stage_word(word);
         }
         Some(IntegerSubtotal {
             column: self,
@@ -155,6 +167,12 @@ impl<'a> IntegerColumn<'a> {
 }
 
 impl IntegerSubtotal<'_> {
+    /// Check a proposed signed subtotal against this host-proven range.
+    #[must_use]
+    pub fn matches_word(&self, proposed: i64) -> bool {
+        self.negative.checked_add(self.positive) == Some(i128::from(proposed))
+    }
+
     /// Compose adjacent, disjoint ranges of the same admitted column.
     pub fn join(self, right: Self) -> Option<Self> {
         if self.rows.end != right.rows.start || !self.column.same_source(right.column) {

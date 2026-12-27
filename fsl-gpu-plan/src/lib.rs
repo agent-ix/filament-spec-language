@@ -5,6 +5,9 @@
 
 mod admit;
 mod emit;
+mod integer_sum;
+
+pub use integer_sum::{IntegerSumError, IntegerSumKernel, PreparedIntegerSumKernel};
 
 use std::ffi::CString;
 

@@ -9,6 +9,7 @@ mod calls;
 mod coverage;
 mod lower;
 mod operation;
+mod sum;
 
 pub use blocks::{
     Block, BlockId, Edge, Function, FunctionId, Instr, Machine, OpId, Rep, SlotId, Terminator,
