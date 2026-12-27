@@ -663,15 +663,19 @@ pub(super) fn finish(
                 Ok(Some(bound)) => bound,
                 Ok(None) => return Ok(EngineReport::Refused(unsupported("solver-subject"))),
                 Err(PolicyStateError::Stopped(stop)) => {
-                    return Ok(EngineReport::Refused(
-                        crate::analyze::items::kernel_stop_refusal(stop),
+                    return Ok(account_engine_report(
+                        EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop)),
+                        answer.accounting,
                     ));
                 }
                 Err(_) => {
-                    return Ok(EngineReport::Refused(Refusal::Failed(
-                        InternalFault::new("external-provider", "temporal-smt-evidence")
-                            .catalog_code(),
-                    )));
+                    return Ok(account_engine_report(
+                        EngineReport::Refused(Refusal::Failed(
+                            InternalFault::new("external-provider", "temporal-smt-evidence")
+                                .catalog_code(),
+                        )),
+                        answer.accounting,
+                    ));
                 }
             };
             let report = target.subject.settle_linked_counterexample(

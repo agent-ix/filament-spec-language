@@ -436,7 +436,12 @@ pub(super) fn finish(
             );
             match record {
                 Ok((record, checker)) => (record, checker, cross_check),
-                Err(refusal) => return settlement_refusal(refusal).map(EngineReport::Refused),
+                Err(refusal) => {
+                    return Ok(account_engine_report(
+                        EngineReport::Refused(settlement_refusal(refusal)?),
+                        answer.accounting,
+                    ));
+                }
             }
         }
         ResultGroup::NonProof {

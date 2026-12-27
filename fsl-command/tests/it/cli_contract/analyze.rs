@@ -1343,6 +1343,159 @@ mod persisted_analyze {
         }
     }
 
+    #[derive(Debug)]
+    struct StoppedRefinement;
+
+    impl ExternalProvider for StoppedRefinement {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            _: &Cancel,
+            _: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<
+            Vec<fsl_analyze::provider::ProviderAnswer>,
+            fsl_foundation::budget::OutputAdmissionFailure,
+        > {
+            use fsl_analyze::provider::RefinementSmtFailure;
+            use fsl_replay::{CrossCheckRun, SolverStatus};
+
+            assert!(matches!(request.targets(), [ProviderTarget::Refinement(_)]));
+            let index = request.items()[0].index();
+            let mut answer = request
+                .refinement_smt_failure(
+                    index,
+                    RefinementSmtFailure::Solver {
+                        role: None,
+                        status: SolverStatus::StoppedAtWallClockLimit,
+                        cross_check: CrossCheckRun::Absent { tool: "z3".into() },
+                    },
+                )
+                .unwrap();
+            request
+                .attach_smt_cross_check_tool(
+                    index,
+                    &mut answer,
+                    BackendTool::new("z3", "4.16.0").unwrap(),
+                )
+                .unwrap();
+            Ok(vec![answer])
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-50")]
+    fn stopped_selected_refinement_reads_with_or_without_alternate_accounting() {
+        use filament_checked::model::capability::Capability;
+        use fsl_foundation::{bound::DomainKind, BackendId};
+        use fsl_route::{
+            BackendDescriptor, Candidate, Mode, ObligationForm, ProviderOrigin, ProviderParty,
+        };
+
+        const ABSTRACT: &str = "test/counter-spec";
+        let source = SOURCE.replacen(
+            "model Queue = \"test/counter\";",
+            "model Queue = \"test/counter\";\nmodel Spec = \"test/counter-spec\";",
+            1,
+        ) + "
+        pre SpecSpaceAvailable using values on Spec::Counter::inc { self.value < 2 }
+        post SpecAppendOne using values on Spec::Counter::inc { self.value - pre(self.value) = 1 }
+        refinement Same using paths abstract Spec concrete Queue {
+            population Spec::counters from Queue::counters;
+            object Spec::Counter from Queue::Counter { value = self.value; }
+            step Queue::Counter::inc -> Spec::Counter::inc(self);
+        }";
+        let mut input = request(json!([{
+            "claim": "Same", "kind": "refinement", "backend": BACKEND,
+            "temporal": {"item_kind": "refinement", "abstract_subject": {
+                "identity": ABSTRACT, "initial_states": [
+                    {"authority": "contracts", "identity": "abstract-start"}
+                ]
+            }}
+        }]));
+        let concrete = json!([{"authority": "contracts", "identity": "queue-start"}]);
+        input["request"]["subject"] =
+            json!({"initial_states": concrete, "universes": concrete, "proof_bounds": []});
+        input["request"]["models"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({
+                "format": "semantic-ir/2.0.0",
+                "source": {"file": "spec.json", "authority": "contracts", "identity": "counter-spec",
+                           "document": "CounterSpec", "formal_revision": 1}
+            }));
+        input["request"]["documents"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"file":"abstract-start.json"}));
+        let (case, path) = counter(source.as_bytes(), &input);
+        let abstract_model = std::str::from_utf8(MODEL)
+            .unwrap()
+            .replace("test/counter", ABSTRACT);
+        case.write("spec.json", abstract_model.as_bytes());
+        let abstract_start = start()
+            .to_string()
+            .replace("test/counter", ABSTRACT)
+            .replace("queue-start", "abstract-start");
+        case.write("abstract-start.json", abstract_start.as_bytes());
+        let descriptor = BackendDescriptor::new(
+            Candidate::new(BackendId::new(BACKEND)),
+            ProviderOrigin::Linked,
+            ProviderParty::FirstParty,
+            [(Capability::TemporalSatisfaction, Mode::Unbounded)],
+            Some([DomainKind::Population].into_iter().collect()),
+            None,
+        )
+        .unwrap()
+        .with_obligation_forms([ObligationForm::Induction]);
+        let engine = Engine::external(
+            descriptor,
+            BackendTool::new(BACKEND, "1").unwrap(),
+            Box::new(StoppedRefinement),
+        )
+        .unwrap();
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &mut crate::negotiation::Fr290,
+            vec![engine],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let live = compute.execute().unwrap();
+                let bytes = reader.encode(&live, LIMITS).unwrap();
+                let decoded = reader.read(&bytes, LIMITS).unwrap();
+                let tool = decoded
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .unwrap();
+                assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+                let mut older: Value = serde_json::from_slice(&bytes).unwrap();
+                older["outcome"]["items"][0]["accounting"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cross_check_tool");
+                let decoded = reader
+                    .read(&serde_json::to_vec(&older).unwrap(), LIMITS)
+                    .unwrap();
+                assert!(decoded
+                    .document()
+                    .accounting(0)
+                    .unwrap()
+                    .cross_check_tool()
+                    .is_none());
+                assert!(matches!(
+                    decoded.facts().records[0].value(),
+                    fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::TimedOut)
+                ));
+            },
+        )
+        .unwrap();
+    }
+
     #[test]
     #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
     fn admitted_analyze_persisted_refutation_replays_source_and_package_without_provider() {

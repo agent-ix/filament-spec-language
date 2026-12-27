@@ -3573,7 +3573,7 @@ fn analyze_document_routed_with_conformance<'a, A>(
     )
 }
 
-#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11", "FR-621-AC-50")]
 fn analyze_document_routed_with_precomputed<'a, A>(
     views: RoutedRecordViews<'_, '_, '_, A>,
     precomputed_outcomes: &mut std::collections::BTreeMap<
@@ -3618,6 +3618,20 @@ fn analyze_document_routed_with_precomputed<'a, A>(
         };
         let mut diagnostics = item_diagnostics.get(&index).cloned().unwrap_or_default();
         let detail = detail_at(index);
+        let item = match detail
+            .and_then(|detail| detail.accounting.as_ref())
+            .filter(|accounting| accounting.cross_check_tool().is_some())
+        {
+            Some(accounting) if !record.settled_by_disposition() => item.with_recording_accounting(
+                accounting
+                    .validate_identity(
+                        index,
+                        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+                    )
+                    .map(|()| accounting.clone()),
+            ),
+            _ => item,
+        };
         if let Some(stop) = detail.and_then(|detail| detail.readmission_stop.as_deref()) {
             diagnostics.push(task_product_item::readmission_diagnostic(stop, exec)?);
         }

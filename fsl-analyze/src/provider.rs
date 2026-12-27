@@ -4537,6 +4537,7 @@ fn account_report(
     }))
 }
 
+#[implements("FR-621-AC-50")]
 fn account_engine_report(
     report: EngineReport,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
@@ -4550,7 +4551,59 @@ fn account_engine_report(
         EngineReport::Provider(report) => {
             EngineReport::Provider(Box::new(ProviderReport::Accounted { report, accounting }))
         }
+        report @ EngineReport::Refused(
+            Refusal::Incomplete(_)
+            | Refusal::Failed(_)
+            | Refusal::Allocation { .. }
+            | Refusal::NativeReplayAllocation(_),
+        ) if accounting.cross_check_tool().is_some() => report.with_accounting(Ok(accounting)),
         refusal => refusal,
+    }
+}
+
+#[cfg(test)]
+mod late_alternate_accounting_tests {
+    use super::*;
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-621-AC-50")]
+    fn native_checker_stop_retains_attributed_alternate_and_primary_stop() {
+        let index = RequestIndex::new(7);
+        let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result).unwrap();
+        accounting
+            .set_cross_check_tool(crate::analyze::BackendTool::new("z3", "4.16.0").unwrap())
+            .unwrap();
+        assert!(matches!(
+            account_engine_report(
+                EngineReport::Refused(unsupported_temporal_smt_form("solver-subject")),
+                accounting.clone(),
+            ),
+            EngineReport::Refused(Refusal::UnsupportedWithDetail(_, _))
+        ));
+        let stopped = crate::analyze::items::kernel_stop_refusal(Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        });
+        let EngineReport::Accounted {
+            original,
+            accounting,
+            ..
+        } = account_engine_report(EngineReport::Refused(stopped), accounting)
+        else {
+            panic!("checked execution accounting must accompany the native stop");
+        };
+        assert!(matches!(
+            *original,
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+        ));
+        let accounting = accounting.unwrap();
+        let cross_check = accounting.cross_check_tool().unwrap();
+        assert_eq!(
+            (accounting.request_index(), cross_check.version()),
+            (7, "4.16.0")
+        );
     }
 }
 

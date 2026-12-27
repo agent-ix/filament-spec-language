@@ -279,7 +279,7 @@ fn linked_temporal_provider_receives_selected_subject_and_retains_named_stop() {
 fn linked_temporal_alternate_tool_survives_actual_result_and_late_deadline() {
     let property = "always[0,3] holds(c.value <= 3)";
     for caller_deadline in [false, true] {
-        let result =
+        let mut result =
             linked_temporal_result(property, LinkedTemporal::ComparisonStop { caller_deadline });
         let terminal = result.records[0].value();
         assert!(
@@ -304,6 +304,12 @@ fn linked_temporal_alternate_tool_survives_actual_result_and_late_deadline() {
             .cross_check_tool()
             .unwrap();
         assert_eq!((tool.name(), tool.version()), ("z3", "4.16.0"));
+        if !caller_deadline {
+            let document = result.document().unwrap();
+            let accounting = document.items()[0].accounting().unwrap().unwrap();
+            assert_eq!(accounting.request_index(), 7);
+            assert_eq!(accounting.cross_check_tool().unwrap().version(), "4.16.0");
+        }
     }
     for reply in [
         LinkedTemporal::ProbeMismatch,

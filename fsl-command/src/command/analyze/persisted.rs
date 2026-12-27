@@ -1633,9 +1633,14 @@ impl<'a> AnalyzeReadContext<'a> {
             let accounting = document.accounting(position);
             if accounting.is_some_and(|accounting| accounting.cross_check_tool().is_some())
                 && !(is_linked_smt_provider(provider)
-                    && matches!(kind, "value-validity" | "temporal-satisfaction"))
+                    && matches!(
+                        kind,
+                        "value-validity" | "temporal-satisfaction" | "refinement"
+                    ))
             {
-                return Err(AnalyzeReadError::Unsupported("/items/accounting/cross_check_tool"));
+                return Err(AnalyzeReadError::Unsupported(
+                    "/items/accounting/cross_check_tool",
+                ));
             }
             let cross_check = read
                 .record
