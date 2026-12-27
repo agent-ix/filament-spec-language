@@ -39,6 +39,7 @@ fn only_completed_evaluations_keep_losses() {
     use crate::common::{bounds, interpreted_over, jitted_over, same_value};
     use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
     use filament_exact::{Outcome, Value};
+    use fsl_eval::execution::PreparedEntries;
 
     let package = package_with_mode(
         "function third using v(): Decimal[-1000, 1000; 0, 2; nearest-even] pure {\
