@@ -709,7 +709,7 @@ fn keyed_temporal_bytes(authority: &str) -> usize {
 }
 
 #[test]
-#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-641-AC-3")]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2")]
 fn replay_corpus_temporal_meters_a_native_progress_ledger_before_dispatch() {
     use fsl_replay_spine::spine::ClauseRunSelection;
 
