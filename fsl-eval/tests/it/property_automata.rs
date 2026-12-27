@@ -263,7 +263,7 @@ fn oracle_levels(case: &serde_json::Value) -> Vec<i64> {
 /// monitor for both finite false-extension profiles. The final all-true
 /// prefix only fails when closed, which distinguishes terminal extension
 /// from a bad prefix already observed by the monitor.
-#[trace("TC-837", "FR-327-AC-1", "TC-1299", "FR-504-AC-7")]
+#[trace("IR-1783")]
 #[test]
 fn published_profile_boundary_vectors_match_temporal_trace() {
     let oracle = published_oracle();
@@ -343,6 +343,82 @@ fn published_profile_boundary_vectors_match_temporal_trace() {
         assert!(monitor
             .false_extension_rejects(state)
             .expect("closure fits"));
+    }
+}
+
+/// FR-327-AC-1's exact three-position Counter corpus is part of the public
+/// oracle. Compare all four outcomes and origin locations with the bounded
+/// automaton, including its terminal false extension.
+#[trace("TC-837", "FR-327-AC-1")]
+#[test]
+fn published_fr327_ac1_vector_matches_the_event_position_automaton() {
+    let oracle = published_oracle();
+    let corpus = &oracle["fr327_ac1"];
+    assert_eq!(
+        oracle_text(corpus, "profile"),
+        EVENT,
+        "the vector names the event-position profile"
+    );
+    let levels = oracle_levels(corpus);
+    assert_eq!(levels, [0, 1, 2], "the FR-327-AC-1 Counter corpus");
+
+    for case in corpus["cases"].as_array().expect("the four AC-1 cases") {
+        let body = oracle_text(case, "body");
+        let atom_body = oracle_text(case, "atom");
+        let subject = bounded(body);
+        let word: Vec<Letter> = levels
+            .iter()
+            .map(|level| {
+                let atom_holds = match atom_body {
+                    "c.level = 2" => *level == 2,
+                    "c.level <= 2" => *level <= 2,
+                    "c.level > 2" => *level > 2,
+                    other => panic!("unrecognized AC-1 atom {other}"),
+                };
+                letter(&subject, atom_holds, false)
+            })
+            .collect();
+        let outcome = evaluator_outcome(
+            &subject,
+            &word,
+            TemporalTrace::Finite {
+                len: levels.len() as u64,
+            },
+        );
+        let expected = oracle_text(case, "expected");
+        match expected {
+            "holds" => assert!(
+                matches!(outcome, TemporalOutcome::Holds),
+                "{body}: {outcome:?}"
+            ),
+            "violated" => assert_violated_at(
+                outcome,
+                case["at"].as_u64().expect("violation position"),
+                body,
+            ),
+            other => panic!("unknown expected outcome {other}"),
+        }
+
+        let first_bad = monitor_first_bad_prefix(&subject.gba, &word);
+        let mut monitor = Monitor::bad_prefix(&subject.gba, LIMIT).expect("a safety automaton");
+        let mut state = monitor.initial().expect("the initial state fits");
+        for letter in &word {
+            state = monitor
+                .step(state, *letter)
+                .expect("the monitor reads the letter");
+        }
+        let terminal_rejects = monitor
+            .false_extension_rejects(state)
+            .expect("terminal false extension fits");
+        let automaton_violates = first_bad.is_some() || terminal_rejects;
+        assert_eq!(
+            automaton_violates,
+            expected == "violated",
+            "{body}: first bad prefix {first_bad:?}, terminal rejects {terminal_rejects}"
+        );
+        if expected == "violated" {
+            assert_eq!(first_bad.unwrap_or(0), 0, "{body}: first failing origin");
+        }
     }
 }
 
