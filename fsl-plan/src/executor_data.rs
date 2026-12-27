@@ -7,7 +7,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::node::{NodeId, OrderedKind, RecordField, RecordSlot};
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, DecimalType, EffectiveId, IntegerInterval,
-    NodeKey, RationalDomain, ValueType,
+    NodeKey, ValueType,
 };
 use filament_semantic_value::declaration::{CheckedEquality, EqualityOperand, FieldRef};
 use filament_semantic_value::location::ExpressionLocation;

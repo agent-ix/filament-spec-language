@@ -14,10 +14,11 @@ use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
     BooleanConnective, Bounds, CollectionKind, CollectionType, Decimal, DecimalOperation,
-    DecimalResult, DecimalType, FieldValue, Integer, IntegerArithmetic, LimitKind, NativeInteger,
-    NativeIntegerOperands, Needed, NodeKey, ObjectReference, OrderedOperands, Outcome,
-    PhysicalStop, Presence, Rational, RationalArithmetic, RationalDomain, Refusal, SemanticStop,
-    Stop, StorageBox, StorageLease, Undefined, UnionValue, Value, ValueType,
+    DecimalResult, DecimalType, DivisionMember, FieldValue, Integer, IntegerArithmetic,
+    IntegerDomain, LimitKind, NativeInteger, NativeIntegerOperands, Needed, NodeKey,
+    ObjectReference, OrderedOperands, Outcome, PhysicalStop, Presence, Rational,
+    RationalArithmetic, RationalDomain, Refusal, SemanticStop, Stop, StorageBox, StorageLease,
+    Undefined, UnionValue, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_semantic_value::declaration::{CompositeShape, FieldRef, TypeEnvironment};
@@ -27,6 +28,7 @@ use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::quantity::UnitScope;
 use fsl_eval::context::EvalContext;
 use fsl_eval::value::{convert_exact_scalar, NamedPopulationIncomplete, ScalarConversionStop};
+use fsl_semantics::check::SourceCheckedGraph;
 
 use crate::analysis::analysis;
 use crate::executor_data::{
@@ -35,8 +37,8 @@ use crate::executor_data::{
     ConvertTextData, DivideOperationData, EqualityOperationData, FieldData, FlattenData,
     FrameArgumentData, IterationAbsorbData, IterationAccumulatorData, IterationFinishData,
     IterationNextData, IterationStartData, NamedAllInstancesData, OperandMeta, OperandRecord,
-    OrderOperationData, PopulationObjectsData, ReachesData, RemoveOneData, SequencePushData,
-    TupleProjectData, UnionMemberData, UnionPayloadData,
+    PopulationObjectsData, ReachesData, RemoveOneData, SequencePushData, TupleProjectData,
+    UnionMemberData, UnionPayloadData,
 };
 use crate::{NativeArithmetic, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
@@ -92,7 +94,7 @@ fn spelled(integer: &Integer) -> String {
 }
 
 /// Why a kernel operation did not return a value.
-pub(crate) enum Halt {
+pub enum Halt {
     /// The kernel's own stop, passed up unchanged with the node's location.
     Stop(Stop),
     /// A typed kernel stop at a child of this operation.
@@ -124,6 +126,56 @@ impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
         Self::Stop(stop)
     }
+}
+
+/// The kernel call for the quotient member of an admitted integer division.
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
+fn divide_quotient(
+    selection: Option<&filament_checked::integer_division::AdmittedIntegerDivision>,
+    dividend: &Integer,
+    divisor: &Integer,
+    exec: &EvalContext<'_>,
+) -> Option<Outcome<Integer>> {
+    Some(fsl_semantics::value::divide(
+        selection?,
+        DivisionMember::Quotient,
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        exec.bounds(),
+        exec.builder(),
+    ))
+}
+
+/// The kernel call for the remainder member of an admitted integer division.
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
+fn divide_remainder(
+    selection: Option<&filament_checked::integer_division::AdmittedIntegerDivision>,
+    dividend: &Integer,
+    divisor: &Integer,
+    exec: &EvalContext<'_>,
+) -> Option<Outcome<Integer>> {
+    Some(fsl_semantics::value::divide(
+        selection?,
+        DivisionMember::Remainder,
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        exec.bounds(),
+        exec.builder(),
+    ))
+}
+
+/// The kernel call for mathematical modulo.
+#[implements("FR-562-AC-2", "FR-562-AC-3", "FR-562-AC-4")]
+fn modulo(dividend: &Integer, divisor: &Integer, exec: &EvalContext<'_>) -> Outcome<Integer> {
+    filament_exact::modulo(
+        dividend,
+        divisor,
+        &IntegerDomain::Mathematical,
+        exec.bounds(),
+        exec.builder(),
+    )
 }
 
 impl From<fsl_eval::value::collections::ValueCollectionHalt> for Halt {
@@ -443,6 +495,7 @@ enum RationalBinaryOp {
 pub struct Executor<'a, 'e> {
     exec: &'a mut EvalContext<'e>,
     types: &'a TypeEnvironment,
+    graph: &'a SourceCheckedGraph,
     environment: Option<&'a ObjectEnvironment>,
     /// The exact values register handles index, each holding its storage.
     values: Vec<StorageBox<Value>>,
@@ -459,7 +512,6 @@ pub struct Executor<'a, 'e> {
     continuations: Vec<ContinuationRecord>,
     live_occurrences: u64,
     live_occurrence_limit: u64,
-    /// The most value occurrences live at once.
     /// The most value occurrences live at once.
     pub peak_live_occurrences: u64,
     iterations: Vec<Option<Iteration>>,
@@ -494,14 +546,15 @@ impl<'a, 'e> Executor<'a, 'e> {
     #[implements("NFR-130-AC-5")]
     pub fn new(
         exec: &'a mut EvalContext<'e>,
-        types: &'a TypeEnvironment,
+        graph: &'a SourceCheckedGraph,
         environment: Option<&'a ObjectEnvironment>,
         initial_live_occurrences: u64,
         live_occurrence_limit: u64,
     ) -> Self {
         Self {
             exec,
-            types,
+            types: graph.scope().types(),
+            graph,
             environment,
             values: Vec::new(),
             builders: Vec::new(),
