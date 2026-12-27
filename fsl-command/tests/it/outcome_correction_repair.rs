@@ -232,13 +232,21 @@ fn corpus_row(
     authority: Option<LedgerAuthority>,
 ) -> CorpusRevision {
     let path = write(directory, &format!("corpus-{ordinal}.json"), request);
-    let request =
-        match command::prepare_run(&RunRequest::new(&path, &mut crate::negotiation::Fr290))
-            .expect("native read")
-        {
-            command::PreparedRun::Clause(request) => *request,
-            _ => panic!("a temporal clause selection"),
-        };
+    prepared_corpus_row(&path, ordinal, after, authority)
+}
+
+fn prepared_corpus_row(
+    path: &Path,
+    ordinal: u64,
+    after: Option<u64>,
+    authority: Option<LedgerAuthority>,
+) -> CorpusRevision {
+    let request = match command::prepare_run(&RunRequest::new(path, &mut crate::negotiation::Fr290))
+        .expect("native read")
+    {
+        command::PreparedRun::Clause(request) => *request,
+        _ => panic!("a temporal clause selection"),
+    };
     CorpusRevision {
         ordinal,
         revision: format!("trace-{ordinal}"),
@@ -634,6 +642,155 @@ fn replay_corpus_temporal_probe_matches_native_on_cuda() {
         "CUDA {:?}: {count} admitted native replay comparisons",
         device.capability()
     );
+}
+
+#[cfg(feature = "gpu-temporal-probe")]
+#[test]
+#[ignore = "paired native replay and CUDA verification timing requires a qualified device"]
+#[trace("FR-1076-AC-1", "FR-1076-AC-2", "FR-1084-AC-1", "FR-1084-AC-2")]
+fn paired_temporal_corpus_cuda_verification_overhead() {
+    use fsl_command::command::corpus_replay::replay_temporal_corpus_with_probe;
+    use fsl_gpu::{GpuDevice, PreparedNonzeroWords, U32_BLOCK_THREADS};
+    use std::mem::size_of;
+    use std::time::Instant;
+
+    const PAIRS: usize = 11;
+    type PairTimings = ([u128; 2], [u128; 4], [u128; 4]);
+    let sizes = [4, 64, U32_BLOCK_THREADS as usize + 3];
+    let fixture_start = Instant::now();
+    let workspace = tempfile::tempdir().unwrap();
+    let dir = workspace.path();
+    setup_probe_fixture(dir);
+    let samples = [
+        vec![(0, 0), (2, 2)],
+        vec![(0, 0), (1, 0), (4, 0), (10, 0), (32, 2)],
+        (0..16).map(|stamp| (stamp, 0)).collect(),
+        (0..32)
+            .map(|stamp| (stamp, if stamp == 31 { 2 } else { 0 }))
+            .collect(),
+    ];
+    let fixtures = samples.each_ref().map(|samples| probe_fixture(samples, 40));
+    let paths: Vec<_> = (0..sizes[2])
+        .map(|ordinal| {
+            write(
+                dir,
+                &format!("timed-cuda-{ordinal}.json"),
+                &fixtures[ordinal % fixtures.len()],
+            )
+        })
+        .collect();
+    let fixture_us = fixture_start.elapsed().as_micros();
+
+    let cancel = Cancel::new();
+    let started = Instant::now();
+    let device = GpuDevice::probe().expect("CUDA hardware is required for this timing");
+    let first_probe_us = started.elapsed().as_micros();
+    let started = Instant::now();
+    let mut resident = device.prepare_nonzero_words(&cancel).unwrap();
+    let first_prepare_us = started.elapsed().as_micros();
+    eprintln!(
+        "temporal CUDA verification profile={PROFILE} capability={:?} debug_assertions={} available_workers={:?} fixture_us={fixture_us} first_context_us={first_probe_us} first_module_us={first_prepare_us}",
+        device.capability(), cfg!(debug_assertions), std::thread::available_parallelism(),
+    );
+    eprintln!("both routes include repeated native file reads, admission, replay, evidence and serialization with shared warm filesystem caches. Fresh CUDA observations include context, module and workspace setup and teardown in the same process. Resident observations reuse the context, module and warmed workspace and transfer every batch.");
+
+    for count in sizes {
+        let row_count = NonZeroUsize::new(count).unwrap();
+        let mut limits = corpus_limits(4);
+        limits.rows = count;
+        limits.input_bytes = count * 32 * 1024;
+        limits.result_bytes = count * limits.row_result_bytes.get();
+        let device_bytes = count * 2 * size_of::<u32>();
+        let rows = || {
+            paths[..count]
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(ordinal, path)| prepared_corpus_row(path, ordinal as u64, None, None))
+                .collect()
+        };
+        let cpu = || {
+            let started = Instant::now();
+            let rows = rows();
+            let intake_us = started.elapsed().as_micros();
+            let native = replay_temporal_corpus(rows, &limits, &Cancel::new()).unwrap();
+            (native, [started.elapsed().as_micros(), intake_us])
+        };
+        let cuda = |prepared: Option<&mut PreparedNonzeroWords>| {
+            let started = Instant::now();
+            let mut fresh = prepared.is_none().then(|| {
+                let device = GpuDevice::probe().unwrap();
+                device.prepare_nonzero_words(&cancel).unwrap()
+            });
+            let kernel = prepared.unwrap_or_else(|| fresh.as_mut().unwrap());
+            let setup_us = started.elapsed().as_micros();
+            let intake = Instant::now();
+            let rows = rows();
+            let intake_us = intake.elapsed().as_micros();
+            let (native, probe) =
+                replay_temporal_corpus_with_probe(rows, &limits, &Cancel::new(), row_count)
+                    .unwrap();
+            let comparison = Instant::now();
+            let compared = probe.compare_on_gpu(kernel, device_bytes, &cancel).unwrap();
+            let compare_us = comparison.elapsed().as_micros();
+            drop(fresh);
+            let total_us = started.elapsed().as_micros();
+            assert!(compared.iter().map(|row| row.ordinal).eq(0..count as u64));
+            (native, [total_us, intake_us, setup_us, compare_us])
+        };
+
+        let (expected, _) = cpu();
+        assert!(expected.iter().all(|row| output(row).ledger.is_some()));
+        let (primed, first_resident) = cuda(Some(&mut resident));
+        assert_eq!(primed, expected);
+        let mut timings = Vec::with_capacity(PAIRS);
+        for pair in 0..PAIRS {
+            let ((native, cpu_time), (fresh, fresh_time), (warm, warm_time)) = if pair % 2 == 0 {
+                (cpu(), cuda(None), cuda(Some(&mut resident)))
+            } else {
+                let warm = cuda(Some(&mut resident));
+                let fresh = cuda(None);
+                (cpu(), fresh, warm)
+            };
+            assert_eq!(native, expected);
+            assert_eq!(fresh, native);
+            assert_eq!(warm, native);
+            timings.push((cpu_time, fresh_time, warm_time));
+        }
+        let median = |value: fn(&PairTimings) -> u128| {
+            let mut sorted: Vec<_> = timings.iter().map(value).collect();
+            sorted.sort_unstable();
+            sorted[PAIRS / 2]
+        };
+        let cpu_us = median(|row| row.0[0]);
+        let fresh_us = median(|row| row.1[0]);
+        let warm_us = median(|row| row.2[0]);
+        let source_bytes = std::fs::metadata(dir.join("seen.native")).unwrap().len();
+        let input_bytes = source_bytes * count as u64
+            + paths[..count]
+                .iter()
+                .map(|path| std::fs::metadata(path).unwrap().len())
+                .sum::<u64>();
+        let output_bytes = expected
+            .iter()
+            .map(|row| output(row).outcome.len())
+            .sum::<usize>();
+        let ledger_bytes = expected
+            .iter()
+            .map(|row| output(row).ledger.as_ref().unwrap().len())
+            .sum::<usize>();
+        let events: usize = (0..count)
+            .map(|ordinal| samples[ordinal % samples.len()].len())
+            .sum();
+        eprintln!("temporal CUDA verification rows={count} events={events} lengths=2,5,16,32 workers={} wave_rows={} input_bytes={input_bytes} outcome_bytes={output_bytes} ledger_bytes={ledger_bytes} total_device_transfer_bytes={device_bytes} first_resident_us={first_resident:?}", limits.workers, limits.wave_rows);
+        eprintln!("pairs={PAIRS} cpu_median_us={cpu_us} fresh_median_us={fresh_us} resident_median_us={warm_us} fresh_over_cpu={:.3} resident_over_cpu={:.3} cpu_intake_median_us={} fresh_setup_median_us={} resident_comparison_median_us={}", fresh_us as f64 / cpu_us as f64, warm_us as f64 / cpu_us as f64, median(|row| row.0[1]), median(|row| row.1[2]), median(|row| row.2[3]));
+        eprintln!("paired times in us, CPU [total, intake], each CUDA [total, intake, setup, comparison] {timings:?}");
+    }
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        if let Some(peak) = status.lines().find(|line| line.starts_with("VmHWM:")) {
+            eprintln!("temporal CUDA verification process {peak}");
+        }
+    }
 }
 
 #[test]
