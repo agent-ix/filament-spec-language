@@ -4,7 +4,9 @@
 use std::ffi::{CStr, CString};
 use std::mem::size_of;
 
-use filament_exact::{Bounds, Cancel, CollectionType, CollectionValue, ValueType};
+use filament_exact::{
+    Bounds, Cancel, CollectionType, CollectionValue, StorageBudget, StorageClass, ValueType,
+};
 use fsl_eval::execution::coverage::OutsideCoverage;
 use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_eval::value::{IntegerColumn, IntegerSubtotal};
@@ -38,6 +40,14 @@ pub enum IntegerSumError {
     /// This column cannot prove fixed-width equivalence to native summation.
     #[error("the scalar batch has no exact signed-word reduction proof")]
     Exactness,
+    /// The independent host buffer and proof budget cannot fund this dispatch.
+    #[error("sum staging needs {needed} host bytes, above the limit of {limit}")]
+    HostMemoryLimit {
+        /// Required host staging bytes.
+        needed: u64,
+        /// Configured host staging limit.
+        limit: u64,
+    },
     /// The required host staging allocation could not be reserved.
     #[error("unable to reserve host staging for {rows} scalar rows")]
     Staging {
@@ -154,6 +164,7 @@ pub struct PreparedIntegerSumKernel<'g> {
 impl PreparedIntegerSumKernel<'_> {
     /// Check a typed scalar collection on the GPU using the probe's own bounds
     /// and cancellation token. This does not evaluate a clause or settle a stop.
+    /// Host staging includes the upload, download and block subtotal proofs.
     ///
     /// # Errors
     /// Returns input, proof, staging, output, device or cancellation failures.
@@ -162,6 +173,7 @@ impl PreparedIntegerSumKernel<'_> {
         &mut self,
         input: &CollectionValue,
         probe_bounds: &Bounds,
+        max_host_bytes: u64,
         max_device_bytes: usize,
     ) -> Result<i64, IntegerSumError> {
         let cancel = probe_bounds.cancel();
@@ -170,11 +182,13 @@ impl PreparedIntegerSumKernel<'_> {
             return Err(IntegerSumError::InputType);
         }
         let column = IntegerColumn::scalars(input.elements());
+        let storage = StorageBudget::new(StorageClass::Workspace, max_host_bytes);
         dispatch_column(
             &mut self.kernel,
             column,
             self.domain,
             probe_bounds,
+            &storage,
             max_device_bytes,
         )
     }
@@ -199,10 +213,18 @@ pub(super) fn dispatch_column(
     column: IntegerColumn<'_>,
     domain: &ValueType,
     bounds: &Bounds,
+    storage: &StorageBudget,
     max_device_bytes: usize,
 ) -> Result<i64, IntegerSumError> {
     let cancel = bounds.cancel();
     let (launch, bytes) = launch_shape(column.len())?;
+    let needed = host_staging_bytes(column.len()).ok_or(IntegerSumError::BatchLength)?;
+    let _lease = storage
+        .reserve(needed)
+        .map_err(|_| IntegerSumError::HostMemoryLimit {
+            needed,
+            limit: storage.bound(),
+        })?;
     if bytes > max_device_bytes {
         return Err(GpuError::DeviceMemoryLimit {
             needed: bytes,
@@ -217,12 +239,12 @@ pub(super) fn dispatch_column(
     Ok(staged.total)
 }
 
-pub(super) fn host_staging_bytes(rows: usize) -> Option<usize> {
+fn host_staging_bytes(rows: usize) -> Option<u64> {
     let words = rows.checked_mul(4 * size_of::<u32>())?;
     let proofs = rows
         .div_ceil(ROWS_PER_BLOCK)
         .checked_mul(size_of::<IntegerSubtotal<'_>>())?;
-    words.checked_add(proofs)
+    u64::try_from(words.checked_add(proofs)?).ok()
 }
 
 fn launch_shape(rows: usize) -> Result<(U32Launch, usize), IntegerSumError> {

@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::num::NonZeroU64;
 use std::time::Instant;
 
-use filament_eval::{SessionLimits, StopAtStep};
+use filament_eval::{FamilyOutcome, SessionLimits};
 use filament_exact::{
-    CancelCause, CardinalityBound, CollectionKind, CollectionType, Outcome, Value, ValueType,
+    Cancel, CardinalityBound, CollectionKind, CollectionType, Outcome, Value, ValueType,
 };
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::execution::PreparedEntries;
-use fsl_jit::with_serial_population_for_test;
+use fsl_jit::verify_scalar_population_sum;
 use fsl_package::CheckedPackage;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    admitted_form, int, interpreted, interval, jitted, jitted_stopping, package_with_mode, prepare,
-    ROOMY,
+    admitted_form, bounds, int, interpreted, interval, jitted, jitted_over, package_with_mode,
+    prepare, rendered, with_native_deadline, ROOMY,
 };
 
 fn sums() -> CheckedPackage {
@@ -44,7 +43,7 @@ fn admitted(words: impl Iterator<Item = i64>) -> Value {
     input
 }
 
-#[trace("FR-1077-AC-2", "FR-1056-AC-3")]
+#[trace("FR-1077-AC-2")]
 #[test]
 fn parallel_sum_uses_exact_results_and_preserves_canonical_stops() {
     let package = sums();
@@ -73,26 +72,63 @@ fn parallel_sum_uses_exact_results_and_preserves_canonical_stops() {
         assert_eq!(actual.result, expected.result);
     }
 
-    let at = Some(StopAtStep {
-        step: NonZeroU64::new(23).unwrap(),
-        cause: CancelCause::Requested,
-    });
-    let stopped = || {
-        jitted_stopping(
-            &prepared,
-            &package,
-            "sumWide",
-            &mixed,
-            ROOMY,
-            SessionLimits::default(),
-            at,
-        )
+    let alternating = [admitted([2, -2].into_iter().cycle().take(4096))];
+    let mut narrow = ROOMY;
+    narrow.integer_bits = 4;
+    let call = |limits, at| {
+        with_native_deadline(limits, at, |bounds| {
+            rendered(jitted_over(
+                &prepared,
+                "sumWide",
+                &alternating,
+                bounds,
+                SessionLimits::default(),
+                None,
+            ))
+        })
     };
-    let expected = with_serial_population_for_test(stopped);
-    let actual = stopped();
-    assert!(actual.cancelled);
-    assert_eq!(actual.result, expected.result);
-    assert_eq!(actual.stop, expected.stop);
+    // A 4-bit bound forbids the column proof of all reordered partial sums,
+    // but the same native ordered fold remains entirely within the bound.
+    let (baseline, native_polls) = call(narrow, None);
+    let (normal, roomy_polls) = call(ROOMY, None);
+    assert!(baseline.result.contains("Completed"), "{}", baseline.result);
+    assert_eq!(normal.result, baseline.result);
+    assert_eq!(roomy_polls, native_polls);
+    for at in [native_polls / 2, native_polls - 1] {
+        let (expected, expected_polls) = call(narrow, Some(at));
+        let (actual, actual_polls) = call(ROOMY, Some(at));
+        assert!(expected.cancelled, "{}", expected.result);
+        assert_eq!(actual.result, expected.result);
+        assert_eq!(actual.stop, expected.stop);
+        assert_eq!(actual_polls, expected_polls);
+    }
+
+    let [Value::Collection(input)] = &alternating else {
+        unreachable!()
+    };
+    let probe = Cancel::new();
+    let checked = jitted_over(
+        &prepared,
+        "sumWide",
+        &alternating,
+        &bounds(ROOMY),
+        SessionLimits::default(),
+        None,
+    )
+    .unwrap();
+    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(native))) = checked.outcome
+    else {
+        panic!("the native alternating sum must complete")
+    };
+    let parallel = std::thread::available_parallelism().is_ok_and(|lanes| lanes.get() > 1);
+    assert_eq!(
+        verify_scalar_population_sum(input, &native, &ValueType::Integer, &ROOMY, &probe),
+        parallel.then_some(true),
+    );
+    assert_eq!(
+        verify_scalar_population_sum(input, &native, &ValueType::Integer, &narrow, &probe),
+        None,
+    );
 }
 
 #[trace("FR-1077-AC-2")]
@@ -110,25 +146,49 @@ fn parallel_sum_paired_measurement() {
         let live = input();
         let expected = interpreted(&package, "sumWide", &live, ROOMY);
         assert!(expected.result.contains("Completed"), "{}", expected.result);
+        let native_bounds = bounds(ROOMY);
+        let probe_cancel = Cancel::new();
+        let call = |input: &[Value], verify| {
+            let actual = jitted_over(
+                &prepared,
+                "sumWide",
+                input,
+                &native_bounds,
+                SessionLimits::default(),
+                None,
+            );
+            if verify {
+                let [Value::Collection(values)] = input else {
+                    unreachable!()
+                };
+                let FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(native))) =
+                    &actual.as_ref().unwrap().outcome
+                else {
+                    panic!("native scalar sum must complete")
+                };
+                let check = verify_scalar_population_sum(
+                    values,
+                    native,
+                    &ValueType::Integer,
+                    &ROOMY,
+                    &probe_cancel,
+                );
+                assert_ne!(check, Some(false));
+            }
+            rendered(actual)
+        };
         let cold = Instant::now();
-        let warm = jitted(&prepared, &package, "sumWide", &live, ROOMY);
-        eprintln!("{rows} rows first candidate call {:?}", cold.elapsed());
+        let warm = call(&live, true);
+        eprintln!("{rows} rows first verified call {:?}", cold.elapsed());
         assert_eq!(warm.result, expected.result);
 
         for reuse in [false, true] {
-            let run = || {
-                if reuse {
-                    jitted(&prepared, &package, "sumWide", &live, ROOMY)
-                } else {
-                    jitted(&prepared, &package, "sumWide", &input(), ROOMY)
-                }
-            };
             let time = |serial| {
                 let start = Instant::now();
-                let actual = if serial {
-                    with_serial_population_for_test(run)
+                let actual = if reuse {
+                    call(&live, !serial)
                 } else {
-                    run()
+                    call(&input(), !serial)
                 };
                 let elapsed = start.elapsed();
                 assert_eq!(actual.result, expected.result);
@@ -148,7 +208,7 @@ fn parallel_sum_paired_measurement() {
             serial.sort_unstable();
             parallel.sort_unstable();
             eprintln!(
-                "{rows} rows, reuse {reuse}, serial {:?}, parallel {:?}",
+                "{rows} rows, reuse {reuse}, JIT {:?}, JIT and parallel proof {:?}",
                 serial[5], parallel[5]
             );
         }

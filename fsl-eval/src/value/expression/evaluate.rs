@@ -1146,7 +1146,6 @@ enum Anchor {
 struct Iteration<N> {
     node: N,
     state: IterationState,
-    exact_total: Option<i64>,
     observed_sum: bool,
     source_origins: ReferenceOrigins,
     population_origin: Option<ReferenceOrigins>,
@@ -1174,7 +1173,6 @@ pub(crate) struct Machine<'a, 'm, 'b, N> {
     world: World<'a>,
     objects: &'a ObjectEnvironment,
     checked_population_bounds: Option<CheckedBounds<'a>>,
-    named_integer_sum: Option<crate::value::IntegerColumnReducer>,
     named_sum_observation: Option<NamedSumObservation<'a>>,
     observed_named_sum: bool,
     /// Actual checked/admitted original declarations, never derived from values.
@@ -1479,14 +1477,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         self
     }
 
-    pub(crate) fn with_named_integer_sum(
-        mut self,
-        reducer: Option<crate::value::IntegerColumnReducer>,
-    ) -> Self {
-        self.named_integer_sum = reducer;
-        self
-    }
-
     pub(super) fn with_named_sum_observation(
         mut self,
         observation: Option<NamedSumObservation<'a>>,
@@ -1629,7 +1619,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             world,
             objects,
             checked_population_bounds: None,
-            named_integer_sum: None,
             named_sum_observation: None,
             observed_named_sum: false,
             clock_declarations: clocks.cloned(),
@@ -7139,19 +7128,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         Ok(Spec::new(shape, node.value_type()))
     }
 
-    #[implements("FR-1077-AC-1", "FR-1077-AC-2")]
-    fn named_field_total(&self, node: N, elements: &[Value]) -> Option<i64> {
-        use filament_checked::model::observation::Observation;
-
-        let reduce = self.named_integer_sum?;
-        let field = self.current_named_field(node)?;
-        let column = crate::value::IntegerColumn::named_field(
-            elements, self.objects, self.world.types(), field,
-        );
-        let bounds = self.ctx.bounds();
-        column.exact_total(reduce(column, bounds)?, node.value_type(), bounds)
-    }
-
     fn current_named_field(&self, node: N) -> Option<&'a FieldRef> {
         // Only the ordinary current observation uses its own immutable object
         // closure without receiver substitution or a metered location lookup.
@@ -7242,7 +7218,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let observed_sum = self.observe_named_sum(node, state.source.elements());
         self.iterate(Box::new(Iteration {
             node,
-            exact_total: self.named_field_total(node, state.source.elements()),
             observed_sum,
             state,
             source_origins,
@@ -7275,20 +7250,9 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 NodeKind::Query { body, .. } => node.at(*body),
                 _ => node,
             };
-            let absorbed = if iteration.exact_total.is_some() {
-                // The normal body already read and accounted for this field.
-                // Only the proven inline arithmetic is replaced.
-                self.ctx.bounds().poll()?;
-                if !matches!(result, Value::Integer(_)) {
-                    return Err(invariant("named-integer-sum-summand"));
-                }
-                iteration.state.awaiting = false;
-                Absorbed::Continue
-            } else {
-                iteration.state.absorb(&spec, result, |total, summand| {
-                    self.sum_step(node, body, total, summand)
-                })?
-            };
+            let absorbed = iteration.state.absorb(&spec, result, |total, summand| {
+                self.sum_step(node, body, total, summand)
+            })?;
             match absorbed {
                 Absorbed::Continue => {}
                 Absorbed::Exit { found } => {
@@ -8013,9 +7977,6 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let node = iteration.node;
         let spec = Self::iteration_spec(node)?;
         let mut state = iteration.state;
-        if let Some(total) = iteration.exact_total {
-            state.accumulator = Some(Value::Integer(Integer::from(total)));
-        }
         // The empty sum of a family the shared iteration does not run (a
         // float or a quantity) takes this evaluator's zero (FR-145).
         if spec.shape() == Shape::Query(Visit::Sum)

@@ -141,6 +141,7 @@ fn checked_scalar_sum_matches_native_on_cuda() {
     );
 
     let ceiling = 1 << 24;
+    let host_ceiling = 1 << 24;
     for rows in [1, 2, 127, 128, 129, 257, 4096, 65_536] {
         let values = (0..rows)
             .map(|index| {
@@ -172,11 +173,23 @@ fn checked_scalar_sum_matches_native_on_cuda() {
         let Value::Collection(input) = input else {
             unreachable!()
         };
-        let actual = kernel.dispatch(&input, &probe_bounds, ceiling).unwrap();
+        let actual = kernel
+            .dispatch(&input, &probe_bounds, host_ceiling, ceiling)
+            .unwrap();
         assert_eq!(Integer::from(actual), native, "{rows} rows");
         if rows == 1 {
             assert!(matches!(
-                kernel.dispatch(&input, &probe_bounds, 15),
+                kernel.dispatch(&input, &probe_bounds, 16, 16),
+                Err(IntegerSumError::HostMemoryLimit { needed, limit: 16 }) if needed > 16
+            ));
+            assert_eq!(
+                kernel
+                    .dispatch(&input, &probe_bounds, host_ceiling, 16)
+                    .unwrap(),
+                actual
+            );
+            assert!(matches!(
+                kernel.dispatch(&input, &probe_bounds, host_ceiling, 15),
                 Err(IntegerSumError::Device(GpuError::DeviceMemoryLimit {
                     needed: 16,
                     limit: 15
@@ -200,7 +213,9 @@ fn checked_scalar_sum_matches_native_on_cuda() {
             for gpu in [pair % 2 == 1, pair % 2 == 0] {
                 let start = Instant::now();
                 let value = if gpu {
-                    kernel.dispatch(&input, &probe_bounds, ceiling).unwrap()
+                    kernel
+                        .dispatch(&input, &probe_bounds, host_ceiling, ceiling)
+                        .unwrap()
                 } else {
                     cpu()
                 };
@@ -235,17 +250,27 @@ fn checked_scalar_sum_matches_native_on_cuda() {
     let mut narrow = AMPLE;
     narrow.integer_bits = 3;
     assert!(matches!(
-        kernel.dispatch(&input, &route::bounds(narrow), ceiling),
+        kernel.dispatch(&input, &route::bounds(narrow), host_ceiling, ceiling),
         Err(IntegerSumError::Exactness)
     ));
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
     assert!(matches!(
-        kernel.dispatch(&input, &Bounds::new(AMPLE, cancelled), ceiling),
+        kernel.dispatch(
+            &input,
+            &Bounds::new(AMPLE, cancelled),
+            host_ceiling,
+            ceiling
+        ),
         Err(IntegerSumError::Device(GpuError::Cancelled(
             CancelCause::Requested
         )))
     ));
     assert!(native_bounds.cancel().cause().is_none());
-    assert_eq!(kernel.dispatch(&input, &probe_bounds, ceiling).unwrap(), 7);
+    assert_eq!(
+        kernel
+            .dispatch(&input, &probe_bounds, host_ceiling, ceiling)
+            .unwrap(),
+        7
+    );
 }

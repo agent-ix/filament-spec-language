@@ -38,11 +38,6 @@ pub struct IntegerSubtotal<'a> {
     positive: i128,
 }
 
-/// Schedule pure reads and reduce the column, returning a complete subtotal
-/// or leaving the original fold to the evaluator.
-pub type IntegerColumnReducer =
-    for<'a> fn(IntegerColumn<'a>, &Bounds) -> Option<IntegerSubtotal<'a>>;
-
 impl<'a> IntegerColumn<'a> {
     /// View the already-admitted elements of an ordinary scalar collection.
     pub fn scalars(rows: &'a [Value]) -> Self {

@@ -230,24 +230,20 @@ impl NamedSumObserver for Run<'_> {
             if column.len() > self.limits.rows {
                 return NamedSumStatus::RowLimit;
             }
-            let bytes = integer_sum::host_staging_bytes(column.len())
-                .and_then(|bytes| u64::try_from(bytes).ok());
-            let Some(lease) = bytes.and_then(|bytes| self.storage.reserve(bytes).ok()) else {
-                return NamedSumStatus::HostLimit;
-            };
-            let _lease = lease;
             let bounds = Bounds::new(*native_limits, self.cancel.clone());
             match integer_sum::dispatch_column(
                 &mut self.kernel.borrow_mut(),
                 column,
                 domain,
                 &bounds,
+                self.storage,
                 self.limits.device_bytes,
             ) {
                 Ok(value) => NamedSumStatus::ProjectedMatch(value),
                 Err(IntegerSumError::BatchLength | IntegerSumError::Exactness) => {
                     NamedSumStatus::Ineligible
                 }
+                Err(IntegerSumError::HostMemoryLimit { .. }) => NamedSumStatus::HostLimit,
                 Err(IntegerSumError::Device(GpuError::Cancelled(cause))) => {
                     NamedSumStatus::Cancelled(cause)
                 }

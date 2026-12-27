@@ -248,7 +248,7 @@ fn store_admitted_reference(
     Ok(handle)
 }
 
-fn iteration_index(iterations: &[Option<ActiveIteration>], handle: i64) -> Result<usize, Halt> {
+fn iteration_index(iterations: &[Option<Iteration>], handle: i64) -> Result<usize, Halt> {
     usize::try_from(handle)
         .ok()
         .filter(|index| iterations.get(*index).is_some_and(Option::is_some))
@@ -440,11 +440,6 @@ pub(crate) struct KernelState<'a, 'e> {
     iterations: Vec<Option<ActiveIteration>>,
     /// The loss records produced by completed kernel operations.
     losses: Vec<LocatedLoss>,
-}
-
-struct ActiveIteration {
-    canonical: Iteration,
-    exact_total: Option<i64>,
 }
 
 struct ContinuationRecord {
@@ -1921,23 +1916,11 @@ impl KernelState<'_, '_> {
         } else {
             None
         };
-        let canonical = Iteration::start(&spec, source.clone(), identity, data.reduce, self.exec)
+        let iteration = Iteration::start(&spec, source.clone(), identity, data.reduce, self.exec)
             .map_err(iteration_halt)?;
-        let exact_total = if data.direct_integer_sum {
-            crate::population_column::direct_integer_sum(
-                source.elements(),
-                data.value_type,
-                self.exec.bounds(),
-            )
-        } else {
-            None
-        };
         let index = i64::try_from(self.iterations.len())
             .map_err(|_| Halt::Fault("jit-iteration-handle-overflow"))?;
-        self.iterations.push(Some(ActiveIteration {
-            canonical,
-            exact_total,
-        }));
+        self.iterations.push(Some(iteration));
         Ok(index)
     }
 
@@ -1956,7 +1939,7 @@ impl KernelState<'_, '_> {
         let state = iterations[index]
             .as_mut()
             .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-        match state.canonical.next(exec).map_err(iteration_halt)? {
+        match state.next(exec).map_err(iteration_halt)? {
             Flow::Exhausted => Ok(-1),
             Flow::Visit { element, .. } => {
                 if data.element_boolean {
@@ -1990,7 +1973,7 @@ impl KernelState<'_, '_> {
         let index = iteration_index(iterations, handle)?;
         let accumulator = iterations[index]
             .as_ref()
-            .and_then(|state| state.canonical.accumulator())
+            .and_then(Iteration::accumulator)
             .ok_or(Halt::Fault("jit-fold-accumulator-is-present"))?;
         if data.boolean {
             match accumulator {
@@ -2037,17 +2020,7 @@ impl KernelState<'_, '_> {
         let state = iterations[index]
             .as_mut()
             .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
-        if state.exact_total.is_some() {
-            // The checked binder already ran at this position. The proof
-            // admits every prefix and the inline sum uses no workspace.
-            exec.bounds().poll()?;
-            if !state.canonical.awaiting || !matches!(result, Value::Integer(_)) {
-                return Err(Halt::Fault("jit-direct-sum-summand-is-ready"));
-            }
-            state.canonical.awaiting = false;
-            return Ok(0);
-        }
-        let absorbed = state.canonical.absorb(&spec, result, |total, summand| {
+        let absorbed = state.absorb(&spec, result, |total, summand| {
             if matches!(data.shape, IterationShape::Query(Visit::Sum)) {
                 let Some(sum) =
                     fsl_eval::value::collections::sum_exact(data.value_type, total, summand, exec)
@@ -2099,15 +2072,11 @@ impl KernelState<'_, '_> {
             ..
         } = self;
         let index = iteration_index(iterations, handle)?;
-        let mut state = iterations[index]
+        let state = iterations[index]
             .take()
             .ok_or(Halt::Fault("jit-iteration-handle-is-live"))?;
         let spec = Spec::new(data.shape, data.value_type);
-        if let Some(total) = state.exact_total {
-            state.canonical.accumulator = Some(Value::Integer(Integer::from(total)));
-        }
         let finished = state
-            .canonical
             .finish(&spec, false, exec)
             .map_err(iteration_halt)?;
         if data.result_boolean {

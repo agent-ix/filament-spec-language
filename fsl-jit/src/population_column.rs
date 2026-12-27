@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Parallel member selection and provably exact integer reduction.
+//! Canonical membership selection and parallel integer sum proofs.
 
+use std::cell::Cell;
 use std::sync::LazyLock;
 
+use filament_eval::CallFailure;
 use filament_exact::{
-    length_amount, Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, Value, ValueType,
+    Bounds, Cancel, CollectionValue, EffectiveId, Integer, ObjectReference, Stop, StorageBudget,
+    Value, ValueLimits, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
-use fsl_eval::value::{IntegerColumn, IntegerSubtotal};
+use fsl_eval::value::{ClauseEvaluation, IntegerColumn, IntegerSubtotal, NamedSumObserver};
 use ix_trace_rs::implements;
-use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
+
+use crate::PopulationColumnAssessment;
 
 const MIN_PARALLEL_ROWS: usize = 4096;
 const SUM_CHUNK_ROWS: usize = 1024;
@@ -27,31 +31,7 @@ static POOL: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
     ThreadPoolBuilder::new().num_threads(workers).build().ok()
 });
 
-#[cfg(feature = "test-support")]
-std::thread_local! {
-    static SERIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// Use the canonical JIT population operations for a matched test baseline.
-#[cfg(feature = "test-support")]
-pub fn with_serial_population_for_test<T>(run: impl FnOnce() -> T) -> T {
-    SERIAL.with(|serial| {
-        struct Restore<'a>(&'a std::cell::Cell<bool>, bool);
-        impl Drop for Restore<'_> {
-            fn drop(&mut self) {
-                self.0.set(self.1);
-            }
-        }
-        let _restore = Restore(serial, serial.replace(true));
-        run()
-    })
-}
-
 fn population_pool(rows: usize) -> Option<&'static ThreadPool> {
-    #[cfg(feature = "test-support")]
-    if SERIAL.get() {
-        return None;
-    }
     if rows < MIN_PARALLEL_ROWS {
         return None;
     }
@@ -61,11 +41,10 @@ fn population_pool(rows: usize) -> Option<&'static ThreadPool> {
 /// Select the complete population's members that conform to `target`.
 ///
 /// The caller admits closure, coverage and bounds before calling this helper.
-/// The input slice is the row-to-object map. The temporary Boolean column uses
-/// its row order, so independently evaluated membership cannot reorder output.
+/// Conformance and its cancellation checkpoints run in the admitted row order.
 ///
 /// # Errors
-/// Returns the native cancellation stop at the calling operation.
+/// Returns the original native conformance or cancellation stop.
 #[implements("FR-1077-AC-1", "FR-1077-AC-3")]
 pub(super) fn select_named_population_members(
     members: &[ObjectReference],
@@ -74,105 +53,102 @@ pub(super) fn select_named_population_members(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<Value>, Stop> {
-    select(
-        members,
-        target,
-        types,
-        bounds,
-        storage,
-        population_pool(members.len()),
-    )
-}
-
-fn select(
-    members: &[ObjectReference],
-    target: &EffectiveId,
-    types: &TypeEnvironment,
-    bounds: &Bounds,
-    storage: &StorageBudget,
-    pool: Option<&ThreadPool>,
-) -> Result<Vec<Value>, Stop> {
-    // Each row reads the admitted type closure. If a speculative read
-    // stops, replay the canonical walk after releasing the column.
-    let conforms = |reference: &ObjectReference| {
-        bounds.poll()?;
-        types.conforms(reference.object_type(), target, bounds, storage)
-    };
-
-    if let Some(pool) = pool {
-        if let Some(selected) = select_parallel(members, bounds, storage, pool, conforms) {
-            return Ok(selected);
-        }
-    }
-
     let mut selected = Vec::new();
     for reference in members {
-        if conforms(reference)? {
+        bounds.poll()?;
+        if types.conforms(reference.object_type(), target, bounds, storage)? {
             selected.push(Value::Reference(reference.clone()));
         }
     }
     Ok(selected)
 }
 
-fn select_parallel(
-    members: &[ObjectReference],
-    bounds: &Bounds,
-    storage: &StorageBudget,
-    pool: &ThreadPool,
-    conforms: impl Fn(&ObjectReference) -> Result<bool, Stop> + Sync,
-) -> Option<Vec<Value>> {
-    let _lease = storage.reserve(length_amount(members.len())).ok()?;
-    let mut column: Vec<u8> = Vec::new();
-    column.try_reserve_exact(members.len()).ok()?;
-    column.resize(members.len(), 0);
+/// Verify a completed native scalar sum with a bounded parallel column proof.
+///
+/// Pass an already admitted collection, the caller's already-completed
+/// authoritative sum and the proof's private cancellation handle. `None`
+/// means the proof was unavailable or cancelled.
+#[implements("FR-1077-AC-2")]
+pub fn verify_scalar_population_sum(
+    input: &CollectionValue,
+    result: &Integer,
+    domain: &ValueType,
+    limits: &ValueLimits,
+    cancel: &Cancel,
+) -> Option<bool> {
+    let column = IntegerColumn::scalars(input.elements());
+    let total = project_integer_sum(column, domain, limits, cancel)?;
+    Some(Integer::from(total) == *result)
+}
 
-    pool.install(|| {
-        column
-            .par_iter_mut()
-            .zip(members.par_iter())
-            .try_for_each(|(included, reference)| {
-                *included = u8::from(conforms(reference)?);
-                Ok::<(), Stop>(())
-            })
-    })
-    .ok()?;
+fn project_integer_sum(
+    column: IntegerColumn<'_>,
+    domain: &ValueType,
+    limits: &ValueLimits,
+    cancel: &Cancel,
+) -> Option<i64> {
+    let pool = population_pool(column.len())?;
+    let proof = pool.install(|| reduce_range(column, cancel, 0, column.len()))?;
+    if cancel.cause().is_some() {
+        return None;
+    }
+    let bounds = Bounds::new(*limits, Cancel::new());
+    column.exact_total(proof, domain, &bounds)
+}
 
-    let mut selected = Vec::new();
-    for (included, reference) in column.into_iter().zip(members) {
-        bounds.poll().ok()?;
-        if included != 0 {
-            selected.push(Value::Reference(reference.clone()));
+pub(super) struct CpuSumObserver<'a> {
+    cancel: &'a Cancel,
+    total: Cell<Option<i64>>,
+    verified: Cell<Option<bool>>,
+}
+
+impl<'a> CpuSumObserver<'a> {
+    pub(super) fn new(cancel: &'a Cancel) -> Self {
+        Self {
+            cancel,
+            total: Cell::new(None),
+            verified: Cell::new(None),
         }
     }
-    Some(selected)
+
+    pub(super) fn finish(
+        self,
+        native: Result<ClauseEvaluation, CallFailure>,
+    ) -> PopulationColumnAssessment {
+        let completed = native
+            .as_ref()
+            .ok()
+            .and_then(ClauseEvaluation::completed_boolean)
+            .is_some();
+        PopulationColumnAssessment {
+            native,
+            projected: self.total.get(),
+            verified: if completed { self.verified.get() } else { None },
+        }
+    }
 }
 
-/// A signed machine-word sum only if every possible partial sum stays within
-/// the kernel's integer and declared result bounds. The source elements have
-/// already been admitted and the lowering proved that the body is the binder.
-pub(super) fn direct_integer_sum(
-    elements: &[Value],
-    value_type: &ValueType,
-    bounds: &Bounds,
-) -> Option<i64> {
-    let column = IntegerColumn::scalars(elements);
-    column.exact_total(reduce_integer_column(column, bounds)?, value_type, bounds)
-}
+impl NamedSumObserver for CpuSumObserver<'_> {
+    fn ineligible(&self) {}
 
-pub(super) fn reduce_integer_column<'a>(
-    column: IntegerColumn<'a>,
-    bounds: &Bounds,
-) -> Option<IntegerSubtotal<'a>> {
-    population_pool(column.len())?.install(|| reduce_range(column, bounds, 0, column.len()))
+    fn projected(&self, column: IntegerColumn<'_>, domain: &ValueType, limits: &ValueLimits) {
+        self.total
+            .set(project_integer_sum(column, domain, limits, self.cancel));
+    }
+
+    fn settled(&self, value: &Integer) {
+        self.verified
+            .set(self.total.get().map(|total| Integer::from(total) == *value));
+    }
 }
 
 fn reduce_range<'a>(
     column: IntegerColumn<'a>,
-    bounds: &Bounds,
+    cancel: &Cancel,
     start: usize,
     end: usize,
 ) -> Option<IntegerSubtotal<'a>> {
-    if bounds.cancel().cause().is_some() {
+    if cancel.cause().is_some() {
         return None;
     }
     let rows = end - start;
@@ -181,8 +157,8 @@ fn reduce_range<'a>(
     }
     let middle = start + rows / 2;
     let (left, right) = rayon::join(
-        || reduce_range(column, bounds, start, middle),
-        || reduce_range(column, bounds, middle, end),
+        || reduce_range(column, cancel, start, middle),
+        || reduce_range(column, cancel, middle, end),
     );
     left?.join(right?)
 }
@@ -191,8 +167,8 @@ fn reduce_range<'a>(
 mod tests {
     use super::*;
     use filament_exact::{
-        Cancel, CancelCause, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
-        StorageClass, UniverseId,
+        CancelCause, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment, StorageClass,
+        UniverseId,
     };
     use fsl_foundation::setting::default_value_limits;
     use ix_trace_rs::trace;
@@ -235,7 +211,7 @@ mod tests {
                 let values = integers(words);
                 let column = IntegerColumn::scalars(&values);
                 let actual = pool
-                    .install(|| reduce_range(column, &bounds, 0, column.len()))
+                    .install(|| reduce_range(column, bounds.cancel(), 0, column.len()))
                     .and_then(|proof| column.exact_total(proof, value_type, &bounds));
                 assert_eq!(actual, expected);
             }
@@ -278,9 +254,9 @@ mod tests {
 
     #[trace("FR-1077-AC-1", "FR-1077-AC-3")]
     #[test]
-    fn population_members_match_serial_in_each_lane_width() {
+    fn population_members_keep_canonical_polls_in_each_lane_width() {
         let bounds = Bounds::new(default_value_limits(), Cancel::new());
-        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
         let types = TypeEnvironment::default();
         let node = |name: &str| {
             NodeKey::construct(
@@ -301,7 +277,7 @@ mod tests {
         };
         let target = effective("target");
         let other = effective("other");
-        let rows: Vec<_> = (0..1025)
+        let rows: Vec<_> = (0..4096)
             .map(|position| {
                 let object =
                     ObjectId::construct(format!("object-{position:04}"), &bounds, &storage)
@@ -328,26 +304,58 @@ mod tests {
                 .collect();
             assert_eq!(actual, expected);
         };
-        assert_members(select(&rows, &target, &types, &bounds, &storage, None).unwrap());
+        let select =
+            |rows, bounds| select_named_population_members(rows, &target, &types, bounds, &storage);
+        assert_members(select(&rows, &bounds).unwrap());
+        assert!(select(&[], &bounds).unwrap().is_empty());
 
+        let run = |rows: &[ObjectReference], stop_at: Option<usize>| {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            use std::sync::{Arc, OnceLock};
+
+            let owner = std::thread::current().id();
+            let held = Arc::new(OnceLock::<Cancel>::new());
+            let polls = Arc::new(AtomicUsize::new(0));
+            let counted = Arc::clone(&polls);
+            let observed = Arc::downgrade(&held);
+            let baseline_live = storage.live();
+            let budget = storage.clone();
+            let cancel = Cancel::observing(move || {
+                assert_eq!(std::thread::current().id(), owner);
+                assert_eq!(budget.live(), baseline_live);
+                let poll = counted.fetch_add(1, Ordering::SeqCst) + 1;
+                if stop_at == Some(poll) {
+                    observed
+                        .upgrade()
+                        .unwrap()
+                        .get()
+                        .unwrap()
+                        .cancel(CancelCause::Requested);
+                }
+            });
+            assert!(held.set(cancel.clone()).is_ok());
+            let observed_bounds = Bounds::new(default_value_limits(), cancel);
+            let result =
+                select_named_population_members(rows, &target, &types, &observed_bounds, &storage);
+            (result, polls.load(Ordering::SeqCst))
+        };
+        let (_, first_row_polls) = run(&rows[..1], None);
+        let (_, second_row_polls) = run(&rows[..2], None);
+        let mid_second_row = first_row_polls + 2;
+        assert!(
+            mid_second_row < second_row_polls,
+            "stop falls inside conformance"
+        );
         for lanes in [2, 4] {
             let pool = ThreadPoolBuilder::new().num_threads(lanes).build().unwrap();
-            assert_members(select(&rows, &target, &types, &bounds, &storage, Some(&pool)).unwrap());
-            assert!(select(&[], &target, &types, &bounds, &storage, Some(&pool))
-                .unwrap()
-                .is_empty());
-            let no_scratch = StorageBudget::new(StorageClass::Builder, 0);
-            assert_members(
-                select(&rows, &target, &types, &bounds, &no_scratch, Some(&pool)).unwrap(),
-            );
-            let cancelled = Bounds::new(default_value_limits(), Cancel::new());
-            cancelled.cancel().cancel(CancelCause::Requested);
+            let (stopped, polls) = pool.install(|| run(&rows, Some(mid_second_row)));
             assert!(matches!(
-                select(&rows, &target, &types, &cancelled, &storage, Some(&pool)),
+                stopped,
                 Err(Stop::Cancelled {
                     cause: CancelCause::Requested
                 })
             ));
+            assert_eq!(polls, mid_second_row);
         }
     }
 }

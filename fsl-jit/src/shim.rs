@@ -171,7 +171,6 @@ pub(crate) struct CoerceData<'p> {
 pub(crate) struct IterationStartData<'p> {
     pub(crate) shape: fsl_eval::value::collections::Shape,
     pub(crate) value_type: &'p filament_exact::ValueType,
-    pub(crate) direct_integer_sum: bool,
     pub(crate) reduce: bool,
     pub(crate) has_identity: bool,
     pub(crate) identity_boolean: bool,

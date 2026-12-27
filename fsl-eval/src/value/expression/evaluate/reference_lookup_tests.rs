@@ -39,7 +39,7 @@ fn reference(
 }
 
 #[test]
-#[trace("FR-106-AC-12", "FR-1077-AC-1")]
+#[trace("FR-1077-AC-1")]
 fn admitted_reference_lower_bound_keeps_first_equal_and_empty_or_absent() {
     let (bounds, storage) = crate::test_support::context();
     let at = |universe, object_type, object| {
@@ -76,7 +76,6 @@ fn admitted_reference_lower_bound_keeps_first_equal_and_empty_or_absent() {
 }
 
 #[test]
-#[trace("FR-106-AC-12", "FR-389-AC-13")]
 fn admitted_reference_lower_bound_compares_deep_distinct_keys_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
