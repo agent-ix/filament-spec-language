@@ -56,7 +56,7 @@ fn monitor_stop(
             Outcome::stopped(stop, &wire)?
         }
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-            super::state_stop(incomplete, &wire)?
+            Outcome::stopped(&incomplete.stop, &wire)?
         }
         ClauseDisposition::ArgumentRefusal(refusal) => {
             let RunRefusal::Stopped(stop) = refusal.as_ref() else {

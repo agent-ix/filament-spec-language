@@ -842,19 +842,7 @@ impl RunRefusal {
                             filament_eval::UntranslatableLocation::FunctionParameter {
                                 function,
                                 slot,
-                            } => {
-                                let mut location = serde_json::Map::new();
-                                location.insert(
-                                    "kind".to_owned(),
-                                    json!("function-parameter"),
-                                );
-                                location.insert(
-                                    "function".to_owned(),
-                                    super::identity_form::node_form(function.view()),
-                                );
-                                location.insert("slot".to_owned(), json!(slot));
-                                serde_json::Value::Object(location)
-                            }
+                            } => function_parameter_location_json(function, *slot),
                         };
                     }
                     filament_eval::UnsupportedCause::EnvironmentRefused(
@@ -3270,6 +3258,20 @@ pub fn untranslatable_construct_name(entry: &filament_eval::UnsupportedEntry) ->
         } => Some(fsl_foundation::identity_text::node_for_message(key)),
         _ => entry.payload().construct_name,
     }
+}
+
+/// The backend refusal's parameter location, with the declaring function's
+/// structural identity and the original zero-based slot.
+#[doc(hidden)]
+pub fn function_parameter_location_json(
+    function: &filament_exact::NodeKey,
+    slot: usize,
+) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "function-parameter",
+        "function": super::identity_form::node_form(function.view()),
+        "slot": slot,
+    })
 }
 
 #[cfg(test)]

@@ -42,17 +42,6 @@ fn wire_limits() -> fsl_foundation::identity_text::WireLimits<'static> {
     fsl_foundation::identity_text::WireLimits::new(bounds, storage)
 }
 
-fn state_stop(
-    incomplete: &fsl_replay_spine::spine::CallIncomplete,
-    wire: &fsl_foundation::identity_text::WireLimits<'_>,
-) -> Result<Outcome, NativeRunResultError> {
-    let mut stop = std::borrow::Cow::Borrowed(&incomplete.stop);
-    if stop.location.is_none() && incomplete.location.is_some() {
-        stop.to_mut().location = incomplete.location.clone();
-    }
-    Outcome::stopped(&stop, wire)
-}
-
 trait ClauseDispositionWire: Sized {
     fn of(
         value: &ClauseDisposition,
@@ -505,10 +494,18 @@ impl ClauseDispositionWire for Disposition {
                             fields.insert("construct_name", name);
                         }
                         if let Some(location) = payload.location {
-                            // The wire's own location form, as compact JSON.
-                            if let Ok(text) = serde_json::to_string(&CallLocation::from(location)) {
-                                fields.insert("location", text);
-                            }
+                            use filament_eval::UntranslatableLocation;
+                            let text = match location {
+                                UntranslatableLocation::Expression(location) => {
+                                    serde_json::to_string(&CallLocation::from(location))
+                                }
+                                UntranslatableLocation::FunctionParameter { function, slot } => {
+                                    serde_json::to_string(&fsl_replay_spine::spine::call::function_parameter_location_json(
+                                        function, *slot,
+                                    ))
+                                }
+                            }?;
+                            fields.insert("location", text);
                         }
                         record = record.fields(fields);
                     }
@@ -581,7 +578,7 @@ impl ClauseDispositionWire for Disposition {
                     result.outcome = Some(Outcome::undefined(reason));
                 }
                 CallOutcome::Incomplete(incomplete) => {
-                    result.outcome = Some(state_stop(incomplete, wire)?);
+                    result.outcome = Some(Outcome::stopped(&incomplete.stop, wire)?);
                 }
                 CallOutcome::FamilyIncomplete(cause) => {
                     let fields = cause
