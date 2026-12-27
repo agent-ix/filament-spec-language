@@ -181,14 +181,24 @@ fn run_package_resolving(
             fsl_foundation::QualifiedNameError::Stopped(stop) => stopped(stop),
             fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
         })?;
-    let mut identity_free_projection = false;
-    let selected_projection = match package.project_function(segment, &bounds, &storage) {
-        Err(BareSelectionFailure::Identity(fsl_package_read::IdentityWitnessRefusal::Missing)) => {
-            identity_free_projection = true;
-            package.project_identity_free_function(segment, &bounds, &storage)
-        }
-        result => result,
-    };
+    let (selected_projection, identity_free_projection) =
+        match package.project_identity_free_function(segment, &bounds, &storage) {
+            Ok(projection) => (Ok(projection), true),
+            Err(identity_free_failure) => {
+                let named_type_refusal = matches!(
+                    &identity_free_failure,
+                    BareSelectionFailure::FunctionParameterType { .. }
+                        | BareSelectionFailure::FunctionResultType { .. }
+                );
+                match package.project_function(segment, &bounds, &storage) {
+                    Ok(projection) => (Ok(projection), false),
+                    Err(BareSelectionFailure::Identity(_)) if named_type_refusal => {
+                        (Err(identity_free_failure), false)
+                    }
+                    Err(failure) => (Err(failure), false),
+                }
+            }
+        };
     let projection = match selected_projection {
         Ok(Some(projection)) => projection,
         Ok(None) => return Err(missing()),
@@ -652,6 +662,19 @@ mod tests {
             .outcome
         };
         let unwitnessed = fsl_package_read::BarePackage::new(&admitted).with_canonical_bytes(bytes);
+        let identity_free =
+            unwitnessed.project_identity_free_function("sameIdentity", &bounds, &storage);
+        let identity_free_failure = identity_free.as_ref().err();
+        assert!(
+            matches!(
+                &identity_free,
+                Err(fsl_package_read::BareSelectionFailure::FunctionParameterType {
+                    position: 0,
+                    ..
+                })
+            ),
+            "identity-free projection names the first identity-bearing parameter: {identity_free_failure:?}"
+        );
         let unwitnessed_result = package_run(&unwitnessed);
         assert!(
             matches!(&unwitnessed_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnsupportedParameter { position: 0 })),
