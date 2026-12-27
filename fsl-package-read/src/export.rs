@@ -24,6 +24,10 @@ use ix_trace_rs::implements;
 use crate::wire_id::WireIdError;
 use crate::CheckedPackage;
 
+mod proof_job;
+
+pub use proof_job::{AdmittedProofScope, InvariantMembers, OperationBinding, PreparedProof, ProofJob, ProofSelectionRefusal, Target};
+
 /// An item with every binding it references, in ascending key order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoundItem {

@@ -246,6 +246,15 @@ fn copy(
         ProofBasis::Checks { success_checks } => FundedBasis::Native(ProofBasis::Checks {
             success_checks: *success_checks,
         }),
+        ProofBasis::Linked { basis, .. } => return copy(basis, owner, keep_native_solver),
+        ProofBasis::Verus { function, tool } => FundedBasis::Native(ProofBasis::Verus {
+            function: vector(function, owner, |part, owner| text(part, owner))?,
+            tool: fsl_replay_base::proof_result::VerusProofTool {
+                name: text(&tool.name, owner)?,
+                version: text(&tool.version, owner)?,
+                options: vector(&tool.options, owner, |option, owner| text(option, owner))?,
+            },
+        }),
         ProofBasis::Exhaustive => FundedBasis::Native(ProofBasis::Exhaustive),
         ProofBasis::BoundedComplete { depth } => {
             FundedBasis::Native(ProofBasis::BoundedComplete { depth: *depth })

@@ -12,6 +12,10 @@ enum BasisWire<'a, E> {
         #[serde(rename = "checks")]
         success_checks: u32,
     },
+    Verus {
+        function: &'a [String],
+        tool: &'a VerusProofTool,
+    },
     Exhaustive,
     BoundedComplete {
         depth: u64,
@@ -60,6 +64,8 @@ impl Serialize for ProofBasis {
             Self::Checks { success_checks } => BasisWire::Checks {
                 success_checks: *success_checks,
             },
+            Self::Verus { function, tool } => BasisWire::Verus { function, tool },
+            Self::Linked { basis, .. } => return basis.serialize(serializer),
             Self::Exhaustive => BasisWire::Exhaustive,
             Self::BoundedComplete { depth } => BasisWire::BoundedComplete { depth: *depth },
             Self::ZoneCertified => BasisWire::ZoneCertified,

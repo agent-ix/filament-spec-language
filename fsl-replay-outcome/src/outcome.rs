@@ -361,6 +361,13 @@ enum CauseLimit {
     Bytes(u64),
 }
 
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum CauseLimitValue {
+    Count(u64),
+    Decimal(String),
+}
+
 /// The FR-867 `where` member: a legacy textual position or a checked
 /// expression location with its declaration and child path.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -464,7 +471,7 @@ pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     defect: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    value: Option<u64>,
+    value: Option<CauseLimitValue>,
     /// A fixed-N statistical preflight stop's required sample count.
     #[serde(skip_serializing_if = "Option::is_none")]
     required: Option<String>,
@@ -690,6 +697,13 @@ fn serialize_shared_proof_basis<S: serde::Serializer>(
         .proof_basis()
         .ok_or_else(|| serde::ser::Error::custom("the retained source is not a proof"))?
         .serialize(serializer)
+}
+
+fn serialize_linked_scope<S: serde::Serializer>(
+    scope: &Option<std::sync::Arc<Vec<serde_json::Value>>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    scope.as_deref().serialize(serializer)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -943,6 +957,8 @@ impl ItemCause {
                 | InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
                 | InconclusiveCause::KaniVacuousProof
+                | InconclusiveCause::KaniUnwind
+                | InconclusiveCause::VerusObligationUnproved
                 | InconclusiveCause::RefutedIgnoringConstraints
                 | InconclusiveCause::MatchUndetermined
                 | InconclusiveCause::VacuousMatch
@@ -998,7 +1014,7 @@ impl ItemCause {
                 states,
             }) => {
                 item.bound = Some(bound.member.as_str().to_owned());
-                item.value = Some(bound.value);
+                item.value = Some(CauseLimitValue::Count(bound.value));
                 item.states = Some(ItemCauseStates::Count(*states));
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::InstanceBoundReached {
@@ -1006,7 +1022,7 @@ impl ItemCause {
                 states,
             }) => {
                 item.bound = Some(InstanceBound::MEMBER.to_owned());
-                item.value = Some(bound.value);
+                item.value = Some(CauseLimitValue::Count(bound.value));
                 item.states = Some(ItemCauseStates::Count(*states));
             }
             ReportedInconclusiveCause::KaniVacuousProof => {}
@@ -1471,6 +1487,11 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     diagnostics: ItemDiagnostics,
     #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<ProofBasisOutput>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_linked_scope"
+    )]
+    scope: Option<std::sync::Arc<Vec<serde_json::Value>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
@@ -1833,6 +1854,7 @@ impl<D> OutcomeItem<D> {
             diagnostic,
             diagnostics,
             basis,
+            scope,
             certification,
             cross_check,
             accounting,
@@ -1870,6 +1892,7 @@ impl<D> OutcomeItem<D> {
                 diagnostic,
                 diagnostics,
                 basis,
+                scope,
                 certification,
                 cross_check,
                 accounting,
@@ -1909,6 +1932,7 @@ impl<D> OutcomeItem<D> {
                         diagnostic,
                         diagnostics,
                         basis,
+                        scope,
                         certification,
                         cross_check,
                         accounting,
@@ -2153,9 +2177,7 @@ impl RecordingHeaderStorage {
             }
             TerminalValue::Incomplete(
                 cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
-            ) => {
-                (Some(cause.as_str()), None, None)
-            }
+            ) => (Some(cause.as_str()), None, None),
             TerminalValue::Inconclusive(
                 cause @ (InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
@@ -2211,7 +2233,7 @@ impl RecordingHeaderStorage {
                 // The members a reached limit writes: the prepared prefix
                 // admits exactly this closed family.
                 self.cause.limit = Some(CauseLimit::Name(stop_limit_name(stop)));
-                self.cause.value = stop.bound;
+                self.cause.value = stop.bound.map(CauseLimitValue::Count);
                 self.cause.setting = stop.setting;
             }
         }
@@ -3881,7 +3903,7 @@ impl OutcomeItem {
                 item.defect = Some(failure.defect());
                 if let Some((limit, value)) = failure.byte_counts() {
                     item.limit = Some(CauseLimit::Bytes(limit));
-                    item.value = Some(value);
+                    item.value = Some(CauseLimitValue::Count(value));
                 }
                 Some(item)
             }
@@ -3932,6 +3954,19 @@ impl OutcomeItem {
                 }
             }
             None => (None, None),
+        };
+        let proof_basis = value.proof_basis().or_else(|| match value {
+            TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) => {
+                Some(proof.basis())
+            }
+            TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified { basis, .. }) => {
+                basis.as_deref()
+            }
+            _ => None,
+        });
+        let scope = match proof_basis {
+            Some(ProofBasis::Linked { scope, .. }) => Some(std::sync::Arc::clone(scope)),
+            _ => None,
         };
         let measured = match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
@@ -4038,6 +4073,7 @@ impl OutcomeItem {
                 record.recording_document_diagnostics().cloned(),
             ),
             basis,
+            scope,
             certification,
             cross_check: value
                 .proof_view()
@@ -4351,6 +4387,7 @@ impl OutcomeItem {
             diagnostic,
             diagnostics: ItemDiagnostics::empty(),
             basis: None,
+            scope: None,
             certification: None,
             cross_check: None,
             accounting: recording_accounting::OutcomeAccounting::from_identity(
@@ -4524,6 +4561,7 @@ impl OutcomeItem {
             diagnostic: None,
             diagnostics: ItemDiagnostics::empty(),
             basis: None,
+            scope: None,
             certification: None,
             cross_check: None,
             accounting: recording_accounting::OutcomeAccounting::from_identity(
@@ -4601,10 +4639,18 @@ impl OutcomeItem {
             diagnostic: clause_run_diagnostic(report),
             diagnostics: ItemDiagnostics::empty(),
             cause: ItemCauseMember::Present {
-                cause: record.stop.map_or_else(
-                    || clause_run_cause(report, clause),
-                    |stop| Some(ItemCause { stop: Some(stop), ..ItemCause::kind("stopped") }),
-                ).map(Box::new),
+                cause: record
+                    .stop
+                    .map_or_else(
+                        || clause_run_cause(report, clause),
+                        |stop| {
+                            Some(ItemCause {
+                                stop: Some(stop),
+                                ..ItemCause::kind("stopped")
+                            })
+                        },
+                    )
+                    .map(Box::new),
             },
             position: record.position,
             counterexample: record.counterexample.map(VerdictOutput::Native),
@@ -4617,6 +4663,7 @@ impl OutcomeItem {
             count: record.count,
             min_count: record.min_count,
             basis: None,
+            scope: None,
             certification: None,
             cross_check: None,
             accounting: recording_accounting::OutcomeAccounting::empty(),
@@ -4781,7 +4828,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
     };
     let limit = |kind: &'static str, value: u64, setting: &'static str| ItemCause {
         limit: Some(CauseLimit::Name(kind)),
-        value: Some(value),
+        value: Some(CauseLimitValue::Count(value)),
         setting: Some(setting),
         ..ItemCause::kind("limit-reached")
     };
@@ -5145,7 +5192,7 @@ fn fill_bound_stop(
     needed: Option<Needed>,
 ) {
     item.limit = Some(CauseLimit::Name(limit));
-    item.value = bound;
+    item.value = bound.map(CauseLimitValue::Count);
     item.counter = needed.map(|needed| match needed {
         Needed::Exact(amount) | Needed::AtLeast(amount) => amount.to_string(),
         Needed::Unrepresentable => "unrepresentable".to_owned(),
@@ -5170,7 +5217,11 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
         IncompleteCause::Stopped { stop } => match ModelCheckLimit::reached(stop) {
             Some((limit, value)) if stop_source(stop).is_none() => {
                 item.limit = Some(CauseLimit::Name(limit.as_str()));
-                item.value = Some(value);
+                item.value = Some(if limit == ModelCheckLimit::VerusSolverResource {
+                    CauseLimitValue::Decimal(value.to_string())
+                } else {
+                    CauseLimitValue::Count(value)
+                });
                 item.setting = Some(limit.setting());
                 item.required = required_count(stop).map(|count| count.to_string());
             }
@@ -11595,8 +11646,8 @@ mod tests {
     #[test]
     fn execution_stop_keeps_the_selected_construct_or_host_resource() {
         use filament_eval::{
-            EnvironmentRefusal, ExecutionBackendChoice, UntranslatableLocation, UnsupportedCause,
-            UnsupportedEntry, UntranslatableConstruct,
+            EnvironmentRefusal, ExecutionBackendChoice, UnsupportedCause, UnsupportedEntry,
+            UntranslatableConstruct, UntranslatableLocation,
         };
         use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
         let unsupported = |cause| {

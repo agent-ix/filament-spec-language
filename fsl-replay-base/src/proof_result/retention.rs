@@ -340,6 +340,8 @@ impl TerminalValue {
                 }
                 InconclusiveCause::OpenHistory => InconclusiveCause::OpenHistory,
                 InconclusiveCause::KaniVacuousProof => InconclusiveCause::KaniVacuousProof,
+                InconclusiveCause::KaniUnwind => InconclusiveCause::KaniUnwind,
+                InconclusiveCause::VerusObligationUnproved => InconclusiveCause::VerusObligationUnproved,
                 InconclusiveCause::BoundReached { depth } => {
                     InconclusiveCause::BoundReached { depth: *depth }
                 }
