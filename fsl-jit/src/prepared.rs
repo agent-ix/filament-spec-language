@@ -9,7 +9,7 @@ use filament_checked::node::NodeKind;
 use filament_checked::CheckedNode;
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
-    FamilyResult, FrameRecord, SessionLimits, StopRecord, UnsupportedCause, UnsupportedEntry,
+    FamilyResult, FrameRecord, StopRecord, UnsupportedCause, UnsupportedEntry,
     UntranslatableConstruct,
 };
 use filament_exact::{
@@ -123,11 +123,12 @@ impl<'a> CallableEntry<'a> {
     ///
     /// # Errors
     /// As [`PreparedEntries::call`].
-    #[implements("FR-294-AC-4")]
+    #[implements("FR-294-AC-4", "FR-294-AC-9")]
     pub fn call(
         &self,
         arguments: &[Value],
         environment: &ObjectEnvironment,
+        limits: &CallLimits,
         exec: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
@@ -137,9 +138,7 @@ impl<'a> CallableEntry<'a> {
             entry: self.name,
             arguments,
             environment,
-            limits: &CallLimits {
-                session: SessionLimits::default(),
-            },
+            limits,
             ctx: exec,
             run,
             cancel,
@@ -301,6 +300,9 @@ impl Jit {
                 translated_clauses.push((name, entry));
             }
         }
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
+        }
         match machine.finalize() {
             Ok(()) => {}
             Err(crate::exec::MachineError::ExecutableMemoryRefused) => {
@@ -365,6 +367,9 @@ impl Jit {
                     callee: None,
                 },
             );
+        }
+        if let Some(cause) = cancel.cause() {
+            return Err(PrepareFailure::Cancelled(cause));
         }
         Ok(PreparedJit {
             package,
@@ -850,10 +855,14 @@ fn drive(
         }
     }
     let status = compiled.entry.call(&mut frame, &registers);
-    let value = result_value(compiled, &frame).map_err(|stop| {
-        let record = frame.stop_record(Some(&stop));
-        (stop, record)
-    });
+    let value = if matches!(&status, Ok(Status::Completed)) {
+        result_value(compiled, &frame).map_err(|stop| {
+            let record = frame.stop_record(Some(&stop));
+            (stop, record)
+        })
+    } else {
+        Ok(None)
+    };
     let losses = frame.take_losses();
     let peak_live_occurrences = frame.peak_live_occurrences();
     let halt = frame.into_halt();
@@ -990,15 +999,18 @@ fn registers(
         .collect()
 }
 
-#[implements("FR-560-AC-2")]
+#[implements("FR-560-AC-2", "FR-294-AC-9")]
 fn result_value(compiled: &Compiled, frame: &EntryFrame<'_, '_>) -> Result<Option<Value>, Stop> {
-    if compiled.result_is_boolean {
-        Ok(Some(Value::Boolean(frame.result() != 0)))
+    frame.poll_result()?;
+    let value = if compiled.result_is_boolean {
+        Some(Value::Boolean(frame.result() != 0))
     } else if compiled.result_is_integer {
-        Ok(Some(Value::Integer(Integer::from(frame.result()))))
+        Some(Value::Integer(Integer::from(frame.result())))
     } else {
-        frame.result_value()
-    }
+        frame.result_value()?
+    };
+    frame.poll_result()?;
+    Ok(value)
 }
 
 /// Builds the fault returned while preparing executable entries.

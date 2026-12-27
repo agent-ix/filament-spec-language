@@ -35,6 +35,12 @@ pub const DEFAULT_I2_INPUT_BYTES: u64 = 16_777_216;
 /// The published strict I2 read heap-byte allowance (FR-255).
 pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 268_435_456;
 
+/// The published live-occurrence ceiling of an independent session.
+pub const DEFAULT_LIVE_OCCURRENCES: u64 = match Setting::EvaluationLiveOccurrences.default_bound() {
+    Some(bound) => bound,
+    None => panic!("the live-occurrence setting has a finite default"),
+};
+
 /// How a setting's counter accumulates: what a denied charge's count is.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CountKind {
@@ -162,6 +168,7 @@ settings! {
     IntakeInputBytes => "intake.input_bytes", "I1 semantic-IR intake", InputBytes, Some(67_108_864);
     IdentityInputBytes => "identity.input_bytes", "identity encoding", InputBytes, Some(16_777_216);
     ReplayInputBytes => "replay.input_bytes", "replay envelope readers", InputBytes, Some(16_777_216);
+    EvaluationLiveOccurrences => "evaluation.live_occurrences", "evaluation session", OccurrenceCount, Some(1_048_576);
     EvaluationDeadlineMs => "evaluation.deadline_ms", "lifecycle", StepBudget, Some(600_000);
     FormatOutputBytes => "format.output_bytes", "format", InputBytes, Some(1_048_576);
     RenderOutputBytes => "render.output_bytes", "render", InputBytes, Some(16_777_216);
@@ -686,6 +693,7 @@ mod tests {
             ("intake.input_bytes", Some(67108864)),
             ("identity.input_bytes", Some(16777216)),
             ("replay.input_bytes", Some(16777216)),
+            ("evaluation.live_occurrences", Some(1048576)),
             ("evaluation.deadline_ms", Some(600000)),
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),

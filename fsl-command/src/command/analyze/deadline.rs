@@ -239,7 +239,28 @@ pub(in crate::command) struct RouteDeadline<'a> {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+/// The original clock and cancellation handle across a split command.
+pub(in crate::command) struct PreparedDeadline {
+    cancel: Cancel,
+    clock: MonotonicClock,
+    limit: Duration,
+}
+
+impl PreparedDeadline {
+    pub(in crate::command) fn run<T>(self, work: impl FnOnce(&RouteDeadline<'_>) -> T) -> T {
+        RouteDeadline::start_at(&self.cancel, self.clock, self.limit).run(work)
+    }
+}
+
 impl<'a> RouteDeadline<'a> {
+    pub(in crate::command) fn prepared(&self) -> PreparedDeadline {
+        PreparedDeadline {
+            cancel: self.cancel.clone(),
+            clock: self.clock.clone(),
+            limit: self.limit.get(),
+        }
+    }
+
     /// Arm at intake and retain the timer across a split command entry.
     pub(in crate::command) fn start(cancel: &'a Cancel, limit: Duration) -> Self {
         Self::start_at(cancel, MonotonicClock::start(), limit)

@@ -2194,7 +2194,7 @@ fn recording_native_prefix_details(
         Prefix::NumberHintMismatch { pointer } => {
             Map::from_iter([("pointer".to_owned(), json!(pointer))])
         }
-        Prefix::Stopped { stop, .. } => kernel_stop_details(stop),
+        Prefix::Stopped { stop, .. } => recording_read_helpers::kernel_stop_details(stop),
         Prefix::Key(Key::Stopped(record))
         | Prefix::Expansion(Expansion::Key(Key::Stopped(record))) => stop_record_details(record),
         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
@@ -2226,7 +2226,7 @@ fn stop_record_details(
 ) -> serde_json::Map<String, serde_json::Value> {
     if fsl_foundation::stop_record::is_interruption(record) {
         if let Some(stop) = fsl_eval::simulation::kernel_stop(record) {
-            return kernel_stop_details(&stop);
+            return recording_read_helpers::kernel_stop_details(&stop);
         }
     }
     package_read_stop_details(record, None)
@@ -2238,64 +2238,10 @@ fn stop_record_details(
 fn kernel_stop_record_details(
     stop: &filament_exact::Stop,
 ) -> serde_json::Map<String, serde_json::Value> {
-    let setting = match stop {
-        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-            class,
-            ..
-        }) => fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
-        _ => "storage.workspace_bytes",
-    };
-    fsl_foundation::stop_record::StopRecord::from_kernel(stop.clone(), setting).map_or_else(
-        |_| kernel_stop_details(stop),
+    recording_read_helpers::kernel_record(stop).map_or_else(
+        |_| recording_read_helpers::kernel_stop_details(stop),
         |record| package_read_stop_details(&record, None),
     )
-}
-
-fn kernel_stop_details(stop: &filament_exact::Stop) -> serde_json::Map<String, serde_json::Value> {
-    use filament_exact::{Needed, PhysicalStop, Stop};
-    use serde_json::{json, Map};
-
-    let needed = |needed| match needed {
-        Needed::Exact(amount) => json!({"kind": "exact", "amount": amount.to_string()}),
-        Needed::AtLeast(amount) => json!({"kind": "at-least", "amount": amount.to_string()}),
-        Needed::Unrepresentable => json!({"kind": "unrepresentable"}),
-    };
-    match stop {
-        Stop::Cancelled { cause } => {
-            Map::from_iter([("source".to_owned(), json!(cancel_cause_name(*cause)))])
-        }
-        Stop::ValueLimit {
-            limit,
-            bound,
-            needed: size,
-        } => Map::from_iter([
-            (
-                "setting".to_owned(),
-                json!(fsl_foundation::stop_record::limit_setting(*limit)),
-            ),
-            ("bound".to_owned(), json!(bound.to_string())),
-            ("needed".to_owned(), needed(*size)),
-        ]),
-        Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class,
-            bound,
-            requested,
-        }) => Map::from_iter([
-            (
-                "setting".to_owned(),
-                json!(fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name()),
-            ),
-            ("bound".to_owned(), json!(bound.to_string())),
-            ("needed".to_owned(), needed(*requested)),
-        ]),
-        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
-            Map::from_iter([("requested".to_owned(), json!(requested_bytes))])
-        }
-        Stop::Physical(PhysicalStop::Capacity { requested }) => {
-            Map::from_iter([("needed".to_owned(), needed(*requested))])
-        }
-        Stop::Semantic(_) => Map::new(),
-    }
 }
 
 #[implements("FR-621-AC-35")]
@@ -2853,12 +2799,12 @@ impl RunError {
                     ) => {
                         let details = match request.as_ref() {
                             fsl_replay::planner::RequestRefusal::Cancelled(cause) => {
-                                Some(kernel_stop_details(&filament_exact::Stop::Cancelled {
-                                    cause: *cause,
-                                }))
+                                Some(recording_read_helpers::kernel_stop_details(
+                                    &filament_exact::Stop::Cancelled { cause: *cause },
+                                ))
                             }
                             fsl_replay::planner::RequestRefusal::Stopped { stop, .. } => {
-                                Some(kernel_stop_details(stop))
+                                Some(recording_read_helpers::kernel_stop_details(stop))
                             }
                             _ => None,
                         };
@@ -4844,7 +4790,7 @@ fn inspect_handoff_result(
                         locus,
                         error.to_string(),
                     )
-                    .with_details(Some(kernel_stop_details(stop)))]);
+                    .with_details(Some(recording_read_helpers::kernel_stop_details(stop)))]);
             }
             let category = if matches!(error, crate::checked_handoff::Error::Cancelled(_)) {
                 Category::Incomplete
@@ -4924,15 +4870,7 @@ pub fn prepare_run(request: &RunRequest<'_>) -> std::result::Result<PreparedRun,
         std::time::Duration::from_millis(
             request.limits.deadline_ms(request.overrides.deadline_ms()),
         ),
-        |deadline| {
-            prepare_selected(
-                request.path,
-                request.limits,
-                &request.overrides,
-                &cancel,
-                deadline,
-            )
-        },
+        |deadline| prepare_selected(request.path, request.limits, &request.overrides, deadline),
     )
 }
 
@@ -4941,9 +4879,9 @@ fn prepare_selected(
     path: &Path,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    cancel: &filament_exact::Cancel,
     deadline: &analyze::deadline::RouteDeadline<'_>,
 ) -> std::result::Result<PreparedRun, Box<RunError>> {
+    let cancel = deadline.cancel();
     let mut sources = crate::Sources::default();
     execution::with_run_input(
         path,
@@ -4962,6 +4900,14 @@ fn prepare_selected(
                 fsl_replay::ExecutionBackendChoice::Interpreter,
                 cancel,
             )
+            .map(|mut prepared| {
+                match &mut prepared {
+                    PreparedRun::Package(package) => package.deadline = Some(deadline.prepared()),
+                    PreparedRun::TlLowering(lowering) => lowering.deadline = Some(deadline.prepared()),
+                    _ => {}
+                }
+                prepared
+            })
         },
     )
     .map_err(|mut error| {
@@ -7893,6 +7839,7 @@ fn prepare_lowering(
     };
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
     Ok(PreparedRun::TlLowering(Box::new(PreparedLowering {
+        deadline: None,
         request: run,
         lowering,
         behaviours,
@@ -8201,6 +8148,7 @@ fn prepare_complete_run(
 /// A prepared FR-931 lowering: the valuation run of its clause and what the
 /// record is built from.
 pub struct PreparedLowering {
+    deadline: Option<analyze::deadline::PreparedDeadline>,
     request: fsl_replay::spine::ClauseRunRequest,
     lowering: tl::TlLowering,
     /// `cross_evaluate.initial`'s snapshot and longest behaviour.
@@ -8218,15 +8166,13 @@ pub struct PreparedLowering {
 /// value.
 #[implements("FR-287-AC-15")]
 pub fn execute_tl_lowering(
-    prepared: PreparedLowering,
+    mut prepared: PreparedLowering,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let sources = prepared.sources.clone();
-    let cancel = filament_exact::Cancel::new();
-    analyze::deadline::with_route_deadline(
-        &cancel,
-        std::time::Duration::from_millis(analyze::deadline::DEFAULT_DEADLINE_MS),
-        |deadline| publish_run_result(execute_lowering(prepared, &cancel), deadline),
-    )
+    let deadline = prepared.deadline.take().expect("the split route owns its intake deadline");
+    deadline.run(|deadline| {
+        publish_run_result(execute_lowering(prepared, deadline.cancel()), deadline)
+    })
     .map_err(|cause| {
         Box::new(RunError::new(
             fsl_replay::Operation::Execute,
@@ -8264,6 +8210,7 @@ fn execute_lowering(
         source,
         sources,
         emit_output_bytes,
+        ..
     } = prepared;
     let accounting = request.accounting;
     let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
@@ -8588,12 +8535,11 @@ fn read_call(
     spine_call.wire_arguments = wire_arguments;
     spine_call.canonical_values = true;
     spine_call.storage = call.bounds.storage(spine_call.storage);
-    spine_call.live_occurrences =
-        call.live_occurrences()
-            .ok_or_else(|| RunCause::ClauseRequest {
-                member: "/call/bounds/live_occurrences".to_owned(),
-                reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
-            })?;
+    let live = call.live_occurrences().ok_or_else(|| RunCause::ClauseRequest {
+        member: "/call/bounds/live_occurrences".to_owned(),
+        reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
+    })?;
+    spine_call.live_occurrences = overrides.live_occurrences_over(live);
     Ok(spine_call)
 }
 

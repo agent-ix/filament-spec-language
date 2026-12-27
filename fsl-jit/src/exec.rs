@@ -185,6 +185,14 @@ impl<'a, 'e> EntryFrame<'a, 'e> {
         self.state.store_admitted_reference(value)
     }
 
+    /// Poll the original execution handle at the result-copy boundary.
+    pub(crate) fn poll_result(&self) -> Result<(), Stop> {
+        match self.state.exec().bounds().cancel().cause() {
+            Some(cause) => Err(Stop::Cancelled { cause }),
+            None => Ok(()),
+        }
+    }
+
     /// Copy the exact value returned in the result register under the
     /// execution's bounds.
     pub(crate) fn result_value(&self) -> Result<Option<filament_exact::Value>, Stop> {

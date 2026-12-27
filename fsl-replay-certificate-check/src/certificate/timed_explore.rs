@@ -213,6 +213,14 @@ impl<K: Ord> Graph<K> {
     /// one whose ends lie in one strongly connected component.
     #[implements("FR-237-AC-17")]
     fn advancing_cycle(&self, exec: &EvalContext<'_>) -> Result<bool, ExploreStop> {
+        self.advancing_cycle_with(exec, &mut |_| poll(exec))
+    }
+
+    fn advancing_cycle_with(
+        &self,
+        exec: &EvalContext<'_>,
+        visit: &mut impl FnMut(crate::certificate::scc::ComponentPass) -> Result<(), ExploreStop>,
+    ) -> Result<bool, ExploreStop> {
         poll(exec)?;
         let grow = |stop| kernel(exec, stop, ExploreStop::Graph);
         let count = self.out.len();
@@ -237,7 +245,7 @@ impl<K: Ord> Graph<K> {
             &edges,
             &reverse,
             None,
-            &mut |_| poll(exec),
+            visit,
             || ExploreStop::Graph,
         )?;
         let mut component: Vec<usize> = Vec::new();
@@ -628,6 +636,34 @@ mod cancellation_tests {
 
     #[test]
     #[trace("FR-237-AC-17")]
-    #[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation during traversal"]
-    fn graph_scan_observes_the_original_handle_during_traversal() {}
+    fn graph_scan_observes_the_original_handle_during_traversal() {
+        use crate::certificate::scc::ComponentPass;
+
+        let mut graph = Graph::<usize>::new();
+        graph.out = vec![vec![(1, true)], vec![(0, false)]];
+        let control = Cancel::new();
+        let root = Root::with_cancel(&control);
+        assert!(matches!(graph.advancing_cycle(&root.ctx()), Ok(true)));
+
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            let root = Root::with_cancel(&cancel);
+            let exec = root.ctx();
+            let mut ordered = false;
+            let outcome = graph.advancing_cycle_with(&exec, &mut |visit| {
+                match visit {
+                    ComponentPass::Order => ordered = true,
+                    ComponentPass::Assign if cancel.cause().is_none() => {
+                        assert!(ordered, "the finishing-order traversal already made progress");
+                        cancel.cancel(cause);
+                    }
+                    ComponentPass::Assign => {}
+                }
+                poll(&exec)
+            });
+            assert!(matches!(outcome, Err(ExploreStop::Stopped(found))
+                if found.cause == StopCause::from(cause)));
+            assert_eq!(cancel.cause(), Some(cause));
+        }
+    }
 }

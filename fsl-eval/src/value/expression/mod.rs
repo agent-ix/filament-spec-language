@@ -4365,6 +4365,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
         ctx: &mut EvalContext<'_>,
         run: &mut SuppliedRun,
     ) -> Result<Evaluation, CallFailure> {
+        let session = SessionLimits {
+            live_occurrences: ctx.live_occurrences(),
+            ..SessionLimits::default()
+        };
         call_checked_package_with_session_limits(
             self,
             function,
@@ -4372,7 +4376,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             objects,
             ctx,
             run,
-            SessionLimits::default(),
+            session,
         )
     }
 
@@ -4387,7 +4391,10 @@ impl CheckedPackageEvaluation for CheckedPackage {
             expression,
             arguments,
             objects,
-            SessionLimits::default(),
+            SessionLimits {
+                live_occurrences: ctx.live_occurrences(),
+                ..SessionLimits::default()
+            },
             ctx,
         )
     }

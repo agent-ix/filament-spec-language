@@ -1601,6 +1601,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         let PreObservation { pre_objects, reads } = observation;
         let enum_members = world.enum_member_index();
         let base_frame_height = ctx.frame_height();
+        let live_occurrences_limit = ctx.live_occurrences();
         Self {
             world,
             objects,
@@ -1635,7 +1636,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             frame_reference_origins: Vec::new(),
             frame_live_occurrences: Vec::new(),
             frame_leases: Vec::new(),
-            live_occurrences_limit: native_protocol_session_policy().live_occurrences,
+            live_occurrences_limit,
             live_occurrences: 0,
             peak_live_occurrences: 0,
             live_context: None,

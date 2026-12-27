@@ -238,6 +238,7 @@ fn a_wire_supplied_object_is_closed_complete_and_u64() {
 /// FR-098-AC-9 (TC-906), FR-277: the semantic occurrence limit is reported
 /// as a phase-marked pre-call record.
 #[trace("TC-906", "FR-098-AC-9")]
+#[trace("FR-486-AC-7")]
 #[test]
 fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     let unit = unit();
@@ -249,6 +250,7 @@ fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     wire.value_limits.value_occurrences = occurrences - 1;
     let result = run(wire);
     let stop = pre_call(&result);
+    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueOccurrence));
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
@@ -266,29 +268,6 @@ fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
     }
 }
 
-/// FR-277-AC-5 (TC-906, TC-830): the original handle reaches the first
-/// conversion helper: a handle that cancels at that helper's poll stops it
-/// with its original cause, as a cancellation and not as a limit, in each
-/// cause.
-#[trace("TC-906", "FR-098-AC-12", "FR-277-AC-5", "FR-486-AC-7")]
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at a conversion event"]
-fn a_handle_cancelled_at_the_first_conversion_poll_stops_it_with_its_original_cause() {}
-
-/// FR-277-AC-5: cancellation during a later argument stays a cancellation
-/// with its original cause and the cumulative spend: the handle that stops
-/// argument 1 is the one that served argument 0, in each cause.
-#[trace("TC-906", "FR-098-AC-12", "FR-277-AC-5")]
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at a later argument"]
-fn a_cancellation_during_a_later_argument_keeps_its_cause_and_the_spend() {}
-
-/// FR-486-AC-6: cancellation that arrives after conversion but on the first
-/// membership event belongs to admission and stops before evaluator charges.
-#[trace("TC-906", "FR-098-AC-12", "FR-486-AC-6")]
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at admission"]
-fn cancellation_on_the_first_membership_event_is_owned_by_admission() {}
 
 /// FR-098-AC-8 (TC-906), FR-277-AC-4: an invalid argument keeps its
 /// original `WrongValueKind` refusal and parameter, with the conversion
@@ -371,9 +350,6 @@ fn decimal_nonmembership_keeps_its_conversion_context() {
     );
 }
 
-#[test]
-#[ignore = "QSL-4939: bounded Cancel has no poll callback for injecting cancellation at decimal admission"]
-fn cancellation_during_decimal_membership_keeps_its_admission_context() {}
 
 /// TC-830 step 4's unit: QSL-503's `Tree { Leaf(Integer), Branch(Integer,
 /// Option<Tree>) }`, declared in source and supplied to a function.
